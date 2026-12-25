@@ -5,6 +5,7 @@ mod db;
 mod db_adopt;
 mod db_backup;
 mod db_drops;
+mod db_forms;
 mod db_hourly;
 mod db_live;
 mod db_network;

@@ -721,6 +721,12 @@
               "$ref": "#/$defs/Choice"
             }
           }
+        },
+        "more": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          }
         }
       },
       "required": [
@@ -1091,7 +1097,6 @@
           "items": {
             "$ref": "#/$defs/RightRow"
           },
-          "maxItems": 200,
           "default": null,
           "x-keel": {
             "options": "hosting.database.options"

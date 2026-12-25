@@ -2,14 +2,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{
-    ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select,
 };
 use keel::sdk::serde_json::{self, Map};
 use keel::sdk::system::Texts;
+use keel_dbclient::api::Rights;
 use keel_hosting_users::api::{HostingUser, HostingUsers};
 
 use crate::databases::MANAGE;
-use crate::grant::{self, ALL};
+use crate::grant::ALL;
 use crate::road::Engine;
 use crate::server::{self, LOCAL, VIA_NETWORK};
 use crate::{FEATURE, database, login, logins, servers};
@@ -21,7 +22,8 @@ const FIELD_SERVER: &str = "server";
 const FIELD_OWNER: &str = "owner";
 const FIELD_EXISTING: &str = "existing";
 const FIELD_RIGHTS: &str = "rights";
-const RIGHTS: [&str; 3] = ["read", "write", "change"];
+const READ: &str = "read";
+const WRITE: &str = "write";
 const CHANGE: &str = "change";
 const ROW_DATABASE: &str = "database";
 const OWNED_HERE: &str = "hosting.database.hint.owned_here";
@@ -44,6 +46,22 @@ struct Changed {
 struct Narrowed {
     values: Map<String, Value>,
     options: BTreeMap<String, Vec<Choice>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    more: BTreeMap<String, bool>,
+}
+
+struct Offered<M> {
+    rows: Vec<M>,
+    more: bool,
+}
+
+impl<M> Offered<M> {
+    fn nothing() -> Self {
+        Self {
+            rows: Vec::new(),
+            more: false,
+        }
+    }
 }
 
 pub(crate) async fn servers_of(
@@ -97,20 +115,25 @@ pub(crate) async fn scoped_login<P>(
 }
 
 pub(crate) async fn owners_databases(db: &Db, login: &login::Model) -> Result<Condition> {
-    let granted: Vec<String> = grant::Entity::find()
-        .filter(grant::Column::DatabaseUserId.eq(login.id.as_str()))
-        .all(db)
-        .await?
-        .into_iter()
-        .map(|grant| grant.database_id)
+    let grants = logins::grants_of(db, &login.id).await?;
+    let held: Vec<String> = grants
+        .iter()
+        .filter(|grant| grant.rights() != Rights::NONE)
+        .map(|grant| grant.database_id.clone())
         .collect();
+    let granted = grants.into_iter().map(|grant| grant.database_id);
+    let offered = database::ready().add(
+        Condition::any()
+            .add(database::Column::UserId.eq(login.user_id.as_str()))
+            .add(database::Column::Id.is_in(granted)),
+    );
     Ok(Condition::all()
         .add(database::Column::ServerId.eq(login.server_id.as_str()))
         .add(database::Column::AccountId.eq(login.account_id.as_str()))
         .add(
             Condition::any()
-                .add(database::Column::UserId.eq(login.user_id.as_str()))
-                .add(database::Column::Id.is_in(granted)),
+                .add(offered)
+                .add(database::Column::Id.is_in(held)),
         ))
 }
 
@@ -121,20 +144,34 @@ fn prefixed(server: Option<String>, ownership: Option<String>) -> Option<String>
     }
 }
 
+fn locked_of(owned: bool, foreign: bool, usable: bool, given: Rights) -> Vec<&'static str> {
+    [
+        (READ, given.read, false),
+        (WRITE, given.write, false),
+        (CHANGE, given.change, foreign),
+    ]
+    .into_iter()
+    .filter(|(_, given, refused)| owned || *refused || !(usable || *given))
+    .map(|(right, _, _)| right)
+    .collect()
+}
+
 pub(crate) async fn database_choices<P>(
     call: &Call<P>,
     rows: Vec<database::Model>,
     narrowed: bool,
     login: Option<&login::Model>,
 ) -> Result<Vec<Choice>> {
-    let complete: BTreeSet<String> = match login {
+    let held: HashMap<String, Rights> = match login {
         Some(login) => logins::grants_of(call.db(), &login.id)
             .await?
             .into_iter()
-            .filter(|grant| grant.rights() == ALL)
-            .map(|grant| grant.database_id)
+            .map(|grant| {
+                let rights = grant.rights();
+                (grant.database_id, rights)
+            })
             .collect(),
-        None => BTreeSet::new(),
+        None => HashMap::new(),
     };
     let name = login.map(|login| login.name.as_str());
     let servers = servers_of(call.db(), rows.iter().map(|row| row.server_id.clone())).await?;
@@ -164,16 +201,15 @@ pub(crate) async fn database_choices<P>(
             .filter(|_| !narrowed && row.server_id != LOCAL)
             .map(|server| servers::shown_name(texts.as_ref(), lang, server));
         let foreign = postgresql && !database::owns_itself(&row);
-        let owned =
-            complete.contains(&row.id) && login.is_some_and(|login| logins::owns(login, &row));
+        let given = held.get(&row.id).copied().unwrap_or(Rights::NONE);
+        let owned = given == ALL && login.is_some_and(|login| logins::owns(login, &row));
+        let locked = locked_of(owned, foreign, database::usable(&row), given);
         let mut choice = Choice::new(row.id, row.name);
         if let Some(hint) = prefixed(named, ownership) {
             choice = choice.hint(hint);
         }
-        if owned {
-            choice = choice.locked(RIGHTS);
-        } else if foreign {
-            choice = choice.locked([CHANGE]);
+        if !locked.is_empty() {
+            choice = choice.locked(locked);
         }
         choices.push(choice);
     }
@@ -227,17 +263,68 @@ async fn owner_in_scope<P>(call: &Call<P>, value: &str) -> Result<Option<Hosting
     }
 }
 
+async fn offered<E>(
+    db: &Db,
+    select: Select<E>,
+    id: E::Column,
+    name: E::Column,
+    chosen: &[String],
+    limit: u64,
+) -> Result<Offered<E::Model>>
+where
+    E: EntityTrait,
+{
+    let mut rows = select
+        .clone()
+        .filter(id.is_not_in(chosen.iter().cloned()))
+        .order_by_asc(name)
+        .limit(limit + 1)
+        .all(db)
+        .await?;
+    let kept = usize::try_from(limit).unwrap_or(usize::MAX);
+    let more = rows.len() > kept;
+    rows.truncate(kept);
+    if !chosen.is_empty() {
+        rows.extend(
+            select
+                .filter(id.is_in(chosen.iter().cloned()))
+                .all(db)
+                .await?,
+        );
+    }
+    Ok(Offered { rows, more })
+}
+
+fn chosen_login(values: &Map<String, Value>) -> Vec<String> {
+    values
+        .get(FIELD_EXISTING)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .into_iter()
+        .collect()
+}
+
+fn chosen_databases(values: &Map<String, Value>) -> Vec<String> {
+    let ids: BTreeSet<&str> = values
+        .get(FIELD_RIGHTS)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row.get(ROW_DATABASE).and_then(Value::as_str))
+        .collect();
+    ids.into_iter().map(str::to_owned).collect()
+}
+
 async fn narrowed_to(
     call: &Call<Changed>,
     server: &str,
     owner: Option<&HostingUser>,
-) -> Result<(Vec<database::Model>, Vec<login::Model>)> {
+) -> Result<(Offered<database::Model>, Offered<login::Model>)> {
     let mut databases = call
         .account_scope()
         .apply(database::Entity::find())
         .filter(database::Column::ServerId.eq(server))
-        .filter(database::Column::State.eq(database::STATE_ACTIVE))
-        .filter(database::not_refused());
+        .filter(database::ready());
     let mut logins = call
         .account_scope()
         .apply(login::Entity::find())
@@ -248,18 +335,32 @@ async fn narrowed_to(
         databases = databases.filter(database::Column::UserId.eq(owner.id.to_string()));
         logins = logins.filter(login::Column::UserId.eq(owner.id.to_string()));
     }
-    Ok((
-        databases
-            .order_by_asc(database::Column::Name)
-            .limit(MAX_DATABASES)
-            .all(call.db())
-            .await?,
-        logins
-            .order_by_asc(login::Column::Name)
-            .limit(MAX_LOGINS)
-            .all(call.db())
-            .await?,
-    ))
+    let values = &call.params().values;
+    let mut databases = offered(
+        call.db(),
+        databases,
+        database::Column::Id,
+        database::Column::Name,
+        &chosen_databases(values),
+        MAX_DATABASES,
+    )
+    .await?;
+    let mut logins = offered(
+        call.db(),
+        logins,
+        login::Column::Id,
+        login::Column::Name,
+        &chosen_login(values),
+        MAX_LOGINS,
+    )
+    .await?;
+    databases
+        .rows
+        .sort_by(|left, right| left.name.cmp(&right.name));
+    logins
+        .rows
+        .sort_by(|left, right| left.name.cmp(&right.name));
+    Ok((databases, logins))
 }
 
 fn still_offered(
@@ -310,20 +411,24 @@ pub(crate) fn recompute() -> FunctionDef {
             let (databases, logins) = match text(FIELD_OWNER) {
                 Some(value) => match owner_in_scope(&call, value).await? {
                     Some(owner) => narrowed_to(&call, server, Some(&owner)).await?,
-                    None => (Vec::new(), Vec::new()),
+                    None => (Offered::nothing(), Offered::nothing()),
                 },
                 None => narrowed_to(&call, server, None).await?,
             };
             Ok(Narrowed {
-                values: still_offered(&params.values, &databases, &logins),
+                values: still_offered(&params.values, &databases.rows, &logins.rows),
+                more: BTreeMap::from([
+                    (FIELD_EXISTING.to_owned(), logins.more),
+                    (FIELD_RIGHTS.to_owned(), databases.more),
+                ]),
                 options: BTreeMap::from([
                     (
                         FIELD_EXISTING.to_owned(),
-                        login_choices(&call, logins, true).await?,
+                        login_choices(&call, logins.rows, true).await?,
                     ),
                     (
                         FIELD_RIGHTS.to_owned(),
-                        database_choices(&call, databases, true, None).await?,
+                        database_choices(&call, databases.rows, true, None).await?,
                     ),
                 ]),
             })

@@ -1537,7 +1537,10 @@ login, `DbClient` with `set_access`; the grant rows made before carry all three,
 with the role `<db>_owner`, kept in `owner_role`; change is refused with
 `hosting.database.error.change_owned` on a database that another role owns. A grant row keeps what
 was asked and says `pending`, `active` or `error` with the key of the refusal, so a right the
-server refused is never shown as given; "Apply again" (`hosting.database.user.apply`) sends every
+server refused is never shown as given. A right taken away keeps its row, with no flag set, until
+the server confirms it: `hosting.database.user.list` names and counts such a database and says
+`hosting.database.error.rights_left` in the error of a database user that has no other.
+"Apply again" (`hosting.database.user.apply`) sends every
 row once more, and a right whose database is not working turns `error` with
 `hosting.database.error.database_unusable` instead of staying `pending`. An edit that names
 neither `rights` nor `databases` leaves the rights as they are, and an edit of a database user
@@ -1550,8 +1553,13 @@ addresses with `hosting.database.error.hosts_alone`, whether the edit names its 
 
 The forms that create a database and a database user ask `hosting.database.recompute` when the server
 or the owner changes. It only reads: the database users and the databases of that server, of that
-owner and within the accounts of the caller. The form that edits a database user offers the databases
-of its owner on its server and those it already has rights on.
+owner and within the accounts of the caller, at most 200 databases and 100 database users, `more`
+saying which list was cut; what the form has already chosen is listed beyond the limit as long as it
+belongs there. The form that edits a database user offers the databases of its owner on its server
+and every one it already has a right on, in any state and without a limit. A database that is not
+working keeps its name there and has its missing rights `locked`: an edit may keep or take away the
+rights on it and answers `hosting.database.error.unready` to one that gives more. The list `rights`
+of an edit is the whole of what the login keeps, so a database left out of it loses its right.
 
 `hosting.database.create` takes a server, the hosting user, the name and, at will, a new database
 user or an existing one with its three flags. Both limits are checked under the lock of the

@@ -63,6 +63,12 @@ pub(crate) fn not_refused() -> Condition {
         .add(Column::OnHost.eq(true))
 }
 
+pub(crate) fn ready() -> Condition {
+    Condition::all()
+        .add(Column::State.eq(STATE_ACTIVE))
+        .add(not_refused())
+}
+
 pub(crate) fn usable(row: &Model) -> bool {
     row.state == STATE_ACTIVE && row.on_host != Some(false)
 }

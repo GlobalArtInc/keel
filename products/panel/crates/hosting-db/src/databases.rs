@@ -436,19 +436,16 @@ pub(crate) fn options() -> FunctionDef {
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();
             let limit = query.limit.clamp(1, MAX_OPTIONS);
-            let mut select = call
-                .account_scope()
-                .apply(database::Entity::find())
-                .filter(database::Column::State.eq(database::STATE_ACTIVE))
-                .filter(database::not_refused());
+            let mut select = call.account_scope().apply(database::Entity::find());
             let server = query.scope.get(SCOPE_SERVER).and_then(Value::as_str);
             if let Some(server) = server {
                 select = select.filter(database::Column::ServerId.eq(server));
             }
             let login = choices::scoped_login(&call, &query.scope).await?;
-            if let Some(login) = &login {
-                select = select.filter(choices::owners_databases(call.db(), login).await?);
-            }
+            select = select.filter(match &login {
+                Some(login) => choices::owners_databases(call.db(), login).await?,
+                None => database::ready(),
+            });
             if !query.values.is_empty() {
                 select = select.filter(database::Column::Id.is_in(query.values.iter().cloned()));
             }

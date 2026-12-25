@@ -49,6 +49,7 @@ const PASSWORD_AGAIN: &str = "hosting.database.error.password_again";
 const ACCOUNT: &str = "hosting.database.error.account";
 pub(crate) const CHOOSE_LOGIN: &str = "hosting.database.error.choose_user";
 const NEEDED: &str = "hosting.database.error.needed";
+const RIGHTS_LEFT: &str = "hosting.database.error.rights_left";
 const OWNER_RIGHTS: &str = "hosting.database.error.owner_rights";
 const HOSTS_ALONE: &str = "hosting.database.error.hosts_alone";
 pub(crate) const PASSWORD_MIN: u32 = 8;
@@ -122,7 +123,7 @@ struct DatabaseUserEdit {
     #[schemars(with = "Vec<Id>", extend("x-keel" = json!({ "options": OPTIONS }), "x-ui" = json!({ "control": "transfer" })))]
     databases: Option<Vec<Id>>,
     #[serde(default)]
-    #[schemars(with = "Vec<RightRow>", length(max = 200), extend("x-keel" = json!({ "options": OPTIONS }), "x-ui" = json!({ "control": "matrix", "help": "hosting.database.user.hint.rights" })))]
+    #[schemars(with = "Vec<RightRow>", extend("x-keel" = json!({ "options": OPTIONS }), "x-ui" = json!({ "control": "matrix", "help": "hosting.database.user.hint.rights" })))]
     rights: Option<Vec<RightRow>>,
 }
 
@@ -161,6 +162,18 @@ struct DatabaseUserView {
     grants: Vec<GrantView>,
     identity: String,
     reach: String,
+}
+
+#[derive(Default)]
+struct Granted {
+    names: Vec<String>,
+    left: Vec<String>,
+}
+
+impl Granted {
+    fn unconfirmed(&self) -> Option<String> {
+        (!self.left.is_empty()).then(|| format!("{RIGHTS_LEFT}: {}", self.left.join(", ")))
+    }
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -266,12 +279,13 @@ impl ListSource for Listing {
             data: page
                 .data
                 .into_iter()
-                .map(|row| {
-                    let names = granted.remove(&row.id).unwrap_or_default();
+                .map(|mut row| {
+                    let held = granted.remove(&row.id).unwrap_or_default();
+                    row.error = row.error.or_else(|| held.unconfirmed());
                     LoginRow {
                         owner: owners.get(&row.user_id).cloned(),
-                        count: names.len() as u64,
-                        databases: names,
+                        count: held.names.len() as u64,
+                        databases: held.names,
                         addresses: (!row.hosts.is_empty()).then(|| row.hosts.join(", ")),
                         detail: row.detail.clone().filter(|_| admin),
                         row,
@@ -287,7 +301,7 @@ impl ListSource for Listing {
     }
 }
 
-async fn granted_names(db: &Db, logins: &[login::Model]) -> Result<HashMap<String, Vec<String>>> {
+async fn granted_names(db: &Db, logins: &[login::Model]) -> Result<HashMap<String, Granted>> {
     if logins.is_empty() {
         return Ok(HashMap::new());
     }
@@ -302,20 +316,21 @@ async fn granted_names(db: &Db, logins: &[login::Model]) -> Result<HashMap<Strin
         .into_iter()
         .map(|row| (row.id, row.name))
         .collect();
-    let mut names: HashMap<String, Vec<String>> = HashMap::new();
+    let mut names: HashMap<String, Granted> = HashMap::new();
     for grant in grants {
-        if grant.rights() == Rights::NONE {
+        let Some(name) = databases.get(&grant.database_id) else {
             continue;
-        }
-        if let Some(name) = databases.get(&grant.database_id) {
-            names
-                .entry(grant.database_user_id)
-                .or_default()
-                .push(name.clone());
+        };
+        let unconfirmed = grant.rights() == Rights::NONE && grant.state != grant::STATE_PENDING;
+        let held = names.entry(grant.database_user_id).or_default();
+        held.names.push(name.clone());
+        if unconfirmed {
+            held.left.push(name.clone());
         }
     }
     for held in names.values_mut() {
-        held.sort();
+        held.names.sort();
+        held.left.sort();
     }
     Ok(names)
 }
@@ -601,6 +616,7 @@ pub(crate) fn create() -> FunctionDef {
                 field_of(&params.rights),
             )
             .await?;
+            refuse_unready(&held, &wanted, &[], field_of(&params.rights))?;
             refuse_changes(&place, &held, &wanted, None)?;
             let now = call.require::<dyn Clock>()?.now();
             let row = fresh.insert(tx, &place, &account, &owner.id, now).await?;
@@ -655,6 +671,7 @@ pub(crate) fn edit() -> FunctionDef {
             let moved = hosts.as_ref().is_some_and(|hosts| *hosts != current.hosts);
             let rows = grants_of(tx, &current.id).await?;
             let (touched, revoked) = if given {
+                refuse_unready(&held, &wanted, &rows, field_of(rights))?;
                 refuse_changes(&place, &held, &wanted, Some(&current))?;
                 refuse_owner_rights(tx, &current, &rows, &wanted, field_of(rights)).await?;
                 diff(&rows, &wanted)
@@ -675,12 +692,15 @@ pub(crate) fn edit() -> FunctionDef {
             } else if !login::usable(&current) && !sheds_only {
                 return Err(KeelError::conflict(REPAIR_FIRST).param("name", current.name.as_str()));
             }
-            if moved
-                && !place.remote()
-                && wanted.is_empty()
-                && (given || !reaches_a_database(tx, &rows).await?)
-            {
-                return Err(KeelError::validation(HOSTS_ALONE).field("hosts"));
+            if moved && !place.remote() {
+                let reaches = if given {
+                    held.iter().any(database::usable)
+                } else {
+                    reaches_a_database(tx, &rows).await?
+                };
+                if !reaches {
+                    return Err(KeelError::validation(HOSTS_ALONE).field("hosts"));
+                }
             }
             for asked in wanted
                 .iter()
@@ -1085,12 +1105,37 @@ async fn own_databases<C: ConnectionTrait>(
     if rows.len() != ids.len() {
         return Err(KeelError::validation(FOREIGN).field(field));
     }
-    if let Some(row) = rows.iter().find(|row| !database::usable(row)) {
-        return Err(KeelError::validation(UNREADY)
-            .field(field)
-            .param("name", row.name.as_str()));
-    }
     Ok(rows)
+}
+
+fn refuse_unready(
+    held: &[database::Model],
+    wanted: &[Asked],
+    rows: &[grant::Model],
+    field: &str,
+) -> Result<()> {
+    let refused = held
+        .iter()
+        .filter(|base| !database::usable(base))
+        .find(|base| {
+            let given = rows
+                .iter()
+                .find(|row| row.database_id == base.id)
+                .map_or(Rights::NONE, grant::Model::rights);
+            wanted
+                .iter()
+                .any(|asked| asked.database == base.id && exceeds(asked.rights, given))
+        });
+    match refused {
+        Some(base) => Err(KeelError::validation(UNREADY)
+            .field(field)
+            .param("name", base.name.as_str())),
+        None => Ok(()),
+    }
+}
+
+fn exceeds(asked: Rights, given: Rights) -> bool {
+    (asked.read && !given.read) || (asked.write && !given.write) || (asked.change && !given.change)
 }
 
 async fn hold_databases<C: ConnectionTrait>(db: &C, account: &Id, ids: &[String]) -> Result<()> {
