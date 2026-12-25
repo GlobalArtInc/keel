@@ -1141,8 +1141,8 @@ translate in a served language, a derived key satisfied by its own entry or by `
 `keel-dev i18n extract` writes the catalogue of the dump split per project, the file that seeds
 a project. The dictionaries in the repository are the per-language source, edited there between
 pulls; the freeze's `en` check catches a key without any entry.
-A prefix listed in `retired` belongs to a module that left the build; the pull skips its keys,
-so older versions can still be rebuilt.
+A prefix or a key listed in `retired` belongs to a module that left the build or moved to another
+project; the pull skips its keys, so older versions can still be rebuilt.
 
 `phx.*` is the namespace reserved for `PHX_LABELS`: the labels phoenix-ui components render
 themselves (table chrome, pagination, dialogs) come through the same bundles and are bridged into
