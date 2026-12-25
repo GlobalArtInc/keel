@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use keel_sdk::async_trait::async_trait;
 use keel_sdk::chrono::{DateTime, Duration, Utc};
@@ -14,6 +14,9 @@ use super::policy::{SETTING_RATE_GUEST_PER_MINUTE, lockout_policy};
 pub const GUEST_PER_MINUTE: u32 = 30;
 pub const LOCKOUT_THRESHOLD: u32 = 5;
 pub const LOCKOUT_MINUTES: i64 = 15;
+
+const PROVIDER_FUNCTIONS: &str = "auth.provider.";
+const PASSKEY_FUNCTIONS: [&str; 2] = ["auth.passkey.challenge", "auth.passkey.verify"];
 
 #[derive(Default)]
 pub struct RateLimit {
@@ -51,14 +54,14 @@ impl RateLimit {
         self.buckets
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .get(&ip.to_canonical())
+            .get(&network(ip))
             .is_some_and(|bucket| bucket.refill_at > now && bucket.tokens == 0)
     }
 
     pub fn admit(&self, ip: IpAddr, now: DateTime<Utc>, limit: u32) -> bool {
         let mut buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
         buckets.retain(|_, bucket| bucket.refill_at > now);
-        let bucket = buckets.entry(ip.to_canonical()).or_insert(Bucket {
+        let bucket = buckets.entry(network(ip)).or_insert(Bucket {
             tokens: limit,
             refill_at: now + Duration::minutes(1),
         });
@@ -70,10 +73,16 @@ impl RateLimit {
     }
 }
 
+fn counted(function: &str, level: Level) -> bool {
+    level == Level::Guest
+        || function.starts_with(PROVIDER_FUNCTIONS)
+        || PASSKEY_FUNCTIONS.contains(&function)
+}
+
 #[async_trait]
 impl Guard for RateLimit {
-    async fn check(&self, _: &str, call: &Call<Value>) -> Result<()> {
-        if call.principal().level != Level::Guest {
+    async fn check(&self, function: &str, call: &Call<Value>) -> Result<()> {
+        if !counted(function, call.principal().level) {
             return Ok(());
         }
         let Some(ip) = call.client().and_then(|client| client.ip) else {
@@ -91,7 +100,13 @@ impl Guard for RateLimit {
 
 #[derive(Default)]
 pub struct Lockout {
-    pairs: Mutex<HashMap<Pair, Failures>>,
+    counts: Mutex<Counts>,
+}
+
+#[derive(Default)]
+struct Counts {
+    failures: HashMap<Pair, Failures>,
+    held: HashMap<Pair, u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -103,6 +118,33 @@ struct Pair {
 struct Failures {
     count: u32,
     until: DateTime<Utc>,
+}
+
+#[must_use]
+pub struct Attempt<'a> {
+    lockout: &'a Lockout,
+    pair: Pair,
+    now: DateTime<Utc>,
+    policy: LockoutPolicy,
+}
+
+impl Attempt<'_> {
+    pub fn failed(self) {
+        let Pair { login, ip } = &self.pair;
+        self.lockout.failed(login, *ip, self.now, self.policy);
+    }
+}
+
+impl Drop for Attempt<'_> {
+    fn drop(&mut self) {
+        let mut counts = self.lockout.counts();
+        if let Some(held) = counts.held.get_mut(&self.pair) {
+            *held = held.saturating_sub(1);
+            if *held == 0 {
+                counts.held.remove(&self.pair);
+            }
+        }
+    }
 }
 
 impl LockoutPolicy {
@@ -125,11 +167,12 @@ impl Lockout {
         Self::default()
     }
 
+    fn counts(&self) -> MutexGuard<'_, Counts> {
+        self.counts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub fn len(&self) -> usize {
-        self.pairs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len()
+        self.counts().failures.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -143,9 +186,10 @@ impl Lockout {
         now: DateTime<Utc>,
         policy: LockoutPolicy,
     ) -> bool {
-        let mut pairs = self.pairs.lock().unwrap_or_else(PoisonError::into_inner);
-        pairs.retain(|_, failures| failures.until > now);
-        pairs
+        let mut counts = self.counts();
+        counts.failures.retain(|_, failures| failures.until > now);
+        counts
+            .failures
             .get(&pair(login, ip))
             .is_some_and(|failures| failures.count >= policy.threshold)
     }
@@ -157,9 +201,9 @@ impl Lockout {
         now: DateTime<Utc>,
         policy: LockoutPolicy,
     ) {
-        let mut pairs = self.pairs.lock().unwrap_or_else(PoisonError::into_inner);
-        pairs.retain(|_, failures| failures.until > now);
-        let failures = pairs.entry(pair(login, ip)).or_insert(Failures {
+        let mut counts = self.counts();
+        counts.failures.retain(|_, failures| failures.until > now);
+        let failures = counts.failures.entry(pair(login, ip)).or_insert(Failures {
             count: 0,
             until: now + policy.window,
         });
@@ -183,18 +227,53 @@ impl Lockout {
         Ok(policy)
     }
 
+    pub fn hold(
+        &self,
+        login: &str,
+        ip: Option<IpAddr>,
+        now: DateTime<Utc>,
+        policy: LockoutPolicy,
+    ) -> Option<Attempt<'_>> {
+        let pair = pair(login, ip);
+        let mut counts = self.counts();
+        counts.failures.retain(|_, failures| failures.until > now);
+        let failed = counts
+            .failures
+            .get(&pair)
+            .map_or(0, |failures| failures.count);
+        let held = counts.held.get(&pair).copied().unwrap_or_default();
+        if failed.saturating_add(held) >= policy.threshold.max(1) {
+            return None;
+        }
+        *counts.held.entry(pair.clone()).or_default() += 1;
+        Some(Attempt {
+            lockout: self,
+            pair,
+            now,
+            policy,
+        })
+    }
+
+    pub async fn attempt<P>(
+        &self,
+        call: &Call<P>,
+        login: &str,
+        ip: Option<IpAddr>,
+        now: DateTime<Utc>,
+    ) -> Result<Attempt<'_>> {
+        let policy = lockout_policy(call).await?;
+        self.hold(login, ip, now, policy).ok_or_else(locked)
+    }
+
     pub fn succeeded(&self, login: &str, ip: Option<IpAddr>) {
-        self.pairs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&pair(login, ip));
+        self.counts().failures.remove(&pair(login, ip));
     }
 
     pub fn unlock(&self, login: &str) -> usize {
-        let mut pairs = self.pairs.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = pairs.len();
-        pairs.retain(|pair, _| pair.login != login);
-        before - pairs.len()
+        let mut counts = self.counts();
+        let before = counts.failures.len();
+        counts.failures.retain(|pair, _| pair.login != login);
+        before - counts.failures.len()
     }
 }
 
@@ -267,6 +346,37 @@ mod tests {
     }
 
     #[test]
+    fn two_addresses_of_one_slash_64_share_a_bucket_and_another_network_has_its_own() {
+        let limit = RateLimit::new();
+        let now = at("2026-09-13T10:00:00Z");
+        assert!(limit.admit(ip("2001:db8:1:2::1"), now, 2));
+        assert!(limit.admit(ip("2001:db8:1:2:ffff::9"), now, 2));
+        assert!(!limit.admit(ip("2001:db8:1:2::3"), now, 2));
+        assert!(limit.exhausted(ip("2001:db8:1:2::4"), now));
+        assert!(!limit.exhausted(ip("2001:db8:1:3::1"), now));
+        assert!(limit.admit(ip("2001:db8:1:3::1"), now, 2));
+        assert_eq!(limit.len(), 2);
+    }
+
+    #[test]
+    fn a_guest_is_counted_everywhere_and_a_signed_in_caller_only_where_a_sign_in_is_proven() {
+        for function in [
+            "auth.provider.begin",
+            "auth.passkey.challenge",
+            "auth.passkey.verify",
+        ] {
+            assert!(counted(function, Level::Guest), "{function}");
+            assert!(counted(function, Level::User), "{function}");
+            assert!(counted(function, Level::Owner), "{function}");
+        }
+        for function in ["auth.login", "auth.passkey.verify.more", "auth.providers"] {
+            assert!(counted(function, Level::Guest), "{function}");
+            assert!(!counted(function, Level::Service), "{function}");
+            assert!(!counted(function, Level::User), "{function}");
+        }
+    }
+
+    #[test]
     fn five_failures_lock_a_pair_for_the_window_and_the_pair_alone() {
         let lockout = Lockout::new();
         let policy = LockoutPolicy::default();
@@ -316,6 +426,30 @@ mod tests {
         assert_eq!(lockout.unlock("a1"), 0);
         assert!(!lockout.is_empty());
         assert_eq!(locked().key(), "auth.error.locked");
+    }
+
+    #[test]
+    fn attempts_under_way_count_with_the_failures_and_leave_nothing_behind() {
+        let lockout = Lockout::new();
+        let policy = LockoutPolicy::new(2, 15);
+        let now = at("2026-09-13T10:00:00Z");
+        let hold = || lockout.hold("a1", None, now, policy);
+        let first = hold().expect("a place");
+        let second = hold().expect("a place");
+        assert!(hold().is_none());
+        assert!(lockout.hold("a2", None, now, policy).is_some());
+        assert!(!lockout.locked("a1", None, now, policy));
+        drop(second);
+        hold().expect("the place is free again").failed();
+        assert_eq!(lockout.len(), 1);
+        assert!(hold().is_none());
+        drop(first);
+        hold().expect("one failure leaves one place").failed();
+        assert!(hold().is_none());
+        assert!(lockout.locked("a1", None, now, policy));
+        assert!(lockout.counts().held.is_empty());
+        let unset = LockoutPolicy::new(0, 15);
+        assert!(lockout.hold("a2", None, now, unset).is_some());
     }
 
     #[test]

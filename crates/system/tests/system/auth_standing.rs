@@ -570,7 +570,7 @@ async fn a_principal_changing_its_own_password_keeps_the_delegated_child_of_the_
     harness.finish().await;
 }
 
-async fn lock_waits(harness: &Harness) -> usize {
+pub(crate) async fn lock_waits(harness: &Harness) -> usize {
     rows(
         harness,
         "SELECT count(*)::text FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
@@ -639,6 +639,20 @@ async fn a_sign_in_or_a_change_that_checked_a_hash_replaced_before_its_lock_is_r
     );
     refused(&late, 401, "auth.error.credentials");
     assert_eq!(as_whom(&http, &session).await.as_deref(), Some("a1"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_address_is_not_set_with_a_password_replaced_before_the_write() {
+    let (harness, http) = boot().await;
+    let session = signed_in(&http, Who::A1).await;
+    let held = replaced_under_a_lock(&harness, Who::A1).await;
+    let params = json!({ "value": "a1@example.org", "current": PASSWORD });
+    let (late, ()) = tokio::join!(call(&http, &session, "auth.address.set", params), async {
+        until_waiting(&harness).await;
+        commit(held).await;
+    });
+    refused(&late, 401, "auth.error.credentials");
     harness.finish().await;
 }
 

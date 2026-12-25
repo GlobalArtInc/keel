@@ -13,6 +13,7 @@ mod key;
 mod lifecycle;
 mod limits;
 mod mail;
+mod own;
 mod password;
 mod policy;
 mod reach;
@@ -163,7 +164,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(PrincipalLifecycle::new().on_delete(lifecycle::forget_principals))
         .guard(ip_rules.clone())
         .guard(rate_limit)
-        .function(functions::password_set(passwords.clone()))
+        .function(functions::password_set(passwords.clone(), lockout.clone()))
         .function(functions::login(state.clone(), lockout.clone()))
         .function(functions::logout())
         .function(functions::unlock(lockout.clone()))
@@ -172,8 +173,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(token::functions::revoke_function())
         .function(totp::functions::enroll())
         .function(totp::functions::confirm())
-        .function(totp::functions::disable())
-        .function(totp::functions::verify(attempts, lockout))
+        .function(totp::functions::disable(lockout.clone()))
+        .function(totp::functions::verify(attempts, lockout.clone()))
         .function(su::su())
         .function(su::exit())
         .function(key::functions::issue())
@@ -199,7 +200,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(reset::functions::confirm(passwords.clone()))
         .function(reset::functions::invite())
         .function(address::functions::get())
-        .function(address::functions::set(passwords.clone()))
+        .function(address::functions::set(passwords.clone(), lockout))
         .function(address::functions::verify())
         .permission(reach::PASSWORD_MANAGE, &[Level::User, Level::Reseller])
         .permission(TOKEN_READ, &[Level::User, Level::Reseller])
@@ -482,7 +483,14 @@ mod tests {
             .of::<MailTemplate>()
             .map(MailTemplate::id)
             .collect();
-        assert_eq!(templates, [mail::RESET_TEMPLATE, mail::VERIFY_TEMPLATE]);
+        assert_eq!(
+            templates,
+            [
+                mail::RESET_TEMPLATE,
+                mail::VERIFY_TEMPLATE,
+                mail::CHANGED_TEMPLATE
+            ]
+        );
         assert!(registrations.provides.get::<dyn AddressSource>().is_some());
         assert!(
             registrations

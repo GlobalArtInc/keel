@@ -11,7 +11,7 @@ use super::limits::Lockout;
 use super::mail::{self, Purpose};
 use super::password::{self, Passwords, check_policy, credentials};
 use super::reach::{self, PASSWORD_MANAGE, PASSWORD_SET};
-use super::{State, policy, session, standing, totp};
+use super::{State, own, policy, session, standing, totp};
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde")]
@@ -101,7 +101,7 @@ pub struct Unlocked {
     pub cleared: u32,
 }
 
-pub fn password_set(passwords: Arc<Passwords>) -> FunctionDef {
+pub fn password_set(passwords: Arc<Passwords>, lockout: Arc<Lockout>) -> FunctionDef {
     function::<PasswordSet, PasswordChanged>(PASSWORD_SET)
         .kind(Kind::Form)
         .access(Level::User, PASSWORD_MANAGE)
@@ -109,6 +109,7 @@ pub fn password_set(passwords: Arc<Passwords>) -> FunctionDef {
         .ui(Form::new("auth.password.set.title").page("main", ["principal", "current", "password"]))
         .handler(move |call: Call<PasswordSet>| {
             let passwords = passwords.clone();
+            let lockout = lockout.clone();
             async move {
                 let params = call.params();
                 let (target, login) = match params.principal {
@@ -122,7 +123,10 @@ pub fn password_set(passwords: Arc<Passwords>) -> FunctionDef {
                 check_policy(&params.password, &login, policy::min_length(&call).await?)?;
                 let verified = match params.principal {
                     Some(_) => None,
-                    None => Some(verify_current(&call, &passwords).await?),
+                    None => {
+                        let current = params.current.as_ref();
+                        Some(own::password(&call, &passwords, &lockout, current).await?)
+                    }
                 };
                 let hash = passwords.hash(&params.password).await?;
                 let tx = call.tx()?;
@@ -154,18 +158,10 @@ pub(super) async fn retire_password(
     keep: Option<&str>,
 ) -> Result<()> {
     mail::consume_all(tx, Purpose::Reset, principal, now).await?;
+    mail::consume_all(tx, Purpose::Verify, principal, now).await?;
     totp::challenge::void_of(tx, principal, now).await?;
     session::revoke_held(tx, principal, now, reason, keep).await?;
     Ok(())
-}
-
-async fn verify_current(call: &Call<PasswordSet>, passwords: &Passwords) -> Result<String> {
-    let Some(current) = &call.params().current else {
-        return Err(KeelError::validation("auth.error.current_required").field("current"));
-    };
-    passwords
-        .current(call.principal().id, current, call.db())
-        .await
 }
 
 async fn login_of<P>(call: &Call<P>, id: Id) -> Result<String> {

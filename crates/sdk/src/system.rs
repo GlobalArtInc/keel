@@ -285,6 +285,14 @@ pub struct Address {
 #[async_trait]
 pub trait AddressSource: Send + Sync {
     async fn email(&self, principal: Id, db: &Db) -> Result<Option<Address>>;
+
+    async fn last_confirmed(&self, principal: Id, db: &Db) -> Result<Option<String>> {
+        Ok(self
+            .email(principal, db)
+            .await?
+            .filter(|address| address.verified)
+            .map(|address| address.value))
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
+use futures::future::join_all;
 use keel_sdk::chrono::Duration;
 use keel_sdk::prelude::*;
+use keel_sdk::sea_orm::{ConnectionTrait, TransactionTrait};
 use keel_sdk::system::Client;
 use keel_system::auth::api::{Lockout, RateLimit};
 use keel_system::auth::{
@@ -11,6 +13,8 @@ use keel_system::auth::{
 use keel_testkit::{
     CallOptions, ErrorCode, Harness, PRINCIPAL_HEADER, Reply, TestHttp, Who, tokio,
 };
+
+use super::auth_standing::lock_waits;
 
 const PASSWORD: &str = "correct-horse";
 const ATTACKER: &str = "10.1.1.1";
@@ -318,6 +322,157 @@ async fn a_new_challenge_does_not_reset_the_wrong_code_count_of_the_pair() {
     assert_eq!(accepted.status(), 200, "{:?}", accepted.error());
     assert_eq!(state_of(&accepted), "authenticated");
     assert_eq!(lockout(&harness).len(), 1);
+    harness.finish().await;
+}
+
+async fn own_from(harness: &Harness, ip: &str, func: &str, params: Value) -> Reply {
+    harness
+        .call_with(harness.principal(Who::A1), func, params, from(ip))
+        .await
+}
+
+#[tokio::test]
+async fn five_wrong_current_passwords_lock_the_own_changes_from_everywhere_and_not_the_sign_in() {
+    let harness = boot().await;
+    let address = |current: &str| json!({ "value": "a1@example.org", "current": current });
+    let password = || json!({ "current": PASSWORD, "password": "battery-staple" });
+    for _ in 0..LOCKOUT_THRESHOLD {
+        let wrong = own_from(&harness, ATTACKER, "auth.address.set", address("wrong")).await;
+        refused(
+            &wrong,
+            401,
+            ErrorCode::Unauthenticated,
+            "auth.error.credentials",
+        );
+    }
+    for (func, params) in [
+        ("auth.address.set", address(PASSWORD)),
+        ("auth.password.set", password()),
+    ] {
+        for ip in [ATTACKER, LOCAL] {
+            let locked = own_from(&harness, ip, func, params.clone()).await;
+            refused(&locked, 403, ErrorCode::Forbidden, "auth.error.locked");
+        }
+    }
+    let form = login_from(&harness, ATTACKER, "a1", PASSWORD).await;
+    assert_eq!(state_of(&form), "authenticated");
+    let unlocked = harness
+        .call(Who::Admin, "auth.unlock", json!({ "login": "a1" }))
+        .await;
+    assert_eq!(
+        unlocked.data(),
+        Some(&json!({ "login": "a1", "cleared": 1 }))
+    );
+    let changed = own_from(&harness, ATTACKER, "auth.password.set", password()).await;
+    assert_eq!(changed.status(), 200, "{:?}", changed.error());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn wrong_current_passwords_sent_at_once_are_answered_no_more_often_than_the_threshold() {
+    let harness = boot().await;
+    let answers = join_all((0..20).map(|_| {
+        let params = json!({ "value": "a1@example.org", "current": "wrong" });
+        own_from(&harness, ATTACKER, "auth.address.set", params)
+    }))
+    .await;
+    let (wrong, rest): (Vec<_>, Vec<_>) = answers
+        .iter()
+        .map(|reply| reply.error().expect("refused").key.as_str())
+        .partition(|key| *key == "auth.error.credentials");
+    assert!((1..=LOCKOUT_THRESHOLD as usize).contains(&wrong.len()));
+    assert!(
+        rest.iter().all(|key| *key == "auth.error.locked"),
+        "{rest:?}"
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_attempt_under_way_holds_its_place_and_a_cancelled_one_gives_it_back() {
+    let harness = boot().await;
+    let change = || {
+        let params = json!({ "current": PASSWORD, "password": "battery-staple" });
+        own_from(&harness, ATTACKER, "auth.password.set", params)
+    };
+    let held = harness.db().begin().await.expect("a transaction");
+    held.execute_unprepared("LOCK TABLE auth_password IN ACCESS EXCLUSIVE MODE")
+        .await
+        .expect("the passwords are held");
+    {
+        let under_way = join_all((0..LOCKOUT_THRESHOLD).map(|_| change()));
+        let all_wait = async {
+            while lock_waits(&harness).await < LOCKOUT_THRESHOLD as usize {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        tokio::pin!(under_way);
+        tokio::select! {
+            answers = &mut under_way => panic!("{} calls did not wait", answers.len()),
+            waited = tokio::time::timeout(std::time::Duration::from_secs(30), all_wait) => {
+                waited.expect("every call waits for its password");
+            }
+        }
+        let sixth = change().await;
+        refused(&sixth, 403, ErrorCode::Forbidden, "auth.error.locked");
+    }
+    held.rollback().await.expect("the passwords are let go");
+    let changed = change().await;
+    assert_eq!(changed.status(), 200, "{:?}", changed.error());
+    assert!(lockout(&harness).is_empty());
+    harness.finish().await;
+}
+
+#[cfg(feature = "settings")]
+#[tokio::test]
+async fn five_wrong_codes_lock_the_own_changes_and_a_right_password_between_them_clears_nothing() {
+    let harness = Harness::new()
+        .module(&MODULE)
+        .module(&keel_system::settings::MODULE)
+        .boot()
+        .await;
+    for (func, params) in [
+        (
+            "settings.set",
+            json!({ "key": keel_system::auth::SETTING_SHELL_URL, "value": "https://panel.example.org" }),
+        ),
+        (
+            "auth.password.set",
+            json!({ "principal": harness.principal(Who::A1).id, "password": PASSWORD }),
+        ),
+    ] {
+        let reply = harness.call(Who::Admin, func, params).await;
+        assert!(reply.data().is_some(), "{func}: {:?}", reply.error());
+    }
+    let secret = enroll_a1(&harness).await;
+    let disable = async |code: &str| {
+        own_from(
+            &harness,
+            LOCAL,
+            "auth.totp.disable",
+            json!({ "code": code }),
+        )
+        .await
+    };
+    for attempt in 1..=LOCKOUT_THRESHOLD {
+        let wrong = disable("000000").await;
+        assert_eq!(wrong.status(), 422, "{attempt}: {:?}", wrong.envelope);
+        if attempt < LOCKOUT_THRESHOLD {
+            let params = json!({ "value": format!("a{attempt}@example.org"), "current": PASSWORD });
+            let set = own_from(&harness, LOCAL, "auth.address.set", params).await;
+            assert_eq!(set.status(), 200, "{attempt}: {:?}", set.error());
+        }
+    }
+    harness
+        .clock()
+        .advance(Duration::seconds(TOTP_STEP_SECONDS));
+    let right = totp_code(&secret, totp_step(harness.clock().now())).expect("a code");
+    let locked = disable(&right).await;
+    refused(&locked, 403, ErrorCode::Forbidden, "auth.error.locked");
+    harness.clock().advance(Duration::minutes(LOCKOUT_MINUTES));
+    let right = totp_code(&secret, totp_step(harness.clock().now())).expect("a code");
+    let disabled = disable(&right).await;
+    assert_eq!(disabled.status(), 200, "{:?}", disabled.error());
     harness.finish().await;
 }
 

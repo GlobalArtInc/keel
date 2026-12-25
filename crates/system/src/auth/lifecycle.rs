@@ -6,8 +6,9 @@ use super::session;
 struct Credentials {
     hold: &'static str,
     links: [&'static str; 2],
+    challenges: &'static str,
     unpoint: &'static str,
-    remove: [&'static str; 10],
+    remove: [&'static str; 9],
     unsign: &'static str,
 }
 
@@ -42,6 +43,7 @@ macro_rules! credentials {
                 concat!("DELETE FROM auth_identity WHERE principal_id", $held),
                 concat!("DELETE FROM auth_passkey WHERE principal_id", $held),
             ],
+            challenges: concat!("DELETE FROM auth_login_challenge WHERE principal_id", $held),
             unpoint: concat!(
                 doomed!($account, $held),
                 "UPDATE auth_session SET su_id_hash = NULL",
@@ -75,7 +77,6 @@ macro_rules! credentials {
                     "principal_id",
                     $held
                 ),
-                concat!("DELETE FROM auth_login_challenge WHERE principal_id", $held),
                 concat!("DELETE FROM auth_mail_token WHERE principal_id", $held),
                 concat!("DELETE FROM auth_recovery_code WHERE principal_id", $held),
                 concat!("DELETE FROM auth_totp WHERE principal_id", $held),
@@ -188,6 +189,7 @@ async fn remove(
     for sql in credentials.links {
         removed += run(tx, sql, &of).await?;
     }
+    removed += run(tx, credentials.challenges, &of).await?;
     run(tx, credentials.unpoint, &of).await?;
     for sql in credentials.remove {
         removed += run(tx, sql, &of).await?;

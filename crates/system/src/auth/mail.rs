@@ -16,10 +16,12 @@ pub const RESET_PREFIX: &str = "kpr_";
 const VERIFY_PREFIX: &str = "kav_";
 pub const RESET_TEMPLATE: &str = "auth.password.reset";
 pub const VERIFY_TEMPLATE: &str = "auth.address.verify";
+pub const CHANGED_TEMPLATE: &str = "auth.address.changed";
 const SEND_TO: &str = "notify.send_to";
 pub const SETTING_SHELL_URL: &str = "auth.shell_url";
 const TOKEN_LEN: usize = 32;
 const SENDER_LOGIN: &str = "owner";
+const MOMENT_FORMAT: &str = "%Y-%m-%d %H:%M UTC";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
@@ -158,6 +160,10 @@ pub fn link(base: &str, purpose: Purpose, token: &Secret) -> String {
     format!("{base}{}?token={}", purpose.path(), token.expose())
 }
 
+pub fn moment(at: DateTime<Utc>) -> String {
+    at.format(MOMENT_FORMAT).to_string()
+}
+
 pub async fn send(
     caller: &dyn Caller,
     principal: Id,
@@ -165,18 +171,39 @@ pub async fn send(
     params: Value,
     unverified: bool,
 ) -> Result<()> {
+    hand_over(
+        caller,
+        json!({
+            "principal": principal,
+            "template": template,
+            "params": params,
+            "unverified": unverified,
+        }),
+    )
+    .await
+}
+
+pub async fn notice(
+    caller: &dyn Caller,
+    principal: Id,
+    template: &str,
+    params: Value,
+) -> Result<()> {
+    hand_over(
+        caller,
+        json!({
+            "principal": principal,
+            "template": template,
+            "params": params,
+            "lastConfirmed": true,
+        }),
+    )
+    .await
+}
+
+async fn hand_over(caller: &dyn Caller, letter: Value) -> Result<()> {
     caller
-        .call(
-            sender(),
-            SEND_TO,
-            json!({
-                "principal": principal,
-                "template": template,
-                "params": params,
-                "unverified": unverified,
-            }),
-            CallerOptions::default(),
-        )
+        .call(sender(), SEND_TO, letter, CallerOptions::default())
         .await?;
     Ok(())
 }
@@ -198,7 +225,7 @@ fn sender() -> Principal {
     }
 }
 
-pub fn templates() -> [MailTemplate; 2] {
+pub fn templates() -> [MailTemplate; 3] {
     [
         MailTemplate::new(
             RESET_TEMPLATE,
@@ -219,6 +246,16 @@ pub fn templates() -> [MailTemplate; 2] {
             "ru",
             include_str!("../../templates/auth/address_verify.ru.subject.txt"),
             include_str!("../../templates/auth/address_verify.ru.body.txt"),
+        ),
+        MailTemplate::new(
+            CHANGED_TEMPLATE,
+            include_str!("../../templates/auth/address_changed.en.subject.txt"),
+            include_str!("../../templates/auth/address_changed.en.body.txt"),
+        )
+        .lang(
+            "ru",
+            include_str!("../../templates/auth/address_changed.ru.subject.txt"),
+            include_str!("../../templates/auth/address_changed.ru.body.txt"),
         ),
     ]
 }
@@ -263,13 +300,16 @@ mod tests {
         );
         assert_eq!(sender().via, Via::Internal);
         let templates = templates();
-        assert_eq!(templates[0].id(), RESET_TEMPLATE);
-        assert_eq!(templates[1].id(), VERIFY_TEMPLATE);
-        for template in &templates {
+        for (template, id, named) in [
+            (&templates[0], RESET_TEMPLATE, "{params.link}"),
+            (&templates[1], VERIFY_TEMPLATE, "{params.link}"),
+            (&templates[2], CHANGED_TEMPLATE, "{params.address}"),
+        ] {
+            assert_eq!(template.id(), id);
             assert_eq!(template.module(), "auth");
             assert_eq!(template.languages().collect::<Vec<_>>(), ["en", "ru"]);
             for (_, text) in template.texts() {
-                assert!(text.body.contains("{params.link}"), "{}", template.id());
+                assert!(text.body.contains(named), "{id}");
             }
         }
     }

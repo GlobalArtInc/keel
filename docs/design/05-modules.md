@@ -647,11 +647,16 @@ function attribute ([06-host.md](06-host.md)).
   out of a login and the victim from another address is unaffected; failures for an unknown
   login are counted the same way, so `auth.error.locked` says nothing about whether the login
   exists; a wrong second-factor code counts as a failure of the pair; `auth.unlock { login }`
-  clears the pairs of a login. The rate limit gives every guest call from one address
-  `auth.rate.guest_per_minute` tokens a minute, `429` beyond. IP rules, `auth.ip_rule.*`, are
-  `allow | deny` rows per CIDR applying to callers at or above their level, enforced by a module
-  guard that never checks a call without a client address — the socket — which is how an
-  operator undoes a rule that locked the browser out.
+  clears the pairs of a login. A wrong current password or second-factor code given to change one's
+  own password, address or second factor is counted by the same policy per login with no address, so
+  a stolen session cannot try them without end and the sign-in form stays open; attempts under way
+  count with the failures, so sending many at once gains nothing, and time or `auth.unlock` clears
+  that count, a right answer does not. The rate limit gives every guest call
+  from one address, an IPv6 one counted by its `/64`, `auth.rate.guest_per_minute` tokens a minute,
+  `429` beyond; it counts `auth.provider.*`, `auth.passkey.challenge` and `auth.passkey.verify` at
+  every level. IP rules, `auth.ip_rule.*`, are `allow | deny` rows per CIDR applying to callers at
+  or above their level, enforced by a module guard that never checks a call without a client
+  address — the socket — which is how an operator undoes a rule that locked the browser out.
 - Password reset, since M5. An address per principal lives in `auth_principal_address`
   (principal, kind `email`, value, `verified_at`), behind the hidden `AddressSource` seam, and the
   tokens in `auth_mail_token` (the SHA-256 of a `kpr_` reset or `kav_` confirmation token, its
@@ -659,15 +664,19 @@ function attribute ([06-host.md](06-host.md)).
   `auth.address.set { principal?, value, current? }` and the guest `auth.address.verify { token }`:
   a principal setting its own address gives its current password, since the address can mail a
   reset link, and gets it unconfirmed with a `kav_` link valid for 24 hours; an admin setting
-  another principal's address confirms it at once. Both reuse `auth.password.manage`. The guest
-  `auth.password.reset.request { login }` answers `{}` whatever the login and does the lookup,
+  another principal's address confirms it at once. Both reuse `auth.password.manage`. While the new
+  address is unconfirmed the row keeps the last confirmed one in `previous`, and reset links and
+  notices go there, through `notify.send_to` with `lastConfirmed`. A principal changing its own
+  address is told of it there by the letter `auth.address.changed`: the new address, the time and
+  the client address. The guest `auth.password.reset.request { login }` answers `{}` whatever the login and does the lookup,
   the token and the mail in an after-commit hook, so neither the answer nor its timing depends on
   the login; it is limited in memory to 3 requests per login and 10 per client address an hour,
-  unknown logins counted too, `429 auth.error.reset_limited` beyond. The link goes only to a
+  unknown logins counted too, `429 auth.error.reset_limited` beyond. The link goes only to the last
   confirmed address and is valid for `auth.password.reset_minutes` (60). The guest
   `auth.password.reset.confirm { token, password }` applies the password policy, uses up every
   open reset token of the principal and revokes every session it holds or acts in; API tokens
-  stay. `auth.password.set` and `auth.address.set` also use up the open reset links.
+  stay. `auth.password.set` and `auth.address.set` also use up the open reset links, and every change
+  of a password the open confirmation links, so an address somebody else set is not confirmed later.
   `auth.password.invite { principal }`, an admin action under `auth.password.manage`, mails the
   same reset link to a principal below the caller, as `auth.address.set` judges it, and only to a
   confirmed address: one without answers `auth.error.invite_address` on `principal`, and an empty
@@ -694,12 +703,12 @@ function attribute ([06-host.md](06-host.md)).
   either commits first, and the session it opened is deleted, or finds no password row and is
   refused. New code takes the rows of `auth` in one order: `auth_password` → `auth_method` →
   `auth_identity`, `auth_passkey` → `auth_login_challenge` → `auth_session` → `auth_token` → the
-  chain of accounts. Two older paths differ within it: the retirement of a link's credentials takes
-  tokens before sessions, and the two `on_delete` handlers take challenges after both. A token keeps
-  the method its session was opened with and, in `signed_in_id`, the login that signed in, which
-  under `su` is not the one the token acts for; one minted by a token repeats both. The session or
-  the token it is minted from is held `FOR SHARE` until it is written, and one revoked meanwhile
-  answers `401`, so what ends a method also ends the tokens being minted through it.
+  chain of accounts. One older path differs within it: the retirement of a link's credentials takes
+  `auth_token`, then `auth_session`, then `auth_login_challenge`. A token keeps the method its session was opened with and, in
+  `signed_in_id`, the login that signed in, which under `su` is not the one the token acts for; one
+  minted by a token repeats both. The session or the token it is minted from is held `FOR SHARE`
+  until it is written, and one revoked meanwhile answers `401`, so what ends a method also ends the
+  tokens being minted through it.
   A principal of an account out of
   service, itself or an ancestor `suspended` or `deleting`, signs in by no path and its sessions and
   tokens are refused on every request ([03-access.md](03-access.md)). A principal

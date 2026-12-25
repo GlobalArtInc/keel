@@ -104,10 +104,7 @@ async fn mail_link(db: &Db, principal: Principal, request: Request) -> Result<()
     if principal.level >= Level::Owner {
         return Ok(());
     }
-    let verified = address::row(db, principal.id)
-        .await?
-        .is_some_and(|row| row.verified_at.is_some());
-    if !verified {
+    if address::last_confirmed(db, principal.id).await?.is_none() {
         return Ok(());
     }
     let Some(base) = request.base else {
@@ -130,12 +127,11 @@ async fn mail_link(db: &Db, principal: Principal, request: Request) -> Result<()
         "link": mail::link(&base, Purpose::Reset, &token),
         "minutes": request.minutes,
     });
-    mail::send(
+    mail::notice(
         request.caller.as_ref(),
         principal.id,
         RESET_TEMPLATE,
         params,
-        false,
     )
     .await
 }

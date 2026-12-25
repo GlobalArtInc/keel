@@ -1,5 +1,6 @@
 use keel_sdk::prelude::*;
 use keel_sdk::serde_json;
+use keel_system::auth::api::token_hash;
 use keel_system::auth::{
     ADDRESS_SET, MODULE as AUTH, PASSWORD_INVITE, REASON_RESET, RESET_CONFIRM, RESET_PER_CLIENT,
     RESET_PER_LOGIN, RESET_PREFIX, RESET_REQUEST, SETTING_SHELL_URL,
@@ -629,5 +630,150 @@ async fn an_invitation_mails_a_reset_link_to_a_confirmed_address_below_the_calle
         assert!(trail.contains(&a1.to_string()), "{trail}");
         assert!(!trail.contains(RESET_PREFIX), "{trail}");
     }
+    harness.finish().await;
+}
+
+async fn queued(harness: &Harness, template: &str) -> Vec<String> {
+    let sql = format!("SELECT address FROM notify_direct WHERE template = '{template}'");
+    harness.database().rows(&sql).await
+}
+
+async fn move_address(stand: &Stand, name: &str) -> String {
+    let value = stand.address.replacen("reset", name, 1);
+    let params = json!({ "value": value, "current": PASSWORD });
+    let path = format!("/api/v1/call/{ADDRESS_SET}");
+    let set = stand.http.post(Who::A1, &path, &params).await;
+    assert_eq!(set.status, 200, "{}", set.body);
+    assert_eq!(set.json()["data"]["verified"], json!(false));
+    value
+}
+
+#[tokio::test]
+async fn every_change_of_the_address_is_told_to_the_last_confirmed_one() {
+    let catcher = catcher().await;
+    let stand = stand(&catcher).await;
+    let Stand {
+        harness, address, ..
+    } = &stand;
+    let moved = move_address(&stand, "moved").await;
+    let mails = wait_for_mails(&catcher, address, 1).await;
+    assert_eq!(
+        mails[0]["Subject"],
+        json!(format!(
+            "The email address of {} was changed",
+            Who::A1.login()
+        ))
+    );
+    let text = text_of(&catcher, &mails[0]).await;
+    let changed = format!(
+        "changed to {moved} on {} from 127.0.0.1.",
+        harness.clock().now().format("%Y-%m-%d %H:%M UTC")
+    );
+    assert!(text.contains(&changed), "{text}");
+    assert!(!text.contains("token="), "{text}");
+
+    move_address(&stand, "again").await;
+    wait_until("the second change is told as well", || async {
+        queued(harness, "auth.address.changed").await == [address.as_str(), address.as_str()]
+    })
+    .await;
+    stand.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_reset_link_goes_to_the_last_confirmed_address_until_the_new_one_is_confirmed() {
+    let catcher = catcher().await;
+    let stand = stand(&catcher).await;
+    let Stand {
+        harness,
+        http,
+        address,
+    } = &stand;
+    let moved = move_address(&stand, "moved").await;
+    let asked = guest(http, RESET_REQUEST, json!({ "login": Who::A1.login() })).await;
+    assert_eq!(asked.status, 200, "{}", asked.body);
+    let params = json!({ "principal": harness.principal(Who::A1).id });
+    let invited = harness.call(Who::Admin, PASSWORD_INVITE, params).await;
+    assert!(invited.data().is_some(), "{:?}", invited.error());
+    wait_until("both links go to the confirmed address", || async {
+        queued(harness, "auth.password.reset").await == [address.as_str(), address.as_str()]
+    })
+    .await;
+
+    let mails = wait_for_mails(&catcher, &moved, 1).await;
+    let text = text_of(&catcher, &mails[0]).await;
+    let token = text
+        .split_whitespace()
+        .find_map(|word| word.split_once("/verify?token="))
+        .map(|(_, token)| token.to_owned())
+        .unwrap_or_else(|| panic!("no confirmation link in {text}"));
+    let confirmed = guest(http, "auth.address.verify", json!({ "token": token })).await;
+    assert_eq!(confirmed.status, 200, "{}", confirmed.body);
+    let asked = guest(http, RESET_REQUEST, json!({ "login": Who::A1.login() })).await;
+    assert_eq!(asked.status, 200, "{}", asked.body);
+    wait_until("the link goes to the new address", || async {
+        queued(harness, "auth.password.reset")
+            .await
+            .contains(&moved)
+    })
+    .await;
+    stand.harness.finish().await;
+}
+
+#[tokio::test]
+async fn every_change_of_the_password_voids_the_open_link_that_confirms_an_address() {
+    let harness = Harness::new().module(&AUTH).boot().await;
+    let a1 = harness.principal(Who::A1).id;
+    let expires = harness.clock().now() + keel_sdk::chrono::Duration::hours(1);
+    let insert = async |sql: String| harness.database().rows(&sql).await;
+    let link = async |purpose: &str, token: &str| {
+        let hash = token_hash(token);
+        let sql = format!(
+            "INSERT INTO auth_mail_token (token_hash, purpose, principal_id, value, expires_at, created_at) \
+             VALUES ('{hash}', '{purpose}', '{a1}', 'new@example.org', '{expires}', now()) RETURNING purpose"
+        );
+        assert_eq!(insert(sql).await, [purpose]);
+    };
+    let verify = async |token: &str| {
+        harness
+            .call(Who::Guest, "auth.address.verify", json!({ "token": token }))
+            .await
+    };
+    let stored = insert(format!(
+        "INSERT INTO auth_principal_address (principal_id, kind, value, updated_at) \
+         VALUES ('{a1}', 'email', 'new@example.org', now()) RETURNING kind"
+    ));
+    assert_eq!(stored.await, ["email"]);
+    let reset = format!("{RESET_PREFIX}0");
+    link("reset", &reset).await;
+    for (who, func, params) in [
+        (
+            Who::Guest,
+            RESET_CONFIRM,
+            json!({ "token": reset, "password": PASSWORD }),
+        ),
+        (
+            Who::A1,
+            "auth.password.set",
+            json!({ "current": PASSWORD, "password": RENEWED }),
+        ),
+        (
+            Who::Admin,
+            "auth.password.set",
+            json!({ "principal": a1, "password": PASSWORD }),
+        ),
+    ] {
+        let token = format!("kav_{who}");
+        link("verify", &token).await;
+        let changed = harness.call(who, func, params).await;
+        assert!(changed.data().is_some(), "{who}: {:?}", changed.error());
+        let late = verify(&token).await;
+        let error = late.error().expect("the link is void");
+        let key = error.fields.first().and_then(|field| field.key.as_deref());
+        assert_eq!(key, Some("auth.error.verify_token"), "{who}");
+    }
+    link("verify", "kav_fresh").await;
+    let fresh = verify("kav_fresh").await;
+    assert!(fresh.data().is_some(), "{:?}", fresh.error());
     harness.finish().await;
 }

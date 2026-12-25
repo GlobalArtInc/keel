@@ -6,6 +6,7 @@ use keel_sdk::system::{CallExt, SecretCipher};
 use super::super::admission::{self, PASSWORD};
 use super::super::functions::{LoggedIn, Nothing, below_caller, http_client, login_principal};
 use super::super::limits::Lockout;
+use super::super::own;
 use super::challenge::{self, Attempts};
 use super::{
     confirm_with, confirmed, enroll as enroll_row, redeem, remove, replace_recovery_codes, row,
@@ -75,8 +76,12 @@ fn not_enrolled() -> KeelError {
     KeelError::validation("auth.error.totp_not_enrolled")
 }
 
-fn wrong_code() -> KeelError {
+pub fn wrong_code() -> KeelError {
     KeelError::validation("auth.error.code").field("code")
+}
+
+pub fn code_required() -> KeelError {
+    KeelError::validation("auth.error.code_required").field("code")
 }
 
 fn challenge_refused() -> KeelError {
@@ -132,38 +137,35 @@ pub fn confirm() -> FunctionDef {
         })
 }
 
-pub fn disable() -> FunctionDef {
+pub fn disable(lockout: Arc<Lockout>) -> FunctionDef {
     function::<Disable, Disabled>("auth.totp.disable")
         .kind(Kind::Form)
         .access(Level::User, PERMISSION_MANAGE)
         .unowned()
         .ui(Form::new("auth.totp.disable.title").page("main", ["principal", "code"]))
-        .handler(|call: Call<Disable>| async move {
-            let params = call.params();
-            let tx = call.tx()?;
-            if let Some(target) = params.principal {
-                let target = below_caller(&call, target).await?;
-                let disabled = remove(tx, target).await?;
-                return Ok(Disabled {
-                    principal: target,
+        .handler(move |call: Call<Disable>| {
+            let lockout = lockout.clone();
+            async move {
+                let params = call.params();
+                let tx = call.tx()?;
+                if let Some(target) = params.principal {
+                    let target = below_caller(&call, target).await?;
+                    let disabled = remove(tx, target).await?;
+                    return Ok(Disabled {
+                        principal: target,
+                        disabled,
+                    });
+                }
+                let code = params.code.as_ref().ok_or_else(code_required)?;
+                let caller = call.principal();
+                let factor = row(call.db(), caller.id).await?.ok_or_else(not_enrolled)?;
+                own::second_factor(&call, &lockout, &factor, code).await?;
+                let disabled = remove(tx, caller.id).await?;
+                Ok(Disabled {
+                    principal: caller.id,
                     disabled,
-                });
+                })
             }
-            let Some(code) = &params.code else {
-                return Err(KeelError::validation("auth.error.code_required").field("code"));
-            };
-            let caller = call.principal();
-            let factor = row(call.db(), caller.id).await?.ok_or_else(not_enrolled)?;
-            let cipher = call.require::<dyn SecretCipher>()?;
-            let now = call.require::<dyn Clock>()?.now();
-            if !redeem(tx, cipher.as_ref(), &factor, caller.id, code.expose(), now).await? {
-                return Err(wrong_code());
-            }
-            let disabled = remove(tx, caller.id).await?;
-            Ok(Disabled {
-                principal: caller.id,
-                disabled,
-            })
         })
 }
 

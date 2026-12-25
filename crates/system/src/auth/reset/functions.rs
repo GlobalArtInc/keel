@@ -93,10 +93,7 @@ pub fn invite() -> FunctionDef {
         .handler(|call: Call<Invite>| async move {
             let target = below_caller(&call, call.params().principal).await?;
             let tx = call.tx()?;
-            let confirmed = address::row(tx, target)
-                .await?
-                .is_some_and(|row| row.verified_at.is_some());
-            if !confirmed {
+            if address::last_confirmed(tx, target).await?.is_none() {
                 return Err(KeelError::validation(UNCONFIRMED).field("principal"));
             }
             let url: String = call.setting(SETTING_SHELL_URL).await?;

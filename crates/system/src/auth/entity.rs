@@ -421,6 +421,7 @@ pub mod principal_address {
         pub value: String,
         pub verified_at: Option<DateTimeUtc>,
         pub updated_at: DateTimeUtc,
+        pub previous: Option<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
