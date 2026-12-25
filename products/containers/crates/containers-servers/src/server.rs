@@ -10,7 +10,6 @@ use crate::words;
 
 const LOCAL_NAME: &str = "local";
 const STATE_NEW: &str = "new";
-const SHOWN_STEP: i64 = 100 * 1024 * 1024;
 pub(crate) const STATE_SILENT: &str = "silent";
 pub(crate) const STATE_NO_POLICY: &str = "no_policy";
 pub(crate) const STATE_NO_ENGINE: &str = "no_engine";
@@ -200,13 +199,12 @@ async fn store(tx: &Db, before: Model, after: Model, now: DateTimeUtc) -> Result
 }
 
 fn shown(row: &Model) -> Model {
-    let whole = |bytes: Option<i64>| bytes.map(|bytes| bytes / SHOWN_STEP);
     let settled = row.state != STATE_NEW && row.state != STATE_CONNECTED;
     Model {
         error: row.error.clone().filter(|_| settled),
-        cpu: row.cpu.map(f32::round),
-        memory_used: whole(row.memory_used),
-        disk_used: whole(row.disk_used),
+        cpu: None,
+        memory_used: None,
+        disk_used: None,
         images_size: None,
         seen_at: None,
         updated_at: row.created_at,

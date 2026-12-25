@@ -505,7 +505,7 @@ impl Server {
     }
 
     fn is_out_of_reach(&self, refused: &Refused) -> bool {
-        refused.is_busy() || self.engine_is_on().and_then(|()| self.connect()).is_err()
+        refused.is_busy() || self.connect().is_err()
     }
 
     fn boot(&self) -> String {
@@ -572,8 +572,7 @@ fn listen(server: &Server, wake: &SyncSender<()>) {
     loop {
         let mut is_needed = true;
         let heard = server
-            .engine_is_on()
-            .and_then(|()| server.connect())
+            .connect()
             .and_then(|engine| {
                 let mut hear = |event| {
                     is_needed = !matters(&event)

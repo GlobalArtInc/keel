@@ -271,6 +271,7 @@ impl Server {
         let op = &request.op;
         let (kind, args) = (kind("stop")?, self.args(request)?);
         self.led(op, &kind, &args, || {
+            let guard = self.lock()?;
             let look = self.look()?;
             let container = look.expect(request.id.as_str())?;
             gate::allowed(
@@ -279,19 +280,18 @@ impl Server {
                 &look.taint,
                 &look.facts.bounds,
             )?;
+            let operations = self.store.operations();
+            if let Some(by) = self.changing(&look, container)?
+                && operations
+                    .get(&by)?
+                    .is_none_or(|by| by.kind.as_str() != RESTART)
             {
-                let guard = self.lock()?;
-                let operations = self.store.operations();
-                if let Some(by) = self.changing(&look, container)?
-                    && operations
-                        .get(&by)?
-                        .is_none_or(|by| by.kind.as_str() != RESTART)
-                {
-                    return Err(in_progress(&by));
-                }
-                operations.begin(&guard, op, &kind, &args, SystemTime::now())?;
-                self.want(&guard, &look, container, Want::Stopped)?;
+                return Err(in_progress(&by));
             }
+            self.is_current(&look, container)?;
+            operations.begin(&guard, op, &kind, &args, SystemTime::now())?;
+            self.want(&guard, &look, container, Want::Stopped)?;
+            drop(guard);
             let stopped =
                 stop(&look, &container.seen.id, grace).and_then(|()| done(&look, container));
             let guard = self.lock()?;
@@ -518,7 +518,8 @@ impl Server {
     }
 
     pub fn engine_restart(&self, request: &EngineRestart) -> Result<Done, Refused> {
-        self.once("engine.restart", &request.op, request, |held, _| {
+        let look = Self::look_and_wake;
+        self.once_seen("engine.restart", &request.op, request, look, |held, _| {
             let look = &held.look;
             gate::allowed_on_engine(EngineOperation::EngineRestart, &look.taint)?;
             self.system
@@ -537,13 +538,24 @@ impl Server {
         request: &R,
         run: impl FnOnce(&Held<'_>, bool) -> Result<Done, Refused>,
     ) -> Result<Done, Refused> {
+        self.once_seen(name, op, request, Self::look, run)
+    }
+
+    fn once_seen<R: Serialize>(
+        &self,
+        name: &str,
+        op: &OperationId,
+        request: &R,
+        look: fn(&Self) -> Result<Look, Refused>,
+        run: impl FnOnce(&Held<'_>, bool) -> Result<Done, Refused>,
+    ) -> Result<Done, Refused> {
         let args = self.args(request)?;
         let kind = kind(name)?;
         let guard = self.lock()?;
         if let Some(answer) = self.answered(op, &kind, &args)? {
             return answer;
         }
-        let held = self.held(guard)?;
+        let held = Self::whole(guard, look(self)?)?;
         let operations = self.store.operations();
         let begun = operations.begin(&held.guard, op, &kind, &args, SystemTime::now())?;
         let result = run(&held, matches!(begun, Begun::Earlier(_)));

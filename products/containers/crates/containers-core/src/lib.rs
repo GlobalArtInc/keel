@@ -1,5 +1,6 @@
 mod actions;
 pub mod api;
+mod busy;
 mod component;
 mod container;
 mod entity;
@@ -22,6 +23,7 @@ use keel::prelude::*;
 use keel::sdk::system::{Caller, SecretCipher, TaskRunner, Texts};
 use keel_containers_servers::api::Servers;
 use keel_host::api::HostExecutor;
+use keel_system::tasks::api::Drain;
 
 use container::Lookup;
 use poll::Poller;
@@ -43,7 +45,6 @@ pub static MODULE: ModuleDef = ModuleDef {
 fn init(r: &mut Registrar) -> Result<()> {
     let poller = Arc::new(Poller::default());
     let started = Arc::clone(&poller);
-    let stopped = Arc::clone(&poller);
     for op in ops::all() {
         r.contribute(op);
     }
@@ -58,6 +59,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn SecretCipher>()
         .require::<dyn Servers>()
         .require::<dyn TaskRunner>()
+        .require::<Drain>()
         .provide::<dyn api::Projects>(Arc::new(Lookup))
         .provide::<dyn api::Registries>(kept)
         .attach(move |ctx| async move { opening.attach(&ctx) })
@@ -126,10 +128,6 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(poller.job())
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
-        .start(move |ctx| async move { started.attach(&ctx) })
-        .stop(move || async move {
-            stopped.stop();
-            Ok(())
-        });
+        .start(move |ctx| async move { started.attach(&ctx) });
     Ok(())
 }

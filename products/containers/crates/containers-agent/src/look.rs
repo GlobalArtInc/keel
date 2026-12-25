@@ -93,7 +93,14 @@ impl Look {
 
 impl Server {
     pub(crate) fn look(&self) -> Result<Look, Refused> {
-        let client = self.connect()?;
+        self.look_through(self.connect()?)
+    }
+
+    pub(crate) fn look_and_wake(&self) -> Result<Look, Refused> {
+        self.look_through(self.connect_and_wake()?)
+    }
+
+    fn look_through(&self, client: Client) -> Result<Look, Refused> {
         let info = client.info(READING)?;
         let mut inspected = Vec::new();
         for summary in client.containers(READING).list(true)? {

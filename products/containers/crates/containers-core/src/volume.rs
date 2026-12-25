@@ -2,6 +2,7 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::EntityTrait;
 
 use crate::actions::{VOLUME_CREATE, VOLUME_REMOVE};
+use crate::busy::{Busy, of_volume};
 use crate::entity::volume;
 use crate::offers;
 use crate::text::{notes, on_row, removing, some_names};
@@ -34,11 +35,13 @@ impl ListSource for Volumes {
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
         let page = fetch_page(volume::Entity::find(), call, spec).await?;
+        let busy = Busy::now(call).await?;
         let data = page
             .data
             .into_iter()
             .map(|row| Listed {
-                can_remove: offers::volume(&row),
+                can_remove: offers::volume(&row)
+                    && !busy.holds(&row.server_id, &of_volume(&row.name)),
                 id: row.id,
                 name: row.name,
                 server_id: row.server_id,

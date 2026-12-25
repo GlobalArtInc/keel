@@ -3,6 +3,7 @@ use keel::sdk::sea_orm::EntityTrait;
 use keel_containers_rules::names::{ImageRef, Name};
 use keel_containers_servers::api::{Server, Servers};
 
+use crate::busy::{self, ENGINE, of_container, of_image, of_network, of_volume};
 use crate::entity::{container, image, network, volume};
 use crate::offers;
 use crate::operation::{self, Accepted, Order};
@@ -29,10 +30,10 @@ const VOLUME_MANAGE: &str = "containers.volume.manage";
 const NETWORK_MANAGE: &str = "containers.network.manage";
 const SERVER_MANAGE: &str = "containers.server.manage";
 
-const ERROR_ID: &str = "containers.container.error.id";
-const ERROR_OFFER: &str = "containers.container.error.not_offered";
+pub(crate) const ERROR_ID: &str = "containers.container.error.id";
+pub(crate) const ERROR_OFFER: &str = "containers.container.error.not_offered";
 const ERROR_NO_NAME: &str = "containers.container.error.no_image_name";
-const ERROR_SERVER: &str = "containers.container.error.server";
+pub(crate) const ERROR_SERVER: &str = "containers.container.error.server";
 const ERROR_IMAGE_ID: &str = "containers.image.error.id";
 const ERROR_IMAGE_USED: &str = "containers.image.error.used";
 const ERROR_REFERENCE: &str = "containers.image.error.reference";
@@ -115,18 +116,16 @@ fn on_container(
         .audit_result()
         .handler(move |call: Call<One>| async move {
             let row = container_of(&call, is_offered).await?;
-            let engine_id = row
-                .engine_id
-                .ok_or_else(|| KeelError::conflict(ERROR_OFFER).param("name", row.name.as_str()))?;
             let server = server_of(&call, &row.server_id).await?;
             operation::start(
                 &call,
                 Order {
                     server,
                     function: name,
+                    objects: vec![of_container(&row)],
                     name: row.name,
                     op,
-                    args: json!({ "id": engine_id }),
+                    args: json!({}),
                 },
             )
             .await
@@ -142,9 +141,6 @@ fn update() -> FunctionDef {
         .audit_result()
         .handler(|call: Call<One>| async move {
             let row = container_of(&call, |may| may.update).await?;
-            let engine_id = row
-                .engine_id
-                .ok_or_else(|| KeelError::conflict(ERROR_OFFER).param("name", row.name.as_str()))?;
             let reference = ImageRef::new(whole(&row.image))
                 .map_err(|_| KeelError::conflict(ERROR_NO_NAME).param("name", row.name.as_str()))?;
             let server = server_of(&call, &row.server_id).await?;
@@ -153,12 +149,11 @@ fn update() -> FunctionDef {
                 Order {
                     server,
                     function: UPDATE,
+                    objects: vec![of_container(&row)],
                     name: row.name,
                     op: ops::UPDATE_START,
                     args: json!({
-                        "id": engine_id,
                         "reference": reference.as_str(),
-                        "former": row.digest,
                         "pull": Id::generate().to_string(),
                     }),
                 },
@@ -176,22 +171,16 @@ fn remove() -> FunctionDef {
         .audit_result()
         .handler(|call: Call<One>| async move {
             let row = container_of(&call, |may| may.remove).await?;
-            let which = match (&row.engine_id, row.number) {
-                (Some(id), _) => json!({ "id": id }),
-                (None, Some(number)) => json!({ "number": number }),
-                (None, None) => {
-                    return Err(KeelError::conflict(ERROR_OFFER).param("name", row.name));
-                }
-            };
             let server = server_of(&call, &row.server_id).await?;
             operation::start(
                 &call,
                 Order {
                     server,
                     function: REMOVE,
+                    objects: vec![of_container(&row)],
                     name: row.name,
                     op: ops::REMOVE,
-                    args: json!({ "container": which }),
+                    args: json!({}),
                 },
             )
             .await
@@ -217,6 +206,7 @@ fn image_pull() -> FunctionDef {
                 Order {
                     server,
                     function: IMAGE_PULL,
+                    objects: vec![of_image(reference.as_str())],
                     name: reference.to_string(),
                     op: ops::IMAGE_PULL,
                     args: json!({ "reference": reference.as_str(), "credentials": null }),
@@ -253,6 +243,7 @@ fn image_remove() -> FunctionDef {
                 Order {
                     server,
                     function: IMAGE_REMOVE,
+                    objects: busy::names_of(&row),
                     name,
                     op: ops::IMAGE_REMOVE,
                     args: json!({ "id": row.engine_id }),
@@ -278,6 +269,7 @@ fn volume_create() -> FunctionDef {
                 Order {
                     server,
                     function: VOLUME_CREATE,
+                    objects: vec![of_volume(name.as_str())],
                     name: name.to_string(),
                     op: ops::VOLUME_CREATE,
                     args: json!({ "name": name.as_str() }),
@@ -308,6 +300,7 @@ fn volume_remove() -> FunctionDef {
                 Order {
                     server,
                     function: VOLUME_REMOVE,
+                    objects: vec![of_volume(&row.name)],
                     args: json!({ "name": row.name }),
                     name: row.name,
                     op: ops::VOLUME_REMOVE,
@@ -334,6 +327,7 @@ fn network_create() -> FunctionDef {
                 Order {
                     server,
                     function: NETWORK_CREATE,
+                    objects: vec![of_network(name.as_str())],
                     name: name.to_string(),
                     op: ops::NETWORK_CREATE,
                     args: json!({ "name": name.as_str(), "internal": params.internal }),
@@ -364,6 +358,7 @@ fn network_remove() -> FunctionDef {
                 Order {
                     server,
                     function: NETWORK_REMOVE,
+                    objects: vec![of_network(&row.name)],
                     name: row.name,
                     op: ops::NETWORK_REMOVE,
                     args: json!({ "id": row.engine_id }),
@@ -388,6 +383,7 @@ fn engine_restart() -> FunctionDef {
                     name: server.engine.clone().unwrap_or_default(),
                     server,
                     function: ENGINE_RESTART,
+                    objects: vec![ENGINE.to_owned()],
                     op: ops::ENGINE_RESTART,
                     args: json!({}),
                 },
@@ -425,7 +421,7 @@ async fn local<P>(call: &Call<P>) -> Result<Server> {
         .ok_or_else(|| KeelError::not_found(ERROR_SERVER))
 }
 
-fn whole(asked: &str) -> String {
+pub(crate) fn whole(asked: &str) -> String {
     let asked = asked.trim();
     let named = match asked.split_once('/') {
         None => format!("{HUB_LIBRARY}/{asked}"),

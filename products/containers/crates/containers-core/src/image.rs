@@ -3,6 +3,7 @@ use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::system::Texts;
 
 use crate::actions::{IMAGE_PULL, IMAGE_REMOVE};
+use crate::busy::{self, Busy};
 use crate::entity::image;
 use crate::offers;
 use crate::text::{notes, on_row, removing, say, some_names};
@@ -39,11 +40,13 @@ impl ListSource for Images {
         let page = fetch_page(image::Entity::find(), call, spec).await?;
         let texts = call.require::<dyn Texts>()?;
         let lang = call.principal().lang.as_str();
+        let busy = Busy::now(call).await?;
         let data = page
             .data
             .into_iter()
             .map(|row| Listed {
-                can_remove: offers::image(&row),
+                can_remove: offers::image(&row)
+                    && !busy.holds_any(&row.server_id, &busy::names_of(&row)),
                 repository: match (row.repository.as_str(), row.tag) {
                     ("", _) => say(texts.as_ref(), lang, "containers.image.unnamed", json!({})),
                     (repository, Some(tag)) => format!("{repository}:{tag}"),

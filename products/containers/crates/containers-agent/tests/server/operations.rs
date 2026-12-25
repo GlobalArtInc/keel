@@ -1,5 +1,6 @@
 use std::fs;
 use std::ops::ControlFlow;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::channel;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -299,6 +300,32 @@ fn the_engine_restarts_only_when_no_violator_comes_up_beside_an_own_container() 
     assert_eq!(refused.key(), "containers.denied.engine_restart");
     assert_eq!(refused.params()["container"], "runner");
     assert_eq!(room.ports.restarted.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn no_operation_but_the_restart_of_the_engine_wakes_a_stopped_one() {
+    let room = shop();
+    let own = own(&room);
+    let server = room.server();
+    let cut = || {
+        room.fake.world().cut = Some(Cut {
+            after: 0,
+            performed: false,
+            has_come: false,
+        });
+    };
+    let has_come = || room.fake.world().cut.take().unwrap().has_come;
+    room.ports.is_off.store(true, Ordering::SeqCst);
+    cut();
+    for (number, (name, call)) in CALLS.iter().enumerate() {
+        let said = call(&server, number + 2, &own);
+        assert_eq!(said, "failed.engine_stopped", "{name}");
+    }
+    assert_eq!(key(server.engine_info()), "failed.engine_stopped");
+    assert!(!has_come());
+    let restart = json!({ "op": op(20) });
+    assert_eq!(key(server.engine_restart(&asked(restart))), "yes");
+    assert_eq!(*room.ports.restarted.lock().unwrap(), [Kind::Docker]);
 }
 
 #[test]

@@ -2,7 +2,7 @@ use std::sync::mpsc::channel;
 use std::time::{Duration, SystemTime};
 
 use keel_containers_agent::{
-    Adopt, Outcome, Progress, Recreate, Refused, Server, Step, UpdateRevert, UpdateStart,
+    Adopt, Outcome, Progress, Recreate, Refused, Server, Step, UpdateRevert, UpdateStart, Want,
 };
 use keel_containers_rules::names::{ContainerId, OperationId};
 use serde_json::{Value, json};
@@ -93,6 +93,26 @@ fn an_update_keeps_the_old_container_and_a_return_brings_it_back() {
     assert_eq!(key(server.remove(&asked(remove))), "yes");
     assert_eq!(room.fake.world().containers.len(), 1);
     only_running(&room);
+}
+
+#[test]
+fn a_stop_that_waited_for_an_update_stops_neither_version_by_the_former_number() {
+    let room = shop();
+    let old = own(&room);
+    let server = room.server();
+    let new = new_id(update(&server, 2, &old).unwrap());
+    let stop = |number, id| server.stop(&asked(json!({ "op": op(number), "id": id })));
+    let wanted = || {
+        let listed = server.list().unwrap();
+        let mut records = listed.containers.into_iter().filter_map(|one| one.record);
+        records.next().unwrap().want
+    };
+    assert_eq!(key(stop(3, &old)), "failed.previous_container");
+    assert_eq!(only_running(&room), NEW);
+    assert_eq!(wanted(), Want::Running);
+    assert_eq!(key(stop(4, &new)), "yes");
+    assert!(room.fake.world().running().is_empty());
+    assert_eq!(wanted(), Want::Stopped);
 }
 
 #[test]

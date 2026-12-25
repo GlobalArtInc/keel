@@ -13,6 +13,7 @@ use crate::folders::Folders;
 use crate::host::Host;
 use crate::lock::Guard;
 use crate::look::Look;
+use crate::machine::unit_of;
 use crate::refused::Refused;
 use crate::steps::goes_on;
 use crate::store::{ROOT, Store};
@@ -127,7 +128,10 @@ impl Server {
     }
 
     pub(crate) fn held<'a>(&'a self, guard: Guard<'a>) -> Result<Held<'a>, Refused> {
-        let mut look = self.look()?;
+        Self::whole(guard, self.look()?)
+    }
+
+    pub(crate) fn whole(guard: Guard<'_>, mut look: Look) -> Result<Held<'_>, Refused> {
         match look.broken.pop() {
             Some(broken) => Err(Error::from(broken).into()),
             None => Ok(Held { guard, look }),
@@ -139,6 +143,11 @@ impl Server {
     }
 
     pub(crate) fn connect(&self) -> Result<Engine, Refused> {
+        self.engine_is_on().map_err(Refused::passing)?;
+        self.connect_and_wake()
+    }
+
+    pub(crate) fn connect_and_wake(&self) -> Result<Engine, Refused> {
         let wanted = self.wanted()?;
         let socket = match wanted {
             Kind::Docker => &self.paths.docker,
@@ -156,7 +165,9 @@ impl Server {
     pub(crate) fn engine_is_on(&self) -> Result<(), Refused> {
         let engine = self.wanted()?;
         let stopped = Refused::new("containers.failed.engine_stopped");
-        let stopped = stopped.with("engine", name_of(engine));
+        let stopped = stopped
+            .with("engine", name_of(engine))
+            .with("command", format!("systemctl start {}", unit_of(engine)));
         match self.system.is_engine_on(engine) {
             Ok(true) => Ok(()),
             Ok(false) => Err(stopped),

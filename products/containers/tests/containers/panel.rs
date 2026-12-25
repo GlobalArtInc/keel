@@ -1,6 +1,10 @@
 use keel::prelude::*;
+use keel::sdk::chrono::TimeDelta;
+use keel::sdk::sea_orm::ConnectionTrait;
+use keel::sdk::serde_json;
 use keel::types::Scope;
 use keel_system::audit::api::Flush;
+use keel_system::tasks::api::Drain;
 use keel_testkit::{CallOptions, Harness, Who, tokio};
 
 use crate::support::{
@@ -15,6 +19,7 @@ const PROGRESS: &str =
     "SELECT concat_ws('|', progress_done, progress_total, message) FROM task_job";
 const WAIT: &str = "containers.op.wait";
 const PULL: &str = "containers.image.pull";
+const STATE: &str = "containers.update.state";
 const NGINX: &str = "docker.io/library/nginx:1.29";
 const CLOSED: &str = "SELECT concat_ws('|', principal_login, after->>'function', after->>'name', after->>'server', after->>'outcome') FROM audit_call WHERE function = 'containers.container.operation.close'";
 const ACTIONS: [&str; 13] = [
@@ -456,6 +461,216 @@ async fn an_update_pulls_the_image_and_goes_on_only_with_another_digest() {
         }
         harness.finish().await;
     }
+}
+
+fn at(step: &str, stuck: &Value) -> Answer {
+    Answer::Gives(json!({ "step": step, "stuck": stuck, "outcome": null }))
+}
+
+async fn updated(agent: &Agent, harness: &Harness, state: Answer) {
+    agent.answers(PULL, running());
+    agent.answers("containers.update.start", running());
+    let digest = format!("sha256:{}", hex('9'));
+    agent.answers(WAIT, done(json!({ "image": digest })));
+    agent.answers(STATE, state);
+    acted(harness, "update", "web").await;
+    eventually("the update goes on", async || {
+        !agent.asked(STATE).is_empty()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn while_an_operation_goes_on_no_other_is_offered_and_the_next_one_knows_the_new_number() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    polled(&harness).await;
+    updated(&agent, &harness, at("check", &Value::Null)).await;
+    let id = id_of(&harness, "container", "web").await;
+    let offered = async || {
+        let page = listed(&harness, "containers.container.list").await;
+        let rows = page["data"].as_array().expect("the rows").clone();
+        let row = rows.into_iter().find(|row| row["name"] == json!("web"));
+        row.expect("the container")["canStop"].clone()
+    };
+    assert_eq!(offered().await, json!(false));
+    let stop = "containers.container.stop";
+    assert_eq!(
+        refused(&harness, stop, json!({ "id": id })).await,
+        "containers.failed.in_progress"
+    );
+
+    agent.answers("containers.engine.info", Answer::Silent);
+    let new = json!({ "container": 1, "id": hex('9'), "image": format!("sha256:{}", hex('9')) });
+    agent.answers(
+        STATE,
+        Answer::Gives(json!({ "step": "commit", "outcome": { "done": new } })),
+    );
+    settled(&harness, "containers.container.update|web|done").await;
+    assert_eq!(offered().await, json!(true));
+    agent.answers("containers.stop", done(new));
+    let accepted = acted(&harness, "stop", "web").await;
+    eventually("the container is stopped", async || {
+        !agent.asked("containers.stop").is_empty()
+    })
+    .await;
+    assert_eq!(
+        agent.asked("containers.stop"),
+        [json!({ "id": hex('9'), "op": accepted["operation"] })]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_operation_whose_task_is_gone_does_not_hold_its_container() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    agent.answers("containers.list", stopped());
+    agent.answers("containers.start", running());
+    polled(&harness).await;
+    let id = id_of(&harness, "container", "web").await;
+    harness
+        .db()
+        .execute_unprepared(&format!(
+            "INSERT INTO containers_operation (id, server_id, function, name, op, args, state, object, task, created_at, updated_at) SELECT 'old', server_id, 'containers.container.stop', name, 'containers.stop', '{{}}', 'waiting', 'container:{id}', '{}', now(), now() FROM containers_container WHERE id = '{id}'",
+            Id::generate()
+        ))
+        .await
+        .expect("the former operation");
+    started(&harness, "web").await;
+    eventually("the new operation ends", async || {
+        rows(&harness, TASKS).await == ["done"]
+    })
+    .await;
+    let mut states = rows(&harness, "SELECT state FROM containers_operation").await;
+    states.sort();
+    assert_eq!(states, ["cancelled", "done"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_update_that_does_not_move_for_ten_minutes_names_the_service() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    polled(&harness).await;
+    updated(&agent, &harness, at("check", &Value::Null)).await;
+    let step = "4|6|containers.container.progress.check";
+    eventually("the step is shown", async || {
+        rows(&harness, PROGRESS).await == [step]
+    })
+    .await;
+    harness.clock().advance(TimeDelta::minutes(9));
+    let asked = agent.asked(STATE).len();
+    eventually("the state is asked again", async || {
+        agent.asked(STATE).len() > asked + 1
+    })
+    .await;
+    assert_eq!(rows(&harness, TASKS).await, ["running"]);
+    harness.clock().advance(TimeDelta::minutes(1));
+    settled(&harness, "containers.container.update|web|lost").await;
+    let reasons = rows(&harness, REASONS).await;
+    assert!(
+        reasons[0].contains("systemctl status keel-containers.service"),
+        "{reasons:?}"
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn why_the_former_version_does_not_return_is_shown_while_it_is_tried() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    polled(&harness).await;
+    let stuck = json!({ "key": "containers.failed.engine_off", "params": {} });
+    updated(&agent, &harness, at("undo-stop", &stuck)).await;
+    let shown = "0|The former version is not back yet, it is being tried again. The reason: The container engine is not running";
+    eventually("the reason is shown", async || {
+        rows(&harness, PROGRESS).await == [shown]
+    })
+    .await;
+    agent.answers(STATE, at("undo-start", &Value::Null));
+    eventually("the way back goes on", async || {
+        rows(&harness, PROGRESS).await == ["0|containers.container.progress.undo"]
+    })
+    .await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_revert_that_failed_tells_which_version_works() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    let mut web = own("web", 'a', true, 1);
+    web["record"]["has_previous"] = json!(true);
+    agent.answers(
+        "containers.list",
+        Answer::Gives(listing(vec![web], Vec::new())),
+    );
+    agent.answers("containers.update.revert", running());
+    agent.answers(
+        STATE,
+        Answer::Gives(json!({ "step": "undo-start", "outcome": { "failed": {
+            "key": "containers.failed.not_healthy", "params": {},
+        } } })),
+    );
+    polled(&harness).await;
+
+    let accepted = acted(&harness, "revert", "web").await;
+    settled(&harness, "containers.container.revert|web|failed").await;
+    assert_eq!(
+        agent.asked("containers.update.revert"),
+        [json!({ "op": accepted["operation"], "id": hex('a') })]
+    );
+    let reasons = rows(&harness, REASONS).await;
+    let reason: Value = serde_json::from_str(&reasons[0]).expect("a reason");
+    assert_eq!(
+        reason,
+        json!({ "key": "containers.container.error.not_reverted", "params": {
+            "present": "nginx:1.29 (eeeeeeeeeeee)",
+            "cause": "The container did not become healthy in time",
+        } })
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_action_the_drain_of_the_tasks_left_unsent_goes_on_after_the_start() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    agent.answers("containers.list", stopped());
+    agent.answers(
+        "containers.start",
+        Answer::Refuses("containers.failed.busy", json!({})),
+    );
+    agent.answers_next(
+        WAIT,
+        Answer::Refuses("containers.failed.not_found", json!({})),
+    );
+    polled(&harness).await;
+    let accepted = started(&harness, "web").await;
+    eventually("the agent is busy", async || {
+        !agent.asked("containers.start").is_empty()
+    })
+    .await;
+    let drain = harness.registry().services().get::<Drain>();
+    let drain = drain.expect("the tasks module provides the drain");
+    drain.quiesce(Id::generate()).await.expect("a quiet panel");
+    assert_eq!(rows(&harness, TASKS).await, ["interrupted"]);
+    assert_eq!(
+        rows(&harness, OPERATIONS).await,
+        ["containers.container.start|web|sent"]
+    );
+
+    let database = harness.stop().await;
+    let before = agent.asked("containers.start").len();
+    agent.answers("containers.start", running());
+    let harness = agent.boot_on(database).await;
+    settled(&harness, "containers.container.start|web|done").await;
+    assert_eq!(
+        agent.asked("containers.start")[before..],
+        [json!({ "id": hex('a'), "op": accepted["operation"] })]
+    );
+    harness.finish().await;
 }
 
 #[tokio::test]

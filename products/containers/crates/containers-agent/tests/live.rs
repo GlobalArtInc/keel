@@ -36,6 +36,10 @@ impl System for Nothing {
     fn restart_engine(&self, _: Kind) -> Result<(), String> {
         Err("the live engine stays as it is".to_owned())
     }
+
+    fn is_engine_on(&self, _: Kind) -> Result<bool, String> {
+        Ok(true)
+    }
 }
 
 struct Live {

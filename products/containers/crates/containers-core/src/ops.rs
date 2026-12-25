@@ -13,8 +13,8 @@ use keel_containers_agent::{
     Recreate, Refused, Remove, Samples, Server, Start, Stop, UpdateRevert, UpdateStart,
     VolumeCreate, VolumeRemove,
 };
-use keel_containers_rules::names::OperationId;
-use keel_containers_rules::policy::{Policy, Span};
+use keel_containers_rules::names::{Digest, OperationId};
+use keel_containers_rules::policy::{Policy, PolicyError, SITE_USERS};
 
 use crate::jobs::{End, Failed, Hand, Jobs, Layers, View};
 
@@ -64,7 +64,8 @@ const BAD_POLICY: &str = "containers.failed.policy";
 pub(crate) const BAD_ANSWER: &str = "containers.failed.state";
 const NOT_FOUND: &str = "containers.failed.not_found";
 const RAW: &str = "message";
-const SITE_USERS: (u32, u32) = (100_000, 165_535);
+const NO_SITE_USERS: &str = "containers.failed.no_site_users";
+const SETUP: &str = "keel containers setup";
 const ROOT: &str = "/";
 
 static JOBS: LazyLock<Arc<Jobs>> = LazyLock::new(Arc::default);
@@ -221,15 +222,20 @@ where
 
 fn job<A, R>(name: &'static str, run: fn(&Server, &A, &Hand) -> Result<R, Refused>) -> AgentOp
 where
-    A: DeserializeOwned + Numbered + Send + 'static,
+    A: DeserializeOwned + Numbered + Send + Serialize + 'static,
     R: Serialize + 'static,
 {
     debug_assert!(is_in_the_background(name), "{name}");
     AgentOp::new::<Given<A>, Value>(name, move |scope: &dyn AgentScope, Given(asked)| {
         let server = open(scope)?;
         let number = asked.number().clone();
-        let begun = JOBS.begin(name, name == IMAGE_PULL, number, move |hand| {
-            match run(&server, &asked, hand) {
+        let seal = sealed(name, &asked).ok_or_else(|| refused(&Failed::plain(BAD_ANSWER)))?;
+        let begun = JOBS.begin(
+            name,
+            name == IMAGE_PULL,
+            number,
+            seal,
+            move |hand| match run(&server, &asked, hand) {
                 Ok(answer) => match written(name, &answer) {
                     Some(answer) => End::Done(answer),
                     None => End::Refused {
@@ -241,12 +247,22 @@ where
                     failure: failed(name, &refused),
                     is_passing: refused.is_passing(),
                 },
-            }
-        });
+            },
+        );
         let view = begun.map_err(|key| refused(&Failed::plain(key)))?;
         written(name, &view).ok_or_else(|| refused(&Failed::plain(BAD_ANSWER)))
     })
     .policy(CLASS)
+}
+
+fn sealed(name: &str, asked: &impl Serialize) -> Option<Digest> {
+    match serde_json::to_vec(asked) {
+        Ok(text) => Some(Digest::of(&text)),
+        Err(error) => {
+            tracing::error!(operation = name, %error, "a request of the containers was not written down");
+            None
+        }
+    }
 }
 
 fn told_of(
@@ -307,21 +323,24 @@ fn recorded(name: &str, operation: OperationView) -> View {
 }
 
 fn open(scope: &dyn AgentScope) -> Result<Server, AgentOpError> {
-    let policy = Policy::parse(scope.policy()).map_err(|error| {
-        refused(&Failed {
-            params: Map::from_iter([("reason".to_owned(), json!(error.to_string()))]),
-            ..Failed::plain(BAD_POLICY)
-        })
-    })?;
+    let policy = Policy::parse(scope.policy()).map_err(|error| refused(&unfit(&error)))?;
     let machine = Machine::new(policy.clone(), ROOT);
-    let (from, to) = SITE_USERS;
-    Server::open(
-        policy,
-        Span::new(from, to),
-        Paths::default(),
-        Box::new(machine),
-    )
-    .map_err(|refused| told("open", &refused))
+    let users = Some(policy.site_users());
+    Server::open(policy, users, Paths::default(), Box::new(machine))
+        .map_err(|refused| told("open", &refused))
+}
+
+fn unfit(error: &PolicyError) -> Failed {
+    let (key, name, value) = match error {
+        PolicyError::Missing(field) if *field == SITE_USERS => {
+            (NO_SITE_USERS, "command", SETUP.to_owned())
+        }
+        _ => (BAD_POLICY, "reason", error.to_string()),
+    };
+    Failed {
+        params: Map::from_iter([(name.to_owned(), json!(value))]),
+        ..Failed::plain(key)
+    }
 }
 
 fn written(name: &str, answer: &impl Serialize) -> Option<Value> {
@@ -448,6 +467,18 @@ mod tests {
     }
 
     #[test]
+    fn a_policy_without_the_numbers_of_the_sites_names_the_command() {
+        let said = |policy: Value| {
+            let failure = unfit(&Policy::parse(&policy).expect_err("a refusal"));
+            (failure.key, failure.params)
+        };
+        let (key, params) = said(json!({ "engine": "docker" }));
+        assert_eq!(key, NO_SITE_USERS);
+        assert_eq!(params["command"], json!(SETUP));
+        assert_eq!(said(json!([])).0, BAD_POLICY);
+    }
+
+    #[test]
     fn a_failure_inside_an_answer_leaves_the_text_of_the_engine_behind() {
         let mut answer = json!({
             "outcome": { "failed": { "key": "containers.failed.engine_refused", "params": { "message": "raw", "id": "a" } } },
@@ -470,6 +501,7 @@ mod tests {
             container: None,
             step: None,
             cause: None,
+            stuck: None,
             outcome,
             started: 1,
             changed: 1,

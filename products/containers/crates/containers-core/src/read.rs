@@ -41,6 +41,7 @@ pub(crate) struct Load {
 pub(crate) struct Former {
     samples: BTreeMap<String, Sample>,
     ticks: Option<Ticks>,
+    problems: Vec<Told>,
 }
 
 pub(crate) async fn read(
@@ -53,9 +54,12 @@ pub(crate) async fn read(
     if !ENGINES.contains(&engine.kind.as_str()) {
         return Err(plain(FaultKind::Broken, BAD_ANSWER));
     }
-    for problem in &engine.problems {
-        let params = Value::Object(problem.params.clone());
-        tracing::warn!(key = problem.key, %params, "the engine of containers has a problem");
+    if former.problems != engine.problems {
+        for problem in &engine.problems {
+            let params = Value::Object(problem.params.clone());
+            tracing::warn!(key = problem.key, %params, "the engine of containers has a problem");
+        }
+        former.problems.clone_from(&engine.problems);
     }
     let listing: Listing = ask(host, ops::LIST, json!({}))
         .await
@@ -167,6 +171,7 @@ pub(crate) fn fault(error: &KeelError) -> Fault {
         "containers.failed.two_engines"
         | "containers.failed.other_engine"
         | "containers.failed.engine_old"
+        | "containers.failed.no_site_users"
         | "containers.failed.policy" => FaultKind::Misconfigured,
         _ => FaultKind::Broken,
     };
@@ -248,17 +253,26 @@ fn seen(
         images_size: usage.map(|usage| usage.layers),
         containers_total: counted(false),
         containers_running: counted(true),
-        problems: problems.map(|problems| {
-            problems
-                .iter()
-                .filter(|problem| problem.container.is_none())
-                .map(|problem| Cause {
-                    key: problem.failure.key.clone(),
-                    params: problem.failure.params.clone(),
-                })
-                .collect()
-        }),
+        problems: problems.map(|problems| of_the_server(&engine.problems, problems)),
     }
+}
+
+fn of_the_server(engine: &[Told], service: &[Problem]) -> Vec<Cause> {
+    let service = service
+        .iter()
+        .filter(|problem| problem.container.is_none())
+        .map(|problem| &problem.failure);
+    let mut causes = Vec::new();
+    for told in engine.iter().chain(service) {
+        let cause = Cause {
+            key: told.key.clone(),
+            params: told.params.clone(),
+        };
+        if !causes.contains(&cause) {
+            causes.push(cause);
+        }
+    }
+    causes
 }
 
 fn is_inside(path: &str, mount: &str) -> bool {

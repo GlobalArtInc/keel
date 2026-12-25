@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use keel::prelude::*;
 use keel::sdk::serde_json::Map;
 use keel_containers_engine::Progress;
-use keel_containers_rules::names::OperationId;
+use keel_containers_rules::names::{Digest, OperationId};
 
 pub(crate) const BUSY: &str = "containers.failed.busy";
 const OTHER: &str = "containers.failed.other_arguments";
@@ -74,6 +74,7 @@ enum State {
 #[derive(Debug)]
 struct Job {
     name: &'static str,
+    seal: Digest,
     can_stop: bool,
     is_stopped: Arc<AtomicBool>,
     state: State,
@@ -143,13 +144,14 @@ impl Jobs {
         name: &'static str,
         can_stop: bool,
         op: OperationId,
+        seal: Digest,
         work: impl FnOnce(&Hand) -> End + Send + 'static,
     ) -> Result<View, &'static str> {
         let hand = {
             let mut jobs = self.held();
             forget(&mut jobs, Instant::now());
             if let Some(job) = jobs.get(&op) {
-                if job.name != name {
+                if job.name != name || job.seal != seal {
                     return Err(OTHER);
                 }
                 if !job.may_begin_again() {
@@ -164,6 +166,7 @@ impl Jobs {
                 op.clone(),
                 Job {
                     name,
+                    seal,
                     can_stop,
                     is_stopped: Arc::clone(&is_stopped),
                     state: State::Running { percent: None },
@@ -319,6 +322,10 @@ mod tests {
         OperationId::new(format!("01JFZ3QK5V8N2M4R6T7W9XY{number:03}")).expect("an operation")
     }
 
+    fn seal() -> Digest {
+        Digest::of(b"{}")
+    }
+
     fn running() -> View {
         View::Running {
             step: None,
@@ -355,10 +362,14 @@ mod tests {
             passing()
         };
         let never = |_: &Hand| -> End { panic!("a second work has begun") };
-        assert_eq!(jobs.begin(NAME, false, op(1), work), Ok(running()));
-        assert_eq!(jobs.begin(NAME, false, op(1), never), Ok(running()));
+        assert_eq!(jobs.begin(NAME, false, op(1), seal(), work), Ok(running()));
+        assert_eq!(jobs.begin(NAME, false, op(1), seal(), never), Ok(running()));
         assert_eq!(
-            jobs.begin("containers.stop", false, op(1), never),
+            jobs.begin("containers.stop", false, op(1), seal(), never),
+            Err(OTHER)
+        );
+        assert_eq!(
+            jobs.begin(NAME, false, op(1), Digest::of(b"[]"), never),
             Err(OTHER)
         );
         go.send(()).expect("the work waits");
@@ -366,11 +377,11 @@ mod tests {
 
         let answer = json!({ "container": 1 });
         let kept = answer.clone();
-        let again = jobs.begin(NAME, false, op(1), move |_| End::Done(kept));
+        let again = jobs.begin(NAME, false, op(1), seal(), move |_| End::Done(kept));
         assert_eq!(again, Ok(running()));
         let done = View::Done { answer };
         assert_eq!(ended(&jobs, &op(1)), done);
-        assert_eq!(jobs.begin(NAME, false, op(1), never), Ok(done));
+        assert_eq!(jobs.begin(NAME, false, op(1), seal(), never), Ok(done));
     }
 
     #[test]
@@ -379,14 +390,14 @@ mod tests {
         let mut held = Vec::new();
         for number in 0..AT_ONCE {
             let (go, wait) = mpsc::channel::<()>();
-            let begun = jobs.begin(NAME, false, op(number), move |_| {
+            let begun = jobs.begin(NAME, false, op(number), seal(), move |_| {
                 wait.recv().expect("the test lets it go");
                 End::Done(Value::Null)
             });
             assert_eq!(begun, Ok(running()));
             held.push(go);
         }
-        let fifth = || jobs.begin(NAME, false, op(9), |_| End::Done(Value::Null));
+        let fifth = || jobs.begin(NAME, false, op(9), seal(), |_| End::Done(Value::Null));
         assert_eq!(fifth(), Err(BUSY));
         assert_eq!(jobs.view(&op(9)), None);
         held[0].send(()).expect("the work waits");
@@ -402,7 +413,7 @@ mod tests {
         let jobs = Arc::new(Jobs::default());
         let secret = "hunter2-correct-horse".to_owned();
         let (go, wait) = mpsc::channel::<()>();
-        let begun = jobs.begin(NAME, false, op(1), move |_| {
+        let begun = jobs.begin(NAME, false, op(1), seal(), move |_| {
             wait.recv().expect("the test lets it go");
             assert!(secret.is_empty(), "the work breaks off");
             End::Done(Value::Null)
@@ -429,13 +440,13 @@ mod tests {
             End::Done(Value::Null)
         };
         assert_eq!(jobs.stop(&op(1)), Ok(None));
-        jobs.begin(NAME, true, op(1), until_stopped)
+        jobs.begin(NAME, true, op(1), seal(), until_stopped)
             .expect("it begins");
         assert_eq!(jobs.stop(&op(1)), Ok(Some(running())));
         ended(&jobs, &op(1));
 
         let (go, wait) = mpsc::channel::<()>();
-        jobs.begin(NAME, false, op(2), move |_| {
+        jobs.begin(NAME, false, op(2), seal(), move |_| {
             wait.recv().expect("the test lets it go");
             End::Done(Value::Null)
         })
@@ -448,6 +459,7 @@ mod tests {
     fn what_has_ended_is_kept_for_a_while_and_not_without_end() {
         let ended_at = |at| Job {
             name: NAME,
+            seal: seal(),
             can_stop: false,
             is_stopped: Arc::default(),
             state: State::Ended {

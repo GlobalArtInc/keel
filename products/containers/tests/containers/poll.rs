@@ -2,7 +2,7 @@ use keel::prelude::*;
 use keel_testkit::{Harness, tokio};
 
 use crate::composed;
-use crate::support::{Agent, Answer, id_of, listed, listing, own, polled, rows};
+use crate::support::{Agent, Answer, hex, id_of, listed, listing, own, polled, rows};
 
 const CONTAINERS: &str = "SELECT concat_ws('|', name, status, kind, image, coalesce(address, '-'), coalesce(project, '-'), coalesce(number::text, '-'), coalesce(memory_used::text, '-')) FROM containers_container ORDER BY name";
 const STATUSES: &str =
@@ -75,8 +75,54 @@ async fn a_poll_fills_the_lists_and_announces_only_what_changed() {
             .is_empty()
     );
 
+    agent.answers(
+        "containers.samples",
+        Answer::Gives(json!({ hex('a'): {
+            "cpu_total": 9, "cpu_system": 20, "online_cpus": 2, "memory_usage": 9_000_001,
+            "memory_inactive_file": 0, "memory_limit": 0,
+        } })),
+    );
     polled(&harness).await;
     assert_eq!(rows(&harness, EVENTS).await.len(), 5);
+    assert_eq!(
+        rows(
+            &harness,
+            "SELECT memory_used::text FROM containers_container WHERE name = 'web'"
+        )
+        .await,
+        ["9000001"]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_problem_of_the_engine_is_told_beside_those_of_the_service_and_once() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    let no_room = json!({ "key": "containers.failed.no_room", "params": {}, "refusals": [] });
+    let rules = json!({ "key": "containers.failed.port_rules", "params": {} });
+    agent.answers(
+        "containers.engine.info",
+        Answer::Gives(json!({
+            "kind": "docker", "version": "29.1.3", "root_dir": "/var/lib/docker",
+            "shares_ids": true, "accepts_shared_ids": true, "problems": [no_room],
+        })),
+    );
+    agent.answers(
+        "containers.problems",
+        Answer::Gives(json!([
+            { "container": null, "failure": no_room },
+            { "container": null, "failure": rules },
+        ])),
+    );
+    polled(&harness).await;
+    let servers = listed(&harness, "containers.server.list").await;
+    assert_eq!(
+        servers["data"][0]["problem"],
+        json!(
+            "There is too little free space on the disk of the server; The ports of the container could not be guarded, so it was not started"
+        )
+    );
     harness.finish().await;
 }
 

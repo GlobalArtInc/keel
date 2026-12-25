@@ -1,5 +1,4 @@
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use keel::prelude::*;
 use keel::sdk::TaskHandle;
@@ -23,7 +22,6 @@ pub(crate) const NOT_STARTED: &str = "containers.container.error.not_started";
 pub(crate) struct Poller {
     attached: OnceLock<Attached>,
     former: Mutex<Former>,
-    is_stopping: AtomicBool,
 }
 
 struct Attached {
@@ -90,14 +88,6 @@ impl Poller {
             voice.tell(POLLED, serde_json::to_value(changed)?).await?;
         }
         Ok(())
-    }
-
-    pub(crate) fn stop(&self) {
-        self.is_stopping.store(true, Ordering::SeqCst);
-    }
-
-    pub(crate) fn is_stopping(&self) -> bool {
-        self.is_stopping.load(Ordering::SeqCst)
     }
 
     fn attached(&self) -> Result<&Attached> {

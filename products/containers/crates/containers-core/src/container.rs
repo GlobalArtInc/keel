@@ -6,8 +6,9 @@ use keel::sdk::system::Texts;
 
 use crate::actions::{REMOVE, RESTART, REVERT, START, STOP, UPDATE};
 use crate::api::Projects;
+use crate::busy::{Busy, of_container};
 use crate::entity::container;
-use crate::offers;
+use crate::offers::{self, Offers};
 use crate::text::{notes, on_row, removing, say};
 
 const LIST: &str = "containers.container.list";
@@ -52,10 +53,18 @@ impl ListSource for Containers {
         let page = fetch_page(container::Entity::find(), call, spec).await?;
         let texts = call.require::<dyn Texts>()?;
         let lang = call.principal().lang.as_str();
+        let busy = Busy::now(call).await?;
+        let offered = |row: &container::Model| {
+            if busy.holds(&row.server_id, &of_container(row)) {
+                Offers::default()
+            } else {
+                offers::container(row)
+            }
+        };
         let data = page
             .data
             .into_iter()
-            .map(|row| (offers::container(&row), row))
+            .map(|row| (offered(&row), row))
             .map(|(may, row)| Listed {
                 can_start: may.start,
                 can_stop: may.stop,

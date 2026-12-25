@@ -2,6 +2,7 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::EntityTrait;
 
 use crate::actions::{NETWORK_CREATE, NETWORK_REMOVE};
+use crate::busy::{Busy, of_network};
 use crate::entity::network;
 use crate::offers;
 use crate::text::{notes, on_row, removing, some_names};
@@ -35,11 +36,13 @@ impl ListSource for Networks {
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
         let page = fetch_page(network::Entity::find(), call, spec).await?;
+        let busy = Busy::now(call).await?;
         let data = page
             .data
             .into_iter()
             .map(|row| Listed {
-                can_remove: offers::network(&row),
+                can_remove: offers::network(&row)
+                    && !busy.holds(&row.server_id, &of_network(&row.name)),
                 id: row.id,
                 name: row.name,
                 server_id: row.server_id,

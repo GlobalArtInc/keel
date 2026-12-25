@@ -91,9 +91,12 @@ impl Reason {
 fn code(key: &str) -> ErrorCode {
     match key {
         "containers.container.error.lost"
+        | "containers.container.error.stalled"
+        | "containers.container.error.stuck"
         | "containers.failed.busy"
         | "containers.failed.engine_off"
         | "containers.failed.engine_silent"
+        | "containers.failed.engine_stopped"
         | "containers.failed.no_engine" => ErrorCode::Unavailable,
         "containers.failed.no_container"
         | "containers.failed.no_image"
@@ -101,5 +104,57 @@ fn code(key: &str) -> ErrorCode {
         | "containers.failed.not_found" => ErrorCode::NotFound,
         "host.error.policy" => ErrorCode::Forbidden,
         _ => ErrorCode::Conflict,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::fs;
+
+    use keel::sdk::serde_json;
+
+    use super::*;
+
+    const GROUPS: [&str; 4] = ["failed", "refusal", "denied", "violation"];
+
+    fn keys_in(source: &str) -> impl Iterator<Item = &str> {
+        source.split('"').filter(|text| {
+            let mut parts = text.split('.');
+            parts.next() == Some("containers")
+                && parts.next().is_some_and(|group| GROUPS.contains(&group))
+                && parts.next().is_some_and(|name| !name.is_empty())
+                && parts.next().is_none()
+        })
+    }
+
+    #[test]
+    fn every_reason_the_agent_can_give_has_words_in_both_languages() {
+        let mut keys = BTreeSet::new();
+        for folder in ["containers-agent", "containers-rules", "containers-core"] {
+            let path = format!("{}/../{folder}/src", env!("CARGO_MANIFEST_DIR"));
+            for file in fs::read_dir(path).expect("the sources") {
+                let path = file.expect("a file").path();
+                if path.extension().is_some_and(|end| end == "rs") {
+                    let source = fs::read_to_string(path).expect("a source");
+                    keys.extend(keys_in(&source).map(str::to_owned));
+                }
+            }
+        }
+        assert!(keys.len() > 100, "{keys:?}");
+        for text in [
+            include_str!("../i18n/en.json"),
+            include_str!("../i18n/ru.json"),
+        ] {
+            let words: Value = serde_json::from_str(text).expect("a dictionary");
+            let silent: Vec<&String> = keys
+                .iter()
+                .filter(|key| {
+                    let place = format!("/{}", key.replace('.', "/"));
+                    !words.pointer(&place).is_some_and(Value::is_string)
+                })
+                .collect();
+            assert!(silent.is_empty(), "{silent:?}");
+        }
     }
 }

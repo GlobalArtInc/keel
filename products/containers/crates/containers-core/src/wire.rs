@@ -213,6 +213,7 @@ pub(crate) enum Work {
 #[serde(crate = "keel::sdk::serde")]
 pub(crate) struct Underway {
     pub(crate) step: Option<String>,
+    pub(crate) stuck: Option<Told>,
     pub(crate) outcome: Option<Outcome>,
 }
 

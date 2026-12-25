@@ -28,7 +28,6 @@ const USUAL_ENDINGS: [i64; 3] = [0, 137, 143];
 const HEALTH: [&str; 3] = ["starting", "healthy", "unhealthy"];
 const FIRST_YEAR: i32 = 1970;
 const BATCH: usize = 500;
-const SHOWN_STEP: i64 = 1024 * 1024;
 const NO_DATABASE: &str = "keel.error.service_missing";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -276,8 +275,8 @@ fn problems_of(
 
 fn shown(row: &container::Model) -> container::Model {
     container::Model {
-        cpu: row.cpu.map(f32::round),
-        memory_used: row.memory_used.map(|bytes| bytes / SHOWN_STEP),
+        cpu: None,
+        memory_used: None,
         seen_at: None,
         updated_at: row.created_at,
         ..row.clone()
@@ -614,6 +613,7 @@ async fn volumes(
         changed |= old.is_none_or(|old| {
             volume::Model {
                 seen_at: now,
+                size: row.size,
                 ..old
             } != row
         });
