@@ -12,7 +12,8 @@ name = "keel"
 path = "src/main.rs"
 
 [features]
-default = ["demo", "demo-host", "dns", "panel"]
+default = ["containers", "demo", "demo-host", "dns", "panel"]
+containers = ["dep:keel-containers"]
 demo = ["dep:keel-demo"]
 demo-host = ["demo", "keel-demo/host"]
 dns = ["dep:keel-dns"]
@@ -21,6 +22,7 @@ plugins = ["keel-system/plugins"]
 
 [dependencies]
 keel = { workspace = true }
+keel-containers = { workspace = true, optional = true }
 keel-demo = { workspace = true, optional = true }
 keel-dns = { workspace = true, optional = true }
 keel-panel = { workspace = true, optional = true }

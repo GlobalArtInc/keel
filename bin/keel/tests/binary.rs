@@ -383,7 +383,12 @@ mod privileged {
     }
 }
 
-#[cfg(not(any(feature = "demo", feature = "dns", feature = "panel")))]
+#[cfg(not(any(
+    feature = "containers",
+    feature = "demo",
+    feature = "dns",
+    feature = "panel"
+)))]
 #[test]
 fn the_binary_without_the_demo_feature_carries_no_product_bundle() {
     let output = std::process::Command::new(KEEL)
@@ -658,6 +663,7 @@ mod demo {
             Some("demo"),
             cfg!(feature = "dns").then_some("dns"),
             cfg!(feature = "panel").then_some("panel"),
+            cfg!(feature = "containers").then_some("containers"),
         ]
         .into_iter()
         .flatten()
@@ -679,6 +685,12 @@ mod demo {
         }
         if cfg!(feature = "panel") {
             listed.push_str(&format!("\npanel\tdisabled\t{}", env!("CARGO_PKG_VERSION")));
+        }
+        if cfg!(feature = "containers") {
+            listed.push_str(&format!(
+                "\ncontainers\tdisabled\t{}",
+                env!("CARGO_PKG_VERSION")
+            ));
         }
         assert_eq!(site.ok(&["product", "list"]).trim(), listed);
         let migrated = site.ok(&["migrate"]);

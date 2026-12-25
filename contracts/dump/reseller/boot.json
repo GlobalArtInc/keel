@@ -36,6 +36,17 @@
         "hue": 264,
         "chroma": 0.18
       }
+    },
+    {
+      "id": "containers",
+      "name": "product.containers.brand",
+      "brand": {
+        "name": "product.containers.brand",
+        "logo": "/brand/containers/logo.svg",
+        "mark": "/brand/containers/mark.svg",
+        "hue": 264,
+        "chroma": 0.18
+      }
     }
   ],
   "brand": {

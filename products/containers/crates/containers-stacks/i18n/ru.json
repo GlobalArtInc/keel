@@ -1,0 +1,24 @@
+{
+  "containers": {
+    "stack": {
+      "column": {
+        "containers": "Контейнеры",
+        "serverId": "Сервер"
+      },
+      "component": {
+        "title": "Наборы"
+      },
+      "empty": "Наборов пока нет",
+      "list": {
+        "title": "Наборы"
+      },
+      "state": {
+        "draft": "Черновик",
+        "error": "Ошибка",
+        "partial": "Работает не весь",
+        "running": "Работает",
+        "stopped": "Остановлен"
+      }
+    }
+  }
+}
