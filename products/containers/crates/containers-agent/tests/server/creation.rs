@@ -313,6 +313,42 @@ fn a_container_of_podman_is_checked_prepared_started_and_stopped() {
 }
 
 #[test]
+fn podman_takes_the_ports_when_it_prepares_a_container() {
+    let prepared_on_a_busy_port = |start: bool, is_foreign: bool| {
+        let room = shop_on_podman();
+        let busy = room.ports.busy.clone();
+        let listen = move || {
+            busy.lock().unwrap().push(Taken {
+                port: 18080,
+                protocol: Protocol::Tcp,
+            });
+        };
+        {
+            let mut world = room.fake.world();
+            world.on_call = Some(("/init", Box::new(listen)));
+            world.refusing = is_foreign.then(|| ("init", NEW.to_owned()));
+        }
+        let answer = room.server().create(&Create { start, ..create(1) });
+        (room, answer)
+    };
+    let (room, answer) = prepared_on_a_busy_port(true, false);
+    answer.unwrap();
+    assert_eq!(room.fake.world().running(), [NEW]);
+
+    let (room, answer) = prepared_on_a_busy_port(false, false);
+    let start = json!({ "op": op(2), "id": answer.unwrap().id });
+    room.server().start(&asked(start)).unwrap();
+    assert_eq!(room.fake.world().running(), [NEW]);
+
+    let (room, answer) = prepared_on_a_busy_port(true, true);
+    let refused = answer.unwrap_err();
+    assert_eq!(refused.key(), "containers.failed.port_taken");
+    assert_eq!(refused.params()["port"], "18080");
+    assert!(room.fake.world().containers.is_empty());
+    assert!(room.server().list().unwrap().missing.is_empty());
+}
+
+#[test]
 fn an_annotation_nobody_asked_for_is_refused_before_podman_prepares_the_container() {
     let room = shop_on_podman();
     let annotations = json!({ "run.oci.handler": "wasm" });

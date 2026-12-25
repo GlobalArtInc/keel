@@ -16,6 +16,7 @@ use serde_json::Value;
 use crate::changes::{
     clear, in_progress, is_gone_when_stopped, kind as kind_of, remove, stop, unpause,
 };
+use crate::check::{holds_its_ports, is_prepared, networks_are_there};
 use crate::containers::{ContainerRecord, Former, Made, Number, Numbered, Pending, Want};
 use crate::create::{NewFile, engine_name, name_is_free, secrets_of};
 use crate::error::Error;
@@ -325,12 +326,12 @@ impl Server {
             let Old {
                 container, entry, ..
             } = self.own(look, &request.id, Change::Revert)?;
-            let recorded = entry.container.previous.as_ref();
-            let recorded = recorded
-                .and_then(|made| made.bound.as_ref())
-                .map(|bound| bound.id.as_str())
+            let previous = entry.container.previous.as_ref();
+            let (made, recorded) = previous
+                .and_then(|made| Some((made, made.bound.as_ref()?.id.as_str())))
                 .ok_or_else(|| Refused::new("containers.failed.no_previous"))?;
             let target = look.expect(recorded)?;
+            networks_are_there(look, made)?;
             gate::allowed(
                 Wanted::UpdateRevert {
                     target: &target.seen,
@@ -340,6 +341,7 @@ impl Server {
                 &look.taint,
                 &look.facts.bounds,
             )?;
+            self.still_fits(look, &entry.container, made, recorded)?;
             let mut record = entry.container.clone();
             record.pending = Some(Pending {
                 operation: op.clone(),
@@ -896,8 +898,17 @@ impl Server {
             &look.taint,
             &look.facts.bounds,
         )?;
-        if container.is_running() {
-            stop(&look, &replaced.id, grace_of(&container.inspect.raw))?;
+        if holds_its_ports(&look, container) {
+            let grace = match container.is_running() {
+                true => grace_of(&container.inspect.raw),
+                false => Duration::ZERO,
+            };
+            stop(&look, &replaced.id, grace)?;
+            let left = look.client.containers(READING).inspect(&replaced.id)?;
+            if is_prepared(&look, &left.typed.state) {
+                return Err(Refused::new("containers.failed.engine_broken")
+                    .with("message", "a stopped container still holds its ports"));
+            }
         }
         self.move_on(operation, Step::Rename, now)
     }

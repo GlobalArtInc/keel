@@ -22,6 +22,7 @@ pub enum Program {
     Systemctl,
     AptGet,
     DpkgQuery,
+    Podman,
 }
 
 impl Program {
@@ -31,12 +32,14 @@ impl Program {
             Self::Systemctl => "usr/bin/systemctl",
             Self::AptGet => "usr/bin/apt-get",
             Self::DpkgQuery => "usr/bin/dpkg-query",
+            Self::Podman => "usr/bin/podman",
         }
     }
 
     fn patience(self) -> Duration {
         match self {
             Self::Nft | Self::DpkgQuery => Duration::from_secs(20),
+            Self::Podman => Duration::from_secs(60),
             Self::Systemctl => Duration::from_secs(5 * 60),
             Self::AptGet => Duration::from_secs(30 * 60),
         }

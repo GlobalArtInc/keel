@@ -2,13 +2,15 @@ use std::sync::mpsc::channel;
 use std::time::{Duration, SystemTime};
 
 use keel_containers_agent::{
-    Adopt, Outcome, Progress, Recreate, Refused, Server, Step, UpdateRevert, UpdateStart,
+    Adopt, Create, Outcome, Progress, Recreate, Refused, Server, Step, UpdateRevert, UpdateStart,
 };
 use keel_containers_rules::names::{ContainerId, OperationId};
 use serde_json::{Value, json};
 
 use super::fake::{Cut, DIGESTS, image_id, mounted, set_running};
-use super::{Room, STACKS, alone, asked, id, key, op, own, plain, shop, shop_on_podman, spec};
+use super::{
+    Room, STACKS, alone, asked, create, id, key, op, own, plain, shop, shop_on_podman, spec,
+};
 
 const OLD: &str = "magazine-01jfz3qk5v8n2m4r6t7w9xy001";
 const NEW: &str = "magazine-01jfz3qk5v8n2m4r6t7w9xy002";
@@ -203,6 +205,64 @@ fn a_new_container_somebody_paused_is_resumed_and_stopped_on_the_way_back() {
     assert_eq!(refused, "containers.failed.exited");
     assert_eq!(only_running(&room), OLD);
     assert_eq!(room.fake.world().names(), [OLD]);
+}
+
+#[test]
+fn a_way_back_to_a_container_that_cannot_start_is_refused_before_anything_stops() {
+    let room = shop();
+    let at = |site: &str| -> Server {
+        room.server_with(json!({
+            "engine": "docker", "site_address": site, "panel_addresses": ["10.20.0.1"],
+        }))
+    };
+    let first = at("10.20.0.5").create(&create(1)).unwrap().id.unwrap();
+    let server = at("10.20.0.6");
+    let second = new_id(update(&server, 2, &first).unwrap());
+    let refused = |number: usize| {
+        room.fake.calls();
+        let request: UpdateRevert = asked(json!({ "op": op(number), "id": second }));
+        let refused = server.update_revert(&request).unwrap_err();
+        assert!(room.fake.calls().is_empty());
+        assert_eq!(only_running(&room), NEW);
+        refused.key().to_owned()
+    };
+    assert_eq!(refused(3), "containers.failed.address_changed");
+    room.fake.world().networks.remove("shop");
+    assert_eq!(refused(4), "containers.failed.network_gone");
+}
+
+#[test]
+fn a_container_podman_only_prepared_gives_its_ports_to_the_new_one() {
+    let room = shop_on_podman();
+    let server = room.server();
+    let request = Create {
+        start: false,
+        ..create(1)
+    };
+    let old = server.create(&request).unwrap().id.unwrap();
+    room.fake.world().refusing = Some(("start", NEW.to_owned()));
+    let Outcome::Failed(failure) = update(&server, 2, &old).unwrap() else {
+        panic!("a container that does not start is an update");
+    };
+    assert_eq!(failure.params()["message"], "start is not done");
+    assert!(room.fake.world().running().is_empty());
+    assert_eq!(room.fake.world().names(), [OLD]);
+
+    let again = Create {
+        start: false,
+        ..create(3)
+    };
+    room.server()
+        .remove(&asked(json!({ "op": op(4), "container": { "id": old } })))
+        .unwrap();
+    let old = server.create(&again).unwrap().id.unwrap();
+    let new = new_id(update(&server, 5, &old).unwrap());
+    assert!(room.fake.world().is_running(new.as_str()));
+    let revert: UpdateRevert = asked(json!({ "op": op(6), "id": new }));
+    let returned = finish(&server, &op(6), server.update_revert(&revert));
+    assert_eq!(new_id(returned.unwrap()), old);
+    only_running(&room);
+    assert!(room.fake.world().is_running(old.as_str()));
 }
 
 #[test]
