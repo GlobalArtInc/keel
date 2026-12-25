@@ -193,8 +193,13 @@ For every violator, running or stopped, these are **tainted**:
   is how a network shared with a reverse proxy is allowed.
 
 A folder of a violator above the roots of the lists (`/`, `/srv`) taints nothing: otherwise a
-metrics collector with `/:/host:ro` would close every folder. This is a deliberate assumption,
-stated with the example of `agent.yaml` (section 15).
+metrics collector with `/:/host:ro` would close every folder. The same holds for volumes: a folder
+inside the storage of the engine, or the storage itself, taints every volume it covers, and a folder
+above the storage (`/`, `/var`) taints none. This is a deliberate assumption, stated with the example
+of `agent.yaml` (section 15).
+
+The ports a violator publishes, and what it listens on in the network of the server, are reachable
+from any container through the gateway, like any service on the internet. That is not taint.
 
 1. A Keel container is not created and not started with a tainted volume, folder or network. The
    same holds for a terminal in a foreign container that uses one.
@@ -221,14 +226,19 @@ violator goes through step 1 and the reverse rule of section 6 (rule 2) only: ro
 and rights, the policy of Keel does not apply to them, and what matters is that the panel could not
 have reached them.
 
-1. `inspect` gives the kind of the container. The kind changed: refuse.
+1. `inspect` gives the kind of the container. The kind changed: refuse. Podman does not show hooks,
+   device rules, sysctls, partly removed masks or a seccomp profile turned off through its API, so
+   the agent also reads the `config.json` of the runtime (`OCIConfigPath`). A foreign Podman
+   container without it, one that has never started, is a violator.
 2. The number mode is the same as before, the range is the container's own, nothing overlaps.
 3. Volumes are `local`, their `Options` are empty, they are not tainted.
 4. Folders: the agent builds the path and opens it one component at a time with `O_NOFOLLOW`; a link
    anywhere means a refusal. Permissions as in section 8. Not tainted. Still allowed by the current
    `agent.yaml`.
 5. Settings files are in place and their sha256 equals the recorded one.
-6. Networks are not tainted.
+6. Networks are not tainted. A network is found by its exact name and passed to the engine by its
+   full number: the engines take a name made of hexadecimal digits for the beginning of the number of
+   another network.
 7. Ports are free, are not service ports, and the rules of section 9 are in place.
 8. The engine directories (`/var/lib/docker`, `/var/lib/containerd`, `/var/lib/containers/storage`)
    are closed to others. If not: a refusal and the command that fixes it.
