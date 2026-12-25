@@ -6,8 +6,7 @@
   "mode": "read",
   "access": {
     "level": "user",
-    "permission": "hosting.database.manage",
-    "feature": "panel.databases"
+    "permission": "hosting.database.manage"
   },
   "params": {
     "title": "Changed",

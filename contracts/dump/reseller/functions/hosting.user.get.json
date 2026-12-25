@@ -6,8 +6,7 @@
   "mode": "read",
   "access": {
     "level": "user",
-    "permission": "hosting.user.read",
-    "feature": "panel.users"
+    "permission": "hosting.user.read"
   },
   "key": "id",
   "params": {

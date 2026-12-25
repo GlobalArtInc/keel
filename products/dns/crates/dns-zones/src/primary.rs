@@ -15,7 +15,7 @@ use keel::sdk::{serde_json, tokio};
 use keel::types::ErrorCode;
 
 use crate::bind::BindProvider;
-use crate::secondary::{self, FEATURE};
+use crate::secondary;
 use crate::sync::{self, Answer, Applier};
 use crate::transfer::KeyName;
 use crate::tsig::{Algorithm, LINKED, MANUAL, TsigSecret};
@@ -396,7 +396,6 @@ pub(crate) fn list() -> FunctionDef {
     function::<ListQuery, Page<Primary>>(LIST)
         .kind(Kind::List)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .ui(List::new("dns.primary.list.title")
             .search(["label"])
@@ -440,7 +439,6 @@ pub(crate) fn get() -> FunctionDef {
     function::<Pick, Primary>(GET)
         .kind(Kind::Get)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<Pick>| async move {
             let row = row::Entity::find_by_id(call.params().id.to_string())
@@ -455,7 +453,6 @@ pub(crate) fn hold() -> FunctionDef {
     function::<Pick, Primary>(HOLD)
         .kind(Kind::Action)
         .level(Level::Admin)
-        .feature(FEATURE)
         .key("id")
         .unowned()
         .internal()
@@ -472,7 +469,6 @@ pub(crate) fn create(bind: Arc<BindProvider>) -> FunctionDef {
     function::<PrimaryCreate, Primary>(CREATE)
         .kind(Kind::Form)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .ui(Form::new("dns.primary.create.title").page("main", ["peer", "label", "addresses"]))
         .handler(move |call: Call<PrimaryCreate>| {
@@ -563,7 +559,6 @@ pub(crate) fn add() -> FunctionDef {
         .kind(Kind::Form)
         .mode(Mode::Read)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .ui(Form::new("dns.primary.add.title")
             .page("main", ["url", "code", "peer", "addresses"])
@@ -676,7 +671,6 @@ pub(crate) fn edit(bind: Arc<BindProvider>) -> FunctionDef {
     function::<PrimaryEdit, Primary>(EDIT)
         .kind(Kind::Form)
         .level(Level::Admin)
-        .feature(FEATURE)
         .key("id")
         .unowned()
         .ui(Form::new("dns.primary.edit.title")
@@ -730,7 +724,6 @@ pub(crate) fn delete(bind: Arc<BindProvider>) -> FunctionDef {
     function::<Batch, Deleted>(DELETE)
         .kind(Kind::Action)
         .level(Level::Admin)
-        .feature(FEATURE)
         .key("ids")
         .unowned()
         .handler(move |call: Call<Batch>| {
@@ -762,7 +755,6 @@ pub(crate) fn sync(bind: Arc<BindProvider>) -> FunctionDef {
         .kind(Kind::Action)
         .mode(Mode::Read)
         .level(Level::Admin)
-        .feature(FEATURE)
         .key("id")
         .unowned()
         .handler(move |call: Call<Pick>| {
@@ -813,7 +805,6 @@ pub(crate) fn peers() -> FunctionDef {
     function::<OptionsQuery, Choices>(PEERS)
         .kind(Kind::Options)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let taken: HashSet<String> = row::Entity::find()
@@ -830,7 +821,6 @@ pub(crate) fn options() -> FunctionDef {
     function::<OptionsQuery, Choices>(OPTIONS)
         .kind(Kind::Options)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();

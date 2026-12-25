@@ -967,15 +967,14 @@ exactly those two for `panel` within that share. M5 closed with two views over 6
 `panel`, 3.0 %, and 5 over 194 functions, 2.6 %, for the composition. The two views, written in
 `frontend/products/panel` with phoenix-ui components alone:
 
-- `hosting.file-manager` (module `hosting`, menu node `panel/files`, feature `panel.users`) lists,
+- `hosting.file-manager` (module `hosting`, menu node `panel/files`) lists,
   uploads, renames, downloads, changes the mode of and deletes files in the home of a hosting
   user through `hosting.file.list`, `mkdir`, `rename`, `delete`, `chmod`, `upload` and
   `download`. Listing and download are read functions; the changes answer a `TaskRef` of the
   internal read-mode task `hosting.file.apply`, since the transaction never waits for the agent,
   and the view follows it through `task.get`. An upload is one part of at most 32 MiB, marked
   secret; a mode is three octal digits; a listing stops at 5000 entries and says so.
-- `hosting.site.config-editor` (module `hosting_site`, menu node `panel/server/config`, a tab of the section `panel/server`, `Level::Admin`,
-  feature `panel.web`) edits the overrides of a site's server block and php-fpm pool in
+- `hosting.site.config-editor` (module `hosting_site`, menu node `panel/server/config`, a tab of the section `panel/server`, `Level::Admin`) edits the overrides of a site's server block and php-fpm pool in
   `phx-code-editor` beside the installed files, read-only, through `hosting.site.config.get` and
   `hosting.site.config.set`. The plan's names `hosting.config.set` and `hosting.config-editor`
   would not carry the prefix of `hosting_site`, the module of `hosting-web`, and a second module

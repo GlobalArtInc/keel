@@ -38,7 +38,6 @@ use road::Lanes;
 use sizes::Sizes;
 
 const PRODUCT: &str = "panel";
-const FEATURE: &str = "panel.databases";
 const DATABASE_LIMIT: &str = "hosting.database.max";
 const LOGIN_LIMIT: &str = "hosting.database.user.max";
 const LIMIT_DEFAULT: u64 = 10;

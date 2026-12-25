@@ -19,7 +19,7 @@ use crate::password::PASSWORD;
 use crate::provision::PROVISION;
 use crate::repair::REPAIR;
 use crate::rows::{Figures, Rows, masks, shown};
-use crate::{FEATURE, PRODUCT, user};
+use crate::{PRODUCT, user};
 
 pub(crate) const READ: &str = "hosting.user.read";
 pub(crate) const MANAGE: &str = "hosting.user.manage";
@@ -93,7 +93,6 @@ pub(crate) fn list(figures: Arc<Figures>) -> FunctionDef {
     function::<ListQuery, Page<crate::rows::UserRow>>(LIST)
         .kind(Kind::List)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<user::Entity>()
         .ui(List::new("hosting.user.list.title")
             .search(["name"])
@@ -208,7 +207,6 @@ pub(crate) fn get() -> FunctionDef {
     function::<Pick, user::Model>(GET)
         .kind(Kind::Get)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<user::Entity>()
         .handler(|call: Call<Pick>| async move {
             let row = load(call.db(), &call.params().id).await?;
@@ -220,7 +218,6 @@ pub(crate) fn create() -> FunctionDef {
     function::<UserCreate, user::Model>(CREATE)
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<user::Entity>()
         .ui(Form::new("hosting.user.create.title")
             .page("main", ["name", "shell"])
@@ -267,7 +264,6 @@ pub(crate) fn delete() -> FunctionDef {
     function::<Batch, Deleted>(DELETE)
         .kind(Kind::Action)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .key("ids")
         .owned::<user::Entity>()
         .handler(|call: Call<Batch>| async move {
@@ -283,7 +279,6 @@ pub(crate) fn options() -> FunctionDef {
     function::<OptionsQuery, Choices>(OPTIONS)
         .kind(Kind::Options)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();

@@ -1040,10 +1040,8 @@ bind and nothing of `panel` takes part: a panel without `dns` reaches DNS throug
 The two installations are paired; the link carries the list of zones and the transfer key, and bind
 carries the zones by zone transfer signed with TSIG ([RFC 8945](https://www.rfc-editor.org/rfc/rfc8945)).
 A secondary that is a node of the same installation stays the cluster's of M8
-([../plan.md](../plan.md)). Every function and menu node below names the feature `dns.secondary`,
-which every installation with `dns` has, and the whole ships as a beta with `peers`; the jobs, the
-worker and the problems ask for no feature. A server whose link is gone loses its key at the next run
-of the job `dns.secondary.tick` below.
+([../plan.md](../plan.md)). The whole ships as a beta with `peers`. A server whose link is gone loses its key at the next
+run of the job `dns.secondary.tick` below.
 
 **The link, not catalog zones.** A catalog zone ([RFC 9432](https://www.rfc-editor.org/rfc/rfc9432))
 would let bind add member zones by itself, and nothing on the secondary could refuse a name, tell
@@ -1381,10 +1379,10 @@ has no records, no template and no edit, and the `dns.zones` limit does not coun
 | `dns.primary.peers` | admin | the options of `peer` in the creation: the active links offering `dns` without a primary |
 | `dns.primary.options` | admin | the options of `primary` in the creation of a replica: the manual primaries by label |
 | `dns.replica.list`, `dns.replica.get` | admin | name, primary, `serial`, `loaded`, state, error; the list has no actions, because the zones of a linked primary come by themselves, and a replica of a manual primary is created and deleted through the API or the CLI |
-| `dns.replica.records { scope: { id } }` | admin, feature `dns.secondary` | one page of the records of a received zone, read from its primary, below; no search, sort or filter (`422 keel.error.list.not_filterable`, `not_sortable`), since the order is the primary's; an id that is not a replica answers `404 keel.error.not_found` |
+| `dns.replica.records { scope: { id } }` | admin | one page of the records of a received zone, read from its primary, below; no search, sort or filter (`422 keel.error.list.not_filterable`, `not_sortable`), since the order is the primary's; an id that is not a replica answers `404 keel.error.not_found` |
 | `dns.replica.create { primary, name }`, `dns.replica.delete { ids }` | admin | for a manual primary alone (`409 dns.replica.error.linked`); a name equal to or inside a zone or a served replica of another primary is refused on `name` (`dns.replica.error.taken`, `dns.replica.error.inside`) rather than held |
 
-**The zones of the server in one list.** `dns.zone.browse` (user, feature `dns.zones`) lists the own
+**The zones of the server in one list.** `dns.zone.browse` (user) lists the own
 zones and the received replicas through the view `dns_zone_listing`, a `UNION ALL` of `dns_zone`
 (`kind = 'zone'`, with its `account_id`) and `dns_replica` (`kind = 'replica'`, `account_id` and
 `primary_id` as they are, the first null), so search, filters, sort and pages of the list are those of one

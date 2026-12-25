@@ -6,8 +6,8 @@ use keel::sdk::limit::Unit;
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, EntityTrait, PaginatorTrait, Statement};
 use keel::types::StatValue;
 
+use crate::database;
 use crate::databases::{CREATE, READ};
-use crate::{FEATURE, database};
 
 pub(crate) const WIDGET: &str = "hosting.database.widget";
 pub(crate) const COUNT: &str = "hosting.database.count";
@@ -26,7 +26,6 @@ pub(crate) fn databases() -> FunctionDef {
     function::<Nothing, StatValue>(WIDGET)
         .kind(Kind::Get)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .unowned()
         .ui(ObjectScreen::new("hosting.database.widget.title"))
         .handler(|call: Call<Nothing>| async move {

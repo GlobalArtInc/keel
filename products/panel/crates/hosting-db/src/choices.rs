@@ -13,7 +13,7 @@ use crate::databases::MANAGE;
 use crate::grant::ALL;
 use crate::road::Engine;
 use crate::server::{self, LOCAL, VIA_NETWORK};
-use crate::{FEATURE, database, login, logins, servers};
+use crate::{database, login, logins, servers};
 
 pub(crate) const RECOMPUTE: &str = "hosting.database.recompute";
 pub(crate) const SCOPE_SERVER: &str = "server";
@@ -393,7 +393,6 @@ pub(crate) fn recompute() -> FunctionDef {
         .kind(Kind::Action)
         .mode(Mode::Read)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<Changed>| async move {
             let params = call.params();

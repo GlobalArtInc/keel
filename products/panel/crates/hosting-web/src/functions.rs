@@ -11,7 +11,7 @@ use keel_hosting_users::api::{HostingUser, HostingUsers};
 use crate::api::{Deferred, DnsProvider, SiteCertificates, SiteZone};
 use crate::host::{Effects, Files, Gone, Turn};
 use crate::names::{self, ALIASES_MAX, PHP_PATTERN, ROOT_MAX, ROOT_PATTERN};
-use crate::{FEATURE, lifecycle, site};
+use crate::{lifecycle, site};
 
 const READ: &str = "hosting.site.read";
 const MANAGE: &str = "hosting.site.manage";
@@ -105,7 +105,6 @@ pub(crate) fn list() -> FunctionDef {
     function::<ListQuery, Page<site::Model>>(LIST)
         .kind(Kind::List)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<site::Entity>()
         .ui(List::new("hosting.site.list.title")
             .search(["domain"])
@@ -165,7 +164,6 @@ pub(crate) fn get() -> FunctionDef {
     function::<Pick, site::Model>(GET)
         .kind(Kind::Get)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<site::Entity>()
         .handler(|call: Call<Pick>| async move { load(call.db(), &call.params().id).await })
 }
@@ -175,7 +173,6 @@ pub(crate) fn open_zone() -> FunctionDef {
         .kind(Kind::Action)
         .mode(Mode::Read)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<site::Entity>()
         .handler(|call: Call<Pick>| async move {
             full_scope(&call.principal().scope)?;
@@ -208,7 +205,6 @@ pub(crate) fn create(turn: Turn) -> FunctionDef {
     function::<SiteCreate, site::Model>(CREATE)
         .kind(Kind::Wizard)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<site::Entity>()
         .ui(Form::new("hosting.site.create.title")
             .page("site", ["user", "domain", "aliases", "root"])
@@ -283,7 +279,6 @@ pub(crate) fn edit(turn: Turn) -> FunctionDef {
     function::<SiteEdit, site::Model>(EDIT)
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<site::Entity>()
         .ui(Form::new("hosting.site.edit.title")
             .read(GET)
@@ -363,7 +358,6 @@ pub(crate) fn delete(turn: Turn) -> FunctionDef {
     function::<Batch, Deleted>(DELETE)
         .kind(Kind::Action)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .key("ids")
         .owned::<site::Entity>()
         .handler(move |call: Call<Batch>| {
@@ -382,7 +376,6 @@ pub(crate) fn php() -> FunctionDef {
     function::<OptionsQuery, Choices>(PHP)
         .kind(Kind::Options)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let search = call.params().search.to_ascii_lowercase();

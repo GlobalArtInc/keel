@@ -15,7 +15,6 @@ pub(crate) const HOSTMASTER: &str = "dns.hostmaster";
 pub(crate) const SOA_NAME: &str = "dns.soa_name";
 pub(crate) const EDIT: &str = "dns.settings.edit";
 const GET: &str = "dns.settings.get";
-const FEATURE: &str = "dns.zones";
 const SET: &str = "settings.set";
 const MAX_NAMESERVERS: usize = 8;
 const LOCAL_MAX: usize = 63;
@@ -155,7 +154,6 @@ pub(crate) fn get(bind: Arc<BindProvider>) -> FunctionDef {
     function::<Query, Shown>(GET)
         .kind(Kind::Get)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .handler(move |call: Call<Query>| {
             let bind = Arc::clone(&bind);
@@ -167,7 +165,6 @@ pub(crate) fn edit(bind: Arc<BindProvider>) -> FunctionDef {
     function::<SettingsEdit, Shown>(EDIT)
         .kind(Kind::Form)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .ui(Form::new("dns.settings.edit.title")
             .read(GET)

@@ -13,7 +13,6 @@ use crate::template::{self, Records};
 
 const READ: &str = "dns.template.read";
 const MANAGE: &str = "dns.template.manage";
-const FEATURE: &str = "dns.zones";
 const SUBJECT: &str = "dns.template";
 const EXISTS: &str = "dns.template.error.exists";
 const MAX_RECORDS: usize = 100;
@@ -85,7 +84,6 @@ pub(crate) fn list() -> FunctionDef {
     function::<ListQuery, Page<template::Model>>("dns.template.list")
         .kind(Kind::List)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .unowned()
         .ui(List::new("dns.template.list.title")
             .search(["name"])
@@ -131,7 +129,6 @@ pub(crate) fn get() -> FunctionDef {
     function::<Pick, template::Model>("dns.template.get")
         .kind(Kind::Get)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<Pick>| async move {
             visible(
@@ -148,7 +145,6 @@ pub(crate) fn create() -> FunctionDef {
     function::<TemplateCreate, template::Model>("dns.template.create")
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<template::Entity>()
         .ui(Form::new("dns.template.create.title")
             .page("main", ["name", "records"])
@@ -181,7 +177,6 @@ pub(crate) fn edit() -> FunctionDef {
     function::<TemplateEdit, template::Model>("dns.template.edit")
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<template::Entity>()
         .ui(Form::new("dns.template.edit.title")
             .read("dns.template.get")
@@ -217,7 +212,6 @@ pub(crate) fn delete() -> FunctionDef {
     function::<Batch, Deleted>("dns.template.delete")
         .kind(Kind::Action)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .key("ids")
         .owned::<template::Entity>()
         .handler(|call: Call<Batch>| async move {
@@ -243,7 +237,6 @@ pub(crate) fn options() -> FunctionDef {
     function::<OptionsQuery, Choices>("dns.template.options")
         .kind(Kind::Options)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();

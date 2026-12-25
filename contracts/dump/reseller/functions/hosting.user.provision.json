@@ -6,8 +6,7 @@
   "mode": "write",
   "access": {
     "level": "reseller",
-    "permission": "keel.account.manage",
-    "feature": "panel.users"
+    "permission": "keel.account.manage"
   },
   "params": {
     "title": "UserProvision",

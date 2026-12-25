@@ -20,7 +20,6 @@ use host::{DOVECOT_CHECK, MAP_TEMPLATE, Mail, PASSWD_TEMPLATE, POSTFIX_CHECK};
 use lookup::Lookup;
 
 const PRODUCT: &str = "panel";
-const FEATURE: &str = "panel.mail";
 const READ: &str = "hosting.mail.read";
 const MANAGE: &str = "hosting.mail.manage";
 const DOMAIN_LIMIT: &str = "hosting.mail.domain.max";

@@ -24,9 +24,7 @@ use crate::road::Ways;
 use crate::server::{self, LOCAL, VIA_AGENT};
 use crate::servers::{self, Own};
 use crate::survey::{self, bounded, detail_of, valid_name};
-use crate::{
-    DATABASE_LIMIT, FEATURE, LOGIN_LIMIT, PRODUCT, choices, database, grant, limit, login,
-};
+use crate::{DATABASE_LIMIT, LOGIN_LIMIT, PRODUCT, choices, database, grant, limit, login};
 
 pub(crate) const LIST: &str = "hosting.database.unassigned.list";
 pub(crate) const COUNT: &str = "hosting.database.unassigned.count";
@@ -414,7 +412,6 @@ pub(crate) fn list() -> FunctionDef {
     function::<ListQuery, Page<Unassigned>>(LIST)
         .kind(Kind::List)
         .level(Level::Admin)
-        .feature(FEATURE)
         .key("id")
         .unowned()
         .ui(List::new("hosting.database.unassigned.list.title")
@@ -450,7 +447,6 @@ pub(crate) fn adopt() -> FunctionDef {
     function::<Adopt, Adopted>(ADOPT)
         .kind(Kind::Form)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .ui(Form::new("hosting.database.adopt.title")
             .submit("hosting.database.adopt.submit")
@@ -464,7 +460,6 @@ pub(crate) fn options() -> FunctionDef {
     function::<OptionsQuery, Choices>(NAME_OPTIONS)
         .kind(Kind::Options)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move { offered(&call).await })
 }
@@ -1013,7 +1008,6 @@ pub(crate) fn count() -> FunctionDef {
     function::<Nothing, Counted>(COUNT)
         .kind(Kind::Get)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<Nothing>| async move {
             let count = server::Entity::find()

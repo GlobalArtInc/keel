@@ -6,8 +6,7 @@
   "mode": "write",
   "access": {
     "level": "user",
-    "permission": "hosting.mail.manage",
-    "feature": "panel.mail"
+    "permission": "hosting.mail.manage"
   },
   "key": "ids",
   "params": {

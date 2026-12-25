@@ -5,8 +5,7 @@
   "kind": "action",
   "mode": "read",
   "access": {
-    "level": "admin",
-    "feature": "dns.secondary"
+    "level": "admin"
   },
   "key": "id",
   "params": {

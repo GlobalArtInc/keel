@@ -6,8 +6,7 @@
   "mode": "write",
   "access": {
     "level": "user",
-    "permission": "hosting.ftp.manage",
-    "feature": "panel.ftp"
+    "permission": "hosting.ftp.manage"
   },
   "key": "id",
   "params": {

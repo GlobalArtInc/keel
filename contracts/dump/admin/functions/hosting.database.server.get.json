@@ -5,8 +5,7 @@
   "kind": "get",
   "mode": "read",
   "access": {
-    "level": "admin",
-    "feature": "panel.databases"
+    "level": "admin"
   },
   "params": {
     "title": "Pick",

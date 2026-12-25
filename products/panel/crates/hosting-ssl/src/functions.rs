@@ -5,7 +5,6 @@ use keel::sdk::serde_json;
 use keel::sdk::system::{TaskRunner, TaskSpec};
 use keel::types::ErrorCode;
 
-use crate::FEATURE;
 use crate::acme::{self, DIRECTORY, Directory, EMAIL};
 use crate::certificate::{
     self, KIND_ACME, KIND_UPLOADED, STATE_ACTIVE, STATE_ERROR, STATE_PENDING,
@@ -118,7 +117,6 @@ pub(crate) fn list() -> FunctionDef {
     function::<ListQuery, Page<certificate::Model>>(LIST)
         .kind(Kind::List)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<certificate::Entity>()
         .ui(List::new("hosting.certificate.list.title")
             .search(["domain"])
@@ -180,7 +178,6 @@ pub(crate) fn request(store: Arc<Store>) -> FunctionDef {
     function::<Requested, certificate::Model>(REQUEST)
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<certificate::Entity>()
         .ui(Form::new("hosting.certificate.request.title").page("main", ["site"]))
         .handler(move |call: Call<Requested>| {
@@ -198,7 +195,6 @@ pub(crate) fn upload(store: Arc<Store>) -> FunctionDef {
     function::<Uploaded, certificate::Model>(UPLOAD)
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<certificate::Entity>()
         .ui(Form::new("hosting.certificate.upload.title")
             .page("main", ["site", "certificate", "key"]))
@@ -231,7 +227,6 @@ pub(crate) fn delete(store: Arc<Store>) -> FunctionDef {
     function::<Batch, Deleted>(DELETE)
         .kind(Kind::Action)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .key("ids")
         .owned::<certificate::Entity>()
         .handler(move |call: Call<Batch>| {
@@ -261,7 +256,6 @@ pub(crate) fn sites() -> FunctionDef {
     function::<OptionsQuery, Choices>(SITES)
         .kind(Kind::Options)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();
@@ -292,7 +286,6 @@ pub(crate) fn issue(store: Arc<Store>) -> FunctionDef {
         .kind(Kind::Action)
         .mode(Mode::Read)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .unowned()
         .internal()
         .class(CLASS)
@@ -306,7 +299,6 @@ pub(crate) fn renew(store: Arc<Store>) -> FunctionDef {
     function::<Nothing, Renewing>(RENEW)
         .kind(Kind::Action)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .internal()
         .handler(move |call: Call<Nothing>| {

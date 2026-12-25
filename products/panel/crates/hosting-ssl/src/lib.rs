@@ -16,7 +16,6 @@ use config::{CertificateConfig, SECTION};
 use install::Store;
 
 const PRODUCT: &str = "panel";
-const FEATURE: &str = "panel.web";
 const SITE_DELETE: &str = "hosting.site.delete";
 
 static MIGRATIONS: migrator::Migrations =

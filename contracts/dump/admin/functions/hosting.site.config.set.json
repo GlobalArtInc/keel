@@ -5,8 +5,7 @@
   "kind": "form",
   "mode": "write",
   "access": {
-    "level": "admin",
-    "feature": "panel.web"
+    "level": "admin"
   },
   "key": "id",
   "params": {

@@ -6,8 +6,7 @@
     "kind": "form",
     "mode": "write",
     "access": {
-      "level": "admin",
-      "feature": "panel.databases"
+      "level": "admin"
     },
     "params": {
       "title": "Adopt",
@@ -185,8 +184,7 @@
     "mode": "write",
     "access": {
       "level": "user",
-      "permission": "hosting.database.manage",
-      "feature": "panel.databases"
+      "permission": "hosting.database.manage"
     },
     "key": "id",
     "params": {
@@ -555,8 +553,7 @@
     "mode": "read",
     "access": {
       "level": "user",
-      "permission": "hosting.database.read",
-      "feature": "panel.databases"
+      "permission": "hosting.database.read"
     },
     "key": "id",
     "params": {
@@ -920,8 +917,7 @@
     "mode": "read",
     "access": {
       "level": "user",
-      "permission": "hosting.database.manage",
-      "feature": "panel.databases"
+      "permission": "hosting.database.manage"
     },
     "params": {
       "title": "Changed",
@@ -1018,8 +1014,7 @@
     "kind": "form",
     "mode": "write",
     "access": {
-      "level": "admin",
-      "feature": "panel.databases"
+      "level": "admin"
     },
     "params": {
       "title": "ServerCreate",
@@ -1347,8 +1342,7 @@
     "kind": "form",
     "mode": "write",
     "access": {
-      "level": "admin",
-      "feature": "panel.databases"
+      "level": "admin"
     },
     "key": "id",
     "params": {
@@ -1703,8 +1697,7 @@
     "kind": "list",
     "mode": "read",
     "access": {
-      "level": "admin",
-      "feature": "panel.databases"
+      "level": "admin"
     },
     "params": {
       "$ref": "keel://ListQuery"
@@ -2007,8 +2000,7 @@
     "kind": "list",
     "mode": "read",
     "access": {
-      "level": "admin",
-      "feature": "panel.databases"
+      "level": "admin"
     },
     "key": "id",
     "params": {
@@ -2185,8 +2177,7 @@
     "kind": "options",
     "mode": "read",
     "access": {
-      "level": "admin",
-      "feature": "panel.databases"
+      "level": "admin"
     },
     "params": {
       "title": "OptionsQuery",
@@ -2289,8 +2280,7 @@
     "mode": "write",
     "access": {
       "level": "user",
-      "permission": "hosting.database.manage",
-      "feature": "panel.databases"
+      "permission": "hosting.database.manage"
     },
     "key": "id",
     "params": {
@@ -2536,8 +2526,7 @@
     "mode": "write",
     "access": {
       "level": "user",
-      "permission": "hosting.database.manage",
-      "feature": "panel.databases"
+      "permission": "hosting.database.manage"
     },
     "key": "id",
     "params": {
@@ -2753,8 +2742,7 @@
     "mode": "read",
     "access": {
       "level": "user",
-      "permission": "hosting.database.read",
-      "feature": "panel.databases"
+      "permission": "hosting.database.read"
     },
     "key": "id",
     "params": {
@@ -2951,8 +2939,7 @@
     "mode": "read",
     "access": {
       "level": "user",
-      "permission": "hosting.database.read",
-      "feature": "panel.databases"
+      "permission": "hosting.database.read"
     },
     "key": "id",
     "params": {
@@ -3302,8 +3289,7 @@
     "mode": "read",
     "access": {
       "level": "user",
-      "permission": "hosting.database.read",
-      "feature": "panel.databases"
+      "permission": "hosting.database.read"
     },
     "params": {
       "title": "Nothing",

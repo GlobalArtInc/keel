@@ -8,7 +8,6 @@ use crate::{listing, zone};
 
 const WIDGET: &str = "dns.widget.zones";
 const READ: &str = "dns.zone.read";
-const FEATURE: &str = "dns.zones";
 const RECEIVED: &str = "dns.widget.zones.received";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -20,7 +19,6 @@ pub(crate) fn zones(per_account: &'static str, total: &'static str) -> FunctionD
     function::<Nothing, StatValue>(WIDGET)
         .kind(Kind::Get)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .unowned()
         .ui(ObjectScreen::new("dns.widget.zones.title"))
         .handler(move |call: Call<Nothing>| async move {

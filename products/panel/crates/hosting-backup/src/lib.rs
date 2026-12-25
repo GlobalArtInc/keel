@@ -20,7 +20,6 @@ use keel_system::cron::api::CronJob;
 use config::{BackupConfig, SECTION};
 
 const PRODUCT: &str = "panel";
-const FEATURE: &str = "panel.backup";
 const READ: &str = "hosting.backup.read";
 const MANAGE: &str = "hosting.backup.manage";
 const CLASS: &str = "hosting.backup";

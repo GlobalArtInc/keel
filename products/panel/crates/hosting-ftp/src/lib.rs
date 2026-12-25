@@ -13,7 +13,6 @@ use keel_hosting_web::api::Sites;
 use host::{Ftp, PASSWD_TEMPLATE, USER_TEMPLATE, VSFTPD_CHECK};
 
 const PRODUCT: &str = "panel";
-const FEATURE: &str = "panel.ftp";
 const READ: &str = "hosting.ftp.read";
 const MANAGE: &str = "hosting.ftp.manage";
 const LIMIT: &str = "hosting.ftp.max";

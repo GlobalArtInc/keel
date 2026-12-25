@@ -24,7 +24,6 @@ use keel_hosting_users::api::{HostingHomes, HostingUsers};
 use host::{Blocks, NGINX_CHECK, POOL_TEMPLATE, Renderer, SERVER_TEMPLATE};
 
 const PRODUCT: &str = "panel";
-const FEATURE: &str = "panel.web";
 const LIMIT: &str = "hosting.site.max";
 const LIMIT_DEFAULT: u64 = 10;
 const COUNT: &str = "hosting.site.count";
@@ -69,14 +68,12 @@ fn init(r: &mut Registrar) -> Result<()> {
         })
         .view(
             config::VIEW,
-            ViewSpec::new(Level::Admin)
-                .menu(
-                    MenuNode::new("panel/server/config", config::VIEW)
-                        .label("hosting.site.config-editor.title")
-                        .icon("file-code")
-                        .order(20),
-                )
-                .needs([FEATURE]),
+            ViewSpec::new(Level::Admin).menu(
+                MenuNode::new("panel/server/config", config::VIEW)
+                    .label("hosting.site.config-editor.title")
+                    .icon("file-code")
+                    .order(20),
+            ),
         )
         .permission("hosting.site.read", &[Level::User, Level::Reseller])
         .permission("hosting.site.manage", &[Level::User, Level::Reseller])

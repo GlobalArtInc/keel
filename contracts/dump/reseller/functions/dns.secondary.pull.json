@@ -5,8 +5,7 @@
   "kind": "action",
   "mode": "read",
   "access": {
-    "level": "service",
-    "feature": "dns.secondary"
+    "level": "service"
   },
   "params": {
     "title": "PullRequest",

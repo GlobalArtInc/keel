@@ -14,7 +14,6 @@ use crate::{primary, replica, secondary, settings, zone};
 
 pub(crate) const BROWSE: &str = "dns.zone.browse";
 const READ: &str = "dns.zone.read";
-const FEATURE: &str = "dns.zones";
 const SOURCE_LOCAL: &str = "dns.zone.source_local";
 const KIND_ZONE: &str = "zone";
 const KIND_REPLICA: &str = "replica";
@@ -358,7 +357,6 @@ pub(crate) fn browse() -> FunctionDef {
     function::<ListQuery, Page<ZoneEntry>>(BROWSE)
         .kind(Kind::List)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .unowned()
         .ui(zone_list("dns.zone.browse.title", true))
         .default_sort("name", SortDir::Asc)

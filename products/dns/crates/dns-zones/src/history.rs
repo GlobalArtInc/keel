@@ -11,7 +11,6 @@ use crate::zone;
 
 pub(crate) const LOG: &str = "dns.zone.log";
 const READ: &str = "dns.zone.read";
-const FEATURE: &str = "dns.zones";
 const BACKLOG: i64 = 200;
 const KEEP: i64 = 500;
 const POLL: Duration = Duration::from_secs(1);
@@ -39,7 +38,6 @@ pub(crate) struct Watched {
 pub(crate) fn log() -> FunctionBuilder<Watched, LogLine> {
     function::<Watched, LogLine>(LOG)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<zone::Entity>()
         .ui(ObjectScreen::new("dns.zone.log.title"))
 }

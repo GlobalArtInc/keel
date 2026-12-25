@@ -5,8 +5,7 @@
   "kind": "list",
   "mode": "read",
   "access": {
-    "level": "admin",
-    "feature": "dns.secondary"
+    "level": "admin"
   },
   "params": {
     "$ref": "keel://ListQuery"

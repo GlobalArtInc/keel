@@ -125,19 +125,19 @@ A function declares its access as a triple: level, permission and licence featur
 ```rust
 function::<ZoneEdit, Saved>("dns.zone.edit")
     .kind(Kind::Form).mode(Mode::Write)
-    .access(Level::User, "dns.zone.manage").feature("dns.zones")
+    .access(Level::User, "dns.zone.manage")
     .owned::<zone::Entity>()
 ```
 
 which is projected into the descriptor as
 
 ```json
-"access": { "level": "user", "permission": "dns.zone.manage", "feature": "dns.zones" }
+"access": { "level": "user", "permission": "dns.zone.manage" }
 ```
 
-The same triple appears in every descriptor; the list descriptor returned by
-`GET /api/v1/functions/dns.zone.list` carries
-`"access": { "level": "user", "permission": "dns.zone.read", "feature": "dns.zones" }`.
+The same pair appears in the descriptor of every function of `dns` and `panel`; the list descriptor
+returned by `GET /api/v1/functions/dns.zone.list` carries `"access": { "level": "user",
+"permission": "dns.zone.read" }`.
 
 Columns and actions carry the same `access` block at a finer grain, and a schema field carries
 the level in `x-keel`:

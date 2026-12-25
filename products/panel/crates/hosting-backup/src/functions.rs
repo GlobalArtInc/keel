@@ -10,7 +10,7 @@ use keel::sdk::tokio;
 use crate::config::BackupConfig;
 use crate::run::{self, NOT_READY, Restored};
 use crate::{
-    CLASS, FEATURE, MANAGE, READ, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, backup, names, schedule,
+    CLASS, MANAGE, READ, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, backup, names, schedule,
 };
 
 pub(crate) const LIST: &str = "hosting.backup.list";
@@ -80,7 +80,6 @@ pub(crate) fn list() -> FunctionDef {
     function::<ListQuery, Page<backup::Model>>(LIST)
         .kind(Kind::List)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<backup::Entity>()
         .ui(List::new("hosting.backup.list.title")
             .search(["domain"])
@@ -146,7 +145,6 @@ pub(crate) fn create() -> FunctionDef {
         .kind(Kind::Form)
         .mode(Mode::Read)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .unowned()
         .class(CLASS)
         .ui(Form::new("hosting.backup.create.title")
@@ -162,7 +160,6 @@ pub(crate) fn restore() -> FunctionDef {
     function::<Pick, Restored>(RESTORE)
         .kind(Kind::Action)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<backup::Entity>()
         .class(CLASS)
         .ui(ActionScreen::new("hosting.backup.restore.title").result(ScreenResult::Task))
@@ -176,7 +173,6 @@ pub(crate) fn delete() -> FunctionDef {
     function::<Batch, Deleted>(DELETE)
         .kind(Kind::Action)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .key("ids")
         .owned::<backup::Entity>()
         .handler(|call: Call<Batch>| async move {
@@ -191,7 +187,6 @@ pub(crate) fn delete() -> FunctionDef {
 pub(crate) fn download() -> FunctionDef {
     function::<Pick, DownloadFile>(DOWNLOAD)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<backup::Entity>()
         .download(|call: Call<Pick>| async move {
             let id = call.params().id;
@@ -216,7 +211,6 @@ pub(crate) fn sites() -> FunctionDef {
     function::<OptionsQuery, Choices>(SITES)
         .kind(Kind::Options)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();
@@ -247,7 +241,6 @@ pub(crate) fn scheduled_run() -> FunctionDef {
         .kind(Kind::Action)
         .mode(Mode::Read)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .internal()
         .class(CLASS)
@@ -261,7 +254,6 @@ pub(crate) fn due() -> FunctionDef {
     function::<Nothing, Started>(DUE)
         .kind(Kind::Action)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .internal()
         .handler(|call: Call<Nothing>| async move {

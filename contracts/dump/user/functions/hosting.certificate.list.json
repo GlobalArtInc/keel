@@ -6,8 +6,7 @@
   "mode": "read",
   "access": {
     "level": "user",
-    "permission": "hosting.certificate.read",
-    "feature": "panel.web"
+    "permission": "hosting.certificate.read"
   },
   "key": "id",
   "params": {

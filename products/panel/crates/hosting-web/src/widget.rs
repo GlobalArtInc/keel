@@ -3,7 +3,7 @@ use keel::sdk::limit::Unit;
 use keel::sdk::sea_orm::{EntityTrait, PaginatorTrait};
 use keel::types::StatValue;
 
-use crate::{FEATURE, site};
+use crate::site;
 
 pub(crate) const WIDGET: &str = "hosting.site.widget";
 const READ: &str = "hosting.site.read";
@@ -18,7 +18,6 @@ pub(crate) fn sites(per_account: &'static str, total: &'static str) -> FunctionD
     function::<Nothing, StatValue>(WIDGET)
         .kind(Kind::Get)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .unowned()
         .ui(ObjectScreen::new("hosting.site.widget.title"))
         .handler(move |call: Call<Nothing>| async move {

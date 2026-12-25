@@ -6,8 +6,7 @@
   "mode": "read",
   "access": {
     "level": "user",
-    "permission": "dns.zone.read",
-    "feature": "dns.zones"
+    "permission": "dns.zone.read"
   },
   "key": "id",
   "params": {

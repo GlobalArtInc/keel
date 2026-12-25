@@ -9,7 +9,7 @@ use crate::form::{
 };
 use crate::functions::{CREATE, MANAGE, NAME};
 use crate::hints as hint;
-use crate::{FEATURE, user};
+use crate::user;
 
 pub(crate) const PROVISION: &str = "hosting.user.provision";
 const DEFAULTS: &str = "hosting.user.defaults";
@@ -127,7 +127,6 @@ pub(crate) fn provision(offered: Arc<Offered>) -> FunctionDef {
     function::<UserProvision, user::Model>(PROVISION)
         .kind(Kind::Form)
         .access(Level::Reseller, ACCOUNT_MANAGE)
-        .feature(FEATURE)
         .unowned()
         .ui(Form::new("hosting.user.provision.title")
             .read(DEFAULTS)
@@ -238,7 +237,6 @@ pub(crate) fn defaults(offered: Arc<Offered>) -> FunctionDef {
     function::<Nothing, Defaults>(DEFAULTS)
         .kind(Kind::Get)
         .access(Level::Reseller, ACCOUNT_MANAGE)
-        .feature(FEATURE)
         .unowned()
         .handler(move |call: Call<Nothing>| {
             let offered = Arc::clone(&offered);

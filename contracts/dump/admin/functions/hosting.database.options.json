@@ -6,8 +6,7 @@
   "mode": "read",
   "access": {
     "level": "user",
-    "permission": "hosting.database.read",
-    "feature": "panel.databases"
+    "permission": "hosting.database.read"
   },
   "params": {
     "title": "OptionsQuery",

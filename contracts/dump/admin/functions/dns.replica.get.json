@@ -5,8 +5,7 @@
   "kind": "get",
   "mode": "read",
   "access": {
-    "level": "admin",
-    "feature": "dns.secondary"
+    "level": "admin"
   },
   "params": {
     "title": "Pick",

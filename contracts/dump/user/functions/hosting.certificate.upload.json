@@ -6,8 +6,7 @@
   "mode": "write",
   "access": {
     "level": "user",
-    "permission": "hosting.certificate.manage",
-    "feature": "panel.web"
+    "permission": "hosting.certificate.manage"
   },
   "key": "id",
   "params": {

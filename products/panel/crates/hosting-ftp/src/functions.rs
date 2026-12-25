@@ -9,7 +9,7 @@ use keel_hosting_users::api::HostNaming;
 
 use crate::host::{Changed, Ftp};
 use crate::names::{self, DIRECTORY, DIRECTORY_MAX, NAME, NAME_MAX, PASSWORD_MAX, PASSWORD_MIN};
-use crate::{FEATURE, LIMIT, MANAGE, READ, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, account};
+use crate::{LIMIT, MANAGE, READ, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, account};
 
 const LIST: &str = "hosting.ftp.list";
 const GET: &str = "hosting.ftp.get";
@@ -104,7 +104,6 @@ pub(crate) fn list() -> FunctionDef {
     function::<ListQuery, Page<account::Model>>(LIST)
         .kind(Kind::List)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<account::Entity>()
         .ui(List::new("hosting.ftp.list.title")
             .search(["login", "domain"])
@@ -158,7 +157,6 @@ pub(crate) fn get() -> FunctionDef {
     function::<Pick, account::Model>(GET)
         .kind(Kind::Get)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<account::Entity>()
         .handler(|call: Call<Pick>| async move { load(call.db(), &call.params().id).await })
 }
@@ -167,7 +165,6 @@ pub(crate) fn create(ftp: Arc<Ftp>) -> FunctionDef {
     function::<FtpCreate, account::Model>(CREATE)
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<account::Entity>()
         .ui(Form::new("hosting.ftp.create.title")
             .page("main", ["site", "name", "password", "directory"]))
@@ -225,7 +222,6 @@ pub(crate) fn edit(ftp: Arc<Ftp>) -> FunctionDef {
     function::<FtpEdit, account::Model>(EDIT)
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<account::Entity>()
         .ui(Form::new("hosting.ftp.edit.title")
             .read(GET)
@@ -264,7 +260,6 @@ pub(crate) fn delete(ftp: Arc<Ftp>) -> FunctionDef {
     function::<Batch, Deleted>(DELETE)
         .kind(Kind::Action)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .key("ids")
         .owned::<account::Entity>()
         .handler(move |call: Call<Batch>| {
@@ -290,7 +285,6 @@ pub(crate) fn sites() -> FunctionDef {
     function::<OptionsQuery, Choices>(SITES)
         .kind(Kind::Options)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();

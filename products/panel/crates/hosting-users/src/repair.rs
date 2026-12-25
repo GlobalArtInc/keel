@@ -7,7 +7,7 @@ use keel_host::api::{AccountState as Held, UserCheck};
 use crate::asked::{self, Asked};
 use crate::functions::{MANAGE, Pick, ask_host, refusal};
 use crate::host::{EXISTS, Effects};
-use crate::{FEATURE, user};
+use crate::user;
 
 pub(crate) const REPAIR: &str = "hosting.user.repair";
 const NOT_FAILED: &str = "hosting.user.error.not_failed";
@@ -19,7 +19,6 @@ pub(crate) fn repair(asked: Arc<Asked>) -> FunctionDef {
     function::<Pick, user::Model>(REPAIR)
         .kind(Kind::Action)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<user::Entity>()
         .handler(move |call: Call<Pick>| {
             let asked = Arc::clone(&asked);

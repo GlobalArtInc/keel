@@ -5,7 +5,7 @@ use crate::edit::{NO_SIGN_IN, VALUES};
 use crate::form::{PASSWORD_SET, renamed};
 use crate::functions::MANAGE;
 use crate::rows::{masks, shown};
-use crate::{FEATURE, user};
+use crate::user;
 
 pub(crate) const PASSWORD: &str = "hosting.user.password";
 
@@ -22,7 +22,6 @@ pub(crate) fn password() -> FunctionDef {
     function::<UserPassword, user::Model>(PASSWORD)
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<user::Entity>()
         .ui(Form::new("hosting.user.changePassword.title")
             .read(VALUES)

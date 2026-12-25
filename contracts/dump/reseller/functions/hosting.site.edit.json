@@ -6,8 +6,7 @@
   "mode": "write",
   "access": {
     "level": "user",
-    "permission": "hosting.site.manage",
-    "feature": "panel.web"
+    "permission": "hosting.site.manage"
   },
   "key": "id",
   "params": {

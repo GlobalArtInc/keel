@@ -25,32 +25,6 @@ pub(crate) async fn boot() -> Harness {
 
 pub(crate) const NAMESERVER: &str = "ns1.example.net";
 
-static WITHOUT_SECONDARY: ProductManifest = ProductManifest {
-    id: "dns",
-    name: "product.dns.brand",
-    version: env!("CARGO_PKG_VERSION"),
-    api: keel::types::DESCRIPTOR_VERSION,
-    brand: Brand {
-        logo: "product.dns.logo",
-        hue: 264,
-        chroma: 0.18,
-    },
-    modules: keel_dns::MANIFEST.modules,
-    bridges: &[],
-    menu: keel_dns::MANIFEST.menu,
-    levels: LevelLabels {
-        labels: &[],
-        disabled: &[],
-    },
-    account_kinds: &["user"],
-    editions: &[Edition {
-        id: "lite",
-        features: &["dns.zones"],
-    }],
-    i18n: keel_dns::MANIFEST.i18n,
-    assets: keel_dns::MANIFEST.assets,
-};
-
 fn dns_builder(manifest: &'static ProductManifest, nameserver: &str) -> Builder {
     Harness::new()
         .product(manifest)
@@ -77,10 +51,6 @@ pub(crate) fn run_builder() -> Builder {
 
 pub(crate) async fn boot_run() -> Harness {
     run_builder().boot().await
-}
-
-pub(crate) async fn boot_without_secondary() -> Harness {
-    dns_builder(&WITHOUT_SECONDARY, NAMESERVER).boot().await
 }
 
 pub(crate) async fn boot_audited() -> Harness {

@@ -11,7 +11,7 @@ use crate::mailbox::Names;
 use crate::names::{
     self, LOCAL_PATTERN, NAMES_MAX, PASSWORD_MAX, PASSWORD_MIN, QUOTA_DEFAULT, QUOTA_MAX,
 };
-use crate::{FEATURE, MANAGE, READ, STATE_PENDING, domain, mailbox};
+use crate::{MANAGE, READ, STATE_PENDING, domain, mailbox};
 
 const LIST: &str = "hosting.mail.mailbox.list";
 const GET: &str = "hosting.mail.mailbox.get";
@@ -78,7 +78,6 @@ pub(crate) fn list() -> FunctionDef {
     function::<ListQuery, Page<mailbox::Model>>(LIST)
         .kind(Kind::List)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<mailbox::Entity>()
         .ui(List::new("hosting.mail.mailbox.list.title")
             .search(["address"])
@@ -123,7 +122,6 @@ pub(crate) fn get() -> FunctionDef {
     function::<Pick, mailbox::Model>(GET)
         .kind(Kind::Get)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<mailbox::Entity>()
         .handler(|call: Call<Pick>| async move { load(call.db(), &call.params().id).await })
 }
@@ -132,7 +130,6 @@ pub(crate) fn create(mail: Arc<Mail>) -> FunctionDef {
     function::<MailboxCreate, mailbox::Model>(CREATE)
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<mailbox::Entity>()
         .ui(Form::new("hosting.mail.mailbox.create.title")
             .page("main", ["domain", "local", "password", "quota"])
@@ -184,7 +181,6 @@ pub(crate) fn edit(mail: Arc<Mail>) -> FunctionDef {
     function::<MailboxEdit, mailbox::Model>(EDIT)
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<mailbox::Entity>()
         .ui(Form::new("hosting.mail.mailbox.edit.title")
             .read(GET)
@@ -228,7 +224,6 @@ pub(crate) fn delete(mail: Arc<Mail>) -> FunctionDef {
     function::<Batch, Deleted>(DELETE)
         .kind(Kind::Action)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .key("ids")
         .owned::<mailbox::Entity>()
         .handler(move |call: Call<Batch>| {

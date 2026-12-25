@@ -17,8 +17,6 @@ use crate::{EXISTS, LIMIT, account, listing, replica, switch, zone};
 
 const READ: &str = "dns.zone.read";
 const MANAGE: &str = "dns.zone.manage";
-const FEATURE: &str = "dns.zones";
-const DNSSEC: &str = "dns.dnssec";
 const DNSSEC_GET: &str = "dns.zone.dnssec.get";
 const SUBJECT: &str = "dns.zone";
 const RECORD_CREATE: &str = "dns.record.create";
@@ -180,7 +178,6 @@ pub(crate) fn list() -> FunctionDef {
     function::<ListQuery, Page<zone::Model>>("dns.zone.list")
         .kind(Kind::List)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<zone::Entity>()
         .ui(listing::zone_list("dns.zone.list.title", false))
         .default_sort("name", SortDir::Asc)
@@ -284,7 +281,6 @@ pub(crate) fn check() -> FunctionDef {
         .kind(Kind::Action)
         .mode(Mode::Read)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<ZoneCheck>| async move {
             let params = call.params();
@@ -302,7 +298,6 @@ pub(crate) fn get() -> FunctionDef {
     function::<Pick, zone::Model>("dns.zone.get")
         .kind(Kind::Get)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<zone::Entity>()
         .handler(|call: Call<Pick>| async move { load(call.db(), &call.params().id).await })
 }
@@ -311,7 +306,6 @@ pub(crate) fn options() -> FunctionDef {
     function::<OptionsQuery, Choices>("dns.zone.options")
         .kind(Kind::Options)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();
@@ -349,7 +343,6 @@ pub(crate) fn dnssec() -> FunctionDef {
     function::<Pick, Dnssec>(DNSSEC_GET)
         .kind(Kind::Get)
         .access(Level::User, READ)
-        .feature(DNSSEC)
         .owned::<zone::Entity>()
         .ui(ObjectScreen::new("dns.zone.dnssec.title"))
         .handler(|call: Call<Pick>| async move {
@@ -364,7 +357,6 @@ pub(crate) fn create() -> FunctionDef {
     function::<ZoneCreate, zone::Model>("dns.zone.create")
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<zone::Entity>()
         .ui(Form::new("dns.zone.create.title")
             .page(
@@ -434,7 +426,6 @@ pub(crate) fn hold() -> FunctionDef {
     function::<Pick, Held>(HOLD)
         .kind(Kind::Action)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .internal()
         .handler(|call: Call<Pick>| async move {
@@ -463,7 +454,6 @@ pub(crate) fn nameservers(bind: Arc<BindProvider>) -> FunctionDef {
     function::<NoParams, Nameservers>(NAMESERVERS)
         .kind(Kind::Get)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .internal()
         .handler(move |call: Call<NoParams>| {
@@ -481,7 +471,6 @@ pub(crate) fn adopt() -> FunctionDef {
     function::<ZoneAdopt, zone::Model>(ADOPT)
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<zone::Entity>()
         .internal()
         .handler(|call: Call<ZoneAdopt>| async move {
@@ -609,7 +598,6 @@ pub(crate) fn edit() -> FunctionDef {
     function::<ZoneEdit, zone::Model>("dns.zone.edit")
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<zone::Entity>()
         .ui(Form::new("dns.zone.edit.title")
             .read("dns.zone.get")
@@ -640,7 +628,6 @@ pub(crate) fn delete() -> FunctionDef {
     function::<Batch, Deleted>("dns.zone.delete")
         .kind(Kind::Action)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .key("ids")
         .owned::<zone::Entity>()
         .handler(|call: Call<Batch>| async move {

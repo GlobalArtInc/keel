@@ -8,7 +8,7 @@ use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::system::{TaskRunner, TaskSpec};
 
 use crate::config::HostingConfig;
-use crate::{FEATURE, user};
+use crate::user;
 use agent::{Home, Listing, stage, staged_name, unstage};
 pub(crate) use homes::Homes;
 
@@ -139,7 +139,6 @@ pub(crate) fn list() -> FunctionDef {
     function::<Folder, Listing>(LIST)
         .kind(Kind::Get)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .key(KEY)
         .owned::<user::Entity>()
         .handler(|call: Call<Folder>| async move {
@@ -151,7 +150,6 @@ pub(crate) fn list() -> FunctionDef {
 pub(crate) fn download() -> FunctionDef {
     function::<Entry, DownloadFile>(DOWNLOAD)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .key(KEY)
         .owned::<user::Entity>()
         .download(|call: Call<Entry>| async move {
@@ -193,7 +191,6 @@ pub(crate) fn chmod() -> FunctionDef {
 pub(crate) fn upload() -> FunctionDef {
     function::<Upload, TaskRef>(UPLOAD)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .key(KEY)
         .owned::<user::Entity>()
         .ui(Form::new("hosting.file.upload.title").page("main", ["user", "path", "content"]))
@@ -223,7 +220,6 @@ pub(crate) fn apply() -> FunctionDef {
         .kind(Kind::Action)
         .mode(Mode::Read)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .key(KEY)
         .owned::<user::Entity>()
         .internal()
@@ -263,7 +259,6 @@ where
     function::<P, TaskRef>(name)
         .kind(Kind::Action)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .key(KEY)
         .owned::<user::Entity>()
         .handler(move |call: Call<P>| async move {

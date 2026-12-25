@@ -7,8 +7,7 @@
     "mode": "write",
     "access": {
       "level": "user",
-      "permission": "hosting.database.manage",
-      "feature": "panel.databases"
+      "permission": "hosting.database.manage"
     },
     "key": "id",
     "params": {
@@ -377,8 +376,7 @@
     "mode": "read",
     "access": {
       "level": "user",
-      "permission": "hosting.database.read",
-      "feature": "panel.databases"
+      "permission": "hosting.database.read"
     },
     "key": "id",
     "params": {
@@ -685,8 +683,7 @@
     "mode": "read",
     "access": {
       "level": "user",
-      "permission": "hosting.database.manage",
-      "feature": "panel.databases"
+      "permission": "hosting.database.manage"
     },
     "params": {
       "title": "Changed",
@@ -784,8 +781,7 @@
     "mode": "write",
     "access": {
       "level": "user",
-      "permission": "hosting.database.manage",
-      "feature": "panel.databases"
+      "permission": "hosting.database.manage"
     },
     "key": "id",
     "params": {
@@ -1031,8 +1027,7 @@
     "mode": "write",
     "access": {
       "level": "user",
-      "permission": "hosting.database.manage",
-      "feature": "panel.databases"
+      "permission": "hosting.database.manage"
     },
     "key": "id",
     "params": {
@@ -1248,8 +1243,7 @@
     "mode": "read",
     "access": {
       "level": "user",
-      "permission": "hosting.database.read",
-      "feature": "panel.databases"
+      "permission": "hosting.database.read"
     },
     "key": "id",
     "params": {
@@ -1446,8 +1440,7 @@
     "mode": "read",
     "access": {
       "level": "user",
-      "permission": "hosting.database.read",
-      "feature": "panel.databases"
+      "permission": "hosting.database.read"
     },
     "key": "id",
     "params": {
@@ -1758,8 +1751,7 @@
     "mode": "read",
     "access": {
       "level": "user",
-      "permission": "hosting.database.read",
-      "feature": "panel.databases"
+      "permission": "hosting.database.read"
     },
     "params": {
       "title": "Nothing",

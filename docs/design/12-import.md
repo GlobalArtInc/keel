@@ -457,14 +457,13 @@ Functions (all `Level::Admin`, `.unowned()`, i18n `import.*` in en and ru):
 
 Order of a run: accounts and principals → hosting users (waits for `active`, ≤ 2 min, through
 `hosting.user.get`) → databases and their users → sites → certificates → mail domains → mailboxes →
-FTP → zones with records → slave zones → content (stage 2). A failed user fails its children and
-its zones with `import.error.parent_failed` naming it, without calling anything, and the run goes
-on. In the plan list a row shows `applied` when the run applied it and nothing changed since,
-`failed` with the error as the first change (blocker) when its last attempt failed, else the
-planned action. Parts the installation lacks (no `hosting.*` functions, no
-`dns.*`, no feature `dns.secondary`) are `not_carried` with info "needs KeelPanel/KeelDNS here"; on
-two installations the same archive is imported on each, panel side first. On a panel installation
-whose DNS is a neighbour, zones are imported on the neighbour.
+FTP → zones with records → slave zones → content (stage 2). A failed user fails its children and its
+zones with `import.error.parent_failed` naming it, without calling anything, and the run goes on. In
+the plan list a row shows `applied` when the run applied it and nothing changed since, `failed` with
+the error as the first change (blocker) when its last attempt failed, else the planned action. Parts
+the installation lacks (no `hosting.*` functions, no `dns.*`) are `not_carried` with info "needs
+KeelPanel/KeelDNS here"; on two installations the same archive is imported on each, panel side
+first. On a panel installation whose DNS is a neighbour, zones are imported on the neighbour.
 
 ## 7. Content (stage 2)
 

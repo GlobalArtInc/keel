@@ -6,8 +6,7 @@
   "mode": "write",
   "access": {
     "level": "reseller",
-    "permission": "hosting.user.manage",
-    "feature": "panel.users"
+    "permission": "hosting.user.manage"
   },
   "key": "id",
   "params": {

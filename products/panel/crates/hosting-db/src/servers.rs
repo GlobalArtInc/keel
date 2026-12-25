@@ -23,7 +23,7 @@ use crate::server::{
     VIA_AGENT, VIA_NETWORK,
 };
 use crate::unassigned::{COUNT as UNASSIGNED_COUNT, LIST as UNASSIGNED};
-use crate::{FEATURE, database, grant, limit, login};
+use crate::{database, grant, limit, login};
 
 pub(crate) const LIST: &str = "hosting.database.server.list";
 const GET: &str = "hosting.database.server.get";
@@ -582,7 +582,6 @@ pub(crate) fn list() -> FunctionDef {
     function::<ListQuery, Page<Listed>>(LIST)
         .kind(Kind::List)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .ui(List::new("hosting.database.server.list.title")
             .search(["name", "host"])
@@ -673,7 +672,6 @@ pub(crate) fn get() -> FunctionDef {
     function::<Pick, View>(GET)
         .kind(Kind::Get)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<Pick>| async move {
             let row = server::Entity::find_by_id(call.params().id.as_str())
@@ -688,7 +686,6 @@ pub(crate) fn create() -> FunctionDef {
     function::<ServerCreate, View>(CREATE)
         .kind(Kind::Form)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .ui(form("hosting.database.server.create.title"))
         .handler(|call: Call<ServerCreate>| async move {
@@ -749,7 +746,6 @@ pub(crate) fn edit() -> FunctionDef {
     function::<ServerEdit, View>(EDIT)
         .kind(Kind::Form)
         .level(Level::Admin)
-        .feature(FEATURE)
         .key("id")
         .unowned()
         .ui(form("hosting.database.server.edit.title")
@@ -827,7 +823,6 @@ pub(crate) fn check() -> FunctionDef {
     function::<ServerCheck, View>(CHECK)
         .kind(Kind::Action)
         .level(Level::Admin)
-        .feature(FEATURE)
         .key("id")
         .unowned()
         .handler(|call: Call<ServerCheck>| async move {
@@ -895,7 +890,6 @@ pub(crate) fn delete() -> FunctionDef {
     function::<ServerBatch, Deleted>(DELETE)
         .kind(Kind::Action)
         .level(Level::Admin)
-        .feature(FEATURE)
         .key("ids")
         .unowned()
         .handler(|call: Call<ServerBatch>| async move {
@@ -920,7 +914,6 @@ pub(crate) fn forget() -> FunctionDef {
     function::<ServerForget, Deleted>(FORGET)
         .kind(Kind::Action)
         .level(Level::Admin)
-        .feature(FEATURE)
         .key("id")
         .unowned()
         .handler(|call: Call<ServerForget>| async move {
@@ -1160,7 +1153,6 @@ pub(crate) fn options() -> FunctionDef {
     function::<OptionsQuery, Choices>(OPTIONS)
         .kind(Kind::Options)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();

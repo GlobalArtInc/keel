@@ -5,7 +5,7 @@ use keel::sdk::system::{AccountSource, PrincipalSource};
 use keel::types::{AccountState, TaskRef};
 
 use crate::functions::{MANAGE, Pick};
-use crate::{FEATURE, user};
+use crate::user;
 
 pub(crate) const CLOSE: &str = "hosting.user.close";
 const ACCOUNT_DELETE: &str = "keel.account.delete";
@@ -21,7 +21,6 @@ pub(crate) fn close() -> FunctionDef {
     function::<Pick, TaskRef>(CLOSE)
         .kind(Kind::Action)
         .access(Level::Reseller, MANAGE)
-        .feature(FEATURE)
         .owned::<user::Entity>()
         .handler(|call: Call<Pick>| async move { closed(&call).await })
 }

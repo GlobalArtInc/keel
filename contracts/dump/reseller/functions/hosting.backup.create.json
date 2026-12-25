@@ -6,8 +6,7 @@
   "mode": "read",
   "access": {
     "level": "user",
-    "permission": "hosting.backup.manage",
-    "feature": "panel.backup"
+    "permission": "hosting.backup.manage"
   },
   "params": {
     "title": "SitePick",

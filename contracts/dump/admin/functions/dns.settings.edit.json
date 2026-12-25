@@ -5,8 +5,7 @@
   "kind": "form",
   "mode": "write",
   "access": {
-    "level": "admin",
-    "feature": "dns.zones"
+    "level": "admin"
   },
   "params": {
     "title": "DnsSettingsEdit",

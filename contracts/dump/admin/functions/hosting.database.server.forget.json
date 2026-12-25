@@ -5,8 +5,7 @@
   "kind": "action",
   "mode": "write",
   "access": {
-    "level": "admin",
-    "feature": "panel.databases"
+    "level": "admin"
   },
   "key": "id",
   "params": {

@@ -5,8 +5,7 @@
   "kind": "form",
   "mode": "write",
   "access": {
-    "level": "admin",
-    "feature": "dns.secondary"
+    "level": "admin"
   },
   "params": {
     "title": "ReplicaCreate",

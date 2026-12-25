@@ -6,8 +6,7 @@
   "mode": "write",
   "access": {
     "level": "user",
-    "permission": "hosting.database.manage",
-    "feature": "panel.databases"
+    "permission": "hosting.database.manage"
   },
   "key": "id",
   "params": {

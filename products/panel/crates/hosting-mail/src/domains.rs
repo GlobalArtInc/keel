@@ -10,7 +10,7 @@ use keel::types::ErrorCode;
 use keel_hosting_web::api::{DnsProvider, SiteZone, ZoneRecord};
 
 use crate::host::{Changed, Mail};
-use crate::{FEATURE, MANAGE, READ, STATE_ERROR, STATE_PENDING, domain, mailbox, names};
+use crate::{MANAGE, READ, STATE_ERROR, STATE_PENDING, domain, mailbox, names};
 
 const LIST: &str = "hosting.mail.domain.list";
 pub(crate) const CREATE: &str = "hosting.mail.domain.create";
@@ -55,7 +55,6 @@ pub(crate) fn list() -> FunctionDef {
     function::<ListQuery, Page<domain::Model>>(LIST)
         .kind(Kind::List)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<domain::Entity>()
         .ui(List::new("hosting.mail.domain.list.title")
             .search(["name"])
@@ -102,7 +101,6 @@ pub(crate) fn create(mail: Arc<Mail>) -> FunctionDef {
     function::<DomainCreate, domain::Model>(CREATE)
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<domain::Entity>()
         .ui(Form::new("hosting.mail.domain.create.title")
             .page("main", ["name"])
@@ -158,7 +156,6 @@ pub(crate) fn delete(mail: Arc<Mail>) -> FunctionDef {
     function::<Batch, Deleted>(DELETE)
         .kind(Kind::Action)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .key("ids")
         .owned::<domain::Entity>()
         .handler(move |call: Call<Batch>| {
@@ -176,7 +173,6 @@ pub(crate) fn options() -> FunctionDef {
     function::<OptionsQuery, Choices>(OPTIONS)
         .kind(Kind::Options)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();

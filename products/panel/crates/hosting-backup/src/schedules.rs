@@ -6,7 +6,7 @@ use keel::sdk::sea_orm::{
 
 use crate::functions::SITES;
 use crate::names::{self, SCHEDULE_MAX};
-use crate::{FEATURE, KEEP_DEFAULT, KEEP_MAX, MANAGE, READ, run, schedule};
+use crate::{KEEP_DEFAULT, KEEP_MAX, MANAGE, READ, run, schedule};
 
 const LIST: &str = "hosting.backup.schedule.list";
 const GET: &str = "hosting.backup.schedule.get";
@@ -71,7 +71,6 @@ pub(crate) fn list() -> FunctionDef {
     function::<ListQuery, Page<schedule::Model>>(LIST)
         .kind(Kind::List)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<schedule::Entity>()
         .ui(List::new("hosting.backup.schedule.list.title")
             .search(["domain"])
@@ -115,7 +114,6 @@ pub(crate) fn get() -> FunctionDef {
     function::<Pick, schedule::Model>(GET)
         .kind(Kind::Get)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<schedule::Entity>()
         .handler(|call: Call<Pick>| async move { load(call.db(), &call.params().id).await })
 }
@@ -124,7 +122,6 @@ pub(crate) fn create() -> FunctionDef {
     function::<ScheduleCreate, schedule::Model>(CREATE)
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<schedule::Entity>()
         .ui(Form::new("hosting.backup.schedule.create.title")
             .page("main", ["site", "schedule", "keep"]))
@@ -168,7 +165,6 @@ pub(crate) fn edit() -> FunctionDef {
     function::<ScheduleEdit, schedule::Model>(EDIT)
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<schedule::Entity>()
         .ui(Form::new("hosting.backup.schedule.edit.title")
             .read(GET)
@@ -191,7 +187,6 @@ pub(crate) fn delete() -> FunctionDef {
     function::<Batch, Deleted>(DELETE)
         .kind(Kind::Action)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .key("ids")
         .owned::<schedule::Entity>()
         .handler(|call: Call<Batch>| async move {

@@ -6,8 +6,7 @@
   "mode": "read",
   "access": {
     "level": "user",
-    "permission": "hosting.mail.read",
-    "feature": "panel.mail"
+    "permission": "hosting.mail.read"
   },
   "params": {
     "title": "OptionsQuery",

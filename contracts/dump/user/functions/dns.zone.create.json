@@ -6,8 +6,7 @@
   "mode": "write",
   "access": {
     "level": "user",
-    "permission": "dns.zone.manage",
-    "feature": "dns.zones"
+    "permission": "dns.zone.manage"
   },
   "key": "id",
   "params": {

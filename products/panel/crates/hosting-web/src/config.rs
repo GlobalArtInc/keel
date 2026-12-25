@@ -5,7 +5,7 @@ use keel_host::api::Origin;
 
 use crate::functions::{Pick, apply_after_commit, load};
 use crate::host::{Effects, Files, Turn, lacks_root};
-use crate::{FEATURE, PRODUCT, overrides, site};
+use crate::{PRODUCT, overrides, site};
 
 pub(crate) const VIEW: &str = "hosting.site.config-editor";
 pub(crate) const SET: &str = "hosting.site.config.set";
@@ -51,7 +51,6 @@ pub(crate) fn get(turn: Turn) -> FunctionDef {
     function::<Pick, SiteConfig>(GET)
         .kind(Kind::Get)
         .level(Level::Admin)
-        .feature(FEATURE)
         .owned::<site::Entity>()
         .handler(move |call: Call<Pick>| {
             let turn = Arc::clone(&turn);
@@ -79,7 +78,6 @@ pub(crate) fn set(turn: Turn) -> FunctionDef {
     function::<SiteConfigSet, SiteConfigSet>(SET)
         .kind(Kind::Form)
         .level(Level::Admin)
-        .feature(FEATURE)
         .owned::<site::Entity>()
         .ui(Form::new("hosting.site.config.set.title")
             .read(GET)

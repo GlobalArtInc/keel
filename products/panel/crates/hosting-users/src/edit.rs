@@ -14,7 +14,7 @@ use crate::functions::{EDIT, MANAGE, NAME_ERROR, Pick, READ, inserted, plain};
 use crate::hints as hint;
 use crate::host::Effects;
 use crate::rows::{masks, shown};
-use crate::{FEATURE, user};
+use crate::user;
 
 pub(crate) const VALUES: &str = "hosting.user.values";
 const USER_LEVEL: &str = "user";
@@ -163,7 +163,6 @@ pub(crate) fn edit(offered: Arc<Offered>) -> FunctionDef {
     function::<UserEdit, user::Model>(EDIT)
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<user::Entity>()
         .ui(Form::new("hosting.user.edit.title")
             .read(VALUES)
@@ -392,7 +391,6 @@ pub(crate) fn values(offered: Arc<Offered>) -> FunctionDef {
     function::<Pick, Values>(VALUES)
         .kind(Kind::Get)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<user::Entity>()
         .handler(move |call: Call<Pick>| {
             let offered = Arc::clone(&offered);

@@ -90,7 +90,6 @@ pub fn edit() -> FunctionDef {
         .kind(Kind::Form)
         .mode(Mode::Write)
         .access(Level::User, "dns.zone.manage")
-        .feature("dns.zones")
         .owned::<zone::Entity>()
         .ui(Form::new("dns.zone.edit.title")
             .read("dns.zone.get")
@@ -161,7 +160,7 @@ fn the_zone_edit_descriptor_carries_the_parts_of_the_example() {
     assert_eq!(descriptor.mode, Mode::Write);
     assert_eq!(
         serde_json::to_value(&descriptor.access).unwrap(),
-        json!({ "level": "user", "permission": "dns.zone.manage", "feature": "dns.zones" })
+        json!({ "level": "user", "permission": "dns.zone.manage" })
     );
     assert_eq!(descriptor.key.as_deref(), Some("id"));
     let params = descriptor.params.as_value();

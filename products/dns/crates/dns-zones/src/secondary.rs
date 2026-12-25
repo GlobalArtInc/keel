@@ -25,7 +25,6 @@ use crate::transfer::{KeyName, Transfers};
 use crate::tsig::{ALGORITHM, TsigSecret, hex};
 use crate::{PRODUCT, replica, zone};
 
-pub(crate) const FEATURE: &str = "dns.secondary";
 pub(crate) const LIST: &str = "dns.secondary.list";
 pub(crate) const CREATE: &str = "dns.secondary.create";
 pub(crate) const EDIT: &str = "dns.secondary.edit";
@@ -531,7 +530,6 @@ pub(crate) fn list() -> FunctionDef {
     function::<ListQuery, Page<Secondary>>(LIST)
         .kind(Kind::List)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .ui(List::new("dns.secondary.list.title")
             .column(
@@ -581,7 +579,6 @@ pub(crate) fn get() -> FunctionDef {
     function::<Pick, Secondary>(GET)
         .kind(Kind::Get)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<Pick>| async move {
             let row = row::Entity::find_by_id(call.params().id.to_string())
@@ -597,7 +594,6 @@ pub(crate) fn pair_code() -> FunctionDef {
     function::<CodeIssue, Code>(PAIR_CODE)
         .kind(Kind::Form)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .ui(Form::new("dns.secondary.pair_code.title").page("main", ["ttl"]))
         .handler(|call: Call<CodeIssue>| async move {
@@ -614,7 +610,6 @@ pub(crate) fn create(bind: Arc<BindProvider>) -> FunctionDef {
     function::<SecondaryCreate, Secondary>(CREATE)
         .kind(Kind::Form)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .ui(Form::new("dns.secondary.create.title").page("main", ["peer", "addresses"]))
         .handler(move |call: Call<SecondaryCreate>| {
@@ -648,7 +643,6 @@ pub(crate) fn add(bind: Arc<BindProvider>) -> FunctionDef {
     function::<SecondaryAdd, Added>(ADD)
         .kind(Kind::Form)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .ui(Form::new("dns.secondary.add.title")
             .page("main", ["peer", "addresses"])
@@ -731,7 +725,6 @@ pub(crate) fn adopt(bind: Arc<BindProvider>) -> FunctionDef {
     function::<SecondaryAdopt, Adopted>(ADOPT)
         .kind(Kind::Action)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .internal()
         .handler(move |call: Call<SecondaryAdopt>| {
@@ -839,7 +832,6 @@ pub(crate) fn edit(bind: Arc<BindProvider>) -> FunctionDef {
     function::<SecondaryEdit, Secondary>(EDIT)
         .kind(Kind::Form)
         .level(Level::Admin)
-        .feature(FEATURE)
         .key("id")
         .unowned()
         .ui(Form::new("dns.secondary.edit.title")
@@ -880,7 +872,6 @@ pub(crate) fn rotate(bind: Arc<BindProvider>) -> FunctionDef {
     function::<Pick, Secondary>(ROTATE)
         .kind(Kind::Action)
         .level(Level::Admin)
-        .feature(FEATURE)
         .key("id")
         .unowned()
         .handler(move |call: Call<Pick>| {
@@ -917,7 +908,6 @@ pub(crate) fn delete(bind: Arc<BindProvider>) -> FunctionDef {
     function::<Batch, Deleted>(DELETE)
         .kind(Kind::Action)
         .level(Level::Admin)
-        .feature(FEATURE)
         .key("ids")
         .unowned()
         .handler(move |call: Call<Batch>| {
@@ -944,7 +934,6 @@ pub(crate) fn pull(bind: Arc<BindProvider>) -> FunctionDef {
         .kind(Kind::Action)
         .mode(Mode::Read)
         .level(Level::Service)
-        .feature(FEATURE)
         .unowned()
         .handler(move |call: Call<PullRequest>| {
             let bind = Arc::clone(&bind);
@@ -1241,7 +1230,6 @@ pub(crate) fn peers() -> FunctionDef {
     function::<OptionsQuery, Choices>(PEERS)
         .kind(Kind::Options)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let taken: HashSet<String> = row::Entity::find()

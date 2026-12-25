@@ -5,8 +5,7 @@
   "kind": "form",
   "mode": "write",
   "access": {
-    "level": "admin",
-    "feature": "panel.databases"
+    "level": "admin"
   },
   "params": {
     "title": "Adopt",

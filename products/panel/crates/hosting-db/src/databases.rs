@@ -20,7 +20,7 @@ use crate::place::Place;
 use crate::release::RELEASE;
 use crate::server::{self, LOCAL, VIA_NETWORK};
 use crate::unassigned::{COUNT as UNASSIGNED_COUNT, LIST as UNASSIGNED};
-use crate::{FEATURE, database, grant, limit, login};
+use crate::{database, grant, limit, login};
 
 pub(crate) const READ: &str = "hosting.database.read";
 pub(crate) const MANAGE: &str = "hosting.database.manage";
@@ -119,7 +119,6 @@ pub(crate) fn list() -> FunctionDef {
     function::<ListQuery, Page<Listed>>(LIST)
         .kind(Kind::List)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<database::Entity>()
         .ui(List::new("hosting.database.list.title")
             .search(["name"])
@@ -223,7 +222,6 @@ pub(crate) fn create() -> FunctionDef {
     function::<DatabaseCreate, database::Model>(CREATE)
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<database::Entity>()
         .ui(Form::new("hosting.database.create.title")
             .submit("hosting.database.create.submit")
@@ -368,7 +366,6 @@ pub(crate) fn repair() -> FunctionDef {
     function::<Repair, database::Model>(REPAIR)
         .kind(Kind::Action)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .key("id")
         .owned::<database::Entity>()
         .handler(|call: Call<Repair>| async move {
@@ -399,7 +396,6 @@ pub(crate) fn delete() -> FunctionDef {
     function::<Batch, Deleted>(DELETE)
         .kind(Kind::Action)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .key("ids")
         .owned::<database::Entity>()
         .handler(|call: Call<Batch>| async move {
@@ -431,7 +427,6 @@ pub(crate) fn options() -> FunctionDef {
     function::<OptionsQuery, Choices>(OPTIONS)
         .kind(Kind::Options)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();

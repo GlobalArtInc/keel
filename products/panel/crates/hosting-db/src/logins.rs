@@ -27,7 +27,7 @@ use crate::place::Place;
 use crate::release::USER_RELEASE;
 use crate::road::{Engine, Ways, gone};
 use crate::server::{self, LOCAL, VIA_NETWORK};
-use crate::{FEATURE, PRODUCT, database, grant, limit, login, servers};
+use crate::{PRODUCT, database, grant, limit, login, servers};
 
 pub(crate) const LIST: &str = "hosting.database.user.list";
 const GET: &str = "hosting.database.user.get";
@@ -358,7 +358,6 @@ pub(crate) fn list() -> FunctionDef {
     function::<ListQuery, Page<LoginRow>>(LIST)
         .kind(Kind::List)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<login::Entity>()
         .ui(List::new("hosting.database.user.list.title")
             .search(["name"])
@@ -454,7 +453,6 @@ pub(crate) fn get() -> FunctionDef {
     function::<Pick, DatabaseUserView>(GET)
         .kind(Kind::Get)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<login::Entity>()
         .handler(|call: Call<Pick>| async move {
             let db = call.db();
@@ -582,7 +580,6 @@ pub(crate) fn create() -> FunctionDef {
     function::<DatabaseUserCreate, login::Model>(CREATE)
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<login::Entity>()
         .ui(Form::new("hosting.database.user.create.title")
             .submit("hosting.database.create.submit")
@@ -635,7 +632,6 @@ pub(crate) fn edit() -> FunctionDef {
     function::<DatabaseUserEdit, login::Model>(EDIT)
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<login::Entity>()
         .ui(Form::new("hosting.database.user.edit.title")
             .read(GET)
@@ -742,7 +738,6 @@ pub(crate) fn apply() -> FunctionDef {
     function::<Pick, login::Model>(APPLY)
         .kind(Kind::Action)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .key("id")
         .owned::<login::Entity>()
         .handler(|call: Call<Pick>| async move {
@@ -789,7 +784,6 @@ pub(crate) fn repair() -> FunctionDef {
     function::<Repair, login::Model>(REPAIR)
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<login::Entity>()
         .ui(Form::new("hosting.database.user.repair.title")
             .read(GET)
@@ -864,7 +858,6 @@ pub(crate) fn delete() -> FunctionDef {
     function::<Batch, Deleted>(DELETE)
         .kind(Kind::Action)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .key("ids")
         .owned::<login::Entity>()
         .handler(|call: Call<Batch>| async move {
@@ -945,7 +938,6 @@ pub(crate) fn options() -> FunctionDef {
     function::<OptionsQuery, Choices>(LOGIN_OPTIONS)
         .kind(Kind::Options)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();

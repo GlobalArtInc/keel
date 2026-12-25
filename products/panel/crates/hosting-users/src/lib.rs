@@ -32,7 +32,6 @@ use naming::Policy;
 use rows::Figures;
 
 const PRODUCT: &str = "panel";
-const FEATURE: &str = "panel.users";
 const LIMIT: &str = "hosting.users";
 const LIMIT_DEFAULT: u64 = 10;
 
@@ -90,15 +89,12 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(files::apply())
         .view(
             files::VIEW,
-            ViewSpec::new(Level::User)
-                .permission(files::READ)
-                .menu(
-                    MenuNode::new("panel/files", files::VIEW)
-                        .label("hosting.file-manager.title")
-                        .icon("folder")
-                        .order(20),
-                )
-                .needs([FEATURE]),
+            ViewSpec::new(Level::User).permission(files::READ).menu(
+                MenuNode::new("panel/files", files::VIEW)
+                    .label("hosting.file-manager.title")
+                    .icon("folder")
+                    .order(20),
+            ),
         )
         .permission("hosting.user.read", &[Level::User, Level::Reseller])
         .permission("hosting.user.manage", &[Level::User, Level::Reseller])

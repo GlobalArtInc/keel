@@ -5,8 +5,7 @@
   "kind": "get",
   "mode": "read",
   "access": {
-    "level": "admin",
-    "feature": "panel.web"
+    "level": "admin"
   },
   "key": "id",
   "params": {

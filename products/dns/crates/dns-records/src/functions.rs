@@ -14,7 +14,6 @@ use crate::{LIMIT, record};
 
 const READ: &str = "dns.zone.read";
 const MANAGE: &str = "dns.zone.manage";
-const FEATURE: &str = "dns.zones";
 const SUBJECT: &str = "dns.record";
 const PARENT: &str = "zone_id";
 const ZONES: &str = "dns.zone.options";
@@ -267,7 +266,6 @@ pub(crate) fn list() -> FunctionDef {
     function::<ListQuery, Page<RecordEntry>>("dns.record.list")
         .kind(Kind::List)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<record::Entity>()
         .ui(List::new("dns.record.list.title")
             .search(["name", "value"])
@@ -321,7 +319,6 @@ pub(crate) fn get() -> FunctionDef {
     function::<Pick, record::Model>("dns.record.get")
         .kind(Kind::Get)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .owned::<record::Entity>()
         .handler(|call: Call<Pick>| async move { load(call.db(), &call.params().id).await })
 }
@@ -330,7 +327,6 @@ pub(crate) fn create() -> FunctionDef {
     function::<RecordCreate, record::Model>("dns.record.create")
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<record::Entity>()
         .ui(conditions(
             Form::new("dns.record.create.title")
@@ -391,7 +387,6 @@ pub(crate) fn edit() -> FunctionDef {
     function::<RecordEdit, record::Model>("dns.record.edit")
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .owned::<record::Entity>()
         .ui(conditions(
             Form::new("dns.record.edit.title")
@@ -440,7 +435,6 @@ pub(crate) fn delete() -> FunctionDef {
     function::<Batch, Deleted>("dns.record.delete")
         .kind(Kind::Action)
         .access(Level::User, MANAGE)
-        .feature(FEATURE)
         .key("ids")
         .owned::<record::Entity>()
         .handler(|call: Call<Batch>| async move {

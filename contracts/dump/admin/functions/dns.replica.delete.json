@@ -5,8 +5,7 @@
   "kind": "action",
   "mode": "write",
   "access": {
-    "level": "admin",
-    "feature": "dns.secondary"
+    "level": "admin"
   },
   "key": "ids",
   "params": {

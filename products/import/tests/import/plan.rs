@@ -3,8 +3,7 @@ use keel::types::TaskState;
 use keel_testkit::{Harness, Who, tokio};
 
 use crate::support::{
-    NAMESERVER, Source, Tar, add, boot, boot_dns, boot_without_secondary, data, execute, put,
-    refusal, rows, table, wait,
+    NAMESERVER, Source, Tar, add, boot, boot_dns, data, execute, put, refusal, rows, table, wait,
 };
 
 const ARCHIVE: &str = "old.tar";
@@ -558,15 +557,7 @@ async fn an_installation_without_dns_carries_no_zones() {
 }
 
 #[tokio::test]
-async fn without_the_secondary_feature_replicas_are_not_carried() {
-    let harness = boot_without_secondary().await;
-    let found = planned(&harness, &full(), json!(["dns"])).await;
-    let replica = row(&found, "replica.example");
-    assert_eq!(replica["action"], json!("not_carried"));
-    assert!(has(replica, "import.plan.no_secondary"));
-    assert_eq!(row(&found, "example.org")["action"], json!("create"));
-    harness.finish().await;
-
+async fn a_received_zone_that_is_already_here_blocks_its_row() {
     let harness = boot_dns(NAMESERVER).await;
     replica_row(&harness, "replica.example").await;
     let found = planned(&harness, &full(), json!(["dns"])).await;

@@ -12,7 +12,6 @@ use crate::zone;
 
 pub(crate) const REPORT: &str = "dns.report.zones";
 const READ: &str = "dns.zone.read";
-const FEATURE: &str = "dns.zones";
 const SERIES: &str = "stats.series";
 const PERIOD: &str = "dns.report.error.period";
 const DEFAULT_DAYS: u64 = 29;
@@ -77,7 +76,6 @@ pub(crate) fn zones() -> FunctionDef {
     function::<ZonesQuery, ZonesReport>(REPORT)
         .kind(Kind::Report)
         .access(Level::User, READ)
-        .feature(FEATURE)
         .unowned()
         .ui(Report::new("dns.report.zones.title")
             .band(

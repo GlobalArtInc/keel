@@ -6,8 +6,7 @@
   "mode": "read",
   "access": {
     "level": "user",
-    "permission": "dns.zone.manage",
-    "feature": "dns.zones"
+    "permission": "dns.zone.manage"
   },
   "params": {
     "title": "ZoneCheck",

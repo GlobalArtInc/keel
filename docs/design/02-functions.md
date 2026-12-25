@@ -236,7 +236,7 @@ pub struct ZoneEdit {
 pub fn edit() -> FunctionDef {
     function::<ZoneEdit, Saved>("dns.zone.edit")
         .kind(Kind::Form).mode(Mode::Write)
-        .access(Level::User, "dns.zone.manage").feature("dns.zones")
+        .access(Level::User, "dns.zone.manage")
         .owned::<zone::Entity>()
         .ui(Form::new("dns.zone.edit.title")
             .read("dns.zone.get")
@@ -269,7 +269,7 @@ Reading the example against the descriptor parts:
 - `account` is visible and writable only from level `reseller` upward and takes its choices
   from `keel.account.options`. A `user` never sees the field in the descriptor and gets
   `forbidden_field` if they send it.
-- `.access(Level::User, "dns.zone.manage").feature("dns.zones")` fills `access`.
+- `.access(Level::User, "dns.zone.manage")` fills `access`.
 - `.owned::<zone::Entity>()` binds the function to an entity with an account column, which
   turns on `OwnedGuard` for the row named by `id`.
 - `Form::new(...)` builds the `ui` block: two pages, the second shown only for slave zones;

@@ -5,8 +5,7 @@
   "kind": "options",
   "mode": "read",
   "access": {
-    "level": "admin",
-    "feature": "panel.databases"
+    "level": "admin"
   },
   "params": {
     "title": "OptionsQuery",

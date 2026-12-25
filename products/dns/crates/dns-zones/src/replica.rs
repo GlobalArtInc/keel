@@ -13,7 +13,7 @@ use keel::types::Check;
 
 use crate::api::TYPE_HUES;
 use crate::bind::BindProvider;
-use crate::secondary::{FEATURE, MAX_RECORDS, PullRecords, PulledRecords};
+use crate::secondary::{MAX_RECORDS, PullRecords, PulledRecords};
 use crate::{primary, sync};
 
 pub(crate) const LIST: &str = "dns.replica.list";
@@ -273,7 +273,6 @@ pub(crate) fn list() -> FunctionDef {
     function::<ListQuery, Page<Replica>>(LIST)
         .kind(Kind::List)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .ui(List::new("dns.replica.list.title")
             .search(["name"])
@@ -303,7 +302,6 @@ pub(crate) fn get() -> FunctionDef {
     function::<Pick, Replica>(GET)
         .kind(Kind::Get)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .handler(|call: Call<Pick>| async move {
             let row = row::Entity::find_by_id(call.params().id.to_string())
@@ -320,7 +318,6 @@ pub(crate) fn records() -> FunctionDef {
     function::<ListQuery, Page<ReplicaRecord>>(RECORDS)
         .kind(Kind::List)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .ui(List::new(RECORDS_TITLE)
             .column(Column::new("host", ColumnType::Text).primary())
@@ -629,7 +626,6 @@ pub(crate) fn create(bind: Arc<BindProvider>) -> FunctionDef {
     function::<ReplicaCreate, Replica>(CREATE)
         .kind(Kind::Form)
         .level(Level::Admin)
-        .feature(FEATURE)
         .unowned()
         .ui(Form::new("dns.replica.create.title").page("main", ["primary", "name"]))
         .handler(move |call: Call<ReplicaCreate>| {
@@ -706,7 +702,6 @@ pub(crate) fn delete(bind: Arc<BindProvider>) -> FunctionDef {
     function::<Batch, Deleted>(DELETE)
         .kind(Kind::Action)
         .level(Level::Admin)
-        .feature(FEATURE)
         .key("ids")
         .unowned()
         .handler(move |call: Call<Batch>| {

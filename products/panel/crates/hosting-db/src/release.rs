@@ -5,7 +5,7 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Quer
 
 use crate::host::Effects;
 use crate::unassigned::correct;
-use crate::{FEATURE, database, grant, limit, login};
+use crate::{database, grant, limit, login};
 
 pub(crate) const RELEASE: &str = "hosting.database.release";
 pub(crate) const USER_RELEASE: &str = "hosting.database.user.release";
@@ -35,7 +35,6 @@ pub(crate) fn release() -> FunctionDef {
     function::<Release, Released>(RELEASE)
         .kind(Kind::Action)
         .level(Level::Admin)
-        .feature(FEATURE)
         .key("ids")
         .unowned()
         .handler(|call: Call<Release>| async move {
@@ -91,7 +90,6 @@ pub(crate) fn user_release() -> FunctionDef {
     function::<Release, Released>(USER_RELEASE)
         .kind(Kind::Action)
         .level(Level::Admin)
-        .feature(FEATURE)
         .key("ids")
         .unowned()
         .handler(|call: Call<Release>| async move {

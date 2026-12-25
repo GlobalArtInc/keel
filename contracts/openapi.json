@@ -3706,8 +3706,7 @@
           "kind": "form",
           "mode": "read",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -3903,8 +3902,7 @@
           "kind": "form",
           "mode": "write",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -4095,8 +4093,7 @@
           "kind": "action",
           "mode": "write",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -4176,8 +4173,7 @@
           "kind": "form",
           "mode": "write",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -4356,8 +4352,7 @@
           "kind": "get",
           "mode": "read",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -4506,8 +4501,7 @@
           "kind": "list",
           "mode": "read",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -4606,8 +4600,7 @@
           "kind": "options",
           "mode": "read",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -4708,8 +4701,7 @@
           "kind": "options",
           "mode": "read",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -4810,8 +4802,7 @@
           "kind": "action",
           "mode": "read",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -4961,8 +4952,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "dns.zone.manage",
-            "feature": "dns.zones"
+            "permission": "dns.zone.manage"
           }
         },
         "requestBody": {
@@ -5176,8 +5166,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "dns.zone.manage",
-            "feature": "dns.zones"
+            "permission": "dns.zone.manage"
           }
         },
         "requestBody": {
@@ -5258,8 +5247,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "dns.zone.manage",
-            "feature": "dns.zones"
+            "permission": "dns.zone.manage"
           }
         },
         "requestBody": {
@@ -5465,8 +5453,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "dns.zone.read",
-            "feature": "dns.zones"
+            "permission": "dns.zone.read"
           }
         },
         "requestBody": {
@@ -5597,8 +5584,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "dns.zone.read",
-            "feature": "dns.zones"
+            "permission": "dns.zone.read"
           }
         },
         "requestBody": {
@@ -5697,8 +5683,7 @@
           "kind": "form",
           "mode": "write",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -5835,8 +5820,7 @@
           "kind": "action",
           "mode": "write",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -5916,8 +5900,7 @@
           "kind": "get",
           "mode": "read",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -6039,8 +6022,7 @@
           "kind": "list",
           "mode": "read",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -6139,8 +6121,7 @@
           "kind": "list",
           "mode": "read",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -6240,8 +6221,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "dns.zone.read",
-            "feature": "dns.zones"
+            "permission": "dns.zone.read"
           }
         },
         "requestBody": {
@@ -6341,8 +6321,7 @@
           "kind": "form",
           "mode": "write",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -6480,8 +6459,7 @@
           "kind": "form",
           "mode": "write",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -6639,8 +6617,7 @@
           "kind": "action",
           "mode": "write",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -6720,8 +6697,7 @@
           "kind": "form",
           "mode": "write",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -6873,8 +6849,7 @@
           "kind": "get",
           "mode": "read",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -7001,8 +6976,7 @@
           "kind": "list",
           "mode": "read",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -7101,8 +7075,7 @@
           "kind": "form",
           "mode": "write",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -7190,8 +7163,7 @@
           "kind": "options",
           "mode": "read",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -7292,8 +7264,7 @@
           "kind": "action",
           "mode": "read",
           "access": {
-            "level": "service",
-            "feature": "dns.secondary"
+            "level": "service"
           }
         },
         "requestBody": {
@@ -7435,8 +7406,7 @@
           "kind": "action",
           "mode": "write",
           "access": {
-            "level": "admin",
-            "feature": "dns.secondary"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -7563,8 +7533,7 @@
           "kind": "form",
           "mode": "write",
           "access": {
-            "level": "admin",
-            "feature": "dns.zones"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -7678,8 +7647,7 @@
           "kind": "get",
           "mode": "read",
           "access": {
-            "level": "admin",
-            "feature": "dns.zones"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -7764,8 +7732,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "dns.template.manage",
-            "feature": "dns.zones"
+            "permission": "dns.template.manage"
           }
         },
         "requestBody": {
@@ -7892,8 +7859,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "dns.template.manage",
-            "feature": "dns.zones"
+            "permission": "dns.template.manage"
           }
         },
         "requestBody": {
@@ -7974,8 +7940,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "dns.template.manage",
-            "feature": "dns.zones"
+            "permission": "dns.template.manage"
           }
         },
         "requestBody": {
@@ -8092,8 +8057,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "dns.template.read",
-            "feature": "dns.zones"
+            "permission": "dns.template.read"
           }
         },
         "requestBody": {
@@ -8193,8 +8157,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "dns.template.read",
-            "feature": "dns.zones"
+            "permission": "dns.template.read"
           }
         },
         "requestBody": {
@@ -8294,8 +8257,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "dns.template.read",
-            "feature": "dns.zones"
+            "permission": "dns.template.read"
           }
         },
         "requestBody": {
@@ -8397,8 +8359,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "dns.zone.read",
-            "feature": "dns.zones"
+            "permission": "dns.zone.read"
           }
         },
         "requestBody": {
@@ -8492,8 +8453,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "dns.zone.read",
-            "feature": "dns.zones"
+            "permission": "dns.zone.read"
           }
         },
         "requestBody": {
@@ -8593,8 +8553,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "dns.zone.manage",
-            "feature": "dns.zones"
+            "permission": "dns.zone.manage"
           }
         },
         "requestBody": {
@@ -8783,8 +8742,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "dns.zone.manage",
-            "feature": "dns.zones"
+            "permission": "dns.zone.manage"
           }
         },
         "requestBody": {
@@ -9011,8 +8969,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "dns.zone.manage",
-            "feature": "dns.zones"
+            "permission": "dns.zone.manage"
           }
         },
         "requestBody": {
@@ -9093,8 +9050,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "dns.zone.read",
-            "feature": "dns.dnssec"
+            "permission": "dns.zone.read"
           }
         },
         "requestBody": {
@@ -9169,8 +9125,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "dns.zone.manage",
-            "feature": "dns.zones"
+            "permission": "dns.zone.manage"
           }
         },
         "requestBody": {
@@ -9344,8 +9299,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "dns.zone.read",
-            "feature": "dns.zones"
+            "permission": "dns.zone.read"
           }
         },
         "requestBody": {
@@ -9491,8 +9445,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "dns.zone.read",
-            "feature": "dns.zones"
+            "permission": "dns.zone.read"
           }
         },
         "requestBody": {
@@ -9592,8 +9545,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "dns.zone.read",
-            "feature": "dns.zones"
+            "permission": "dns.zone.read"
           },
           "result": {
             "title": "LogLine",
@@ -9671,8 +9623,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "dns.zone.read",
-            "feature": "dns.zones"
+            "permission": "dns.zone.read"
           }
         },
         "requestBody": {
@@ -9969,8 +9920,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.backup.manage",
-            "feature": "panel.backup"
+            "permission": "hosting.backup.manage"
           }
         },
         "requestBody": {
@@ -10105,8 +10055,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.backup.manage",
-            "feature": "panel.backup"
+            "permission": "hosting.backup.manage"
           }
         },
         "requestBody": {
@@ -10186,8 +10135,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.backup.read",
-            "feature": "panel.backup"
+            "permission": "hosting.backup.read"
           },
           "result": {
             "title": "DownloadFile",
@@ -10257,8 +10205,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.backup.read",
-            "feature": "panel.backup"
+            "permission": "hosting.backup.read"
           },
           "result": {
             "title": "DownloadFile",
@@ -10326,8 +10273,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.backup.read",
-            "feature": "panel.backup"
+            "permission": "hosting.backup.read"
           }
         },
         "requestBody": {
@@ -10427,8 +10373,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.backup.manage",
-            "feature": "panel.backup"
+            "permission": "hosting.backup.manage"
           }
         },
         "requestBody": {
@@ -10523,8 +10468,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.backup.manage",
-            "feature": "panel.backup"
+            "permission": "hosting.backup.manage"
           }
         },
         "requestBody": {
@@ -10651,8 +10595,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.backup.manage",
-            "feature": "panel.backup"
+            "permission": "hosting.backup.manage"
           }
         },
         "requestBody": {
@@ -10733,8 +10676,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.backup.manage",
-            "feature": "panel.backup"
+            "permission": "hosting.backup.manage"
           }
         },
         "requestBody": {
@@ -10858,8 +10800,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.backup.read",
-            "feature": "panel.backup"
+            "permission": "hosting.backup.read"
           }
         },
         "requestBody": {
@@ -10970,8 +10911,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.backup.read",
-            "feature": "panel.backup"
+            "permission": "hosting.backup.read"
           }
         },
         "requestBody": {
@@ -11071,8 +11011,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.backup.read",
-            "feature": "panel.backup"
+            "permission": "hosting.backup.read"
           }
         },
         "requestBody": {
@@ -11174,8 +11113,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.certificate.manage",
-            "feature": "panel.web"
+            "permission": "hosting.certificate.manage"
           }
         },
         "requestBody": {
@@ -11256,8 +11194,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.certificate.read",
-            "feature": "panel.web"
+            "permission": "hosting.certificate.read"
           }
         },
         "requestBody": {
@@ -11357,8 +11294,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.certificate.manage",
-            "feature": "panel.web"
+            "permission": "hosting.certificate.manage"
           }
         },
         "requestBody": {
@@ -11479,8 +11415,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.certificate.read",
-            "feature": "panel.web"
+            "permission": "hosting.certificate.read"
           }
         },
         "requestBody": {
@@ -11582,8 +11517,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.certificate.manage",
-            "feature": "panel.web"
+            "permission": "hosting.certificate.manage"
           }
         },
         "requestBody": {
@@ -11720,8 +11654,7 @@
           "kind": "form",
           "mode": "write",
           "access": {
-            "level": "admin",
-            "feature": "panel.databases"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -11875,8 +11808,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.database.manage",
-            "feature": "panel.databases"
+            "permission": "hosting.database.manage"
           }
         },
         "requestBody": {
@@ -12144,8 +12076,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.database.manage",
-            "feature": "panel.databases"
+            "permission": "hosting.database.manage"
           }
         },
         "requestBody": {
@@ -12226,8 +12157,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.database.read",
-            "feature": "panel.databases"
+            "permission": "hosting.database.read"
           }
         },
         "requestBody": {
@@ -12327,8 +12257,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.database.read",
-            "feature": "panel.databases"
+            "permission": "hosting.database.read"
           }
         },
         "requestBody": {
@@ -12430,8 +12359,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.database.manage",
-            "feature": "panel.databases"
+            "permission": "hosting.database.manage"
           }
         },
         "requestBody": {
@@ -12527,8 +12455,7 @@
           "kind": "action",
           "mode": "write",
           "access": {
-            "level": "admin",
-            "feature": "panel.databases"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -12610,8 +12537,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.database.manage",
-            "feature": "panel.databases"
+            "permission": "hosting.database.manage"
           }
         },
         "requestBody": {
@@ -12751,8 +12677,7 @@
           "kind": "action",
           "mode": "write",
           "access": {
-            "level": "admin",
-            "feature": "panel.databases"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -12928,8 +12853,7 @@
           "kind": "form",
           "mode": "write",
           "access": {
-            "level": "admin",
-            "feature": "panel.databases"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -13188,8 +13112,7 @@
           "kind": "action",
           "mode": "write",
           "access": {
-            "level": "admin",
-            "feature": "panel.databases"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -13270,8 +13193,7 @@
           "kind": "form",
           "mode": "write",
           "access": {
-            "level": "admin",
-            "feature": "panel.databases"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -13547,8 +13469,7 @@
           "kind": "action",
           "mode": "write",
           "access": {
-            "level": "admin",
-            "feature": "panel.databases"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -13627,8 +13548,7 @@
           "kind": "get",
           "mode": "read",
           "access": {
-            "level": "admin",
-            "feature": "panel.databases"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -13803,8 +13723,7 @@
           "kind": "list",
           "mode": "read",
           "access": {
-            "level": "admin",
-            "feature": "panel.databases"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -13904,8 +13823,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.database.manage",
-            "feature": "panel.databases"
+            "permission": "hosting.database.manage"
           }
         },
         "requestBody": {
@@ -14006,8 +13924,7 @@
           "kind": "get",
           "mode": "read",
           "access": {
-            "level": "admin",
-            "feature": "panel.databases"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -14074,8 +13991,7 @@
           "kind": "list",
           "mode": "read",
           "access": {
-            "level": "admin",
-            "feature": "panel.databases"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -14174,8 +14090,7 @@
           "kind": "options",
           "mode": "read",
           "access": {
-            "level": "admin",
-            "feature": "panel.databases"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -14277,8 +14192,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.database.manage",
-            "feature": "panel.databases"
+            "permission": "hosting.database.manage"
           }
         },
         "requestBody": {
@@ -14400,8 +14314,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.database.manage",
-            "feature": "panel.databases"
+            "permission": "hosting.database.manage"
           }
         },
         "requestBody": {
@@ -14608,8 +14521,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.database.manage",
-            "feature": "panel.databases"
+            "permission": "hosting.database.manage"
           }
         },
         "requestBody": {
@@ -14690,8 +14602,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.database.manage",
-            "feature": "panel.databases"
+            "permission": "hosting.database.manage"
           }
         },
         "requestBody": {
@@ -14877,8 +14788,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.database.read",
-            "feature": "panel.databases"
+            "permission": "hosting.database.read"
           }
         },
         "requestBody": {
@@ -15035,8 +14945,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.database.read",
-            "feature": "panel.databases"
+            "permission": "hosting.database.read"
           }
         },
         "requestBody": {
@@ -15136,8 +15045,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.database.read",
-            "feature": "panel.databases"
+            "permission": "hosting.database.read"
           }
         },
         "requestBody": {
@@ -15238,8 +15146,7 @@
           "kind": "action",
           "mode": "write",
           "access": {
-            "level": "admin",
-            "feature": "panel.databases"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -15321,8 +15228,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.database.manage",
-            "feature": "panel.databases"
+            "permission": "hosting.database.manage"
           }
         },
         "requestBody": {
@@ -15463,8 +15369,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.database.read",
-            "feature": "panel.databases"
+            "permission": "hosting.database.read"
           }
         },
         "requestBody": {
@@ -15558,8 +15463,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.file.manage",
-            "feature": "panel.users"
+            "permission": "hosting.file.manage"
           }
         },
         "requestBody": {
@@ -15645,8 +15549,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.file.manage",
-            "feature": "panel.users"
+            "permission": "hosting.file.manage"
           }
         },
         "requestBody": {
@@ -15726,8 +15629,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.file.read",
-            "feature": "panel.users"
+            "permission": "hosting.file.read"
           },
           "result": {
             "title": "DownloadFile",
@@ -15803,8 +15705,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.file.read",
-            "feature": "panel.users"
+            "permission": "hosting.file.read"
           },
           "result": {
             "title": "DownloadFile",
@@ -15878,8 +15779,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.file.read",
-            "feature": "panel.users"
+            "permission": "hosting.file.read"
           }
         },
         "requestBody": {
@@ -15966,8 +15866,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.file.manage",
-            "feature": "panel.users"
+            "permission": "hosting.file.manage"
           }
         },
         "requestBody": {
@@ -16048,8 +15947,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.file.manage",
-            "feature": "panel.users"
+            "permission": "hosting.file.manage"
           }
         },
         "requestBody": {
@@ -16136,8 +16034,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.file.manage",
-            "feature": "panel.users"
+            "permission": "hosting.file.manage"
           }
         },
         "requestBody": {
@@ -16238,8 +16135,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.ftp.manage",
-            "feature": "panel.ftp"
+            "permission": "hosting.ftp.manage"
           }
         },
         "requestBody": {
@@ -16392,8 +16288,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.ftp.manage",
-            "feature": "panel.ftp"
+            "permission": "hosting.ftp.manage"
           }
         },
         "requestBody": {
@@ -16474,8 +16369,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.ftp.manage",
-            "feature": "panel.ftp"
+            "permission": "hosting.ftp.manage"
           }
         },
         "requestBody": {
@@ -16622,8 +16516,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.ftp.read",
-            "feature": "panel.ftp"
+            "permission": "hosting.ftp.read"
           }
         },
         "requestBody": {
@@ -16742,8 +16635,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.ftp.read",
-            "feature": "panel.ftp"
+            "permission": "hosting.ftp.read"
           }
         },
         "requestBody": {
@@ -16843,8 +16735,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.ftp.read",
-            "feature": "panel.ftp"
+            "permission": "hosting.ftp.read"
           }
         },
         "requestBody": {
@@ -16946,8 +16837,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.mail.manage",
-            "feature": "panel.mail"
+            "permission": "hosting.mail.manage"
           }
         },
         "requestBody": {
@@ -17069,8 +16959,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.mail.manage",
-            "feature": "panel.mail"
+            "permission": "hosting.mail.manage"
           }
         },
         "requestBody": {
@@ -17151,8 +17040,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.mail.read",
-            "feature": "panel.mail"
+            "permission": "hosting.mail.read"
           }
         },
         "requestBody": {
@@ -17252,8 +17140,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.mail.read",
-            "feature": "panel.mail"
+            "permission": "hosting.mail.read"
           }
         },
         "requestBody": {
@@ -17355,8 +17242,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.mail.manage",
-            "feature": "panel.mail"
+            "permission": "hosting.mail.manage"
           }
         },
         "requestBody": {
@@ -17544,8 +17430,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.mail.manage",
-            "feature": "panel.mail"
+            "permission": "hosting.mail.manage"
           }
         },
         "requestBody": {
@@ -17626,8 +17511,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.mail.manage",
-            "feature": "panel.mail"
+            "permission": "hosting.mail.manage"
           }
         },
         "requestBody": {
@@ -17812,8 +17696,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.mail.read",
-            "feature": "panel.mail"
+            "permission": "hosting.mail.read"
           }
         },
         "requestBody": {
@@ -17947,8 +17830,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.mail.read",
-            "feature": "panel.mail"
+            "permission": "hosting.mail.read"
           }
         },
         "requestBody": {
@@ -18558,8 +18440,7 @@
           "kind": "get",
           "mode": "read",
           "access": {
-            "level": "admin",
-            "feature": "panel.web"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -18655,8 +18536,7 @@
           "kind": "form",
           "mode": "write",
           "access": {
-            "level": "admin",
-            "feature": "panel.web"
+            "level": "admin"
           }
         },
         "requestBody": {
@@ -18763,8 +18643,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.site.manage",
-            "feature": "panel.web"
+            "permission": "hosting.site.manage"
           }
         },
         "requestBody": {
@@ -18956,8 +18835,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.site.manage",
-            "feature": "panel.web"
+            "permission": "hosting.site.manage"
           }
         },
         "requestBody": {
@@ -19038,8 +18916,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.site.manage",
-            "feature": "panel.web"
+            "permission": "hosting.site.manage"
           }
         },
         "requestBody": {
@@ -19208,8 +19085,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.site.read",
-            "feature": "panel.web"
+            "permission": "hosting.site.read"
           }
         },
         "requestBody": {
@@ -19343,8 +19219,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.site.read",
-            "feature": "panel.web"
+            "permission": "hosting.site.read"
           }
         },
         "requestBody": {
@@ -19444,8 +19319,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.site.read",
-            "feature": "panel.web"
+            "permission": "hosting.site.read"
           }
         },
         "requestBody": {
@@ -19523,8 +19397,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.site.read",
-            "feature": "panel.web"
+            "permission": "hosting.site.read"
           }
         },
         "requestBody": {
@@ -19626,8 +19499,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.site.read",
-            "feature": "panel.web"
+            "permission": "hosting.site.read"
           }
         },
         "requestBody": {
@@ -19721,8 +19593,7 @@
           "mode": "write",
           "access": {
             "level": "reseller",
-            "permission": "hosting.user.manage",
-            "feature": "panel.users"
+            "permission": "hosting.user.manage"
           }
         },
         "requestBody": {
@@ -19797,8 +19668,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.user.manage",
-            "feature": "panel.users"
+            "permission": "hosting.user.manage"
           }
         },
         "requestBody": {
@@ -19993,8 +19863,7 @@
           "mode": "read",
           "access": {
             "level": "reseller",
-            "permission": "keel.account.manage",
-            "feature": "panel.users"
+            "permission": "keel.account.manage"
           }
         },
         "requestBody": {
@@ -20225,8 +20094,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.user.manage",
-            "feature": "panel.users"
+            "permission": "hosting.user.manage"
           }
         },
         "requestBody": {
@@ -20307,8 +20175,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.user.manage",
-            "feature": "panel.users"
+            "permission": "hosting.user.manage"
           }
         },
         "requestBody": {
@@ -20698,8 +20565,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.user.read",
-            "feature": "panel.users"
+            "permission": "hosting.user.read"
           }
         },
         "requestBody": {
@@ -20840,8 +20706,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.user.read",
-            "feature": "panel.users"
+            "permission": "hosting.user.read"
           }
         },
         "requestBody": {
@@ -20941,8 +20806,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.user.read",
-            "feature": "panel.users"
+            "permission": "hosting.user.read"
           }
         },
         "requestBody": {
@@ -21044,8 +20908,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.user.manage",
-            "feature": "panel.users"
+            "permission": "hosting.user.manage"
           }
         },
         "requestBody": {
@@ -21199,8 +21062,7 @@
           "mode": "write",
           "access": {
             "level": "reseller",
-            "permission": "keel.account.manage",
-            "feature": "panel.users"
+            "permission": "keel.account.manage"
           }
         },
         "requestBody": {
@@ -21538,8 +21400,7 @@
           "mode": "write",
           "access": {
             "level": "user",
-            "permission": "hosting.user.manage",
-            "feature": "panel.users"
+            "permission": "hosting.user.manage"
           }
         },
         "requestBody": {
@@ -21680,8 +21541,7 @@
           "mode": "read",
           "access": {
             "level": "user",
-            "permission": "hosting.user.read",
-            "feature": "panel.users"
+            "permission": "hosting.user.read"
           }
         },
         "requestBody": {
