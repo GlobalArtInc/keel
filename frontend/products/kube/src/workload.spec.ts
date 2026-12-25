@@ -357,6 +357,10 @@ describe('the page of a workload', () => {
 
     client.feed(WORKLOAD_LOG).next({ at: '2026-12-25T17:00:00Z', level: 'info', text: 'one' });
     client.feed(WORKLOAD_LOG).error(new Error('closed'));
+    fixture.detectChanges();
+    expect(
+      fixture.nativeElement.querySelector('keel-log [data-phase]')?.getAttribute('data-phase'),
+    ).toBe('waiting');
     await jest.advanceTimersByTimeAsync(RECONNECT_MIN_MS);
     expect(client.streams).toHaveLength(2);
     expect(client.streams[1].params).toMatchObject({ since: '2026-12-25T17:00:00.000Z' });
@@ -380,7 +384,23 @@ describe('the page of a workload', () => {
     fixture.detectChanges();
 
     expect(client.streams).toHaveLength(1);
-    expect(find('.refused')).not.toBeNull();
+    expect(find('.refused .why')?.textContent).toContain('keel.error.function_not_found');
+    jest.useRealTimers();
+  });
+
+  it('shows the reason the server sent for the end of a log', async () => {
+    const { client, screen, fixture, find } = await render(HEALTHY);
+    screen.selectTab(2);
+    await settle(fixture);
+    jest.useFakeTimers();
+
+    client
+      .feed(WORKLOAD_LOG)
+      .next({ at: null, level: 'error', text: 'The log ended: the cluster is gone' });
+    client.feed(WORKLOAD_LOG).complete();
+    fixture.detectChanges();
+
+    expect(find('.ended')?.textContent).toContain('the cluster is gone');
     jest.useRealTimers();
   });
 

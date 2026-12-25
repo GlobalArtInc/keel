@@ -114,7 +114,12 @@ pub(crate) fn list() -> FunctionDef {
         .unowned()
         .ui(List::new("kube.workload.list.title")
             .search(["name", "namespace", "image"])
-            .column(Column::new("name", ColumnType::Text).sortable().primary())
+            .column(
+                Column::new("name", ColumnType::Link)
+                    .to("kube.workload.get", [("id", "$id")])
+                    .sortable()
+                    .primary(),
+            )
             .column(
                 Column::new("status", ColumnType::Status)
                     .sortable()

@@ -41,6 +41,30 @@ async fn the_lists_answer_the_stored_rows_in_the_words_of_the_screens() {
 }
 
 #[tokio::test]
+async fn the_name_of_a_workload_opens_its_page() {
+    let harness = seeded().await;
+    let http = harness.http().await;
+
+    let list = http
+        .get(Who::Admin, "/api/v1/functions/kube.workload.list")
+        .await;
+
+    assert_eq!(list.status, 200, "{}", list.body);
+    let descriptor = list.json();
+    let name = descriptor["ui"]["columns"]
+        .as_array()
+        .expect("the columns")
+        .iter()
+        .find(|column| column["key"] == json!("name"))
+        .expect("the name column");
+    assert_eq!(
+        name["to"],
+        json!({ "screen": "kube.workload.get", "params": { "id": "$id" } })
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn workloads_of_system_namespaces_stay_out_until_a_namespace_is_asked_for() {
     let harness = seeded().await;
 

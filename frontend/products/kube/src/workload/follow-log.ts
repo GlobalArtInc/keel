@@ -5,7 +5,7 @@ import { Observable, type Subscription } from 'rxjs';
 export const RECONNECT_MIN_MS = 1000;
 export const RECONNECT_MAX_MS = 30_000;
 
-export type LogPhase = 'live' | 'broken' | 'ended' | 'refused';
+export type LogPhase = 'live' | 'waiting' | 'broken' | 'ended' | 'refused';
 
 export interface LogParams {
   id: string;
@@ -16,10 +16,12 @@ export interface LogParams {
 }
 
 export interface LogFeed {
+  retried: Observable<unknown>;
   open(params: LogParams): Observable<LogLine>;
   allowed(): Promise<boolean>;
   refusal(note: string): boolean;
   phase(phase: LogPhase): void;
+  note(text: string | null): void;
 }
 
 export function followLog(
@@ -35,8 +37,19 @@ export function followLog(
     let source: Subscription | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let stopped = false;
+    let attempt = 0;
+    let shown: LogPhase | null = null;
+    let noted = false;
+
+    const show = (phase: LogPhase): void => {
+      if (phase !== shown) {
+        shown = phase;
+        feed.phase(phase);
+      }
+    };
 
     const retry = (): void => {
+      show('waiting');
       timer = setTimeout(() => {
         timer = null;
         connect();
@@ -49,7 +62,10 @@ export function followLog(
       let skipped = false;
       let broken = false;
       let refused = false;
-      feed.phase('live');
+      const mine = ++attempt;
+      if (last === null) {
+        show('live');
+      }
       const params = last === null ? asked : { ...asked, since: new Date(last).toISOString() };
       source = feed.open(params).subscribe({
         next: (line) => {
@@ -58,12 +74,15 @@ export function followLog(
             if (line.level === 'error') {
               broken = true;
               refused = feed.refusal(line.text);
+              noted = true;
+              feed.note(line.text);
             } else if (skipped) {
               return;
             }
             subscriber.next({ ...told, level: line.level });
             return;
           }
+          show('live');
           const at = line.at ? Date.parse(line.at) : null;
           skipped =
             resumed &&
@@ -73,10 +92,14 @@ export function followLog(
           if (skipped) {
             return;
           }
+          if (noted) {
+            noted = false;
+            feed.note(null);
+          }
           if (at !== null) {
             if (end !== null && at > end) {
               source?.unsubscribe();
-              feed.phase('ended');
+              show('ended');
               return;
             }
             if (last === null || at > last) {
@@ -93,37 +116,49 @@ export function followLog(
         },
         complete: () => {
           if (refused) {
-            feed.phase('broken');
+            show('broken');
           } else if (broken && !asked.previous) {
-            feed.phase('broken');
             retry();
           } else {
-            feed.phase('ended');
+            show('ended');
           }
         },
         error: () => {
-          feed.phase('broken');
+          show('waiting');
           void feed.allowed().then((allowed) => {
-            if (stopped) {
+            if (stopped || mine !== attempt) {
               return;
             }
             if (allowed) {
               retry();
             } else {
-              feed.phase('refused');
+              show('refused');
             }
           });
         },
       });
     };
 
-    connect();
-    return () => {
-      stopped = true;
+    const halt = (): void => {
       source?.unsubscribe();
       if (timer !== null) {
         clearTimeout(timer);
+        timer = null;
       }
+    };
+
+    const again = feed.retried.subscribe(() => {
+      halt();
+      delay = RECONNECT_MIN_MS;
+      connect();
+    });
+
+    feed.note(null);
+    connect();
+    return () => {
+      stopped = true;
+      again.unsubscribe();
+      halt();
     };
   });
 }

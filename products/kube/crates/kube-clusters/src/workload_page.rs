@@ -20,6 +20,7 @@ use keel_kube_client::{
 use crate::access::{Granted, Refused, Rights};
 use crate::api::Clusters;
 use crate::probe;
+use crate::snapshot::same;
 use crate::workload_actions::Offer;
 use crate::{cluster, workload};
 
@@ -88,13 +89,7 @@ impl Place {
         let row = workload::Entity::find_by_id(self.row.id.as_str())
             .one(db)
             .await?;
-        Ok(cluster.is_some_and(|now| {
-            now.server == self.cluster.server
-                && now.authority == self.cluster.authority
-                && now.credential_sealed == self.cluster.credential_sealed
-                && now.access == self.cluster.access
-                && now.namespaces == self.cluster.namespaces
-        }) && row.is_some())
+        Ok(cluster.is_some_and(|now| same(&self.cluster, &now)) && row.is_some())
     }
 
     pub(crate) fn named(&self) -> Map<String, Value> {

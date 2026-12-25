@@ -16,6 +16,7 @@ import {
   type KeelLogPeriod,
   type KeelLogState,
 } from '@globalart/keel/log';
+import { describeError } from '@globalart/keel/renderer';
 import {
   PhxBannerComponent,
   PhxCheckboxComponent,
@@ -23,7 +24,7 @@ import {
   PhxSelectComponent,
   type PhxSelectOption,
 } from '@globalart/phoenix-ui';
-import { firstValueFrom, type Observable } from 'rxjs';
+import { Subject, firstValueFrom, type Observable } from 'rxjs';
 import { followLog, type LogPhase } from './follow-log';
 import { mainContainer } from './format';
 import {
@@ -105,7 +106,14 @@ function boundsOf(period: KeelLogPeriod): Bounds {
           </div>
         }
         @if (phase() === 'refused') {
-          <phx-banner class="refused" status="warning">{{ t(keys.logRefused) }}</phx-banner>
+          <phx-banner class="notice refused" status="warning">
+            {{ t(keys.logRefused) }}
+            @if (refusedBecause(); as because) {
+              <span class="why">{{ because }}</span>
+            }
+          </phx-banner>
+        } @else if (endedBecause(); as because) {
+          <phx-banner class="notice ended" status="warning">{{ because }}</phx-banner>
         }
         @if (lines(); as lines) {
           <keel-log
@@ -116,6 +124,7 @@ function boundsOf(period: KeelLogPeriod): Bounds {
             [fileName]="choice.pod + '-' + choice.container + '.log'"
             [height]="height"
             (period)="period.set($event)"
+            (retry)="retried.next()"
           />
         }
       } @else {
@@ -138,9 +147,12 @@ function boundsOf(period: KeelLogPeriod): Bounds {
     .pick {
       width: min(100%, 320px);
     }
-    .refused {
+    .notice {
       display: block;
       margin-bottom: 12px;
+    }
+    .why {
+      display: block;
     }
     .none {
       margin: 0;
@@ -168,6 +180,9 @@ export class KubeLogsComponent {
   protected readonly height = HEIGHT;
   protected readonly period = signal<KeelLogPeriod>({ kind: 'tail' });
   protected readonly phase = signal<LogPhase>('live');
+  protected readonly endedBecause = signal<string | null>(null);
+  protected readonly refusedBecause = signal<string | null>(null);
+  protected readonly retried = new Subject<void>();
 
   protected readonly state = computed<KeelLogState>(() => {
     const phase = this.phase();
@@ -245,6 +260,8 @@ export class KubeLogsComponent {
     const { since, until } = boundsOf(this.period());
     const params = { id: this.workload(), ...choice };
     return followLog(since === undefined ? params : { ...params, since }, until, {
+      retried: this.retried,
+      note: (text) => this.zone.run(() => this.endedBecause.set(text)),
       open: (asked) => this.client.stream(WORKLOAD_LOG, asked),
       allowed: () => this.allowed(),
       refusal: (note) =>
@@ -254,7 +271,7 @@ export class KubeLogsComponent {
       phase: (phase) =>
         this.zone.run(() => {
           this.phase.set(phase);
-          if (phase === 'broken') {
+          if (phase === 'broken' || phase === 'waiting') {
             this.interrupted.emit();
           }
         }),
@@ -262,13 +279,21 @@ export class KubeLogsComponent {
   }
 
   private async allowed(): Promise<boolean> {
+    this.refusedBecause.set(null);
     try {
       await firstValueFrom(this.client.descriptor(WORKLOAD_LOG));
     } catch (error) {
-      if (REFUSING_CODES.includes(callErrorOf(error).code)) {
+      const refusal = callErrorOf(error);
+      if (REFUSING_CODES.includes(refusal.code)) {
+        this.refusedBecause.set(describeError(this.i18n, refusal));
         return false;
       }
     }
-    return !this.blocked();
+    const reason = this.reason();
+    if (!this.blocked()) {
+      return true;
+    }
+    this.refusedBecause.set(reason === null ? null : this.i18n.t(reason));
+    return false;
   }
 }
