@@ -109,6 +109,12 @@
               "null"
             ]
           },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "canRestart": {
             "type": "boolean"
           }
@@ -194,6 +200,11 @@
         "key": "diskUsed",
         "type": "text",
         "sortable": true
+      },
+      {
+        "key": "problem",
+        "type": "text",
+        "message": true
       }
     ],
     "actions": [

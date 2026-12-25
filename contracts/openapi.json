@@ -6278,6 +6278,93 @@
         }
       }
     },
+    "/api/v1/call/containers.container.revert": {
+      "post": {
+        "operationId": "containers.container.revert",
+        "tags": [
+          "containers"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "containers.container.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ContainersOne",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ContainersAccepted",
+                      "type": "object",
+                      "properties": {
+                        "task": {
+                          "$ref": "#/components/schemas/TaskLink"
+                        },
+                        "operation": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "server": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "task",
+                        "operation",
+                        "name",
+                        "server"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/containers.container.start": {
       "post": {
         "operationId": "containers.container.start",
@@ -6377,6 +6464,93 @@
           "access": {
             "level": "admin",
             "permission": "containers.container.operate"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ContainersOne",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ContainersAccepted",
+                      "type": "object",
+                      "properties": {
+                        "task": {
+                          "$ref": "#/components/schemas/TaskLink"
+                        },
+                        "operation": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "server": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "task",
+                        "operation",
+                        "name",
+                        "server"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/containers.container.update": {
+      "post": {
+        "operationId": "containers.container.update",
+        "tags": [
+          "containers"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "containers.container.manage"
           }
         },
         "requestBody": {
@@ -40469,6 +40643,12 @@
               "null"
             ]
           },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "canStart": {
             "type": "boolean"
           },
@@ -40479,6 +40659,12 @@
             "type": "boolean"
           },
           "canRemove": {
+            "type": "boolean"
+          },
+          "canUpdate": {
+            "type": "boolean"
+          },
+          "canRevert": {
             "type": "boolean"
           }
         },
@@ -40491,7 +40677,9 @@
           "canStart",
           "canStop",
           "canRestart",
-          "canRemove"
+          "canRemove",
+          "canUpdate",
+          "canRevert"
         ]
       },
       "ContainersImageRow": {
@@ -40678,6 +40866,12 @@
             ]
           },
           "diskUsed": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "problem": {
             "type": [
               "string",
               "null"

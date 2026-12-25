@@ -106,6 +106,12 @@
               "null"
             ]
           },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "canStart": {
             "type": "boolean"
           },
@@ -116,6 +122,12 @@
             "type": "boolean"
           },
           "canRemove": {
+            "type": "boolean"
+          },
+          "canUpdate": {
+            "type": "boolean"
+          },
+          "canRevert": {
             "type": "boolean"
           }
         },
@@ -128,7 +140,9 @@
           "canStart",
           "canStop",
           "canRestart",
-          "canRemove"
+          "canRemove",
+          "canUpdate",
+          "canRevert"
         ]
       }
     }
@@ -213,6 +227,11 @@
         "key": "updateTag",
         "type": "tag",
         "sortable": true
+      },
+      {
+        "key": "note",
+        "type": "text",
+        "message": true
       }
     ],
     "actions": [
@@ -261,6 +280,36 @@
         }
       },
       {
+        "id": "update",
+        "role": "button",
+        "function": "containers.container.update",
+        "icon": "download",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": true,
+        "hidden_if": {
+          "not": {
+            "truthy": "canUpdate"
+          }
+        }
+      },
+      {
+        "id": "revert",
+        "role": "button",
+        "function": "containers.container.revert",
+        "icon": "undo-2",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": true,
+        "hidden_if": {
+          "not": {
+            "truthy": "canRevert"
+          }
+        }
+      },
+      {
         "id": "remove",
         "role": "button",
         "function": "containers.container.remove",
@@ -283,6 +332,8 @@
       "restart",
       "start",
       "stop",
+      "update",
+      "revert",
       "remove"
     ],
     "empty": {
