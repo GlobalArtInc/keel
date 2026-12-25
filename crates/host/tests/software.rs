@@ -10,6 +10,7 @@ use keel_testkit::{Harness, SoftwareHost};
 
 const PRODUCT: &str = "probe";
 const FPM: &str = "php8.4-fpm.service";
+const GONE: &str = "php8.3-fpm.service";
 const DONE: u8 = 0;
 const FAILED: u8 = 1;
 
@@ -244,14 +245,16 @@ async fn a_failed_job_leaves_fpm_running_or_stopped_as_it_was_meant_to_be() {
     let executor = server.executor();
     let host = executor.on(origin());
     let software = host.software();
-    for (before, left, after, restarts) in [
-        ("inactive", "active", "inactive", 0),
-        ("active", "failed", "active", 1),
-        ("failed", "failed", "active", 1),
-        ("active", "inactive", "inactive", 0),
+    for (before, left, file, after, restarts) in [
+        ("inactive", "active", "enabled", "inactive", 0),
+        ("active", "failed", "enabled", "active", 1),
+        ("failed", "failed", "enabled", "active", 1),
+        ("active", "inactive", "enabled", "inactive", 0),
+        ("failed", "failed", "disabled", "failed", 0),
     ] {
         server.software.unit(FPM, before).unwrap();
-        server.software.leaves_fpm(left, "enabled").unwrap();
+        server.software.unit_file(FPM, "enabled").unwrap();
+        server.software.leaves_fpm(left, file).unwrap();
         let restarted = server.calls_of("systemctl restart").len();
         software.install("php", &["gd"]).await.unwrap();
         assert_eq!(server.software.run_job().unwrap(), FAILED);
@@ -261,7 +264,7 @@ async fn a_failed_job_leaves_fpm_running_or_stopped_as_it_was_meant_to_be() {
                 server.calls_of("systemctl restart").len() - restarted
             ),
             (after, restarts),
-            "{before}, {left}"
+            "{before}, {left}, {file}"
         );
     }
     server.harness.finish().await;
@@ -276,6 +279,7 @@ async fn what_an_earlier_job_left_is_taken_over_only_while_the_host_agrees() {
     let fpm: &[&str] = &["php8.4-fpm"];
     let gone: &[&str] = &["php8.3-fpm"];
     let none: &[&str] = &[];
+    server.software.unit(GONE, "failed").unwrap();
     for (module, running, resting, state, file, after) in [
         ("gd", none, fpm, "active", "enabled", "active"),
         ("zip", fpm, none, "inactive", "disabled", "inactive"),
@@ -297,6 +301,14 @@ async fn what_an_earlier_job_left_is_taken_over_only_while_the_host_agrees() {
         assert_eq!(server.software.unit_state(FPM).unwrap(), after, "{module}");
     }
     assert!(server.calls_of("systemctl stop").is_empty());
+    for verb in ["restart", "reset-failed"] {
+        assert!(
+            server
+                .calls_of(&format!("systemctl {verb} {GONE}"))
+                .is_empty()
+        );
+    }
+    assert_eq!(server.software.unit_state(GONE).unwrap(), "failed");
     server.harness.finish().await;
 }
 
@@ -337,11 +349,9 @@ async fn a_service_the_policy_does_not_allow_is_named_and_not_handed_to_the_next
     assert_eq!(server.software.run_job_under(&without).unwrap(), DONE);
     let progress = software.progress(&job, 0).await.unwrap();
     assert!(
-        progress
-            .log
-            .lines
-            .iter()
-            .any(|line| line.contains("the policy does not allow the service")),
+        progress.log.lines.iter().any(|line| line
+            .contains("was stopped before the packages changed")
+            && line.contains("the policy does not allow the service")),
         "{:?}",
         progress.log.lines
     );
