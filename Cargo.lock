@@ -2344,6 +2344,11 @@ version = "0.8.0-rc.2"
 [[package]]
 name = "keel-containers-rules"
 version = "0.8.0-rc.2"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "keel-dbclient"
