@@ -7,7 +7,7 @@ use std::time::SystemTime;
 use keel_containers_agent::{
     ContainerRecord, Content, Error, FILE_LIMIT, FILES_PER_OWNER, HeldFile, Number, Owner,
 };
-use keel_containers_rules::names::{AdoptedName, Digest, Name};
+use keel_containers_rules::names::{AdoptedName, Name};
 use serde_json::json;
 
 use crate::support::{Room, container, guard, name, set_mode, stack};
@@ -17,7 +17,7 @@ fn content(text: &str) -> Content {
 }
 
 fn place(room: &Room, number: Number, file: &HeldFile) -> PathBuf {
-    room.at(&format!("files/{number}/{}", file.content.hex()))
+    room.at(&format!("files/{number}/{}", file.mark.as_str()))
 }
 
 fn mode(path: &Path) -> u32 {
@@ -39,7 +39,6 @@ fn a_file_is_kept_by_its_content_and_goes_when_nothing_names_it() {
             .unwrap()
     };
     let first = put("one");
-    assert_eq!(first.content, Digest::of(b"one"));
     assert_eq!(fs::read(place(&room, number, &first)).unwrap(), b"one");
     assert_eq!(mode(&place(&room, number, &first)), 0o444);
     assert_eq!(mode(&room.at(&format!("files/{number}"))), 0o700);
@@ -48,7 +47,7 @@ fn a_file_is_kept_by_its_content_and_goes_when_nothing_names_it() {
         stored[0].path(),
         format!(
             "/var/lib/keel-containers/files/{number}/{}",
-            first.content.hex()
+            first.mark.as_str()
         )
     );
 
@@ -85,6 +84,55 @@ fn a_file_is_kept_by_its_content_and_goes_when_nothing_names_it() {
     assert!(place(&room, number, &second).exists());
     assert!(store.containers().remove(&lock, number).unwrap());
     assert!(!room.at(&format!("files/{number}")).exists());
+
+    let elsewhere = Room::new();
+    assert_ne!(first.mark, elsewhere.open().mark(b"one").unwrap());
+}
+
+#[test]
+fn a_lost_key_is_an_error_and_not_a_new_key() {
+    let room = Room::new();
+    let store = room.open();
+    let lock = guard(&store);
+    let number = store.containers().add(&lock, &container()).unwrap();
+    let owner = Owner::Container(number);
+    let put = || {
+        let (name, content) = (name("app.conf"), content("one"));
+        store.files().put(&lock, &owner, &name, &content, false)
+    };
+    let held = put().unwrap();
+    assert_eq!(mode(&room.at("key")), 0o600);
+    let key = fs::read(room.at("key")).unwrap();
+    fs::write(room.at("key"), &key[1..]).unwrap();
+    assert!(matches!(put(), Err(Error::BadKey { .. })));
+    fs::remove_file(room.at("key")).unwrap();
+    drop(room.open());
+    assert!(!room.at("key").exists());
+    assert!(matches!(put(), Err(Error::Missing { .. })));
+    let verified = store.files().verify(&[held]);
+    assert!(matches!(verified, Err(Error::Missing { .. })));
+}
+
+#[test]
+fn the_files_of_a_stack_go_with_its_last_container() {
+    let room = Room::new();
+    let store = room.open();
+    let lock = guard(&store);
+    let of_stack = ContainerRecord {
+        stack: Some(stack("shop")),
+        ..container()
+    };
+    let numbers = [0, 1].map(|_| store.containers().add(&lock, &of_stack).unwrap());
+    let owner = Owner::Stack(stack("shop"));
+    let put = store
+        .files()
+        .put(&lock, &owner, &name("app.conf"), &content("one"), false);
+    put.unwrap();
+    let shelves = || fs::read_dir(room.at("files")).unwrap().count();
+    assert!(store.containers().remove(&lock, numbers[0]).unwrap());
+    assert_eq!(shelves(), 1);
+    assert!(store.containers().remove(&lock, numbers[1]).unwrap());
+    assert_eq!(shelves(), 0);
 }
 
 #[test]
@@ -113,6 +161,11 @@ fn nothing_is_dropped_while_a_record_cannot_be_read() {
     store.clean(&lock, SystemTime::now()).unwrap();
     assert!(store.files().verify(slice::from_ref(&first)).is_ok());
     fs::write(&record, written).unwrap();
+    let stray = room.at("containers/2.json.bak");
+    fs::write(&stray, "{").unwrap();
+    store.clean(&lock, SystemTime::now()).unwrap();
+    assert!(store.files().verify(slice::from_ref(&first)).is_ok());
+    fs::remove_file(&stray).unwrap();
     store.clean(&lock, SystemTime::now()).unwrap();
     let gone = store.files().verify(&[first]);
     assert!(matches!(gone, Err(Error::FileMissing { .. })));

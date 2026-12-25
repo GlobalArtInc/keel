@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use keel_containers_rules::names::{ContainerId, Digest, Name};
+use keel_containers_rules::names::{ContainerId, Digest, Name, OperationId};
 use serde::{Deserialize, Serialize};
 
 use crate::containers::Number;
 use crate::error::Error;
+use crate::keys::Mark;
 use crate::lock::Guard;
-use crate::names::OpId;
 use crate::secrets::Secrets;
 use crate::store::{Broken, Entry, OPERATIONS, Store};
 use crate::stored;
@@ -16,13 +16,14 @@ const SUFFIX: &str = ".json";
 const MOST: usize = 10_000;
 const KEPT_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const PARAM_CHARS: usize = 500;
+const INTERRUPTED: &str = "containers.failed.interrupted";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Operation {
-    pub id: OpId,
+    pub id: OperationId,
     pub kind: Name,
-    pub args: Digest,
+    pub args: Mark,
     pub container: Option<Number>,
     pub step: Option<Name>,
     pub outcome: Option<Outcome>,
@@ -100,7 +101,7 @@ impl<'a> Operations<'a> {
         for file in dir.names()? {
             if file
                 .strip_suffix(SUFFIX)
-                .is_none_or(|id| OpId::new(id).is_err())
+                .is_none_or(|id| OperationId::new(id).is_err())
             {
                 let path = dir.path().join(&file);
                 entries.push(Entry::Broken(Broken {
@@ -118,16 +119,16 @@ impl<'a> Operations<'a> {
         Ok(entries)
     }
 
-    pub fn get(&self, id: &OpId) -> Result<Option<Operation>, Error> {
+    pub fn get(&self, id: &OperationId) -> Result<Option<Operation>, Error> {
         stored::load(&self.store.dir(OPERATIONS)?, &file_of(id))
     }
 
     pub fn begin(
         &self,
         guard: &Guard<'_>,
-        id: &OpId,
+        id: &OperationId,
         kind: &Name,
-        args: &Digest,
+        args: &Mark,
         now: SystemTime,
     ) -> Result<Begun, Error> {
         guard.holds(self.store)?;
@@ -161,7 +162,7 @@ impl<'a> Operations<'a> {
     pub fn step(
         &self,
         guard: &Guard<'_>,
-        id: &OpId,
+        id: &OperationId,
         step: &Name,
         container: Option<Number>,
         now: SystemTime,
@@ -176,7 +177,7 @@ impl<'a> Operations<'a> {
     pub fn finish(
         &self,
         guard: &Guard<'_>,
-        id: &OpId,
+        id: &OperationId,
         outcome: Outcome,
         now: SystemTime,
     ) -> Result<(), Error> {
@@ -184,6 +185,27 @@ impl<'a> Operations<'a> {
         operation.outcome = Some(outcome);
         operation.changed = seconds(now);
         self.save(&operation)
+    }
+
+    pub fn interrupt(
+        &self,
+        guard: &Guard<'_>,
+        now: SystemTime,
+        goes_on: impl Fn(&Operation) -> bool,
+    ) -> Result<Vec<OperationId>, Error> {
+        guard.holds(self.store)?;
+        let mut interrupted = Vec::new();
+        for entry in self.list()? {
+            if let Entry::Whole(operation) = entry
+                && operation.outcome.is_none()
+                && !goes_on(&operation)
+            {
+                let failure = Failure::new(INTERRUPTED, &BTreeMap::new(), &Secrets::default());
+                self.finish(guard, &operation.id, Outcome::Failed(failure), now)?;
+                interrupted.push(operation.id);
+            }
+        }
+        Ok(interrupted)
     }
 
     pub(crate) fn clean(&self, guard: &Guard<'_>, now: SystemTime) -> Result<usize, Error> {
@@ -196,7 +218,7 @@ impl<'a> Operations<'a> {
         } else {
             0
         };
-        let mut finished: Vec<(u64, OpId)> = self
+        let mut finished: Vec<(u64, OperationId)> = self
             .list()?
             .into_iter()
             .filter_map(|entry| match entry {
@@ -225,7 +247,7 @@ impl<'a> Operations<'a> {
         Ok(self.store.dir(OPERATIONS)?.names()?.len() >= self.most)
     }
 
-    fn unfinished(&self, guard: &Guard<'_>, id: &OpId) -> Result<Operation, Error> {
+    fn unfinished(&self, guard: &Guard<'_>, id: &OperationId) -> Result<Operation, Error> {
         guard.holds(self.store)?;
         let operation = self
             .get(id)?
@@ -242,7 +264,7 @@ impl<'a> Operations<'a> {
     }
 }
 
-fn file_of(id: &OpId) -> String {
+fn file_of(id: &OperationId) -> String {
     format!("{id}{SUFFIX}")
 }
 
@@ -270,11 +292,11 @@ mod tests {
             store: &store,
             most: 3,
         };
-        let id = |place: usize| OpId::new(format!("{place:026}")).unwrap();
+        let id = |place: usize| OperationId::new(format!("{place:026}")).unwrap();
         let at = |place: usize| UNIX_EPOCH + Duration::from_secs(1_000_000 + place as u64);
         let kind = Name::new("create").unwrap();
-        let begin =
-            |place| operations.begin(&guard, &id(place), &kind, &Digest::of(b"args"), at(place));
+        let args = store.mark(b"args").unwrap();
+        let begin = |place| operations.begin(&guard, &id(place), &kind, &args, at(place));
         for place in 0..3 {
             begin(place).unwrap();
         }

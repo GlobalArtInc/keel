@@ -1,11 +1,10 @@
 use std::io;
 use std::path::PathBuf;
 
-use keel_containers_rules::names::Name;
+use keel_containers_rules::names::{Name, OperationId};
 
 use crate::containers::Number;
 use crate::files::Owner;
-use crate::names::OpId;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -54,6 +53,14 @@ pub enum Error {
     Version { path: PathBuf, found: u32 },
     #[error("{} was written for another place", path.display())]
     Misplaced { path: PathBuf },
+    #[error("the record {file} cannot be read, so nothing is decided without it: {reason}")]
+    BrokenRecord {
+        file: String,
+        #[source]
+        reason: Box<Error>,
+    },
+    #[error("{} is not a key of 32 bytes", path.display())]
+    BadKey { path: PathBuf },
     #[error("another operation holds the containers of this server")]
     Busy,
     #[error("the lock was taken on another state directory")]
@@ -66,14 +73,16 @@ pub enum Error {
     Taken { other: Number },
     #[error("the numbers of containers have run out")]
     NoNumberLeft,
+    #[error("{0} containers are recorded already")]
+    TooManyContainers(usize),
     #[error("one engine id stands twice in a record")]
     RepeatedId,
     #[error("there is no operation {0} in the state")]
-    UnknownOperation(OpId),
+    UnknownOperation(OperationId),
     #[error("the operation {0} was called before with other arguments")]
-    OtherArguments(OpId),
+    OtherArguments(OperationId),
     #[error("the operation {0} is already finished")]
-    Finished(OpId),
+    Finished(OperationId),
     #[error("{0} operations are kept already and none of them can be dropped")]
     TooManyOperations(usize),
     #[error("the {0} is not in the state")]

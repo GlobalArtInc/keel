@@ -26,7 +26,7 @@ fn a_folder_belongs_to_the_number_the_container_runs_under() {
         .unwrap();
     make(&top.join("srv"), 0o755);
     let (host, policy) = (Host::new(top, 0), Policy::default());
-    let folders = Folders::new(&host, &policy);
+    let folders = Folders::new(&store, &host, &policy);
     let shop = AdoptedName::new("shop").unwrap();
     let inside = Inside { uid: 999, gid: 998 };
     let remap = Remap {
@@ -71,7 +71,8 @@ fn a_directory_of_a_stranger_is_neither_a_state_nor_a_way_to_a_folder() {
     chown(base.join("opt/app"), Some(STRANGER), None).unwrap();
     let policy = Policy::parse(&json!({ "folders": { "app": "/opt/app/data" } })).unwrap();
     let host = Host::new(base, 0);
-    let refused = Folders::new(&host, &policy).resolve(&Folder {
+    let store = Store::open(&top.join("other"), 0).unwrap();
+    let refused = Folders::new(&store, &host, &policy).resolve(&Folder {
         stack: None,
         folder: Name::new("app").unwrap(),
     });

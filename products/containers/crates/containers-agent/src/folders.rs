@@ -1,15 +1,19 @@
+use std::collections::BTreeSet;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use keel_containers_rules::names::{AdoptedName, Folder, Name};
 use keel_containers_rules::policy::{IDS_PER_CONTAINER, Policy};
+use keel_containers_rules::taint::HostPath;
 use serde::{Deserialize, Serialize};
 
 use crate::dir::{Dir, descend};
 use crate::error::Error;
 use crate::host::Host;
 use crate::lock::Guard;
-use crate::paths::real_path;
+use crate::paths::{is_absent, real_path};
 use crate::rights::{closed_above, guarded};
+use crate::store::Store;
 
 const FOLDER_MODE: u32 = 0o750;
 
@@ -37,23 +41,29 @@ pub struct Placed {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Folders<'a> {
+    store: &'a Store,
     host: &'a Host,
     policy: &'a Policy,
 }
 
 impl<'a> Folders<'a> {
-    pub fn new(host: &'a Host, policy: &'a Policy) -> Self {
-        Self { host, policy }
+    pub fn new(store: &'a Store, host: &'a Host, policy: &'a Policy) -> Self {
+        Self {
+            store,
+            host,
+            policy,
+        }
     }
 
     pub fn ensure(
         &self,
-        _guard: &Guard<'_>,
+        guard: &Guard<'_>,
         stack: &AdoptedName,
         folder: &Name,
         inside: Inside,
         remap: Option<Remap>,
     ) -> Result<Placed, Error> {
+        guard.holds(self.store)?;
         let (uid, gid) = inside.on_the_disk(remap)?;
         let (parent, name) = self.stacks()?;
         let stack = parent
@@ -80,6 +90,25 @@ impl<'a> Folders<'a> {
 
     pub fn real_path(&self, path: &Path) -> Result<PathBuf, Error> {
         real_path(&self.host.base, path)
+    }
+
+    pub(crate) fn recorded(&self) -> Result<BTreeSet<HostPath>, Error> {
+        let containers = self.store.containers().whole()?;
+        Ok(containers
+            .iter()
+            .flat_map(|entry| entry.container.all_made())
+            .flat_map(|made| &made.spec.folders)
+            .filter_map(|folder| HostPath::parse(&self.policy.folder(&folder.source)?))
+            .collect())
+    }
+
+    pub(crate) fn is_gone(&self, folder: &HostPath) -> Result<bool, Error> {
+        let path = folder.to_string();
+        match fs::symlink_metadata(self.host.base.join(path.trim_start_matches('/'))) {
+            Ok(_) => Ok(false),
+            Err(error) if is_absent(error.kind()) => Ok(true),
+            Err(error) => Err(Error::io(path, error)),
+        }
     }
 
     fn named(&self, name: &Name) -> Result<Placed, Error> {
@@ -118,7 +147,7 @@ impl Inside {
 }
 
 fn moved(id: u32, start: u32) -> Result<u32, Error> {
-    if start < IDS_PER_CONTAINER || start > u32::MAX - IDS_PER_CONTAINER {
+    if !(IDS_PER_CONTAINER..=u32::MAX - IDS_PER_CONTAINER).contains(&start) {
         return Err(Error::BadRemap(start));
     }
     Ok(start + id)

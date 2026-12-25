@@ -2342,13 +2342,14 @@ dependencies = [
 name = "keel-containers-agent"
 version = "0.8.0-rc.2"
 dependencies = [
+ "hmac 0.13.0",
  "keel-containers-engine",
  "keel-containers-rules",
  "nix",
- "proptest",
  "rustix",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "tempfile",
  "thiserror",
  "tracing",

@@ -1,6 +1,9 @@
+use std::collections::BTreeSet;
+
 use keel_containers_rules::taint::{Touched, Uses};
 
 use crate::error::Error;
+use crate::folders::Folders;
 use crate::lock::Guard;
 use crate::store::Store;
 use crate::stored;
@@ -43,5 +46,26 @@ impl<'a> TouchedList<'a> {
             stored::save(&self.store.root, FILE, &touched)?;
         }
         Ok(was_there)
+    }
+
+    pub fn forget_gone_folders(
+        &self,
+        guard: &Guard<'_>,
+        folders: &Folders<'_>,
+    ) -> Result<usize, Error> {
+        guard.holds(self.store)?;
+        let recorded = folders.recorded()?;
+        let mut touched = self.get()?;
+        let mut gone = BTreeSet::new();
+        for folder in &touched.folders {
+            if !recorded.contains(folder) && folders.is_gone(folder)? {
+                gone.insert(folder.clone());
+            }
+        }
+        if !gone.is_empty() {
+            touched.folders.retain(|folder| !gone.contains(folder));
+            stored::save(&self.store.root, FILE, &touched)?;
+        }
+        Ok(gone.len())
     }
 }

@@ -3,7 +3,7 @@ use std::os::unix::fs::{MetadataExt, symlink};
 
 use keel_containers_agent::{ContainerRecord, Entry, Error, Made, Number, Store};
 use keel_containers_rules::taint::{HostPath, Uses};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::support::{Room, bound, container, guard, id, made, set_mode};
 
@@ -113,8 +113,41 @@ fn a_file_that_is_not_a_record_is_shown_and_neither_changed_nor_replaced() {
     }
     assert_eq!(fs::read_to_string(&foreign).unwrap(), written);
     assert_eq!(fs::read_to_string(at(1)).unwrap(), "{");
-    let next = store.containers().add(&lock, &container()).unwrap();
-    assert_eq!(next.get(), 8);
+}
+
+#[test]
+fn nothing_is_added_or_said_to_be_unknown_while_a_record_cannot_be_read() {
+    let room = Room::new();
+    let store = room.open();
+    let lock = guard(&store);
+    let mut record = container();
+    record.current.bound = bound('a');
+    store.containers().add(&lock, &record).unwrap();
+    let broken = store.containers().add(&lock, &container()).unwrap();
+    fs::write(room.at(&format!("containers/{broken}.json")), "{").unwrap();
+    let named = |error: Error| matches!(error, Error::BrokenRecord { file, .. } if file == "2.json");
+    assert!(named(
+        store.containers().add(&lock, &container()).unwrap_err()
+    ));
+    assert!(named(store.containers().find(&id('b')).unwrap_err()));
+    assert!(store.containers().find(&id('a')).unwrap().is_some());
+}
+
+#[test]
+fn a_record_of_the_first_version_is_read_and_written_as_it_was() {
+    let sample = include_str!("samples/container-1.json");
+    let room = Room::new();
+    let store = room.open();
+    let at = room.at("containers/1.json");
+    fs::write(&at, sample).unwrap();
+    set_mode(&at, 0o600);
+    let first = store.containers().get(number(1)).unwrap().unwrap();
+    store
+        .containers()
+        .save(&guard(&store), number(1), &first)
+        .unwrap();
+    let written: Value = serde_json::from_slice(&fs::read(&at).unwrap()).unwrap();
+    assert_eq!(written, serde_json::from_str::<Value>(sample).unwrap());
 }
 
 #[test]

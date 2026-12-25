@@ -2,21 +2,22 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use keel_containers_rules::kind::Record;
-use keel_containers_rules::names::{AdoptedName, ContainerId, Digest, Name};
+use keel_containers_rules::names::{AdoptedName, ContainerId, Digest, OperationId};
 use keel_containers_rules::spec::RecordedSpec;
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
-use crate::files::HeldFile;
+use crate::files::{HeldFile, Owner};
 use crate::lock::Guard;
-use crate::names::{EngineName, OpId};
+use crate::names::EngineName;
 use crate::store::{Broken, CONTAINERS, Entry, FILES, Store};
 use crate::stored;
 
 pub(crate) const NEXT: &str = "next.json";
 
 const SUFFIX: &str = ".json";
-const MOST: u64 = 1 << 53;
+const MOST_NUMBERS: u64 = 1 << 53;
+const MOST_CONTAINERS: usize = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -29,7 +30,7 @@ impl Number {
 
     pub(crate) fn parse(text: &str) -> Option<Self> {
         let number: u64 = text.parse().ok()?;
-        ((1..=MOST).contains(&number) && number.to_string() == text).then_some(Self(number))
+        ((1..=MOST_NUMBERS).contains(&number) && number.to_string() == text).then_some(Self(number))
     }
 
     fn file(self) -> String {
@@ -47,11 +48,12 @@ impl fmt::Display for Number {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Next {
     next: u64,
+    slot: u32,
 }
 
 impl Default for Next {
     fn default() -> Self {
-        Self { next: 1 }
+        Self { next: 1, slot: 0 }
     }
 }
 
@@ -82,9 +84,16 @@ pub struct Made {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Pending {
-    pub operation: OpId,
-    pub step: Name,
+    pub operation: OperationId,
     pub next: Option<Made>,
+    pub former: Option<Former>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Former {
+    pub id: ContainerId,
+    pub name: EngineName,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -106,7 +115,7 @@ pub struct Numbered {
 }
 
 impl ContainerRecord {
-    fn all_made(&self) -> impl Iterator<Item = &Made> {
+    pub(crate) fn all_made(&self) -> impl Iterator<Item = &Made> {
         let next = self
             .pending
             .as_ref()
@@ -117,9 +126,15 @@ impl ContainerRecord {
     }
 
     fn engine_ids(&self) -> impl Iterator<Item = &ContainerId> {
+        let former = self
+            .pending
+            .as_ref()
+            .and_then(|pending| pending.former.as_ref())
+            .map(|former| &former.id);
         self.all_made()
             .filter_map(|made| made.bound.as_ref())
             .map(|bound| &bound.id)
+            .chain(former)
     }
 
     pub(crate) fn files(&self) -> impl Iterator<Item = &HeldFile> {
@@ -134,11 +149,15 @@ impl ContainerRecord {
 #[derive(Clone, Copy, Debug)]
 pub struct Containers<'a> {
     store: &'a Store,
+    most: usize,
 }
 
 impl<'a> Containers<'a> {
     pub(crate) fn new(store: &'a Store) -> Self {
-        Self { store }
+        Self {
+            store,
+            most: MOST_CONTAINERS,
+        }
     }
 
     pub fn list(&self) -> Result<Vec<Entry<Numbered>>, Error> {
@@ -173,14 +192,14 @@ impl<'a> Containers<'a> {
     }
 
     pub fn find(&self, id: &ContainerId) -> Result<Option<Numbered>, Error> {
-        Ok(self
-            .whole()?
-            .into_iter()
-            .find(|entry| entry.container.engine_ids().any(|known| known == id)))
+        self.first(|container| container.engine_ids().any(|known| known == id))
     }
 
     pub fn add(&self, guard: &Guard<'_>, container: &ContainerRecord) -> Result<Number, Error> {
         guard.holds(self.store)?;
+        if self.store.dir(CONTAINERS)?.names()?.len() >= self.most {
+            return Err(Error::TooManyContainers(self.most));
+        }
         self.claims_nothing_taken(None, container)?;
         let number = self.next_number()?;
         stored::save(&self.store.dir(CONTAINERS)?, &number.file(), container)?;
@@ -203,40 +222,75 @@ impl<'a> Containers<'a> {
 
     pub fn remove(&self, guard: &Guard<'_>, number: Number) -> Result<bool, Error> {
         guard.holds(self.store)?;
-        if self.get(number)?.is_none() {
+        let Some(gone) = self.get(number)? else {
             return Ok(false);
-        }
+        };
         self.store.dir(CONTAINERS)?.remove(&number.file())?;
-        self.store
-            .dir(FILES)?
-            .remove_dir_of_files(&number.to_string())?;
+        let files = self.store.dir(FILES)?;
+        files.remove_dir_of_files(&Owner::Container(number).directory())?;
+        if let Some(stack) = gone.stack
+            && self.is_last_of(&stack)?
+        {
+            files.remove_dir_of_files(&Owner::Stack(stack).directory())?;
+        }
         Ok(true)
     }
 
     pub(crate) fn whole(&self) -> Result<Vec<Numbered>, Error> {
-        Ok(self
-            .list()?
+        self.list()?
             .into_iter()
-            .filter_map(|entry| match entry {
-                Entry::Whole(numbered) => Some(numbered),
-                Entry::Broken(_) => None,
+            .map(|entry| match entry {
+                Entry::Whole(numbered) => Ok(numbered),
+                Entry::Broken(broken) => Err(broken.into()),
             })
-            .collect())
+            .collect()
     }
 
-    pub(crate) fn whole_if_none_is_broken(&self) -> Result<Option<Vec<Numbered>>, Error> {
-        let mut whole = Vec::new();
+    pub(crate) fn first(
+        &self,
+        is_wanted: impl Fn(&ContainerRecord) -> bool,
+    ) -> Result<Option<Numbered>, Error> {
+        let mut unread = None;
         for entry in self.list()? {
             match entry {
-                Entry::Whole(numbered) => whole.push(numbered),
-                Entry::Broken(Broken {
-                    reason: Error::Stray { .. },
-                    ..
-                }) => {}
-                Entry::Broken(_) => return Ok(None),
+                Entry::Whole(numbered) if is_wanted(&numbered.container) => {
+                    return Ok(Some(numbered));
+                }
+                Entry::Whole(_) => {}
+                Entry::Broken(broken) => unread = unread.or(Some(broken)),
             }
         }
-        Ok(Some(whole))
+        unread.map_or(Ok(None), |broken| Err(broken.into()))
+    }
+
+    pub(crate) fn next_range(
+        &self,
+        guard: &Guard<'_>,
+        slots: u32,
+        is_free: impl Fn(u32) -> bool,
+    ) -> Result<Option<u32>, Error> {
+        guard.holds(self.store)?;
+        let next = self.next()?;
+        let start = next.slot % slots;
+        let Some(slot) = (start..slots).chain(0..start).find(|slot| is_free(*slot)) else {
+            return Ok(None);
+        };
+        self.keep_next(&Next {
+            slot: (slot + 1) % slots,
+            ..next
+        })?;
+        Ok(Some(slot))
+    }
+
+    fn is_last_of(&self, stack: &AdoptedName) -> Result<bool, Error> {
+        match self.first(|container| container.stack.as_ref() == Some(stack)) {
+            Ok(another) => Ok(another.is_none()),
+            Err(error @ Error::BrokenRecord { .. }) => {
+                tracing::warn!(%error, "the files of a stack stay until every record is read");
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     fn claims_nothing_taken(
@@ -262,10 +316,7 @@ impl<'a> Containers<'a> {
     }
 
     fn next_number(&self) -> Result<Number, Error> {
-        let root = &self.store.root;
-        let kept: Next = stored::load(root, NEXT)?.ok_or(Error::Missing {
-            path: root.path_of(NEXT)?,
-        })?;
+        let kept = self.next()?;
         let records = self.store.dir(CONTAINERS)?.names()?;
         let owners = self.store.dir(FILES)?.names()?;
         let used = records
@@ -277,10 +328,52 @@ impl<'a> Containers<'a> {
             .max()
             .unwrap_or_default();
         let number = kept.next.max(used + 1);
-        if number > MOST {
+        if number > MOST_NUMBERS {
             return Err(Error::NoNumberLeft);
         }
-        stored::save(root, NEXT, &Next { next: number + 1 })?;
+        self.keep_next(&Next {
+            next: number + 1,
+            ..kept
+        })?;
         Ok(Number(number))
+    }
+
+    fn next(&self) -> Result<Next, Error> {
+        let root = &self.store.root;
+        stored::load(root, NEXT)?.ok_or(Error::Missing {
+            path: root.path_of(NEXT)?,
+        })
+    }
+
+    fn keep_next(&self, next: &Next) -> Result<(), Error> {
+        stored::save(&self.store.root, NEXT, next)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    #[test]
+    fn a_full_directory_takes_no_more_records() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap().join("state");
+        let store = Store::open(&root, nix::unistd::geteuid().as_raw()).unwrap();
+        let guard = store
+            .lock(Instant::now() + Duration::from_secs(10))
+            .unwrap();
+        let sample = include_str!("../tests/state/samples/container-1.json");
+        let sample: serde_json::Value = serde_json::from_str(sample).unwrap();
+        let record: ContainerRecord = serde_json::from_value(sample["content"].clone()).unwrap();
+        let containers = Containers {
+            store: &store,
+            most: 1,
+        };
+        assert!(containers.add(&guard, &record).is_ok());
+        let over = containers.add(&guard, &record);
+        assert!(matches!(over, Err(Error::TooManyContainers(1))));
+        assert!(root.join("containers/1.json").exists());
     }
 }

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::containers::{Number, Numbered};
 use crate::dir::Dir;
 use crate::error::Error;
+use crate::keys::{Key, Mark};
 use crate::lock::Guard;
 use crate::store::{FILES, Store};
 use crate::stored;
@@ -28,7 +29,7 @@ pub enum Owner {
 }
 
 impl Owner {
-    fn directory(&self) -> String {
+    pub(crate) fn directory(&self) -> String {
         match self {
             Self::Container(number) => number.to_string(),
             Self::Stack(name) => Digest::of(name.as_str().as_bytes()).hex().to_owned(),
@@ -68,7 +69,7 @@ impl fmt::Debug for Content {
 pub struct HeldFile {
     pub owner: Owner,
     pub name: Name,
-    pub content: Digest,
+    pub mark: Mark,
     pub size: u64,
     pub secret: bool,
 }
@@ -105,7 +106,7 @@ impl<'a> Files<'a> {
         let held = HeldFile {
             owner: owner.clone(),
             name: name.clone(),
-            content: Digest::of(&content.0),
+            mark: self.store.mark(&content.0)?,
             size: content.0.len() as u64,
             secret,
         };
@@ -116,7 +117,7 @@ impl<'a> Files<'a> {
                 most: FILES_PER_OWNER,
             });
         }
-        shelf.write(held.content.hex(), &content.0, CONTENT_MODE)?;
+        shelf.write(held.mark.as_str(), &content.0, CONTENT_MODE)?;
         match place {
             Some(place) => index[place] = held.clone(),
             None => index.push(held.clone()),
@@ -145,7 +146,8 @@ impl<'a> Files<'a> {
     }
 
     pub fn verify(&self, files: &[HeldFile]) -> Result<Vec<StoredFile>, Error> {
-        files.iter().map(|file| self.verified(file)).collect()
+        let key = self.store.key()?;
+        files.iter().map(|file| self.verified(&key, file)).collect()
     }
 
     pub(crate) fn clean(&self, guard: &Guard<'_>) -> Result<usize, Error> {
@@ -182,9 +184,8 @@ impl<'a> Files<'a> {
             Owner::Stack(name) => self
                 .store
                 .containers()
-                .whole()?
-                .iter()
-                .any(|entry| entry.container.stack.as_ref() == Some(name)),
+                .first(|container| container.stack.as_ref() == Some(name))?
+                .is_some(),
         };
         if is_known {
             Ok(())
@@ -193,23 +194,27 @@ impl<'a> Files<'a> {
         }
     }
 
-    fn verified(&self, file: &HeldFile) -> Result<StoredFile, Error> {
+    fn verified(&self, key: &Key, file: &HeldFile) -> Result<StoredFile, Error> {
         let missing = || Error::FileMissing {
             owner: file.owner.clone(),
             name: file.name.clone(),
         };
         let shelf = self.shelf(&file.owner)?.ok_or_else(missing)?;
         let bytes = shelf
-            .read(file.content.hex(), CONTENT_MODE, FILE_LIMIT)?
+            .read(file.mark.as_str(), CONTENT_MODE, FILE_LIMIT)?
             .ok_or_else(missing)?;
-        if Digest::of(&bytes) != file.content {
+        if key.mark(&bytes)? != file.mark {
             return Err(Error::FileChanged {
                 owner: file.owner.clone(),
                 name: file.name.clone(),
             });
         }
-        StoredFile::new(file.name.clone(), &file.owner.directory(), &file.content)
-            .map_err(|_| Error::NotPlain)
+        StoredFile::new(
+            file.name.clone(),
+            &file.owner.directory(),
+            file.mark.digest(),
+        )
+        .map_err(|_| Error::NotPlain)
     }
 
     fn drop_unused(&self, owner: &Owner, shelf: &Dir) -> Result<(), Error> {
@@ -221,9 +226,13 @@ impl<'a> Files<'a> {
     }
 
     fn kept(&self) -> Result<Option<Kept>, Error> {
-        let Some(containers) = self.store.containers().whole_if_none_is_broken()? else {
-            tracing::warn!("a container record is broken, so no settings file is dropped");
-            return Ok(None);
+        let containers = match self.store.containers().whole() {
+            Ok(containers) => containers,
+            Err(error @ Error::BrokenRecord { .. }) => {
+                tracing::warn!(%error, "no settings file is dropped");
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
         };
         let mut kept = Kept::new();
         for Numbered { number, container } in containers {
@@ -232,7 +241,7 @@ impl<'a> Files<'a> {
             for file in container.files() {
                 kept.entry(file.owner.directory())
                     .or_default()
-                    .insert(file.content.hex().to_owned());
+                    .insert(file.mark.as_str().to_owned());
             }
             if let Some(stack) = container.stack {
                 kept.entry(Owner::Stack(stack).directory()).or_default();
@@ -253,7 +262,7 @@ fn sweep(shelf: &Dir, used: &BTreeSet<String>) -> Result<usize, Error> {
     for name in shelf.names()? {
         let is_used = name == INDEX
             || used.contains(&name)
-            || index.iter().any(|file| file.content.hex() == name);
+            || index.iter().any(|file| file.mark.as_str() == name);
         if !is_used {
             shelf.unlink(&name)?;
             removed += 1;

@@ -52,15 +52,7 @@ macro_rules! texts {
 }
 
 texts! {
-    OpId, is_op_id, "an operation id of 26 to 64 letters, digits, dashes and underscores";
     EngineName, is_engine_name, "a name of a container in the engine";
-}
-
-fn is_op_id(text: &str) -> bool {
-    (26..=64).contains(&text.len())
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 fn is_engine_name(text: &str) -> bool {

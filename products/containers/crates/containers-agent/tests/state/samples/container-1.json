@@ -1,0 +1,317 @@
+{
+  "version": 1,
+  "file": "containers/1.json",
+  "content": {
+    "want": "running",
+    "stack": "shop",
+    "service": "blog",
+    "first_id": 700065536,
+    "current": {
+      "engine_name": "magazine-01jfz3qk5v8n2m4r6t7w9xyzab",
+      "image": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "spec": {
+        "name": "magazine",
+        "image": {
+          "reference": "docker.io/library/ghost:6"
+        },
+        "command": [
+          "node",
+          "current/index.js"
+        ],
+        "variables": [
+          {
+            "name": "NODE_ENV",
+            "value": "production",
+            "secret": false
+          },
+          {
+            "name": "PASSWORD",
+            "secret": true
+          }
+        ],
+        "secrets": [
+          {
+            "name": "password",
+            "target": "/run/secrets/password"
+          }
+        ],
+        "volumes": [
+          {
+            "name": "magazine_content",
+            "target": "/var/lib/ghost/content",
+            "read_only": false
+          }
+        ],
+        "folders": [
+          {
+            "source": {
+              "stack": "shop",
+              "folder": "data"
+            },
+            "target": "/data",
+            "read_only": false
+          }
+        ],
+        "ports": [
+          {
+            "address": "127.0.0.1",
+            "server_port": 18080,
+            "container_port": 2368,
+            "protocol": "tcp"
+          }
+        ],
+        "networks": [
+          {
+            "name": "shop",
+            "aliases": [
+              "blog"
+            ]
+          }
+        ],
+        "memory": 536870912,
+        "init": false,
+        "read_only": false,
+        "restart": "always"
+      },
+      "files": [
+        {
+          "owner": {
+            "container": 1
+          },
+          "name": "password",
+          "mark": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+          "size": 21,
+          "secret": true
+        },
+        {
+          "owner": {
+            "stack": "shop"
+          },
+          "name": "app.conf",
+          "mark": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+          "size": 3,
+          "secret": false
+        }
+      ],
+      "bound": {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "record": {
+          "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "version": "podman 5.4.2 1.41",
+          "files": [
+            "/var/lib/keel-containers/files/1/5555555555555555555555555555555555555555555555555555555555555555"
+          ],
+          "described": {
+            "/Config/Env": [
+              "NODE_ENV=production",
+              "PASSWORD"
+            ],
+            "/HostConfig/Memory": 536870912
+          },
+          "networks": [
+            {
+              "id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "name": "shop",
+              "address": null
+            }
+          ],
+          "expected": {
+            "HostConfig.Memory": 536870912
+          }
+        }
+      }
+    },
+    "previous": {
+      "engine_name": "magazine-01jfz3qk5v8n2m4r6t7w9xyzaa",
+      "image": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "spec": {
+        "name": "magazine",
+        "image": {
+          "reference": "docker.io/library/ghost:6"
+        },
+        "command": [
+          "node",
+          "current/index.js"
+        ],
+        "variables": [
+          {
+            "name": "NODE_ENV",
+            "value": "production",
+            "secret": false
+          },
+          {
+            "name": "PASSWORD",
+            "secret": true
+          }
+        ],
+        "secrets": [
+          {
+            "name": "password",
+            "target": "/run/secrets/password"
+          }
+        ],
+        "volumes": [
+          {
+            "name": "magazine_content",
+            "target": "/var/lib/ghost/content",
+            "read_only": false
+          }
+        ],
+        "folders": [
+          {
+            "source": {
+              "stack": "shop",
+              "folder": "data"
+            },
+            "target": "/data",
+            "read_only": false
+          }
+        ],
+        "ports": [
+          {
+            "address": "127.0.0.1",
+            "server_port": 18080,
+            "container_port": 2368,
+            "protocol": "tcp"
+          }
+        ],
+        "networks": [
+          {
+            "name": "shop",
+            "aliases": [
+              "blog"
+            ]
+          }
+        ],
+        "memory": 536870912,
+        "init": false,
+        "read_only": false,
+        "restart": "always"
+      },
+      "files": [],
+      "bound": {
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "record": {
+          "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "version": "podman 5.4.2 1.41",
+          "files": [
+            "/var/lib/keel-containers/files/1/5555555555555555555555555555555555555555555555555555555555555555"
+          ],
+          "described": {
+            "/Config/Env": [
+              "NODE_ENV=production",
+              "PASSWORD"
+            ],
+            "/HostConfig/Memory": 536870912
+          },
+          "networks": [
+            {
+              "id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "name": "shop",
+              "address": null
+            }
+          ],
+          "expected": {
+            "HostConfig.Memory": 536870912
+          }
+        }
+      }
+    },
+    "pending": {
+      "operation": "01JFZ3QK5V8N2M4R6T7W9XYZAC",
+      "next": {
+        "engine_name": "magazine-01jfz3qk5v8n2m4r6t7w9xyzac",
+        "image": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "spec": {
+          "name": "magazine",
+          "image": {
+            "reference": "docker.io/library/ghost:6"
+          },
+          "command": [
+            "node",
+            "current/index.js"
+          ],
+          "variables": [
+            {
+              "name": "NODE_ENV",
+              "value": "production",
+              "secret": false
+            },
+            {
+              "name": "PASSWORD",
+              "secret": true
+            }
+          ],
+          "secrets": [
+            {
+              "name": "password",
+              "target": "/run/secrets/password"
+            }
+          ],
+          "volumes": [
+            {
+              "name": "magazine_content",
+              "target": "/var/lib/ghost/content",
+              "read_only": false
+            }
+          ],
+          "folders": [
+            {
+              "source": {
+                "stack": "shop",
+                "folder": "data"
+              },
+              "target": "/data",
+              "read_only": false
+            }
+          ],
+          "ports": [
+            {
+              "address": "127.0.0.1",
+              "server_port": 18080,
+              "container_port": 2368,
+              "protocol": "tcp"
+            }
+          ],
+          "networks": [
+            {
+              "name": "shop",
+              "aliases": [
+                "blog"
+              ]
+            }
+          ],
+          "memory": 536870912,
+          "init": false,
+          "read_only": false,
+          "restart": "always"
+        },
+        "files": [
+          {
+            "owner": {
+              "container": 1
+            },
+            "name": "password",
+            "mark": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+            "size": 21,
+            "secret": true
+          },
+          {
+            "owner": {
+              "stack": "shop"
+            },
+            "name": "app.conf",
+            "mark": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+            "size": 3,
+            "secret": false
+          }
+        ],
+        "bound": null
+      },
+      "former": {
+        "id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "name": "blog"
+      }
+    }
+  }
+}

@@ -9,6 +9,7 @@ use crate::containers::{self, Containers};
 use crate::dir::{Dir, descend};
 use crate::error::Error;
 use crate::files::Files;
+use crate::keys::{self, Key, Mark};
 use crate::lock::{Guard, Line};
 use crate::operations::Operations;
 use crate::rights::guarded;
@@ -40,6 +41,15 @@ pub enum Entry<T> {
 pub struct Broken {
     pub file: String,
     pub reason: Error,
+}
+
+impl From<Broken> for Error {
+    fn from(broken: Broken) -> Self {
+        Self::BrokenRecord {
+            file: broken.file,
+            reason: Box::new(broken.reason),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +106,14 @@ impl Store {
         })
     }
 
+    pub fn mark(&self, content: &[u8]) -> Result<Mark, Error> {
+        self.key()?.mark(content)
+    }
+
+    pub(crate) fn key(&self) -> Result<Key, Error> {
+        Key::load(&self.root)
+    }
+
     pub(crate) fn dir(&self, name: &str) -> Result<Dir, Error> {
         self.root.expect_child(name)?.private()
     }
@@ -113,6 +131,9 @@ impl Store {
         }
         let _guard = self.lock(Instant::now() + OPEN_WAIT)?;
         if !self.root.has(CONTAINERS)? {
+            if !self.root.has(keys::FILE)? {
+                Key::make(&self.root)?;
+            }
             if !self.root.has(touched::FILE)? {
                 stored::save(&self.root, touched::FILE, &Touched::default())?;
             }

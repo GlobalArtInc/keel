@@ -8,6 +8,7 @@ use keel_containers_agent::{
 use keel_containers_engine::Kind;
 use keel_containers_rules::names::Folder;
 use keel_containers_rules::policy::{IDS_PER_CONTAINER, Policy, Span};
+use keel_containers_rules::taint::{HostPath, Uses};
 use nix::unistd::{getegid, geteuid};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -89,7 +90,7 @@ fn a_folder_of_a_stack_is_made_once_and_left_as_it_is_found() {
     let store = disk.room.open();
     let lock = guard(&store);
     let (host, policy) = (disk.host(), Policy::default());
-    let folders = Folders::new(&host, &policy);
+    let folders = Folders::new(&store, &host, &policy);
     let ensure = || folders.ensure(&lock, &stack("shop"), &name("data"), inside(), None);
     let made = Placed {
         path: "/srv/containers/shop/data".into(),
@@ -98,6 +99,15 @@ fn a_folder_of_a_stack_is_made_once_and_left_as_it_is_found() {
         mode: 0o750,
         made: true,
     };
+    let other = Room::new().open();
+    let foreign = Folders::new(&other, &host, &policy).ensure(
+        &lock,
+        &stack("shop"),
+        &name("data"),
+        inside(),
+        None,
+    );
+    assert!(matches!(foreign, Err(Error::OtherStore)));
     assert_eq!(ensure().unwrap(), made);
     assert_eq!(disk.mode("/srv/containers"), 0o700);
     assert_eq!(disk.mode("/srv/containers/shop"), 0o700);
@@ -137,7 +147,7 @@ fn a_link_on_the_way_to_a_folder_leads_nowhere() {
         disk.link(elsewhere.path(), linked);
         let store = disk.room.open();
         let (host, policy) = (disk.host(), Policy::default());
-        let refused = Folders::new(&host, &policy).ensure(
+        let refused = Folders::new(&store, &host, &policy).ensure(
             &guard(&store),
             &stack("shop"),
             &name("data"),
@@ -161,7 +171,8 @@ fn a_folder_of_the_server_is_given_only_from_a_closed_directory() {
         "loose": "/opt/loose",
         "linked": "/opt/linked/data",
     } }));
-    let folders = Folders::new(&host, &policy);
+    let store = disk.room.open();
+    let folders = Folders::new(&store, &host, &policy);
     let resolve = |folder: &str| {
         folders.resolve(&Folder {
             stack: None,
@@ -235,7 +246,7 @@ fn a_range_that_meets_an_account_of_the_server_is_refused_by_its_name() {
 }
 
 #[test]
-fn a_range_is_taken_by_a_record_and_by_a_container_of_the_engine() {
+fn a_range_is_taken_by_a_record_and_by_the_engine_and_a_freed_one_comes_back_last() {
     let room = Room::new();
     let store = room.open();
     let lock = guard(&store);
@@ -243,24 +254,68 @@ fn a_range_is_taken_by_a_record_and_by_a_container_of_the_engine() {
     for file in ["passwd", "group"] {
         fs::write(etc.path().join(file), "").unwrap();
     }
-    let id_range = json!({ "from": FROM, "to": FROM + 2 * IDS_PER_CONTAINER - 1 });
+    let id_range = json!({ "from": FROM, "to": FROM + 3 * IDS_PER_CONTAINER - 1 });
     let range = policy(json!({ "id_range": id_range })).id_range();
     let ranges = Ranges::check(range, etc.path(), None).unwrap();
-    assert_eq!(ranges.allocate(&lock, &[]).unwrap().first(), FROM);
+    let slot = |place: u32| FROM + place * IDS_PER_CONTAINER;
+    let allocate = |engine: &[Span]| ranges.allocate(&lock, engine).map(|ids| ids.first());
+    assert_eq!(allocate(&[]).unwrap(), slot(0));
     let recorded = ContainerRecord {
-        first_id: Some(FROM),
+        first_id: Some(slot(0)),
         ..container()
     };
     let number = store.containers().add(&lock, &recorded).unwrap();
-    let second = FROM + IDS_PER_CONTAINER;
-    assert_eq!(ranges.allocate(&lock, &[]).unwrap().first(), second);
-    let engine = [Span::counted(second, IDS_PER_CONTAINER).unwrap()];
+    assert_eq!(allocate(&[]).unwrap(), slot(1));
+    assert!(store.containers().remove(&lock, number).unwrap());
+    assert_eq!(allocate(&[]).unwrap(), slot(2));
+    assert_eq!(allocate(&[]).unwrap(), slot(0));
+
+    let kept = store.containers().add(&lock, &recorded).unwrap();
+    let engine = |place| Span::counted(slot(place), IDS_PER_CONTAINER).unwrap();
+    assert_eq!(allocate(&[engine(1)]).unwrap(), slot(2));
     assert!(matches!(
-        ranges.allocate(&lock, &engine),
-        Err(Error::NoRangeLeft { containers: 2, .. })
+        allocate(&[engine(1), engine(2)]),
+        Err(Error::NoRangeLeft { containers: 3, .. })
     ));
-    store.containers().remove(&lock, number).unwrap();
-    assert_eq!(ranges.allocate(&lock, &engine).unwrap().first(), FROM);
+    fs::write(room.at(&format!("containers/{kept}.json")), "{").unwrap();
+    assert!(matches!(
+        allocate(&[]),
+        Err(Error::BrokenRecord { file, .. }) if file == format!("{kept}.json")
+    ));
+}
+
+#[test]
+fn a_touched_folder_is_forgotten_when_neither_a_record_nor_the_disk_has_it() {
+    let disk = Disk::new();
+    disk.make("/srv/containers/shop/kept", 0o700);
+    let store = disk.room.open();
+    let lock = guard(&store);
+    let mut record = container();
+    let mount = json!({ "source": { "stack": "shop", "folder": "recorded" }, "target": "/data" });
+    record.current.spec.folders = serde_json::from_value(json!([mount])).unwrap();
+    store.containers().add(&lock, &record).unwrap();
+    let mut uses = Uses::default();
+    for folder in ["kept", "recorded", "gone"] {
+        let path = HostPath::parse(&format!("/srv/containers/shop/{folder}"));
+        uses.folders.insert(path.unwrap());
+    }
+    store.touched().add(&lock, &uses).unwrap();
+    let (host, policy) = (disk.host(), Policy::default());
+    let folders = Folders::new(&store, &host, &policy);
+    let forgotten = store.touched().forget_gone_folders(&lock, &folders);
+    assert_eq!(forgotten.unwrap(), 1);
+    let left: Vec<String> = store
+        .touched()
+        .get()
+        .unwrap()
+        .folders
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        left,
+        ["/srv/containers/shop/kept", "/srv/containers/shop/recorded"]
+    );
 }
 
 #[test]
