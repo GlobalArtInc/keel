@@ -18,6 +18,8 @@ agent.yaml
 .words-*
 /crates/kernel/i18n/en.json
 /crates/kernel/i18n/ru.json
+/crates/system/i18n/cluster/en.json
+/crates/system/i18n/cluster/ru.json
 /crates/system/i18n/audit/en.json
 /crates/system/i18n/audit/ru.json
 /crates/system/i18n/auth/en.json

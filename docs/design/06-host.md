@@ -24,7 +24,8 @@ kernel never connects to the agent, and the privileged unit serves the `update` 
 That the kernel is clean is proved elsewhere: nothing in `keel-kernel` or `keel-system` needs the
 agent to exist, and CI holds this on the cargo dependency graph — `keel-kernel` depends neither on
 `keel-system` nor on `keel-host`, `keel-system` depends only on `keel-sdk`, on `keel-words` for
-its dictionaries and on the libraries `keel-storage` and `keel-age` for the module `backup`, and a composition without `keel-host` is built
+its dictionaries and on the libraries `keel-storage` and `keel-age` for the module `backup` and
+`keel-link` for `cluster`, and a composition without `keel-host` is built
 in the matrix. The `update` system module reaches the root unit through a request file, not through
 `keel-host` (see [01-overview.md](01-overview.md), layer table).
 

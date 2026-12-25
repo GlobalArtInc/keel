@@ -903,8 +903,9 @@ and `Id` in [04-storage.md](04-storage.md).
 ## keel-system
 
 System modules live in one crate, `keel-system`, with a cargo feature per module. The crate
-depends only on `keel-sdk`, on `keel-words`, which brings its dictionaries, and, for the module
-`backup`, on the libraries `keel-storage` and `keel-age`, which `hack/check-deps.sh` verifies; the kernel imports neither `keel-system` nor
+depends only on `keel-sdk`, on `keel-words`, which brings its dictionaries, and on libraries:
+`keel-storage` and `keel-age` for the module `backup`, `keel-link`, which knows nothing of Keel, for
+`cluster`; `hack/check-deps.sh` verifies it. The kernel imports neither `keel-system` nor
 `keel-host`, which CI verifies on the cargo dependency graph. Layer L3 explicitly excludes
 operations on the OS: `update` talks to the root unit, not to `keel-host`.
 
@@ -1164,9 +1165,7 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
 | `peers` | Neighbouring installations: pairing, peer tokens, on-behalf calls, event delivery, shared identity | M6 |
 | `svc` | Services for billing: the kinds products contribute, their catalogue and functions | M6 |
 | `stats` | Metrics and reports | M5 |
-
-M8 adds `keel-system::cluster` with the node registry and the connections of the nodes, over which
-`keel-host` sends the operations addressed to a node ([06-host.md](06-host.md)).
+| `cluster` | The servers of one installation: the registry of the nodes, their certificate authority and their connections, over which `keel-host` sends the operations addressed to a node ([06-host.md](06-host.md)) | M8 |
 
 ### auth
 
@@ -1960,6 +1959,22 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   screens ([08-frontend.md](08-frontend.md)); host metrics are sampled by the modules
   that read them through the executor, as `hosting-services` does and as `host` does for
   `host.cpu.busy`, `host.memory.used` and `host.disk.used` ([06-host.md](06-host.md)).
+
+### cluster
+
+- The module id and the feature are `cluster`; it requires `auth` and `notify` and is the only system
+  module that names a crate beside the SDK, `keel-link`. The binary carries it, and an installation
+  without nodes has no port, screen or certificate authority of it.
+- It provides `dyn ClusterNodes` (`cluster::api`): the list of nodes, one node, `usable`, which locks
+  a node for the transaction that puts work on it, `local`, the row of the panel's own server, when
+  the database was last restored, and a counter of changes.
+- It contributes the section `cluster` of `config.yaml`, the problem source `cluster.authority.lost`
+  and the backup source `cluster`, whose restore hook puts the nodes in doubt; the source forgets
+  `cluster_state.settled`, by which a start finishes a restore that ended before the hook. The tables
+  and the rules are in [13-cluster.md](13-cluster.md), "The registry".
+- `cluster::api` declares two contributions a product answers with: `NodeHold`, what it keeps on a node
+  that is to leave, and `NodeCheck`, why a node is not fit after its agent was updated. Nothing asks
+  them yet.
 
 ## The database client
 
@@ -3091,7 +3106,7 @@ fn main() -> keel::ExitCode {
         .module(&keel_system::tasks::MODULE).module(&keel_system::cron::MODULE).module(&keel_system::notify::MODULE)
         .module(&keel_system::webhooks::MODULE).module(&keel_system::update::MODULE)
         .module(&keel_system::backup::MODULE).module(&keel_system::plugins::MODULE).module(&keel_system::peers::MODULE)
-        .module(&keel_system::svc::MODULE).module(&keel_system::stats::MODULE)
+        .module(&keel_system::svc::MODULE).module(&keel_system::stats::MODULE).module(&keel_system::cluster::MODULE)
         .product(&keel_dns::MANIFEST).product(&keel_panel::MANIFEST);
     #[cfg(feature = "demo")]
     let runtime = runtime.product(&keel_demo::MANIFEST);
