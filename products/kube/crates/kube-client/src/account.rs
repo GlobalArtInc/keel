@@ -149,6 +149,7 @@ pub fn cleanup() -> String {
 pub struct Answer {
     pub authority: Authority,
     pub credential: Credential,
+    pub of_manifest: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -219,9 +220,15 @@ pub fn read_answer(text: &str) -> Result<Answer, Refusal> {
         .and_then(decoded)
         .and_then(|pem| Authority::from_pem(&pem).ok())
         .ok_or(Refusal::Authority)?;
+    let metadata = root.get("metadata");
+    let said = |key: &str| metadata.and_then(|metadata| metadata.entry(key));
+    let label = said("labels").and_then(|labels| labels.entry(LABEL));
     Ok(Answer {
         authority,
         credential: Credential::Token(token),
+        of_manifest: said("namespace").and_then(Node::text) == Some(NAMESPACE)
+            && said("name").and_then(Node::text) == Some(ACCOUNT)
+            && label.and_then(Node::text) == Some(LABEL_VALUE),
     })
 }
 
