@@ -1,0 +1,289 @@
+{
+  "keel": 1,
+  "name": "kube.cluster.check",
+  "module": "kube",
+  "kind": "action",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.cluster.manage"
+  },
+  "params": {
+    "title": "ClusterCheck",
+    "type": "object",
+    "properties": {
+      "server": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 300,
+        "x-ui": {
+          "help": "kube.cluster.help.server"
+        }
+      },
+      "way": {
+        "$ref": "#/$defs/ClusterWay",
+        "default": "account",
+        "x-ui": {
+          "control": "switcher",
+          "help": "kube.cluster.help.way"
+        }
+      },
+      "answer": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "textarea",
+          "help": "kube.cluster.help.answer"
+        },
+        "maxLength": 262144
+      },
+      "kubeconfig": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "textarea",
+          "help": "kube.cluster.help.kubeconfig"
+        },
+        "maxLength": 262144
+      },
+      "context": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 253
+      },
+      "access": {
+        "$ref": "#/$defs/ClusterRights",
+        "x-ui": {
+          "control": "switcher"
+        }
+      },
+      "namespaces": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 100,
+        "default": [],
+        "x-ui": {
+          "control": "tags",
+          "help": "kube.cluster.help.namespaces"
+        }
+      },
+      "secrets": {
+        "type": "boolean",
+        "default": false,
+        "x-ui": {
+          "control": "checkbox",
+          "help": "kube.cluster.help.secrets"
+        }
+      }
+    },
+    "required": [
+      "access"
+    ],
+    "$defs": {
+      "ClusterWay": {
+        "type": "string",
+        "enum": [
+          "account",
+          "kubeconfig"
+        ]
+      },
+      "Secret": {
+        "type": "string",
+        "writeOnly": true
+      },
+      "ClusterRights": {
+        "type": "string",
+        "enum": [
+          "view",
+          "work",
+          "full"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "ClusterChecked",
+    "type": "object",
+    "properties": {
+      "contexts": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ClusterContext"
+        }
+      },
+      "checks": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ClusterCheckRow"
+        }
+      },
+      "found": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ClusterFound"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "contexts",
+      "checks"
+    ],
+    "$defs": {
+      "ClusterContext": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "current": {
+            "type": "boolean"
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "current",
+          "reasons"
+        ]
+      },
+      "ClusterCheckRow": {
+        "type": "object",
+        "properties": {
+          "check": {
+            "$ref": "#/$defs/ClusterCheckSubject"
+          },
+          "namespace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "result": {
+            "$ref": "#/$defs/ClusterCheckVerdict"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "check",
+          "result"
+        ]
+      },
+      "ClusterCheckSubject": {
+        "type": "string",
+        "enum": [
+          "answers",
+          "certificate",
+          "change",
+          "secrets",
+          "metrics"
+        ]
+      },
+      "ClusterCheckVerdict": {
+        "type": "string",
+        "enum": [
+          "yes",
+          "no",
+          "as_chosen",
+          "unknown"
+        ]
+      },
+      "ClusterFound": {
+        "type": "object",
+        "properties": {
+          "nodes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          },
+          "workloads": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          },
+          "managers": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/$defs/ClusterManaged"
+            }
+          }
+        }
+      },
+      "ClusterManaged": {
+        "type": "object",
+        "properties": {
+          "manager": {
+            "type": "string"
+          },
+          "workloads": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "manager",
+          "workloads"
+        ]
+      }
+    }
+  }
+}

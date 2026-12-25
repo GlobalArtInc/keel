@@ -1,0 +1,76 @@
+{
+  "keel": 1,
+  "name": "kube.cluster.manifest",
+  "module": "kube",
+  "kind": "action",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.cluster.manage"
+  },
+  "params": {
+    "title": "Wanted",
+    "type": "object",
+    "properties": {
+      "access": {
+        "$ref": "#/$defs/ClusterRights",
+        "x-ui": {
+          "control": "switcher"
+        }
+      },
+      "namespaces": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 100,
+        "default": [],
+        "x-ui": {
+          "control": "tags",
+          "help": "kube.cluster.help.namespaces"
+        }
+      },
+      "secrets": {
+        "type": "boolean",
+        "default": false,
+        "x-ui": {
+          "control": "checkbox",
+          "help": "kube.cluster.help.secrets"
+        }
+      }
+    },
+    "required": [
+      "access"
+    ],
+    "$defs": {
+      "ClusterRights": {
+        "type": "string",
+        "enum": [
+          "view",
+          "work",
+          "full"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "ClusterManifest",
+    "type": "object",
+    "properties": {
+      "manifest": {
+        "type": "string"
+      },
+      "applyCommand": {
+        "type": "string"
+      },
+      "tokenCommand": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "manifest",
+      "applyCommand",
+      "tokenCommand"
+    ]
+  }
+}
