@@ -1,0 +1,279 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Deserialize;
+
+use crate::model::{Kind, Meta, Workload};
+
+const FLUX_KUSTOMIZATION: &str = "kustomize.toolkit.fluxcd.io";
+const FLUX_RELEASE: &str = "helm.toolkit.fluxcd.io";
+const ARGO_TRACKING: &str = "argocd.argoproj.io/tracking-id";
+const ARGO_HOME_SERVER: &str = "https://kubernetes.default.svc";
+const ARGO_HOME_NAME: &str = "in-cluster";
+const IMAGE_UPDATER: &str = "keel.sh/";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    FluxKustomization,
+    FluxRelease,
+    ArgoApplication,
+}
+
+impl Tool {
+    pub fn manager(self) -> &'static str {
+        match self {
+            Self::FluxKustomization | Self::FluxRelease => "flux",
+            Self::ArgoApplication => "argo",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Owner {
+    pub tool: Tool,
+    pub name: String,
+    pub namespace: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Application {
+    pub namespace: String,
+    pub name: String,
+    resources: BTreeSet<(Kind, String, String)>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RawApplication {
+    metadata: Meta,
+    spec: Option<ApplicationSpec>,
+    status: Option<ApplicationStatus>,
+}
+
+#[derive(Deserialize)]
+struct ApplicationSpec {
+    destination: Option<Destination>,
+}
+
+#[derive(Deserialize)]
+struct Destination {
+    server: Option<String>,
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ApplicationStatus {
+    resources: Option<Vec<Deployed>>,
+}
+
+#[derive(Deserialize)]
+struct Deployed {
+    group: Option<String>,
+    kind: Option<String>,
+    namespace: Option<String>,
+    name: Option<String>,
+}
+
+impl RawApplication {
+    pub(crate) fn read(self) -> Application {
+        let at_home = self
+            .spec
+            .and_then(|spec| spec.destination)
+            .is_some_and(|destination| destination.is_home());
+        let deployed = self.status.and_then(|status| status.resources);
+        Application {
+            namespace: self.metadata.namespace,
+            name: self.metadata.name,
+            resources: deployed
+                .filter(|_| at_home)
+                .into_iter()
+                .flatten()
+                .filter_map(Deployed::place)
+                .collect(),
+        }
+    }
+}
+
+impl Destination {
+    fn is_home(&self) -> bool {
+        match self.server.as_deref().filter(|server| !server.is_empty()) {
+            Some(server) => server.trim_end_matches('/') == ARGO_HOME_SERVER,
+            None => self.name.as_deref() == Some(ARGO_HOME_NAME),
+        }
+    }
+}
+
+impl Deployed {
+    fn place(self) -> Option<(Kind, String, String)> {
+        let kind = Kind::parse(&self.kind?)?;
+        (self.group? == kind.resource().group).then_some((kind, self.namespace?, self.name?))
+    }
+}
+
+pub fn of(workload: &Workload, applications: &[Application]) -> Option<Owner> {
+    let place = (
+        workload.kind,
+        workload.namespace.clone(),
+        workload.name.clone(),
+    );
+    applications
+        .iter()
+        .find(|application| application.resources.contains(&place))
+        .map(|application| Owner {
+            tool: Tool::ArgoApplication,
+            name: application.name.clone(),
+            namespace: Some(application.namespace.clone()),
+        })
+        .or_else(|| workload.marked.clone())
+}
+
+pub(crate) fn marked(
+    labels: &BTreeMap<String, String>,
+    annotations: &BTreeMap<String, String>,
+) -> Option<Owner> {
+    flux(labels, FLUX_KUSTOMIZATION, Tool::FluxKustomization)
+        .or_else(|| flux(labels, FLUX_RELEASE, Tool::FluxRelease))
+        .or_else(|| argo(annotations.get(ARGO_TRACKING)?))
+}
+
+pub(crate) fn image_updater(annotations: &BTreeMap<String, String>) -> bool {
+    annotations.keys().any(|key| key.starts_with(IMAGE_UPDATER))
+}
+
+fn flux(labels: &BTreeMap<String, String>, group: &str, tool: Tool) -> Option<Owner> {
+    let filled = |part: &str| {
+        labels
+            .get(&format!("{group}/{part}"))
+            .filter(|value| !value.is_empty())
+            .cloned()
+    };
+    Some(Owner {
+        tool,
+        name: filled("name")?,
+        namespace: filled("namespace"),
+    })
+}
+
+fn argo(tracking: &str) -> Option<Owner> {
+    let application = tracking.split(':').next()?;
+    let (namespace, name) = match application.split_once('_') {
+        Some((namespace, name)) => (Some(namespace.to_owned()), name),
+        None => (None, application),
+    };
+    (!name.is_empty()).then(|| Owner {
+        tool: Tool::ArgoApplication,
+        name: name.to_owned(),
+        namespace,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::model::RawWorkload;
+
+    fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn owners_are_read_from_the_marks_of_flux_and_argo_cd() {
+        let owner = |tool, name: &str, namespace: Option<&str>| {
+            Some(Owner {
+                tool,
+                name: name.to_owned(),
+                namespace: namespace.map(str::to_owned),
+            })
+        };
+        for (labels, annotations, expected) in [
+            (map(&[("app", "checkout")]), map(&[]), None),
+            (
+                map(&[
+                    ("kustomize.toolkit.fluxcd.io/name", "apps"),
+                    ("kustomize.toolkit.fluxcd.io/namespace", "flux-system"),
+                ]),
+                map(&[]),
+                owner(Tool::FluxKustomization, "apps", Some("flux-system")),
+            ),
+            (
+                map(&[("helm.toolkit.fluxcd.io/name", "redis")]),
+                map(&[]),
+                owner(Tool::FluxRelease, "redis", None),
+            ),
+            (
+                map(&[("kustomize.toolkit.fluxcd.io/name", "")]),
+                map(&[]),
+                None,
+            ),
+            (
+                map(&[]),
+                map(&[(
+                    "argocd.argoproj.io/tracking-id",
+                    "storefront:apps/Deployment:shop/storefront",
+                )]),
+                owner(Tool::ArgoApplication, "storefront", None),
+            ),
+            (
+                map(&[]),
+                map(&[(
+                    "argocd.argoproj.io/tracking-id",
+                    "team_storefront:apps/Deployment:shop/storefront",
+                )]),
+                owner(Tool::ArgoApplication, "storefront", Some("team")),
+            ),
+            (
+                map(&[]),
+                map(&[("argocd.argoproj.io/tracking-id", ":apps/Deployment:a/b")]),
+                None,
+            ),
+        ] {
+            assert_eq!(marked(&labels, &annotations), expected);
+        }
+        assert!(image_updater(&map(&[("keel.sh/policy", "minor")])));
+        assert!(!image_updater(&map(&[("example.com/keel.sh", "minor")])));
+    }
+    #[test]
+    fn argo_cd_owns_what_an_application_of_this_cluster_lists() {
+        let application = |name: &str, destination: Value, group: &str, kind: &str| {
+            let resource =
+                json!({ "group": group, "kind": kind, "namespace": "shop", "name": "checkout" });
+            serde_json::from_value::<RawApplication>(json!({
+                "metadata": { "name": name, "namespace": "argocd" },
+                "spec": { "destination": destination },
+                "status": { "resources": [{ "kind": "Service", "name": "web" }, resource] },
+            }))
+            .unwrap()
+            .read()
+        };
+        let home = || json!({ "server": "https://kubernetes.default.svc" });
+        let away = json!({ "server": "https://198.51.100.80:6443" });
+        let owned = |annotations: Value, applications: &[Application]| {
+            let raw: RawWorkload = serde_json::from_value(json!({ "metadata": {
+                "name": "checkout", "namespace": "shop", "annotations": annotations,
+                "labels": { "app.kubernetes.io/instance": "storefront" },
+            } }))
+            .unwrap();
+            of(&raw.read(Kind::Deployment), applications).map(|owner| owner.name)
+        };
+        let named = json!({ "name": "in-cluster" });
+        for (application, expected) in [
+            (application("web", home(), "apps", "Deployment"), true),
+            (application("web", named, "apps", "Deployment"), true),
+            (application("web", away, "apps", "Deployment"), false),
+            (application("web", json!({}), "apps", "Deployment"), false),
+            (application("web", home(), "apps", "StatefulSet"), false),
+            (application("web", home(), "other", "Deployment"), false),
+        ] {
+            let found = owned(json!({}), std::slice::from_ref(&application));
+            assert_eq!(found.is_some(), expected, "{application:?}");
+        }
+        assert_eq!(owned(json!({}), &[]), None);
+        let tracked = json!({ ARGO_TRACKING: "old:apps/Deployment:shop/checkout" });
+        let listed = [application("web", home(), "apps", "Deployment")];
+        assert_eq!(owned(tracked.clone(), &[]).as_deref(), Some("old"));
+        assert_eq!(owned(tracked, &listed).as_deref(), Some("web"));
+    }
+}
