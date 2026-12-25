@@ -152,6 +152,37 @@ describe('keel-log', () => {
     expect(rows()).toEqual(['b', 'c']);
   }));
 
+  it('offers to pause only what goes on and to retry what broke', fakeAsync(() => {
+    let asked = 0;
+    fixture.componentInstance.retry.subscribe(() => (asked += 1));
+    const button = (action: string): HTMLButtonElement | null =>
+      element.querySelector(`[data-action="${action}"]`);
+    const become = (state: string): void => {
+      fixture.componentRef.setInput('state', state);
+      fixture.detectChanges();
+    };
+    source.next({ text: 'first' });
+    render();
+    click('pause');
+    source.next({ text: 'second' });
+    render();
+
+    become('ended');
+    expect(button('pause')?.textContent?.trim()).toBe('Resume');
+    click('pause');
+    expect(button('pause')).toBeNull();
+    expect(button('retry')).toBeNull();
+
+    become('broken');
+    expect(button('pause')).toBeNull();
+    click('retry');
+    expect(asked).toBe(1);
+
+    become('waiting');
+    expect(button('retry')?.disabled).toBe(true);
+    expect(textOf('.state')).toBe('Reconnecting');
+  }));
+
   it('tells an ended source from a broken one', fakeAsync(() => {
     source.next({ text: 'last words' });
     source.complete();

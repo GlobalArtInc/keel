@@ -180,7 +180,9 @@
 
 <div #foot class="foot" role="group" tabindex="-1" [attr.aria-label]="text().status">
   <span class="chip" role="status" [attr.data-phase]="state()">{{ stateText() }}</span>
-  <span class="note"><ng-content /></span>
+  @if (state() !== 'closed') {
+    <span class="note" data-hint><ng-content /></span>
+  }
   <span class="note">{{ text().leave }}</span>
 </div>
 

@@ -167,6 +167,9 @@ mark {
 .state[data-phase='live']::before {
   background: var(--phx-success);
 }
+.state[data-phase='waiting']::before {
+  background: var(--phx-warning);
+}
 .state[data-phase='broken']::before {
   background: var(--phx-danger);
 }

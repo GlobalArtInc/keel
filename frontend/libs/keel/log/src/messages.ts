@@ -6,6 +6,7 @@ export const LOG_KEYS = {
   next: 'keel.log.next',
   pause: 'keel.log.pause',
   resume: 'keel.log.resume',
+  retry: 'keel.action.retry',
   end: 'keel.log.end',
   download: 'keel.log.download',
   copy: 'keel.log.copy',

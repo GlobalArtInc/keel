@@ -1,15 +1,30 @@
 <div class="bar">
   <div class="seg">
-    <button
-      phxButton="primary"
-      type="button"
-      rounded
-      [icon]="paused() ? 'play' : 'pause'"
-      data-action="pause"
-      (click)="togglePause()"
-    >
-      {{ text().pause }}
-    </button>
+    @if (retryable()) {
+      <button
+        phxButton="primary"
+        type="button"
+        rounded
+        icon="refresh-cw"
+        data-action="retry"
+        [loading]="phase() === 'waiting'"
+        (click)="retry.emit()"
+      >
+        {{ text().retry }}
+      </button>
+    }
+    @if (pausable()) {
+      <button
+        phxButton="primary"
+        type="button"
+        rounded
+        [icon]="paused() ? 'play' : 'pause'"
+        data-action="pause"
+        (click)="togglePause()"
+      >
+        {{ text().pause }}
+      </button>
+    }
     <button
       phxButton
       type="button"

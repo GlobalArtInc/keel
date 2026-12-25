@@ -107,6 +107,7 @@ export class KeelLogComponent {
   readonly height = input(480);
 
   readonly period = output<KeelLogPeriod>();
+  readonly retry = output<void>();
 
   private readonly i18n = inject(KeelI18n);
   private readonly dates = inject(KeelDates);
@@ -157,11 +158,16 @@ export class KeelLogComponent {
 
   protected readonly paused = computed(() => this.frozen() !== null);
   protected readonly phase = computed<KeelLogState>(() => {
-    if (this.failed()) {
+    const state = this.state();
+    if (this.failed() && state !== 'waiting') {
       return 'broken';
     }
-    return this.completed() && this.state() === 'live' ? 'ended' : this.state();
+    return this.completed() && state === 'live' ? 'ended' : state;
   });
+  protected readonly pausable = computed(() => this.phase() === 'live' || this.waiting() > 0);
+  protected readonly retryable = computed(
+    () => this.phase() === 'broken' || this.phase() === 'waiting',
+  );
 
   private readonly shown = computed(() => this.frozen() ?? this.held());
   private readonly pattern = computed(() => {
@@ -280,6 +286,7 @@ export class KeelLogComponent {
     previous: this.i18n.t(LOG_KEYS.previous),
     next: this.i18n.t(LOG_KEYS.next),
     pause: this.i18n.t(this.paused() ? LOG_KEYS.resume : LOG_KEYS.pause),
+    retry: this.i18n.t(LOG_KEYS.retry),
     end: this.i18n.t(LOG_KEYS.end),
     download: this.i18n.t(LOG_KEYS.download),
     copy: this.i18n.t(LOG_KEYS.copy),

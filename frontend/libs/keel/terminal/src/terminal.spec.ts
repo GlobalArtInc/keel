@@ -507,6 +507,15 @@ describe('keel-terminal', () => {
     expect(duplex.retry).toHaveBeenCalled();
   });
 
+  it('drops the note of its host once the session has ended', async () => {
+    await become('open');
+    expect(element.querySelector('[data-hint]')).not.toBeNull();
+
+    await become('closed');
+
+    expect(element.querySelector('[data-hint]')).toBeNull();
+  });
+
   it('shows the end when the output fails and listens again after a retry', async () => {
     await become('open');
     const subscribe = jest.spyOn(output, 'subscribe');
