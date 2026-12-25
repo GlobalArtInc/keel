@@ -36,6 +36,17 @@
         "hue": 264,
         "chroma": 0.18
       }
+    },
+    {
+      "id": "containers",
+      "name": "product.containers.brand",
+      "brand": {
+        "name": "product.containers.brand",
+        "logo": "/brand/containers/logo.svg",
+        "mark": "/brand/containers/mark.svg",
+        "hue": 264,
+        "chroma": 0.18
+      }
     }
   ],
   "brand": {
@@ -304,6 +315,80 @@
               "func": "hosting.site.config-editor",
               "icon": "file-code",
               "order": 20
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "containers",
+      "product": "containers",
+      "label": "menu.containers",
+      "icon": "boxes",
+      "items": [
+        {
+          "path": "containers/containers",
+          "label": "containers.server.menu",
+          "func": "containers.container.list",
+          "kind": "list",
+          "icon": "boxes",
+          "order": 46,
+          "children": [
+            {
+              "path": "containers/containers/containers",
+              "label": "containers.container.list.title",
+              "func": "containers.container.list",
+              "kind": "list",
+              "icon": "boxes",
+              "order": 10
+            },
+            {
+              "path": "containers/containers/stacks",
+              "label": "containers.stack.list.title",
+              "func": "containers.stack.list",
+              "kind": "list",
+              "icon": "blocks",
+              "order": 20
+            },
+            {
+              "path": "containers/containers/images",
+              "label": "containers.image.list.title",
+              "func": "containers.image.list",
+              "kind": "list",
+              "icon": "layers",
+              "order": 30
+            },
+            {
+              "path": "containers/containers/volumes",
+              "label": "containers.volume.list.title",
+              "func": "containers.volume.list",
+              "kind": "list",
+              "icon": "hard-drive",
+              "order": 40
+            },
+            {
+              "path": "containers/containers/networks",
+              "label": "containers.network.list.title",
+              "func": "containers.network.list",
+              "kind": "list",
+              "icon": "network",
+              "order": 50
+            },
+            {
+              "path": "containers/containers/registries",
+              "label": "containers.registry.list.title",
+              "func": "containers.registry.list",
+              "kind": "list",
+              "icon": "store",
+              "order": 60
+            },
+            {
+              "path": "containers/containers/servers",
+              "label": "containers.server.list.title",
+              "func": "containers.server.list",
+              "kind": "list",
+              "icon": "server",
+              "order": 70
             }
           ]
         }

@@ -11,3 +11,9 @@ repository.workspace = true
 
 [dependencies]
 keel = { workspace = true }
+keel-containers-core = { workspace = true }
+keel-containers-servers = { workspace = true }
+keel-containers-stacks = { workspace = true }
+
+[dev-dependencies]
+keel-testkit = { workspace = true }
