@@ -113,6 +113,10 @@ never merged: that person signs in with the password and links the account. A cr
 password and links nothing itself. Whoever manages a group that creates `admin` logins manages this
 installation.
 
+Changing a method from Members of a group to Linked logins stops the check of the group: every login
+it created stays linked and gets in again, those taken out of the group included. Delete the logins
+that should not come back first.
+
 ## Second factor
 
 After a service Keel asks for its own code from every login that set one up. Trust the one of the
