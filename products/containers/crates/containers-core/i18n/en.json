@@ -50,7 +50,7 @@
         "stuck": "{name}: the former version is not back yet. The reason: {cause}. The service keel-containers on the server keeps trying. To see how it goes, run on the server as root: {command}",
         "unrecorded": "{name}: the chosen version is in place, but the outcome could not be written down. The reason: {cause}. The service keel-containers on the server keeps trying. To see how it goes, run on the server as root: {command}"
       },
-      "foreign": "It was not created by Keel, so it cannot be updated from here",
+      "foreign": "Not created by Keel",
       "list": {
         "title": "Containers"
       },

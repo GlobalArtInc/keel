@@ -171,6 +171,7 @@ pub(crate) fn list() -> FunctionDef {
                     .beside()
                     .sortable(),
             )
+            .column(Column::new("problem", ColumnType::Text).message())
             .column(Column::new("address", ColumnType::Text).sortable())
             .column(Column::new("engine", ColumnType::Text).sortable())
             .column(
@@ -181,7 +182,6 @@ pub(crate) fn list() -> FunctionDef {
             .column(Column::new("cpu", ColumnType::Text).sortable())
             .column(Column::new("memoryUsed", ColumnType::Text).sortable())
             .column(Column::new("diskUsed", ColumnType::Text).sortable())
-            .column(Column::new("problem", ColumnType::Text).message())
             .action(
                 Action::new("engine_restart", ActionRole::Button)
                     .function(ENGINE_RESTART)

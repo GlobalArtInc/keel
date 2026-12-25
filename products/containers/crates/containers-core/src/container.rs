@@ -15,7 +15,6 @@ const LIST: &str = "containers.container.list";
 const READ: &str = "containers.container.read";
 const SERVERS: &str = "containers.server.options";
 const FOREIGN_NOTE: &str = "containers.container.foreign";
-const VIOLATOR_NOTE: &str = "containers.denied.violator";
 
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -119,9 +118,15 @@ fn note(row: &container::Model, texts: &dyn Texts, lang: &str) -> Option<String>
     if row.kind == offers::VIOLATOR
         && let Some(why) = spoken(&row.reasons)
     {
-        return Some(say(texts, lang, VIOLATOR_NOTE, json!({ "why": why })));
+        return Some(capitalized(&why));
     }
     (row.kind == offers::FOREIGN).then(|| say(texts, lang, FOREIGN_NOTE, json!({})))
+}
+
+fn capitalized(text: &str) -> String {
+    let mut rest = text.chars();
+    let first = rest.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(rest).collect()
 }
 
 pub(crate) fn list() -> FunctionDef {
@@ -157,6 +162,7 @@ pub(crate) fn list() -> FunctionDef {
                     .beside()
                     .sortable(),
             )
+            .column(Column::new("note", ColumnType::Text).message())
             .column(Column::new("serverId", ColumnType::Text).filter_remote(SERVERS))
             .column(Column::new("project", ColumnType::Text).sortable())
             .column(Column::new("image", ColumnType::Text).sortable())
@@ -172,7 +178,6 @@ pub(crate) fn list() -> FunctionDef {
                     .sortable(),
             )
             .column(Column::new("updateTag", ColumnType::Tag).sortable())
-            .column(Column::new("note", ColumnType::Text).message())
             .action(on_row("start", START, "play", "!canStart"))
             .action(on_row("stop", STOP, "power", "!canStop").confirm())
             .action(on_row("restart", RESTART, "rotate-cw", "!canRestart").confirm())

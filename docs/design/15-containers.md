@@ -767,17 +767,20 @@ Components that can be turned off: `containers` (everything except stacks and re
 `containers.stack` and `containers.registry`.
 
 The menu has one item, Containers, with the tabs Containers, Stacks, Images, Volumes, Networks,
-Registries and Servers.
+Registries and Servers. The tab Stacks comes with the screen that makes and applies a stack; until
+then its list has no place in the menu.
 
 | List | Columns, in order |
 |------|-------------------|
-| Containers | Name, State, Server, Stack, Image, CPU, Memory, Address, Update |
+| Containers | Name, State, Note, Server, Stack, Image, CPU, Memory, Address, Update |
 | Stacks | Name, State, Server, Containers |
 | Images | Image, Server, State, Container, Size, Update |
 | Volumes | Name, Server, Used by, Size |
 | Networks | Name, Server, Driver, Subnet, Used by |
 | Registries | Name, Address, Login |
-| Servers | Name, Connection, Address, Engine, Containers, CPU, Memory, Disk for images |
+| Servers | Name, Connection, Problem, Address, Engine, Containers, CPU, Memory, Disk for images |
+
+Note and Problem are shown only when at least one row has them.
 
 ## 20. What is not done, and why
 

@@ -396,14 +396,6 @@
               "order": 10
             },
             {
-              "path": "containers/containers/stacks",
-              "label": "containers.stack.list.title",
-              "func": "containers.stack.list",
-              "kind": "list",
-              "icon": "blocks",
-              "order": 20
-            },
-            {
               "path": "containers/containers/images",
               "label": "containers.image.list.title",
               "func": "containers.image.list",

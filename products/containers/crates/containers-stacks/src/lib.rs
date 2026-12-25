@@ -36,11 +36,6 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(draft::delete())
         .permission("containers.stack.read", &[])
         .permission("containers.stack.manage", &[])
-        .menu(
-            MenuNode::new("containers/containers/stacks", "containers.stack.list")
-                .icon("blocks")
-                .order(20),
-        )
         .contribute(component::definition())
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"));

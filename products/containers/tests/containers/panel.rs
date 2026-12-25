@@ -164,9 +164,7 @@ async fn a_violator_says_why_it_breaks_the_policy() {
     let page = listed(&harness, "containers.container.list").await;
     assert_eq!(
         page["data"][0]["note"],
-        json!(
-            "The container breaks the policy of the server: it runs with all the rights of the server; the capability SYS_ADMIN is given"
-        )
+        json!("It runs with all the rights of the server; the capability SYS_ADMIN is given")
     );
     harness.finish().await;
 }

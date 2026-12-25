@@ -194,10 +194,7 @@ async fn a_problem_of_the_service_is_told_in_the_row_of_its_container_or_server(
                 "db",
                 "The container stops by itself again and again, the last time with the code 1"
             ),
-            (
-                "proxy",
-                "It was not created by Keel, so it cannot be updated from here"
-            ),
+            ("proxy", "Not created by Keel"),
         ]
     );
     let reason = "The ports of the container could not be guarded, so it was not started";

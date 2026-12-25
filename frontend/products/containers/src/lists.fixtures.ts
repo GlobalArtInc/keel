@@ -113,7 +113,7 @@ export const SILENT_NOTE = 'office has not answered since 14:52. What is shown m
 export const NOT_CONFIGURED_NOTE =
   'Containers are not set up on This server. Run on it as root: keel containers setup';
 
-const FOREIGN_NOTE = 'It was not created by Keel, so it cannot be updated from here';
+const FOREIGN_NOTE = 'Not created by Keel';
 
 function container(
   key: string,
@@ -156,7 +156,7 @@ export const CONTAINERS: ContainerRow[] = [
     cpu: '0 %',
     memoryUsed: 38 * MIB,
     address: '0.0.0.0:8081',
-    note: 'The container breaks the policy of the server: it runs with all the rights of the server; the capability SYS_ADMIN is given',
+    note: 'It runs with all the rights of the server; the capability SYS_ADMIN is given',
     canRemove: false,
     canUpdate: false,
   }),

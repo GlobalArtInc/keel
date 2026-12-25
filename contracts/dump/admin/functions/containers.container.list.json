@@ -190,6 +190,11 @@
         "beside": true
       },
       {
+        "key": "note",
+        "type": "text",
+        "message": true
+      },
+      {
         "key": "serverId",
         "type": "text",
         "filter": {
@@ -227,11 +232,6 @@
         "key": "updateTag",
         "type": "tag",
         "sortable": true
-      },
-      {
-        "key": "note",
-        "type": "text",
-        "message": true
       }
     ],
     "actions": [

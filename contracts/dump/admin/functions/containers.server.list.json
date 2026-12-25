@@ -171,6 +171,11 @@
         "text_from": "stateText"
       },
       {
+        "key": "problem",
+        "type": "text",
+        "message": true
+      },
+      {
         "key": "address",
         "type": "text",
         "sortable": true
@@ -200,11 +205,6 @@
         "key": "diskUsed",
         "type": "text",
         "sortable": true
-      },
-      {
-        "key": "problem",
-        "type": "text",
-        "message": true
       }
     ],
     "actions": [
