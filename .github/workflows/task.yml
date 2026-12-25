@@ -397,6 +397,14 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm build-storybook
 
+      - name: Upload Storybook
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: storybook-static
+          path: frontend/storybook-static
+          if-no-files-found: ignore
+
   containers-agent:
     name: containers agent on ${{ matrix.engine }}
     needs: scope

@@ -173,7 +173,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
                     icon="rotate-cw"
                     class="restart"
                     [loading]="acting() === 'restart'"
-                    [disabled]="acting() !== null"
+                    [disabled]="acting() !== null || !page.live"
                     (click)="restart()"
                   >
                     {{ t(keys.restart) }}
@@ -186,7 +186,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
                     icon="undo-2"
                     class="go-back"
                     [loading]="acting() === 'rollback'"
-                    [disabled]="acting() !== null"
+                    [disabled]="acting() !== null || !page.live"
                     (click)="goBack(version)"
                   >
                     {{ t(keys.back) }}
@@ -664,6 +664,11 @@ export class KubeWorkloadComponent {
       this.failure.set(null);
       if (!this.replicas.dirty) {
         this.replicas.setValue(envelope.data.replicas);
+      }
+      if (envelope.data.live) {
+        this.replicas.enable();
+      } else {
+        this.replicas.disable();
       }
     } else {
       this.failure.set(envelope.error);

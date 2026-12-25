@@ -295,6 +295,38 @@ describe('the page of a workload', () => {
     expect(client.callsOf(WORKLOAD_GET)).toHaveLength(2);
   });
 
+  it.each([
+    [2, 'warning'],
+    [0, 'danger'],
+  ])('marks %s ready pods of 3 as %s', async (ready, tone) => {
+    const { find } = await render({ ...TROUBLED, ready });
+
+    expect(find('.ready')?.getAttribute('data-tone')).toBe(tone);
+  });
+
+  it('holds the actions of a silent cluster until it answers again', async () => {
+    const quiet = { ...SILENT, versions: HEALTHY.versions };
+    const { fixture, element, find, screen } = await render(quiet, {
+      answers: { [WORKLOAD_GET]: [ok(quiet), ok(HEALTHY)] },
+    });
+    const off = () =>
+      ['button.restart', 'button.go-back', 'phx-number-field input', 'button.apply'].map(
+        (selector) => find<HTMLButtonElement>(selector)?.disabled,
+      );
+    screen.replicas.setValue(5);
+    await settle(fixture);
+
+    expect(element.querySelectorAll('.column')).toHaveLength(1);
+    expect(off()).toEqual([true, true, true, true]);
+
+    screen.replicas.markAsDirty();
+    screen.load();
+    await settle(fixture);
+
+    expect(element.querySelectorAll('.column')).toHaveLength(2);
+    expect(off()).toEqual([false, false, false, false]);
+  });
+
   it('keeps the last known of a silent cluster and the reason of an unread part', async () => {
     const silent = await render(SILENT);
     expect(silent.find('.silent')).not.toBeNull();

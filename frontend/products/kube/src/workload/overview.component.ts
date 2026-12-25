@@ -48,60 +48,62 @@ let fields = 0;
   ],
   template: `
     <div class="columns">
-      <div class="column">
-        @if (wrong(); as wrong) {
-          <keel-kube-card class="wrong" [heading]="t(keys.wrong)">
-            <p class="sentence">
-              {{ wrong.before }}<strong>{{ wrong.pod }}</strong
-              >{{ wrong.after }}
-            </p>
-            @if (wrong.detail) {
-              <p class="detail">{{ wrong.detail }}</p>
-            }
-            @if (wrong.hint) {
-              <p class="muted">{{ wrong.hint }}</p>
-            }
-            @if (wrong.logs; as logs) {
-              <button
-                phxButton="primary"
-                type="button"
-                icon="history"
-                class="open-logs"
-                (click)="logsOpened.emit(logs)"
-              >
-                {{ t(keys.openLogs) }}
-              </button>
-            }
-          </keel-kube-card>
-        }
-        @if (page().live) {
-          <keel-kube-card class="pods" [heading]="t(keys.pods)">
-            @if (page().podsReason; as reason) {
-              <p class="unread">{{ unread(reason) }}</p>
-            } @else {
-              <keel-kube-pods
-                [pods]="pods()"
-                [withMemory]="page().usageReason === null"
-                (opened)="podOpened.emit($event)"
-              />
-              @if (page().usageReason; as reason) {
-                <p class="muted">{{ t(keys.memory) }}: {{ unread(reason) }}</p>
+      @if (page().live || wrong()) {
+        <div class="column">
+          @if (wrong(); as wrong) {
+            <keel-kube-card class="wrong" [heading]="t(keys.wrong)">
+              <p class="sentence">
+                {{ wrong.before }}<strong>{{ wrong.pod }}</strong
+                >{{ wrong.after }}
+              </p>
+              @if (wrong.detail) {
+                <p class="detail">{{ wrong.detail }}</p>
               }
-              <button type="button" class="link open-pods" (click)="allPods.emit()">
-                {{ t(keys.openPods) }}
-              </button>
-            }
-          </keel-kube-card>
-          <keel-kube-card class="events" [heading]="t(keys.events)">
-            @if (page().eventsReason; as reason) {
-              <p class="unread">{{ unread(reason) }}</p>
-            }
-            @if (!page().eventsReason || page().events.length) {
-              <keel-kube-events [events]="page().events" [workload]="page().name" />
-            }
-          </keel-kube-card>
-        }
-      </div>
+              @if (wrong.hint) {
+                <p class="muted">{{ wrong.hint }}</p>
+              }
+              @if (wrong.logs; as logs) {
+                <button
+                  phxButton="primary"
+                  type="button"
+                  icon="history"
+                  class="open-logs"
+                  (click)="logsOpened.emit(logs)"
+                >
+                  {{ t(keys.openLogs) }}
+                </button>
+              }
+            </keel-kube-card>
+          }
+          @if (page().live) {
+            <keel-kube-card class="pods" [heading]="t(keys.pods)">
+              @if (page().podsReason; as reason) {
+                <p class="unread">{{ unread(reason) }}</p>
+              } @else {
+                <keel-kube-pods
+                  [pods]="pods()"
+                  [withMemory]="page().usageReason === null"
+                  (opened)="podOpened.emit($event)"
+                />
+                @if (page().usageReason; as reason) {
+                  <p class="muted">{{ t(keys.memory) }}: {{ unread(reason) }}</p>
+                }
+                <button type="button" class="link open-pods" (click)="allPods.emit()">
+                  {{ t(keys.openPods) }}
+                </button>
+              }
+            </keel-kube-card>
+            <keel-kube-card class="events" [heading]="t(keys.events)">
+              @if (page().eventsReason; as reason) {
+                <p class="unread">{{ unread(reason) }}</p>
+              }
+              @if (!page().eventsReason || page().events.length) {
+                <keel-kube-events [events]="page().events" [workload]="page().name" />
+              }
+            </keel-kube-card>
+          }
+        </div>
+      }
       <div class="column">
         @if (scalable()) {
           <keel-kube-card class="scale" [heading]="t(keys.replicas)">
@@ -119,7 +121,7 @@ let fields = 0;
                 type="button"
                 class="apply"
                 [loading]="scaling()"
-                [disabled]="!changed() || busy()"
+                [disabled]="!changed() || busy() || !page().live"
                 (click)="scaled.emit()"
               >
                 {{ t(keys.set) }}
@@ -179,6 +181,9 @@ let fields = 0;
       gap: 16px;
       min-width: 0;
     }
+    .column:only-child {
+      grid-column: 1 / -1;
+    }
     strong {
       font-weight: 600;
     }
@@ -221,6 +226,10 @@ let fields = 0;
     }
     .facts dt {
       color: var(--phx-ink-muted);
+    }
+    .facts dt:last-of-type,
+    .facts dd:last-of-type {
+      border-bottom: 0;
     }
     .state::before {
       display: inline-block;
