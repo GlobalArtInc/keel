@@ -193,7 +193,7 @@
     "method.factor.trust": "Trust the one of the provider",
     "method.group": "Group",
     "method.help.createLogin": "Off: only a login linked beforehand gets in",
-    "method.help.factor": "Otherwise Keel asks for its own code",
+    "method.help.factor": "Trust the provider only if it asks for a second factor itself",
     "method.help.group": "From the groups claim",
     "method.help.issuer": "Keel reads the rest from /.well-known/openid-configuration",
     "method.help.kept": "Leave empty to keep the stored one",

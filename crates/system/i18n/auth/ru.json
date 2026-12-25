@@ -193,7 +193,7 @@
     "method.factor.trust": "Доверять второму фактору сервиса",
     "method.group": "Группа",
     "method.help.createLogin": "Выключено: войдёт только заранее привязанный логин",
-    "method.help.factor": "Иначе Keel спросит свой код",
+    "method.help.factor": "Доверяйте сервису, только если он сам спрашивает второй фактор",
     "method.help.group": "Из claim groups",
     "method.help.issuer": "Остальное Keel прочитает из /.well-known/openid-configuration",
     "method.help.kept": "Пусто — оставить прежний",
