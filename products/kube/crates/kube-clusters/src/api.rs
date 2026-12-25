@@ -79,9 +79,7 @@ impl Clusters for Stored {
             .one(db)
             .await?
             .ok_or_else(|| KeelError::not_found("keel.error.not_found"))?;
-        let place = address::Address::parse(&row.server)?;
         let panel = address::panel(attached.settings.as_ref(), db).await?;
-        address::verify(&place, panel.as_ref()).await?;
-        Ok(access::client(&row, attached.cipher.as_ref())?)
+        Ok(access::client(&row, attached.cipher.as_ref(), panel.as_ref()).await?)
     }
 }

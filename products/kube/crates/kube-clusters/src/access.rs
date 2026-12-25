@@ -5,14 +5,14 @@ use keel::prelude::*;
 use keel::sdk::serde_json;
 use keel::sdk::system::SecretCipher;
 use keel_kube_client::account;
-use keel_kube_client::{
-    Authority, Client, Credential, Namespace, Scope, SecretBytes, SecretText, Server,
-};
+use keel_kube_client::{Authority, Client, Credential, Namespace, Scope, SecretBytes, SecretText};
 
+use crate::address::{self, Address, Fault};
 use crate::cluster;
 
 const TOKEN: &str = "token";
 const CERTIFICATE: &str = "certificate";
+const ERROR_CREDENTIAL: &str = "kube.cluster.error.credential";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
@@ -57,15 +57,25 @@ pub(crate) enum Refused {
     Sealed,
     Stored,
     Unusable,
+    Address(Fault),
 }
 
 impl Refused {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::Keyless | Self::Sealed | Self::Stored | Self::Unusable => ERROR_CREDENTIAL,
+            Self::Address(fault) => fault.key(),
+        }
+    }
+
     fn text(self) -> &'static str {
         match self {
             Self::Keyless => "no key is stored",
             Self::Sealed => "the stored key cannot be opened",
             Self::Stored => "the stored connection is not valid",
             Self::Unusable => "the stored key cannot be used",
+            Self::Address(Fault::Unresolved) => "the stored address does not resolve",
+            Self::Address(_) => "the stored address is not allowed",
         }
     }
 }
@@ -80,7 +90,7 @@ impl std::error::Error for Refused {}
 
 impl From<Refused> for KeelError {
     fn from(refused: Refused) -> Self {
-        KeelError::unavailable("kube.cluster.error.credential").source(refused)
+        KeelError::unavailable(refused.key()).source(refused)
     }
 }
 
@@ -122,7 +132,7 @@ pub(crate) fn seal(credential: &Credential, cipher: &dyn SecretCipher) -> Result
     };
     let plain = serde_json::to_vec(&sealing)
         .map(SecretBytes::from)
-        .map_err(|_| KeelError::internal("kube.cluster.error.credential"))?;
+        .map_err(|_| KeelError::internal(ERROR_CREDENTIAL))?;
     cipher.seal(plain.expose())
 }
 
@@ -143,10 +153,17 @@ fn unseal(row: &cluster::Model, cipher: &dyn SecretCipher) -> Result<Credential,
     }
 }
 
-pub(crate) fn client(row: &cluster::Model, cipher: &dyn SecretCipher) -> Result<Client, Refused> {
-    let server = Server::parse(&row.server).map_err(|_| Refused::Stored)?;
+pub(crate) async fn client(
+    row: &cluster::Model,
+    cipher: &dyn SecretCipher,
+    panel: Option<&Address>,
+) -> Result<Client, Refused> {
+    let address = Address::parse(&row.server).map_err(|_| Refused::Stored)?;
     let authority = Authority::from_pem(&row.authority).map_err(|_| Refused::Stored)?;
     let credential = unseal(row, cipher)?;
+    let server = address::verify(&address, panel)
+        .await
+        .map_err(Refused::Address)?;
     Client::new(server, &authority, credential).map_err(|_| Refused::Unusable)
 }
 

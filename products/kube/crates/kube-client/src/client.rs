@@ -1,9 +1,12 @@
 use std::error::Error as StdError;
 use std::fmt;
+use std::future;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures::stream::{self, StreamExt, TryStreamExt};
+use reqwest::dns::{self, Addrs, Resolve, Resolving};
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
 use reqwest::redirect::Policy;
 use reqwest::tls::TlsInfo;
@@ -14,7 +17,7 @@ use serde_json::{Value, json};
 use tokio::time::{Instant, timeout, timeout_at};
 use zeroize::Zeroizing;
 
-use crate::address::{Namespace, Path, Resource, Scope, Server};
+use crate::address::{Namespace, Path, Pinned, Resource, Scope, Server};
 use crate::credential::{Bearer, Credential};
 use crate::error::{Error, clip, refused};
 use crate::model::Page;
@@ -130,9 +133,23 @@ struct ReviewStatus {
     allowed: bool,
 }
 
+struct Verified(Vec<IpAddr>);
+
+impl Resolve for Verified {
+    fn resolve(&self, _: dns::Name) -> Resolving {
+        let places: Vec<SocketAddr> = self
+            .0
+            .iter()
+            .map(|address| SocketAddr::new(*address, 0))
+            .collect();
+        let places: Addrs = Box::new(places.into_iter());
+        Box::pin(future::ready(Ok(places)))
+    }
+}
+
 impl Client {
     pub fn new(
-        server: Server,
+        server: Pinned,
         authority: &Authority,
         credential: Credential,
     ) -> Result<Self, Error> {
@@ -140,7 +157,7 @@ impl Client {
     }
 
     pub(crate) fn limited(
-        server: Server,
+        server: Pinned,
         authority: &Authority,
         credential: Credential,
         limits: Limits,
@@ -158,6 +175,7 @@ impl Client {
             .tls_info(true)
             .https_only(true)
             .no_proxy()
+            .dns_resolver(Verified(server.addresses))
             .redirect(Policy::none())
             .referer(false)
             .retry(reqwest::retry::never())
@@ -172,7 +190,7 @@ impl Client {
         Ok(Self {
             wire: Arc::new(Wire {
                 http,
-                server,
+                server: server.server,
                 bearer,
                 limits,
             }),

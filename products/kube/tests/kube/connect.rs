@@ -145,6 +145,16 @@ async fn a_cluster_is_connected_by_a_pasted_answer_and_its_key_leaves_nowhere() 
         .await
         .expect("a client");
     assert_eq!(client.version().await.expect("a version").text, "1.33.6");
+    execute(
+        &harness,
+        "UPDATE kube_cluster SET server = 'https://169.254.169.254:6443'",
+    )
+    .await;
+    let refused = clusters
+        .open(&db, &connected[0].id)
+        .await
+        .expect_err("a refusal");
+    assert_eq!(refused.key(), "kube.cluster.error.server_forbidden");
     harness.finish().await;
 }
 

@@ -1,8 +1,11 @@
+use std::net::Ipv4Addr;
 use std::process::Command;
 
 use serde_json::json;
 
-use super::server::{Ca, Cluster, Reply, TOKEN, client, name, patient, shop, token};
+use super::server::{
+    Ca, Cluster, Reply, TOKEN, client, hasty_to_connect, here, name, patient, shop, token,
+};
 use crate::address::Server;
 use crate::client::Client;
 use crate::credential::{Credential, SecretText};
@@ -60,6 +63,53 @@ async fn only_a_certificate_of_the_given_authority_for_the_given_name_is_accepte
         assert!(cluster.is_none_or(|cluster| cluster.seen().is_empty()));
     }
     assert_eq!(good.seen().len(), 1);
+}
+
+#[tokio::test]
+async fn only_the_verified_addresses_are_connected_to_and_the_name_is_not_looked_up() {
+    let named = |host: &str| {
+        let ca = Ca::new();
+        let pair = ca.issue(host, |_| {});
+        let cluster = Cluster::with(ca, &pair, |_| version());
+        let (_, port) = cluster.address.rsplit_once(':').unwrap();
+        let place = format!("{host}:{port}");
+        (cluster, place)
+    };
+    let (cluster, place) = named("cluster.invalid");
+    let address = format!("https://{place}");
+    let client = client(&address, &cluster.ca, token(), patient());
+    assert_eq!(client.version().await.unwrap().text, "1.33.6");
+    assert_eq!(cluster.seen()[0].header("host"), Some(place.as_str()));
+
+    let (cluster, place) = named("localhost");
+    let elsewhere = Server::parse(&format!("https://{place}"))
+        .unwrap()
+        .pinned(vec![Ipv4Addr::new(127, 0, 0, 2).into()])
+        .unwrap();
+    let authority = Authority::from_pem(&cluster.ca.pem()).unwrap();
+    let client = Client::limited(elsewhere, &authority, token(), hasty_to_connect()).unwrap();
+    let refused = client.version().await.unwrap_err();
+    assert!(
+        matches!(refused, Error::Unreachable { .. } | Error::Timeout { .. }),
+        "{refused:?}"
+    );
+    assert!(cluster.seen().is_empty());
+}
+
+#[test]
+fn an_address_is_pinned_to_at_least_one_place_and_an_ip_only_to_itself() {
+    let (own, other) = (Ipv4Addr::new(10, 0, 0, 7), Ipv4Addr::new(10, 0, 0, 8));
+    for (address, places, accepted) in [
+        ("https://cluster.example.com", vec![own, other], true),
+        ("https://cluster.example.com", vec![], false),
+        ("https://10.0.0.7:6443", vec![own], true),
+        ("https://10.0.0.7:6443", vec![own, other], false),
+        ("https://[::1]:6443", vec![own], false),
+    ] {
+        let places = places.into_iter().map(Into::into).collect();
+        let pinned = Server::parse(address).unwrap().pinned(places);
+        assert_eq!(pinned.is_ok(), accepted, "{address}");
+    }
 }
 
 #[tokio::test]
@@ -158,7 +208,7 @@ async fn a_client_certificate_replaces_the_token() {
     assert!(seen[0].certified);
     assert_eq!(seen[0].header("authorization"), None);
 
-    let server = Server::parse(&cluster.address).unwrap();
+    let server = here(&cluster.address);
     let authority = Authority::from_pem(&cluster.ca.pem()).unwrap();
     let both = format!("{}{}", pair.cert, pair.key);
     for (cert, key, fault) in [
@@ -218,7 +268,7 @@ fn addresses_authorities_and_tokens_are_checked_before_any_connection() {
         "\u{43a}\u{43b}\u{44e}\u{447}",
     ] {
         let refused = Client::new(
-            Server::parse("https://127.0.0.1:1").unwrap(),
+            here("https://127.0.0.1:1"),
             &authority,
             Credential::Token(SecretText::new(token)),
         )

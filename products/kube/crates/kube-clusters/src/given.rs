@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use keel::prelude::*;
 use keel::sdk::schemars::schema_for;
 use keel_kube_client::kubeconfig::{self, Context as FileContext};
-use keel_kube_client::{Authority, Client, Credential, Error, Namespace, Scope, account};
+use keel_kube_client::{Authority, Client, Credential, Error, Namespace, Pinned, Scope, account};
 
 use crate::access::{Granted, Rights};
 use crate::address::Address;
@@ -235,12 +235,8 @@ impl Place {
         json!([self.address.as_str(), self.authority.pem()]).to_string()
     }
 
-    pub(crate) fn client(self) -> Result<Client, Error> {
-        Client::new(
-            self.address.server().clone(),
-            &self.authority,
-            self.credential,
-        )
+    pub(crate) fn client(self, server: Pinned) -> Result<Client, Error> {
+        Client::new(server, &self.authority, self.credential)
     }
 }
 

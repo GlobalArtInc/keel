@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::tokio;
-use keel_kube_client::Server;
+use keel_kube_client::{Pinned, Server};
 
 const SHELL_URL: &str = "auth.shell_url";
 const SCHEME: &str = "https://";
@@ -66,10 +66,6 @@ impl Address {
         Self::parse(&format!("{SCHEME}{place}")).ok()
     }
 
-    pub(crate) fn server(&self) -> &Server {
-        &self.server
-    }
-
     pub(crate) fn as_str(&self) -> &str {
         self.server.as_str()
     }
@@ -80,11 +76,8 @@ impl Address {
         F: Future<Output = io::Result<Vec<IpAddr>>>,
     {
         match self.host.parse::<IpAddr>() {
-            Ok(ip) => Ok(vec![canonical(ip)]),
-            Err(_) => {
-                let found = look_up(self.host.clone(), self.port).await?;
-                Ok(found.into_iter().map(canonical).collect())
-            }
+            Ok(ip) => Ok(vec![ip]),
+            Err(_) => look_up(self.host.clone(), self.port).await,
         }
     }
 }
@@ -114,24 +107,31 @@ pub(crate) async fn panel(settings: &dyn SettingsSource, db: &Db) -> Result<Opti
         .and_then(Address::of_panel))
 }
 
-pub(crate) async fn verify(address: &Address, panel: Option<&Address>) -> Result<(), Fault> {
+pub(crate) async fn verify(address: &Address, panel: Option<&Address>) -> Result<Pinned, Fault> {
     judge(address, panel, look_up).await
 }
 
-async fn judge<L, F>(address: &Address, panel: Option<&Address>, look_up: L) -> Result<(), Fault>
+async fn judge<L, F>(
+    address: &Address,
+    panel: Option<&Address>,
+    look_up: L,
+) -> Result<Pinned, Fault>
 where
     L: Fn(String, u16) -> F,
     F: Future<Output = io::Result<Vec<IpAddr>>>,
 {
-    let places = match address.resolved(&look_up).await {
-        Ok(places) if !places.is_empty() => places,
-        Ok(_) | Err(_) => return Err(Fault::Unresolved),
-    };
+    let pinned = address
+        .resolved(&look_up)
+        .await
+        .ok()
+        .and_then(|found| address.server.clone().pinned(found).ok())
+        .ok_or(Fault::Unresolved)?;
+    let places: Vec<IpAddr> = pinned.addresses().iter().copied().map(canonical).collect();
     if places.iter().any(|ip| forbidden(*ip)) {
         return Err(Fault::Forbidden);
     }
     let Some(panel) = panel.filter(|panel| panel.port == address.port) else {
-        return Ok(());
+        return Ok(pinned);
     };
     if panel.host == address.host || places.iter().any(IpAddr::is_loopback) {
         return Err(Fault::Panel);
@@ -140,10 +140,14 @@ where
         tracing::debug!(error = %error, "the address of the panel does not resolve on the panel itself");
         Vec::new()
     });
-    if places.iter().any(|ip| own.contains(ip)) {
+    if own
+        .into_iter()
+        .map(canonical)
+        .any(|ip| places.contains(&ip))
+    {
         Err(Fault::Panel)
     } else {
-        Ok(())
+        Ok(pinned)
     }
 }
 
@@ -177,6 +181,8 @@ fn forbidden(ip: IpAddr) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     fn address(text: &str) -> Address {
@@ -200,7 +206,7 @@ mod tests {
 
     async fn judged(text: &str) -> Result<(), Fault> {
         let panel = Address::of_panel("https://panel.example.com/keel/");
-        judge(&address(text), panel.as_ref(), named).await
+        judge(&address(text), panel.as_ref(), named).await.map(drop)
     }
 
     #[test]
@@ -246,6 +252,27 @@ mod tests {
         ] {
             assert_eq!(judged(text).await, Err(Fault::Forbidden), "{text}");
         }
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio")]
+    async fn a_name_is_looked_up_once_and_only_what_was_judged_is_handed_on() {
+        let asked = AtomicUsize::new(0);
+        let turning = |_: String, _: u16| {
+            let found: &[&str] = match asked.fetch_add(1, Ordering::SeqCst) {
+                0 => &["10.0.0.7", "10.0.0.8"],
+                _ => &["169.254.169.254"],
+            };
+            let found = found.iter().map(|ip| ip.parse().expect("an address"));
+            std::future::ready(Ok(found.collect::<Vec<IpAddr>>()))
+        };
+        let address = address("https://cluster.example.com:6443");
+        let pinned = judge(&address, None, turning).await.expect("an address");
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert_eq!(pinned.server().as_str(), "https://cluster.example.com:6443");
+        assert_eq!(
+            pinned.addresses(),
+            ["10.0.0.7", "10.0.0.8"].map(|ip| ip.parse::<IpAddr>().expect("an address"))
+        );
     }
 
     #[tokio::test(crate = "keel::sdk::tokio")]

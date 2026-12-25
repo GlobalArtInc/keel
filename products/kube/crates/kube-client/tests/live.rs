@@ -1,4 +1,5 @@
 use std::env;
+use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -18,7 +19,10 @@ const NOTE: &str = "example.com/note";
 fn client() -> Client {
     let read = |key: &str| env::var(key).unwrap_or_else(|_| panic!("{key} is not set"));
     Client::new(
-        Server::parse(&read("KEEL_TEST_KUBE_SERVER")).unwrap(),
+        Server::parse(&read("KEEL_TEST_KUBE_SERVER"))
+            .unwrap()
+            .pinned(vec![Ipv4Addr::LOCALHOST.into()])
+            .unwrap(),
         &Authority::from_pem(&read("KEEL_TEST_KUBE_AUTHORITY")).unwrap(),
         Credential::Token(SecretText::new(read("KEEL_TEST_KUBE_TOKEN"))),
     )

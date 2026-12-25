@@ -207,8 +207,10 @@ pub(crate) async fn prove(
 ) -> Result<Proof> {
     let print = place.print();
     let asked = async {
-        address::verify(&place.address, panel).await?;
-        let client = place.client().map_err(|error| refusal(&error, key_field))?;
+        let server = address::verify(&place.address, panel).await?;
+        let client = place
+            .client(server)
+            .map_err(|error| refusal(&error, key_field))?;
         version(&client)
             .await
             .map_err(|error| refusal(&error, key_field))
@@ -237,8 +239,8 @@ pub(crate) async fn examine(
     key_field: &'static str,
 ) -> Result<(Vec<CheckRow>, Option<Found>)> {
     let until = Instant::now() + LIMIT;
-    match timeout_at(until, address::verify(&place.address, panel)).await {
-        Ok(Ok(())) => {}
+    let server = match timeout_at(until, address::verify(&place.address, panel)).await {
+        Ok(Ok(server)) => server,
         Ok(Err(Fault::Unresolved)) => {
             return Ok((unanswered(granted, Fault::Unresolved.key()), None));
         }
@@ -247,8 +249,10 @@ pub(crate) async fn examine(
             let silent = reason(&Error::Timeout { sent: false });
             return Ok((unanswered(granted, &silent), None));
         }
-    }
-    let client = place.client().map_err(|error| refusal(&error, key_field))?;
+    };
+    let client = place
+        .client(server)
+        .map_err(|error| refusal(&error, key_field))?;
     let version = match within(until, version(&client)).await {
         Ok(version) => version,
         Err(error) => return Ok((refused(granted, &error), None)),
