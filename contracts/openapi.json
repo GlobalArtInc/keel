@@ -7273,6 +7273,374 @@
         }
       }
     },
+    "/api/v1/call/containers.stack.check": {
+      "post": {
+        "operationId": "containers.stack.check",
+        "tags": [
+          "containers_stack"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "containers.stack.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ContainersStackDraft",
+                "type": "object",
+                "properties": {
+                  "server": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63
+                  },
+                  "file": {
+                    "type": "string",
+                    "x-keel": {
+                      "secret": true
+                    }
+                  },
+                  "variables": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ContainersStackVariableGiven"
+                    },
+                    "maxItems": 512,
+                    "x-keel": {
+                      "secret": true
+                    }
+                  },
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ContainersStackFileGiven"
+                    },
+                    "maxItems": 64,
+                    "x-keel": {
+                      "secret": true
+                    }
+                  },
+                  "stack": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "server",
+                  "name",
+                  "file",
+                  "variables",
+                  "files"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ContainersStackChecked",
+                      "type": "object",
+                      "properties": {
+                        "applicable": {
+                          "type": "boolean"
+                        },
+                        "refusals": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ContainersStackRefusal"
+                          }
+                        },
+                        "services": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ContainersStackService"
+                          }
+                        },
+                        "missingVariables": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "missingFiles": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ContainersStackNote"
+                          }
+                        },
+                        "changes": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "$ref": "#/components/schemas/ContainersStackChange"
+                          }
+                        },
+                        "changesUnknown": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "applicable",
+                        "refusals",
+                        "services",
+                        "missingVariables",
+                        "missingFiles",
+                        "notes",
+                        "changesUnknown"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/containers.stack.delete": {
+      "post": {
+        "operationId": "containers.stack.delete",
+        "tags": [
+          "containers_stack"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "containers.stack.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ContainersStackPick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ContainersStackDeleted",
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/containers.stack.get": {
+      "post": {
+        "operationId": "containers.stack.get",
+        "tags": [
+          "containers_stack"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "containers.stack.read"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ContainersStackPick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ContainersStack",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "server": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "applied": {
+                          "type": "boolean"
+                        },
+                        "file": {
+                          "type": "string"
+                        },
+                        "variables": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ContainersStackVariable"
+                          }
+                        },
+                        "files": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ContainersStackFile"
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "server",
+                        "name",
+                        "state",
+                        "revision",
+                        "applied",
+                        "file",
+                        "variables",
+                        "files"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/containers.stack.list": {
       "post": {
         "operationId": "containers.stack.list",
@@ -7352,6 +7720,141 @@
                       "required": [
                         "data",
                         "total"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/containers.stack.save": {
+      "post": {
+        "operationId": "containers.stack.save",
+        "tags": [
+          "containers_stack"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "containers.stack.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ContainersStackSave",
+                "type": "object",
+                "properties": {
+                  "server": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63
+                  },
+                  "file": {
+                    "type": "string",
+                    "x-keel": {
+                      "secret": true
+                    }
+                  },
+                  "variables": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ContainersStackVariableGiven"
+                    },
+                    "maxItems": 512,
+                    "x-keel": {
+                      "secret": true
+                    }
+                  },
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ContainersStackFileGiven"
+                    },
+                    "maxItems": 64,
+                    "x-keel": {
+                      "secret": true
+                    }
+                  },
+                  "stack": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 64
+                  },
+                  "revision": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "int64"
+                  }
+                },
+                "required": [
+                  "server",
+                  "name",
+                  "file",
+                  "variables",
+                  "files"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ContainersStackSaved",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "checked": {
+                          "$ref": "#/components/schemas/ContainersStackChecked"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "revision",
+                        "checked"
                       ]
                     },
                     "meta": {
@@ -40210,6 +40713,311 @@
           "containersTotal"
         ]
       },
+      "ContainersStackChange": {
+        "type": "object",
+        "properties": {
+          "thing": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContainersStackChangeReason"
+            }
+          }
+        },
+        "required": [
+          "thing",
+          "action",
+          "name",
+          "reasons"
+        ]
+      },
+      "ContainersStackChangeReason": {
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "was": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "now": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "field",
+          "hidden"
+        ]
+      },
+      "ContainersStackChecked": {
+        "type": "object",
+        "properties": {
+          "applicable": {
+            "type": "boolean"
+          },
+          "refusals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContainersStackRefusal"
+            }
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContainersStackService"
+            }
+          },
+          "missingVariables": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "missingFiles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContainersStackNote"
+            }
+          },
+          "changes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ContainersStackChange"
+            }
+          },
+          "changesUnknown": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "applicable",
+          "refusals",
+          "services",
+          "missingVariables",
+          "missingFiles",
+          "notes",
+          "changesUnknown"
+        ]
+      },
+      "ContainersStackFile": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "set": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "size",
+          "secret",
+          "set"
+        ]
+      },
+      "ContainersStackFileGiven": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "content": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Secret"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "secret": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "secret"
+        ]
+      },
+      "ContainersStackMount": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "readOnly": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "source",
+          "target",
+          "readOnly"
+        ]
+      },
+      "ContainersStackNote": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "column": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "key",
+          "line",
+          "column"
+        ]
+      },
+      "ContainersStackPort": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "published": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "target": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "protocol": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "protocol"
+        ]
+      },
+      "ContainersStackRefusal": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "line": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "column": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "key": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "line",
+          "column",
+          "key",
+          "params"
+        ]
+      },
       "ContainersStackRow": {
         "type": "object",
         "properties": {
@@ -40237,6 +41045,92 @@
           "state",
           "serverId",
           "containers"
+        ]
+      },
+      "ContainersStackService": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "container": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContainersStackPort"
+            }
+          },
+          "volumes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContainersStackMount"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "container",
+          "image",
+          "ports",
+          "volumes"
+        ]
+      },
+      "ContainersStackVariable": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "set": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "secret",
+          "set"
+        ]
+      },
+      "ContainersStackVariableGiven": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Secret"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "secret": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "secret"
         ]
       },
       "ContainersVolumeRow": {

@@ -105,6 +105,7 @@ const RESOURCE_KEYS: &[&str] = &["name", "driver", "driver_opts", "external"];
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Partly {
     pub services: Vec<Service>,
+    pub notes: Vec<Note>,
     pub refusals: Vec<Refusal>,
 }
 
@@ -142,16 +143,17 @@ pub fn read_partly(input: &Input<'_>) -> Result<Stack, Partly> {
             None
         }
     };
-    let (services, clear) = match found {
+    let (services, notes, clear) = match found {
         Some((stack, _)) if reader.refusals.is_empty() => return Ok(stack),
-        Some((stack, clear)) => (stack.services, clear),
-        None => (Vec::new(), Vec::new()),
+        Some((stack, clear)) => (stack.services, stack.notes, clear),
+        None => (Vec::new(), reader.notes, Vec::new()),
     };
     let services = services.into_iter().zip(clear);
     Err(Partly {
         services: services
             .filter_map(|(service, clear)| clear.then_some(service))
             .collect(),
+        notes,
         refusals: reader.refusals.finish(),
     })
 }
@@ -733,13 +735,29 @@ impl<'a> Reader<'a> {
                 match option {
                     "file" => {
                         given += 1;
-                        source = self
-                            .stored_file(field, value)
-                            .map(|file| file.source(secret));
+                        let found = self.stored_file(field, value);
+                        if let Some(file) = found.filter(|file| secret && !file.secret) {
+                            self.refusals.push(
+                                Refusal::new(Place::START, Why::FileNotSecret)
+                                    .with("name", file.name)
+                                    .about(file.name),
+                            );
+                        }
+                        source = found.map(|file| file.source(secret));
                     }
                     "content" => {
                         given += 1;
-                        let Some(resolved) = self.resolve(field, value, true) else {
+                        let before = self.refusals.count();
+                        let resolved = self.resolve(field, value, !secret);
+                        let written = match &resolved {
+                            Some(resolved) => !resolved.text.is_empty() && !resolved.is_secret(),
+                            None => secret && self.refusals.take_back(before, Why::BadSubstitution),
+                        };
+                        if secret && written {
+                            self.refuse_named(value.at, Why::SecretInText, &key.name);
+                            continue;
+                        }
+                        let Some(resolved) = resolved else {
                             continue;
                         };
                         if resolved.text.len() > FILE_LIMIT {

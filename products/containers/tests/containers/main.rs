@@ -1,4 +1,5 @@
 mod registries;
+mod stacks;
 
 use keel::prelude::*;
 use keel::sdk::migrator::Migrations;

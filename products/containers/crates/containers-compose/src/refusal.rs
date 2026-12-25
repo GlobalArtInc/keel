@@ -42,6 +42,11 @@ impl Refusal {
         self.params.insert(name, shown(value.as_ref()));
         self
     }
+
+    pub(crate) fn about(mut self, file: &str) -> Self {
+        self.file = Some(file.to_owned());
+        self
+    }
 }
 
 pub(crate) fn shown(text: &str) -> String {
@@ -115,6 +120,7 @@ reasons! {
     Extends => "extends",
     External => "external",
     ExternalLinks => "external_links",
+    FileNotSecret => "file_not_secret",
     FileWritable => "file_writable",
     FolderBeside => "folder_beside",
     GivenTwice => "given_twice",
@@ -146,6 +152,7 @@ reasons! {
     Runtime => "runtime",
     Scale => "scale",
     SecondDocument => "second_document",
+    SecretInText => "secret_in_text",
     SecretNotAllowed => "secret_not_allowed",
     SecurityOption => "security_opt",
     Syntax => "syntax",
@@ -194,14 +201,29 @@ pub(crate) struct Refusals {
 impl Refusals {
     pub fn push(&mut self, refusal: Refusal) {
         self.doubt();
-        if self.stopped() || self.list.contains(&refusal) {
+        let cut = self.stopped() && refusal.key != Why::SecretInText.key();
+        if cut || self.list.contains(&refusal) {
             return;
         }
         self.list.push(refusal);
     }
 
     pub fn is_full(&self) -> bool {
-        self.list.len() == REFUSAL_LIMIT
+        self.list.len() >= REFUSAL_LIMIT
+    }
+
+    pub fn count(&self) -> usize {
+        self.list.len()
+    }
+
+    pub fn take_back(&mut self, from: usize, why: Why) -> bool {
+        let recent = self.list.split_off(from);
+        let before = recent.len();
+        let kept = recent
+            .into_iter()
+            .filter(|refusal| refusal.key != why.key());
+        self.list.extend(kept);
+        self.list.len() < from + before
     }
 
     pub fn stopped(&mut self) -> bool {
