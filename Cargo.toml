@@ -65,6 +65,7 @@ futures = "0.3"
 hmac = "0.13"
 hostname = "0.4"
 http = "1"
+httparse = "1"
 idna = "1"
 indexmap = { version = "2", features = ["serde"] }
 insta = { version = "1", features = ["json", "redactions"] }
@@ -97,6 +98,7 @@ sha-crypt = { version = "0.6", default-features = false, features = ["alloc", "p
 sha1 = "0.11"
 sha2 = "0.11"
 similar = "2"
+socket2 = "0.6"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "mysql"] }
 stringprep = "0.1"
 subtle = "2"

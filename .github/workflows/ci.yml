@@ -579,6 +579,53 @@ jobs:
           docker run --rm --network none --volume "$GITHUB_WORKSPACE:/src:ro" --workdir /src
           mirror.gcr.io/library/python:3.13-slim hack/check-import-reader.sh
 
+  containers-engine:
+    name: containers engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: The client against the Docker of the runner
+        env:
+          KEEL_TEST_ENGINE_SOCKET: /var/run/docker.sock
+        run: cargo test -p keel-containers-engine --test live -- --ignored --nocapture
+
+      - name: Start a Podman the client supports
+        run: |
+          mkdir "$RUNNER_TEMP/podman"
+          docker run --detach --name keel-podman --privileged \
+            --volume "$RUNNER_TEMP/podman:/run/keel" quay.io/podman/stable:v5.4.2 sh -ec '
+              mkdir /sys/fs/cgroup/init
+              xargs -rn1 < /sys/fs/cgroup/cgroup.procs > /sys/fs/cgroup/init/cgroup.procs || true
+              sed -e "s/ / +/g" -e "s/^/+/" < /sys/fs/cgroup/cgroup.controllers > /sys/fs/cgroup/cgroup.subtree_control
+              printf "%s\n" "[containers]" "log_driver = \"k8s-file\"" "[engine]" "cgroup_manager = \"cgroupfs\"" "events_logger = \"file\"" > /etc/containers/containers.conf
+              exec podman system service --time=0 unix:///run/keel/podman.sock'
+          for _ in $(seq 30); do
+            if docker exec keel-podman chmod 0666 /run/keel/podman.sock 2>/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs keel-podman
+          exit 1
+
+      - name: The client against Podman
+        env:
+          KEEL_TEST_ENGINE_SOCKET: ${{ runner.temp }}/podman/podman.sock
+        run: cargo test -p keel-containers-engine --test live -- --ignored --nocapture
+
+      - name: Show the disk
+        if: always()
+        run: df -h /
+
   frontend:
     name: frontend lint, format, test, build, storybook
     runs-on: ubuntu-24.04
@@ -719,7 +766,7 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [lint, test, build, binary, browser, bundles, system, import-reader, frontend, rehearsal]
+    needs: [lint, test, build, binary, browser, bundles, system, import-reader, containers-engine, frontend, rehearsal]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
 
