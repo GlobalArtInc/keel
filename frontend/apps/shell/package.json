@@ -1,6 +1,6 @@
 {
   "name": "keel-shell",
-  "version": "0.7.0-rc.11",
+  "version": "0.7.0-rc.12",
   "private": true,
   "description": "The one shell application the keel binary embeds",
   "license": "MIT"
