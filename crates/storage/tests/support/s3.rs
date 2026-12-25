@@ -43,7 +43,8 @@ pub struct Bucket {
     pub replies: VecDeque<Reply>,
     pub denied: Vec<&'static str>,
     pub versions: bool,
-    pub lock_days: Option<u32>,
+    pub lock: Option<&'static str>,
+    pub rules: Option<String>,
     pub asked: Vec<Method>,
 }
 
@@ -108,7 +109,7 @@ async fn serve(State(bucket): State<Arc<Mutex<Bucket>>>, request: Request) -> Re
         return refuse(403, "SignatureDoesNotMatch");
     }
     let Query(query) = Query::<BTreeMap<String, String>>::try_from_uri(&head.uri).unwrap();
-    let question = ["versioning", "object-lock"]
+    let question = ["versioning", "object-lock", "lifecycle"]
         .into_iter()
         .find(|name| query.contains_key(*name));
     let mut bucket = bucket.lock().unwrap();
@@ -119,8 +120,14 @@ async fn serve(State(bucket): State<Arc<Mutex<Bucket>>>, request: Request) -> Re
     let key = key_of(head.uri.path());
     match (head.method.as_str(), question, key) {
         (_, Some("versioning"), _) => versioning(bucket.versions).into_response(),
-        (_, Some(_), _) => match bucket.lock_days {
-            Some(days) => object_lock(days).into_response(),
+        (_, Some("lifecycle"), _) => match &bucket.rules {
+            Some(rules) => {
+                format!("<LifecycleConfiguration>{rules}</LifecycleConfiguration>").into_response()
+            }
+            None => refuse(404, "NoSuchLifecycleConfiguration"),
+        },
+        (_, Some(_), _) => match bucket.lock {
+            Some(rule) => object_lock(rule).into_response(),
             None => refuse(404, "ObjectLockConfigurationNotFoundError"),
         },
         ("GET", _, None) => list(&bucket, &query).into_response(),
@@ -175,9 +182,9 @@ fn versioning(enabled: bool) -> String {
     format!("<VersioningConfiguration>{status}</VersioningConfiguration>")
 }
 
-fn object_lock(days: u32) -> String {
+fn object_lock(rule: &str) -> String {
     format!(
-        "<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled><Rule><DefaultRetention><Mode>COMPLIANCE</Mode><Days>{days}</Days></DefaultRetention></Rule></ObjectLockConfiguration>"
+        "<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled>{rule}</ObjectLockConfiguration>"
     )
 }
 
@@ -186,37 +193,46 @@ fn list(bucket: &Bucket, query: &BTreeMap<String, String>) -> String {
         .get("continuation-token")
         .map(|token| token.strip_prefix("after +/=").unwrap());
     let max: usize = query["max-keys"].parse().unwrap();
-    let mut keys = bucket
-        .objects
-        .iter()
-        .filter(|(key, _)| key.starts_with(&query["prefix"]))
-        .filter(|(key, _)| after.is_none_or(|after| key.as_str() > after))
-        .peekable();
-    let mut rows = String::new();
-    let mut last = String::new();
-    for (key, content) in keys.by_ref().take(max) {
-        rows += &row(key, content.len());
-        last.clone_from(key);
-    }
-    let next = keys.peek().is_some();
-    if after.is_none() {
-        rows.extend(bucket.foreign.iter().map(|key| row(key, 1)));
-    }
-    let token = if next {
-        format!("<NextContinuationToken>after +/={last}</NextContinuationToken>")
-    } else {
-        String::new()
+    let (prefix, delimiter) = (query["prefix"].as_str(), query.get("delimiter"));
+    let keys = bucket.objects.iter();
+    let mut found: Vec<(&str, Option<usize>)> = keys
+        .filter(|(key, _)| key.starts_with(prefix))
+        .map(|(key, content)| {
+            let rest = &key[prefix.len()..];
+            match delimiter.and_then(|delimiter| rest.find(delimiter.as_str())) {
+                Some(at) => (&key[..=prefix.len() + at], None),
+                None => (key.as_str(), Some(content.len())),
+            }
+        })
+        .filter(|(key, _)| after.is_none_or(|after| *key > after))
+        .collect();
+    found.dedup();
+    let next = found.len() > max;
+    found.truncate(max);
+    let token = match found.last() {
+        Some((last, _)) if next => {
+            format!("<NextContinuationToken>after +/={last}</NextContinuationToken>")
+        }
+        _ => String::new(),
     };
+    if after.is_none() {
+        let size = delimiter.is_none().then_some(1);
+        found.extend(bucket.foreign.iter().map(|key| (*key, size)));
+    }
+    let rows: String = found.iter().map(|(key, size)| row(key, *size)).collect();
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><EncodingType>url</EncodingType><IsTruncated>{next}</IsTruncated>{token}{rows}</ListBucketResult>"
     )
 }
 
-fn row(key: &str, size: usize) -> String {
+fn row(key: &str, size: Option<usize>) -> String {
     let key: String = key.bytes().map(written).collect();
-    format!(
-        "<Contents><Key>{key}</Key><LastModified>2026-12-25T10:00:00.000Z</LastModified><Size>{size}</Size></Contents>"
-    )
+    match size {
+        Some(size) => format!(
+            "<Contents><Key>{key}</Key><LastModified>2026-12-25T10:00:00.000Z</LastModified><Size>{size}</Size></Contents>"
+        ),
+        None => format!("<CommonPrefixes><Prefix>{key}</Prefix></CommonPrefixes>"),
+    }
 }
 
 fn written(byte: u8) -> String {

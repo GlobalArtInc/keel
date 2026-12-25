@@ -860,14 +860,26 @@ its port, so the restore runs at the next restart.
 `keel-storage` (`crates/storage`) is the one client of a place outside the server. It holds files
 under names and knows neither what is in them nor who asks; it encrypts nothing, so the caller hands
 it a file that may be read by strangers. `Storage::open(target, limits)` checks the target and
-connects to nothing; then come `put`, `get`, `head`, `list`, `delete` and `features`. A target is an
-S3 bucket (`endpoint`, `region`, `bucket`, `prefix`, `path_style`, `key`, `secret`) or a folder
-(`path`), such as a mounted share.
+connects to nothing; then come `put`, `get`, `head`, `list`, `folders`, `delete` and `features`. A
+target is an S3 bucket (`endpoint`, `region`, `bucket`, `prefix`, `path_style`, `key`, `secret`) or a
+folder (`path`), such as a mounted share.
 
 - **Names.** A name is up to 512 characters in segments of 1 to 128 of `A-Z a-z 0-9 . _ -` joined by
   `/`; `.` and anything with `..` are refused. The prefix of a target is the owner's own text and may
   hold spaces and other alphabets. The storage is not trusted: a key from a list that is not under
   the asked prefix or is not such a name is dropped and counted in `Page::skipped`.
+- **Folders.** `folders(prefix)` gives the names of the folders right under a prefix, which is empty or
+  ends with `/`, without a request for each object in them: from a bucket it takes the common prefixes
+  up to the next `/`, 1000 to a request, and in a folder it reads one directory. A name is one segment
+  without the prefix and the slash. The names come in the order of the storage, each once; one that
+  does not belong is counted in `FolderPage::skipped`, and so are a link and a device of a folder,
+  while the objects beside the folders are neither given nor counted. A bucket gives up to 1,000,000
+  names, and more than that is the error `endless_list`, not a list cut short; a folder has no such
+  limit. A folder also gives the directories without an object, left by a deletion or by a `put` that
+  failed, while a bucket has no such folders, so a name does not promise a copy. A page without a name
+  is not the end, only `None` is. An answer that lists what lies inside the folders means that the
+  storage did not group them, and is an error, not an absence of folders. A prefix nobody wrote under
+  has no folders; a target that is missing is `Missing`.
 - **The key.** An address with a login, a path or a query is refused, and so is `http://`;
   `Limits::plain_loopback`, off by default, admits `http://127.0.0.1` for tests. A redirect is not
   followed. The key and the secret appear in no error, no `Debug` and no log line.
@@ -881,8 +893,8 @@ S3 bucket (`endpoint`, `region`, `bucket`, `prefix`, `path_style`, `key`, `secre
   connection has 10 seconds; 60 seconds without a byte in either direction is a break. The answer to
   a `put` has five times that, counted from the moment the last of the body was handed to the
   connection, whose buffers may still hold megabytes of it. `put`, `get` until its copy begins,
-  `head` and `list` are tried three times on a break and on 429, 500, 502, 503 and 504, `delete`
-  goes once. An answer to a list may be 8 MiB, the text of a refusal 64 KiB; XML with a DTD, a
+  `head`, `list` and `folders` are tried three times on a break and on 429, 500, 502, 503 and 504,
+  `delete` goes once. An answer to a list may be 8 MiB, the text of a refusal 64 KiB; XML with a DTD, a
   comment, CDATA, more than 16 levels, more than 8 attributes in one tag, more than 4 declarations
   of namespaces or a namespace longer than 128 bytes is refused before it is parsed: the parser
   recurses, its time grows with the square of the attributes and of the namespaces, and it reads the
@@ -891,9 +903,10 @@ S3 bucket (`endpoint`, `region`, `bucket`, `prefix`, `path_style`, `key`, `secre
   `ETag` for `put`, 204 or a 200 without a body for `delete`. Any other 2xx, such as the page of a
   web console or an error sent with 200, is `http_<status>`.
 - **Breaks.** `get` ends only after the whole length: a copy cut short is an error of `chunk`, never
-  an end. A `list` that broke off, that is not a list, that promises a next page without saying which
-  or that leads back to a page already read is an error, never an empty or a shorter list. A `put`
-  that was cancelled or lost its answer may have stored the whole object, and never a part of it.
+  an end. An answer to `list` or `folders` that broke off, that is not a list, that promises a next
+  page without saying which or that leads back to a page already read is an error, never an empty or a
+  shorter list. A `put` that was cancelled or lost its answer may have stored the whole object, and
+  never a part of it.
 - **A folder.** A copy is written to `~<32 hex digits>.part` in the folder of its name, synced every
   64 MiB, so that a slow disk is not taken for a break, and at the end, renamed, and the folder is
   synced; files have mode 0600 and folders 0700. No link is followed, the folder of the target
@@ -914,13 +927,48 @@ S3 bucket (`endpoint`, `region`, `bucket`, `prefix`, `path_style`, `key`, `secre
 | `Invalid` | refused here before any request, with the field at fault |
 | `Other` | the code the storage gave, one word of letters and digits, or `http_<status>` |
 
-`features` says whether the bucket keeps versions, whether it has Object Lock and with how many days
-by default, and whether this key can delete. A question the key has no right to ask, or one answered
-with something other than the configuration it asks for, is `None`, not a guess. To learn about
-deletion it deletes `keel-storage-probe` under the prefix, a name nobody writes: `can_delete` is true
-on 204 alone, and a storage that says there is no such object has said nothing about the right. In a
-bucket with versions each such question leaves a delete marker on that one name, and `can_delete`
-there means that the key can hide a copy, not that it can destroy a version.
+`features` says what protects the copies from a key that got into the wrong hands. A question the key
+has no right to ask, or one answered with another document than the configuration it asks for, is
+`None`, not a guess, and a caller reads `None` as no protection. An answer about versions or the lock
+that is no XML at all fails `features`.
+
+| Field | Meaning |
+|-------|---------|
+| `versions` | the bucket keeps the old version of an object that is replaced or deleted |
+| `old_versions` | how long it keeps one: `Forever`, or `Days(n)`, not less than `n` days after it was replaced or deleted |
+| `object_lock` | the bucket has Object Lock |
+| `lock` | the lock every new version gets by default: its `mode` and its `days`, a year being 365 |
+| `can_delete` | this key can delete |
+
+`versions` is `None` as well when the answer has a part S3 does not define, whatever its status: some
+storages can leave prefixes or folders out of versioning, and an object there is gone once it is
+replaced.
+
+`old_versions` comes from the lifecycle rules of the bucket and is `None` unless the bucket is known to
+keep versions. A rule counts when it is not `Disabled` and may reach the prefix of the target: its own
+prefix is empty, begins the prefix of the target or lies inside it. A choice by a tag or a size is
+taken to reach the copies. The shortest `NoncurrentDays` wins, and `NewerNoncurrentVersions` adds
+nothing: whoever writes often enough pushes any version out of the newest few. `Forever` needs the
+word of the storage that there is no such rule, a list of rules without one or a 404 with
+`NoSuchLifecycleConfiguration`. Any other refusal of this question leaves the term unknown; `features`
+fails on it only when the storage is still busy after three attempts or does not answer. The term is
+also unknown when a rule removes old versions without naming the days, names no action, or has a part
+S3 does not define: some storages have rules that remove all versions of an object at once.
+
+`lock` is `None` when the lock has no default term, and also when its mode is not one of the two or its
+term cannot be read. `Compliance` holds for everyone until the term ends. `Governance` can be lifted by
+a key that has a right of its own for it, and the crate does not know whether some key does. The two
+terms are counted from different moments, the lock from the writing of a version and `old_versions`
+from its replacement, and neither shortens the other: a rule does not remove a version while it is
+locked, so for a locked version the term that ends later holds. The crate returns both and leaves the
+judgement to the caller. It tells what the configuration of the bucket says now. It does not tell who
+may change that configuration or delete a version by its number.
+
+To learn about deletion `features` deletes `keel-storage-probe` under the prefix, a name nobody writes:
+`can_delete` is true on 204 alone, and a storage that says there is no such object has said nothing
+about the right. In a bucket with versions each such question leaves a delete marker on that one name,
+and `can_delete` there means that the key can hide a copy, not that it can destroy a version. A folder
+keeps no versions and has no lock.
 
 ## Observability
 

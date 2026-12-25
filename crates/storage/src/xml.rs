@@ -33,6 +33,33 @@ pub(crate) fn child<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
         .and_then(|child| child.text())
 }
 
+pub(crate) fn named<'a, 'input>(
+    node: Node<'a, 'input>,
+    name: &str,
+) -> impl Iterator<Item = Node<'a, 'input>> {
+    node.children()
+        .filter(move |child| child.is_element() && child.tag_name().name() == name)
+}
+
+pub(crate) fn has(node: Node<'_, '_>, name: &str) -> bool {
+    named(node, name).next().is_some()
+}
+
+pub(crate) fn sole<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'input>> {
+    let mut found = named(node, name);
+    found.next().filter(|_| found.next().is_none())
+}
+
+pub(crate) fn consists(node: Node<'_, '_>, parts: &[&str]) -> bool {
+    node.children().all(|child| {
+        if child.is_element() {
+            parts.contains(&child.tag_name().name())
+        } else {
+            child.text().is_none_or(|text| text.trim().is_empty())
+        }
+    })
+}
+
 pub(crate) fn within<'a>(document: &'a Document<'_>, name: &str) -> Option<&'a str> {
     document
         .descendants()

@@ -1,5 +1,6 @@
 use std::fs::File;
 use std::io::Write;
+use std::mem::take;
 use std::os::fd::OwnedFd;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -15,7 +16,8 @@ use crate::pulse::{Pulse, aside};
 use crate::sign::hex;
 use crate::target::ensure;
 use crate::{
-    Body, Download, Entry, Error, Features, Head, Limits, PAGE, Page, Source, Stored, name,
+    Body, Download, Entry, Error, Features, FolderPage, Head, Limits, PAGE, Page, Source, Stored,
+    name,
 };
 
 const PART_AGE: i64 = 24 * 60 * 60;
@@ -154,7 +156,8 @@ impl Folder {
         Ok(Features {
             versions: Some(false),
             object_lock: Some(false),
-            default_days: None,
+            lock: None,
+            old_versions: None,
             can_delete: Some(writable),
         })
     }
@@ -330,6 +333,65 @@ fn look(
     found.sort_by(|one, other| other.0.cmp(&one.0));
     left.append(&mut found);
     Ok(())
+}
+
+pub(crate) struct Folders {
+    folder: Folder,
+    left: Option<Vec<String>>,
+    prefix: String,
+}
+
+impl Folders {
+    pub(crate) fn new(folder: Folder, prefix: String) -> Self {
+        Self {
+            folder,
+            left: None,
+            prefix,
+        }
+    }
+
+    pub(crate) async fn next(&mut self) -> Result<Option<FolderPage>, Error> {
+        let mut page = match &mut self.left {
+            None => self.folder.on(&self.prefix, folders).await?,
+            Some(left) if left.is_empty() => return Ok(None),
+            Some(left) => FolderPage {
+                names: take(left),
+                skipped: 0,
+            },
+        };
+        self.left = Some(page.names.split_off(page.names.len().min(PAGE)));
+        Ok(Some(page))
+    }
+}
+
+fn folders(root: &Path, prefix: &str, pulse: &Pulse) -> Result<FolderPage, Error> {
+    drop(at::open(root, directory(), Mode::empty())?);
+    let dir = match descend(root, prefix, false) {
+        Err(Error::Missing) => return Ok(FolderPage::default()),
+        found => found?.0,
+    };
+    let mut page = FolderPage::default();
+    for entry in Dir::read_from(&dir)? {
+        pulse.beat()?;
+        let entry = entry?;
+        let own = entry.file_name().to_string_lossy();
+        if own == "." || own == ".." {
+            continue;
+        }
+        let stat = match at::statat(&dir, entry.file_name(), AtFlags::SYMLINK_NOFOLLOW) {
+            Err(Errno::NOENT) => continue,
+            stat => stat?,
+        };
+        match FileType::from_raw_mode(stat.st_mode) {
+            FileType::RegularFile => {}
+            FileType::Directory if name::admitted(&format!("{prefix}{own}")) => {
+                page.names.push(own.into_owned());
+            }
+            _ => page.skipped += 1,
+        }
+    }
+    page.names.sort_by_cached_key(|name| format!("{name}/"));
+    Ok(page)
 }
 
 #[cfg(test)]

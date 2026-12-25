@@ -39,6 +39,14 @@ pub(crate) fn check_prefix(prefix: &str) -> Result<(), Error> {
     }
 }
 
+pub(crate) fn check_folder(prefix: &str) -> Result<(), Error> {
+    if prefix.is_empty() || prefix.strip_suffix('/').is_some_and(admitted) {
+        Ok(())
+    } else {
+        Err(Error::Invalid("prefix"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -71,6 +79,17 @@ mod tests {
                 Err(Error::Invalid("prefix")),
                 "{prefix}"
             );
+        }
+    }
+
+    #[test]
+    fn the_folders_are_asked_for_under_the_whole_place_or_under_a_folder() {
+        for prefix in ["", "panel/", "a/b/"] {
+            assert_eq!(check_folder(prefix), Ok(()), "{prefix}");
+        }
+        for prefix in ["/", "panel", "../", "a//", "a b/", "a/.."] {
+            let refused = Err(Error::Invalid("prefix"));
+            assert_eq!(check_folder(prefix), refused, "{prefix}");
         }
     }
 }

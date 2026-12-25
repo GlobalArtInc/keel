@@ -8,6 +8,7 @@ use chrono::{DateTime, Utc};
 use reqwest::header::{AUTHORIZATION, CONTENT_LENGTH, ETAG, HeaderMap, HeaderValue, LAST_MODIFIED};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Method, Response, StatusCode};
+use roxmltree::{Document, Node};
 use rustls::ClientConfig;
 use rustls_platform_verifier::BuilderVerifierExt;
 use sha2::{Digest, Sha256};
@@ -19,13 +20,15 @@ use crate::pulse::{ANSWER_IDLES, Pulse, aside, watched};
 use crate::sign::{INSTANT, Signer, Subject, encode, hex, query};
 use crate::target::{Site, ensure, is_word, site};
 use crate::{
-    Body, Download, Entry, Error, Features, Head, Limits, Page, Source, Stored, Target, name, xml,
+    Body, Download, Entry, Error, Features, FolderPage, Head, Kept, Limits, Page, Source, Stored,
+    Target, name, protection, xml,
 };
 
 const ANSWER_MAX: usize = 8 << 20;
 const REFUSAL_MAX: usize = 64 << 10;
 const SECRET_MAX: usize = 1024;
 const PAGES_MAX: usize = 100_000;
+const FOLDERS_MAX: usize = 1_000_000;
 const PROBE: &str = "keel-storage-probe";
 
 pub(crate) struct S3 {
@@ -164,23 +167,22 @@ impl S3 {
 
     pub(crate) async fn features(&self) -> Result<Features, Error> {
         let versions = match self.document(&[("versioning", "")]).await {
-            Ok(text) => {
-                let document = xml::document(&text)?;
-                let kept = xml::within(&document, "Status") == Some("Enabled");
-                xml::is(&document, "VersioningConfiguration").then_some(kept)
-            }
+            Ok(text) => protection::versions(&xml::document(&text)?),
             Err(failed) if failed.lacks_right() => None,
             Err(failed) if failed.is_unknown_question() => Some(false),
             Err(failed) => return Err(failed.error),
         };
-        let (object_lock, default_days) = match self.document(&[("object-lock", "")]).await {
+        let old_versions = match versions {
+            Some(true) => self.old_versions().await?,
+            _ => None,
+        };
+        let (object_lock, lock) = match self.document(&[("object-lock", "")]).await {
             Ok(text) => {
                 let document = xml::document(&text)?;
                 let locked = xml::within(&document, "ObjectLockEnabled") == Some("Enabled");
-                let count = |name| xml::within(&document, name).and_then(|n| n.parse::<u32>().ok());
-                let years = count("Years").and_then(|years| years.checked_mul(365));
                 if xml::is(&document, "ObjectLockConfiguration") {
-                    (Some(locked), count("Days").or(years).filter(|_| locked))
+                    let lock = protection::lock(&document).filter(|_| locked);
+                    (Some(locked), lock)
                 } else {
                     (None, None)
                 }
@@ -200,16 +202,37 @@ impl S3 {
         Ok(Features {
             versions,
             object_lock,
-            default_days,
+            lock,
+            old_versions,
             can_delete,
         })
+    }
+
+    async fn old_versions(&self) -> Result<Option<Kept>, Error> {
+        match self.document(&[("lifecycle", "")]).await {
+            Ok(text) => Ok(xml::document(&text)
+                .ok()
+                .and_then(|rules| protection::old_versions(&rules, &self.site.prefix))),
+            Err(failed) if failed.again => Err(failed.error),
+            Err(failed) => {
+                let no_rules =
+                    failed.error == Error::Missing && failed.code == "NoSuchLifecycleConfiguration";
+                Ok(no_rules.then_some(Kept::Forever))
+            }
+        }
     }
 
     async fn page(
         &self,
         prefix: &str,
-        token: Option<&str>,
-    ) -> Result<(Page, Option<String>), Error> {
+        delimiter: Option<&str>,
+        cursor: &Cursor,
+    ) -> Result<Option<String>, Error> {
+        let token = match cursor {
+            Cursor::Start => None,
+            Cursor::After(token) => Some(token.as_str()),
+            Cursor::End => return Ok(None),
+        };
         let full = format!("{}{prefix}", self.site.prefix);
         let mut pairs = vec![
             ("encoding-type", "url"),
@@ -217,28 +240,16 @@ impl S3 {
             ("max-keys", "1000"),
             ("prefix", full.as_str()),
         ];
+        pairs.extend(delimiter.map(|delimiter| ("delimiter", delimiter)));
         pairs.extend(token.map(|token| ("continuation-token", token)));
-        let text = self.document(&pairs).await?;
-        let document = xml::document(&text)?;
-        if !xml::is(&document, "ListBucketResult") {
-            return Err(xml::unreadable());
-        }
-        let root = document.root_element();
-        let encoded = xml::child(root, "EncodingType") == Some("url");
-        let written = |text: &str| {
-            if encoded {
-                xml::decode(text)
-            } else {
-                Some(text.to_owned())
-            }
-        };
+        Ok(Some(self.document(&pairs).await?))
+    }
+
+    fn objects(&self, list: &List<'_, '_>, prefix: &str) -> Page {
         let mut page = Page::default();
-        for node in root
-            .children()
-            .filter(|node| node.tag_name().name() == "Contents")
-        {
+        for node in xml::named(list.root, "Contents") {
             let name = xml::child(node, "Key")
-                .and_then(written)
+                .and_then(|key| list.written(key))
                 .and_then(|key| key.strip_prefix(&self.site.prefix).map(str::to_owned))
                 .filter(|name| name.starts_with(prefix) && name::admitted(name));
             let size = xml::child(node, "Size").and_then(|size| size.parse().ok());
@@ -255,12 +266,36 @@ impl S3 {
                 modified,
             });
         }
-        let next = xml::child(root, "NextContinuationToken").map(str::to_owned);
-        match (xml::child(root, "IsTruncated"), next) {
-            (Some("false"), _) => Ok((page, None)),
-            (Some("true"), Some(next)) => Ok((page, Some(next))),
-            _ => Err(xml::unreadable()),
+        page
+    }
+
+    fn folders(&self, list: &List<'_, '_>, prefix: &str) -> Result<FolderPage, Error> {
+        let mut page = FolderPage::default();
+        for node in xml::named(list.root, "Contents") {
+            let Some(key) = xml::child(node, "Key").and_then(|key| list.written(key)) else {
+                page.skipped += 1;
+                continue;
+            };
+            let inside = key.strip_prefix(&self.site.prefix);
+            let inside = inside.and_then(|name| name.strip_prefix(prefix));
+            if inside.is_some_and(|name| name.contains('/')) {
+                return Err(xml::unreadable());
+            }
         }
+        let groups = xml::named(list.root, "CommonPrefixes");
+        for node in groups.flat_map(|group| xml::named(group, "Prefix")) {
+            let key = node.text().and_then(|key| list.written(key));
+            let name = key.as_deref().and_then(|key| {
+                let folder = key.strip_prefix(&self.site.prefix)?.strip_suffix('/')?;
+                let name = folder.strip_prefix(prefix)?;
+                (name::admitted(folder) && !name.contains('/')).then(|| name.to_owned())
+            });
+            match name {
+                Some(name) => page.names.push(name),
+                None => page.skipped += 1,
+            }
+        }
+        Ok(page)
     }
 
     fn object(&self, method: Method, name: &str) -> Ask<'static> {
@@ -480,36 +515,56 @@ fn client(limits: &Limits, secure: bool) -> Result<Client, Error> {
     builder.build().map_err(|error| failed(&error))
 }
 
-pub(crate) struct Keys {
-    s3: Arc<S3>,
-    prefix: String,
+struct List<'a, 'input> {
+    root: Node<'a, 'input>,
+    encoded: bool,
+    next: Option<String>,
+}
+
+impl<'a, 'input> List<'a, 'input> {
+    fn read(document: &'a Document<'input>) -> Result<Self, Error> {
+        if !xml::is(document, "ListBucketResult") {
+            return Err(xml::unreadable());
+        }
+        let root = document.root_element();
+        let next = xml::child(root, "NextContinuationToken").map(str::to_owned);
+        let next = match (xml::child(root, "IsTruncated"), next) {
+            (Some("false"), _) => None,
+            (Some("true"), Some(next)) => Some(next),
+            _ => return Err(xml::unreadable()),
+        };
+        Ok(Self {
+            root,
+            encoded: xml::child(root, "EncodingType") == Some("url"),
+            next,
+        })
+    }
+
+    fn written(&self, text: &str) -> Option<String> {
+        if self.encoded {
+            xml::decode(text)
+        } else {
+            Some(text.to_owned())
+        }
+    }
+}
+
+#[derive(Default)]
+struct Pages {
     cursor: Cursor,
     seen: HashSet<Sum>,
 }
 
+#[derive(Default)]
 enum Cursor {
+    #[default]
     Start,
     After(String),
     End,
 }
 
-impl Keys {
-    pub(crate) fn new(s3: Arc<S3>, prefix: String) -> Self {
-        Self {
-            s3,
-            prefix,
-            cursor: Cursor::Start,
-            seen: HashSet::new(),
-        }
-    }
-
-    pub(crate) async fn next(&mut self) -> Result<Option<Page>, Error> {
-        let token = match &self.cursor {
-            Cursor::Start => None,
-            Cursor::After(token) => Some(token.as_str()),
-            Cursor::End => return Ok(None),
-        };
-        let (page, next) = self.s3.page(&self.prefix, token).await?;
+impl Pages {
+    fn turn(&mut self, next: Option<String>) -> Result<(), Error> {
         self.cursor = match next {
             None => Cursor::End,
             Some(next) => {
@@ -520,6 +575,69 @@ impl Keys {
                 Cursor::After(next)
             }
         };
+        Ok(())
+    }
+}
+
+pub(crate) struct Keys {
+    s3: Arc<S3>,
+    prefix: String,
+    pages: Pages,
+}
+
+impl Keys {
+    pub(crate) fn new(s3: Arc<S3>, prefix: String) -> Self {
+        Self {
+            s3,
+            prefix,
+            pages: Pages::default(),
+        }
+    }
+
+    pub(crate) async fn next(&mut self) -> Result<Option<Page>, Error> {
+        let asked = self.s3.page(&self.prefix, None, &self.pages.cursor);
+        let Some(text) = asked.await? else {
+            return Ok(None);
+        };
+        let document = xml::document(&text)?;
+        let list = List::read(&document)?;
+        let page = self.s3.objects(&list, &self.prefix);
+        self.pages.turn(list.next)?;
+        Ok(Some(page))
+    }
+}
+
+pub(crate) struct Folders {
+    s3: Arc<S3>,
+    prefix: String,
+    pages: Pages,
+    given: HashSet<Sum>,
+}
+
+impl Folders {
+    pub(crate) fn new(s3: Arc<S3>, prefix: String) -> Self {
+        Self {
+            s3,
+            prefix,
+            pages: Pages::default(),
+            given: HashSet::new(),
+        }
+    }
+
+    pub(crate) async fn next(&mut self) -> Result<Option<FolderPage>, Error> {
+        let asked = self.s3.page(&self.prefix, Some("/"), &self.pages.cursor);
+        let Some(text) = asked.await? else {
+            return Ok(None);
+        };
+        let document = xml::document(&text)?;
+        let list = List::read(&document)?;
+        let mut page = self.s3.folders(&list, &self.prefix)?;
+        if self.given.len() + page.names.len() > FOLDERS_MAX {
+            return Err(Error::other("endless_list"));
+        }
+        self.pages.turn(list.next)?;
+        page.names
+            .retain(|name| self.given.insert(Sha256::digest(name).into()));
         Ok(Some(page))
     }
 }

@@ -112,6 +112,40 @@ async fn a_link_is_never_followed() {
 }
 
 #[tokio::test]
+async fn the_folders_right_under_a_prefix_come_without_the_links_and_the_files_beside_them() {
+    let root = tempfile::tempdir().unwrap();
+    let storage = storage(root.path());
+    for name in ["m/b", "m/b-1/x/y", "m/a/x", "m/c/x"] {
+        put(&storage, name, b"x").await.unwrap();
+    }
+    fs::write(root.path().join("m/not a name"), b"x").unwrap();
+    fs::create_dir(root.path().join("m/not a folder")).unwrap();
+    symlink(root.path().join("m/a"), root.path().join("m/link")).unwrap();
+    let next = async |prefix: &str| {
+        let mut list = storage.folders(prefix)?;
+        let page = list.next().await?.unwrap();
+        assert_eq!(list.next().await, Ok(None));
+        Ok((page.names, page.skipped))
+    };
+    let own = ["a", "b-1", "c"].map(str::to_owned).to_vec();
+    assert_eq!(next("m/").await, Ok((own, 2)));
+    assert_eq!(next("").await, Ok((vec!["m".to_owned()], 0)));
+    assert_eq!(next("none/").await, Ok((vec![], 0)));
+    let refused = Err(Error::Other("not_a_plain_path".to_owned()));
+    assert_eq!(next("m/link/").await, refused);
+    for number in 0..=PAGE {
+        fs::create_dir_all(root.path().join(format!("many/{number:04}"))).unwrap();
+    }
+    fs::create_dir(root.path().join("many/0000-1")).unwrap();
+    let mut list = storage.folders("many/").unwrap();
+    let first = list.next().await.unwrap().unwrap().names;
+    assert_eq!(first[..2], ["0000-1", "0000"]);
+    let second = list.next().await.unwrap().unwrap().names;
+    assert_eq!((first.len(), second.len()), (PAGE, 2));
+    assert_eq!(list.next().await, Ok(None));
+}
+
+#[tokio::test]
 async fn a_folder_that_is_not_there_is_not_made() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("not-mounted");
@@ -119,6 +153,10 @@ async fn a_folder_that_is_not_there_is_not_made() {
     assert_eq!(put(&absent, "copy", b"x").await, Err(Error::Missing));
     assert_eq!(absent.head("copy").await, Err(Error::Missing));
     assert_eq!(absent.list("").unwrap().next().await, Err(Error::Missing));
+    for prefix in ["", "a/"] {
+        let folders = absent.folders(prefix).unwrap().next().await;
+        assert_eq!(folders, Err(Error::Missing), "{prefix}");
+    }
     assert!(!path.exists());
     for path in ["copies", "/", "/srv/../etc", ""] {
         let opened = Storage::open(Target::Folder { path: path.into() }, Limits::default());

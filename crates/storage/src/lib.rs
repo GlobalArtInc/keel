@@ -2,6 +2,7 @@ mod body;
 mod error;
 mod folder;
 mod name;
+mod protection;
 mod pulse;
 mod s3;
 mod sign;
@@ -65,11 +66,46 @@ pub struct Page {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
+pub struct FolderPage {
+    pub names: Vec<String>,
+    pub skipped: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Features {
     pub versions: Option<bool>,
     pub object_lock: Option<bool>,
-    pub default_days: Option<u32>,
+    pub lock: Option<Lock>,
+    pub old_versions: Option<Kept>,
     pub can_delete: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Kept {
+    Forever,
+    Days(u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Lock {
+    pub mode: LockMode,
+    pub days: u32,
+}
+
+impl Lock {
+    pub fn new(mode: LockMode, days: u32) -> Self {
+        Self { mode, days }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LockMode {
+    Governance,
+    Compliance,
 }
 
 impl fmt::Debug for Storage {
@@ -123,6 +159,15 @@ impl Storage {
         }))
     }
 
+    pub fn folders(&self, prefix: &str) -> Result<Folders, Error> {
+        name::check_folder(prefix)?;
+        let prefix = prefix.to_owned();
+        Ok(Folders(match &self.0 {
+            Place::S3(s3) => Names::S3(s3::Folders::new(s3.clone(), prefix)),
+            Place::Folder(folder) => Names::Folder(folder::Folders::new(folder.clone(), prefix)),
+        }))
+    }
+
     pub async fn delete(&self, name: &str) -> Result<(), Error> {
         name::check(name)?;
         match &self.0 {
@@ -151,6 +196,22 @@ impl Listing {
         match &mut self.0 {
             Pages::S3(keys) => keys.next().await,
             Pages::Folder(walk) => walk.next().await,
+        }
+    }
+}
+
+pub struct Folders(Names);
+
+enum Names {
+    S3(s3::Folders),
+    Folder(folder::Folders),
+}
+
+impl Folders {
+    pub async fn next(&mut self) -> Result<Option<FolderPage>, Error> {
+        match &mut self.0 {
+            Names::S3(folders) => folders.next().await,
+            Names::Folder(folders) => folders.next().await,
         }
     }
 }
