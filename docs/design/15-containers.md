@@ -340,6 +340,11 @@ new address.
   of a client.
 - A registry password arrives with the operation and goes to the engine in a header. It reaches
   neither the disk nor the journal. The panel keeps it sealed.
+- When the panel checks a registry, the password goes only to the registry itself, to the address of
+  a known public registry, or to the host the administrator named in `login_host`, port included.
+  Any other address is refused by name, and a changed host or `login_host` asks for the password
+  again. Redirects are never followed, so the digest of an image in `registry.k8s.io`, which answers
+  307, is not available.
 - `registries: any` is the default: a list does not stop anyone from taking a bad image out of an
   open registry. Whoever wants to narrow it writes a list of names. The addresses `127/8`,
   `169.254/16` and `::1` are always refused, and so is HTTP without TLS.
@@ -722,7 +727,7 @@ without rebuilding tables. Rows of a server go with it (`ON DELETE CASCADE`). Mi
 | `containers_image` | `server_id`, `engine_id`, `repository`, `tag`, `digest`, `size`, `state` (`used`, `unused`, `ready`, `kept`), `used_by`, `update_tag` |
 | `containers_volume` | `server_id`, `name` (unique per server), `driver`, `size`, `own`, `used_by` |
 | `containers_network` | `server_id`, `engine_id` (unique per server), `name`, `driver`, `subnet`, `own`, `used_by` |
-| `containers_registry` | `name`, unique `host`, `login`, `password_sealed` (never returned), `checked_at`, `error` |
+| `containers_registry` | `name`, unique `host`, `login`, `login_host` (another host that may be given the password), `password_sealed` (never returned), `checked_at`, `error` |
 | `containers_stack` | `server_id`, `name` (unique per server), `file`, `applied`, `state` (`draft`, `running`, `partial`, `stopped`, `error`), `error` |
 | `containers_stack_variable` | `stack_id`, `name` (unique per stack), exactly one of `value` and `sealed` |
 | `containers_stack_file` | `stack_id`, `name` (unique per stack), `content` (sealed when `secret`), `size`, `mark` (given by the agent, section 8), `secret` |

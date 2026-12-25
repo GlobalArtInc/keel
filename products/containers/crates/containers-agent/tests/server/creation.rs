@@ -192,6 +192,28 @@ fn a_refused_container_the_engine_keeps_stays_in_the_state_until_it_is_gone() {
 }
 
 #[test]
+fn a_remove_ends_the_cleanup_a_refused_creation_left() {
+    let room = shop();
+    let server = room.server();
+    {
+        let mut world = room.fake.world();
+        world.spoil = Some(("/HostConfig/Privileged", json!(true)));
+        world.refusing = Some(("remove", NEW.to_owned()));
+    }
+    let refused = key(server.create(&create(1)));
+    assert_eq!(refused, "failed.not_as_described");
+    let remove = |number| {
+        let request = json!({ "op": op(number), "container": { "number": 1 } });
+        key(server.remove(&asked(request)))
+    };
+    assert_eq!(remove(2), "failed.engine_refused");
+    room.fake.world().refusing = None;
+    assert_eq!(remove(3), "yes");
+    assert!(room.fake.world().containers.is_empty());
+    assert!(server.list().unwrap().missing.is_empty());
+}
+
+#[test]
 fn what_a_cut_creation_left_does_not_refuse_the_next_try() {
     let room = (0..).find_map(|after| {
         let room = shop();

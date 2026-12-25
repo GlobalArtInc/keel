@@ -8,7 +8,7 @@ use keel_containers_rules::names::{ContainerId, OperationId};
 use serde_json::{Value, json};
 
 use super::fake::{Cut, DIGESTS, image_id, mounted, set_running};
-use super::{Room, STACKS, alone, asked, id, key, op, own, plain, shop, spec};
+use super::{Room, STACKS, alone, asked, id, key, op, own, plain, shop, shop_on_podman, spec};
 
 const OLD: &str = "magazine-01jfz3qk5v8n2m4r6t7w9xy001";
 const NEW: &str = "magazine-01jfz3qk5v8n2m4r6t7w9xy002";
@@ -153,24 +153,71 @@ fn the_old_container_stays_down_until_the_new_one_is_stopped_and_gone() {
         world.refusing = Some(("stop", NEW.to_owned()));
     }
     let advance = || server.advance(&op(2), SystemTime::now());
+    let stuck = || {
+        let why = server.update_state(&op(2)).unwrap().stuck;
+        why.map(|why| why.key().to_owned())
+    };
+    let refused = Some("containers.failed.engine_refused".to_owned());
     let step = Step::UndoStop;
     assert_eq!(advance().unwrap(), Progress::Going { step });
+    assert_eq!(stuck(), None);
     for _ in 0..2 {
         assert_eq!(key(advance()), "failed.engine_refused");
+        assert_eq!(stuck(), refused);
         assert_eq!(room.fake.world().running(), [NEW]);
     }
     room.fake.world().refusing = Some(("remove", NEW.to_owned()));
     let step = Step::UndoRemove;
     assert_eq!(advance().unwrap(), Progress::Going { step });
+    assert_eq!(stuck(), None);
     assert_eq!(key(advance()), "failed.engine_refused");
+    assert_eq!(stuck(), refused);
     server.settle().unwrap();
     assert!(room.fake.world().running().is_empty());
     assert_eq!(server.unfinished_changes().unwrap(), [op(2)]);
     room.fake.world().refusing = None;
     let refused = failed(finish(&server, &op(2), advance()).unwrap());
     assert_eq!(refused, "containers.failed.unhealthy");
+    assert_eq!(stuck(), None);
     assert_eq!(only_running(&room), OLD);
     assert_eq!(room.fake.world().names(), [OLD]);
+}
+
+#[test]
+fn a_new_container_somebody_paused_is_resumed_and_stopped_on_the_way_back() {
+    let room = shop_on_podman();
+    let old = own(&room);
+    let server = room.server();
+    let request: UpdateStart = asked(json!({ "op": op(2), "id": old, "digest": DIGESTS[1] }));
+    let begun = server.update_start(&request).unwrap();
+    assert_eq!(begun, Progress::Going { step: Step::Check });
+    {
+        let mut world = room.fake.world();
+        let new = world.id_of(NEW);
+        let state = &mut world.containers.get_mut(&new).unwrap()["State"];
+        state["Running"] = json!(false);
+        state["Paused"] = json!(true);
+        state["Status"] = json!("paused");
+    }
+    let refused = failed(finish(&server, &op(2), Ok(begun)).unwrap());
+    assert_eq!(refused, "containers.failed.exited");
+    assert_eq!(only_running(&room), OLD);
+    assert_eq!(room.fake.world().names(), [OLD]);
+}
+
+#[test]
+fn a_container_that_is_gone_once_it_stops_is_not_taken_over() {
+    let room = shop();
+    let foreign = room.fake.world().put("blog", |inspect| {
+        alone(inspect);
+        inspect["HostConfig"]["AutoRemove"] = json!(true);
+        set_running(inspect, true, 0);
+    });
+    let request = json!({ "op": op(1), "id": foreign, "spec": plain("blog") });
+    let refused = room.server().adopt(&asked(request)).unwrap_err();
+    assert_eq!(refused.key(), "containers.failed.auto_remove");
+    assert_eq!(refused.params()["container"], "blog");
+    assert!(room.fake.calls().is_empty());
 }
 
 #[test]

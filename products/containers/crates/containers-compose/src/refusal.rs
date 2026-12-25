@@ -6,14 +6,14 @@ use crate::REFUSAL_LIMIT;
 
 const SHOWN_LIMIT: usize = 120;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Place {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Place {
     pub line: usize,
     pub column: usize,
 }
 
 impl Place {
-    pub const START: Self = Self { line: 1, column: 1 };
+    pub(crate) const START: Self = Self { line: 1, column: 1 };
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
@@ -40,6 +40,11 @@ impl Refusal {
 
     pub(crate) fn with(mut self, name: &'static str, value: impl AsRef<str>) -> Self {
         self.params.insert(name, shown(value.as_ref()));
+        self
+    }
+
+    pub(crate) fn about(mut self, file: &str) -> Self {
+        self.file = Some(file.to_owned());
         self
     }
 }
@@ -115,6 +120,7 @@ reasons! {
     Extends => "extends",
     External => "external",
     ExternalLinks => "external_links",
+    FileNotSecret => "file_not_secret",
     FileWritable => "file_writable",
     FolderBeside => "folder_beside",
     GivenTwice => "given_twice",
@@ -146,6 +152,7 @@ reasons! {
     Runtime => "runtime",
     Scale => "scale",
     SecondDocument => "second_document",
+    SecretInText => "secret_in_text",
     SecretNotAllowed => "secret_not_allowed",
     SecurityOption => "security_opt",
     Syntax => "syntax",
@@ -188,18 +195,35 @@ reasons! {
 pub(crate) struct Refusals {
     list: Vec<Refusal>,
     more: bool,
+    doubts: usize,
 }
 
 impl Refusals {
     pub fn push(&mut self, refusal: Refusal) {
-        if self.stopped() || self.list.contains(&refusal) {
+        self.doubt();
+        let cut = self.stopped() && refusal.key != Why::SecretInText.key();
+        if cut || self.list.contains(&refusal) {
             return;
         }
         self.list.push(refusal);
     }
 
     pub fn is_full(&self) -> bool {
-        self.list.len() == REFUSAL_LIMIT
+        self.list.len() >= REFUSAL_LIMIT
+    }
+
+    pub fn count(&self) -> usize {
+        self.list.len()
+    }
+
+    pub fn take_back(&mut self, from: usize, why: Why) -> bool {
+        let recent = self.list.split_off(from);
+        let before = recent.len();
+        let kept = recent
+            .into_iter()
+            .filter(|refusal| refusal.key != why.key());
+        self.list.extend(kept);
+        self.list.len() < from + before
     }
 
     pub fn stopped(&mut self) -> bool {
@@ -208,8 +232,12 @@ impl Refusals {
         full
     }
 
-    pub fn count(&self) -> usize {
-        self.list.len()
+    pub fn doubt(&mut self) {
+        self.doubts += 1;
+    }
+
+    pub fn doubts(&self) -> usize {
+        self.doubts
     }
 
     pub fn absorb(&mut self, file: &str, other: Self) {

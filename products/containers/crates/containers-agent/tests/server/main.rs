@@ -32,6 +32,7 @@ struct Ports {
     is_broken: Arc<AtomicBool>,
     is_ending: Arc<AtomicBool>,
     is_off: Arc<AtomicBool>,
+    restarted: Arc<Mutex<Vec<Kind>>>,
 }
 
 impl System for Ports {
@@ -54,7 +55,8 @@ impl System for Ports {
         Ok(())
     }
 
-    fn restart_engine(&self, _: Kind) -> Result<(), String> {
+    fn restart_engine(&self, engine: Kind) -> Result<(), String> {
+        self.restarted.lock().unwrap().push(engine);
         Ok(())
     }
 

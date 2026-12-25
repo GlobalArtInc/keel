@@ -232,6 +232,16 @@ fn a_container_is_made_updated_returned_and_a_foreign_one_is_taken_over() {
     let remove = json!({ "op": op(13), "id": shop.unwrap().id });
     server.network_remove(&asked(remove)).unwrap();
 
+    let made_by = format!("keel.operation={}", op(16).as_str());
+    live.cli(&[
+        "volume", "create", "--label", &made_by, "--label", "other=1", "again",
+    ]);
+    let again = json!({ "op": op(16), "name": "again" });
+    server.volume_create(&asked(again)).unwrap();
+    assert!(live.volume("again").unwrap().is_ours);
+    let remove = json!({ "op": op(17), "name": "again" });
+    server.volume_remove(&asked(remove)).unwrap();
+
     if live.engine == "podman" {
         let image = live.image_with_an_annotation();
         let mut wanted = spec("annotated", &live.digest("annotated"), "exec sleep 900");

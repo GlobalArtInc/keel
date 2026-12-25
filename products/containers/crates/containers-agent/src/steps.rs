@@ -13,7 +13,9 @@ use keel_containers_rules::taint::Seen;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::changes::{clear, in_progress, kind as kind_of, remove, stop};
+use crate::changes::{
+    clear, in_progress, is_gone_when_stopped, kind as kind_of, remove, stop, unpause,
+};
 use crate::containers::{ContainerRecord, Former, Made, Number, Numbered, Pending, Want};
 use crate::create::{NewFile, engine_name, name_is_free, secrets_of};
 use crate::error::Error;
@@ -413,7 +415,7 @@ impl Server {
         Ok(())
     }
 
-    fn settle_one(&self, held: &Held<'_>, entry: &Numbered) -> Result<(), Refused> {
+    pub(crate) fn settle_one(&self, held: &Held<'_>, entry: &Numbered) -> Result<(), Refused> {
         let Some(pending) = &entry.container.pending else {
             return Ok(());
         };
@@ -604,6 +606,10 @@ impl Server {
                 &look.facts.bounds,
             )?;
         }
+        if is_gone_when_stopped(container) {
+            return Err(Refused::new("containers.failed.auto_remove")
+                .with("container", &container.seen.name));
+        }
         let inspect = &container.inspect.raw;
         self.nothing_is_left_behind(inspect, &request.spec)?;
         let keeps_data = !request.spec.volumes.is_empty() || !request.spec.folders.is_empty();
@@ -717,16 +723,27 @@ impl Server {
             Ok(progress) => return Ok(progress),
             Err(refused) => self.hide(&operation, refused.hiding(&given.secrets)),
         };
-        if refused.is_passing() || step == Step::Commit {
+        if refused.is_passing() {
             return Err(refused);
         }
         if step.is_undoing() {
             tracing::error!(%op, step = step.text(), %refused, "a step back is not made");
         }
-        if matches!(step, Step::UndoStop | Step::UndoRemove) {
+        if matches!(step, Step::Commit | Step::UndoStop | Step::UndoRemove) {
+            self.show_stuck(op, &refused);
             return Err(refused);
         }
         self.turn_back(&self.lock()?, &operation, step, &refused, now)
+    }
+
+    fn show_stuck(&self, op: &OperationId, refused: &Refused) {
+        let shown = self.lock().and_then(|guard| {
+            let operations = self.store.operations();
+            Ok(operations.mark_stuck(&guard, op, refused.failure())?)
+        });
+        if let Err(error) = shown {
+            tracing::warn!(%op, %error, "the reason an operation is stuck is only in the log");
+        }
     }
 
     fn hide(&self, operation: &Operation, refused: Refused) -> Refused {
@@ -1066,10 +1083,13 @@ impl Server {
         let underway = self.underway(operation)?;
         let look = self.look()?;
         if let Some(container) = underway.successor_in(&look)?
-            && container.is_running()
+            && container.is_alive()
         {
-            let grace = grace_of(&container.inspect.raw);
-            stop(&look, &container.seen.id, grace)?;
+            let (id, grace) = (&container.seen.id, grace_of(&container.inspect.raw));
+            if container.is_paused() {
+                unpause(&look, id)?;
+            }
+            stop(&look, id, grace)?;
         }
         self.move_on(operation, Step::UndoRemove, now)
     }
@@ -1082,7 +1102,7 @@ impl Server {
     ) -> Result<Progress, Refused> {
         let mut underway = self.underway(operation)?;
         let left = underway.successor_in(&held.look)?;
-        if left.is_some_and(Watched::is_running) {
+        if left.is_some_and(Watched::is_alive) {
             return self.go(&held.guard, &operation.id, Step::UndoStop, now);
         }
         if underway.change != Change::Revert {
@@ -1119,7 +1139,7 @@ impl Server {
         now: SystemTime,
     ) -> Result<Progress, Refused> {
         let underway = self.underway(operation)?;
-        let is_left = |new: &Watched| underway.change != Change::Revert || new.is_running();
+        let is_left = |new: &Watched| underway.change != Change::Revert || new.is_alive();
         if underway.successor_in(&held.look)?.is_some_and(is_left) {
             return self.go(&held.guard, &operation.id, Step::UndoStop, now);
         }

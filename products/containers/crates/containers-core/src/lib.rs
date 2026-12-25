@@ -9,9 +9,11 @@ mod text;
 mod volume;
 
 use keel::prelude::*;
-use keel::sdk::system::Texts;
+use keel::sdk::system::{SecretCipher, Texts};
 
 use container::Lookup;
+use registry::change;
+use registry::keep::Kept;
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations").table("keel_migration_containers");
@@ -26,13 +28,26 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    let kept = Arc::new(Kept::default());
+    let opening = Arc::clone(&kept);
     r.require::<dyn Texts>()
+        .require::<dyn SecretCipher>()
         .provide::<dyn api::Projects>(Arc::new(Lookup))
+        .provide::<dyn api::Registries>(kept)
+        .attach(move |ctx| async move { opening.attach(&ctx) })
         .function(container::list())
         .function(image::list())
         .function(volume::list())
         .function(network::list())
         .function(registry::list())
+        .function(registry::get())
+        .function(change::create())
+        .function(change::update())
+        .function(change::delete())
+        .function(change::check())
+        .before(change::CREATE, change::probe_create)
+        .before(change::UPDATE, change::probe_update)
+        .before(change::CHECK, change::probe_check)
         .permission("containers.container.read", &[])
         .permission("containers.container.operate", &[])
         .permission("containers.container.manage", &[])

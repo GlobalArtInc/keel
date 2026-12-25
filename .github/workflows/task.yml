@@ -388,3 +388,26 @@ jobs:
       - name: Build Storybook
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm build-storybook
+
+  containers-agent:
+    name: containers agent on ${{ matrix.engine }}
+    needs: scope
+    if: ${{ !cancelled() && (contains(needs.scope.outputs.crates, 'keel-containers-agent') || contains(needs.scope.outputs.crates, 'keel-containers-engine') || contains(needs.scope.outputs.crates, 'keel-containers-rules')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [docker, podman]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: The operations on a live engine
+        run: products/containers/crates/containers-agent/tests/live.sh ${{ matrix.engine }}

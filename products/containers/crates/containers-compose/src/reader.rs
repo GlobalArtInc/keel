@@ -2,6 +2,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::rc::Rc;
 
+use serde::Serialize;
+
 use crate::refusal::{Place, Refusal, Refusals, Why};
 use crate::scalar::{self, engine_name};
 use crate::stack::{
@@ -100,7 +102,18 @@ const UNNAMED: &str = "unnamed";
 const RESERVED_NETWORKS: &[&str] = &["bridge", "default", "host", "ingress", "none", "podman"];
 const RESOURCE_KEYS: &[&str] = &["name", "driver", "driver_opts", "external"];
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Partly {
+    pub services: Vec<Service>,
+    pub notes: Vec<Note>,
+    pub refusals: Vec<Refusal>,
+}
+
 pub fn read(input: &Input<'_>) -> Result<Stack, Vec<Refusal>> {
+    read_partly(input).map_err(|partly| partly.refusals)
+}
+
+pub fn read_partly(input: &Input<'_>) -> Result<Stack, Partly> {
     let mut reader = Reader {
         refusals: Refusals::default(),
         files: input.files.iter().map(|file| (file.name, file)).collect(),
@@ -121,7 +134,7 @@ pub fn read(input: &Input<'_>) -> Result<Stack, Vec<Refusal>> {
         notes: Vec::new(),
         budget: TEXT_LIMIT,
     };
-    let stack = match tree::build(input.text, &mut reader.refusals, &mut reader.budget) {
+    let found = match tree::build(input.text, &mut reader.refusals, &mut reader.budget) {
         Some(root) => reader.stack(&root, input.name),
         None => {
             if reader.refusals.is_empty() {
@@ -130,10 +143,19 @@ pub fn read(input: &Input<'_>) -> Result<Stack, Vec<Refusal>> {
             None
         }
     };
-    match stack {
-        Some(stack) if reader.refusals.is_empty() => Ok(stack),
-        _ => Err(reader.refusals.finish()),
-    }
+    let (services, notes, clear) = match found {
+        Some((stack, _)) if reader.refusals.is_empty() => return Ok(stack),
+        Some((stack, clear)) => (stack.services, stack.notes, clear),
+        None => (Vec::new(), reader.notes, Vec::new()),
+    };
+    let services = services.into_iter().zip(clear);
+    Err(Partly {
+        services: services
+            .filter_map(|(service, clear)| clear.then_some(service))
+            .collect(),
+        notes,
+        refusals: reader.refusals.finish(),
+    })
 }
 
 impl<'a> Reader<'a> {
@@ -410,7 +432,7 @@ impl<'a> Reader<'a> {
         fits
     }
 
-    fn stack(&mut self, root: &Node, default_name: &str) -> Option<Stack> {
+    fn stack(&mut self, root: &Node, default_name: &str) -> Option<(Stack, Vec<bool>)> {
         if root.is_null() {
             self.refuse(Place::START, Why::NoServices);
             return None;
@@ -478,31 +500,39 @@ impl<'a> Reader<'a> {
             secrets,
             services: listed.iter().map(|(key, _)| key.name.to_string()).collect(),
         };
-        let services: Vec<Service> = listed
-            .iter()
-            .map(|(key, node)| service::read(self, &declared, key, node))
-            .collect();
+        let mut services = Vec::new();
+        let mut clear = Vec::new();
+        let mut owners = Vec::new();
+        for (index, (key, node)) in listed.iter().enumerate() {
+            let before = self.refusals.doubts();
+            services.push(service::read(self, &declared, key, node));
+            let doubted = self.refusals.doubts() > before;
+            clear.push(!doubted && !node.flawed && !key.repeated);
+            owners.resize(self.unclear.len(), index);
+        }
         let mut attached = services.iter().flat_map(|service| &service.networks);
         if attached.any(|attachment| attachment.name == default.name)
             && !networks.iter().any(|network| network.key == "default")
         {
             networks.push(default);
         }
-        service::check_together(self, &services);
+        service::check_together(self, &services, &owners, &mut clear);
         self.unique_names("volumes", volumes.iter().map(|v| (&v.name, v.line)));
         self.unique_names("networks", networks.iter().map(|n| (&n.name, n.line)));
-        let order = order::start_order(&services, &mut self.refusals);
+        let order = order::start_order(&services, &mut self.refusals, &mut clear);
         let mut notes = std::mem::take(&mut self.notes);
         notes.sort_by_key(|note| (note.line, note.column));
-        Some(Stack {
+        let stack = Stack {
             name: set,
+            name_at: section("name").map(|(_, node)| node.at),
             services,
             order,
             volumes,
             networks,
             contents,
             notes,
-        })
+        };
+        Some((stack, clear))
     }
 
     pub fn note(&mut self, at: Place, key: &'static str) {
@@ -520,9 +550,10 @@ impl<'a> Reader<'a> {
         &mut self,
         field: &'static str,
         names: impl Iterator<Item = (&'n String, usize)>,
-    ) {
+    ) -> Vec<usize> {
+        let mut twice = Vec::new();
         let mut seen = HashMap::new();
-        for (name, line) in names.filter(|(name, _)| !name.is_empty()) {
+        for (index, (name, line)) in names.enumerate().filter(|(_, (name, _))| !name.is_empty()) {
             if let Some(first) = seen.insert(name, line) {
                 self.refusals.push(
                     Refusal::new(Place { line, column: 1 }, Why::DuplicateName)
@@ -530,8 +561,10 @@ impl<'a> Reader<'a> {
                         .with("name", name)
                         .with("first", first.to_string()),
                 );
+                twice.push(index);
             }
         }
+        twice
     }
 
     fn set_name(&mut self, node: Option<&Node>, default_name: &str) -> String {
@@ -617,6 +650,7 @@ impl<'a> Reader<'a> {
                 continue;
             }
             let mut given = None;
+            let mut named = !node.flawed && !key.repeated;
             let mut external = false;
             let options = if node.is_null() {
                 Vec::new()
@@ -625,7 +659,10 @@ impl<'a> Reader<'a> {
             };
             for (option, option_key, value) in options {
                 match option {
-                    "name" => given = self.text("name", value).map(|name| (value.at, name)),
+                    "name" => {
+                        given = self.text("name", value).map(|name| (value.at, name));
+                        named &= given.is_some();
+                    }
                     "external" => {
                         external = self.boolean("external", value).unwrap_or(false);
                         if external && !self.adopting {
@@ -656,7 +693,7 @@ impl<'a> Reader<'a> {
                 self.refuse_named(at, Why::ReservedNetwork, &name);
             }
             let fits = self.check_key(field, key) && !reserved && self.check_name(field, at, &name);
-            let name = if fits { name } else { String::new() };
+            let name = if fits && named { name } else { String::new() };
             out.push((key.name.to_string(), name, external, key.at.line));
         }
         out
@@ -698,13 +735,29 @@ impl<'a> Reader<'a> {
                 match option {
                     "file" => {
                         given += 1;
-                        source = self
-                            .stored_file(field, value)
-                            .map(|file| file.source(secret));
+                        let found = self.stored_file(field, value);
+                        if let Some(file) = found.filter(|file| secret && !file.secret) {
+                            self.refusals.push(
+                                Refusal::new(Place::START, Why::FileNotSecret)
+                                    .with("name", file.name)
+                                    .about(file.name),
+                            );
+                        }
+                        source = found.map(|file| file.source(secret));
                     }
                     "content" => {
                         given += 1;
-                        let Some(resolved) = self.resolve(field, value, true) else {
+                        let before = self.refusals.count();
+                        let resolved = self.resolve(field, value, !secret);
+                        let written = match &resolved {
+                            Some(resolved) => !resolved.text.is_empty() && !resolved.is_secret(),
+                            None => secret && self.refusals.take_back(before, Why::BadSubstitution),
+                        };
+                        if secret && written {
+                            self.refuse_named(value.at, Why::SecretInText, &key.name);
+                            continue;
+                        }
+                        let Some(resolved) = resolved else {
                             continue;
                         };
                         if resolved.text.len() > FILE_LIMIT {
@@ -742,6 +795,9 @@ impl<'a> Reader<'a> {
             if given > 1 {
                 self.refuse_named(key.at, Why::GivenTwice, &key.name);
             }
+            if given > 1 || node.flawed || key.repeated {
+                source = None;
+            }
             out.insert(key.name.to_string(), source);
         }
         out
@@ -764,7 +820,7 @@ impl<'a> Reader<'a> {
             Why::OutsidePath
         } else if matches!(name, "" | ".") || name.contains('/') {
             Why::NestedPath
-        } else if name.len() > 63 || name.chars().any(char::is_control) {
+        } else if !scalar::is_file_name(name) {
             Why::BadPath
         } else {
             return Some(name.to_owned());
