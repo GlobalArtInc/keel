@@ -238,8 +238,8 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
                 </a>
               }
             </phx-banner>
-          } @else if (page.managerReason; as reason) {
-            <phx-banner class="partial" status="info">{{ t(reason) }}</phx-banner>
+          } @else if (page.managerReason) {
+            <phx-banner class="partial" status="info">{{ t(page.managerReason) }}</phx-banner>
           }
 
           @switch (tab()) {

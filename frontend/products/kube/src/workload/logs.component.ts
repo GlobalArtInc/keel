@@ -112,8 +112,8 @@ function boundsOf(period: KeelLogPeriod): Bounds {
               <span class="why">{{ because }}</span>
             }
           </phx-banner>
-        } @else if (endedBecause(); as because) {
-          <phx-banner class="notice ended" status="warning">{{ because }}</phx-banner>
+        } @else if (endedBecause()) {
+          <phx-banner class="notice ended" status="warning">{{ endedBecause() }}</phx-banner>
         }
         @if (lines(); as lines) {
           <keel-log
