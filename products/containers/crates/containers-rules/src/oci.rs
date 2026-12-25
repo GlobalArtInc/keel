@@ -265,6 +265,7 @@ const REFUSING_ACTIONS: &[&str] = &[
 
 const NEVER_ALLOWED_CALLS: &[&str] = &[
     "acct",
+    "add_key",
     "bpf",
     "clock_settime",
     "delete_module",
@@ -278,6 +279,7 @@ const NEVER_ALLOWED_CALLS: &[&str] = &[
     "perf_event_open",
     "quotactl",
     "quotactl_fd",
+    "request_key",
     "settimeofday",
     "swapoff",
     "swapon",

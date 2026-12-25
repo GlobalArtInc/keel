@@ -110,6 +110,22 @@ impl Uses {
         }
         self.folders.insert(folder);
     }
+
+    pub(crate) fn add_path(&mut self, path: &str, writable: bool, facts: &Facts) {
+        match facts
+            .real_paths
+            .get(path)
+            .and_then(|real| HostPath::parse(real))
+        {
+            Some(real) => self.add_folder(real, writable, facts),
+            None => {
+                self.unresolved.insert(path.to_owned());
+            }
+        }
+        if let Some(folder) = HostPath::parse(path) {
+            self.add_folder(folder, writable, facts);
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]

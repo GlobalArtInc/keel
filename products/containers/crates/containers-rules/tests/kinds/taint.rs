@@ -2,11 +2,11 @@ use std::collections::BTreeSet;
 
 use keel_containers_rules::gate::{EngineOperation, Operation, allowed, allowed_on_engine};
 use keel_containers_rules::inspect::Engine;
-use keel_containers_rules::kind::{Bounds, Kind, Network};
+use keel_containers_rules::kind::{Bounds, Facts, Kind, Network};
 use keel_containers_rules::taint::{HostPath, Resource, Seen, Taint, Touched, Uses};
 use serde_json::{Value, json};
 
-use super::{bounds, docker, facts, network, path, read};
+use super::{bounds, docker, facts, network, numbered, path, read, set};
 
 fn seen(name: &str, kind: Kind, change: impl FnOnce(&mut Value)) -> Seen {
     let super::Snapshot {
@@ -477,4 +477,61 @@ fn podman_does_not_list_the_networks_it_is_born_with() {
         "it may stand in any"
     );
     assert_eq!(beside.neighbour(&alone), None);
+}
+
+#[test]
+fn the_default_bridge_is_renumbered_at_every_engine_start() {
+    let mut one = docker();
+    one.facts.networks = vec![numbered(&"2".repeat(64), "bridge")];
+    set(&mut one.inspect, "/HostConfig/NetworkMode", json!("bridge"));
+    let left = json!({ "bridge": { "NetworkID": "1".repeat(64) } });
+    set(&mut one.inspect, "/NetworkSettings/Networks", left);
+    assert_eq!(one.classify().kind, Kind::Foreign);
+    let seen = Seen::look(one.engine, &one.inspect, None, &one.facts);
+    let networks = &one.facts.networks;
+    let around = Taint::of(
+        std::slice::from_ref(&seen),
+        networks,
+        &Touched::default(),
+        &bounds(),
+    );
+    assert_eq!(around.neighbour(&seen), None);
+}
+
+#[test]
+fn a_folder_under_an_overlay_is_used() {
+    let mut inspect = read("podman-libpod/foreign-plain");
+    let volume = "/srv/containers/a/data:/x:O,upperdir=/opt/app/data/u";
+    inspect["Config"]["CreateCommand"] = json!(["podman", "run", "-v", volume, "x"]);
+    let look = |known: &Facts| Seen::look(Engine::PodmanLibpod, &inspect, None, known);
+    let mut touched = Touched::default();
+    touched.folders.insert(path("/srv/containers/a/data"));
+    let denied = |violator: &Seen| {
+        let around = taint(std::slice::from_ref(violator), &touched, &bounds());
+        assert!(around.folder(&path("/opt/app/data")).is_some());
+        let denied = around.may_start_foreign_violator(violator);
+        denied.expect_err("it reads what Keel wrote").resource
+    };
+    let mut known = facts(&inspect);
+    let unresolved = Resource::Folder("/opt/app/data/u".to_owned());
+    assert_eq!(denied(&look(&known)), unresolved);
+    for source in ["/srv/containers/a/data", "/opt/app/data/u"] {
+        known
+            .real_paths
+            .insert(source.to_owned(), source.to_owned());
+    }
+    let touched = Resource::Folder("/srv/containers/a/data".to_owned());
+    assert_eq!(denied(&look(&known)), touched);
+    for argument in [
+        "-itv/srv/containers/a/data:/x:O",
+        "--volume=/srv/containers/a/data:/x:O",
+    ] {
+        let mut inspect = inspect.clone();
+        inspect["Config"]["CreateCommand"] = json!(["podman", "run", argument, "x"]);
+        let uses = Seen::look(Engine::PodmanLibpod, &inspect, None, &known).uses;
+        assert!(
+            uses.folders.contains(&path("/srv/containers/a/data")),
+            "{argument}"
+        );
+    }
 }

@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::kind::{Reason, bare};
+use crate::kind::{Reason, SLICE, bare};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -258,14 +258,12 @@ const SHARED: &[Row] = &[
         Kept::Set,
         &[
             "AutoRemove",
-            "CgroupParent",
             "ConsoleSize",
             "ContainerIDFile",
             "Dns",
             "DnsOptions",
             "DnsSearch",
             "ExtraHosts",
-            "GroupAdd",
             "Init",
             "Links",
             "PublishAllPorts",
@@ -286,6 +284,16 @@ const SHARED: &[Row] = &[
             "UTSMode",
             "UsernsMode",
         ],
+    ),
+    row("HostConfig", Rule::Checked, Kept::Set, &["GroupAdd"]),
+    row(
+        "HostConfig",
+        Rule::Is(
+            &["/docker", "docker", "machine.slice", "system.slice", SLICE],
+            "containers.violation.cgroup_parent",
+        ),
+        Kept::Set,
+        &["CgroupParent"],
     ),
     row(
         "HostConfig",

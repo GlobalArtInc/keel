@@ -381,7 +381,7 @@ fn a_new_container_shows_only_what_keel_asked_for() {
     let refused = record(&one, &Described::new()).expect_err("nobody read the config");
     assert_eq!(refused[0].key, "containers.violation.unseen");
     for (pointer, value) in [
-        ("/HostConfig/CgroupParent", json!("web.slice")),
+        ("/HostConfig/CgroupParent", json!("system.slice")),
         ("/HostConfig/GroupAdd", json!(["adm"])),
         ("/HostConfig/OomScoreAdj", json!(-900)),
     ] {
@@ -456,4 +456,16 @@ fn a_network_tied_to_the_server_is_not_for_our_containers() {
         record(&one, &Described::new()).is_err(),
         "trust is not for the server"
     );
+}
+
+#[test]
+fn our_container_on_the_default_bridge_outlives_the_engine() {
+    let mut one = docker();
+    one.facts.bounds.accept_shared_ids = true;
+    set(&mut one.inspect, "/HostConfig/CapDrop", json!(["ALL"]));
+    let kept = record(&one, &Described::new()).expect("a container Keel made");
+    one.facts.networks = vec![numbered(&"2".repeat(64), "bridge")];
+    let verdict = classify(one.engine, &one.inspect, Some(&kept), &one.facts);
+    assert_eq!(verdict.kind, Kind::Own, "{verdict:#?}");
+    assert!(verdict.reasons.is_empty());
 }

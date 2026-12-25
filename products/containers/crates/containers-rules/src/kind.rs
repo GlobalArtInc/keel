@@ -12,7 +12,9 @@ pub(crate) const NO_NETWORK: &str = "none";
 
 pub(crate) const SERVER_NETWORK: &str = "host";
 
-const SLICE: &str = "keel-containers.slice";
+const DOCKER_NETWORKS: &[&str] = &["bridge", NO_NETWORK, SERVER_NETWORK];
+
+pub(crate) const SLICE: &str = "keel-containers.slice";
 
 const SAFE_NETWORK_OPTIONS: &[&str] = &[
     "com.docker.network.bridge.default_bridge",
@@ -569,6 +571,7 @@ impl<'a> Answer<'a> {
         self.spaces(facts, &mut reasons);
         self.capabilities(facts, &mut reasons);
         self.security(&mut reasons);
+        self.groups(&mut reasons);
         self.annotations(&mut reasons);
         self.devices(&mut reasons);
         self.mounts(&mut reasons);
@@ -713,6 +716,18 @@ impl<'a> Answer<'a> {
             Some(profile) => reasons
                 .push(Reason::new("containers.violation.apparmor").with("profile", brief(profile))),
             None => reasons.push(unknown("AppArmorProfile")),
+        }
+    }
+
+    fn groups(&self, reasons: &mut Vec<Reason>) {
+        match self.list("/HostConfig/GroupAdd") {
+            Ok(groups) => reasons.extend(
+                groups
+                    .into_iter()
+                    .filter(|group| is_root_group(group))
+                    .map(|group| Reason::new("containers.violation.group").with("group", group)),
+            ),
+            Err(reason) => reasons.push(reason),
         }
     }
 
@@ -977,9 +992,13 @@ impl<'a> Answer<'a> {
             .into_iter()
             .map(|(name, network)| {
                 let field = |name: &str| network.get(name).unwrap_or(&Value::Null);
+                let is_built_in = self.engine == Engine::Docker && DOCKER_NETWORKS.contains(&name);
                 Attachment {
                     name,
-                    id: text(field("NetworkID")).unwrap_or_default(),
+                    id: match is_built_in {
+                        true => "",
+                        false => text(field("NetworkID")).unwrap_or_default(),
+                    },
                     address: field("IPAMConfig"),
                     aliases: list(field("Aliases")),
                 }
@@ -1013,7 +1032,7 @@ impl<'a> Answer<'a> {
             || [NO_NETWORK, SERVER_NETWORK].contains(&mode);
         (!is_told).then(|| match mode {
             "" => dotted(NETWORKS),
-            mode => mode.to_owned(),
+            mode => format!("HostConfig.NetworkMode={mode}"),
         })
     }
 
@@ -1187,14 +1206,19 @@ impl<'a> Answer<'a> {
                 }
                 continue;
             };
-            match facts.real_paths.get(path).map(|real| HostPath::parse(real)) {
-                Some(Some(real)) => uses.add_folder(real, writable, facts),
-                Some(None) | None => {
-                    uses.unresolved.insert(path.to_owned());
-                }
+            uses.add_path(path, writable, facts);
+        }
+        let Ok(command) = self.list("/Config/CreateCommand") else {
+            uses.unresolved.insert("Config.CreateCommand".to_owned());
+            return uses;
+        };
+        for Overlay { source, written } in command.into_iter().filter_map(overlaid) {
+            let is_volume = source.starts_with(|first: char| first.is_ascii_alphanumeric());
+            if !is_volume {
+                uses.add_path(source, false, facts);
             }
-            if let Some(folder) = HostPath::parse(path) {
-                uses.add_folder(folder, writable, facts);
+            for path in written {
+                uses.add_path(path, true, facts);
             }
         }
         uses
@@ -1377,10 +1401,42 @@ pub(crate) fn sysctl(name: &str) -> Option<Reason> {
     (!inside).then(|| Reason::new("containers.violation.sysctl").with("name", name))
 }
 
+struct Overlay<'a> {
+    source: &'a str,
+    written: Vec<&'a str>,
+}
+
+fn overlaid(argument: &str) -> Option<Overlay<'_>> {
+    let mut parts = argument.split(':');
+    let first = parts.next()?;
+    let options: Vec<&str> = parts.skip(1).flat_map(|part| part.split(',')).collect();
+    if !options.contains(&"O") {
+        return None;
+    }
+    let value = match first.strip_prefix('-') {
+        Some(long) if long.starts_with('-') => long.split_once('='),
+        Some(short) => short.split_once('v'),
+        None => Some(("", first)),
+    };
+    let source = value.map_or(argument, |(_, source)| source.trim_start_matches('='));
+    let written = options
+        .into_iter()
+        .filter_map(|option| {
+            option
+                .strip_prefix("upperdir=")
+                .or_else(|| option.strip_prefix("workdir="))
+        })
+        .collect();
+    Some(Overlay { source, written })
+}
+
+fn is_root_group(group: &str) -> bool {
+    group == "root" || group.parse::<i64>() == Ok(0)
+}
+
 fn created_with(command: &[&str], reasons: &mut Vec<Reason>) {
     for (index, argument) in command.iter().enumerate() {
-        let mut options = argument.split(':').skip(2).flat_map(|part| part.split(','));
-        if options.any(|option| option == "O") {
+        if overlaid(argument).is_some() {
             reasons.push(
                 Reason::new("containers.violation.created_with").with("option", "--volume :O"),
             );
