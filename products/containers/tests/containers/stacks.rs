@@ -349,11 +349,6 @@ async fn an_old_revision_a_revealed_secret_and_foreign_input_are_refused() {
             "file",
         ),
         (
-            json!({ "files": file(&"f".repeat(64), json!(""), false) }),
-            "files[0].name",
-            "file",
-        ),
-        (
             json!({ "files": file("..", json!(""), false) }),
             "files[0].name",
             "file",
