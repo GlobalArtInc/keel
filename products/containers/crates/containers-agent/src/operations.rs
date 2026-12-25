@@ -317,7 +317,7 @@ fn file_of(id: &OperationId) -> String {
     format!("{id}{SUFFIX}")
 }
 
-fn seconds(time: SystemTime) -> u64 {
+pub(crate) fn seconds(time: SystemTime) -> u64 {
     time.duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()

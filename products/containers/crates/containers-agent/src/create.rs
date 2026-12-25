@@ -10,6 +10,7 @@ use keel_containers_rules::names::{
     AdoptedName, ContainerId, ContainerPath, Digest, FileName, Name, NetworkId, OperationId,
 };
 use keel_containers_rules::policy::ContainerIds;
+use keel_containers_rules::ports::Published;
 use keel_containers_rules::spec::{RecordedSpec, Spec, VolumeMount};
 use keel_containers_rules::taint::{HostPath, Seen, Uses};
 use serde::{Deserialize, Serialize};
@@ -63,6 +64,10 @@ pub(crate) struct Ready {
 impl Ready {
     pub(crate) fn engine_name(&self) -> &str {
         self.prepared.engine_name()
+    }
+
+    pub(crate) fn published(&self) -> Vec<Published> {
+        self.prepared.ports().to_vec()
     }
 
     pub(crate) fn recorded_spec(&self) -> RecordedSpec {
@@ -164,8 +169,9 @@ impl Server {
         if !refusals.is_empty() {
             return Err(refusals.into());
         }
+        let published = self.published(&request.spec.ports);
         if request.start {
-            self.ports_are_free(&self.published(&request.spec.ports), &[])?;
+            self.ports_are_free(&published, &[])?;
         }
         let image = self.image(look, &request.spec.image)?;
         let ids = self.new_ids(held)?;
@@ -179,6 +185,7 @@ impl Server {
                 image: image.digest.clone(),
                 spec: request.spec.without_secrets(),
                 files: Vec::new(),
+                published,
                 bound: None,
             },
             previous: None,
@@ -203,6 +210,7 @@ impl Server {
                 )?;
                 record.current.files = files;
                 record.current.spec = ready.recorded_spec();
+                record.current.published = ready.published();
                 containers.save(&held.guard, number, &record)?;
                 self.make(held, &ready)
             });

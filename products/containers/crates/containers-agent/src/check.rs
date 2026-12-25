@@ -48,14 +48,15 @@ impl Server {
                     self.folders().resolve(&folder.source)?;
                 }
                 self.store.files().verify(&made.files)?;
-                let published = self.published(&made.spec.ports);
+                let published = made.published.as_slice();
+                self.addresses_are_allowed(published)?;
                 let own = match container.is_running() {
-                    true => published.as_slice(),
+                    true => published,
                     false => &[],
                 };
-                self.ports_are_free(&published, own)?;
+                self.ports_are_free(published, own)?;
                 self.engine_is_closed(look)?;
-                self.guard_ports(look, &published)
+                self.guard_ports(look, published)
             }
         }
     }
@@ -69,6 +70,17 @@ impl Server {
             .iter()
             .map(|port| port.published(&self.policy))
             .collect()
+    }
+
+    fn addresses_are_allowed(&self, published: &[Published]) -> Result<(), Refused> {
+        let site = self.policy.site_address();
+        let moved = |port: &&Published| port.panel_only && port.address != site;
+        match published.iter().find(moved) {
+            Some(port) => {
+                Err(Refused::new("containers.failed.address_changed").with("address", port.address))
+            }
+            None => Ok(()),
+        }
     }
 
     pub(crate) fn ports_are_free(
@@ -96,7 +108,7 @@ impl Server {
     pub(crate) fn guard_ports(&self, look: &Look, published: &[Published]) -> Result<(), Refused> {
         let mut every = published.to_vec();
         for made in look.records.iter().flat_map(|one| one.container.all_made()) {
-            every.extend(self.published(&made.spec.ports));
+            every.extend(&made.published);
         }
         every.sort();
         every.dedup();

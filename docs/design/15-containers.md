@@ -176,6 +176,11 @@ stricter of the kind column and the last column applies.
 | `engine.restart` | only when no violator is closed by the reverse rule of section 6: a restart of the engine would bring it up past the ban. The screen warns that all containers stop |
 | `ports.apply` | **there is no such operation**, section 9 |
 
+The own containers are run by Keel. Whoever stops one on the server with `docker stop` or `podman
+stop` finds it up again within a minute, as far as its `restart` field allows: the record still says
+`want: running`, and the service takes the stop for a failure. A container stays down only after the
+`stop` of Keel. Foreign containers are not touched.
+
 These operations are absent on purpose: copying files into and out of a container, `exec` of an
 arbitrary command, `commit`, `build`, `load`, `rename`, and editing the settings of the engine.
 
@@ -305,6 +310,13 @@ catches it there.
 2. for every port of an own container on `site_address`, when that is not 127.0.0.1, everything that
    does not come from `panel_addresses` is dropped, the server itself included.
 
+The table is made from the addresses recorded with each container when it was created, recreated or
+adopted, and never from its description and the policy of today: the engine publishes a port where
+it was told to at the creation. After a change of `site_address` the ports of the containers made
+before stay closed at the old address to everyone but the panel, whether they run or not. Such a
+container is not started again (`containers.failed.address_changed`); recreating it moves it to the
+new address.
+
 - **The addresses of the panel are taken only from `agent.yaml` of this server.** Root writes them
   when the server is connected. An empty list refuses publication from this server. The frame of an
   operation has no such fields.
@@ -346,10 +358,11 @@ catches it there.
 
 | Path | Contents |
 |------|----------|
-| `containers/<number>.json` | the full engine id, name, stack, the description without secrets, `want: running` or `stopped`, the range of numbers, files, the previous container and digest |
+| `containers/<number>.json` | the full engine id, name, stack, the description without secrets, `want: running` or `stopped`, the range of numbers, files, the addresses its ports were published on, the previous container and digest |
 | `next.json` | the number of the next container and the place in the ranges to look from. Numbers are never given twice |
 | `touched.json` | the volumes and folders of section 6 |
 | `ops/<op>.json` | the operation, the mark of its arguments, the step, the outcome. Kept for 7 days |
+| `leads/<op>` | a file that whoever carries out an operation keeps locked with `flock` until the end |
 | `watch.json` | what the service keeps: the boot it has seen, the containers it still has to start after that boot, the problems it found |
 | `files/` | section 8; `files/<owner>/index.json` says which name of the owner is which file |
 | `key` | 32 random bytes, `0600`: the key of the marks of section 8 |
@@ -387,9 +400,19 @@ It, and not the restart policy of the engine, decides what starts after a reboot
   `restart: no`: they stay down, their record becomes `want: stopped`, and that is no problem. A
   restart of the engine does not bring them back either. A reboot is recognised by the `boot_id` of
   the kernel.
-- The service continues an update from its check onwards at once. The steps before the check belong
-  to the agent that began them: the service takes them over when nothing has moved for 60 seconds,
-  or at once after a reboot.
+- Whoever carries out an update holds `leads/<op>` while it works. The service takes over only an
+  update that nobody holds, at any step, and does so beside its pass, one update at a time: a long
+  stop delays neither the rules nor the containers that failed.
+- An update that a reboot has caught at its check starts the new container again and counts the 60
+  seconds from the beginning. While the server or the engine is being stopped an ended container
+  proves nothing, whatever its exit code.
+- An update or a way back that does not go on is tried again with the pauses above and becomes a
+  problem after five failures.
+- A container that does not start does not hold the others: it gets its own pause. The pass ends
+  early only when the engine does not answer or the state stays locked.
+- While `docker.service` or `keel-podman.service` is not active the service does not connect:
+  `docker.socket` would bring back a Docker that a person has stopped. No container is touched and
+  the server has the problem `containers.failed.engine_stopped`.
 - When `nft` refuses the rules, the service does not report ready and containers with ports do not
   start. A record that cannot be read leaves the table in place as it is.
 - While the server shuts down or the engine is being stopped, nothing is started.
@@ -521,6 +544,7 @@ policy:
           memory_max: 8GiB
           min_free: 10GiB
           id_range: { from: 700000000, to: 968435455 }
+          site_users: { from: 100000, to: 165535 }
           registries: any
           labels: []
           trusted_networks: []
@@ -538,10 +562,15 @@ policy:
 | `memory_max` | the memory limit of all own containers together |
 | `min_free` | the free space below which images are not downloaded |
 | `id_range` | the user numbers given to containers |
+| `site_users` | the user numbers of the accounts of the sites, a copy of `uid_range` of the policy; the only key without a default: a section without it does not load |
 | `registries` | `any`, or a list of registry names |
 | `labels` | further label name prefixes that are kept |
 | `trusted_networks` | networks that do not taint |
 | `allow` | only `cap:<name>` with `SETFCAP`, `NET_RAW`, `AUDIT_WRITE`, `IPC_LOCK` or `SYS_NICE` |
+
+`keel containers setup` writes `site_users` and corrects it when `uid_range` has changed; a policy
+without `uid_range` is refused. The service compares the two when it starts, and a difference is the
+problem `containers.failed.site_users` of the server, which names that command.
 
 A folder of a violator above the roots of `stacks` and `folders`, such as `/` or `/srv`, taints
 nothing (section 6): root who relies on those lists accepts this.
@@ -560,6 +589,13 @@ installed, and `--shared-ids=refuse|accept`. A repeat changes only what is missi
 with a restart of a running `keel-privileged.service`, so one cut short is made good. The section is
 put in as text, so every other byte of the file stays; a file laid out in another way is refused with
 the lines to add by hand.
+
+Podman 5.4 of Debian makes its storage, `/var/lib/containers/storage`, with the mode 0755, and the
+agent does not work over an open storage. The setup makes it before the first start of Podman, or
+closes an open one, as `root:root 0700`, when it installs Podman itself or the storage holds no
+container, image or volume. An open storage in use is left as it is: the setup stops before any
+change and prints the `chmod` to run. The service does not mend it either: it starts nothing and
+shows the problem `containers.failed.open_folder` of the server with the same command.
 
 The question it asks about Docker: the user numbers of containers and server are shared; may the
 panel create containers? A break-in into the panel then equals root on this server. "Yes" writes

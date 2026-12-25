@@ -102,6 +102,7 @@ pub fn made() -> Made {
         image: Digest::of(b"image"),
         spec: spec().without_secrets(),
         files: Vec::new(),
+        published: Vec::new(),
         bound: None,
     }
 }

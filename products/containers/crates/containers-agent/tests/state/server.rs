@@ -64,7 +64,8 @@ impl Disk {
     }
 }
 
-fn policy(section: Value) -> Policy {
+fn policy(mut section: Value) -> Policy {
+    section["site_users"] = json!({ "from": 100_000, "to": 165_535 });
     Policy::parse(&section).unwrap()
 }
 
@@ -89,7 +90,7 @@ fn a_folder_of_a_stack_is_made_once_and_left_as_it_is_found() {
     disk.make("/srv", 0o755);
     let store = disk.room.open();
     let lock = guard(&store);
-    let (host, policy) = (disk.host(), Policy::default());
+    let (host, policy) = (disk.host(), policy(json!({})));
     let folders = Folders::new(&store, &host, &policy);
     let ensure = || folders.ensure(&lock, &stack("shop"), &name("data"), inside(), None);
     let made = Placed {
@@ -146,7 +147,7 @@ fn a_link_on_the_way_to_a_folder_leads_nowhere() {
         let elsewhere = tempfile::tempdir().unwrap();
         disk.link(elsewhere.path(), linked);
         let store = disk.room.open();
-        let (host, policy) = (disk.host(), Policy::default());
+        let (host, policy) = (disk.host(), policy(json!({})));
         let refused = Folders::new(&store, &host, &policy).ensure(
             &guard(&store),
             &stack("shop"),
@@ -300,7 +301,7 @@ fn a_touched_folder_is_forgotten_when_neither_a_record_nor_the_disk_has_it() {
         uses.folders.insert(path.unwrap());
     }
     store.touched().add(&lock, &uses).unwrap();
-    let (host, policy) = (disk.host(), Policy::default());
+    let (host, policy) = (disk.host(), policy(json!({})));
     let folders = Folders::new(&store, &host, &policy);
     let forgotten = store.touched().forget_gone_folders(&lock, &folders);
     assert_eq!(forgotten.unwrap(), 1);

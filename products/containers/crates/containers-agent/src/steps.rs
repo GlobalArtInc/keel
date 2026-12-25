@@ -22,7 +22,7 @@ use crate::keys::Mark;
 use crate::lock::Guard;
 use crate::look::{Look, Watched, ids_of};
 use crate::mounts::volumes_of;
-use crate::operations::{Done, Failure, Operation, Outcome};
+use crate::operations::{Done, Failure, Operation, Outcome, seconds};
 use crate::refused::Refused;
 use crate::secrets::Secrets;
 use crate::server::{CHANGING, Held, READING, Server};
@@ -31,6 +31,7 @@ use crate::store::Entry;
 const HEALTHY_FOR: Duration = Duration::from_secs(60);
 const MOST_PATIENCE: Duration = Duration::from_secs(15 * 60);
 const DESCRIBED_WITHIN: Duration = Duration::from_secs(60);
+const LOOK_AGAIN: Duration = Duration::from_secs(5);
 const USUAL_GRACE: u64 = 10;
 const MOST_GRACE: u64 = 600;
 const NANO: u64 = 1_000_000_000;
@@ -267,13 +268,6 @@ pub(crate) fn goes_on(operation: &Operation) -> bool {
     Change::of(operation).is_some() && operation.step.is_some()
 }
 
-pub(crate) fn is_driven(operation: &Operation) -> bool {
-    matches!(
-        Step::of(operation),
-        Ok(Step::Stop | Step::Rename | Step::Create | Step::Start)
-    )
-}
-
 fn broken() -> Refused {
     Refused::new("containers.failed.state").with("message", "the change has lost its containers")
 }
@@ -358,10 +352,33 @@ impl Server {
     }
 
     pub fn advance(&self, op: &OperationId, now: SystemTime) -> Result<Progress, Refused> {
-        match self.store.lead(op)? {
-            Some(_lead) => self.advance_with(op, now, &Given::default()),
+        match self.advance_unled(op, now)? {
+            Some(progress) => Ok(progress),
             None => self.standing(op),
         }
+    }
+
+    pub(crate) fn advance_unled(
+        &self,
+        op: &OperationId,
+        now: SystemTime,
+    ) -> Result<Option<Progress>, Refused> {
+        match self.store.lead(op)? {
+            Some(_lead) => self.advance_with(op, now, &Given::default()).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) fn check_anew(&self, guard: &Guard<'_>, now: SystemTime) -> Result<(), Refused> {
+        let operations = self.store.operations();
+        for op in self.unfinished_changes()? {
+            let operation = operations.get(&op)?;
+            let is_checked = |one: &Operation| matches!(Step::of(one), Ok(Step::Check));
+            if operation.as_ref().is_some_and(is_checked) && !self.is_led(&op) {
+                self.go(guard, &op, Step::Start, now)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn unfinished_changes(&self) -> Result<Vec<OperationId>, Refused> {
@@ -562,6 +579,7 @@ impl Server {
                 image: ready.digest.clone(),
                 spec: ready.recorded_spec(),
                 files: files.to_vec(),
+                published: ready.published(),
                 bound: None,
             }),
             former: None,
@@ -610,6 +628,7 @@ impl Server {
                 image: image.digest.clone(),
                 spec: request.spec.without_secrets(),
                 files: Vec::new(),
+                published: self.published(&request.spec.ports),
                 bound: None,
             },
             previous: None,
@@ -640,6 +659,7 @@ impl Server {
                 )?;
                 record.current.files = files;
                 record.current.spec = ready.recorded_spec();
+                record.current.published = ready.published();
                 Ok(containers.save(&held.guard, number, &record)?)
             });
         if let Err(refused) = taken {
@@ -969,6 +989,10 @@ impl Server {
         let client = self.connect()?;
         let id = underway.successor_id()?.ok_or_else(broken)?;
         let inspect = client.containers(READING).inspect(id)?;
+        if !inspect.typed.state.running && self.is_going_down(client.kind())? {
+            let until = seconds(now) + LOOK_AGAIN.as_secs();
+            return Ok(Progress::Waiting { until });
+        }
         let since = SystemTime::UNIX_EPOCH + Duration::from_secs(operation.changed);
         let must_stay = underway.change == Change::Adopt && underway.pending.was_running;
         let may_end = !must_stay && underway.successor()?.spec.restart != Restart::Always;

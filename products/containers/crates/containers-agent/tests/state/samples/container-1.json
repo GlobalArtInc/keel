@@ -93,6 +93,16 @@
           "secret": false
         }
       ],
+      "published": [
+        {
+          "address": "127.0.0.1",
+          "server_port": 18080,
+          "container_port": 2368,
+          "protocol": "tcp",
+          "panel_only": false,
+          "open": false
+        }
+      ],
       "bound": {
         "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "record": {
@@ -189,6 +199,16 @@
         "restart": "always"
       },
       "files": [],
+      "published": [
+        {
+          "address": "127.0.0.1",
+          "server_port": 18080,
+          "container_port": 2368,
+          "protocol": "tcp",
+          "panel_only": false,
+          "open": false
+        }
+      ],
       "bound": {
         "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "record": {
@@ -304,6 +324,16 @@
             "mark": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
             "size": 3,
             "secret": false
+          }
+        ],
+        "published": [
+          {
+            "address": "127.0.0.1",
+            "server_port": 18080,
+            "container_port": 2368,
+            "protocol": "tcp",
+            "panel_only": false,
+            "open": false
           }
         ],
         "bound": null

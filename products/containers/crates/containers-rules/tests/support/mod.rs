@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use keel_containers_rules::policy::Policy;
+use keel_containers_rules::policy::{Policy, PolicyError};
 use keel_containers_rules::refusal::Refusal;
 use keel_containers_rules::spec::Spec;
 use serde_json::{Value, json};
@@ -9,7 +9,15 @@ pub const DIGEST: &str = "sha256:4f1c09e2a92e4f1c09e2a92e4f1c09e2a92e4f1c09e2a92
 pub const OPERATION: &str = "01JFZ3QK5V8N2M4R6T7W9XYZAB";
 
 pub fn policy(section: Value) -> Policy {
-    Policy::parse(&section).expect("the policy loads")
+    parsed(section).expect("the policy loads")
+}
+
+pub fn parsed(mut section: Value) -> Result<Policy, PolicyError> {
+    if let Some(fields) = section.as_object_mut() {
+        let users = json!({ "from": 100_000, "to": 165_535 });
+        fields.entry("site_users").or_insert(users);
+    }
+    Policy::parse(&section)
 }
 
 pub fn spec(value: Value) -> Spec {

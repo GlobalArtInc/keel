@@ -26,10 +26,14 @@ fn the_machine_feeds_the_table_to_nft_and_reads_the_listeners_of_the_kernel() {
     let absent = "#!/bin/sh\necho 'Error: No such file or directory' >&2\nexit 1\n";
     let ending = "#!/bin/sh\n[ \"$1\" = is-active ] && echo deactivating || echo running\nexit 1\n";
     put(base, "usr/bin/systemctl", ending);
+    put(base, "whole/usr/bin/systemctl", "#!/bin/sh\necho active\n");
     for (place, nft) in [("whole", nft), ("failing", failing), ("absent", absent)] {
         put(base, &format!("{place}/usr/sbin/nft"), nft);
     }
-    let policy = json!({ "site_address": "10.20.0.5", "panel_addresses": ["10.20.0.1"] });
+    let policy = json!({
+        "site_address": "10.20.0.5", "panel_addresses": ["10.20.0.1"],
+        "site_users": { "from": 100_000, "to": 165_535 },
+    });
     let policy = Policy::parse(&policy).unwrap();
     let port = json!({ "server_port": 18080, "container_port": 80, "protocol": "tcp" });
     let port: Port = serde_json::from_value(port).unwrap();
@@ -47,6 +51,9 @@ fn the_machine_feeds_the_table_to_nft_and_reads_the_listeners_of_the_kernel() {
     assert!(!machine("absent").has_guards().unwrap());
     assert!(machine("nowhere").guard_ports(&ports).is_err());
     assert!(machine("").is_going_down(Kind::Docker).unwrap());
+    assert!(!machine("").is_engine_on(Kind::Docker).unwrap());
+    assert!(machine("whole").is_engine_on(Kind::Docker).unwrap());
+    assert!(machine("nowhere").is_engine_on(Kind::Docker).is_err());
 
     let line = |port: &str, state: &str| format!("   0: 0100007F:{port} 00000000:0000 {state} 0\n");
     let six = "   0: 00000000000000000000000000000000:0050 0:0000 0A 0\n";

@@ -7,9 +7,13 @@ on:
       - '.github/workflows/containers-stand.yml'
       - 'deploy/systemd/keel-containers.service'
       - 'deploy/systemd/keel-podman.service'
+      - 'deploy/agent.yaml'
       - 'deploy/uninstall.sh'
+      - 'crates/keel/**'
       - 'products/containers/src/**'
       - 'products/containers/crates/containers-agent/**'
+      - 'products/containers/crates/containers-engine/**'
+      - 'products/containers/crates/containers-rules/**'
   workflow_dispatch:
 
 permissions:

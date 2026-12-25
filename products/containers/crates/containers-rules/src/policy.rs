@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 use crate::names::{CapabilityName, Folder, LabelName, Name, Registry, is_plain_path, within};
 
 pub const IDS_PER_CONTAINER: u32 = 65_536;
+pub const SITE_USERS: &str = "site_users";
 pub const RESERVED_NETWORKS: [&str; 5] = ["bridge", "default", "host", "none", "podman"];
 
 const NEVER_TRUSTED_NETWORKS: [&str; 3] = ["default", "host", "none"];
@@ -54,6 +55,8 @@ pub enum PolicyError {
     NotAMap,
     #[error("the class containers has an unknown field {0}")]
     UnknownField(String),
+    #[error("the class containers has no field {0}; keel containers setup writes it")]
+    Missing(&'static str),
     #[error("{field} is not {expected}")]
     Value {
         field: String,
@@ -231,14 +234,15 @@ pub struct Policy {
     memory_max: u64,
     min_free: u64,
     id_range: IdRange,
+    site_users: Span,
     registries: Registries,
     labels: Vec<LabelName>,
     trusted_networks: BTreeSet<Name>,
     allow: BTreeSet<ExtraCapability>,
 }
 
-impl Default for Policy {
-    fn default() -> Self {
+impl Policy {
+    fn plain(site_users: Span) -> Self {
         Self {
             engine: EngineChoice::Auto,
             shared_ids: SharedIds::Refuse,
@@ -249,20 +253,23 @@ impl Default for Policy {
             memory_max: DEFAULT_MEMORY_MAX,
             min_free: DEFAULT_MIN_FREE,
             id_range: DEFAULT_IDS,
+            site_users,
             registries: Registries::Any,
             labels: Vec::new(),
             trusted_networks: BTreeSet::new(),
             allow: BTreeSet::new(),
         }
     }
-}
 
-impl Policy {
     pub fn parse(section: &Value) -> Result<Self, PolicyError> {
         let fields = section.as_object().ok_or(PolicyError::NotAMap)?;
-        let mut policy = Self::default();
+        let users = fields
+            .get(SITE_USERS)
+            .ok_or(PolicyError::Missing(SITE_USERS))?;
+        let mut policy = Self::plain(site_users(SITE_USERS, users)?);
         for (field, value) in fields {
             match field.as_str() {
+                SITE_USERS => {}
                 "engine" => policy.engine = engine(field, value)?,
                 "shared_ids" => policy.shared_ids = shared_ids(field, value)?,
                 "stacks" => policy.stacks = folder_path(field, value)?,
@@ -324,6 +331,10 @@ impl Policy {
 
     pub fn id_range(&self) -> IdRange {
         self.id_range
+    }
+
+    pub fn site_users(&self) -> Span {
+        self.site_users
     }
 
     pub fn registries(&self) -> &Registries {
@@ -506,6 +517,24 @@ fn size(field: &str, value: &Value) -> Result<u64, PolicyError> {
 fn id_range(field: &str, value: &Value) -> Result<IdRange, PolicyError> {
     const EXPECTED: &str =
         "a range { from, to } above 65535 and below 4294967295 whose length divides by 65536";
+    let (from, to) = ends(field, value, EXPECTED)?;
+    let range = IdRange { from, to };
+    if range.holds() {
+        Ok(range)
+    } else {
+        Err(wrong(field, EXPECTED))
+    }
+}
+
+fn site_users(field: &str, value: &Value) -> Result<Span, PolicyError> {
+    const EXPECTED: &str = "a range { from, to } above 0 and below 4294967295";
+    let (from, to) = ends(field, value, EXPECTED)?;
+    Span::new(from, to)
+        .filter(|_| from > 0 && to < u32::MAX)
+        .ok_or_else(|| wrong(field, EXPECTED))
+}
+
+fn ends(field: &str, value: &Value, expected: &'static str) -> Result<(u32, u32), PolicyError> {
     let mut ends = [None, None];
     for (name, end) in map(field, value)? {
         let place = match name.as_str() {
@@ -515,14 +544,9 @@ fn id_range(field: &str, value: &Value) -> Result<IdRange, PolicyError> {
         };
         ends[place] = end.as_u64().and_then(|end| u32::try_from(end).ok());
     }
-    let [Some(from), Some(to)] = ends else {
-        return Err(wrong(field, EXPECTED));
-    };
-    let range = IdRange { from, to };
-    if range.holds() {
-        Ok(range)
-    } else {
-        Err(wrong(field, EXPECTED))
+    match ends {
+        [Some(from), Some(to)] => Ok((from, to)),
+        _ => Err(wrong(field, expected)),
     }
 }
 

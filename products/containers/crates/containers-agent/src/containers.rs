@@ -3,6 +3,7 @@ use std::fmt;
 
 use keel_containers_rules::kind::Record;
 use keel_containers_rules::names::{AdoptedName, ContainerId, Digest, OperationId};
+use keel_containers_rules::ports::Published;
 use keel_containers_rules::spec::RecordedSpec;
 use serde::{Deserialize, Serialize};
 
@@ -78,6 +79,7 @@ pub struct Made {
     pub image: Digest,
     pub spec: RecordedSpec,
     pub files: Vec<HeldFile>,
+    pub published: Vec<Published>,
     pub bound: Option<Bound>,
 }
 

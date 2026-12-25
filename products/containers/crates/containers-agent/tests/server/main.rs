@@ -16,7 +16,7 @@ use fake::{DIGESTS, Fake, REMAP, REPOSITORY};
 use keel_containers_agent::{BusyPorts, Create, Paths, Refused, Server, System};
 use keel_containers_engine::Kind;
 use keel_containers_rules::names::{ContainerId, OperationId};
-use keel_containers_rules::policy::Policy;
+use keel_containers_rules::policy::{Policy, Span};
 use keel_containers_rules::ports::{Published, Taken};
 use nix::unistd::geteuid;
 use serde::de::DeserializeOwned;
@@ -31,6 +31,7 @@ struct Ports {
     guarded: Arc<Mutex<Vec<Published>>>,
     is_broken: Arc<AtomicBool>,
     is_ending: Arc<AtomicBool>,
+    is_off: Arc<AtomicBool>,
 }
 
 impl System for Ports {
@@ -59,6 +60,10 @@ impl System for Ports {
 
     fn has_guards(&self) -> Result<bool, String> {
         Ok(!self.guarded.lock().unwrap().is_empty())
+    }
+
+    fn is_engine_on(&self, _: Kind) -> Result<bool, String> {
+        Ok(!self.is_off.load(Ordering::SeqCst))
     }
 
     fn is_going_down(&self, _: Kind) -> Result<bool, String> {
@@ -135,7 +140,12 @@ impl Room {
         self.server_with(json!({ "engine": engine }))
     }
 
-    fn server_with(&self, policy: Value) -> Server {
+    fn server_with(&self, mut policy: Value) -> Server {
+        policy["site_users"] = json!({ "from": REMAP, "to": REMAP + 65_535 });
+        self.server_on(policy, Span::new(REMAP, REMAP + 65_535))
+    }
+
+    fn server_on(&self, policy: Value, uid_range: Option<Span>) -> Server {
         let paths = Paths {
             state: self.state(),
             base: self.base(),
@@ -144,7 +154,7 @@ impl Room {
             owner: geteuid().as_raw(),
         };
         let policy = Policy::parse(&policy).unwrap();
-        Server::open(policy, None, paths, Box::new(self.ports.clone())).unwrap()
+        Server::open(policy, uid_range, paths, Box::new(self.ports.clone())).unwrap()
     }
 
     fn kept(&self) -> String {

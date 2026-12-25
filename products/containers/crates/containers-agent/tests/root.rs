@@ -9,13 +9,18 @@ use keel_containers_agent::{
 use keel_containers_rules::names::{AdoptedName, Folder, Name};
 use keel_containers_rules::policy::Policy;
 use keel_containers_rules::ports::{Port, Published, TABLE};
-use serde_json::json;
+use serde_json::{Value, json};
 
 const STRANGER: u32 = 1000;
 
 fn make(path: &Path, mode: u32) {
     fs::create_dir(path).unwrap();
     fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
+}
+
+fn policy(mut section: Value) -> Policy {
+    section["site_users"] = json!({ "from": 100_000, "to": 165_535 });
+    Policy::parse(&section).unwrap()
 }
 
 #[test]
@@ -28,7 +33,7 @@ fn a_folder_belongs_to_the_number_the_container_runs_under() {
         .lock(Instant::now() + Duration::from_secs(10))
         .unwrap();
     make(&top.join("srv"), 0o755);
-    let (host, policy) = (Host::new(top, 0), Policy::default());
+    let (host, policy) = (Host::new(top, 0), policy(json!({})));
     let folders = Folders::new(&store, &host, &policy);
     let shop = AdoptedName::new("shop").unwrap();
     let inside = Inside { uid: 999, gid: 998 };
@@ -72,7 +77,7 @@ fn a_directory_of_a_stranger_is_neither_a_state_nor_a_way_to_a_folder() {
         make(&base.join(path), mode);
     }
     chown(base.join("opt/app"), Some(STRANGER), None).unwrap();
-    let policy = Policy::parse(&json!({ "folders": { "app": "/opt/app/data" } })).unwrap();
+    let policy = policy(json!({ "folders": { "app": "/opt/app/data" } }));
     let host = Host::new(base, 0);
     let store = Store::open(&top.join("other"), 0).unwrap();
     let refused = Folders::new(&store, &host, &policy).resolve(&Folder {
@@ -91,11 +96,10 @@ fn a_directory_of_a_stranger_is_neither_a_state_nor_a_way_to_a_folder() {
 #[test]
 #[ignore = "needs root"]
 fn the_kernel_takes_the_table_and_a_new_one_replaces_it_whole() {
-    let policy = json!({
+    let policy = policy(json!({
         "site_address": "10.20.0.5",
         "panel_addresses": ["10.20.0.1", "10.20.0.2", "fd00::1"],
-    });
-    let policy = Policy::parse(&policy).unwrap();
+    }));
     let port = |address: &str, protocol: &str| -> Published {
         let port: Port = serde_json::from_value(json!({
             "address": address, "server_port": 18080, "container_port": 80, "protocol": protocol,

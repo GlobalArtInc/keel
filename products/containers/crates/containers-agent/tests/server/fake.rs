@@ -33,6 +33,7 @@ pub struct World {
     pub spoil: Option<(&'static str, Value)>,
     pub crashing: Option<String>,
     pub refusing: Option<(&'static str, String)>,
+    pub silent: Option<String>,
     pub shares_ids: bool,
     pub is_podman: bool,
     pub started_early: bool,
@@ -108,6 +109,9 @@ impl Fake {
         let mut world = self.world();
         if method != "GET" {
             world.calls.push(format!("{method} {path}"));
+        }
+        if world.silent.as_ref().is_some_and(|silent| path == silent) {
+            return;
         }
         let is_cut = world.is_cut();
         if is_cut == Some(false) {

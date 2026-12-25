@@ -7,6 +7,8 @@ IMAGE=debian-13-genericcloud-amd64.qcow2
 BASE_URL=${STAND_BASE_URL:-https://cloud.debian.org/images/cloud/trixie/latest}
 CACHE=${STAND_CACHE:-$PWD/.cache}
 SSH_PORT=${STAND_SSH_PORT:-2222}
+OUTER_PORT=${STAND_OUTER_PORT:-2280}
+SITE_PORT=18080
 DISK=${STAND_DISK:-24G}
 MEM=${STAND_MEM:-4096}
 CPUS=${STAND_CPUS:-2}
@@ -31,7 +33,9 @@ checks/ as root, and collects their logs and inspect snapshots.
 setup-podman and setup-docker run no check of checks/. They need \$STAND_KEEL, a
 directory with the binaries keel and reboot, agent.yaml and uninstall.sh, prepare
 the machine with keel containers setup, make containers, reboot the machine and look
-at what came up: see reboot.sh.
+at what came up: see reboot.sh. 127.0.0.1:$OUTER_PORT is forwarded to the port of a
+container, and QEMU makes it come from 10.0.2.2: the address of the panel at first,
+a stranger after the panel has moved to another address.
 
 Each check prints result lines
 
@@ -124,7 +128,7 @@ boot() {
     -nographic -serial "file:$SERIAL" -display none \
     -drive "if=virtio,file=$OVERLAY,format=qcow2" \
     -drive "if=virtio,file=$SEED,format=raw" \
-    -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22" \
+    -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22,hostfwd=tcp:127.0.0.1:$OUTER_PORT-:$SITE_PORT" \
     -device virtio-net-pci,netdev=n0 \
     -pidfile "$PIDFILE" &
 }
@@ -169,6 +173,32 @@ phase_inside() {
     | tee -a "$OUT/transcript.log"
 }
 
+outside_answers() {
+  local said
+  said=$(timeout 5 bash -c "exec 3<>/dev/tcp/127.0.0.1/$OUTER_PORT && head -n 1 <&3") || true
+  [ "$said" = answers ]
+}
+
+outside_is_closed() { ! outside_answers; }
+
+from_outside() (
+  mkdir -p "$OUT/logs"
+  export STAND_LOG=$OUT/logs/outside.log
+  # shellcheck source=hack/containers-stand/lib.sh
+  . lib.sh
+  verdict C6 "$@" | tee -a "$WORK/outside.txt" "$OUT/transcript.log"
+)
+
+after_reboot() {
+  phase_inside after || return 1
+  from_outside "the port from another machine with the address of the panel" \
+    "open" "closed" outside_answers || return 1
+  phase_inside stranger || return 1
+  from_outside "the port from another machine that is not the panel" \
+    "closed" "open" outside_is_closed || return 1
+  phase_inside leave
+}
+
 run_setup() {
   local failed=0
   tar -C "$PWD" -cf - . | inside \
@@ -177,9 +207,12 @@ run_setup() {
   phase_inside before || failed=1
   if [ "$failed" -eq 0 ]; then
     reboot_inside
-    phase_inside after || failed=1
+    after_reboot || failed=1
   fi
   inside 'tar -C /root/stand/out -cf - .' </dev/null | tar -C "$OUT" -xf -
+  if [ -f "$WORK/outside.txt" ]; then
+    cat "$WORK/outside.txt" >>"$OUT/results.txt"
+  fi
   if [ "$failed" -ne 0 ]; then
     tail -n 60 "$OUT"/logs/*.log || true
     die "the check of the setup did not reach its end"

@@ -242,6 +242,14 @@ impl Server {
             for container in bound.iter().filter_map(|one| look.find(one.id.as_str())) {
                 self.may_remove(look, container)?;
             }
+            if !only_previous && entry.container.want != Want::Stopped {
+                let record = ContainerRecord {
+                    want: Want::Stopped,
+                    ..entry.container.clone()
+                };
+                let containers = self.store.containers();
+                containers.save(&held.guard, entry.number, &record)?;
+            }
             for one in bound {
                 stop(look, one.id.as_str(), Duration::from_secs(GRACE.into()))?;
                 remove(look, one.id.as_str())?;

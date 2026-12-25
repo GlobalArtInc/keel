@@ -46,7 +46,10 @@ struct Live {
 impl Live {
     fn open() -> Self {
         let engine = std::env::var("KEEL_TEST_ENGINE").expect("KEEL_TEST_ENGINE");
-        let policy = Policy::parse(&json!({ "engine": engine })).unwrap();
+        let policy = Policy::parse(
+            &json!({ "engine": engine, "site_users": { "from": 100_000, "to": 165_535 } }),
+        )
+        .unwrap();
         let server = Server::open(policy, None, Paths::default(), Box::new(Nothing)).unwrap();
         server.recover(SystemTime::now()).unwrap();
         server.settle().unwrap();
