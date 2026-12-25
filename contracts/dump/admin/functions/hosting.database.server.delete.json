@@ -20,10 +20,6 @@
         },
         "minItems": 1,
         "maxItems": 100
-      },
-      "forget": {
-        "type": "boolean",
-        "default": false
       }
     },
     "required": [
