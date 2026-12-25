@@ -1,6 +1,6 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
-use keel_host::api::{HostExecutor, Origin, upstream_version};
+use keel_host::api::{HostExecutor, Origin, package_fact};
 
 use crate::{PRODUCT, database, login, server};
 
@@ -15,15 +15,14 @@ pub(crate) fn definition() -> ComponentDef {
 async fn facts(call: Call<()>) -> Result<ComponentFacts> {
     let host = call.require::<dyn HostExecutor>()?;
     let host = host.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
-    let mariadb = host.pkg().get("mariadb-server").await?;
+    let mariadb = host.pkg().get("mariadb-server").await;
     let mut servers = server::Entity::find();
-    if mariadb.is_none() {
+    if matches!(mariadb, Ok(None)) {
         servers = servers.filter(server::Column::Id.ne(server::LOCAL));
     }
     let servers = servers.count(call.db()).await?;
     let databases = database::Entity::find().count(call.db()).await?;
-    let mut facts = ComponentFacts::new()
-        .package("MariaDB", mariadb.as_deref().map(upstream_version))
+    let mut facts = package_fact(ComponentFacts::new(), "MariaDB", mariadb)
         .holds("hosting.database.component.servers", servers)
         .holds("hosting.database.component.databases", databases);
     if databases == 0 {

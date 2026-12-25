@@ -284,6 +284,69 @@ async fn the_components_screen_and_its_dialog_say_what_keeps_working() {
 }
 
 #[tokio::test]
+async fn what_a_component_holds_is_still_said_when_the_server_cannot_name_its_package() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = active_user(&harness, "alice").await;
+    data(
+        &harness
+            .call(
+                Who::A1,
+                SITE_CREATE,
+                json!({ "user": alice, "domain": "example.net" }),
+            )
+            .await,
+    );
+    site.silence("dpkg-query", true);
+    let database = ComponentFacts::new()
+        .holds("hosting.database.component.servers", 1)
+        .holds("hosting.database.component.databases", 0);
+    assert_eq!(gathered(&harness, "hosting.database").await, database);
+    let listed = harness
+        .call(
+            Who::Admin,
+            "keel.component.list",
+            json!({ "page": 1, "pageSize": 50 }),
+        )
+        .await;
+    let web = data(&listed)["data"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .find(|row| row["id"] == "hosting.site")
+        .expect("the web server");
+    assert_eq!(web["facts"], json!("1 site"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_hint_under_the_login_speaks_of_sites_only_while_the_web_server_is_on() {
+    let site = Site::new();
+    let harness = switched(&site).await;
+    let hint = async || {
+        let reply = harness
+            .call(Who::Reseller, "hosting.user.defaults", json!({}))
+            .await;
+        data(&reply)["loginHint"]
+            .as_str()
+            .expect("a hint")
+            .to_owned()
+    };
+    let home = "Home: /var/www/keel-panel-<login>";
+    let on = hint().await;
+    assert!(
+        on.ends_with(&format!(
+            "{home}, sites go to /var/www/keel-panel-<login>/<domain>"
+        )),
+        "{on}"
+    );
+    turn_off(&harness, &["hosting.site"]).await;
+    let off = hint().await;
+    assert!(off.ends_with(home), "{off}");
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_remote_database_server_counts_as_holding_when_the_local_one_is_not_installed() {
     let site = Site::new();
     fs::write(site.path("bin/dpkg-query"), "#!/bin/sh\nexit 1\n").expect("no package");

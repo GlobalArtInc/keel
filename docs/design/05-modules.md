@@ -312,7 +312,8 @@ r.contribute(
   needs stays off.
 - `facts` gathers what the page of components shows: the packages it runs on with their versions and
   how much of what it holds. It gets a reading call without `invoke`, so it asks the database and the
-  services and not other functions. [08-frontend.md](08-frontend.md) lists the keys that word a count.
+  services and not other functions. A package the server cannot tell about is logged and left out,
+  and the counts stay. [08-frontend.md](08-frontend.md) lists the keys that word a count.
 - The guard of a component is described in [02-functions.md](02-functions.md): people and their
   tokens no longer see or call its functions, while its data, its cron jobs, its tasks and the calls
   of other modules go on. A module asks `call.require::<dyn Components>()?.shown(key)` to leave

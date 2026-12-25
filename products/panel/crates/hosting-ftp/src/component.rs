@@ -1,6 +1,6 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::{EntityTrait, PaginatorTrait};
-use keel_host::api::{HostExecutor, Origin, upstream_version};
+use keel_host::api::{HostExecutor, Origin, package_fact};
 
 use crate::{PRODUCT, account};
 
@@ -16,9 +16,8 @@ pub(crate) fn definition() -> ComponentDef {
 async fn facts(call: Call<()>) -> Result<ComponentFacts> {
     let host = call.require::<dyn HostExecutor>()?;
     let host = host.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
-    let vsftpd = host.pkg().get("vsftpd").await?;
+    let vsftpd = host.pkg().get("vsftpd").await;
     let accounts = account::Entity::find().count(call.db()).await?;
-    Ok(ComponentFacts::new()
-        .package("vsftpd", vsftpd.as_deref().map(upstream_version))
+    Ok(package_fact(ComponentFacts::new(), "vsftpd", vsftpd)
         .holds("hosting.ftp.component.accounts", accounts))
 }

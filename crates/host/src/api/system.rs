@@ -162,6 +162,24 @@ pub fn upstream_version(version: &str) -> String {
         .to_owned()
 }
 
+pub fn package_fact(
+    facts: ComponentFacts,
+    name: &str,
+    installed: Result<Option<String>>,
+) -> ComponentFacts {
+    match installed {
+        Ok(version) => facts.package(name, version.as_deref().map(upstream_version)),
+        Err(error) => {
+            tracing::warn!(
+                package = name,
+                error = %error,
+                "the version of a package is not known; the facts of a component go without it"
+            );
+            facts
+        }
+    }
+}
+
 pub struct Packages<'a> {
     host: &'a Host<'a>,
 }

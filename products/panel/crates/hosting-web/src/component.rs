@@ -1,6 +1,6 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::{EntityTrait, PaginatorTrait};
-use keel_host::api::{HostExecutor, Origin, upstream_version};
+use keel_host::api::{HostExecutor, Origin, package_fact};
 
 use crate::{PRODUCT, site};
 
@@ -23,11 +23,9 @@ async fn facts(call: Call<()>) -> Result<ComponentFacts> {
     let host = call.require::<dyn HostExecutor>()?;
     let host = host.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
     let packages = host.pkg();
-    let nginx = packages.get("nginx").await?;
-    let php = packages.get("php-fpm").await?;
+    let nginx = packages.get("nginx").await;
+    let php = packages.get("php-fpm").await;
     let sites = site::Entity::find().count(call.db()).await?;
-    Ok(ComponentFacts::new()
-        .package("nginx", nginx.as_deref().map(upstream_version))
-        .package("PHP", php.as_deref().map(upstream_version))
-        .holds("hosting.site.component.sites", sites))
+    let facts = package_fact(ComponentFacts::new(), "nginx", nginx);
+    Ok(package_fact(facts, "PHP", php).holds("hosting.site.component.sites", sites))
 }
