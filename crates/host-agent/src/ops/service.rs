@@ -9,7 +9,7 @@ use crate::policy::{is_pattern, service_matches, tool};
 use crate::postgres::{self, Cluster, State};
 use crate::process;
 use crate::protocol::{ERROR_EXEC_FAILED, ERROR_RELOAD_FAILED, ERROR_VALIDATE_FAILED, Failure};
-use crate::software;
+use crate::software::{self, FAILED, SHOW_STANDING, Standing, starts_with_the_host};
 
 const SERVICE_SUFFIX: &str = ".service";
 const TIMESTAMP_UNIX: &str = "--timestamp=unix";
@@ -21,10 +21,7 @@ const MEMORY_CURRENT: &str = "MemoryCurrent";
 const ACTIVE_ENTER: &str = "ActiveEnterTimestamp";
 const UNIT_FILE_STATE: &str = "UnitFileState";
 const NOT_FOUND: &str = "not-found";
-const STANDING: &str = "--property=ActiveState,UnitFileState";
 const ACTIVE: &str = "active";
-const INACTIVE: &str = "inactive";
-const FAILED: &str = "failed";
 const UNKNOWN: &str = "unknown";
 const RELOAD: &str = "reload";
 const START: &str = "start";
@@ -301,21 +298,8 @@ fn described(name: &str, properties: &BTreeMap<&str, &str>) -> Value {
         "installed": installed,
         "memory": memory,
         "since": since,
-        "enabled": starts_with_the_host(properties),
+        "enabled": starts_with_the_host(properties.get(UNIT_FILE_STATE).copied()),
     })
-}
-
-fn starts_with_the_host(properties: &BTreeMap<&str, &str>) -> Option<bool> {
-    match properties.get(UNIT_FILE_STATE).copied() {
-        Some("enabled" | "enabled-runtime") => Some(true),
-        Some("disabled" | "masked" | "masked-runtime") => Some(false),
-        _ => None,
-    }
-}
-
-fn rests(properties: &BTreeMap<&str, &str>) -> bool {
-    properties.get(ACTIVE_STATE) == Some(&INACTIVE)
-        && starts_with_the_host(properties) == Some(false)
 }
 
 fn installed(call: &Call<'_>, entry: &str) -> Result<Vec<String>, Failure> {
@@ -367,7 +351,7 @@ pub(super) fn refresh(call: &Call<'_>, unit: &str) -> Result<bool, Failure> {
         return Ok(true);
     };
     match standing(call, unit) {
-        Ok(text) if blocks(&text).iter().any(rests) => {
+        Ok(Some(now)) if now.rests() => {
             tracing::info!(
                 unit,
                 "the unit is stopped and does not start with the host, so its reload is left out"
@@ -383,18 +367,14 @@ pub(super) fn refresh(call: &Call<'_>, unit: &str) -> Result<bool, Failure> {
 }
 
 fn settle(call: &Call<'_>, unit: &str) -> Result<(), Failure> {
-    let text = standing(call, unit)?;
-    let failed = blocks(&text)
-        .iter()
-        .any(|properties| properties.get(ACTIVE_STATE) == Some(&FAILED));
-    if failed {
+    if standing(call, unit)?.is_some_and(|now| now.state == FAILED) {
         systemctl(call, &["reset-failed"], unit)?;
     }
     Ok(())
 }
 
-fn standing(call: &Call<'_>, unit: &str) -> Result<String, Failure> {
-    answer(call, &["show", STANDING], unit)
+fn standing(call: &Call<'_>, unit: &str) -> Result<Option<Standing>, Failure> {
+    answer(call, &["show", SHOW_STANDING], unit).map(|shown| Standing::read(&shown))
 }
 
 fn systemctl(call: &Call<'_>, command: &[&str], unit: &str) -> Result<(), Failure> {

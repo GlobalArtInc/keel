@@ -37,12 +37,13 @@ const OP_PROGRESS: &str = "host.software.progress";
 pub(crate) const SUBCOMMAND: &str = "agent-software";
 const UNIT: &str = "keel-software";
 const UNIT_FILE: &str = "keel-software.service";
+pub(crate) const SHOW_STANDING: &str = "--property=ActiveState,UnitFileState";
 const ACTIVE_STATE: &str = "ActiveState=";
 const UNIT_FILE_STATE: &str = "UnitFileState=";
 const ACTIVE: &str = "active";
 const INACTIVE: &str = "inactive";
 const DEACTIVATING: &str = "deactivating";
-const FAILED: &str = "failed";
+pub(crate) const FAILED: &str = "failed";
 const LOCK_PATIENCE: Duration = Duration::from_secs(5 * 60);
 const UPDATE_LIMIT: Duration = Duration::from_secs(5 * 60);
 const APT_FLOOR: Duration = Duration::from_secs(30 * 60);
@@ -600,8 +601,29 @@ pub(crate) struct Standing {
 }
 
 impl Standing {
-    fn rests(&self) -> bool {
+    pub(crate) fn read(shown: &str) -> Option<Self> {
+        let property = |name: &str| {
+            shown
+                .lines()
+                .find_map(|line| line.trim().strip_prefix(name))
+                .filter(|value| !value.is_empty())
+        };
+        Some(Self {
+            state: property(ACTIVE_STATE)?.to_owned(),
+            starts: starts_with_the_host(property(UNIT_FILE_STATE)),
+        })
+    }
+
+    pub(crate) fn rests(&self) -> bool {
         self.state == INACTIVE && self.starts == Some(false)
+    }
+}
+
+pub(crate) fn starts_with_the_host(unit_file_state: Option<&str>) -> Option<bool> {
+    match unit_file_state {
+        Some("enabled" | "enabled-runtime") => Some(true),
+        Some("disabled" | "masked" | "masked-runtime") => Some(false),
+        _ => None,
     }
 }
 
@@ -611,18 +633,12 @@ pub(crate) fn standing(policy: &Policy, unit: &str) -> Result<Standing, Failure>
         systemctl,
         process::tool(
             systemctl,
-            ["show", "--property=ActiveState,UnitFileState", unit],
+            ["show", SHOW_STANDING, unit],
             &[],
             policy.timeout(tool::SYSTEMCTL),
         )?,
     )?;
-    let text = process::stdout(&output);
-    let property = |name: &str| {
-        text.lines()
-            .find_map(|line| line.trim().strip_prefix(name))
-            .filter(|value| !value.is_empty())
-    };
-    let state = property(ACTIVE_STATE).ok_or_else(|| {
+    Standing::read(&process::stdout(&output)).ok_or_else(|| {
         Failure::new(
             ERROR_EXEC_FAILED,
             format!(
@@ -631,15 +647,6 @@ pub(crate) fn standing(policy: &Policy, unit: &str) -> Result<Standing, Failure>
                 process::detail(systemctl, &output)
             ),
         )
-    })?;
-    let starts = match property(UNIT_FILE_STATE) {
-        Some("enabled" | "enabled-runtime") => Some(true),
-        Some("disabled" | "masked" | "masked-runtime") => Some(false),
-        _ => None,
-    };
-    Ok(Standing {
-        state: state.to_owned(),
-        starts,
     })
 }
 
