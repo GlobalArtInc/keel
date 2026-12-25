@@ -1,0 +1,472 @@
+use std::error::Error as StdError;
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::stream::{self, StreamExt, TryStreamExt};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
+use reqwest::redirect::Policy;
+use reqwest::{Method, Response};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use tokio::time::{Instant, timeout, timeout_at};
+use zeroize::Zeroizing;
+
+use crate::address::{Namespace, Path, Resource, Scope, Server};
+use crate::credential::{Bearer, Credential};
+use crate::error::{Error, clip, refused};
+use crate::model::Page;
+use crate::tls::{self, Authority};
+
+pub(crate) const JSON: &str = "application/json";
+pub(crate) const MERGE_PATCH: &str = "application/merge-patch+json";
+pub(crate) const STRATEGIC_PATCH: &str = "application/strategic-merge-patch+json";
+pub(crate) const APPLY_PATCH: &str = "application/apply-patch+yaml";
+pub(crate) const MANAGER: &str = "keel";
+const METADATA: &str = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1";
+const METADATA_KIND: &str = "PartialObjectMetadataList";
+const AGENT: &str = "keel-kube-client";
+const REVIEWS: Resource = Resource::new("authorization.k8s.io", "v1", "selfsubjectaccessreviews");
+const REVIEWS_AT_ONCE: usize = 8;
+const PAGE: &str = "500";
+const CONTINUE_CAP: usize = 16 << 10;
+const ERROR_BODY_CAP: usize = 256 << 10;
+const GONE: u16 = 410;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Limits {
+    pub connect: Duration,
+    pub answer: Duration,
+    pub idle: Duration,
+    pub silence: Duration,
+    pub follow_silence: Duration,
+    pub list: Duration,
+    pub body: usize,
+    pub values: usize,
+    pub list_bytes: usize,
+    pub list_items: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            connect: Duration::from_secs(5),
+            answer: Duration::from_secs(20),
+            idle: Duration::from_secs(20),
+            silence: Duration::from_secs(20),
+            follow_silence: Duration::from_secs(300),
+            list: Duration::from_secs(120),
+            body: 32 << 20,
+            values: 1_000_000,
+            list_bytes: 128 << 20,
+            list_items: 50_000,
+        }
+    }
+}
+
+pub struct Client {
+    pub(crate) wire: Arc<Wire>,
+}
+
+impl fmt::Debug for Client {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Client({})", self.wire.server)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Version {
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Access {
+    pub verb: String,
+    pub group: String,
+    pub resource: String,
+    pub subresource: Option<String>,
+    pub namespace: Option<Namespace>,
+}
+
+impl Access {
+    pub fn new(verb: &str, group: &str, resource: &str) -> Self {
+        Self {
+            verb: verb.to_owned(),
+            group: group.to_owned(),
+            resource: resource.to_owned(),
+            subresource: None,
+            namespace: None,
+        }
+    }
+
+    pub fn subresource(mut self, subresource: &str) -> Self {
+        self.subresource = Some(subresource.to_owned());
+        self
+    }
+
+    pub fn within(mut self, namespace: &Namespace) -> Self {
+        self.namespace = Some(namespace.clone());
+        self
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VersionAnswer {
+    git_version: String,
+}
+
+#[derive(Deserialize)]
+struct Review {
+    status: ReviewStatus,
+}
+
+#[derive(Deserialize)]
+struct ReviewStatus {
+    allowed: bool,
+}
+
+impl Client {
+    pub fn new(
+        server: Server,
+        authority: &Authority,
+        credential: Credential,
+    ) -> Result<Self, Error> {
+        Self::limited(server, authority, credential, Limits::default())
+    }
+
+    pub(crate) fn limited(
+        server: Server,
+        authority: &Authority,
+        credential: Credential,
+        limits: Limits,
+    ) -> Result<Self, Error> {
+        let tls = tls::config(authority, &credential).map_err(Error::Certificate)?;
+        let bearer = match &credential {
+            Credential::Token(token) => Some(Bearer::of(token).ok_or_else(|| {
+                Error::invalid("token", "the token is empty or holds foreign signs")
+            })?),
+            Credential::ClientCertificate { .. } => None,
+        };
+        let http = reqwest::Client::builder()
+            .user_agent(AGENT)
+            .tls_backend_preconfigured(tls)
+            .https_only(true)
+            .no_proxy()
+            .redirect(Policy::none())
+            .referer(false)
+            .retry(reqwest::retry::never())
+            .http1_only()
+            .connect_timeout(limits.connect)
+            .pool_idle_timeout(limits.idle)
+            .build()
+            .map_err(|_| Error::Unreachable {
+                sent: false,
+                text: "the connection cannot be set up".to_owned(),
+            })?;
+        Ok(Self {
+            wire: Arc::new(Wire {
+                http,
+                server,
+                bearer,
+                limits,
+            }),
+        })
+    }
+
+    pub fn server(&self) -> &Server {
+        &self.wire.server
+    }
+
+    pub async fn version(&self) -> Result<Version, Error> {
+        let answer: VersionAnswer = self.wire.read(Path::version()).await?;
+        Ok(Version {
+            text: clip(answer.git_version.trim_start_matches('v')),
+        })
+    }
+
+    pub async fn can_i(&self, accesses: &[Access]) -> Result<Vec<bool>, Error> {
+        let asked: Vec<Value> = accesses.iter().map(review).collect();
+        stream::iter(asked)
+            .map(|body| async move {
+                let call =
+                    Call::new(Method::POST, "create", Path::of(REVIEWS, None)).json(JSON, &body)?;
+                let review: Review = self.wire.decode(&self.wire.answer(call).await?)?;
+                Ok(review.status.allowed)
+            })
+            .buffered(REVIEWS_AT_ONCE)
+            .try_collect()
+            .await
+    }
+}
+
+fn review(access: &Access) -> Value {
+    let mut attributes = json!({
+        "verb": access.verb,
+        "group": access.group,
+        "resource": access.resource,
+    });
+    if let Some(subresource) = &access.subresource {
+        attributes["subresource"] = json!(subresource);
+    }
+    if let Some(namespace) = &access.namespace {
+        attributes["namespace"] = json!(namespace.as_str());
+    }
+    json!({
+        "apiVersion": "authorization.k8s.io/v1",
+        "kind": "SelfSubjectAccessReview",
+        "spec": { "resourceAttributes": attributes },
+    })
+}
+
+pub(crate) struct Call {
+    method: Method,
+    verb: &'static str,
+    path: Path,
+    accept: &'static str,
+    content: Option<(&'static str, Vec<u8>)>,
+}
+
+impl Call {
+    pub(crate) fn new(method: Method, verb: &'static str, path: Path) -> Self {
+        Self {
+            method,
+            verb,
+            path,
+            accept: JSON,
+            content: None,
+        }
+    }
+
+    pub(crate) fn accept(mut self, accept: &'static str) -> Self {
+        self.accept = accept;
+        self
+    }
+
+    pub(crate) fn json(mut self, kind: &'static str, body: &Value) -> Result<Self, Error> {
+        let body = serde_json::to_vec(body)
+            .map_err(|_| Error::invalid("body", "the request cannot be written as JSON"))?;
+        self.content = Some((kind, body));
+        Ok(self)
+    }
+}
+
+pub(crate) struct Wire {
+    http: reqwest::Client,
+    server: Server,
+    bearer: Option<Bearer>,
+    pub(crate) limits: Limits,
+}
+
+struct Budget {
+    until: Instant,
+    bytes: usize,
+    items: usize,
+}
+
+impl Wire {
+    pub(crate) async fn read<T: DeserializeOwned>(&self, path: Path) -> Result<T, Error> {
+        self.decode(&self.answer(Call::new(Method::GET, "get", path)).await?)
+    }
+
+    pub(crate) async fn read_if_allowed<T: DeserializeOwned>(
+        &self,
+        path: Path,
+    ) -> Result<Option<T>, Error> {
+        match self.read(path).await {
+            Ok(found) => Ok(Some(found)),
+            Err(Error::NotFound { .. } | Error::Forbidden { .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) async fn change(&self, call: Call) -> Result<(), Error> {
+        self.accepted(call, self.limits.answer).await.map(drop)
+    }
+
+    pub(crate) async fn answer(&self, call: Call) -> Result<Zeroizing<Vec<u8>>, Error> {
+        let until = Instant::now() + self.limits.answer;
+        let response = self.accepted(call, self.limits.answer).await?;
+        timeout_at(until, self.body(response, self.limits.body))
+            .await
+            .unwrap_or(Err(Error::Timeout { sent: true }))
+    }
+
+    pub(crate) async fn accepted(&self, call: Call, patience: Duration) -> Result<Response, Error> {
+        let asked = call.path.asked(call.verb);
+        let mut request = self
+            .http
+            .request(call.method, call.path.on(&self.server)?)
+            .header(ACCEPT, call.accept);
+        if let Some(bearer) = &self.bearer {
+            request = request.header(AUTHORIZATION, bearer.header());
+        }
+        if let Some((kind, body)) = call.content {
+            request = request.header(CONTENT_TYPE, kind).body(body);
+        }
+        let response = timeout(patience, request.send())
+            .await
+            .map_err(|_| Error::Timeout { sent: true })?
+            .map_err(|error| self.failed(&error))?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response);
+        }
+        let body = timeout(self.limits.answer, self.body(response, ERROR_BODY_CAP))
+            .await
+            .unwrap_or(Err(Error::Timeout { sent: true }))
+            .unwrap_or_default();
+        Err(refused(status, &body, asked, |text| {
+            clip(&self.scrubbed(text))
+        }))
+    }
+
+    pub(crate) fn failed(&self, error: &reqwest::Error) -> Error {
+        let sent = !error.is_connect();
+        if let Some(fault) = tls::fault(error) {
+            return Error::Certificate(fault);
+        }
+        if error.is_timeout() {
+            return Error::Timeout { sent };
+        }
+        let mut deepest: &(dyn StdError + 'static) = error;
+        while let Some(next) = tls::inner(deepest) {
+            deepest = next;
+        }
+        Error::Unreachable {
+            sent,
+            text: clip(&self.scrubbed(&deepest.to_string())),
+        }
+    }
+
+    fn scrubbed(&self, text: &str) -> Zeroizing<String> {
+        match &self.bearer {
+            Some(bearer) => bearer.scrub(text),
+            None => Zeroizing::new(text.to_owned()),
+        }
+    }
+
+    async fn body(&self, mut response: Response, cap: usize) -> Result<Zeroizing<Vec<u8>>, Error> {
+        let announced = response.content_length().unwrap_or_default();
+        let announced = usize::try_from(announced).unwrap_or(usize::MAX);
+        if announced > cap {
+            return Err(Error::TooLarge);
+        }
+        let mut body = Zeroizing::new(Vec::with_capacity(announced));
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|error| self.failed(&error))?
+        {
+            if body.len() + chunk.len() > cap {
+                return Err(Error::TooLarge);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(body)
+    }
+
+    pub(crate) async fn list<T: DeserializeOwned>(
+        &self,
+        scope: &Scope,
+        path: impl Fn(Option<&Namespace>) -> Path,
+    ) -> Result<Vec<T>, Error> {
+        self.pages(scope, path, JSON).await
+    }
+
+    pub(crate) async fn list_metadata<T: DeserializeOwned>(
+        &self,
+        scope: &Scope,
+        path: impl Fn(Option<&Namespace>) -> Path,
+    ) -> Result<Vec<T>, Error> {
+        self.pages(scope, path, METADATA).await
+    }
+
+    async fn pages<T: DeserializeOwned>(
+        &self,
+        scope: &Scope,
+        path: impl Fn(Option<&Namespace>) -> Path,
+        accept: &'static str,
+    ) -> Result<Vec<T>, Error> {
+        let mut budget = Budget {
+            until: Instant::now() + self.limits.list,
+            bytes: self.limits.list_bytes,
+            items: self.limits.list_items,
+        };
+        let mut found = Vec::new();
+        for namespace in scope.places() {
+            let mut walked = self.walk(|| path(namespace), accept, &mut budget).await;
+            if matches!(
+                walked,
+                Err(Error::Broken {
+                    status: Some(GONE),
+                    ..
+                })
+            ) {
+                walked = self.walk(|| path(namespace), accept, &mut budget).await;
+            }
+            found.extend(walked?);
+        }
+        Ok(found)
+    }
+
+    async fn walk<T: DeserializeOwned>(
+        &self,
+        path: impl Fn() -> Path,
+        accept: &'static str,
+        budget: &mut Budget,
+    ) -> Result<Vec<T>, Error> {
+        let mut found = Vec::new();
+        let mut next: Option<String> = None;
+        loop {
+            let mut path = path().query("limit", PAGE);
+            if let Some(next) = next.take() {
+                path = path.query("continue", next);
+            }
+            let call = Call::new(Method::GET, "list", path).accept(accept);
+            let body = timeout_at(budget.until, self.answer(call))
+                .await
+                .unwrap_or(Err(Error::Timeout { sent: true }))?;
+            budget.bytes = budget
+                .bytes
+                .checked_sub(body.len())
+                .ok_or(Error::TooLarge)?;
+            let page: Page<T> = self.decode(&body)?;
+            if accept == METADATA && page.kind.as_deref() != Some(METADATA_KIND) {
+                return Err(Error::broken(
+                    "the cluster sent whole objects instead of their names",
+                ));
+            }
+            let items = page.items.unwrap_or_default();
+            budget.items = budget
+                .items
+                .checked_sub(items.len())
+                .ok_or(Error::TooLarge)?;
+            found.extend(items);
+            next = page
+                .metadata
+                .and_then(|metadata| metadata.r#continue)
+                .filter(|next| !next.is_empty());
+            match &next {
+                None => return Ok(found),
+                Some(next) if next.len() > CONTINUE_CAP => {
+                    return Err(Error::broken("the mark of the next page is too long"));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+
+    pub(crate) fn decode<T: DeserializeOwned>(&self, body: &[u8]) -> Result<T, Error> {
+        let values = body
+            .iter()
+            .filter(|byte| matches!(byte, b',' | b'[' | b'{'))
+            .count();
+        if values > self.limits.values {
+            return Err(Error::TooLarge);
+        }
+        serde_json::from_slice(body)
+            .map_err(|_| Error::broken("the answer is not the object that was asked for"))
+    }
+}

@@ -1,0 +1,183 @@
+use chrono::{SecondsFormat, Utc};
+use reqwest::Method;
+use serde_json::json;
+
+use crate::address::{Name, Namespace, Path, Resource, Scope};
+use crate::client::{Call, Client, JSON, MANAGER, MERGE_PATCH, STRATEGIC_PATCH};
+use crate::error::Error;
+use crate::model::{
+    Event, Kind, Named, NamespaceEntry, Node, Pod, RawEvent, RawNode, RawPod, RawWorkload, Subject,
+    Workload,
+};
+
+pub(crate) const PODS: Resource = Resource::new("", "v1", "pods");
+const NAMESPACES: Resource = Resource::new("", "v1", "namespaces");
+const NODES: Resource = Resource::new("", "v1", "nodes");
+const EVENTS: Resource = Resource::new("", "v1", "events");
+const RESTARTED: &str = "kubectl.kubernetes.io/restartedAt";
+const RUNS_SHOWN: usize = 20;
+
+impl Client {
+    pub async fn namespaces(&self) -> Result<Vec<NamespaceEntry>, Error> {
+        let raw: Vec<Named> = self
+            .wire
+            .list(&Scope::All, |_| Path::of(NAMESPACES, None))
+            .await?;
+        Ok(raw.into_iter().map(NamespaceEntry::from).collect())
+    }
+
+    pub async fn nodes(&self) -> Result<Vec<Node>, Error> {
+        let raw: Vec<RawNode> = self
+            .wire
+            .list(&Scope::All, |_| Path::of(NODES, None))
+            .await?;
+        Ok(raw.into_iter().map(Node::from).collect())
+    }
+
+    pub async fn workloads(&self, kind: Kind, scope: &Scope) -> Result<Vec<Workload>, Error> {
+        let raw: Vec<RawWorkload> = self
+            .wire
+            .list(scope, |namespace| Path::of(kind.resource(), namespace))
+            .await?;
+        Ok(raw.into_iter().map(|raw| raw.read(kind)).collect())
+    }
+
+    pub async fn workload(
+        &self,
+        kind: Kind,
+        namespace: &Namespace,
+        name: &Name,
+    ) -> Result<Workload, Error> {
+        let raw: RawWorkload = self
+            .wire
+            .read(Path::of(kind.resource(), Some(namespace)).name(name))
+            .await?;
+        Ok(raw.read(kind))
+    }
+
+    pub async fn pods(
+        &self,
+        kind: Kind,
+        namespace: &Namespace,
+        name: &Name,
+    ) -> Result<Vec<Pod>, Error> {
+        let workload = self.workload(kind, namespace, name).await?;
+        let scope = Scope::Named([namespace.clone()].into());
+        let selector = if kind == Kind::CronJob {
+            match self.runs(&workload, &scope).await? {
+                Some(runs) => runs,
+                None => return Ok(Vec::new()),
+            }
+        } else {
+            workload
+                .selector
+                .ok_or_else(|| Error::broken("the workload does not say which pods belong to it"))?
+        };
+        let raw: Vec<RawPod> = self
+            .wire
+            .list(&scope, |namespace| {
+                Path::of(PODS, namespace).query("labelSelector", selector.as_str())
+            })
+            .await?;
+        Ok(raw.into_iter().map(Pod::from).collect())
+    }
+
+    async fn runs(&self, workload: &Workload, scope: &Scope) -> Result<Option<String>, Error> {
+        let mut jobs: Vec<RawWorkload> = self
+            .wire
+            .list(scope, |namespace| Path::of(Kind::Job.resource(), namespace))
+            .await?;
+        jobs.retain(|job| job.metadata.controlled_by(&workload.uid));
+        jobs.sort_by_key(|job| std::cmp::Reverse(job.metadata.creation_timestamp));
+        let names = jobs
+            .iter()
+            .take(RUNS_SHOWN)
+            .map(|job| Name::parse(&job.metadata.name))
+            .collect::<Result<Vec<_>, _>>()?;
+        let names: Vec<&str> = names.iter().map(Name::as_str).collect();
+        Ok((!names.is_empty()).then(|| format!("job-name in ({})", names.join(","))))
+    }
+
+    pub async fn events(
+        &self,
+        namespace: &Namespace,
+        subject: &Subject,
+    ) -> Result<Vec<Event>, Error> {
+        let (kind, name) = match subject {
+            Subject::Workload(kind, name) => (kind.as_str(), name),
+            Subject::Pod(name) => ("Pod", name),
+        };
+        let fields = format!("involvedObject.kind={kind},involvedObject.name={name}");
+        let scope = Scope::Named([namespace.clone()].into());
+        let raw: Vec<RawEvent> = self
+            .wire
+            .list(&scope, |namespace| {
+                Path::of(EVENTS, namespace).query("fieldSelector", fields.as_str())
+            })
+            .await?;
+        let mut events: Vec<Event> = raw.into_iter().map(Event::from).collect();
+        events.sort_by_key(|event| std::cmp::Reverse(event.last_at));
+        Ok(events)
+    }
+
+    pub async fn restart(
+        &self,
+        kind: Kind,
+        namespace: &Namespace,
+        name: &Name,
+    ) -> Result<(), Error> {
+        if matches!(kind, Kind::Job | Kind::CronJob) {
+            return Err(Error::invalid("kind", "this kind cannot be restarted"));
+        }
+        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+        let patch = json!({
+            "spec": { "template": { "metadata": { "annotations": { RESTARTED: now } } } },
+        });
+        let path = Path::of(kind.resource(), Some(namespace))
+            .name(name)
+            .query("fieldManager", MANAGER);
+        self.wire
+            .change(Call::new(Method::PATCH, "patch", path).json(STRATEGIC_PATCH, &patch)?)
+            .await
+    }
+
+    pub async fn scale(
+        &self,
+        kind: Kind,
+        namespace: &Namespace,
+        name: &Name,
+        replicas: u16,
+    ) -> Result<(), Error> {
+        if !matches!(kind, Kind::Deployment | Kind::StatefulSet) {
+            return Err(Error::invalid("kind", "this kind has no number of pods"));
+        }
+        let path = Path::of(kind.resource(), Some(namespace))
+            .name(name)
+            .part("scale")
+            .query("fieldManager", MANAGER);
+        let patch = json!({ "spec": { "replicas": replicas } });
+        self.wire
+            .change(Call::new(Method::PATCH, "patch", path).json(MERGE_PATCH, &patch)?)
+            .await
+    }
+
+    pub async fn delete_pod(
+        &self,
+        namespace: &Namespace,
+        name: &Name,
+        uid: &str,
+    ) -> Result<(), Error> {
+        if uid.is_empty() {
+            return Err(Error::invalid("uid", "the pod to delete is not named"));
+        }
+        let options = json!({
+            "apiVersion": "v1",
+            "kind": "DeleteOptions",
+            "preconditions": { "uid": uid },
+        });
+        let path = Path::of(PODS, Some(namespace)).name(name);
+        self.wire
+            .change(Call::new(Method::DELETE, "delete", path).json(JSON, &options)?)
+            .await
+    }
+}

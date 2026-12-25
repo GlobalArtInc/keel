@@ -1,0 +1,198 @@
+use std::process::Command;
+
+use serde_json::json;
+
+use super::server::{Ca, Cluster, PATIENT, Reply, TOKEN, client, name, shop, token};
+use crate::address::Server;
+use crate::client::Client;
+use crate::credential::{Credential, SecretText};
+use crate::error::{Error, Outcome};
+use crate::model::Kind;
+use crate::tls::{Authority, CertificateFault};
+
+fn version() -> Reply {
+    Reply::Json(200, json!({ "gitVersion": "v1.33.6" }))
+}
+
+#[tokio::test]
+async fn only_a_certificate_of_the_given_authority_for_the_given_name_is_accepted() {
+    let good = Cluster::start(|_| version());
+    assert_eq!(good.client().version().await.unwrap().text, "1.33.6");
+    let stranger = client(&good.address, &Ca::new(), token(), PATIENT);
+    let expired = |params: &mut rcgen::CertificateParams| {
+        params.not_before = rcgen::date_time_ymd(2020, 1, 1);
+        params.not_after = rcgen::date_time_ymd(2021, 1, 1);
+    };
+    let early = |params: &mut rcgen::CertificateParams| {
+        params.not_before = rcgen::date_time_ymd(2090, 1, 1);
+        params.not_after = rcgen::date_time_ymd(2091, 1, 1);
+    };
+    let bad = |host: &str, change: &dyn Fn(&mut rcgen::CertificateParams)| {
+        let ca = Ca::new();
+        let pair = ca.issue(host, change);
+        Cluster::with(ca, &pair, |_| version())
+    };
+    let other_name = bad("kubernetes.default.svc", &|_| {});
+    let other_address = bad("127.0.0.2", &|_| {});
+    let expired = bad("127.0.0.1", &expired);
+    let early = bad("127.0.0.1", &early);
+    for (client, cluster, fault) in [
+        (stranger, None, CertificateFault::UnknownIssuer),
+        (
+            other_name.client(),
+            Some(&other_name),
+            CertificateFault::WrongName,
+        ),
+        (
+            other_address.client(),
+            Some(&other_address),
+            CertificateFault::WrongName,
+        ),
+        (expired.client(), Some(&expired), CertificateFault::Expired),
+        (early.client(), Some(&early), CertificateFault::NotYetValid),
+    ] {
+        let error = client
+            .restart(Kind::Deployment, &shop(), &name("checkout"))
+            .await
+            .unwrap_err();
+        assert_eq!(error, Error::Certificate(fault));
+        assert_eq!(error.outcome(), Outcome::NotSent);
+        assert!(cluster.is_none_or(|cluster| cluster.seen().is_empty()));
+    }
+    assert_eq!(good.seen().len(), 1);
+}
+
+#[tokio::test]
+async fn the_key_reaches_the_cluster_and_nothing_it_points_to() {
+    let elsewhere = Cluster::start(|_| version());
+    let target = format!("{}/version", elsewhere.address);
+    let cluster = Cluster::start(move |seen| match seen.target.as_str() {
+        "/version" => version(),
+        _ => Reply::Raw(
+            format!("HTTP/1.1 307 Moved\r\nLocation: {target}\r\nContent-Length: 0\r\n\r\n")
+                .into_bytes(),
+        ),
+    });
+    let client = cluster.client();
+    client.version().await.unwrap();
+    let seen = cluster.seen();
+    assert_eq!(
+        seen[0].header("authorization"),
+        Some(format!("Bearer {TOKEN}").as_str())
+    );
+    let error = client
+        .restart(Kind::Deployment, &shop(), &name("checkout"))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::Broken {
+            status: Some(307),
+            ..
+        }
+    ));
+    assert_eq!(error.outcome(), Outcome::Refused);
+    assert!(elsewhere.seen().is_empty());
+}
+
+#[test]
+fn proxies_of_the_environment_are_ignored() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "tests::trust::the_key_reaches_the_cluster_and_nothing_it_points_to",
+        ])
+        .envs(
+            ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+                .map(|key| (key, "http://127.0.0.1:1")),
+        )
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{said}");
+    assert!(said.contains("1 passed"), "{said}");
+}
+
+#[tokio::test]
+async fn a_client_certificate_replaces_the_token() {
+    let cluster = Cluster::start(|_| version());
+    let pair = cluster.ca.issue("admin", |_| {});
+    let other = cluster.ca.issue("admin", |_| {});
+    let client = cluster.client_with(Credential::ClientCertificate {
+        cert: pair.cert.clone(),
+        key: SecretText::new(pair.key.clone()),
+    });
+    client.version().await.unwrap();
+    let seen = cluster.seen();
+    assert!(seen[0].certified);
+    assert_eq!(seen[0].header("authorization"), None);
+
+    let server = Server::parse(&cluster.address).unwrap();
+    let authority = Authority::from_pem(&cluster.ca.pem()).unwrap();
+    for (cert, key, fault) in [
+        (&pair.cert, &other.key, CertificateFault::ClientKey),
+        (&pair.cert, &pair.cert, CertificateFault::ClientKey),
+        (&pair.key, &pair.key, CertificateFault::ClientCertificate),
+    ] {
+        let credential = Credential::ClientCertificate {
+            cert: cert.clone(),
+            key: SecretText::new(key.clone()),
+        };
+        let refused = Client::new(server.clone(), &authority, credential).unwrap_err();
+        assert_eq!(refused, Error::Certificate(fault));
+    }
+}
+
+#[test]
+fn addresses_authorities_and_tokens_are_checked_before_any_connection() {
+    for (address, accepted) in [
+        ("https://198.51.100.80:6443", true),
+        ("https://[2001:db8::1]:6443/", true),
+        ("https://proxy.example.com/k8s/clusters/c-1", true),
+        ("http://198.51.100.80:6443", false),
+        ("https://admin:hunter2@198.51.100.80:6443", false),
+        ("https://198.51.100.80:6443/?token=hunter2", false),
+        ("https://198.51.100.80:6443/#hunter2", false),
+        ("198.51.100.80:6443", false),
+        ("", false),
+    ] {
+        match Server::parse(address) {
+            Ok(_) => assert!(accepted, "{address}"),
+            Err(error) => {
+                assert!(!accepted, "{address}");
+                assert!(!format!("{error:?}").contains("hunter2"));
+            }
+        }
+    }
+    let ca = Ca::new();
+    let pair = ca.issue("127.0.0.1", |_| {});
+    for refused in [
+        String::new(),
+        "nothing".to_owned(),
+        "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n".to_owned(),
+        format!("{}{}", ca.pem(), pair.key),
+    ] {
+        assert_eq!(
+            Authority::from_pem(&refused),
+            Err(CertificateFault::Authority)
+        );
+    }
+    let authority = Authority::from_pem(&ca.pem()).unwrap();
+    for token in [
+        "",
+        "two words",
+        "line\nbreak",
+        "\u{43a}\u{43b}\u{44e}\u{447}",
+    ] {
+        let refused = Client::new(
+            Server::parse("https://127.0.0.1:1").unwrap(),
+            &authority,
+            Credential::Token(SecretText::new(token)),
+        )
+        .unwrap_err();
+        assert!(matches!(refused, Error::Invalid { .. }), "{token:?}");
+        assert!(token.is_empty() || !format!("{refused:?}{refused}").contains(token));
+    }
+}

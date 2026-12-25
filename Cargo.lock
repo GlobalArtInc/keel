@@ -2661,6 +2661,23 @@ dependencies = [
 [[package]]
 name = "keel-kube-client"
 version = "0.8.0-rc.2"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "chrono",
+ "futures",
+ "insta",
+ "proptest",
+ "rcgen",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "thiserror",
+ "tokio",
+ "zeroize",
+]
 
 [[package]]
 name = "keel-panel"

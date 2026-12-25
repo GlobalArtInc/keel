@@ -1,0 +1,45 @@
+---
+source: products/kube/crates/kube-client/src/account.rs
+expression: "manifest(Level::Full, &Scope::All, false)"
+---
+kind: Namespace
+apiVersion: v1
+metadata:
+  name: keel-access
+  labels:
+    app.kubernetes.io/managed-by: keelkube
+---
+kind: ServiceAccount
+apiVersion: v1
+metadata:
+  name: keel
+  namespace: keel-access
+  labels:
+    app.kubernetes.io/managed-by: keelkube
+automountServiceAccountToken: false
+---
+kind: ClusterRoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: keel
+  labels:
+    app.kubernetes.io/managed-by: keelkube
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+- kind: ServiceAccount
+  name: keel
+  namespace: keel-access
+---
+kind: Secret
+apiVersion: v1
+metadata:
+  name: keel
+  namespace: keel-access
+  labels:
+    app.kubernetes.io/managed-by: keelkube
+  annotations:
+    kubernetes.io/service-account.name: keel
+type: kubernetes.io/service-account-token
