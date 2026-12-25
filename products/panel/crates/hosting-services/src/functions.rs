@@ -135,6 +135,7 @@ impl ListSource for ServiceSource {
 
     async fn fetch(&self, call: &Call<ListQuery>, _: &ListSpec) -> Result<Page<ServiceRow>> {
         let host = call.require::<dyn HostExecutor>()?;
+        let parts = call.require::<dyn Components>()?;
         let statuses = host
             .on(Origin::new(PRODUCT, call.principal(), call.request_id()))
             .services()
@@ -144,6 +145,9 @@ impl ListSource for ServiceSource {
         let search = query.search.trim().to_lowercase();
         let mut rows: Vec<ServiceRow> = statuses
             .into_iter()
+            .filter(|status| {
+                status.installed || component_of(&status.name).is_none_or(|part| parts.shown(part))
+            })
             .map(ServiceRow::of)
             .filter(|row| search.is_empty() || row.name.to_lowercase().contains(&search))
             .filter(|row| query.filters.iter().all(|filter| row.matches(filter)))
@@ -161,6 +165,18 @@ impl ListSource for ServiceSource {
         let start = (query.page as usize - 1).saturating_mul(size);
         let data = rows.into_iter().skip(start).take(size).collect();
         Ok(Page::new(data, total))
+    }
+}
+
+pub(crate) fn component_of(unit: &str) -> Option<&'static str> {
+    match unit {
+        "nginx" => Some("hosting.site"),
+        "named" | "bind9" => Some("dns"),
+        "postfix" | "dovecot" => Some("hosting.mail"),
+        "vsftpd" => Some("hosting.ftp"),
+        "mariadb" => Some("hosting.database"),
+        _ if unit.starts_with("php") && unit.ends_with("-fpm") => Some("hosting.site"),
+        _ => None,
     }
 }
 

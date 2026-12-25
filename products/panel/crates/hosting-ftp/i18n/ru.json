@@ -52,6 +52,14 @@
         "active": "Активен",
         "error": "Ошибка",
         "pending": "Ожидает"
+      },
+      "component": {
+        "title": "FTP-сервер",
+        "accounts": "учётных записей: {count}",
+        "accounts_one": "1 учётная запись",
+        "accounts_zero": "нет учётных записей",
+        "accounts_kept": "учётные записи FTP ({count}) продолжают работать",
+        "accounts_kept_one": "1 учётная запись FTP продолжает работать"
       }
     }
   }

@@ -39,31 +39,31 @@ struct UserProvision {
     #[schemars(extend("x-keel" = json!({ "level": "admin" }), "x-ui" = json!({ "control": "checkbox", "caption": "hosting.user.caption.mailLink", "help": "hosting.user.hint.mailLink", "helpFrom": "mailLinkHint" })))]
     mail_link: bool,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>", extend("x-ui" = json!({ "helpFrom": "sitesHint" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "component": "hosting.site" }), "x-ui" = json!({ "helpFrom": "sitesHint" })))]
     sites: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>", extend("x-ui" = json!({ "helpFrom": "databasesHint" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "component": "hosting.database" }), "x-ui" = json!({ "helpFrom": "databasesHint" })))]
     databases: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>", extend("x-ui" = json!({ "helpFrom": "databaseUsersHint" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "component": "hosting.database" }), "x-ui" = json!({ "helpFrom": "databaseUsersHint" })))]
     database_users: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>", extend("x-ui" = json!({ "helpFrom": "ftpAccountsHint" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "component": "hosting.ftp" }), "x-ui" = json!({ "helpFrom": "ftpAccountsHint" })))]
     ftp_accounts: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>", extend("x-ui" = json!({ "helpFrom": "mailDomainsHint" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "component": "hosting.mail" }), "x-ui" = json!({ "helpFrom": "mailDomainsHint" })))]
     mail_domains: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>", extend("x-ui" = json!({ "helpFrom": "mailboxesHint" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "component": "hosting.mail" }), "x-ui" = json!({ "helpFrom": "mailboxesHint" })))]
     mailboxes: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>", extend("x-ui" = json!({ "helpFrom": "dnsZonesHint" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "component": "dns" }), "x-ui" = json!({ "helpFrom": "dnsZonesHint" })))]
     dns_zones: Option<Option<u64>>,
     #[serde(default)]
     #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "hosting.user.caption.shell", "help": "hosting.user.hint.shell" })))]
     shell: bool,
     #[serde(default)]
-    #[schemars(with = "bool", extend("x-ui" = json!({ "control": "checkbox", "caption": "hosting.user.caption.certificates" })))]
+    #[schemars(with = "bool", extend("x-keel" = json!({ "component": "hosting.certificate" }), "x-ui" = json!({ "control": "checkbox", "caption": "hosting.user.caption.certificates" })))]
     certificates: Option<bool>,
     #[serde(default)]
     #[schemars(with = "bool", extend("x-ui" = json!({ "control": "checkbox", "caption": "hosting.user.caption.apiTokens" })))]
@@ -113,6 +113,7 @@ struct Nothing {}
 struct Defaults {
     shell: bool,
     mail_link: bool,
+    #[schemars(extend("x-keel" = json!({ "component": "hosting.certificate" })))]
     certificates: bool,
     api_tokens: bool,
     login_hint: Option<String>,

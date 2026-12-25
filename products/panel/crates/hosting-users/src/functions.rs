@@ -109,8 +109,8 @@ pub(crate) fn list(figures: Arc<Figures>) -> FunctionDef {
                 (crate::rows::SIGN_IN, Tone::Success),
                 (crate::rows::NO_SIGN_IN, Tone::Neutral),
             ]))
-            .column(Column::new("siteCount", ColumnType::Number))
-            .column(Column::new("databaseCount", ColumnType::Number))
+            .column(Column::new("siteCount", ColumnType::Number).component("hosting.site"))
+            .column(Column::new("databaseCount", ColumnType::Number).component("hosting.database"))
             .column(
                 Column::new("state", ColumnType::Status)
                     .map([

@@ -74,7 +74,7 @@
         "tls_path": "The certificate path {path} is not a plain absolute path",
         "unprepared": "The document root of the site could not be made; save the site again to retry",
         "user": "No such hosting user",
-        "user_busy": "The user still serves {sites} site(s); delete them first",
+        "user_busy": "The user still serves {sites} site(s); delete them first{note}",
         "user_gone": "The hosting user {user} of the site does not exist on the host",
         "user_pending": "The hosting user {user} is not ready yet"
       },
@@ -112,6 +112,14 @@
       "user": "Hosting user",
       "widget": {
         "title": "Sites"
+      },
+      "component": {
+        "title": "Web server",
+        "sites": "{count} sites",
+        "sites_one": "1 site",
+        "sites_zero": "no sites",
+        "sites_kept": "{count} sites keep working, their certificates are renewed",
+        "sites_kept_one": "1 site keeps working, its certificate is renewed"
       }
     }
   }

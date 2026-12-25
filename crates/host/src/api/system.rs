@@ -153,6 +153,15 @@ impl<'a> Services<'a> {
     }
 }
 
+pub fn upstream_version(version: &str) -> String {
+    let without_epoch = version.split_once(':').map_or(version, |(_, rest)| rest);
+    without_epoch
+        .split(['+', '-', '~'])
+        .next()
+        .unwrap_or(without_epoch)
+        .to_owned()
+}
+
 pub struct Packages<'a> {
     host: &'a Host<'a>,
 }
@@ -252,6 +261,13 @@ mod tests {
     use super::super::HostExecutor;
     use super::super::testing::{Recorder, origin};
     use super::*;
+
+    #[test]
+    fn an_upstream_version_drops_the_epoch_and_what_the_distribution_added() {
+        assert_eq!(upstream_version("2:8.4+96"), "8.4");
+        assert_eq!(upstream_version("8.2.29-1~deb13u1"), "8.2.29");
+        assert_eq!(upstream_version("1:2.4.1+dfsg1-6"), "2.4.1");
+    }
 
     #[tokio::test]
     async fn packages_and_quotas_send_the_arguments_of_the_catalogue_and_read_its_answers() {

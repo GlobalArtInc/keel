@@ -130,6 +130,7 @@
         "taken": "The name {name} is taken; the login becomes {login}"
       },
       "no_dns": "This installation has no DNS",
+      "dns_off": "DNS is turned off on this server",
       "no_secondary": "This installation has no secondary zones",
       "parent_refused": "The owner {parent} is skipped or blocked. Include the owner or skip this user",
       "part_off": "The part {part} is not chosen",

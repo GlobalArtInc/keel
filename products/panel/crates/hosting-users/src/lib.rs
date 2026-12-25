@@ -1,6 +1,7 @@
 pub mod api;
 mod asked;
 mod close;
+mod component;
 mod config;
 mod edit;
 mod files;
@@ -132,6 +133,7 @@ fn init(r: &mut Registrar) -> Result<()> {
             )
             .order(20),
         )
+        .contribute(component::definition())
         .contribute(lifecycle::contribution())
         .contribute(ConfigSection::new::<HostingConfig>(SECTION))
         .i18n("en", include_str!("../i18n/en.json"))

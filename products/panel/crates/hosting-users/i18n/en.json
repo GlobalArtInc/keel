@@ -70,7 +70,15 @@
       "upload": {
         "title": "Upload a file"
       },
-      "user": "Hosting user"
+      "user": "Hosting user",
+      "component": {
+        "title": "Files",
+        "homes": "{count} home directories",
+        "homes_one": "1 home directory",
+        "homes_zero": "no home directories",
+        "homes_kept": "{count} home directories stay as they are",
+        "homes_kept_one": "1 home directory stays as it is"
+      }
     },
     "user": {
       "account": "Account",
@@ -160,7 +168,8 @@
         "reserved": "The name {name} is reserved by the system or by Keel",
         "shared": "The transaction that settles a new user is still held in {holders} places",
         "text": "The text {key} is missing from the dictionaries",
-        "unchecked": "{name} changed while it was being retried; try again"
+        "unchecked": "{name} changed while it was being retried; try again",
+        "turned_off": "{name} is turned off, turn it on in Installation → Components to see them."
       },
       "ftpAccounts": "FTP accounts",
       "fullName": "Name",

@@ -9,6 +9,7 @@ use keel_host::api::{HostExecutor, Origin, ServiceStatus};
 use keel_system::notify::api::{ProblemSource, Raise, Severity};
 
 use crate::PRODUCT;
+use crate::functions::component_of;
 
 pub(crate) const DOWN: &str = "hosting.service.down";
 pub(crate) const ACTIVE: &str = "active";
@@ -30,6 +31,7 @@ struct Down {
 pub(crate) struct Watch {
     host: OnceLock<Arc<dyn HostExecutor>>,
     clock: OnceLock<Arc<dyn Clock>>,
+    parts: OnceLock<Arc<dyn Components>>,
 }
 
 impl Watch {
@@ -37,12 +39,14 @@ impl Watch {
         Self {
             host: OnceLock::new(),
             clock: OnceLock::new(),
+            parts: OnceLock::new(),
         }
     }
 
     pub(crate) fn attach(&self, ctx: &Context) -> Result<()> {
         let _ = self.host.set(ctx.require::<dyn HostExecutor>()?);
         let _ = self.clock.set(ctx.require::<dyn Clock>()?);
+        let _ = self.parts.set(ctx.require::<dyn Components>()?);
         Ok(())
     }
 
@@ -58,6 +62,13 @@ impl Watch {
             .await
     }
 
+    fn off(&self, unit: &str) -> bool {
+        self.parts
+            .get()
+            .zip(component_of(unit))
+            .is_some_and(|(parts, part)| !parts.shown(part))
+    }
+
     fn now(&self) -> Result<DateTime<Utc>> {
         self.clock
             .get()
@@ -67,10 +78,12 @@ impl Watch {
 }
 
 pub(crate) fn problems(watch: Arc<Watch>) -> ProblemSource {
+    let parts = Arc::clone(&watch);
     ProblemSource::new(DOWN, move |_| {
         let watch = Arc::clone(&watch);
         async move { down(watch.status().await?) }
     })
+    .silent_when(move |unit| parts.off(unit))
 }
 
 pub(crate) fn memory(watch: Arc<Watch>) -> StatCollector {

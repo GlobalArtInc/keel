@@ -1,4 +1,5 @@
 mod backup;
+mod component;
 mod config;
 mod functions;
 mod lifecycle;
@@ -88,6 +89,7 @@ fn init(r: &mut Registrar) -> Result<()> {
             .order(20),
         )
         .within(SITE_DELETE, lifecycle::forget_sites)
+        .contribute(component::definition())
         .contribute(lifecycle::contribution())
         .contribute(ConfigSection::new::<BackupConfig>(SECTION))
         .contribute(ops::pack_op())

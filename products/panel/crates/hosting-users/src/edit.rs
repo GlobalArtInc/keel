@@ -54,28 +54,28 @@ struct UserEdit {
     #[schemars(extend("x-keel" = json!({ "level": "reseller", "secret": true }), "x-ui" = json!({ "control": "password", "generate": true, "placeholder": "hosting.user.placeholder.newPassword", "help": "hosting.user.hint.newPassword", "helpFrom": "newPasswordHint" })))]
     password: Option<Secret>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "helpFrom": "sitesHint" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller", "component": "hosting.site" }), "x-ui" = json!({ "helpFrom": "sitesHint" })))]
     sites: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "helpFrom": "databasesHint" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller", "component": "hosting.database" }), "x-ui" = json!({ "helpFrom": "databasesHint" })))]
     databases: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "helpFrom": "databaseUsersHint" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller", "component": "hosting.database" }), "x-ui" = json!({ "helpFrom": "databaseUsersHint" })))]
     database_users: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "helpFrom": "ftpAccountsHint" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller", "component": "hosting.ftp" }), "x-ui" = json!({ "helpFrom": "ftpAccountsHint" })))]
     ftp_accounts: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "helpFrom": "mailDomainsHint" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller", "component": "hosting.mail" }), "x-ui" = json!({ "helpFrom": "mailDomainsHint" })))]
     mail_domains: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "helpFrom": "mailboxesHint" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller", "component": "hosting.mail" }), "x-ui" = json!({ "helpFrom": "mailboxesHint" })))]
     mailboxes: Option<Option<u64>>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "helpFrom": "dnsZonesHint" })))]
+    #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "level": "reseller", "component": "dns" }), "x-ui" = json!({ "helpFrom": "dnsZonesHint" })))]
     dns_zones: Option<Option<u64>>,
     #[serde(default)]
-    #[schemars(with = "bool", extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "control": "checkbox", "caption": "hosting.user.caption.certificates" })))]
+    #[schemars(with = "bool", extend("x-keel" = json!({ "level": "reseller", "component": "hosting.certificate" }), "x-ui" = json!({ "control": "checkbox", "caption": "hosting.user.caption.certificates" })))]
     certificates: Option<bool>,
     #[serde(default)]
     #[schemars(with = "bool", extend("x-keel" = json!({ "level": "reseller" }), "x-ui" = json!({ "control": "checkbox", "caption": "hosting.user.caption.apiTokens" })))]
@@ -141,7 +141,7 @@ struct Values {
     password_set: Option<String>,
     #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
     email: Option<String>,
-    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller", "component": "hosting.certificate" })))]
     certificates: Option<bool>,
     #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
     api_tokens: Option<bool>,

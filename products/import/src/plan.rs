@@ -56,6 +56,7 @@ pub(crate) const PASSWORD_NEW: &str = "import.plan.password.new";
 pub(crate) const PASSWORD_NONE: &str = "import.plan.password.none";
 pub(crate) const PART_OFF: &str = "import.plan.part_off";
 pub(crate) const NO_DNS: &str = "import.plan.no_dns";
+pub(crate) const DNS_OFF: &str = "import.plan.dns_off";
 pub(crate) const NO_SECONDARY: &str = "import.plan.no_secondary";
 pub(crate) const ZONE_EXISTS: &str = "import.plan.zone.exists";
 pub(crate) const ZONE_REPLICA_EXISTS: &str = "import.plan.zone.replica_exists";
@@ -71,7 +72,7 @@ pub(crate) const REPLICA_ROOT_OWNER: &str = "import.plan.replica.root_owner";
 pub(crate) const REPLICA_TRANSFER: &str = "import.plan.replica.transfer";
 
 #[cfg(test)]
-pub(crate) const KEYS: [&str; 27] = [
+pub(crate) const KEYS: [&str; 28] = [
     USER_ADMINISTRATOR,
     USER_RESELLER,
     USER_OWNS_NOTHING,
@@ -86,6 +87,7 @@ pub(crate) const KEYS: [&str; 27] = [
     PASSWORD_NONE,
     PART_OFF,
     NO_DNS,
+    DNS_OFF,
     NO_SECONDARY,
     ZONE_EXISTS,
     ZONE_REPLICA_EXISTS,
@@ -322,6 +324,7 @@ struct State {
     replica_ids: HashSet<String>,
     nameservers: Option<Vec<String>>,
     users_listed: bool,
+    dns_off: bool,
 }
 
 fn statement(sql: &str, values: Vec<SqlValue>) -> Statement {
@@ -484,7 +487,8 @@ impl State {
                     .account = Some(row.id);
             }
         }
-        if options.has(Part::Dns) {
+        state.dns_off = !call.require::<dyn Components>()?.shown("dns");
+        if options.has(Part::Dns) && !state.dns_off {
             state.read_dns(call, &wanted).await?;
         }
         Ok(state)
@@ -974,6 +978,12 @@ impl<'a> Planner<'a> {
                 vec![Stored::new(Severity::Info, PART_OFF).param("part", part.as_str())],
             ));
         }
+        if self.state.dns_off {
+            return Some(Verdict::of(
+                NOT_CARRIED,
+                vec![Stored::new(Severity::Info, DNS_OFF)],
+            ));
+        }
         if !listed {
             return Some(Verdict::of(
                 NOT_CARRIED,
@@ -1225,6 +1235,49 @@ mod tests {
                 .len(),
             256
         );
+    }
+
+    #[test]
+    fn a_zone_and_a_secondary_zone_are_not_carried_while_dns_is_off() {
+        let row = |kind| Row {
+            id: "01J".to_owned(),
+            kind,
+            key: "example.net".to_owned(),
+            parent: None,
+            name: "example.net".to_owned(),
+            ascii: "example.net".to_owned(),
+            choice: Choice::Import,
+            target_name: None,
+            blocked: false,
+            target: None,
+            applied_state: false,
+            owns: false,
+            same_digest: false,
+            gone: false,
+            level: None,
+            active: None,
+            nameservers: Vec::new(),
+            owner_unreadable: false,
+            shown: Shown {
+                action: None,
+                planned: None,
+                plan: Value::Null,
+            },
+        };
+        let rows = [row(Kind::Zone), row(Kind::Replica)];
+        let options = Options {
+            parts: vec![Part::Dns],
+            logins: Logins::default(),
+        };
+        let state = State {
+            dns_off: true,
+            ..State::default()
+        };
+        for verdict in Planner::new(&rows, &options, &state, "0123456789abcdef").run() {
+            assert_eq!(verdict.action, NOT_CARRIED);
+            let problems = serde_json::to_value(&verdict.problems).unwrap();
+            assert_eq!(problems[0]["key"], json!(DNS_OFF));
+        }
     }
 
     #[test]

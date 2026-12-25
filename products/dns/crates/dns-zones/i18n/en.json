@@ -350,6 +350,18 @@
         "pending": "Pending"
       },
       "template": "Template"
+    },
+    "component": {
+      "title": "DNS",
+      "zones": "{count} zones",
+      "zones_one": "1 zone",
+      "zones_zero": "no zones",
+      "zones_kept": "{count} zones are still served",
+      "zones_kept_one": "1 zone is still served",
+      "replicas": "{count} zones of other servers",
+      "replicas_one": "1 zone of another server",
+      "replicas_kept": "{count} zones of other servers are still served",
+      "replicas_kept_one": "1 zone of another server is still served"
     }
   }
 }

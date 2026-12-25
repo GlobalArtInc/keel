@@ -1,5 +1,6 @@
 mod backup;
 mod browse;
+mod components;
 mod dnssec;
 mod handover;
 mod health;

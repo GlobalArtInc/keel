@@ -1,7 +1,7 @@
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, TimeDelta, Utc};
 use keel::sdk::tokio::sync::Mutex;
-use keel_host::api::{HostExecutor, Origin};
+use keel_host::api::{HostExecutor, Origin, upstream_version};
 
 use crate::PRODUCT;
 
@@ -27,12 +27,19 @@ struct Nothing {}
 #[schemars(crate = "keel::sdk::schemars")]
 pub(crate) struct Software {
     kernel: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "component": "hosting.site" })))]
     nginx: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "component": "hosting.site" })))]
     php: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "component": "hosting.database" })))]
     mariadb: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "component": "hosting.mail" })))]
     postfix: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "component": "hosting.mail" })))]
     dovecot: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "component": "hosting.ftp" })))]
     vsftpd: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "component": "dns" })))]
     bind: Option<String>,
 }
 
@@ -40,7 +47,7 @@ impl Software {
     fn set(&mut self, key: &str, version: Option<String>) {
         match key {
             "nginx" => self.nginx = version,
-            "php" => self.php = version.map(series),
+            "php" => self.php = version.as_deref().map(upstream_version),
             "mariadb" => self.mariadb = version,
             "postfix" => self.postfix = version,
             "dovecot" => self.dovecot = version,
@@ -49,17 +56,6 @@ impl Software {
             _ => {}
         }
     }
-}
-
-fn series(version: String) -> String {
-    let without_epoch = version
-        .split_once(':')
-        .map_or(version.as_str(), |(_, rest)| rest);
-    without_epoch
-        .split(['+', '-', '~'])
-        .next()
-        .unwrap_or(without_epoch)
-        .to_owned()
 }
 
 #[derive(Default)]
@@ -113,16 +109,4 @@ pub(crate) fn get(cache: Arc<Cache>) -> FunctionDef {
             let cache = Arc::clone(&cache);
             async move { cache.read(&call).await }
         })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_metapackage_version_reads_as_the_series_it_pulls() {
-        assert_eq!(series("2:8.4+96".to_owned()), "8.4");
-        assert_eq!(series("8.2.29-1~deb13u1".to_owned()), "8.2.29");
-        assert_eq!(series("1:2.4.1+dfsg1-6".to_owned()), "2.4.1");
-    }
 }

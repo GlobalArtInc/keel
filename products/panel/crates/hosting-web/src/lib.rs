@@ -1,4 +1,5 @@
 pub mod api;
+mod component;
 mod config;
 mod figure;
 mod functions;
@@ -90,6 +91,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .default(LIMIT_DEFAULT)
                 .unlimited(true),
         )
+        .contribute(component::definition())
         .contribute(limit::usage())
         .contribute(figure::sites())
         .contribute(stats::sites(COUNT))

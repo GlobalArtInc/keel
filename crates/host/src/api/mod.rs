@@ -20,7 +20,7 @@ pub use files::{Attributes, Dest, Entry, FileContent, Files, Template};
 pub use info::{Capacity, Cpu, Disk, Load, SystemInfo, Ticks};
 pub use system::{
     Cron, CronJob, Limits, PackageChange, PackageChanges, Packages, Quota, QuotaReport,
-    ServiceState, ServiceStatus, Services, Usage, UserQuota,
+    ServiceState, ServiceStatus, Services, Usage, UserQuota, upstream_version,
 };
 
 #[async_trait]

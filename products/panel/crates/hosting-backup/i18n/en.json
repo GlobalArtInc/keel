@@ -86,6 +86,19 @@
         "active": "Ready",
         "error": "Error",
         "pending": "In progress"
+      },
+      "component": {
+        "title": "Site backups",
+        "backups": "{count} backups",
+        "backups_one": "1 backup",
+        "backups_zero": "no backups",
+        "schedules": "{count} schedules",
+        "schedules_one": "1 schedule",
+        "schedules_zero": "no schedules",
+        "schedules_kept": "scheduled backups are made",
+        "backups_kept": "{count} backups are kept",
+        "backups_kept_one": "1 backup is kept",
+        "schedules_kept_one": "scheduled backups are made"
       }
     }
   }

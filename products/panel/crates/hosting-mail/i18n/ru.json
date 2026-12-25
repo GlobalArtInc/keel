@@ -94,6 +94,18 @@
       },
       "menu": {
         "mail": "Почта"
+      },
+      "component": {
+        "title": "Почта",
+        "mailboxes": "почтовых ящиков: {count}",
+        "mailboxes_one": "1 почтовый ящик",
+        "mailboxes_zero": "нет почтовых ящиков",
+        "mailboxes_kept": "почтовые ящики ({count}) продолжают работать",
+        "mailboxes_kept_one": "1 почтовый ящик продолжает работать",
+        "domains": "почтовых доменов: {count}",
+        "domains_one": "1 почтовый домен",
+        "domains_kept": "почтовые домены ({count}) продолжают работать",
+        "domains_kept_one": "1 почтовый домен продолжает работать"
       }
     }
   }

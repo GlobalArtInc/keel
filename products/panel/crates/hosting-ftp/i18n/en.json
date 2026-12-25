@@ -52,6 +52,14 @@
         "active": "Active",
         "error": "Error",
         "pending": "Pending"
+      },
+      "component": {
+        "title": "FTP server",
+        "accounts": "{count} accounts",
+        "accounts_one": "1 account",
+        "accounts_zero": "no accounts",
+        "accounts_kept": "{count} FTP accounts keep working",
+        "accounts_kept_one": "1 FTP account keeps working"
       }
     }
   }

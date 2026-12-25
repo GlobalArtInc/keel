@@ -58,6 +58,7 @@ struct SiteCreate {
     #[schemars(pattern(PHP_PATTERN), extend("x-keel" = json!({ "options": PHP })))]
     php: Option<String>,
     #[serde(default)]
+    #[schemars(extend("x-keel" = json!({ "component": "dns" })))]
     dns_zone: bool,
     #[serde(default)]
     lets_encrypt: bool,
@@ -250,7 +251,7 @@ pub(crate) fn create(turn: Turn) -> FunctionDef {
                 .insert(tx)
                 .await?;
                 let invoke = |func: &str, params: Value| call.invoke(func, params);
-                if params.dns_zone {
+                if params.dns_zone && call.require::<dyn Components>()?.shown("dns") {
                     let dns = call.require::<dyn DnsProvider>()?;
                     let after = |hook: Deferred| call.after_commit(hook);
                     dns.add_zone(
