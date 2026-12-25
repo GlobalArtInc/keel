@@ -160,13 +160,15 @@
         "map": {
           "active": "success",
           "error": "danger",
-          "pending": "neutral"
+          "pending": "neutral",
+          "removing": "neutral"
         },
         "filter": {
           "options": [
             "pending",
             "active",
-            "error"
+            "error",
+            "removing"
           ]
         }
       },
