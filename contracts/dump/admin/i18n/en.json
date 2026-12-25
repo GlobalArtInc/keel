@@ -1393,16 +1393,61 @@
         }
       },
       "registry": {
+        "action": {
+          "check": "Check",
+          "create": "Add a registry"
+        },
         "column": {
+          "error": "Error",
           "host": "Address",
           "login": "Login"
         },
         "component": {
           "title": "Registries"
         },
+        "confirm": {
+          "delete": "The panel forgets the registry together with its login. The containers that are already running keep running, but a private image is no longer downloaded from it."
+        },
+        "create": {
+          "title": "Add a registry"
+        },
         "empty": "No registries yet",
+        "error": {
+          "certificate": "The panel does not trust the certificate of the registry",
+          "changed": "The registry was changed meanwhile. Open it again",
+          "exists": "The registry {host} is already here",
+          "forbidden": "The panel never connects to this address",
+          "host": "The address looks like docker.io or registry.example.com:5000, without https:// and without a path",
+          "login": "Enter the login, without a colon",
+          "login_elsewhere": "The registry sends logins to another address, and the panel does not hand the password over to it. Open the registry and type the password again to see which address it is",
+          "login_host": "The registry sends logins to {host}, and the panel does not hand the password over to it. If you trust {host}, name it in the field Login server",
+          "login_realm": "The registry sends logins to an address the panel cannot use: it takes only https:// with a host name",
+          "login_refused": "The registry does not accept this login and password",
+          "login_required": "The registry asks for a login and a password",
+          "name": "The name is empty or holds foreign signs",
+          "not_registry": "There is no image registry at this address",
+          "password": "Enter the password",
+          "retype": "Type the password again: the address or the login server has changed, and the old password is not sent to a new address",
+          "sealed": "The stored password of the registry cannot be opened. Type it again",
+          "unchecked": "The registry was not checked before it was saved",
+          "unreachable": "The registry does not answer"
+        },
+        "help": {
+          "host": "docker.io or registry.example.com:5000",
+          "kept": "Leave empty to keep the stored password; type it again when the address or the login server changes",
+          "login": "Leave empty to download only the images that are open to everyone",
+          "login_host": "Only for a registry that takes logins at another address: the host that may be given the password, such as gitlab.example.com",
+          "password": "Stored encrypted, never shown again"
+        },
+        "host": "Address",
         "list": {
           "title": "Registries"
+        },
+        "loginHost": "Login server",
+        "password": "Password",
+        "submit": "Check and save",
+        "update": {
+          "title": "Image registry"
         }
       },
       "volume": {

@@ -1,3 +1,5 @@
+mod registries;
+
 use keel::prelude::*;
 use keel::sdk::migrator::Migrations;
 use keel::sdk::sea_orm::{ConnectionTrait, DatabaseConnection};
@@ -97,7 +99,8 @@ async fn the_migrations_go_down_and_up_again() {
     let db = harness.db();
     assert_eq!(present(db).await, TABLES);
     for migrations in migrations().into_iter().rev() {
-        migrations.revert(db, 1).await.expect("the revert");
+        let steps = migrations.all().expect("the list").len();
+        migrations.revert(db, steps).await.expect("the revert");
     }
     assert!(present(db).await.is_empty());
     for migrations in migrations() {

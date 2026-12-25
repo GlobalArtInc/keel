@@ -161,6 +161,7 @@ pub(crate) mod registry {
         pub name: String,
         pub host: String,
         pub login: Option<String>,
+        pub login_host: Option<String>,
         #[serde(skip)]
         pub password_sealed: Option<String>,
         pub checked_at: Option<DateTimeUtc>,
