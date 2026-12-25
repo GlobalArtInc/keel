@@ -2,7 +2,13 @@ import { ApplicationRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, withComponentInputBinding } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
+import {
+  KeelBoot,
+  KeelCallError,
+  KeelClient,
+  KeelDescriptors,
+  KeelI18n,
+} from '@globalart/keel/client';
 import type { Action, Boot, Descriptor, Envelope } from '@globalart/keel/meta';
 import { KeelActionRunner, KeelNavigation, KeelScreenComponent } from '@globalart/keel/renderer';
 import { KeelMockClient } from '@globalart/keel/testing';
@@ -42,7 +48,13 @@ const PRUNE: Descriptor = {
 
 const MESSAGES = {
   keel: {
-    action: { save: 'Save', done: '{action} completed', retry: 'Retry' },
+    action: {
+      save: 'Save',
+      done: '{action} completed',
+      retry: 'Retry',
+      note_lost: 'Done, but its note could not be loaded: {reason}',
+    },
+    error: { function_not_found: 'No function {name}' },
     notice: { more: 'and {count} more' },
   },
   dns: { zone: { sweep: { title: 'Sweep' }, action: { prune: 'Prune' } } },
@@ -151,5 +163,20 @@ describe('what a form or an action did not do', () => {
     const prune: Action = { id: 'prune', role: 'button', function: 'dns.zone.prune' };
     await TestBed.inject(KeelActionRunner).run({ descriptor: SWEEP, action: prune, rows: [] });
     expect(shown()).toEqual(['c was left']);
+  });
+
+  it('a note that cannot be read after a success is a warning with the reason', async () => {
+    await setup(client(ok(['c was left'])));
+    const gone = new KeelCallError({
+      code: 'not_found',
+      key: 'keel.error.function_not_found',
+      params: { name: 'dns.zone.prune' },
+    });
+    jest.spyOn(TestBed.inject(KeelDescriptors), 'get').mockRejectedValue(gone);
+    const prune: Action = { id: 'prune', role: 'button', function: 'dns.zone.prune' };
+    await TestBed.inject(KeelActionRunner).run({ descriptor: SWEEP, action: prune, rows: [] });
+    expect(shown()).toEqual(['Done, but its note could not be loaded: No function dns.zone.prune']);
+    const [toast] = TestBed.inject(PhxToastService).toasts();
+    expect(toast.status).toBe('warning');
   });
 });

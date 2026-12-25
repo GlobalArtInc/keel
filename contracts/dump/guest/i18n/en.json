@@ -76,6 +76,7 @@
         "export": "Export",
         "finish": "Finish",
         "next": "Next",
+        "note_lost": "Done, but its note could not be loaded: {reason}",
         "refresh": "Refresh",
         "retry": "Retry",
         "save": "Save"

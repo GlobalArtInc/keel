@@ -20,6 +20,7 @@ import {
   CONFIRM_MANY_KEY,
   CONFIRM_NAME_KEY,
   CONFIRM_ONE_KEY,
+  NOTE_LOST_KEY,
   TARGET_KEY,
   describeError,
 } from '../messages';
@@ -269,7 +270,12 @@ export class KeelActionRunner {
         descriptor = await this.descriptors.get(func);
       } catch (error) {
         const failure = error instanceof KeelCallError ? error.error : unreachable(error);
-        this.toasts.danger(describeError(this.i18n, failure), { title: label });
+        const reason = describeError(this.i18n, failure);
+        this.toasts.warning(this.i18n.t(NOTE_LOST_KEY, { reason }), {
+          title: label,
+          timeout: 0,
+          closable: true,
+        });
         return;
       }
     }
