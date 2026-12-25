@@ -87,6 +87,7 @@ import {
 } from './messages';
 import { KeelNavigation } from './navigation';
 import { holdingSelection, passedSelection } from './selected';
+import { titleKeyOf } from './title';
 import {
   injectKeelViews,
   productOf,
@@ -464,7 +465,9 @@ export class KeelScreenComponent {
   private readonly heading = computed(() => {
     const state = this.state();
     const descriptor = 'descriptor' in state ? state.descriptor : null;
-    const title = descriptor?.ui?.title ?? ('view' in state ? state.view.title : undefined) ?? null;
+    const own = descriptor?.ui?.title ?? ('view' in state ? state.view.title : undefined) ?? null;
+    const loaded = state.phase === 'screen' || state.phase === 'view';
+    const title = loaded ? titleKeyOf(this.boot.menu(), this.func(), own) : own;
     return title === null ? null : this.i18n.t(title);
   });
   protected readonly failedHeading = computed(() => {
