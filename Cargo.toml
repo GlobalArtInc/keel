@@ -13,6 +13,7 @@ repository = "https://github.com/GlobalArtInc/keel"
 keel = { path = "crates/keel" }
 keel-client = { path = "crates/client" }
 keel-containers = { path = "products/containers" }
+keel-containers-agent = { path = "products/containers/crates/containers-agent" }
 keel-containers-compose = { path = "products/containers/crates/containers-compose" }
 keel-containers-engine = { path = "products/containers/crates/containers-engine" }
 keel-containers-rules = { path = "products/containers/crates/containers-rules" }
@@ -126,6 +127,9 @@ codegen-units = 1
 strip = true
 
 [profile.release.package.keel-containers]
+opt-level = "s"
+
+[profile.release.package.keel-containers-agent]
 opt-level = "s"
 
 [profile.release.package.keel-containers-compose]

@@ -1,0 +1,24 @@
+[package]
+name = "keel-containers-agent"
+description = "What the container side of the agent keeps and makes on the disk of a server: records, the lock, operations, ranges of user numbers, folders of stacks, settings files and secrets"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]
+keel-containers-engine = { workspace = true }
+keel-containers-rules = { workspace = true }
+rustix = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+nix = { workspace = true }
+proptest = { workspace = true }
+tempfile = { workspace = true }

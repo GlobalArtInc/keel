@@ -1,0 +1,85 @@
+use std::fs::{self, Permissions};
+use std::os::unix::fs::{PermissionsExt, chown};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use keel_containers_agent::{Error, Folders, Host, Inside, Remap, Store};
+use keel_containers_rules::names::{AdoptedName, Folder, Name};
+use keel_containers_rules::policy::Policy;
+use serde_json::json;
+
+const STRANGER: u32 = 1000;
+
+fn make(path: &Path, mode: u32) {
+    fs::create_dir(path).unwrap();
+    fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
+}
+
+#[test]
+#[ignore = "needs root"]
+fn a_folder_belongs_to_the_number_the_container_runs_under() {
+    let temporary = tempfile::tempdir().unwrap();
+    let top = temporary.path().canonicalize().unwrap();
+    let store = Store::open(&top.join("state"), 0).unwrap();
+    let lock = store
+        .lock(Instant::now() + Duration::from_secs(10))
+        .unwrap();
+    make(&top.join("srv"), 0o755);
+    let (host, policy) = (Host::new(top, 0), Policy::default());
+    let folders = Folders::new(&host, &policy);
+    let shop = AdoptedName::new("shop").unwrap();
+    let inside = Inside { uid: 999, gid: 998 };
+    let remap = Remap {
+        uid: 231_072,
+        gid: 300_000,
+    };
+    for (folder, remap, uid, gid) in [
+        ("plain", None, 999, 998),
+        ("moved", Some(remap), 232_071, 300_998),
+    ] {
+        let folder = Name::new(folder).unwrap();
+        let made = folders
+            .ensure(&lock, &shop, &folder, inside, remap)
+            .unwrap();
+        assert_eq!((made.uid, made.gid, made.mode), (uid, gid, 0o750));
+        let other = Inside { uid: 1, gid: 1 };
+        let found = folders.ensure(&lock, &shop, &folder, other, None).unwrap();
+        assert_eq!((found.uid, found.gid, found.made), (uid, gid, false));
+    }
+}
+
+#[test]
+#[ignore = "needs root"]
+fn a_directory_of_a_stranger_is_neither_a_state_nor_a_way_to_a_folder() {
+    let temporary = tempfile::tempdir().unwrap();
+    let top = temporary.path().canonicalize().unwrap();
+    let state = top.join("state");
+    make(&state, 0o700);
+    chown(&state, Some(STRANGER), None).unwrap();
+    let refused = Store::open(&state, 0);
+    assert!(matches!(refused, Err(Error::Open { uid: STRANGER, .. })));
+
+    let base = top.join("server");
+    for (path, mode) in [
+        ("", 0o755),
+        ("opt", 0o755),
+        ("opt/app", 0o700),
+        ("opt/app/data", 0o755),
+    ] {
+        make(&base.join(path), mode);
+    }
+    chown(base.join("opt/app"), Some(STRANGER), None).unwrap();
+    let policy = Policy::parse(&json!({ "folders": { "app": "/opt/app/data" } })).unwrap();
+    let host = Host::new(base, 0);
+    let refused = Folders::new(&host, &policy).resolve(&Folder {
+        stack: None,
+        folder: Name::new("app").unwrap(),
+    });
+    let Err(Error::Open { command, .. }) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(
+        command.as_deref(),
+        Some("chown root:root /opt/app && chmod go-w /opt/app")
+    );
+}

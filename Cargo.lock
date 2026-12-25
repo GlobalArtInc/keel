@@ -2334,6 +2334,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "keel-containers-agent"
+version = "0.8.0-rc.2"
+dependencies = [
+ "keel-containers-engine",
+ "keel-containers-rules",
+ "nix",
+ "proptest",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
 name = "keel-containers-compose"
 version = "0.8.0-rc.2"
 
