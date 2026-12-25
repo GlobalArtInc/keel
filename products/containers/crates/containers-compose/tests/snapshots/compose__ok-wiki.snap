@@ -4,6 +4,7 @@ expression: stack
 ---
 {
   "name": "wiki",
+  "name_at": null,
   "services": [
     {
       "name": "app",

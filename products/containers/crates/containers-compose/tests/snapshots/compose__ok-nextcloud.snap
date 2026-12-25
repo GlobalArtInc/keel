@@ -4,6 +4,10 @@ expression: stack
 ---
 {
   "name": "cloud",
+  "name_at": {
+    "line": 1,
+    "column": 7
+  },
   "services": [
     {
       "name": "app",

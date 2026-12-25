@@ -646,7 +646,9 @@ fn read_env_files(reader: &mut Reader<'_>, node: &Node, service: &mut Service) {
             missing: stored.is_none(),
             line: at.line,
         });
-        if let Some(file) = stored.filter(|_| !reader.refusals.stopped()) {
+        if reader.refusals.stopped() {
+            reader.refusals.doubt();
+        } else if let Some(file) = stored {
             for entry in env_entries(reader, at, file, &explicit, &mut above) {
                 let variable = EnvironmentVariable {
                     name: entry.name.clone(),
@@ -752,7 +754,7 @@ fn too_many_ports(reader: &mut Reader<'_>, at: Place) {
 }
 
 fn long_port(reader: &mut Reader<'_>, node: &Node) -> Option<ports::Mapping> {
-    let before = reader.refusals.count();
+    let before = reader.refusals.doubts();
     let (mut address, mut published, mut target) = (None, None, None);
     let mut protocol = Protocol::Tcp;
     for (key, _, value) in reader.known_entries(
@@ -775,7 +777,7 @@ fn long_port(reader: &mut Reader<'_>, node: &Node) -> Option<ports::Mapping> {
             }
         }
     }
-    if reader.refusals.count() > before {
+    if reader.refusals.doubts() > before {
         return None;
     }
     let Some(target) = target else {
@@ -862,6 +864,9 @@ fn read_networks(
             reader.refuse_named(at, Why::UndeclaredNetwork, &network);
             continue;
         };
+        if name.is_empty() {
+            reader.refusals.doubt();
+        }
         let mut aliases = vec![service.name.clone()];
         let mut seen = HashSet::from([service.name.clone()]);
         if let Some(options) = options {
@@ -1231,17 +1236,27 @@ fn overlap(one: Option<IpAddr>, other: Option<IpAddr>) -> bool {
         || one.is_ipv4() == other.is_ipv4() && (one.is_unspecified() || other.is_unspecified())
 }
 
-pub(crate) fn check_together(reader: &mut Reader<'_>, services: &[Service]) {
-    mounts::settle_files(reader, services);
-    reader.unique_names(
+pub(crate) fn check_together(
+    reader: &mut Reader<'_>,
+    services: &[Service],
+    owners: &[usize],
+    clear: &mut [bool],
+) {
+    mounts::settle_files(reader, services, owners, clear);
+    let twice = reader.unique_names(
         "container_name",
         services.iter().map(|service| {
             let line = service.lines.get("container_name").copied();
             (&service.container, line.unwrap_or(service.line))
         }),
     );
+    for index in twice {
+        clear[index] = false;
+    }
     let mut taken: HashMap<(u16, Protocol), Vec<&Port>> = HashMap::new();
-    for port in services.iter().flat_map(|service| &service.ports) {
+    let ports = services.iter().enumerate();
+    for (index, port) in ports.flat_map(|(index, s)| s.ports.iter().map(move |port| (index, port)))
+    {
         let Some(published) = port.published else {
             continue;
         };
@@ -1250,6 +1265,7 @@ pub(crate) fn check_together(reader: &mut Reader<'_>, services: &[Service]) {
             .iter()
             .find(|other| overlap(other.address, port.address))
         {
+            clear[index] = false;
             reader.refusals.push(
                 Refusal::new(
                     Place {
