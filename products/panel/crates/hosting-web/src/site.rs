@@ -9,6 +9,7 @@ use keel::sdk::serde_json;
 pub(crate) const STATE_PENDING: &str = "pending";
 pub(crate) const STATE_ACTIVE: &str = "active";
 pub(crate) const STATE_ERROR: &str = "error";
+pub(crate) const STATE_REMOVING: &str = "removing";
 
 #[derive(
     Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, FromJsonQueryResult,
@@ -37,6 +38,13 @@ pub struct Model {
     pub php: Option<String>,
     #[serde(skip)]
     pub php_applied: Option<String>,
+    pub target: Option<String>,
+    #[serde(skip)]
+    pub origin: Option<String>,
+    #[serde(skip)]
+    pub zone_asked: bool,
+    #[serde(skip)]
+    pub certificate_asked: bool,
     pub suspended: bool,
     #[serde(skip)]
     pub server_config: String,
@@ -47,6 +55,12 @@ pub struct Model {
     pub zone_error: Option<String>,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
+}
+
+impl Model {
+    pub(crate) fn is_removing(&self) -> bool {
+        self.state == STATE_REMOVING
+    }
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

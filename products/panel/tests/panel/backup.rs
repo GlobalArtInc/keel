@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Duration, Utc};
 use keel::sdk::serde_json;
+use keel::types::Via;
 use keel::{ExitCode, Runtime};
 use keel_system::cron::api::{Outcome, Scheduler};
 use keel_testkit::{Harness, Reply, Who, tokio};
@@ -395,6 +396,66 @@ async fn a_restore_over_the_page_of_a_new_site_replaces_it_only_with_an_index_of
             "<?php echo 'shop';"
         );
     }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_restore_brings_back_the_files_of_a_published_site_and_not_the_address_it_had() {
+    let site = Site::new();
+    let harness = panel(&site, None).await;
+    let user = create(&harness, Who::A1, "shop").await;
+    state_becomes(&harness, &user, "active").await;
+    let mut module = harness.principal(Who::A1).clone();
+    module.via = Via::Internal;
+    let published = harness
+        .call_as_principal(
+            &module,
+            "hosting.site.publish",
+            json!({
+                "account": harness.fixtures().accounts.a1,
+                "domain": DOMAIN,
+                "target": "http://127.0.0.1:3000",
+                "origin": "containers:shop",
+            }),
+        )
+        .await;
+    let id = data(&published)["id"].as_str().expect("an id").to_owned();
+    state_is(&harness, "hosting_site", &id, "active").await;
+    let note = site.home("shop").join(DOMAIN).join("note.txt");
+    fs::write(&note, "kept").expect("a file of the customer");
+    let backup = backed_up(&harness, &id).await;
+
+    fs::remove_file(&note).expect("the customer removes the file");
+    let moved = harness
+        .call_as_principal(
+            &module,
+            "hosting.site.retarget",
+            json!({ "id": id, "origin": "containers:shop", "target": "http://127.0.0.1:4000" }),
+        )
+        .await;
+    data(&moved);
+    state_is(&harness, "hosting_site", &id, "active").await;
+    let restored = harness
+        .call(
+            Who::A1,
+            "hosting.backup.restore",
+            json!({ "id": backup["id"] }),
+        )
+        .await;
+    finished(&harness, &restored).await;
+    assert_eq!(
+        fs::read_to_string(&note).expect("the restored file"),
+        "kept"
+    );
+    assert_eq!(
+        rows(&harness, "SELECT target FROM hosting_site").await,
+        ["http://127.0.0.1:4000"]
+    );
+    let vhost = fs::read_to_string(site.vhost(DOMAIN)).expect("the server block");
+    assert!(
+        vhost.contains("proxy_pass http://127.0.0.1:4000;"),
+        "{vhost}"
+    );
     harness.finish().await;
 }
 

@@ -1,19 +1,22 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
+use std::mem;
+use std::sync::{OnceLock, PoisonError};
 use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
-use keel::sdk::system::ContextExt;
+use keel::sdk::system::{Caller, CallerOptions, ContextExt};
 use keel::sdk::tokio;
-use keel::sdk::tokio::sync::{Mutex, MutexGuard};
+use keel::sdk::tokio::sync::{Mutex, MutexGuard, Notify};
 use keel::types::ErrorCode;
 use keel_host::api::{Dest, Host, HostExecutor, Origin};
 use keel_hosting_users::api::{HostingHomes, HostingUsers, NOT_A_DIRECTORY};
+use keel_system::cron::api::owner;
 
 use crate::api::{DocumentRoot, SiteCertificates, SiteTls, Sites, ZoneFailure};
 use crate::problems::Outdated;
+use crate::target::Target;
 use crate::{PRODUCT, functions, names, overrides, page, site};
 
 pub(crate) const SERVER_TEMPLATE: &str = "panel/nginx-site.conf.j2";
@@ -25,6 +28,7 @@ const VHOSTS: &str = "vhosts";
 const DROP_IN_PREFIX: &str = "keel-panel-";
 const SOCKETS: &str = "/run/php";
 const MODE: &str = "0644";
+const BODY_SIZE: &str = "client_max_body_size";
 const USER_GONE: &str = "hosting.site.error.user_gone";
 pub(crate) const DETACHED: &str = "hosting.site.error.detached";
 const SITE_ID: &str = "hosting.site.error.site_id";
@@ -37,6 +41,8 @@ pub(crate) type Turn = Arc<Blocks>;
 pub(crate) struct Blocks {
     turn: Mutex<()>,
     outdated: Outdated,
+    left: std::sync::Mutex<BTreeSet<String>>,
+    woken: Notify,
 }
 
 impl Blocks {
@@ -47,6 +53,25 @@ impl Blocks {
     pub(crate) fn outdated(&self) -> &Outdated {
         &self.outdated
     }
+
+    fn leave(&self, site: &str) {
+        self.left
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(site.to_owned());
+        self.woken.notify_one();
+    }
+
+    fn left(&self) -> BTreeSet<String> {
+        mem::take(&mut *self.left.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+enum Settled {
+    Served,
+    Refused(KeelError),
+    Emptied,
+    Stuck(KeelError),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +122,7 @@ pub(crate) struct Effects {
     homes: Arc<dyn HostingHomes>,
     clock: Arc<dyn Clock>,
     certificates: Option<Arc<dyn SiteCertificates>>,
+    caller: Arc<dyn Caller>,
     turn: Turn,
 }
 
@@ -108,6 +134,7 @@ impl Effects {
             homes: call.require::<dyn HostingHomes>()?,
             clock: call.require::<dyn Clock>()?,
             certificates: call.require::<dyn SiteCertificates>().ok(),
+            caller: call.require::<dyn Caller>()?,
             turn: Arc::clone(turn),
         })
     }
@@ -119,6 +146,7 @@ impl Effects {
             homes: ctx.require::<dyn HostingHomes>()?,
             clock: ctx.require::<dyn Clock>()?,
             certificates: ctx.require::<dyn SiteCertificates>().ok(),
+            caller: ctx.require::<dyn Caller>()?,
             turn: Arc::clone(turn),
         })
     }
@@ -133,14 +161,71 @@ impl Effects {
     }
 
     async fn apply_on(&self, db: &Db, origin: Origin, ids: &[String], files: Files) -> Result<()> {
-        let _turn = self.turn.lock().await;
-        let mut first = None;
-        for id in ids {
-            if let Some(error) = self.settle(db, &origin, id, files).await? {
+        let (emptied, mut first) = self.settle_all(db, &origin, ids, files).await;
+        for id in emptied {
+            if let Err(error) = self.finish(db, &id).await {
+                self.turn.leave(&id);
                 first.get_or_insert(error);
             }
         }
         first.map_or(Ok(()), Err)
+    }
+
+    async fn settle_all(
+        &self,
+        db: &Db,
+        origin: &Origin,
+        ids: &[String],
+        files: Files,
+    ) -> (Vec<String>, Option<KeelError>) {
+        let _turn = self.turn.lock().await;
+        let mut emptied = Vec::new();
+        let mut first = None;
+        for id in ids {
+            match self.settle(db, origin, id, files).await {
+                Ok(Settled::Served) => {}
+                Ok(Settled::Refused(error)) => {
+                    first.get_or_insert(error);
+                }
+                Ok(Settled::Emptied) => emptied.push(id.clone()),
+                Ok(Settled::Stuck(error)) | Err(error) => {
+                    self.turn.leave(id);
+                    first.get_or_insert(error);
+                }
+            }
+        }
+        (emptied, first)
+    }
+
+    async fn finish(&self, db: &Db, id: &str) -> Result<()> {
+        let deleted = self
+            .caller
+            .call(
+                owner(),
+                functions::DELETE,
+                json!({ "ids": [id] }),
+                CallerOptions::default(),
+            )
+            .await;
+        let Err(error) = deleted else {
+            return Ok(());
+        };
+        if self.note(db, &[id.to_owned()], &error).await? == 0 {
+            Ok(())
+        } else {
+            Err(error)
+        }
+    }
+
+    async fn note(&self, db: &Db, ids: &[String], error: &KeelError) -> Result<u64> {
+        Ok(site::Entity::update_many()
+            .col_expr(site::Column::Error, Expr::value(detail(error)))
+            .col_expr(site::Column::UpdatedAt, Expr::value(self.clock.now()))
+            .filter(site::Column::Id.is_in(ids))
+            .filter(site::Column::State.eq(site::STATE_REMOVING))
+            .exec(db)
+            .await?
+            .rows_affected)
     }
 
     async fn refresh(&self, db: &Db, ids: Vec<String>) -> Vec<String> {
@@ -153,11 +238,19 @@ impl Effects {
                 error = error.key(),
                 "the host agent did not answer, so the server blocks of the sites wait to be brought up to date"
             );
+            if let Err(unsaved) = self.note(db, &ids, &error).await {
+                tracing::error!(
+                    error = unsaved.key(),
+                    detail = detail(&unsaved),
+                    "the sites being deleted do not show why they wait"
+                );
+            }
             return ids;
         }
         let mut waiting = Vec::new();
+        let mut unloaded = Vec::new();
         for id in ids {
-            let _turn = self.turn.lock().await;
+            let turn = self.turn.lock().await;
             let row = match site::Entity::find_by_id(&id).one(db).await {
                 Ok(Some(row)) => row,
                 Ok(None) => {
@@ -174,9 +267,40 @@ impl Effects {
                     continue;
                 }
             };
-            if let Err(error) = self.refresh_one(&host, db, &origin, &row).await {
-                self.left_behind(&host, db, &row, &error).await;
-                waiting.push(id);
+            match self
+                .refresh_one(&host, db, &origin, &row, &mut unloaded)
+                .await
+            {
+                Ok(Settled::Served) => {}
+                Ok(Settled::Emptied) => {
+                    drop(turn);
+                    if let Err(error) = self.finish(db, &id).await {
+                        tracing::error!(
+                            site = id,
+                            domain = row.domain,
+                            error = error.key(),
+                            detail = detail(&error),
+                            "a site that forwards no longer could not be deleted"
+                        );
+                        waiting.push(id);
+                    }
+                }
+                Ok(Settled::Refused(error) | Settled::Stuck(error)) | Err(error) => {
+                    self.left_behind(&host, db, &row, &error).await;
+                    waiting.push(id);
+                }
+            }
+        }
+        if !unloaded.is_empty() {
+            let _turn = self.turn.lock().await;
+            if let Err(error) = load(&host).await {
+                tracing::error!(
+                    sites = unloaded.len(),
+                    error = error.key(),
+                    detail = detail(&error),
+                    "nginx was not reloaded, so it may still forward some sites to an earlier address"
+                );
+                waiting.extend(unloaded);
             }
         }
         self.turn.outdated.tried();
@@ -189,15 +313,19 @@ impl Effects {
         db: &Db,
         origin: &Origin,
         row: &site::Model,
-    ) -> Result<()> {
+        unloaded: &mut Vec<String>,
+    ) -> Result<Settled> {
         let files = match row.state.as_str() {
-            site::STATE_ACTIVE => return self.render(host, db, row, Blame::Row).await,
+            site::STATE_ACTIVE => {
+                if !self.write(host, db, row, Blame::Row).await? && forwards(row) {
+                    unloaded.push(row.id.clone());
+                }
+                return Ok(Settled::Served);
+            }
             site::STATE_PENDING => Files::Prepare,
             _ => Files::Keep,
         };
-        self.settle(db, origin, &row.id, files)
-            .await?
-            .map_or(Ok(()), Err)
+        self.settle(db, origin, &row.id, files).await
     }
 
     async fn left_behind(&self, host: &Host<'_>, db: &Db, row: &site::Model, error: &KeelError) {
@@ -243,14 +371,20 @@ impl Effects {
         &self,
         db: &Db,
         origin: Origin,
-        stored: &site::Model,
-        candidate: &site::Model,
+        id: &Id,
+        server_config: String,
+        pool_config: String,
     ) -> Result<()> {
         let _turn = self.turn.lock().await;
+        let candidate = site::Model {
+            server_config,
+            pool_config,
+            ..functions::staying(functions::load(db, id).await?)?
+        };
         let host = self.host.on(origin.clone());
-        let tried = self.render(&host, db, candidate, Blame::Field).await;
+        let tried = self.render(&host, db, &candidate, Blame::Field).await;
         if tried.is_err() {
-            self.settle(db, &origin, &stored.id, Files::Keep).await?;
+            self.settle(db, &origin, &candidate.id, Files::Keep).await?;
         }
         tried
     }
@@ -267,27 +401,55 @@ impl Effects {
         Ok(Installed { server, pool })
     }
 
-    async fn settle(
+    async fn settle(&self, db: &Db, origin: &Origin, id: &str, files: Files) -> Result<Settled> {
+        let host = self.host.on(origin.clone());
+        loop {
+            let Some(row) = site::Entity::find_by_id(id).one(db).await? else {
+                return Ok(Settled::Served);
+            };
+            let removing = row.is_removing();
+            let unprepared = if !removing && (files == Files::Prepare || lacks_root(&row)) {
+                self.unprepared(origin, db, &row).await
+            } else {
+                None
+            };
+            let rendered = self.render(&host, db, &row, Blame::Row).await;
+            if !self.record(db, &row, unprepared, &rendered).await? {
+                continue;
+            }
+            return Ok(match (rendered, removing) {
+                (Ok(()), false) => Settled::Served,
+                (Ok(()), true) => Settled::Emptied,
+                (Err(error), false) => Settled::Refused(error),
+                (Err(error), true) => Settled::Stuck(error),
+            });
+        }
+    }
+
+    async fn record(
         &self,
         db: &Db,
-        origin: &Origin,
-        id: &str,
-        files: Files,
-    ) -> Result<Option<KeelError>> {
-        let Some(row) = site::Entity::find_by_id(id).one(db).await? else {
-            return Ok(None);
-        };
-        let unprepared = if files == Files::Prepare || lacks_root(&row) {
-            self.unprepared(origin, db, &row).await
-        } else {
-            None
-        };
-        let host = self.host.on(origin.clone());
-        let rendered = self.render(&host, db, &row, Blame::Row).await;
+        row: &site::Model,
+        unprepared: Option<&'static str>,
+        rendered: &Result<()>,
+    ) -> Result<bool> {
         let update = site::Entity::update_many()
             .col_expr(site::Column::UpdatedAt, Expr::value(self.clock.now()))
             .filter(site::Column::Id.eq(row.id.as_str()));
-        match rendered {
+        let update = if row.is_removing() {
+            update.filter(site::Column::State.eq(site::STATE_REMOVING))
+        } else {
+            update
+                .filter(site::Column::State.ne(site::STATE_REMOVING))
+                .filter(match row.target.as_deref() {
+                    Some(target) => site::Column::Target.eq(target),
+                    None => site::Column::Target.is_null(),
+                })
+        };
+        let update = match rendered {
+            Ok(()) if row.is_removing() => update
+                .col_expr(site::Column::Target, Expr::value(None::<String>))
+                .col_expr(site::Column::Error, Expr::value(None::<String>)),
             Ok(()) => {
                 let state = if unprepared.is_some() {
                     site::STATE_ERROR
@@ -301,19 +463,17 @@ impl Effects {
                         Expr::value(unprepared.map(str::to_owned)),
                     )
                     .col_expr(site::Column::PhpApplied, Expr::value(row.php.clone()))
-                    .exec(db)
-                    .await?;
-                Ok(None)
             }
             Err(error) => {
-                update
-                    .col_expr(site::Column::State, Expr::value(site::STATE_ERROR))
-                    .col_expr(site::Column::Error, Expr::value(detail(&error)))
-                    .exec(db)
-                    .await?;
-                Ok(Some(error))
+                let update = update.col_expr(site::Column::Error, Expr::value(detail(error)));
+                if row.is_removing() {
+                    update
+                } else {
+                    update.col_expr(site::Column::State, Expr::value(site::STATE_ERROR))
+                }
             }
-        }
+        };
+        Ok(update.exec(db).await?.rows_affected > 0)
     }
 
     async fn unprepared(
@@ -372,6 +532,19 @@ impl Effects {
         row: &site::Model,
         blame: Blame,
     ) -> Result<()> {
+        if !self.write(host, db, row, blame).await? && forwards(row) {
+            load(host).await?;
+        }
+        Ok(())
+    }
+
+    async fn write(
+        &self,
+        host: &Host<'_>,
+        db: &Db,
+        row: &site::Model,
+        blame: Blame,
+    ) -> Result<bool> {
         let (user, home) = self.owner(db, row).await?;
         let domain = names::host_name(&row.domain, "domain")?;
         let aliases = names::aliases(&domain, &row.aliases.0)?;
@@ -380,6 +553,18 @@ impl Effects {
         let applied = names::php(row.php_applied.as_deref())?;
         let file = file_of(&domain);
         let socket = php.as_deref().map(|version| socket_of(&row.id, version));
+        let removing = row.is_removing();
+        let custom = if removing {
+            Vec::new()
+        } else {
+            overrides::server(&row.server_config)?
+        };
+        let target = row
+            .target
+            .as_deref()
+            .filter(|_| !row.suspended && !removing)
+            .map(Target::parse)
+            .transpose()?;
         let tls = self.tls(db, &row.id).await?;
         if let (Some(version), Some(socket)) = (php.as_deref(), socket.as_deref()) {
             host.template(POOL_TEMPLATE)
@@ -404,15 +589,17 @@ impl Effects {
                 "domain": domain,
                 "aliases": aliases,
                 "home": home,
-                "root": root,
+                "root": (row.target.is_none() && !removing).then_some(root),
                 "socket": socket,
                 "suspended": row.suspended,
+                "removing": removing,
+                "target": target.map(|target| target.vars(overrides::sets(&custom, BODY_SIZE))),
                 "acme": tls.as_ref().map(|tls| tls.challenges.as_str()),
                 "tls": tls.as_ref().and_then(|tls| tls.pair.as_ref()).map(|pair| json!({
                     "certificate": pair.certificate,
                     "key": pair.key,
                 })),
-                "custom": overrides::server(&row.server_config)?,
+                "custom": custom,
             }))
             .dest(VHOSTS, &file)
             .mode(MODE)
@@ -430,8 +617,7 @@ impl Effects {
         if let Some(version) = dropped.filter(|version| kept != Some(*version)) {
             remove_pool(host, &file, version).await?;
         }
-        served?;
-        Ok(())
+        served
     }
 
     async fn tls(&self, db: &Db, site: &str) -> Result<Option<SiteTls>> {
@@ -450,6 +636,18 @@ impl Effects {
         Ok(Some(tls))
     }
 
+    async fn served_again(&self, db: &Db, sites: &[Gone]) -> Result<BTreeSet<String>> {
+        Ok(site::Entity::find()
+            .select_only()
+            .column(site::Column::Domain)
+            .filter(site::Column::Domain.is_in(sites.iter().map(|site| site.domain.as_str())))
+            .into_tuple::<String>()
+            .all(db)
+            .await?
+            .into_iter()
+            .collect())
+    }
+
     pub(crate) async fn remove(&self, ctx: &AfterContext, sites: &[Gone]) -> Result<()> {
         let _turn = self.turn.lock().await;
         let host = self.host.on(origin(ctx));
@@ -462,8 +660,12 @@ impl Effects {
                     .insert(file_of(&site.domain));
             }
         }
+        let served_again = self.served_again(ctx.db()?, sites).await?;
         let mut removed = false;
         for site in sites {
+            if served_again.contains(&site.domain) {
+                continue;
+            }
             let file = file_of(&site.domain);
             removed |= host.fs().remove(&Dest::new(VHOSTS, &file), false).await?;
         }
@@ -481,7 +683,7 @@ impl Effects {
             }
         }
         if removed {
-            host.services().refresh(NGINX, Some(NGINX_CHECK)).await?;
+            load(&host).await?;
         }
         for version in emptied {
             host.services()
@@ -495,6 +697,7 @@ impl Effects {
 pub(crate) struct Renderer {
     turn: Turn,
     effects: OnceLock<Effects>,
+    pool: OnceLock<Db>,
 }
 
 impl Renderer {
@@ -502,13 +705,21 @@ impl Renderer {
         Self {
             turn,
             effects: OnceLock::new(),
+            pool: OnceLock::new(),
         }
     }
 
     pub(crate) fn attach(&self, ctx: &Context) -> Result<()> {
         let effects = Effects::started(ctx, &self.turn)?;
         let _ = self.effects.set(effects);
+        let _ = self.pool.set(ctx.db());
         Ok(())
+    }
+
+    fn attached(&self) -> Result<&Effects> {
+        self.effects
+            .get()
+            .ok_or_else(|| KeelError::internal(DETACHED))
     }
 
     pub(crate) async fn catch_up(self: Arc<Self>, ctx: Context) -> Result<()> {
@@ -522,7 +733,6 @@ impl Renderer {
             .await?;
         if waiting.is_empty() {
             self.turn.outdated.tried();
-            return Ok(());
         }
         ctx.spawn(async move {
             let Some(effects) = self.effects.get() else {
@@ -534,12 +744,21 @@ impl Renderer {
             };
             let mut again = REFRESH_AGAIN;
             loop {
-                waiting = effects.refresh(&db, waiting).await;
-                if waiting.is_empty() {
-                    return;
+                if !waiting.is_empty() {
+                    waiting = effects.refresh(&db, waiting).await;
                 }
-                tokio::time::sleep(again).await;
-                again = (again * 2).min(REFRESH_AGAIN_MAX);
+                let woken = self.turn.woken.notified();
+                if waiting.is_empty() {
+                    woken.await;
+                    again = REFRESH_AGAIN;
+                } else if tokio::time::timeout(again, woken).await.is_ok() {
+                    again = REFRESH_AGAIN;
+                } else {
+                    again = (again * 2).min(REFRESH_AGAIN_MAX);
+                }
+                let left = self.turn.left();
+                waiting.retain(|id| !left.contains(id));
+                waiting.extend(left);
             }
         });
         Ok(())
@@ -549,20 +768,14 @@ impl Renderer {
 #[async_trait]
 impl Sites for Renderer {
     async fn render(&self, db: &Db, origin: Origin, site: &Id) -> Result<()> {
-        let effects = self
-            .effects
-            .get()
-            .ok_or_else(|| KeelError::internal(DETACHED))?;
+        let effects = self.attached()?;
         effects
             .apply_on(db, origin, &[site.to_string()], Files::Keep)
             .await
     }
 
     async fn document_root(&self, db: &Db, site: &Id) -> Result<Option<DocumentRoot>> {
-        let effects = self
-            .effects
-            .get()
-            .ok_or_else(|| KeelError::internal(DETACHED))?;
+        let effects = self.attached()?;
         let Some(row) = site::Entity::find_by_id(site.to_string()).one(db).await? else {
             return Ok(None);
         };
@@ -579,11 +792,35 @@ impl Sites for Renderer {
         functions::held(db, None, names).await
     }
 
-    async fn zone_failed(&self, db: &Db, site: &Id, error: Option<&str>) -> Result<()> {
-        let effects = self
-            .effects
+    async fn forwarding(&self, db: &Db, sites: &[String]) -> Result<BTreeSet<String>> {
+        Ok(site::Entity::find()
+            .select_only()
+            .column(site::Column::Id)
+            .filter(site::Column::Id.is_in(sites))
+            .filter(site::Column::Target.is_not_null())
+            .into_tuple::<String>()
+            .all(db)
+            .await?
+            .into_iter()
+            .collect())
+    }
+
+    async fn stop_forwarding(&self, origin: Origin, account: &str) -> Result<()> {
+        let effects = self.attached()?;
+        let db = self
+            .pool
             .get()
             .ok_or_else(|| KeelError::internal(DETACHED))?;
+        let forwarding =
+            functions::leave(db, effects.clock.now(), site::Column::AccountId.eq(account)).await?;
+        let (_, refused) = effects
+            .settle_all(db, &origin, &forwarding, Files::Keep)
+            .await;
+        refused.map_or(Ok(()), Err)
+    }
+
+    async fn zone_failed(&self, db: &Db, site: &Id, error: Option<&str>) -> Result<()> {
+        let effects = self.attached()?;
         site::Entity::update_many()
             .col_expr(
                 site::Column::ZoneError,
@@ -633,6 +870,17 @@ async fn installed_file(host: &Host<'_>, dest: &Dest) -> Result<Option<String>> 
 
 fn link_check(home: &str) -> String {
     format!("disable_symlinks if_not_owner from={home};")
+}
+
+fn forwards(row: &site::Model) -> bool {
+    row.target.is_some() || row.is_removing()
+}
+
+async fn load(host: &Host<'_>) -> Result<()> {
+    host.services()
+        .refresh(NGINX, Some(NGINX_CHECK))
+        .await
+        .map(drop)
 }
 
 fn document_path(home: &str, root: &str) -> Result<String> {
