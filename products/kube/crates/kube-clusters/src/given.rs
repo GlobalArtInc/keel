@@ -3,7 +3,9 @@ use std::collections::BTreeSet;
 use keel::prelude::*;
 use keel::sdk::schemars::schema_for;
 use keel_kube_client::kubeconfig::{self, Context as FileContext};
-use keel_kube_client::{Authority, Client, Credential, Error, Namespace, Pinned, Scope, account};
+use keel_kube_client::{
+    Authority, Client, Credential, Error, Namespace, Pinned, Scope, Server, account,
+};
 
 use crate::access::{Granted, Rights};
 use crate::address::Address;
@@ -17,10 +19,13 @@ const ERROR_FIELD: &str = "kube.cluster.error.field";
 const ERROR_MISSING: &str = "kube.cluster.error.missing";
 const ERROR_CONTEXT: &str = "kube.cluster.error.context";
 const ERROR_CHOICE: &str = "kube.cluster.error.choice";
+const ERROR_DIFFERS: &str = "kube.cluster.error.server_differs";
+const ERROR_WHOLE: &str = "kube.cluster.error.whole";
 const SERVER: &str = "server";
 const ANSWER: &str = "answer";
 const KUBECONFIG: &str = "kubeconfig";
 const CONTEXT: &str = "context";
+const NAMESPACES: &str = "namespaces";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
@@ -45,6 +50,33 @@ pub(crate) struct Wanted {
     #[schemars(length(max = NAMESPACES_MAX), extend("x-ui" = json!({ "control": "tags", "help": "kube.cluster.help.namespaces" })))]
     namespaces: Vec<String>,
     #[serde(default)]
+    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "help": "kube.cluster.help.secrets" })))]
+    secrets: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ClusterReach",
+    rename_all = "lowercase"
+)]
+pub(crate) enum Reach {
+    All,
+    Named,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
+pub(crate) struct Rewanted {
+    #[schemars(extend("x-ui" = json!({ "control": "switcher" })))]
+    access: Rights,
+    #[schemars(extend("x-ui" = json!({ "control": "switcher" })))]
+    scope: Reach,
+    #[serde(default)]
+    #[schemars(length(max = NAMESPACES_MAX), extend("x-ui" = json!({ "control": "tags", "help": "kube.cluster.help.named" })))]
+    namespaces: Vec<String>,
     #[schemars(extend("x-ui" = json!({ "control": "checkbox", "help": "kube.cluster.help.secrets" })))]
     secrets: bool,
 }
@@ -89,6 +121,7 @@ pub(crate) struct Place {
     pub address: Address,
     pub authority: Authority,
     pub credential: Credential,
+    pub own_account: bool,
 }
 
 pub(crate) struct Read {
@@ -98,16 +131,7 @@ pub(crate) struct Read {
 
 impl Wanted {
     pub(crate) fn granted(&self) -> Result<Granted> {
-        let names: BTreeSet<Namespace> = self
-            .namespaces
-            .iter()
-            .enumerate()
-            .map(|(index, name)| {
-                Namespace::parse(name.trim()).map_err(|_| {
-                    KeelError::validation(ERROR_NAMESPACE).field(format!("namespaces[{index}]"))
-                })
-            })
-            .collect::<Result<_>>()?;
+        let names = named(&self.namespaces)?;
         Ok(Granted {
             rights: self.access,
             scope: if names.is_empty() {
@@ -117,6 +141,32 @@ impl Wanted {
             },
             secrets: self.secrets,
         })
+    }
+}
+
+impl Rewanted {
+    pub(crate) fn granted(&self) -> Result<Granted> {
+        let names = named(&self.namespaces)?;
+        let scope = match self.scope {
+            Reach::All if names.is_empty() => Scope::All,
+            Reach::All => return Err(KeelError::validation(ERROR_WHOLE).field(NAMESPACES)),
+            Reach::Named if names.is_empty() => return Err(missing(NAMESPACES)),
+            Reach::Named => Scope::Named(names),
+        };
+        Ok(Granted {
+            rights: self.access,
+            scope,
+            secrets: self.secrets,
+        })
+    }
+}
+
+impl Reach {
+    pub(crate) fn of(scope: &Scope) -> Self {
+        match scope {
+            Scope::All => Self::All,
+            Scope::Named(_) => Self::Named,
+        }
     }
 }
 
@@ -139,20 +189,33 @@ impl Key {
         }
     }
 
-    pub(crate) fn read(&self, known: Option<&str>) -> Result<Read> {
-        let server = self.server().or(known);
+    fn address(&self, of_file: Option<&Server>) -> Result<Address> {
+        let typed = self.server().map(Address::parse).transpose()?;
+        let Some(of_file) = of_file else {
+            return typed.ok_or_else(|| missing(SERVER));
+        };
+        let of_file = Address::parse(of_file.as_str())?;
+        if typed.is_some_and(|typed| typed != of_file) {
+            return Err(KeelError::validation(ERROR_DIFFERS)
+                .field(SERVER)
+                .param("server", of_file.as_str()));
+        }
+        Ok(of_file)
+    }
+
+    pub(crate) fn read(&self) -> Result<Read> {
         match self.way {
             Way::Account => {
                 let text = typed(self.answer.as_ref()).ok_or_else(|| missing(ANSWER))?;
                 let answer = account::read_answer(text)
                     .map_err(|refusal| refused(ANSWER, "pasted", refusal.key()))?;
-                let server = server.ok_or_else(|| missing(SERVER))?;
                 Ok(Read {
                     contexts: Vec::new(),
                     place: Some(Place {
-                        address: Address::parse(server)?,
+                        address: self.address(None)?,
                         authority: answer.authority,
                         credential: answer.credential,
+                        own_account: answer.of_manifest,
                     }),
                 })
             }
@@ -163,11 +226,10 @@ impl Key {
                 let rows = contexts.iter().map(ContextRow::of).collect();
                 let place = match self.chosen(contexts)?.map(|context| context.connection) {
                     Some(Ok(connection)) => Some(Place {
-                        address: Address::parse(
-                            server.unwrap_or_else(|| connection.server.as_str()),
-                        )?,
+                        address: self.address(Some(&connection.server))?,
                         authority: connection.authority,
                         credential: connection.credential,
+                        own_account: false,
                     }),
                     Some(Err(_)) | None => None,
                 };
@@ -179,8 +241,8 @@ impl Key {
         }
     }
 
-    pub(crate) fn place(&self, known: Option<&str>) -> Result<Place> {
-        let Read { contexts, place } = self.read(known)?;
+    pub(crate) fn place(&self) -> Result<Place> {
+        let Read { contexts, place } = self.read()?;
         place.ok_or_else(|| {
             let refused = match (self.context(), contexts.as_slice()) {
                 (Some(name), rows) => rows.iter().find(|row| row.name == name),
@@ -260,6 +322,15 @@ fn typed(secret: Option<&Secret>) -> Option<&str> {
     secret
         .map(Secret::expose)
         .filter(|text| !text.trim().is_empty())
+}
+
+fn named(namespaces: &[String]) -> Result<BTreeSet<Namespace>> {
+    let parsed = namespaces.iter().enumerate().map(|(index, name)| {
+        Namespace::parse(name.trim()).map_err(|_| {
+            KeelError::validation(ERROR_NAMESPACE).field(format!("{NAMESPACES}[{index}]"))
+        })
+    });
+    parsed.collect()
 }
 
 fn missing(field: &str) -> KeelError {
@@ -347,7 +418,9 @@ mod tests {
                 .chain(&answers)
                 .chain(&certificates)
             {
-                assert!(errors[key.as_str()].is_string(), "{key}");
+                let nested = format!("/{}", key.replace('.', "/"));
+                let text = errors.get(key).or_else(|| errors.pointer(&nested));
+                assert!(text.is_some_and(Value::is_string), "{key}");
             }
         }
     }

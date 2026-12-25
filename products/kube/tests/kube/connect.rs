@@ -1,20 +1,49 @@
+use std::net::TcpListener;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::system::AuditEvent;
+use keel::types::Scope as Reach;
 use keel_kube_clusters::api::{Clusters, Scope};
-use keel_testkit::{Harness, Who, tokio};
+use keel_testkit::{ErrorCode, Harness, Who, tokio};
 
 use crate::fake::{Answer, Authority, Fake, TOKEN, packed, well};
-use crate::support::{PRODUCTION, boot, data, execute, journal, sealed_token, seeded};
+use crate::support::{PRODUCTION, STAGING, boot, data, execute, journal, sealed_token, seeded};
 
 const CREATE: &str = "kube.cluster.create";
 const CHECK: &str = "kube.cluster.check";
+const GET: &str = "kube.cluster.get";
 const ACCESS: &str = "kube.cluster.access";
 const DELETE: &str = "kube.cluster.delete";
 const EXPORT: &str = "/api/v1/x/keel/export";
 const PAUSE: Duration = Duration::from_millis(100);
 const CLEANUP: &str = "kubectl delete clusterrolebindings.rbac.authorization.k8s.io";
+const CLEANUP_ACCOUNT: &str = "kubectl delete namespace keel-access";
+
+static SHELL_URL: OnceLock<String> = OnceLock::new();
+
+static HOUSE: ModuleDef = ModuleDef {
+    id: "house",
+    version: "0.1.0",
+    sdk: VERSION,
+    requires: &[],
+    migrations: None,
+    init: |r| {
+        r.provide::<dyn SettingsSource>(Arc::new(House));
+        Ok(())
+    },
+};
+
+struct House;
+
+#[async_trait]
+impl SettingsSource for House {
+    async fn resolve(&self, key: &str, _: Id, _: &Db) -> Result<Option<Value>> {
+        let known = SHELL_URL.get().filter(|_| key == "auth.shell_url");
+        Ok(known.map(|url| json!(url)))
+    }
+}
 
 fn pasted(name: &str, server: &str, answer: &str) -> Value {
     json!({
@@ -22,6 +51,17 @@ fn pasted(name: &str, server: &str, answer: &str) -> Value {
         "server": server,
         "way": "account",
         "answer": answer,
+        "access": "work",
+        "namespaces": ["shop", "blog"],
+        "secrets": true,
+    })
+}
+
+fn filed(name: &str, file: &str) -> Value {
+    json!({
+        "name": name,
+        "way": "kubeconfig",
+        "kubeconfig": file,
         "access": "work",
         "namespaces": ["shop", "blog"],
         "secrets": true,
@@ -46,7 +86,9 @@ async fn refused(harness: &Harness, function: &str, params: Value) -> (String, S
         .error()
         .unwrap_or_else(|| panic!("{function} answered {:?}", reply.data()));
     let said = format!("{error:?}");
-    assert!(!said.contains(TOKEN), "{said}");
+    for key in [TOKEN.to_owned(), packed(TOKEN)] {
+        assert!(!said.contains(&key), "{said}");
+    }
     match error.fields.as_slice() {
         [field] => (field.path.clone(), field.key.clone().unwrap_or_default()),
         fields => panic!("{function} refused {fields:?} with {}", error.key),
@@ -55,6 +97,30 @@ async fn refused(harness: &Harness, function: &str, params: Value) -> (String, S
 
 fn at(field: &str, key: &str) -> (String, String) {
     (field.to_owned(), format!("kube.cluster.error.{key}"))
+}
+
+fn rows_of(checked: &Value) -> Vec<Value> {
+    checked["checks"]
+        .as_array()
+        .expect("the rows")
+        .iter()
+        .map(|row| json!([row["check"], row["namespace"], row["result"], row["reason"]]))
+        .collect()
+}
+
+fn told(answer: &Value) -> Option<(&str, &str)> {
+    let lines = |name: &str| answer[name].as_array().expect("the lines");
+    match (
+        lines("notices").as_slice(),
+        lines("cleanupCommand").as_slice(),
+    ) {
+        ([], []) => None,
+        ([notice], [command]) => Some((
+            notice.as_str().expect("a notice"),
+            command.as_str().expect("a command"),
+        )),
+        other => panic!("{other:?}"),
+    }
 }
 
 async fn stored(harness: &Harness) -> Vec<String> {
@@ -76,9 +142,11 @@ async fn sealed(harness: &Harness) -> Vec<String> {
 
 async fn journaled(function: &str, name: &str) -> AuditEvent {
     for _ in 0..100 {
-        let found = journal()
-            .into_iter()
-            .find(|event| event.function == function && event.params["name"] == name);
+        let found = journal().into_iter().find(|event| {
+            event.function == function
+                && event.params["name"] == name
+                && event.params["server"].is_string()
+        });
         match found {
             Some(event) => return event,
             None => tokio::time::sleep(PAUSE).await,
@@ -159,7 +227,7 @@ async fn a_cluster_is_connected_by_a_pasted_answer_and_its_key_leaves_nowhere() 
 }
 
 #[tokio::test]
-async fn a_kubeconfig_connects_by_the_chosen_context_and_exec_is_refused_by_name() {
+async fn a_kubeconfig_connects_by_the_chosen_context_to_the_address_of_the_file() {
     let fake = Fake::start(well);
     let harness = boot().await;
     let pair = fake.authority.issue("admin");
@@ -171,13 +239,7 @@ async fn a_kubeconfig_connects_by_the_chosen_context_and_exec_is_refused_by_name
         ("laptop", json!({ "exec": { "command": "sh" } })),
         ("office", certificate),
     ]);
-    let params = without(
-        with(
-            pasted("office", &fake.address, ""),
-            json!({ "way": "kubeconfig", "kubeconfig": file }),
-        ),
-        "answer",
-    );
+    let params = filed("filed", &file);
 
     let checked = harness
         .call(Who::Admin, CHECK, without(params.clone(), "name"))
@@ -185,6 +247,7 @@ async fn a_kubeconfig_connects_by_the_chosen_context_and_exec_is_refused_by_name
     assert_eq!(
         data(&checked),
         &json!({
+            "server": null,
             "contexts": [
                 { "name": "laptop", "current": false, "server": null,
                   "reasons": ["kube.cluster.error.context.exec"] },
@@ -208,14 +271,27 @@ async fn a_kubeconfig_connects_by_the_chosen_context_and_exec_is_refused_by_name
     assert!(fake.seen().is_empty());
 
     let params = with(params, json!({ "context": "office" }));
-    data(&harness.call(Who::Admin, CREATE, params).await);
+    let checked = harness
+        .call(Who::Admin, CHECK, without(params.clone(), "name"))
+        .await;
+    assert_eq!(data(&checked)["server"], json!(fake.address));
+    let created = harness.call(Who::Admin, CREATE, params).await;
+    assert_eq!(data(&created)["server"], json!(fake.address));
+    let event = journaled(CREATE, "filed").await;
+    assert_eq!(event.params["server"], json!(fake.address));
     assert!(
         fake.seen()
             .iter()
             .all(|seen| seen.certified && !seen.bearer)
     );
-    assert!(!sealed(&harness).await[0].contains(&pair.key));
-    assert!(!format!("{:?}", journal()).contains(&packed(&pair.key)));
+    for text in [
+        format!("{:?} {:?}", checked.data(), created.data()),
+        sealed(&harness).await.remove(0),
+        format!("{:?}", journal()),
+    ] {
+        assert!(!text.contains("PRIVATE KEY"), "{text}");
+        assert!(!text.contains(&packed(&pair.key)), "{text}");
+    }
     harness.finish().await;
 }
 
@@ -235,7 +311,7 @@ async fn a_cluster_that_does_not_prove_itself_is_not_saved() {
             strict.authority.pasted(),
             at("answer", "unauthorized"),
         ),
-        (&silent, silent.authority.pasted(), at("server", "timeout")),
+        (&silent, silent.authority.pasted(), at("server", "slow")),
         (&odd, odd.authority.pasted(), at("server", "answer")),
     ] {
         let params = pasted("office", &fake.address, &answer);
@@ -276,10 +352,91 @@ async fn foreign_addresses_names_and_parameters_are_refused_before_the_network()
             json!({ "answer": "kind: Pod" }),
             at("answer", "pasted.kind"),
         ),
+        (json!({ "anwser": answer }), at("anwser", "field")),
     ] {
         let params = with(office.clone(), changes);
         assert_eq!(refused(&harness, CREATE, params).await, expected);
     }
+    let events = journal();
+    assert!(events.iter().any(|event| event.function == CREATE));
+    assert!(!format!("{events:?}").contains(&packed(TOKEN)));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_address_of_the_panel_is_read_from_its_setting_and_refused() {
+    let fake = Fake::start(well);
+    SHELL_URL
+        .set(format!("{}/keel/", fake.address))
+        .expect("one address");
+    let harness = Harness::new()
+        .product(&keel_kube::MANIFEST)
+        .module(&HOUSE)
+        .boot()
+        .await;
+    let params = pasted("office", &fake.address, &fake.authority.pasted());
+    let checked = without(params.clone(), "name");
+    for (function, params) in [(CREATE, params), (CHECK, checked)] {
+        assert_eq!(
+            refused(&harness, function, params).await,
+            at("server", "server_panel")
+        );
+    }
+    assert!(fake.seen().is_empty());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_check_says_row_by_row_what_stands_in_the_way() {
+    let harness = boot().await;
+    let strict = Fake::start(|_| Answer::Json(401, json!({ "message": "no" })));
+    let good = Fake::start(well);
+    let silent = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let silent = format!("https://{}", silent.local_addr().expect("an address"));
+    let foreign = Authority::new().pasted();
+    for (server, answer, certificate, reason) in [
+        (
+            &strict.address,
+            strict.authority.pasted(),
+            json!(["certificate", null, "yes", null]),
+            "kube.cluster.error.unauthorized",
+        ),
+        (
+            &silent,
+            foreign.clone(),
+            json!(["certificate", null, "unknown", "kube.cluster.error.timeout"]),
+            "kube.cluster.error.timeout",
+        ),
+        (
+            &good.address,
+            foreign,
+            json!([
+                "certificate",
+                null,
+                "no",
+                "kube.cluster.error.certificate.unknown_issuer"
+            ]),
+            "kube.cluster.error.certificate.unknown_issuer",
+        ),
+    ] {
+        let params = without(pasted("office", server, &answer), "name");
+        let checked = harness.call(Who::Admin, CHECK, params).await;
+        let checked = data(&checked);
+        assert_eq!(
+            rows_of(checked),
+            [
+                json!(["answers", null, "no", reason]),
+                certificate,
+                json!(["change", "blog", "unknown", reason]),
+                json!(["change", "shop", "unknown", reason]),
+                json!(["secrets", null, "unknown", reason]),
+                json!(["metrics", null, "unknown", reason]),
+            ]
+        );
+        assert_eq!(checked["server"], json!(server));
+        assert_eq!(checked["found"], Value::Null);
+    }
+    assert!(good.seen().is_empty());
     harness.finish().await;
 }
 
@@ -296,14 +453,8 @@ async fn the_check_answers_row_by_row_and_a_missing_right_does_not_hinder() {
         .call(Who::Admin, CHECK, without(params.clone(), "name"))
         .await;
     let checked = data(&checked);
-    let rows: Vec<Value> = checked["checks"]
-        .as_array()
-        .expect("the rows")
-        .iter()
-        .map(|row| json!([row["check"], row["namespace"], row["result"], row["reason"]]))
-        .collect();
     assert_eq!(
-        rows,
+        rows_of(checked),
         [
             json!(["answers", null, "yes", null]),
             json!(["certificate", null, "yes", null]),
@@ -327,35 +478,105 @@ async fn the_check_answers_row_by_row_and_a_missing_right_does_not_hinder() {
     );
     assert!(stored(&harness).await.is_empty());
 
-    data(&harness.call(Who::Admin, CREATE, params).await);
+    let asked = asked.len();
+    let mut reader = harness.principal(Who::Admin).clone();
+    reader.scope = Reach::ReadOnly;
+    let reply = harness
+        .call_as_principal(&reader, CHECK, without(params.clone(), "name"))
+        .await;
+    let error = reply.error().expect("a refusal");
+    assert_eq!(error.code, ErrorCode::Forbidden);
+    assert_eq!(error.key, "keel.error.token_read_only");
+    assert_eq!(fake.seen().len(), asked);
+
+    data(&harness.call(Who::Admin, CREATE, params.clone()).await);
+    let asked = fake.seen().len();
+    assert_eq!(
+        refused(&harness, CREATE, params).await,
+        at("name", "exists")
+    );
+    assert_eq!(fake.seen().len(), asked);
     assert_eq!(stored(&harness).await.len(), 1);
     harness.finish().await;
 }
 
-#[tokio::test]
-async fn a_changed_access_answers_the_cleanup_and_the_address_moves_only_with_a_key() {
-    let (first, second) = (Fake::start(well), Fake::start(well));
+async fn connected(fake: &Fake) -> Harness {
     let harness = seeded().await;
     execute(
         &harness,
         &format!(
             "DELETE FROM kube_cluster WHERE id <> '{PRODUCTION}';
-             UPDATE kube_cluster SET server = '{}', credential_sealed = '{}'",
-            first.address,
+             UPDATE kube_cluster SET server = '{}', credential_sealed = '{}', own_account = true",
+            fake.address,
             sealed_token(&harness, TOKEN)
         ),
     )
     .await;
+    harness
+}
+
+fn work_in_shop() -> Value {
+    json!({
+        "id": PRODUCTION,
+        "access": "work",
+        "scope": "named",
+        "namespaces": ["shop"],
+        "secrets": false,
+    })
+}
+
+#[tokio::test]
+async fn a_changed_access_names_its_scope_and_the_address_moves_only_with_a_key() {
+    let (first, second) = (Fake::start(well), Fake::start(well));
+    let harness = connected(&first).await;
     let kept = sealed(&harness).await;
-    let params = json!({ "id": PRODUCTION, "access": "work", "namespaces": ["shop"] });
+    let params = work_in_shop();
+    for name in ["access", "scope", "secrets"] {
+        let (path, _) = refused(&harness, ACCESS, without(params.clone(), name)).await;
+        assert_eq!(path, name);
+    }
+    for (changes, expected) in [
+        (json!({ "scope": "all" }), "whole"),
+        (json!({ "namespaces": [] }), "missing"),
+    ] {
+        let params = with(params.clone(), changes);
+        assert_eq!(
+            refused(&harness, ACCESS, params).await,
+            at("namespaces", expected)
+        );
+    }
 
     let changed = harness.call(Who::Admin, ACCESS, params.clone()).await;
-    let command = data(&changed)["cleanupCommand"]
-        .as_str()
-        .expect("a command");
+    let (notice, command) = told(data(&changed)).expect("a command");
+    assert!(notice.contains(&first.address), "{notice}");
     assert!(command.starts_with(CLEANUP), "{command}");
+    assert!(!command.contains(CLEANUP_ACCOUNT), "{command}");
+    let repeated = harness.call(Who::Admin, ACCESS, params.clone()).await;
+    assert_eq!(told(data(&repeated)), None);
     assert_eq!(sealed(&harness).await, kept);
     assert!(first.seen().is_empty());
+    let read = harness
+        .call(Who::Admin, GET, json!({ "id": PRODUCTION }))
+        .await;
+    assert_eq!(
+        data(&read),
+        &json!({
+            "id": PRODUCTION,
+            "name": "production",
+            "server": first.address,
+            "access": "work",
+            "scope": "named",
+            "namespaces": ["shop"],
+            "secrets": false,
+            "state": "connected",
+            "version": "1.34.2",
+        })
+    );
+    let guarded = |name: &str| {
+        let function = harness.registry().function(name).expect("the function");
+        function.def().access().clone()
+    };
+    assert_eq!(guarded(GET), guarded("kube.cluster.list"));
 
     let moved = with(params, json!({ "server": second.address }));
     assert_eq!(
@@ -363,6 +584,10 @@ async fn a_changed_access_answers_the_cleanup_and_the_address_moves_only_with_a_
         at("server", "key")
     );
     let moved = with(moved, json!({ "answer": second.authority.pasted() }));
+    assert_eq!(
+        refused(&harness, ACCESS, without(moved.clone(), "server")).await,
+        at("server", "missing")
+    );
     data(&harness.call(Who::Admin, ACCESS, moved).await);
     assert_eq!(
         stored(&harness).await,
@@ -387,22 +612,72 @@ async fn a_changed_access_answers_the_cleanup_and_the_address_moves_only_with_a_
 }
 
 #[tokio::test]
+async fn a_new_file_moves_the_cluster_to_its_address_and_another_typed_one_is_refused() {
+    let (first, second) = (Fake::start(well), Fake::start(well));
+    let harness = connected(&first).await;
+    let file = second.kubeconfig(&[("office", json!({ "token": TOKEN }))]);
+    let created = filed("moved", &file);
+    let accessed = with(
+        work_in_shop(),
+        json!({ "way": "kubeconfig", "kubeconfig": file }),
+    );
+    for (function, params) in [
+        (CHECK, without(created.clone(), "name")),
+        (CREATE, created),
+        (ACCESS, accessed.clone()),
+    ] {
+        let params = with(params, json!({ "server": first.address }));
+        assert_eq!(
+            refused(&harness, function, params).await,
+            at("server", "server_differs"),
+            "{function}"
+        );
+    }
+    assert!(second.seen().is_empty());
+
+    let moved = harness.call(Who::Admin, ACCESS, accessed).await;
+    let moved = data(&moved);
+    assert_eq!(moved["server"], json!(second.address));
+    let (notice, command) = told(moved).expect("a command");
+    assert!(notice.contains(&first.address), "{notice}");
+    assert!(command.starts_with(CLEANUP), "{command}");
+    assert!(command.ends_with(CLEANUP_ACCOUNT), "{command}");
+    assert!(first.seen().is_empty());
+
+    let deleted = harness
+        .call(Who::Admin, DELETE, json!({ "id": PRODUCTION }))
+        .await;
+    assert_eq!(told(data(&deleted)), None);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_disconnected_cluster_takes_its_rows_along_and_the_audit_names_it() {
     let harness = seeded().await;
+    execute(
+        &harness,
+        &format!("UPDATE kube_cluster SET own_account = (id = '{PRODUCTION}')"),
+    )
+    .await;
 
     let deleted = harness
         .call(Who::Admin, DELETE, json!({ "id": PRODUCTION }))
         .await;
     let deleted = data(&deleted);
     assert_eq!(deleted["name"], json!("production"));
-    let command = deleted["cleanupCommand"].as_str().expect("a command");
+    let (_, command) = told(deleted).expect("a command");
     assert!(command.starts_with(CLEANUP), "{command}");
-    assert!(command.ends_with("kubectl delete namespace keel-access"));
+    assert!(command.ends_with(CLEANUP_ACCOUNT), "{command}");
     let left = "SELECT (SELECT count(*) FROM kube_workload WHERE cluster_id = c.id)::text || '|' ||
                        (SELECT count(*) FROM kube_release)::text || '|' || c.name FROM kube_cluster c";
     assert_eq!(harness.database().rows(left).await, ["1|0|staging"]);
     let event = journaled(DELETE, "production").await;
     assert_eq!(event.params["server"], json!("https://198.51.100.50:6443"));
+
+    let foreign = harness
+        .call(Who::Admin, DELETE, json!({ "id": STAGING }))
+        .await;
+    assert_eq!(told(data(&foreign)), None);
     harness.finish().await;
 }
 
