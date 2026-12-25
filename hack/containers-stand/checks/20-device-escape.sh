@@ -22,11 +22,12 @@ fi
 owns "${NUMS[@]}"
 
 cleanup() {
-  for c in stand_a_sub stand_a_ctl stand_b stand_match stand_e_sub stand_e_ctl; do
+  for c in stand_a_sub stand_a_ctl stand_b stand_e_sub stand_e_ctl; do
     "$CLI" rm -f "$c" >/dev/null 2>&1 || true
   done
   "$CLI" rmi -f "$devimg" >/dev/null 2>&1 || true
   rm -rf "$ctx" "$STACKS"
+  rm -f /srv/keel-stand-node
 }
 trap cleanup EXIT
 require setpriv python3 systemd-run
@@ -48,8 +49,8 @@ pid_of() { "$CLI" inspect "$1" --format '{{.State.Pid}}' 2>/dev/null || echo 0; 
 
 if [ "$FORMAT" = podman ]; then
   r="0:$RANGE_BASE:$RANGE_SIZE"
-  run_fact podman run -d --name stand_a_sub --uidmap "$r" --gidmap "$r" --user "$KEEL_UID" "$devimg" sleep 3600
-  run_fact podman run -d --name stand_a_ctl --userns=host --user "$KEEL_UID" "$devimg" sleep 3600
+  run_fact podman run -d --name stand_a_sub --uidmap "$r" --gidmap "$r" --user "$KEEL_UID:$KEEL_UID" "$devimg" sleep 3600
+  run_fact podman run -d --name stand_a_ctl --userns=host --user "$KEEL_UID:$KEEL_UID" "$devimg" sleep 3600
   psub=$(pid_of stand_a_sub)
   pctl=$(pid_of stand_a_ctl)
   ctl=$(open_as "$KEEL_UID" "/proc/$pctl/root/diskdev")
@@ -58,18 +59,27 @@ if [ "$FORMAT" = podman ]; then
   probe_or_die "$ctl"
   probe_or_die "$s1"
   probe_or_die "$s2"
-  log "C1a control=$ctl keel=$s1 panel=$s2"
-  if [ "$ctl" != OPEN ]; then
-    not_proven C1a "the separated container device is closed to the server" \
-      "the control without idmap did not open the device (got $ctl)"
-  else
-    verdict C1a "the server cannot open the separated container device through /proc/<pid>/root" \
-      "keel=$s1 panel=$s2 (EACCES), while the no-idmap control opened it" \
-      "the device opened: keel=$s1 panel=$s2" \
+  rootopts=$(awk '$5 == "/" { print $6 }' "/proc/$pctl/mountinfo" 2>>"$STAND_LOG" || true)
+  walk=closed
+  if setpriv --reuid="$KEEL_UID" --regid="$KEEL_UID" --clear-groups \
+    stat "/proc/$pctl/root/" >>"$STAND_LOG" 2>&1; then
+    walk=open
+  fi
+  log "C1a control=$ctl keel=$s1 panel=$s2 control-root=$walk mount=$rootopts"
+  if [ "$s1" = OPEN ] || [ "$s2" = OPEN ]; then
+    fail C1a "the separated container device is closed to the server" \
+      "a server account reached /proc/<pid>/root/diskdev: keel=$s1 panel=$s2"
+  elif [ "$ctl" = OPEN ]; then
+    verdict C1a "the separated container device is closed to the server, separation is the gate" \
+      "keel=$s1 panel=$s2, while the no-idmap control at matching uid and gid opened it" \
+      "expected errno=EACCES for both, got keel=$s1 panel=$s2" \
       test "$s1" = errno=EACCES -a "$s2" = errno=EACCES
+  else
+    not_proven C1a "the separated container device is closed to the server" \
+      "the control at matching uid and gid got $ctl; its /proc/<pid>/root is $walk to that account, root mount options: ${rootopts:-unknown}"
   fi
 else
-  run_fact "$CLI" run -d --name stand_b --user "$KEEL_UID" "$devimg" sleep 3600
+  run_fact "$CLI" run -d --name stand_b --user "$KEEL_UID:$KEEL_UID" "$devimg" sleep 3600
   pb=$(pid_of stand_b)
   res=$(open_as "$KEEL_UID" "/proc/$pb/root/diskdev")
   probe_or_die "$res"
@@ -84,24 +94,20 @@ else
     "docs/design/15-containers.md keeps shared_ids: refuse; no keel binary is built on this stand"
 fi
 
-if [ "$FORMAT" = podman ]; then
-  run_fact podman run -d --name stand_match --userns=host --user "$KEEL_UID" "$devimg" sleep 3600
-else
-  run_fact "$CLI" run -d --name stand_match --user "$KEEL_UID" "$devimg" sleep 3600
-fi
-pm=$(pid_of stand_match)
-cctl=$(open_as "$KEEL_UID" "/proc/$pm/root/diskdev")
-probe_or_die "$cctl"
+node=/srv/keel-stand-node
+mknod "$node" b "$MAJ" "$MIN" 2>>"$STAND_LOG"
+chmod 0666 "$node"
+cctl=$(python3 -I "$PROBE" "$node" 2>>"$STAND_LOG" || true)
 cdef=$(systemd-run -q --wait --pipe --collect \
-  -p "User=$KEEL_UID" -p PrivateDevices=yes -p DevicePolicy=closed \
-  python3 -I "$PROBE" "/proc/$pm/root/diskdev" 2>>"$STAND_LOG" || true)
-log "C1c control=$cctl hardened=$cdef"
+  -p PrivateDevices=yes -p DevicePolicy=closed \
+  python3 -I "$PROBE" "$node" 2>>"$STAND_LOG" || true)
+log "C1c node=$node ($MAJ:$MIN) control=$cctl hardened=$cdef"
 if [ "$cctl" != OPEN ]; then
   not_proven C1c "the keel.service hardening denies the device open" \
-    "the control without hardening did not open the device (got $cctl)"
+    "root could not open the real device node even unrestricted (got '$cctl'); the control is void"
 else
-  verdict C1c "PrivateDevices=yes with DevicePolicy=closed denies the device open" \
-    "the hardened unit got $cdef while a plain open at matching numbers succeeded" \
+  verdict C1c "PrivateDevices=yes with DevicePolicy=closed denies keel.service a device node that root opens unrestricted" \
+    "unrestricted root opened the node, the hardened unit got $cdef" \
     "the hardened open got '$cdef', not errno=EPERM" \
     test "$cdef" = errno=EPERM
 fi

@@ -99,8 +99,10 @@ run_fact podman run -d --name stand_c4b --user 1000 --uidmap "$RANGE_B" --gidmap
   --mount "type=bind,src=$DATA,dst=/data,idmap" \
   --mount "type=bind,src=$FILES/$sha,dst=/etc/app/settings,idmap,ro" "$IMG_ALPINE" sleep 3600
 again=$(podman exec --user 1000 stand_c4b sh -c 'cat /data/f; cat /etc/app/settings' 2>>"$STAND_LOG" || true)
+expected=$(printf 'hi\n%s' "$secret_content")
 verdict C4 "recreating with a different range still reads the folder and the file" \
-  "read '$again'" "read '$again', not 'hi$secret_content'" test "$again" = "hi$secret_content"
+  "read the folder line and the settings file back" "read '$again', not '$expected'" \
+  test "$again" = "$expected"
 
 podman volume create stand_vol >/dev/null
 run_fact podman run -d --name stand_two --user 1000 --uidmap "$RANGE_A" --gidmap "$RANGE_A" \
