@@ -846,6 +846,7 @@ fn refused(switches: &Switches, words: &Words<'_>, error: ComponentsError) -> Ke
         ComponentsError::CarriesPanel { id, proxy } => {
             KeelError::conflict("keel.component.error.carries_panel")
                 .param("name", words.name(switches, &id))
+                .param("id", id)
                 .param("proxy", proxy.to_string())
         }
         ComponentsError::Addresses { reason } => {

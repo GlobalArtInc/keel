@@ -280,9 +280,11 @@ leave the screens. Turning a part on again brings everything back.
 
 A service that is stopped this way is also taken out of the start of the server, so it stays stopped
 after a reboot. Sites, accounts, passwords, files and settings are kept. While Web server is off, users
-can still be suspended, resumed and deleted: the configuration is written and checked, and the
-services start with it later. When Web server is turned on, certificates that came due are ordered at
-once. A scheduled backup missed in between is not made up for, the next one runs by its schedule.
+can still be suspended and resumed, and a user without sites can be deleted: the configuration is
+written and checked, and the services start with it later. Turning Web server on starts every installed
+`php*-fpm` and adds it to the start of the server, even a version an administrator had switched off by
+hand before, and orders the certificates that came due at once. A scheduled backup missed in between is
+not made up for, the next one runs by its schedule.
 
 A service that did not stop or start leaves the state `Off, vsftpd is still running` or `On, vsftpd is
 stopped`, the reason is in the log of the task, and the action can be repeated. The panel does not
@@ -298,7 +300,11 @@ runuser -u keel -- keel ctl keel.component.off ids='["hosting.ftp"]' hide=true
 If nginx on this server stands in front of the panel, Web server cannot be turned off, because the panel
 would close with it. The panel takes this from `trusted_proxies` in its configuration: an entry that is
 `127.0.0.1` or another loopback address, or exactly an address of this server. A wider network such as
-`10.0.0.0/8` does not count. `hide=true` still works there.
+`10.0.0.0/8` does not count. The screen does not offer to hide it there, so hide it from the shell:
+
+```
+runuser -u keel -- keel ctl keel.component.off ids='["hosting.site"]' hide=true
+```
 
 A part that is only hidden shows `Hidden`; the other parts are always of this kind, and so is a part
 turned off by 0.8.0-rc.2 or earlier. Hiding stops, deletes and uninstalls nothing. Data,
