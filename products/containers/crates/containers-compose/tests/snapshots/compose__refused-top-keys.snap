@@ -1,0 +1,121 @@
+---
+source: products/containers/crates/containers-compose/tests/compose.rs
+expression: refusals
+---
+[
+  {
+    "line": 1,
+    "column": 1,
+    "key": "containers.compose.version",
+    "params": {}
+  },
+  {
+    "line": 2,
+    "column": 1,
+    "key": "containers.compose.include",
+    "params": {}
+  },
+  {
+    "line": 3,
+    "column": 7,
+    "key": "containers.compose.bad_name",
+    "params": {
+      "field": "name",
+      "value": "My.Shop"
+    }
+  },
+  {
+    "line": 4,
+    "column": 1,
+    "key": "containers.compose.unknown_key",
+    "params": {
+      "key": "servces",
+      "similar": "services"
+    }
+  },
+  {
+    "line": 5,
+    "column": 1,
+    "key": "containers.compose.unsupported_key",
+    "params": {
+      "key": "models"
+    }
+  },
+  {
+    "line": 11,
+    "column": 13,
+    "key": "containers.compose.volume_driver",
+    "params": {
+      "field": "driver",
+      "value": "nfs"
+    }
+  },
+  {
+    "line": 13,
+    "column": 5,
+    "key": "containers.compose.driver_opts",
+    "params": {
+      "name": "host"
+    }
+  },
+  {
+    "line": 15,
+    "column": 5,
+    "key": "containers.compose.external",
+    "params": {
+      "name": "theirs"
+    }
+  },
+  {
+    "line": 18,
+    "column": 1,
+    "key": "containers.compose.duplicate_name",
+    "params": {
+      "field": "volumes",
+      "first": "16",
+      "name": "same"
+    }
+  },
+  {
+    "line": 22,
+    "column": 13,
+    "key": "containers.compose.network_driver",
+    "params": {
+      "field": "driver",
+      "value": "macvlan"
+    }
+  },
+  {
+    "line": 24,
+    "column": 5,
+    "key": "containers.compose.unsupported_key",
+    "params": {
+      "key": "internal"
+    }
+  },
+  {
+    "line": 27,
+    "column": 5,
+    "key": "containers.compose.external",
+    "params": {
+      "name": "far"
+    }
+  },
+  {
+    "line": 29,
+    "column": 3,
+    "key": "containers.compose.given_twice",
+    "params": {
+      "name": "twice"
+    }
+  },
+  {
+    "line": 32,
+    "column": 3,
+    "key": "containers.compose.wrong_shape",
+    "params": {
+      "expected": "file",
+      "field": "configs"
+    }
+  }
+]

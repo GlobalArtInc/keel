@@ -1,0 +1,24 @@
+---
+source: products/containers/crates/containers-compose/tests/compose.rs
+expression: refusals
+---
+[
+  {
+    "line": 4,
+    "column": 1,
+    "key": "containers.compose.dependency_loop",
+    "params": {
+      "lines": "4, 9, 12",
+      "services": "a, b, c, a"
+    }
+  },
+  {
+    "line": 15,
+    "column": 1,
+    "key": "containers.compose.dependency_loop",
+    "params": {
+      "lines": "15",
+      "services": "alone, alone"
+    }
+  }
+]

@@ -1,0 +1,127 @@
+---
+source: products/containers/crates/containers-compose/tests/compose.rs
+expression: refusals
+---
+[
+  {
+    "line": 8,
+    "column": 1,
+    "key": "containers.compose.port_taken",
+    "params": {
+      "first": "7",
+      "port": "8080"
+    }
+  },
+  {
+    "line": 9,
+    "column": 9,
+    "key": "containers.compose.bad_port",
+    "params": {
+      "field": "ports",
+      "value": "host:80"
+    }
+  },
+  {
+    "line": 10,
+    "column": 9,
+    "key": "containers.compose.bad_port",
+    "params": {
+      "field": "ports",
+      "value": "70000:80"
+    }
+  },
+  {
+    "line": 11,
+    "column": 9,
+    "key": "containers.compose.bad_port",
+    "params": {
+      "field": "ports",
+      "value": "80-90:80"
+    }
+  },
+  {
+    "line": 12,
+    "column": 9,
+    "key": "containers.compose.bad_port",
+    "params": {
+      "field": "ports",
+      "value": "80/sctp"
+    }
+  },
+  {
+    "line": 13,
+    "column": 9,
+    "key": "containers.compose.too_many_ports",
+    "params": {
+      "limit": "128"
+    }
+  },
+  {
+    "line": 15,
+    "column": 9,
+    "key": "containers.compose.undeclared_network",
+    "params": {
+      "name": "away"
+    }
+  },
+  {
+    "line": 18,
+    "column": 1,
+    "key": "containers.compose.duplicate_name",
+    "params": {
+      "field": "container_name",
+      "first": "5",
+      "name": "same"
+    }
+  },
+  {
+    "line": 20,
+    "column": 23,
+    "key": "containers.compose.unsupported_key",
+    "params": {
+      "key": "mode"
+    }
+  },
+  {
+    "line": 23,
+    "column": 9,
+    "key": "containers.compose.unsupported_key",
+    "params": {
+      "key": "ipv4_address"
+    }
+  },
+  {
+    "line": 24,
+    "column": 19,
+    "key": "containers.compose.bad_name",
+    "params": {
+      "field": "aliases",
+      "value": "a b"
+    }
+  },
+  {
+    "line": 26,
+    "column": 9,
+    "key": "containers.compose.unknown_service",
+    "params": {
+      "name": "nobody"
+    }
+  },
+  {
+    "line": 31,
+    "column": 20,
+    "key": "containers.compose.bad_condition",
+    "params": {
+      "field": "condition",
+      "value": "ready"
+    }
+  },
+  {
+    "line": 32,
+    "column": 45,
+    "key": "containers.compose.unsupported_key",
+    "params": {
+      "key": "required"
+    }
+  }
+]

@@ -1,0 +1,73 @@
+---
+source: products/containers/crates/containers-compose/tests/compose.rs
+expression: "changes(&stack(&old), &stack(&new))"
+---
+[
+  {
+    "thing": "container",
+    "action": "recreate",
+    "name": "shop-web",
+    "service": "web",
+    "reasons": [
+      {
+        "field": "image",
+        "name": null,
+        "was": "nginx:1.29.2",
+        "now": "nginx:1.29.4",
+        "hidden": false,
+        "line": 4
+      }
+    ]
+  },
+  {
+    "thing": "container",
+    "action": "keep",
+    "name": "shop-api",
+    "service": "api",
+    "reasons": []
+  },
+  {
+    "thing": "container",
+    "action": "recreate",
+    "name": "shop-cache",
+    "service": "cache",
+    "reasons": [
+      {
+        "field": "mem_limit",
+        "name": null,
+        "was": "268435456",
+        "now": "402653184",
+        "hidden": false,
+        "line": 25
+      }
+    ]
+  },
+  {
+    "thing": "container",
+    "action": "keep",
+    "name": "shop-db",
+    "service": "db",
+    "reasons": []
+  },
+  {
+    "thing": "volume",
+    "action": "keep",
+    "name": "shop_shop-uploads",
+    "service": null,
+    "reasons": []
+  },
+  {
+    "thing": "volume",
+    "action": "keep",
+    "name": "shop_shop-db-data",
+    "service": null,
+    "reasons": []
+  },
+  {
+    "thing": "network",
+    "action": "keep",
+    "name": "shop_default",
+    "service": null,
+    "reasons": []
+  }
+]

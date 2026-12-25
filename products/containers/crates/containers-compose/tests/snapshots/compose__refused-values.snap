@@ -1,0 +1,272 @@
+---
+source: products/containers/crates/containers-compose/tests/compose.rs
+expression: refusals
+---
+[
+  {
+    "line": 4,
+    "column": 5,
+    "key": "containers.compose.empty_value",
+    "params": {
+      "field": "image"
+    }
+  },
+  {
+    "line": 5,
+    "column": 3,
+    "key": "containers.compose.no_image",
+    "params": {
+      "name": "nothing"
+    }
+  },
+  {
+    "line": 8,
+    "column": 12,
+    "key": "containers.compose.bad_image",
+    "params": {
+      "field": "image",
+      "value": "UPPER/case"
+    }
+  },
+  {
+    "line": 9,
+    "column": 21,
+    "key": "containers.compose.bad_name",
+    "params": {
+      "field": "container_name",
+      "value": "../up"
+    }
+  },
+  {
+    "line": 10,
+    "column": 15,
+    "key": "containers.compose.bad_platform",
+    "params": {
+      "field": "platform",
+      "value": "windows/amd64"
+    }
+  },
+  {
+    "line": 11,
+    "column": 11,
+    "key": "containers.compose.bad_user",
+    "params": {
+      "field": "user",
+      "value": "0 0"
+    }
+  },
+  {
+    "line": 12,
+    "column": 18,
+    "key": "containers.compose.bad_path",
+    "params": {
+      "field": "working_dir",
+      "value": "app"
+    }
+  },
+  {
+    "line": 13,
+    "column": 15,
+    "key": "containers.compose.bad_name",
+    "params": {
+      "field": "hostname",
+      "value": "a_b"
+    }
+  },
+  {
+    "line": 14,
+    "column": 11,
+    "key": "containers.compose.bad_boolean",
+    "params": {
+      "field": "init",
+      "value": "yes"
+    }
+  },
+  {
+    "line": 15,
+    "column": 16,
+    "key": "containers.compose.bad_boolean",
+    "params": {
+      "field": "read_only",
+      "value": "1"
+    }
+  },
+  {
+    "line": 16,
+    "column": 24,
+    "key": "containers.compose.bad_duration",
+    "params": {
+      "field": "stop_grace_period",
+      "value": "10"
+    }
+  },
+  {
+    "line": 17,
+    "column": 15,
+    "key": "containers.compose.bad_size",
+    "params": {
+      "field": "shm_size",
+      "value": "lots"
+    }
+  },
+  {
+    "line": 18,
+    "column": 16,
+    "key": "containers.compose.bad_size",
+    "params": {
+      "field": "mem_limit",
+      "value": "0"
+    }
+  },
+  {
+    "line": 19,
+    "column": 11,
+    "key": "containers.compose.bad_cpus",
+    "params": {
+      "field": "cpus",
+      "value": "all"
+    }
+  },
+  {
+    "line": 20,
+    "column": 17,
+    "key": "containers.compose.bad_number",
+    "params": {
+      "field": "pids_limit",
+      "value": "-1"
+    }
+  },
+  {
+    "line": 21,
+    "column": 14,
+    "key": "containers.compose.bad_restart",
+    "params": {
+      "field": "restart",
+      "value": "sometimes"
+    }
+  },
+  {
+    "line": 22,
+    "column": 14,
+    "key": "containers.compose.bad_command",
+    "params": {
+      "field": "command",
+      "near": "&"
+    }
+  },
+  {
+    "line": 23,
+    "column": 17,
+    "key": "containers.compose.ambiguous_command",
+    "params": {
+      "field": "entrypoint",
+      "near": ""
+    }
+  },
+  {
+    "line": 25,
+    "column": 16,
+    "key": "containers.compose.ambiguous_value",
+    "params": {
+      "field": "environment",
+      "value": "1.10"
+    }
+  },
+  {
+    "line": 26,
+    "column": 13,
+    "key": "containers.compose.ambiguous_value",
+    "params": {
+      "field": "environment",
+      "value": "0644"
+    }
+  },
+  {
+    "line": 27,
+    "column": 7,
+    "key": "containers.compose.bad_name",
+    "params": {
+      "field": "environment",
+      "value": "a b"
+    }
+  },
+  {
+    "line": 28,
+    "column": 13,
+    "key": "containers.compose.wrong_shape",
+    "params": {
+      "expected": "text",
+      "field": "environment"
+    }
+  },
+  {
+    "line": 29,
+    "column": 15,
+    "key": "containers.compose.bad_name",
+    "params": {
+      "field": "cap_add",
+      "value": "SYS ADMIN"
+    }
+  },
+  {
+    "line": 31,
+    "column": 15,
+    "key": "containers.compose.bad_number",
+    "params": {
+      "field": "ulimits",
+      "value": "10"
+    }
+  },
+  {
+    "line": 33,
+    "column": 14,
+    "key": "containers.compose.bad_healthcheck",
+    "params": {
+      "field": "test",
+      "value": "RUN"
+    }
+  },
+  {
+    "line": 34,
+    "column": 17,
+    "key": "containers.compose.bad_duration",
+    "params": {
+      "field": "interval",
+      "value": "1.5s"
+    }
+  },
+  {
+    "line": 35,
+    "column": 16,
+    "key": "containers.compose.bad_number",
+    "params": {
+      "field": "retries",
+      "value": "0"
+    }
+  },
+  {
+    "line": 37,
+    "column": 7,
+    "key": "containers.compose.reserved_label",
+    "params": {
+      "name": "com.docker.compose.project"
+    }
+  },
+  {
+    "line": 43,
+    "column": 44,
+    "key": "containers.compose.given_twice",
+    "params": {
+      "name": "cpus"
+    }
+  },
+  {
+    "line": 46,
+    "column": 9,
+    "key": "containers.compose.repeated_key",
+    "params": {
+      "first": "45",
+      "key": "A"
+    }
+  }
+]

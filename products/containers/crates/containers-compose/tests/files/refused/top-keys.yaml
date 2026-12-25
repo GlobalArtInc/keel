@@ -1,0 +1,32 @@
+version: "3.8" # refused: version
+include: [other.yaml] # refused: include
+name: My.Shop # refused: bad_name
+servces: {} # refused: unknown_key
+models: {} # refused: unsupported_key
+services:
+  app:
+    image: app
+volumes:
+  far:
+    driver: nfs # refused: volume_driver
+  host:
+    driver_opts: { device: /etc, o: bind, type: none } # refused: driver_opts
+  theirs:
+    external: true # refused: external
+  one:
+    name: same
+  two: # refused: duplicate_name
+    name: same
+networks:
+  wide:
+    driver: macvlan # refused: network_driver
+  inside:
+    internal: true # refused: unsupported_key
+secrets:
+  far:
+    external: true # refused: external
+configs:
+  twice: # refused: given_twice
+    content: a
+    file: ./nginx.conf
+  nothing: {} # refused: wrong_shape

@@ -1,0 +1,46 @@
+name: values
+services:
+  empty:
+    image: # refused: empty_value
+  nothing: # refused: no_image
+    command: run
+  app:
+    image: UPPER/case # refused: bad_image
+    container_name: ../up # refused: bad_name
+    platform: windows/amd64 # refused: bad_platform
+    user: "0 0" # refused: bad_user
+    working_dir: app # refused: bad_path
+    hostname: a_b # refused: bad_name
+    init: yes # refused: bad_boolean
+    read_only: 1 # refused: bad_boolean
+    stop_grace_period: 10 # refused: bad_duration
+    shm_size: lots # refused: bad_size
+    mem_limit: 0 # refused: bad_size
+    cpus: all # refused: bad_cpus
+    pids_limit: -1 # refused: bad_number
+    restart: sometimes # refused: bad_restart
+    command: serve && rm -rf /data # refused: bad_command
+    entrypoint: run $MOTTO_WORDS # refused: ambiguous_command
+    environment:
+      VERSION: 1.10 # refused: ambiguous_value
+      MODE: 0644 # refused: ambiguous_value
+      "a b": x # refused: bad_name
+      LIST: [a] # refused: wrong_shape
+    cap_add: ["SYS ADMIN"] # refused: bad_name
+    ulimits:
+      nofile: { soft: 10, hard: 5 } # refused: bad_number
+    healthcheck:
+      test: [RUN, "true"] # refused: bad_healthcheck
+      interval: 1.5s # refused: bad_duration
+      retries: 0 # refused: bad_number
+    labels:
+      com.docker.compose.project: other # refused: reserved_label
+    deploy:
+      resources: { limits: { memory: 5m, cpus: 1 } }
+  twice:
+    image: app
+    cpus: 1
+    deploy: { resources: { limits: { cpus: 2 } } } # refused: given_twice
+    environment:
+      - A=1
+      - A=2 # refused: repeated_key

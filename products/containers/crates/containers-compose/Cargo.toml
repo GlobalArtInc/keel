@@ -10,3 +10,11 @@ repository.workspace = true
 [lib]
 
 [dependencies]
+saphyr-parser.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+proptest.workspace = true
+serde_json.workspace = true

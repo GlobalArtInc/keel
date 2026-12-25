@@ -1,0 +1,33 @@
+services:
+  app:
+    image: app
+    volumes:
+      - /anonymous # refused: anonymous_volume
+      - unknown:/a # refused: undeclared_volume
+      - ./absent.conf:/etc/absent.conf:ro # refused: missing_file
+      - ./nginx.conf:/etc/nginx/nginx.conf # refused: file_writable
+      - ./app.ini:/etc/app.ini # refused: file_writable
+      - ./conf/site.conf:/etc/site.conf:ro # refused: nested_path
+      - .:/app # refused: nested_path
+      - ../other:/b # refused: outside_path
+      - ~/data:/c # refused: outside_path
+      - /srv/../etc:/d # refused: bad_path
+      - data:relative # refused: bad_path
+      - data:/proc/1 # refused: bad_path
+      - data:/e:ro,z # refused: volume_option
+      - data:/twice
+      - ./folder:/twice/ # refused: duplicate_target
+      - { type: npipe, source: x, target: /f } # refused: volume_type
+      - { type: volume, target: /g } # refused: anonymous_volume
+      - { type: bind, source: ./h, target: /h, bind: {} } # refused: unsupported_key
+    tmpfs:
+      - /i:exec # refused: volume_option
+    env_file: other.env # refused: missing_file
+    configs: [nowhere] # refused: undeclared_file
+    secrets:
+      - { source: key, mode: 256 } # refused: unsupported_key
+secrets:
+  key:
+    file: ./keys/key # refused: nested_path
+volumes:
+  data:

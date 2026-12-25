@@ -1,0 +1,40 @@
+services:
+  app:
+    build: ./api # refused: build
+    extends: { service: other } # refused: extends
+    privileged: true # refused: privileged
+    devices: ["/dev/sda:/dev/sda"] # refused: devices
+    network_mode: host # refused: network_mode
+    pid: host # refused: pid
+    ipc: host # refused: ipc
+    uts: host # refused: uts
+    cgroup: host # refused: cgroup
+    cgroup_parent: x # refused: cgroup_parent
+    userns_mode: host # refused: userns_mode
+    volumes_from: [db] # refused: volumes_from
+    external_links: [db] # refused: external_links
+    links: [db] # refused: links
+    profiles: [debug] # refused: profiles
+    runtime: runc # refused: runtime
+    sysctls: { net.core.somaxconn: 1024 } # refused: sysctls
+    gpus: all # refused: gpus
+    logging: { driver: none } # refused: logging
+    scale: 2 # refused: scale
+    dns: 1.1.1.1 # refused: unsupported_key
+    enviroment: {} # refused: unknown_key
+    nonsense: {} # refused: unknown_key
+    security_opt:
+      - no-new-privileges:true
+      - seccomp:unconfined # refused: security_opt
+    deploy:
+      replicas: 3 # refused: scale
+      placement: {} # refused: deploy
+      resources:
+        reservations: {} # refused: deploy
+  joined:
+    image: app
+    network_mode: container:other # refused: network_mode
+  both:
+    image: app
+    network_mode: bridge
+    networks: [default] # refused: network_mode_and_networks

@@ -1,0 +1,12 @@
+services:
+  app:
+    image: app
+    image: other # refused: repeated_key
+    ? [a, b] # refused: bad_key
+    : c
+    command: !!binary aGk= # refused: tag
+    labels: !reset {} # refused: tag
+    environment:
+      <<: text # refused: bad_merge
+      A: 1
+      "A": 2 # refused: repeated_key

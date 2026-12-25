@@ -1,0 +1,206 @@
+---
+source: products/containers/crates/containers-compose/tests/compose.rs
+expression: refusals
+---
+[
+  {
+    "line": 3,
+    "column": 5,
+    "key": "containers.compose.build",
+    "params": {}
+  },
+  {
+    "line": 4,
+    "column": 5,
+    "key": "containers.compose.extends",
+    "params": {}
+  },
+  {
+    "line": 5,
+    "column": 5,
+    "key": "containers.compose.privileged",
+    "params": {}
+  },
+  {
+    "line": 6,
+    "column": 5,
+    "key": "containers.compose.devices",
+    "params": {}
+  },
+  {
+    "line": 7,
+    "column": 19,
+    "key": "containers.compose.network_mode",
+    "params": {
+      "field": "network_mode",
+      "value": "host"
+    }
+  },
+  {
+    "line": 8,
+    "column": 5,
+    "key": "containers.compose.pid",
+    "params": {}
+  },
+  {
+    "line": 9,
+    "column": 5,
+    "key": "containers.compose.ipc",
+    "params": {}
+  },
+  {
+    "line": 10,
+    "column": 5,
+    "key": "containers.compose.uts",
+    "params": {}
+  },
+  {
+    "line": 11,
+    "column": 5,
+    "key": "containers.compose.cgroup",
+    "params": {}
+  },
+  {
+    "line": 12,
+    "column": 5,
+    "key": "containers.compose.cgroup_parent",
+    "params": {}
+  },
+  {
+    "line": 13,
+    "column": 5,
+    "key": "containers.compose.userns_mode",
+    "params": {}
+  },
+  {
+    "line": 14,
+    "column": 5,
+    "key": "containers.compose.volumes_from",
+    "params": {}
+  },
+  {
+    "line": 15,
+    "column": 5,
+    "key": "containers.compose.external_links",
+    "params": {}
+  },
+  {
+    "line": 16,
+    "column": 5,
+    "key": "containers.compose.links",
+    "params": {}
+  },
+  {
+    "line": 17,
+    "column": 5,
+    "key": "containers.compose.profiles",
+    "params": {}
+  },
+  {
+    "line": 18,
+    "column": 5,
+    "key": "containers.compose.runtime",
+    "params": {}
+  },
+  {
+    "line": 19,
+    "column": 5,
+    "key": "containers.compose.sysctls",
+    "params": {}
+  },
+  {
+    "line": 20,
+    "column": 5,
+    "key": "containers.compose.gpus",
+    "params": {}
+  },
+  {
+    "line": 21,
+    "column": 5,
+    "key": "containers.compose.logging",
+    "params": {}
+  },
+  {
+    "line": 22,
+    "column": 12,
+    "key": "containers.compose.scale",
+    "params": {
+      "field": "scale",
+      "value": "2"
+    }
+  },
+  {
+    "line": 23,
+    "column": 5,
+    "key": "containers.compose.unsupported_key",
+    "params": {
+      "key": "dns"
+    }
+  },
+  {
+    "line": 24,
+    "column": 5,
+    "key": "containers.compose.unknown_key",
+    "params": {
+      "key": "enviroment",
+      "similar": "environment"
+    }
+  },
+  {
+    "line": 25,
+    "column": 5,
+    "key": "containers.compose.unknown_key",
+    "params": {
+      "key": "nonsense"
+    }
+  },
+  {
+    "line": 28,
+    "column": 9,
+    "key": "containers.compose.security_opt",
+    "params": {
+      "field": "security_opt",
+      "value": "seccomp:unconfined"
+    }
+  },
+  {
+    "line": 30,
+    "column": 17,
+    "key": "containers.compose.scale",
+    "params": {
+      "field": "replicas",
+      "value": "3"
+    }
+  },
+  {
+    "line": 31,
+    "column": 7,
+    "key": "containers.compose.deploy",
+    "params": {
+      "key": "placement"
+    }
+  },
+  {
+    "line": 33,
+    "column": 9,
+    "key": "containers.compose.deploy",
+    "params": {
+      "key": "reservations"
+    }
+  },
+  {
+    "line": 36,
+    "column": 19,
+    "key": "containers.compose.network_mode",
+    "params": {
+      "field": "network_mode",
+      "value": "container:other"
+    }
+  },
+  {
+    "line": 40,
+    "column": 15,
+    "key": "containers.compose.network_mode_and_networks",
+    "params": {}
+  }
+]

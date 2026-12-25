@@ -1,0 +1,248 @@
+---
+source: products/containers/crates/containers-compose/tests/compose.rs
+expression: stack
+---
+{
+  "name": "wiki",
+  "services": [
+    {
+      "name": "server",
+      "container": "gitea",
+      "line": 5,
+      "lines": {
+        "container_name": 7,
+        "depends_on": 23,
+        "environment": 8,
+        "image": 6,
+        "networks": 15,
+        "ports": 20,
+        "restart": 14,
+        "volumes": 17
+      },
+      "image": {
+        "given": "docker.gitea.com/gitea:1.25.2",
+        "registry": "docker.gitea.com",
+        "repository": "gitea",
+        "tag": "1.25.2",
+        "digest": null
+      },
+      "command": null,
+      "entrypoint": null,
+      "environment": [
+        {
+          "name": "USER_UID",
+          "value": {
+            "value": "1000",
+            "secret": false
+          },
+          "line": 9
+        },
+        {
+          "name": "USER_GID",
+          "value": {
+            "value": "1000",
+            "secret": false
+          },
+          "line": 10
+        },
+        {
+          "name": "GITEA__database__DB_TYPE",
+          "value": {
+            "value": "postgres",
+            "secret": false
+          },
+          "line": 11
+        },
+        {
+          "name": "GITEA__database__HOST",
+          "value": {
+            "value": "db:5432",
+            "secret": false
+          },
+          "line": 12
+        },
+        {
+          "name": "GITEA__database__PASSWD",
+          "value": {
+            "value": null,
+            "secret": true
+          },
+          "line": 13
+        }
+      ],
+      "env_files": [],
+      "ports": [
+        {
+          "address": null,
+          "published": 3000,
+          "target": 3000,
+          "protocol": "tcp",
+          "line": 21
+        },
+        {
+          "address": null,
+          "published": 222,
+          "target": 22,
+          "protocol": "tcp",
+          "line": 22
+        }
+      ],
+      "expose": [],
+      "mounts": [
+        {
+          "source": {
+            "folder": {
+              "name": "gitea"
+            }
+          },
+          "target": "/data",
+          "read_only": false,
+          "line": 18
+        },
+        {
+          "source": {
+            "server_folder": {
+              "path": "/etc/localtime"
+            }
+          },
+          "target": "/etc/localtime",
+          "read_only": true,
+          "line": 19
+        }
+      ],
+      "tmpfs": [],
+      "network_mode": null,
+      "networks": [
+        {
+          "network": "gitea",
+          "name": "wiki_gitea",
+          "aliases": [
+            "server"
+          ]
+        }
+      ],
+      "depends_on": [
+        {
+          "service": "db",
+          "condition": "service_started",
+          "line": 24
+        }
+      ],
+      "restart": "always",
+      "healthcheck": null,
+      "memory": null,
+      "cpu_millis": null,
+      "pids": null,
+      "shm_size": null,
+      "user": null,
+      "working_dir": null,
+      "hostname": null,
+      "platform": null,
+      "init": false,
+      "read_only": false,
+      "stop_grace_ms": null,
+      "labels": [],
+      "cap_add": [],
+      "cap_drop": [],
+      "no_new_privileges": false,
+      "ulimits": []
+    },
+    {
+      "name": "db",
+      "container": "wiki-db",
+      "line": 25,
+      "lines": {
+        "environment": 28,
+        "image": 26,
+        "networks": 31,
+        "restart": 27,
+        "volumes": 33
+      },
+      "image": {
+        "given": "docker.io/library/postgres:14",
+        "registry": "docker.io",
+        "repository": "library/postgres",
+        "tag": "14",
+        "digest": null
+      },
+      "command": null,
+      "entrypoint": null,
+      "environment": [
+        {
+          "name": "POSTGRES_USER",
+          "value": {
+            "value": "gitea",
+            "secret": false
+          },
+          "line": 29
+        },
+        {
+          "name": "DB_PASSWORD",
+          "value": {
+            "value": null,
+            "secret": true
+          },
+          "line": 30
+        }
+      ],
+      "env_files": [],
+      "ports": [],
+      "expose": [],
+      "mounts": [
+        {
+          "source": {
+            "folder": {
+              "name": "postgres"
+            }
+          },
+          "target": "/var/lib/postgresql/data",
+          "read_only": false,
+          "line": 34
+        }
+      ],
+      "tmpfs": [],
+      "network_mode": null,
+      "networks": [
+        {
+          "network": "gitea",
+          "name": "wiki_gitea",
+          "aliases": [
+            "db"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "restart": "always",
+      "healthcheck": null,
+      "memory": null,
+      "cpu_millis": null,
+      "pids": null,
+      "shm_size": null,
+      "user": null,
+      "working_dir": null,
+      "hostname": null,
+      "platform": null,
+      "init": false,
+      "read_only": false,
+      "stop_grace_ms": null,
+      "labels": [],
+      "cap_add": [],
+      "cap_drop": [],
+      "no_new_privileges": false,
+      "ulimits": []
+    }
+  ],
+  "order": [
+    "db",
+    "server"
+  ],
+  "volumes": [],
+  "networks": [
+    {
+      "key": "gitea",
+      "name": "wiki_gitea",
+      "external": false,
+      "line": 2
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+services:
+  app:
+    image: app:${TAG} # refused: unknown_variable
+    hostname: ${DB_PASSWORD} # refused: secret_not_allowed
+    user: ${UID:?say who runs it} # refused: required_variable
+    container_name: ${BROKEN # refused: bad_substitution
+    environment:
+      ABSENT: # refused: unknown_variable
+      PRICE: 5$ # refused: bad_substitution
+      INSIDE: ${PUBLIC_URL:+${NOWHERE}} # refused: unknown_variable
+    command: |
+      first line
+      $SECOND line # refused: unknown_variable
+  listed:
+    image: ${DB_PASSWORD} # refused: secret_not_allowed
+    environment:
+      - ${DB_PASSWORD}=1 # refused: secret_not_allowed
+      - NOT_GIVEN # refused: unknown_variable

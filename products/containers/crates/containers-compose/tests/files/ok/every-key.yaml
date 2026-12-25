@@ -1,0 +1,121 @@
+name: every-key
+x-note:
+  anything: $NOT_READ
+services:
+  one:
+    x-owner: me
+    image: "ghcr.io/example/one@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    container_name: one
+    platform: linux/arm64/v8
+    entrypoint: /bin/sh -c 'exec "$$0" "$$@"' run
+    command: []
+    user: 1000:1000
+    working_dir: /app/
+    hostname: one.example.com
+    init: true
+    read_only: true
+    scale: 1
+    stop_grace_period: 1m30s
+    shm_size: 64m
+    cpus: "0.50"
+    mem_limit: 1.5g
+    pids_limit: 200
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 1536m
+          pids: 200
+    restart: on-failure:3
+    cap_add: [net_raw, CAP_SETFCAP]
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ulimits:
+      nproc: 512
+      nofile:
+        soft: 1024
+        hard: 4096
+    labels:
+      com.example.role: main
+      com.example.empty:
+    environment:
+      QUOTED: "1.10"
+      NUMBER: 15
+      EMPTY: ""
+      PUBLIC_URL:
+      MOTTO: ${MOTTO-a ${WORD:-nested} default}
+    env_file:
+      - path: ./app.env
+        required: true
+    ports:
+      - 9000
+      - "[::1]:9001:9001/udp"
+      - 9100-9102:9200-9202
+      - target: 443
+        published: "9443"
+        host_ip: 127.0.0.1
+        protocol: tcp
+    expose: [7000, "7001-7002/udp"]
+    volumes:
+      - data:/data
+      - type: bind
+        source: ./nginx.conf
+        target: /etc/nginx/nginx.conf
+        read_only: true
+      - type: tmpfs
+        target: /cache
+        tmpfs: { size: 16m, mode: 1777 }
+    tmpfs:
+      - /run
+      - /tmp:size=32m,mode=1777
+    configs:
+      - motd
+      - source: site
+        target: /etc/site.conf
+    secrets:
+      - source: token
+        target: api_token
+    networks:
+      default:
+      back:
+        aliases: [first, main]
+    healthcheck:
+      disable: true
+  two:
+    image: localhost:5000/two
+    network_mode: none
+    tmpfs: /run
+    labels: ["com.example.role=second", bare]
+    healthcheck:
+      test: [CMD-SHELL, "true"]
+      start_interval: 500ms
+    depends_on:
+      one:
+        condition: service_completed_successfully
+        required: true
+        restart: false
+  three:
+    image: ${REGISTRY-docker.io}/library/three:${TAG:-3}
+    command: |
+      serve --listen 0.0.0.0
+        --url "$PUBLIC_URL"
+    network_mode: bridge
+    depends_on: [two]
+volumes:
+  data:
+    driver: local
+networks:
+  back:
+    name: shared-back
+configs:
+  motd:
+    content: |
+      Welcome to ${PUBLIC_URL}
+  site:
+    file: ./site.conf
+secrets:
+  token:
+    file: ./token
