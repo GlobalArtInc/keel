@@ -10,7 +10,7 @@ import {
   type Event as RouterEvent,
   type Params,
 } from '@angular/router';
-import { KeelBoot, KeelI18n } from '@globalart/keel/client';
+import { KeelBoot, KeelDescriptors, KeelI18n } from '@globalart/keel/client';
 import { isIconName } from '@globalart/keel/forms';
 import type { BootMenuItem } from '@globalart/keel/meta';
 import {
@@ -38,6 +38,7 @@ import {
 const WORKSPACE_LIMIT = 20;
 const HOME_TAB_ID = 'home';
 const HOME_TITLE_KEY = 'keel.shell.home.title';
+const LOADING_KEY = 'keel.shell.loading';
 const WORKSPACE_STORAGE_PREFIX = 'keel.workspace.v2.';
 const HOME_ICON: PhxIconName = 'layout-dashboard';
 const SELECTED_PARAM = 'selected';
@@ -106,6 +107,18 @@ function lastActiveOf(tab: PhxTab): number {
   return dataOf(tab)?.lastActive ?? 0;
 }
 
+function isUnnamed(label: string, data: WorkspaceTabData): boolean {
+  return data.provisional === 'loading' || label === data.func;
+}
+
+function marked(data: WorkspaceTabData, previous: WorkspaceTabData | null): WorkspaceTabData {
+  return {
+    ...data,
+    ...(previous?.failed === true ? { failed: true } : {}),
+    ...(previous?.provisional === undefined ? {} : { provisional: previous.provisional }),
+  };
+}
+
 function recencyOf(tabs: readonly PhxTab[]): number {
   return Math.max(...tabs.map(lastActiveOf));
 }
@@ -119,6 +132,7 @@ function tabNumber(value: unknown): number | null {
 export class KeelWorkspace implements KeelWorkspaceHost {
   private readonly router = inject(Router);
   private readonly boot = inject(KeelBoot);
+  private readonly descriptors = inject(KeelDescriptors);
   private readonly i18n = inject(KeelI18n);
   private readonly tabs = inject(PhxTabsService);
   private readonly lists = signal<Record<string, WorkspaceListState>>({});
@@ -239,7 +253,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     if (active === null || data === null || data.func !== func) {
       return;
     }
-    if (active.label !== func && data.failed !== true) {
+    if (active.label !== func && data.provisional === undefined && data.failed !== true) {
       return;
     }
     const kept = tabData(data.url, data.func, data.lastActive, data.opener ?? null);
@@ -304,11 +318,45 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       return;
     }
     const opener = expected?.opener ?? null;
+    const data = tabData(url, place.func, now, opener === place.id ? null : opener);
+    const given = expected?.label ?? null;
+    const awaited = given === null && !this.tabs.has(place.id) && this.canAskTitle(place.func);
     this.show(
-      { id: place.id, label: expected?.label ?? this.labelOf(place.func) },
-      tabData(url, place.func, now, opener === place.id ? null : opener),
+      {
+        id: place.id,
+        label: awaited ? this.i18n.t(LOADING_KEY) : (given ?? this.labelOf(place.func)),
+      },
+      awaited ? { ...data, provisional: 'loading' } : data,
       expected?.after ?? null,
     );
+    if (awaited) {
+      this.askTitle(place.func);
+    }
+  }
+
+  private canAskTitle(func: string): boolean {
+    return this.itemOf(func) === null && !this.boot.views().includes(func);
+  }
+
+  private askTitle(func: string): void {
+    void this.descriptors.get(func).then(
+      (descriptor) => {
+        const title = descriptor.ui?.title ?? null;
+        this.nameTabs(func, title === null ? null : this.i18n.t(title));
+      },
+      () => this.nameTabs(func, null),
+    );
+  }
+
+  private nameTabs(func: string, title: string | null): void {
+    for (const tab of this.tabs.tabs()) {
+      const data = dataOf(tab);
+      if (data === null || data.func !== func || !isUnnamed(tab.label, data)) {
+        continue;
+      }
+      const provisional = title === null ? undefined : 'title';
+      this.tabs.update(tab.id, { label: title ?? func, data: { ...data, provisional } });
+    }
   }
 
   private show(candidate: PhxTab, data: WorkspaceTabData, after: string | null = null): void {
@@ -316,8 +364,8 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       const existing = this.tabs.tabs().find((tab) => tab.id === candidate.id);
       const opener = data.opener ?? (existing === undefined ? null : openerOf(existing));
       const kept = tabData(data.url, data.func, data.lastActive, opener);
-      const failed = existing !== undefined && dataOf(existing)?.failed === true;
-      this.tabs.update(candidate.id, { data: failed ? { ...kept, failed } : kept });
+      const previous = existing === undefined ? null : dataOf(existing);
+      this.tabs.update(candidate.id, { data: marked(kept, previous) });
     } else if (candidate.pinned) {
       this.tabs.open({ ...candidate, data }, false);
     } else {
@@ -511,6 +559,18 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     this.tabs.activeId.set(null);
     this.lists.set(state.lists);
     this.arrive(this.router.url, null);
+    this.repair(state.tabs);
+  }
+
+  private repair(restored: readonly WorkspaceTab[]): void {
+    const unnamed = restored.flatMap(({ label, data }) =>
+      data.func !== null && isUnnamed(label, data) ? [data.func] : [],
+    );
+    for (const func of new Set(unnamed)) {
+      if (!this.boot.views().includes(func)) {
+        this.askTitle(func);
+      }
+    }
   }
 
   private persist(): void {

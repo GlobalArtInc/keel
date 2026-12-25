@@ -9,6 +9,7 @@ export interface WorkspaceTabData {
   lastActive: number;
   opener?: string;
   failed?: boolean;
+  provisional?: 'loading' | 'title';
 }
 
 export interface WorkspaceTab extends PhxTab {

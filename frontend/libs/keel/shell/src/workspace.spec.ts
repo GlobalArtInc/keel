@@ -2,8 +2,8 @@ import { computed, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideLocationMocks } from '@angular/common/testing';
 import { Router, provideRouter, type Routes } from '@angular/router';
-import { KeelBoot, KeelI18n } from '@globalart/keel/client';
-import type { Boot, BootMenuGroup } from '@globalart/keel/meta';
+import { KeelBoot, KeelDescriptors, KeelI18n } from '@globalart/keel/client';
+import type { Boot, BootMenuGroup, Descriptor } from '@globalart/keel/meta';
 import { KEEL_WORKSPACE, KeelNavigation } from '@globalart/keel/renderer';
 import { KeelWorkspace } from '@globalart/keel/shell';
 import { menuEntries, type MenuEntry } from './layout/sidebar';
@@ -21,6 +21,7 @@ const MESSAGES: Record<string, string> = {
   'dns.zone.edit.title': 'Edit zone',
   'dns.record.list.title': 'Records',
   'dns.zones.section': 'Zone section',
+  'dns.zone.create.title': 'Add a zone',
 };
 
 const MENU: BootMenuGroup[] = [
@@ -79,7 +80,40 @@ const bootStub = {
   payload,
   principal: computed(() => payload()?.principal ?? null),
   menu: computed(() => payload()?.menu ?? []),
+  views: computed(() => payload()?.views ?? []),
 };
+
+interface Question {
+  answer(descriptor: Descriptor): void;
+  refuse(error: unknown): void;
+}
+
+const questions = new Map<string, Question>();
+const asked: string[] = [];
+const descriptorsStub = {
+  get(func: string): Promise<Descriptor> {
+    asked.push(func);
+    return new Promise((answer, refuse) => questions.set(func, { answer, refuse }));
+  },
+};
+
+function question(func: string): Question {
+  const found = questions.get(func);
+  if (found === undefined) {
+    throw new Error(`nobody asked for ${func}`);
+  }
+  return found;
+}
+
+async function answer(func: string, title: string): Promise<void> {
+  question(func).answer({ name: func, ui: { title } } as Descriptor);
+  await settle();
+}
+
+async function refuse(func: string): Promise<void> {
+  question(func).refuse(new Error('forbidden'));
+  await settle();
+}
 const i18nStub = { t: (key: string) => MESSAGES[key] ?? key };
 
 function workspace(): KeelWorkspace {
@@ -171,6 +205,8 @@ function url(): string {
 describe('the open pages workspace', () => {
   beforeEach(() => {
     localStorage.clear();
+    questions.clear();
+    asked.length = 0;
     payload.set(bootAs(ADMIN));
     TestBed.configureTestingModule({
       providers: [
@@ -178,6 +214,7 @@ describe('the open pages workspace', () => {
         provideLocationMocks(),
         { provide: KeelBoot, useValue: bootStub },
         { provide: KeelI18n, useValue: i18nStub },
+        { provide: KeelDescriptors, useValue: descriptorsStub },
         { provide: KEEL_WORKSPACE, useExisting: KeelWorkspace },
       ],
     });
@@ -244,7 +281,7 @@ describe('the open pages workspace', () => {
   it('a title replaces the function name of the active tab, a child included, and leaves a given label alone', async () => {
     const keel = workspace();
     await go('/f/dns.zone.create');
-    expect(tab('/f/dns.zone.create').label).toBe('dns.zone.create');
+    expect(tab('/f/dns.zone.create').label).toBe('keel.shell.loading');
     keel.retitle('dns.zone.create', 'New zone');
     expect(tab('/f/dns.zone.create').label).toBe('New zone');
 
@@ -278,6 +315,74 @@ describe('the open pages workspace', () => {
     await go('/f/dns.zone.list');
     keel.retitle('dns.zone.list', 'No access', true);
     expect(tab('/f/dns.zone.list').label).toBe('Zones');
+  });
+
+  it('a tab left before its screen loaded still gets the title of its function', async () => {
+    workspace();
+    await settle();
+    await go('/f/dns.zone.create');
+    await go('/f/dns.zone.list');
+    expect(tab('/f/dns.zone.create').label).toBe('keel.shell.loading');
+
+    await answer('dns.zone.create', 'dns.zone.create.title');
+    expect(tab('/f/dns.zone.create').label).toBe('Add a zone');
+    expect(asked).toEqual(['dns.zone.create']);
+  });
+
+  it('the title of the screen wins over the title of the function in both orders', async () => {
+    const keel = workspace();
+    await go('/f/dns.zone.create');
+    keel.retitle('dns.zone.create', 'New zone of a.org');
+    await answer('dns.zone.create', 'dns.zone.create.title');
+    expect(tab('/f/dns.zone.create').label).toBe('New zone of a.org');
+
+    await go('/f/dns.record.create');
+    await answer('dns.record.create', 'dns.zone.create.title');
+    await go('/f/dns.zone.list');
+    await go('/f/dns.record.create');
+    keel.retitle('dns.record.create', 'New record of a.org');
+    expect(tab('/f/dns.record.create').label).toBe('New record of a.org');
+    keel.retitle('dns.record.create', 'Other');
+    expect(tab('/f/dns.record.create').label).toBe('New record of a.org');
+  });
+
+  it('a refused descriptor keeps the heading of the failed screen, or the name without one', async () => {
+    const keel = workspace();
+    await go('/f/dns.zone.create');
+    keel.retitle('dns.zone.create', 'No access', true);
+    await refuse('dns.zone.create');
+    expect(tab('/f/dns.zone.create').label).toBe('No access');
+
+    await go('/f/dns.record.create');
+    await go('/f/dns.zone.list');
+    await refuse('dns.record.create');
+    expect(tab('/f/dns.record.create').label).toBe('dns.record.create');
+  });
+
+  it('restored tabs named by a function are repaired with one request for each function', async () => {
+    localStorage.setItem(
+      KEY(ADMIN),
+      JSON.stringify({
+        v: 2,
+        tabs: [
+          v1Tab('/f/dns.zone.create?id=z1'),
+          v1Tab('/f/dns.zone.create?id=z2'),
+          { ...v1Tab('/f/dns.record.create'), label: 'New record of a.org' },
+        ],
+        active: null,
+        lists: {},
+      }),
+    );
+    workspace();
+    await settle();
+    expect(asked).toEqual(['dns.zone.create']);
+
+    await answer('dns.zone.create', 'dns.zone.create.title');
+    expect(
+      tabs()
+        .tabs()
+        .map((item) => item.label),
+    ).toEqual(['Add a zone', 'Add a zone', 'New record of a.org']);
   });
 
   it('closing the active tab moves to its neighbour and closing the last one moves to the root', async () => {
