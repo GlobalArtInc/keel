@@ -108,6 +108,8 @@ import {
   MOBILE_QUERY,
   SELECT_WIDTH,
   columnsOf,
+  alsoHidden,
+  blankColumnsOf,
   hiddenInMaster,
   hiddenToFit,
   needsOf,
@@ -728,6 +730,8 @@ export class KeelListComponent {
   private readonly refreshes = new Subject<void>();
   private readonly known = new Map<RowKey, Row>();
   private readonly shownRows = signal<readonly Row[]>([]);
+  private readonly judgedRows = signal<readonly Row[]>([]);
+  private readonly askedFor = signal<ReadonlySet<string>>(new Set());
   private readonly table = viewChild(PhxDataTableComponent);
   private readonly breakpoints = inject(BreakpointObserver);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -767,6 +771,19 @@ export class KeelListComponent {
     this.breakpoints.observe(MOBILE_QUERY).pipe(map((state) => state.matches)),
     { initialValue: false },
   );
+  readonly blankColumns = computed<string[]>(
+    () => {
+      const rows =
+        this.compact() === null ? this.judgedRows() : this.firstRowsOf(this.compactRows());
+      const used = new Set(this.tableFilters().map((filter) => filter.key));
+      const sorted = this.tableSort()?.key;
+      const asked = this.askedFor();
+      return blankColumnsOf(this.descriptor(), rows).filter(
+        (key) => key !== sorted && !used.has(key) && !asked.has(key),
+      );
+    },
+    { equal: sameKeys },
+  );
   readonly fitHidden = computed(
     () => {
       if (this.narrow()) {
@@ -783,15 +800,20 @@ export class KeelListComponent {
       const service =
         (this.selectable() ? SELECT_WIDTH : 0) +
         (this.compactAction() === null ? ACTIONS_WIDTH : COMPACT_ACTION_WIDTH);
-      return hiddenToFit(this.columns(), this.order(), this.width(), service, kept);
+      const blank = this.blankColumns();
+      const taking = this.columns().filter((column) => !blank.includes(column.key));
+      return hiddenToFit(taking, this.order(), this.width(), service, kept);
     },
     { equal: sameKeys },
   );
-  readonly shownHidden = computed(
+  private readonly chosenHidden = computed(
     () =>
       this.hiddenColumns() ?? (this.picking() ? hiddenInMaster(this.columns()) : this.fitHidden()),
     { equal: sameKeys },
   );
+  readonly shownHidden = computed(() => alsoHidden(this.chosenHidden(), this.blankColumns()), {
+    equal: sameKeys,
+  });
   readonly exporting = signal(false);
   readonly fetch = computed<KeelListFetch<Row>>(() =>
     listFetch<Row>(this.descriptor().name, this.scope(), this.client),
@@ -898,7 +920,9 @@ export class KeelListComponent {
   });
   readonly compactTable = computed<CompactColumn[]>(() => {
     const scope = this.columnScope();
-    return compactColumnsOf(this.pickedColumns(), this.descriptor(), scope);
+    const blank = this.blankColumns();
+    const filled = this.pickedColumns().filter((column) => !blank.includes(column.key));
+    return compactColumnsOf(filled, this.descriptor(), scope);
   });
   readonly remoteKeys = computed(() =>
     remoteColumnsOf(this.descriptor()).map((column) => column.key),
@@ -1177,6 +1201,8 @@ export class KeelListComponent {
         this.tableFilters.set([]);
         this.order.set(null);
         this.hiddenColumns.set(null);
+        this.judgedRows.set([]);
+        this.askedFor.set(new Set());
         this.restoreState(name);
         if (this.selfServed()) {
           void this.loadPref(name);
@@ -1246,10 +1272,24 @@ export class KeelListComponent {
     }
   }
 
-  protected hideColumns(hidden: string[] | null): void {
+  protected hideColumns(shown: string[] | null): void {
+    const hidden = this.ownChoice(shown);
     this.hiddenColumns.set(hidden);
     const pref: ColumnPref = { order: this.order(), hidden };
     void this.orders.save(this.descriptor().name, pref);
+  }
+
+  private ownChoice(shown: string[] | null): string[] | null {
+    if (shown === null) {
+      return null;
+    }
+    const blank = this.blankColumns();
+    const chosen = this.chosenHidden() ?? [];
+    const asked = blank.filter((key) => !shown.includes(key));
+    if (asked.length > 0) {
+      this.askedFor.update((held) => new Set([...held, ...asked]));
+    }
+    return shown.filter((key) => !blank.includes(key) || chosen.includes(key));
   }
 
   protected removeChip(chip: PhxFilterChip): void {
@@ -1474,11 +1514,18 @@ export class KeelListComponent {
       return false;
     }
     if (isSelectionBulk(action, this.multiEdit())) {
-      return this.selection().size > 0;
+      return this.selection().size > 0 && !this.refusedBySelection(action);
     }
     const [row] = this.selectedRows();
     return (
       this.selection().size === 1 && row !== undefined && !isHidden(action, row, this.rowScope())
+    );
+  }
+
+  private refusedBySelection(action: Action): boolean {
+    const scope = this.rowScope();
+    return (
+      action.role === 'group' && this.selectedRows().some((row) => isHidden(action, row, scope))
     );
   }
 
@@ -1685,6 +1732,9 @@ export class KeelListComponent {
   }
 
   protected remember(page: PhxDataTablePage<Row>): void {
+    if (!this.failing) {
+      this.judgedRows.set(page.data);
+    }
     this.loadFailed.set(this.failing);
     this.failing = false;
     this.wantLabels(page.data);

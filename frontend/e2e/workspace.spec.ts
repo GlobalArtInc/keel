@@ -57,6 +57,7 @@ async function openRecords(page: Page, zone: string): Promise<void> {
 }
 
 async function openAnother(page: Page): Promise<void> {
+  await page.mouse.move(NARROW.width / 2, NARROW.height / 2);
   await dnsItem(page).hover();
   await dnsItem(page).getByRole('button', { name: OPEN_NEW }).click();
 }

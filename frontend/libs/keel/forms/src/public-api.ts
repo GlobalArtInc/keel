@@ -59,6 +59,7 @@ export type { LoadOptions } from './load';
 export { saveFile } from './save';
 export { onceOf } from './once';
 export type { OnceRow } from './once';
+export { NOTICE_LINES, NOTICE_MORE_KEY, noticeOf, tellNotice } from './notice';
 export { KeelFormComponent, SAVE_KEY } from './form.component';
 export { KeelFindingsComponent, VALIDATION_KEY, bannerEntryOf } from './findings.component';
 export type { BannerEntry } from './findings.component';

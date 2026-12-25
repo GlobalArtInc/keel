@@ -3,13 +3,15 @@ import { Injectable, InjectionToken, inject } from '@angular/core';
 import { Router } from '@angular/router';
 import {
   AUTH_SU,
+  KeelCallError,
   KeelClient,
+  KeelDescriptors,
   KeelI18n,
   KeelRestart,
   announcesRestart,
   isTaskRef,
 } from '@globalart/keel/client';
-import { newIdempotencyKey, unreachable } from '@globalart/keel/forms';
+import { newIdempotencyKey, noticeOf, tellNotice, unreachable } from '@globalart/keel/forms';
 import { entityPrefix, type Action, type Descriptor, type Envelope } from '@globalart/keel/meta';
 import { PhxConfirmService, PhxToastService, type PhxConfirmOptions } from '@globalart/phoenix-ui';
 import { firstValueFrom } from 'rxjs';
@@ -184,9 +186,17 @@ export function bodyOf(request: ActionRequest): Record<string, unknown> {
   });
 }
 
+function holdsList(data: unknown): boolean {
+  if (Array.isArray(data)) {
+    return data.length > 0;
+  }
+  return typeof data === 'object' && data !== null && Object.values(data).some(holdsList);
+}
+
 @Injectable({ providedIn: 'root' })
 export class KeelActionRunner {
   private readonly client = inject(KeelClient);
+  private readonly descriptors = inject(KeelDescriptors);
   private readonly i18n = inject(KeelI18n);
   private readonly confirms = inject(PhxConfirmService);
   private readonly toasts = inject(PhxToastService);
@@ -228,9 +238,13 @@ export class KeelActionRunner {
     if (isTaskRef(envelope.data)) {
       const finished = await this.tasks.follow<T>(envelope.data, { title: label });
       this.expectRestart(finished);
+      if (finished?.ok) {
+        await this.tell(request.descriptor, func, finished.data, label);
+      }
       return finished;
     }
     this.expectRestart(envelope);
+    await this.tell(request.descriptor, func, envelope.data, label);
     if (func === AUTH_SU && this.switchSession !== null) {
       await this.switchSession();
     }
@@ -238,6 +252,28 @@ export class KeelActionRunner {
       await this.open(envelope.data, label);
     }
     return envelope;
+  }
+
+  private async tell(
+    screen: Descriptor,
+    func: string,
+    data: unknown,
+    label: string,
+  ): Promise<void> {
+    if (!holdsList(data)) {
+      return;
+    }
+    let descriptor = screen;
+    if (func !== screen.name) {
+      try {
+        descriptor = await this.descriptors.get(func);
+      } catch (error) {
+        const failure = error instanceof KeelCallError ? error.error : unreachable(error);
+        this.toasts.danger(describeError(this.i18n, failure), { title: label });
+        return;
+      }
+    }
+    tellNotice(this.toasts, this.i18n, noticeOf(descriptor, data));
   }
 
   private expectRestart(outcome: ActionOutcome): void {

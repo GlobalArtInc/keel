@@ -767,9 +767,16 @@ describe('the list renderer', () => {
       'create:on',
       'edit:off',
       'records:off',
-      'suspend:on',
+      'suspend:off',
       'delete:on',
     ]);
+
+    must(
+      rows(element)[0].querySelector<HTMLInputElement>('.cell_check input'),
+      'first row',
+    ).click();
+    fixture.detectChanges();
+    expect(availability(element)).toContain('suspend:off');
   });
 
   it('a sort chosen in the header sorts the fetch', async () => {
@@ -1273,6 +1280,79 @@ describe('the columns that do not fit', () => {
       { key: 'columns.dns.zone.list', value: { hidden: ['account'] } },
     ]);
     expect(shown(fixture.nativeElement)).toEqual(['name', 'records', 'status', 'dnssec']);
+  });
+});
+
+describe('the columns of messages', () => {
+  beforeEach(() => QuietEventSource.reset());
+
+  afterEach(() => {
+    TestBed.inject(PhxToastService).closeAll();
+    TestBed.inject(KeelEvents).close();
+    TestBed.resetTestingModule();
+  });
+
+  const WITH_ERROR: Descriptor = {
+    ...LIST,
+    ui: {
+      ...LIST.ui!,
+      columns: [...LIST.ui!.columns!, { key: 'error', type: 'text', message: true }],
+    },
+  };
+  const FAILED = ZONES.map((row, index) => ({ ...row, error: index === 1 ? 'refused' : null }));
+
+  function shown(element: HTMLElement): string[] {
+    return [...element.querySelectorAll<HTMLElement>('[role="columnheader"][data-column]')].map(
+      (header) => header.dataset['column'] ?? '',
+    );
+  }
+
+  async function reloaded(
+    fixture: ComponentFixture<KeelListComponent>,
+    mock: KeelMockClient,
+    rows: readonly Row[],
+  ): Promise<void> {
+    mock.answer('dns.zone.list', page(rows));
+    fixture.componentInstance.refresh();
+    await settle(fixture);
+    await settle(fixture);
+  }
+
+  it('is left out while no loaded row has a value and comes back with one', async () => {
+    const mock = client({ descriptors: [WITH_ERROR] });
+    const fixture = await render(mock, WITH_ERROR);
+    const element: HTMLElement = fixture.nativeElement;
+    expect(shown(element)).not.toContain('error');
+    expect(fixture.componentInstance.visibleColumns()).toContain('error');
+    await reloaded(fixture, mock, FAILED);
+    expect(shown(element)).toContain('error');
+    await reloaded(fixture, mock, ZONES);
+    expect(shown(element)).not.toContain('error');
+  });
+
+  it('stays switched off by the person when a value appears and is not stored as such while only empty', async () => {
+    const mock = prefClient({});
+    const fixture = await render(mock, WITH_ERROR);
+    const element: HTMLElement = fixture.nativeElement;
+    const list = fixture.componentInstance;
+    list['hideColumns'](['error', 'records']);
+    await settle(fixture);
+    expect(list.hiddenColumns()).toEqual(['records']);
+    await reloaded(fixture, mock, FAILED);
+    expect(shown(element)).toContain('error');
+    list['hideColumns'](['records', 'error']);
+    await settle(fixture);
+    await reloaded(fixture, mock, ZONES);
+    await reloaded(fixture, mock, FAILED);
+    expect(list.hiddenColumns()).toEqual(['records', 'error']);
+    expect(shown(element)).not.toContain('error');
+  });
+
+  it('is shown empty once the person switches it on', async () => {
+    const fixture = await render(prefClient({}), WITH_ERROR);
+    fixture.componentInstance['hideColumns']([]);
+    await settle(fixture);
+    expect(shown(fixture.nativeElement)).toContain('error');
   });
 });
 

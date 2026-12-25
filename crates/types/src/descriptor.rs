@@ -215,6 +215,8 @@ pub struct UiAttrs {
     pub caption: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beside: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub notice: bool,
 }
 
 impl KeelAttrs {
@@ -352,6 +354,18 @@ mod tests {
             serde_json::to_value(&ui).unwrap(),
             json!({ "helpFrom": "defaultHint" })
         );
+    }
+
+    #[test]
+    fn a_field_marked_as_a_notice_travels_with_the_flag_and_without_it_when_off() {
+        let field = json_schema!({ "type": "array", "x-ui": { "notice": true } });
+        let ui = UiAttrs::of(&field).unwrap().unwrap();
+        assert!(ui.notice);
+        assert_eq!(
+            serde_json::to_value(&ui).unwrap(),
+            json!({ "notice": true })
+        );
+        assert_eq!(serde_json::to_value(UiAttrs::default()).unwrap(), json!({}));
     }
 
     #[test]

@@ -12,15 +12,17 @@ import {
   output,
   signal,
 } from '@angular/core';
-import { KeelI18n } from '@globalart/keel/client';
+import { KeelI18n, isTaskRef } from '@globalart/keel/client';
 import {
   PhxButtonComponent,
   PhxFormFooterComponent,
   PhxFormSectionComponent,
   PhxFormSheetComponent,
+  PhxToastService,
 } from '@globalart/phoenix-ui';
 import { KeelFindingsComponent } from './findings.component';
 import type { FormField, FormPage, KeelForm } from './model';
+import { noticeOf, tellNotice } from './notice';
 import { isIconName } from './options';
 import { onceOf, type OnceRow } from './once';
 import { KeelOnceComponent } from './once.component';
@@ -175,6 +177,7 @@ export class KeelFormComponent {
   protected readonly once = signal<readonly OnceRow[]>([]);
 
   private readonly i18n = inject(KeelI18n);
+  private readonly toasts = inject(PhxToastService);
   private readonly injector = inject(Injector);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
 
@@ -211,6 +214,9 @@ export class KeelFormComponent {
       return;
     }
     this.once.set(onceOf(form.descriptor, envelope.data));
+    if (!isTaskRef(envelope.data)) {
+      tellNotice(this.toasts, this.i18n, noticeOf(form.descriptor, envelope.data));
+    }
     this.submitted.emit(envelope);
   }
 

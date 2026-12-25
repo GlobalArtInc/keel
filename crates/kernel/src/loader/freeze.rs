@@ -288,6 +288,12 @@ pub enum FreezeProblem {
         target: String,
         problem: &'static str,
     },
+    #[error("function {function}: field {field} has {X_UI}.notice, but {problem}")]
+    Notice {
+        function: String,
+        field: String,
+        problem: &'static str,
+    },
     #[error("function {function}: field {field} has the select control on an array, but {problem}")]
     SelectArray {
         function: String,
@@ -704,6 +710,78 @@ fn is_strings(schema: &Value, defs: Option<&Value>) -> bool {
         && dereferenced(schema, defs)
             .and_then(|array| array.get("items"))
             .is_some_and(|items| is_string(items, defs, 0))
+}
+
+struct Member<'a> {
+    path: String,
+    schema: &'a Value,
+    listed: bool,
+}
+
+fn members(schema: &Schema) -> Vec<Member<'_>> {
+    let mut found = Vec::new();
+    if let Some(root) = schema.as_object() {
+        let at = Member {
+            path: String::new(),
+            schema: schema.as_value(),
+            listed: false,
+        };
+        collect_members(&at, root.get("$defs"), 0, &mut found);
+    }
+    found
+}
+
+fn collect_members<'a>(
+    at: &Member<'a>,
+    defs: Option<&'a Value>,
+    depth: usize,
+    found: &mut Vec<Member<'a>>,
+) {
+    const DEPTH: usize = 16;
+    if depth > DEPTH {
+        return;
+    }
+    let into = |schema: &'a Value, listed: bool| Member {
+        path: at.path.clone(),
+        schema,
+        listed,
+    };
+    if let Some(target) = at
+        .schema
+        .get("$ref")
+        .and_then(Value::as_str)
+        .and_then(|reference| reference.strip_prefix("#/$defs/"))
+        .and_then(|name| defs.and_then(|defs| defs.get(name)))
+    {
+        collect_members(&into(target, at.listed), defs, depth + 1, found);
+    }
+    for combinator in ["anyOf", "oneOf", "allOf"] {
+        let branches = at.schema.get(combinator).and_then(Value::as_array);
+        for branch in branches.into_iter().flatten() {
+            collect_members(&into(branch, at.listed), defs, depth + 1, found);
+        }
+    }
+    if let Some(items) = at.schema.get("items") {
+        collect_members(&into(items, true), defs, depth + 1, found);
+    }
+    let properties = at.schema.get("properties").and_then(Value::as_object);
+    for (name, property) in properties.into_iter().flatten() {
+        let path = if at.path.is_empty() {
+            name.clone()
+        } else {
+            format!("{}.{name}", at.path)
+        };
+        let member = Member {
+            path,
+            schema: property,
+            listed: at.listed,
+        };
+        found.push(Member {
+            path: member.path.clone(),
+            ..member
+        });
+        collect_members(&member, defs, depth + 1, found);
+    }
 }
 
 fn has_enum_items(schema: &Value, defs: Option<&Value>) -> bool {
@@ -1917,6 +1995,7 @@ impl References<'_> {
             self.permission("access.permission", permission);
         }
         self.params(&descriptor.params);
+        self.notices(descriptor);
         self.beside(descriptor);
         self.help_sources(descriptor);
         if descriptor.kind == Kind::Get {
@@ -2075,6 +2154,59 @@ impl References<'_> {
                 problem,
             });
         }
+    }
+
+    fn notices(&mut self, descriptor: &Descriptor) {
+        for member in members(&descriptor.params) {
+            if let Some(Ok(Some(attrs))) = Schema::try_from(member.schema.clone())
+                .ok()
+                .map(|schema| UiAttrs::of(&schema))
+                && attrs.notice
+            {
+                self.notice(member.path, "it is a parameter");
+            }
+        }
+        let told = matches!(descriptor.kind, Kind::Form | Kind::Action);
+        let defs = descriptor
+            .result
+            .as_object()
+            .and_then(|schema| schema.get("$defs"));
+        for member in members(&descriptor.result) {
+            let Ok(schema) = Schema::try_from(member.schema.clone()) else {
+                continue;
+            };
+            let attrs = match UiAttrs::of(&schema) {
+                Ok(Some(attrs)) => attrs,
+                Ok(None) => continue,
+                Err(error) => {
+                    if descriptor.kind != Kind::Get {
+                        self.attrs(&member.path, X_UI, error);
+                    }
+                    continue;
+                }
+            };
+            if !attrs.notice {
+                continue;
+            }
+            let problem = if !told {
+                "only a form or an action answers with one"
+            } else if member.listed {
+                "it stands inside a list, which the interface does not read"
+            } else if !is_strings(member.schema, defs) {
+                "it is not an array of strings"
+            } else {
+                continue;
+            };
+            self.notice(member.path, problem);
+        }
+    }
+
+    fn notice(&mut self, field: String, problem: &'static str) {
+        self.problems.push(FreezeProblem::Notice {
+            function: self.function.to_owned(),
+            field,
+            problem,
+        });
     }
 
     fn result_attrs(&mut self, result: &Schema) {
@@ -6009,6 +6141,93 @@ mod tests {
                 "function boxed.item.pick: field counted has the select control on an array, but its items are not strings",
             ]
         );
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Telling {
+        #[schemars(extend("x-ui" = json!({ "notice": true })))]
+        lines: Vec<String>,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Told {
+        #[schemars(extend("x-ui" = json!({ "notice": true })))]
+        lines: Vec<String>,
+        #[schemars(extend("x-ui" = json!({ "notice": true })))]
+        maybe: Option<Vec<String>>,
+        #[schemars(extend("x-ui" = json!({ "notice": true })))]
+        single: String,
+        #[schemars(extend("x-ui" = json!({ "notice": true })))]
+        counts: Vec<i64>,
+        nested: Telling,
+        rows: Vec<Telling>,
+    }
+
+    fn told_init(r: &mut Registrar) -> Result<()> {
+        r.function(
+            function::<Telling, Told>("told.item.save")
+                .kind(Kind::Form)
+                .level(Level::User)
+                .unowned()
+                .ui(Form::new("told.item.save.title"))
+                .handler(|_: Call<Telling>| async { Err(KeelError::internal("told.error.boom")) }),
+        )
+        .function(
+            function::<Nothing, Telling>("told.item.get")
+                .kind(Kind::Get)
+                .level(Level::User)
+                .unowned()
+                .handler(|_: Call<Nothing>| async { Ok(Telling { lines: Vec::new() }) }),
+        );
+        Ok(())
+    }
+
+    module!(TOLD, "told", [], told_init);
+
+    fn told_problems(marker: &str) -> Vec<String> {
+        problems(&[&TOLD], &[])
+            .into_iter()
+            .filter(|problem| problem.contains("x-ui.notice") && problem.contains(marker))
+            .collect()
+    }
+
+    #[test]
+    fn a_parameter_takes_no_notice() {
+        assert_eq!(
+            told_problems("it is a parameter"),
+            ["function told.item.save: field lines has x-ui.notice, but it is a parameter"]
+        );
+    }
+
+    #[test]
+    fn a_result_of_a_kind_that_is_neither_a_form_nor_an_action_takes_no_notice() {
+        assert_eq!(
+            told_problems("told.item.get"),
+            [
+                "function told.item.get: field lines has x-ui.notice, but only a form or an action answers with one"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_notice_is_an_array_of_strings_outside_any_list() {
+        let found = told_problems("told.item.save");
+        let refused: Vec<&str> = found
+            .iter()
+            .map(String::as_str)
+            .filter(|problem| !problem.ends_with("it is a parameter"))
+            .collect();
+        assert_eq!(refused.len(), 3, "{refused:?}");
+        for expected in [
+            "field single has x-ui.notice, but it is not an array of strings",
+            "field counts has x-ui.notice, but it is not an array of strings",
+            "field rows.lines has x-ui.notice, but it stands inside a list, which the interface does not read",
+        ] {
+            assert!(
+                refused.iter().any(|problem| problem.ends_with(expected)),
+                "{expected}: {refused:?}"
+            );
+        }
     }
 
     #[test]

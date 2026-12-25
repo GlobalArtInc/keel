@@ -10,7 +10,7 @@ import {
   untracked,
 } from '@angular/core';
 import { KeelI18n } from '@globalart/keel/client';
-import type { Saved } from '@globalart/keel/forms';
+import { noticeOf, type Saved } from '@globalart/keel/forms';
 import type { Action, CallError, Descriptor } from '@globalart/keel/meta';
 import {
   PhxBannerComponent,
@@ -64,7 +64,9 @@ export function routeAction(descriptor: Descriptor, params: Record<string, unkno
           <phx-error [text]="message()" [retryLabel]="retryLabel()" (retry)="run()" />
         }
         @case ('done') {
-          <phx-banner class="done" status="success">{{ doneText() }}</phx-banner>
+          @if (!noticed()) {
+            <phx-banner class="done" status="success">{{ doneText() }}</phx-banner>
+          }
           <keel-props [descriptor]="descriptor()" [data]="data()" />
         }
       }
@@ -112,6 +114,7 @@ export class KeelActionComponent {
     const state = this.state();
     return state.phase === 'done' ? state.data : null;
   });
+  protected readonly noticed = computed(() => noticeOf(this.descriptor(), this.data()).length > 0);
   protected readonly message = computed(() => {
     const state = this.state();
     return state.phase === 'failed' ? describeError(this.i18n, state.error) : null;

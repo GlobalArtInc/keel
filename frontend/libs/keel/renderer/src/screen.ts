@@ -22,6 +22,7 @@ import {
 import {
   defsOf,
   isObject,
+  noticeOf,
   onceOf,
   propertiesOf,
   resolveSchema,
@@ -455,8 +456,10 @@ export class KeelScreenComponent {
       return;
     }
     const descriptor = this.descriptor();
-    const action = this.i18n.t(descriptor.ui?.title ?? descriptor.name);
-    this.toasts.success(this.i18n.t(DONE_KEY, { action }));
+    if (noticeOf(descriptor, envelope.data).length === 0) {
+      const action = this.i18n.t(descriptor.ui?.title ?? descriptor.name);
+      this.toasts.success(this.i18n.t(DONE_KEY, { action }));
+    }
     if (onceOf(descriptor, envelope.data).length === 0) {
       this.navigation.leave();
     }

@@ -306,6 +306,9 @@
       "users": "Users"
     },
     "name": "Name",
+    "notice": {
+      "more": "and {count} more"
+    },
     "once": {
       "title": "Shown only once: copy the values now"
     },

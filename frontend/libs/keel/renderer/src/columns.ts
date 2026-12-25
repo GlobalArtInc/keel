@@ -432,6 +432,24 @@ export function remoteOf(column: Column): string | null {
     : null;
 }
 
+export function blankColumnsOf(descriptor: Descriptor, rows: readonly Row[]): string[] {
+  return (descriptor.ui?.columns ?? [])
+    .filter((column) => column.message === true && !rows.some((row) => holdsText(row[column.key])))
+    .map((column) => column.key);
+}
+
+function holdsText(value: unknown): boolean {
+  return value !== null && value !== undefined && value !== '';
+}
+
+export function alsoHidden(chosen: string[] | null, more: readonly string[]): string[] | null {
+  if (more.length === 0) {
+    return chosen;
+  }
+  const taken = chosen ?? [];
+  return [...taken, ...more.filter((key) => !taken.includes(key))];
+}
+
 export function hiddenInMaster(columns: readonly PhxColumn<Row>[]): string[] | null {
   const hidden = columns
     .filter((column) => !column.primary && column.type !== 'status')

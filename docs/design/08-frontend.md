@@ -255,6 +255,13 @@ components, with the schema deciding what the descriptor leaves open:
   is set; the same flag masks the value in audit, logs and the support bundle.
 - Once. A result field marked `once` is shown by the form the one time the call answers it, with
   a copy control, since no replay and no later read answers it again.
+- Notice. A result field of a `form` or an `action` marked `x-ui.notice` holds lines that say what
+  the call did not do. After a successful call, or the task it started, a non-empty field shows one
+  warning toast that stays until it is closed: the lines one under another, five at most, then
+  `keel.notice.more` with the count of the rest, always as plain text. It takes the place of the
+  message of success; the form still closes and the list still refreshes. A form, the screen of an
+  action and an action of a list, row, object or home card do the same; an action of a screen reads
+  the descriptor of the function it called.
 - Help from data. A field whose `x-ui.helpFrom` names a string member of the answer of the `read`
   function of the form takes its help from that member, plain text and never markup; an empty or
   missing member shows the static `help`, and a recompute that returns the member in its `values`
@@ -352,7 +359,9 @@ sense over a selection (the roles `edit`, `delete`, `group`, `button`, `child`, 
 every row action or bulk action with a `confirm`), icon-only when the role has an icon, then the
 remaining actions (`upload`, `external`, `refresh`) with a label, with a divider between the
 groups. A single-row action is enabled when exactly one row is selected and its `hidden_if` does
-not hide it for that row; a bulk action is enabled when at least one row is selected. The `export`
+not hide it for that row; a bulk action is enabled when at least one row is selected, and one of
+the role `group` only while its `hidden_if` hides it for none of them, staying in the bar disabled
+otherwise. The `export`
 formats, "Refresh" and "Copy link" live in the header's "⋮" menu; each export format is a menu
 item, so the menu carries no `data-format` attributes. The selection bar stays in `tree` only. The
 `data-action` attribute moves onto the pill segment, so the end-to-end specs find an action by it.
@@ -375,7 +384,16 @@ removing a chip drops the column's filter, the reset chip clears all of them, an
 button with the count of active filters appears in front of the pill only while a filter is
 active. The table renders as one sheet (`appearance="sheet"`) with the column menu: a column the
 user hides is written to the preference of the function, the primary column and the last visible
-column cannot be hidden, and the export still carries every column. The primary column asks for
+column cannot be hidden, and the export still carries every column.
+
+A `message` column is left out while no row of the loaded page has a value in it and comes back with
+one, on a narrow screen and in the card of the home screen too; the decision is made on loaded rows
+and kept while a page loads or fails, and a column the list is sorted or filtered by stays. The
+column menu lists it unchecked meanwhile; switching it on there shows it empty for as long as the
+list is open, a column the person switched off stays off, and only what the person chose is written
+to the preference.
+
+The primary column asks for
 at least 220 px and every other text column for at least 120 px, and each of them shares the free
 width in proportion to its longest value among the loaded rows (the text width plus the cell
 padding, at most 480 px, the minimum while there are no rows), so nothing is cut while everything
@@ -556,7 +574,8 @@ the browser.
 
 The outcome of a form, an upload or a wizard on the screen a route opened (depth 0, no `params`
 given by a host) is handled by `keel-screen`: a saved envelope shows the success toast
-`keel.action.done` with the title of the screen and then leaves, unless the result carries a
+`keel.action.done` with the title of the screen, unless the result carries a notice, and then
+leaves, unless the result carries a
 `x-keel.once` value, which keeps the screen open so that the person can copy it; the X of the form
 or the wizard leaves without a toast. Leaving is `KeelNavigation.leave()`: with a workspace
 `leaveChild()` closes the tab and returns to the tab that opened it (`opener` of the tab data, kept

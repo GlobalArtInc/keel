@@ -717,4 +717,5 @@ export interface UiAttrs {
   helpFrom?: string | null;
   caption?: string | null;
   beside?: string | null;
+  notice?: boolean;
 }
