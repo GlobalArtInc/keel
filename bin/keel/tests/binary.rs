@@ -383,7 +383,7 @@ mod privileged {
     }
 }
 
-#[cfg(not(any(feature = "demo", feature = "dns", feature = "panel")))]
+#[cfg(not(any(feature = "demo", feature = "dns", feature = "kube", feature = "panel")))]
 #[test]
 fn the_binary_without_the_demo_feature_carries_no_product_bundle() {
     let output = std::process::Command::new(KEEL)
@@ -657,6 +657,7 @@ mod demo {
         let carried = [
             Some("demo"),
             cfg!(feature = "dns").then_some("dns"),
+            cfg!(feature = "kube").then_some("kube"),
             cfg!(feature = "panel").then_some("panel"),
         ]
         .into_iter()
@@ -676,6 +677,9 @@ mod demo {
         let mut listed = format!("demo\tenabled\t{}", env!("CARGO_PKG_VERSION"));
         if cfg!(feature = "dns") {
             listed.push_str(&format!("\ndns\tdisabled\t{}", env!("CARGO_PKG_VERSION")));
+        }
+        if cfg!(feature = "kube") {
+            listed.push_str(&format!("\nkube\tdisabled\t{}", env!("CARGO_PKG_VERSION")));
         }
         if cfg!(feature = "panel") {
             listed.push_str(&format!("\npanel\tdisabled\t{}", env!("CARGO_PKG_VERSION")));

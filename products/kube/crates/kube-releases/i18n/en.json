@@ -1,0 +1,36 @@
+{
+  "kube": {
+    "release": {
+      "column": {
+        "changedAt": "Changed",
+        "chart": "Chart",
+        "chartVersion": "Version",
+        "clusterId": "Cluster",
+        "namespace": "Namespace",
+        "revision": "Revision",
+        "status": "State"
+      },
+      "component": {
+        "releases": "{count} releases",
+        "releases_one": "1 release",
+        "releases_zero": "no releases",
+        "title": "Releases"
+      },
+      "empty": "No releases yet",
+      "list": {
+        "title": "Releases"
+      },
+      "status": {
+        "deployed": "Deployed",
+        "failed": "Failed",
+        "pending-install": "Installing",
+        "pending-rollback": "Rolling back",
+        "pending-upgrade": "Upgrading",
+        "superseded": "Replaced",
+        "uninstalled": "Uninstalled",
+        "uninstalling": "Uninstalling",
+        "unknown": "Unknown"
+      }
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "@globalart/keel-kube",
+  "version": "0.8.0-rc.2",
+  "private": true,
+  "description": "The KeelKube product package: the kube product id, its brand and its menu group icon for the shell, with no custom views",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GlobalArtInc/keel.git",
+    "directory": "frontend/products/kube"
+  },
+  "sideEffects": false,
+  "peerDependencies": {
+    "@angular/core": "^19.1.0",
+    "@globalart/keel": "workspace:^"
+  },
+  "dependencies": {
+    "tslib": "^2.8.0"
+  },
+  "license": "MIT"
+}

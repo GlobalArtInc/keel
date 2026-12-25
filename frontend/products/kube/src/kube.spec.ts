@@ -1,0 +1,38 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { TestBed } from '@angular/core/testing';
+import { KUBE_BRAND, KUBE_ICON, KUBE_ID, KUBE_VIEWS, provideKeelKube } from '@globalart/keel-kube';
+import { isIconName } from '@globalart/keel/forms';
+import { lookup } from '@globalart/keel/meta';
+import { injectKeelViews } from '@globalart/keel/renderer';
+import { readDump } from '@globalart/keel/testing';
+
+const VIEWS = resolve(__dirname, '../views.json');
+const DUMP = resolve(__dirname, '../../../../contracts/dump');
+const LOGO = `/brand/${KUBE_ID}/logo.svg`;
+
+describe('@globalart/keel-kube', () => {
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('carries the kube id and registers no custom view, as views.json says', () => {
+    const listed = JSON.parse(readFileSync(VIEWS, 'utf8')) as string[];
+    expect(listed).toEqual([]);
+    expect(KUBE_VIEWS.map((view) => view.func)).toEqual(listed);
+    TestBed.configureTestingModule({ providers: [provideKeelKube()] });
+    const views = TestBed.runInInjectionContext(injectKeelViews);
+    expect(views).toEqual([]);
+    expect(KUBE_ID).toBe('kube');
+  });
+
+  it('carries the brand and the group icon the server answers in /boot', () => {
+    const dump = readDump(DUMP, 'admin');
+    const product = dump.boot.products.find((entry) => entry.id === KUBE_ID);
+    expect(product?.brand.logo).toBe(LOGO);
+    const name = product?.brand.name ?? '';
+    expect(lookup(dump.catalogues['en']?.messages ?? {}, name)).toBe(KUBE_BRAND);
+    const group = dump.boot.menu.find((entry) => entry.product === KUBE_ID);
+    expect(group?.id).toBe(KUBE_ID);
+    expect(group?.icon).toBe(KUBE_ICON);
+    expect(isIconName(KUBE_ICON)).toBe(true);
+  });
+});

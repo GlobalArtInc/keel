@@ -1,0 +1,36 @@
+{
+  "kube": {
+    "release": {
+      "column": {
+        "changedAt": "Изменён",
+        "chart": "Чарт",
+        "chartVersion": "Версия",
+        "clusterId": "Кластер",
+        "namespace": "Namespace",
+        "revision": "Ревизия",
+        "status": "Состояние"
+      },
+      "component": {
+        "releases": "Релизов: {count}",
+        "releases_one": "1 релиз",
+        "releases_zero": "релизов нет",
+        "title": "Релизы"
+      },
+      "empty": "Релизов пока нет",
+      "list": {
+        "title": "Релизы"
+      },
+      "status": {
+        "deployed": "Развёрнут",
+        "failed": "Сбой",
+        "pending-install": "Устанавливается",
+        "pending-rollback": "Откатывается",
+        "pending-upgrade": "Обновляется",
+        "superseded": "Заменён",
+        "uninstalled": "Удалён",
+        "uninstalling": "Удаляется",
+        "unknown": "Неизвестно"
+      }
+    }
+  }
+}
