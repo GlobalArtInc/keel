@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 pub struct AgentJob {
     pub id: String,
     pub program: PathBuf,
+    pub tool: Option<String>,
     pub limits: JobLimits,
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
@@ -71,6 +72,7 @@ pub struct JobFile {
 pub enum JobFileMode {
     ReadOnly,
     ReadWrite,
+    Socket,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -103,6 +105,7 @@ impl AgentJob {
         Self {
             id: id.into(),
             program: program.into(),
+            tool: None,
             limits,
             args: Vec::new(),
             env: BTreeMap::new(),
@@ -110,6 +113,13 @@ impl AgentJob {
             network: JobNetwork::default(),
             credentials: Vec::new(),
             files: Vec::new(),
+        }
+    }
+
+    pub fn tool(id: impl Into<String>, tool: impl Into<String>, limits: JobLimits) -> Self {
+        Self {
+            tool: Some(tool.into()),
+            ..Self::new(id, PathBuf::new(), limits)
         }
     }
 
@@ -153,6 +163,10 @@ impl AgentJob {
             mode,
         });
         self
+    }
+
+    pub fn socket(self, name: impl Into<String>, path: impl Into<PathBuf>) -> Self {
+        self.file(name, path, JobFileMode::Socket)
     }
 }
 
@@ -225,6 +239,7 @@ mod tests {
         assert_eq!(job.network, JobNetwork::None);
         assert_eq!(job.args, ["a", "b"]);
         assert_eq!(job.env["STEP"], "2");
+        assert_eq!(job.tool, None);
     }
 
     #[test]

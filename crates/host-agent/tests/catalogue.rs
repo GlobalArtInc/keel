@@ -263,6 +263,7 @@ impl AgentScope for Scope<'_, '_> {
             Caller::Kernel => AgentCaller::Kernel,
             Caller::Link => AgentCaller::Link,
             Caller::Console => AgentCaller::Console,
+            Caller::Agent => AgentCaller::Agent,
         }
     }
 

@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::{PermissionsExt, symlink};
-use std::os::unix::net::UnixStream;
+use std::os::unix::fs::{PermissionsExt, chown, symlink};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use keel_host_agent::{Agent, Jobs, Operation, Policy};
 use keel_types::{AgentJob, JobFileMode, JobLimits, JobNetwork, JobPhase, JobState, JobUser};
 use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
 
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -76,6 +77,7 @@ impl Host {
                     0,
                     self.root().join("templates"),
                 )
+                .kept_in(self.root().join("opt"), &self.root().join("agent"))
                 .extend(vec![operation], Vec::new())
                 .expect("the operation extends the agent")
                 .bind(&socket),
@@ -359,6 +361,88 @@ denied cat /proc/self/fd/5 || exit 15
         fs::read_to_string(&copy).expect("the file is read"),
         "a copy\n"
     );
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn a_tool_of_a_temporary_user_talks_through_a_socket_of_root_and_reads_the_file_behind_it() {
+    if systemd() < OPEN_FILE_SINCE {
+        eprintln!("skipped: systemd is older than {OPEN_FILE_SINCE} and knows no OpenFile");
+        return;
+    }
+    let host = Host::new();
+    let agent = host.agent();
+    mode(host.root(), 0o711);
+    let [run, opt] = ["run", "opt"].map(|name| host.root().join(name));
+    let binary = opt.join("versions/0.0.1/keel");
+    for dir in [&run, &opt.join("bin"), &opt.join("versions/0.0.1")] {
+        fs::create_dir_all(dir).expect("a directory");
+        mode(dir, 0o755);
+    }
+    let script = r#"#!/bin/bash
+[ "$(id -u)" -ne 0 ] || exit 10
+[ "$1|$2|$3" = "agent-tool|jobtest.talk|send" ] || exit 11
+[ "$LISTEN_FDNAMES" = peer:disk ] || exit 12
+{ cat "$CREDENTIALS_DIRECTORY/ticket"; echo; cat <&4; echo; } >&3 || exit 13
+read -r answer <&3 || exit 14
+[ "$answer" = done ] || exit 15
+"#;
+    fs::write(&binary, script).expect("the binary is written");
+    mode(&binary, 0o755);
+    symlink(&binary, opt.join("bin/current")).expect("the link of the version");
+    let (peer, disk) = (run.join("peer.sock"), host.root().join("disk"));
+    private(&disk, "a disk");
+    let entered = agent.runtime.enter();
+    let listener = tokio::net::UnixListener::bind(&peer).expect("a listener");
+    drop(entered);
+    mode(&peer, 0o600);
+    let served = agent.runtime.spawn(async move {
+        let (stream, _) = listener.accept().await.expect("a connection");
+        let uid = stream.peer_cred().expect("the credentials").uid();
+        let mut stream = tokio::io::BufReader::new(stream);
+        let mut said = [(); 2].map(|()| String::new());
+        for line in &mut said {
+            stream.read_line(line).await.expect("a line");
+        }
+        stream
+            .write_all(b"done\n")
+            .await
+            .expect("the answer is sent");
+        (uid, said)
+    });
+    let limits = JobLimits::new(64 * MIB, PATIENCE);
+    let talk = |id: &str| {
+        AgentJob::tool(id, "jobtest.talk", limits)
+            .args(["send"])
+            .credential("ticket", "a ticket")
+    };
+    let ended = agent.run(
+        "talk",
+        talk("talk")
+            .socket("peer", &peer)
+            .file("disk", &disk, JobFileMode::ReadOnly),
+    );
+    assert_eq!(
+        (ended.0, ended.1),
+        (JobPhase::Succeeded, None),
+        "{}",
+        ended.2
+    );
+    assert_eq!(
+        agent.runtime.block_on(served).expect("the listener"),
+        (0, ["a ticket\n", "a disk\n"].map(str::to_owned))
+    );
+    let link = run.join("link.sock");
+    symlink(&peer, &link).expect("a link");
+    let foreign = run.join("foreign.sock");
+    let _foreign = UnixListener::bind(&foreign).expect("a listener");
+    chown(&foreign, Some(65534), None).expect("another owner");
+    for path in [&link, &foreign, &disk] {
+        let refused = agent
+            .start(talk("refused").socket("peer", path))
+            .expect_err("the job does not start");
+        assert!(refused.starts_with("host.error.args: "), "{refused}");
+    }
 }
 
 #[test]

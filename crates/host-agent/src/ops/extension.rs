@@ -147,13 +147,21 @@ impl Operation {
         product: &'a Product,
         product_id: &str,
     ) -> Result<&'a Value, Failure> {
-        product.classes.get(&self.class).ok_or_else(|| {
-            Failure::policy(format!(
-                "the product {product_id} is not granted the policy class {} of {}",
-                self.class, self.name
-            ))
-        })
+        granted(product, product_id, &self.class, &self.name)
     }
+}
+
+fn granted<'a>(
+    product: &'a Product,
+    product_id: &str,
+    class: &str,
+    whose: &str,
+) -> Result<&'a Value, Failure> {
+    product.classes.get(class).ok_or_else(|| {
+        Failure::policy(format!(
+            "the product {product_id} is not granted the policy class {class} of {whose}"
+        ))
+    })
 }
 
 pub struct Template {
@@ -190,6 +198,7 @@ pub struct OperationCall<'a> {
     class: &'a str,
     policy: &'a Value,
     caller: Caller,
+    operates: bool,
 }
 
 impl OperationCall<'_> {
@@ -225,7 +234,11 @@ impl OperationCall<'_> {
     }
 
     pub fn jobs(&self) -> Jobs<'_> {
-        Jobs::of(self.call)
+        if self.operates {
+            Jobs::of(self.call)
+        } else {
+            Jobs::closed(self.call)
+        }
     }
 
     pub fn authenticate(&self, purpose: &str, bytes: &[u8]) -> Result<[u8; 32], Failure> {
@@ -287,6 +300,25 @@ pub(super) fn claim(
     })
 }
 
+pub(crate) fn of_the_agent<T>(
+    context: &Context,
+    product: &str,
+    class: &str,
+    whose: &str,
+    act: impl FnOnce(&OperationCall<'_>) -> T,
+) -> Result<T, Failure> {
+    let call = context.call(product)?;
+    let policy = granted(call.product, product, class, whose)?;
+    Ok(act(&OperationCall {
+        context,
+        call: &call,
+        class,
+        policy,
+        caller: Caller::Agent,
+        operates: false,
+    }))
+}
+
 pub(super) fn run(
     context: &Context,
     call: &Call<'_>,
@@ -301,6 +333,7 @@ pub(super) fn run(
         class: &operation.class,
         policy,
         caller: peer.caller,
+        operates: true,
     };
     let args = given(args).into_owned();
     match &operation.handler {

@@ -14,6 +14,7 @@ use crate::protocol::{ERROR_EXEC_FAILED, Failure};
 pub(super) const PROPERTIES: &str = "--property=LoadState,ActiveState,StatusText";
 pub(super) const NOT_ENFORCED: &str = "the kernel of this host does not enforce a list of addresses for a service, so a job with one is not started";
 
+const TOOL: &str = "agent-tool";
 const UNIT_PREFIX: &str = "keel-job-";
 const ID_LIMIT: usize = 64;
 const NAME_LIMIT: usize = 63;
@@ -73,6 +74,7 @@ const ALWAYS: [&str; 22] = [
 
 pub(super) struct Placement<'a> {
     pub(super) label: &'a str,
+    pub(super) program: &'a Path,
     pub(super) credentials: &'a Path,
     pub(super) files: &'a [String],
 }
@@ -120,7 +122,15 @@ pub(super) fn is_label(text: &str) -> bool {
 }
 
 pub(super) fn check(job: &AgentJob) -> Result<(), Failure> {
-    path("the program", &job.program)?;
+    match &job.tool {
+        None => path("the program", &job.program).map(drop)?,
+        Some(tool) if !job.program.as_os_str().is_empty() || !valid_name(tool) => {
+            return Err(Failure::args(format!(
+                "a job runs either a program or a tool of its product, and {tool:?} is not a tool, or comes beside a program"
+            )));
+        }
+        Some(_) => {}
+    }
     texts(job)?;
     limits(&job.limits)?;
     if let JobUser::Root { writable } = &job.user {
@@ -246,13 +256,18 @@ fn path<'a>(what: &str, path: &'a Path) -> Result<&'a str, Failure> {
         })
 }
 
-fn check_writable(dir: &Path) -> Result<(), Failure> {
-    let text = path("the writable path", dir)?;
+fn plain_path(what: &str, at: &Path) -> Result<(), Failure> {
+    let text = path(what, at)?;
     if text.contains(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '\\')) {
         return Err(Failure::args(format!(
-            "the writable path {text:?} carries whitespace, a quote or a backslash"
+            "{what} {text:?} carries whitespace, a quote or a backslash"
         )));
     }
+    Ok(())
+}
+
+fn check_writable(dir: &Path) -> Result<(), Failure> {
+    plain_path("the writable path", dir)?;
     if dir.components().eq([Component::RootDir]) {
         return Err(Failure::args(
             "the root of the file system is not a writable path of a job",
@@ -316,6 +331,14 @@ fn check_files(files: &[JobFile]) -> Result<(), Failure> {
                 "the path {text:?} of a file carries a colon or a backslash"
             )));
         }
+        if file.mode == JobFileMode::Socket {
+            plain_path("the socket", &file.path)?;
+            if text.contains('%') {
+                return Err(Failure::args(format!(
+                    "the path {text:?} of a socket carries a percent sign"
+                )));
+            }
+        }
     }
     Ok(())
 }
@@ -350,14 +373,14 @@ pub(super) fn digest(job: &AgentJob) -> Result<String, Failure> {
     let files = job
         .files
         .iter()
-        .map(|file| Ok(json!([file.name, file.path, option(file.mode)?])))
+        .map(|file| Ok(json!([file.name, file.path, kind(file.mode)?])))
         .collect::<Result<Vec<Value>, Failure>>()?;
     let credentials: Vec<&str> = job
         .credentials
         .iter()
         .map(|credential| credential.name.as_str())
         .collect();
-    let seen = json!({
+    let mut seen = json!({
         "program": job.program,
         "args": job.args,
         "env": job.env,
@@ -371,6 +394,9 @@ pub(super) fn digest(job: &AgentJob) -> Result<String, Failure> {
         "credentials": credentials,
         "files": files,
     });
+    if let Some(tool) = &job.tool {
+        seen["tool"] = json!(tool);
+    }
     Ok(Sha256::digest(seen.to_string())
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -381,11 +407,19 @@ fn unknown(what: &str, value: &impl std::fmt::Debug) -> Failure {
     Failure::args(format!("this agent does not know the {what} {value:?}"))
 }
 
-fn option(mode: JobFileMode) -> Result<&'static str, Failure> {
+fn kind(mode: JobFileMode) -> Result<&'static str, Failure> {
     match mode {
         JobFileMode::ReadOnly => Ok(":read-only"),
         JobFileMode::ReadWrite => Ok(""),
+        JobFileMode::Socket => Ok("socket"),
         other => Err(unknown("file mode", &other)),
+    }
+}
+
+fn option(mode: JobFileMode) -> Result<&'static str, Failure> {
+    match mode {
+        JobFileMode::Socket => Ok(""),
+        file => kind(file),
     }
 }
 
@@ -470,7 +504,10 @@ pub(super) fn arguments(job: &AgentJob, at: &Placement<'_>) -> Result<Vec<String
             .map(|(name, value)| format!("--setenv={name}={value}")),
     );
     arguments.push("--".to_owned());
-    arguments.push(job.program.display().to_string());
+    arguments.push(at.program.display().to_string());
+    if let Some(tool) = &job.tool {
+        arguments.extend([TOOL.to_owned(), tool.clone()]);
+    }
     arguments.extend(job.args.iter().map(|argument| literal(argument)));
     Ok(arguments)
 }
@@ -569,6 +606,7 @@ mod tests {
     fn at(files: &[String]) -> Placement<'_> {
         Placement {
             label: "keel-job-vm-copy-1",
+            program: Path::new("/usr/bin/cp"),
             files,
             credentials: Path::new("/run/keel-agent/credentials/keel-job-vm-copy-1"),
         }
@@ -621,8 +659,10 @@ mod tests {
             .env("STEP", "two words")
             .credential("token", "hunter2")
             .file("disk", "/srv/disks/a b.raw", JobFileMode::ReadOnly)
-            .file("copy", "/srv/disks/c.raw", JobFileMode::ReadWrite);
-        let files = ["/proc/7/fd/9", "/proc/7/fd/10"].map(str::to_owned);
+            .file("copy", "/srv/disks/c.raw", JobFileMode::ReadWrite)
+            .socket("peer", "/run/keel-link/peer.sock");
+        let files =
+            ["/proc/7/fd/9", "/proc/7/fd/10", "/run/keel-link/peer.sock"].map(str::to_owned);
         assert_eq!(
             arguments(&job, &at(&files)).unwrap(),
             expected(
@@ -635,6 +675,7 @@ mod tests {
                     "--property=LoadCredential=token:/run/keel-agent/credentials/keel-job-vm-copy-1/token",
                     "--property=OpenFile=/proc/7/fd/9:disk:read-only",
                     "--property=OpenFile=/proc/7/fd/10:copy",
+                    "--property=OpenFile=/run/keel-link/peer.sock:peer",
                 ],
                 &[
                     "--setenv=STEP=two words",
@@ -643,6 +684,28 @@ mod tests {
                     "--force",
                     "a"
                 ],
+            )
+        );
+    }
+
+    #[test]
+    fn a_tool_is_run_by_the_binary_the_agent_found_with_its_name_before_its_arguments() {
+        let tool = AgentJob::tool("copy-1", "vm.carry", job().limits).args(["send", "$1"]);
+        check(&tool).unwrap();
+        let mut placed = at(&[]);
+        placed.program = Path::new("/opt/keel/versions/0.9.0/keel");
+        let arguments = arguments(&tool, &placed).unwrap();
+        assert!(
+            arguments.ends_with(
+                &[
+                    "--",
+                    "/opt/keel/versions/0.9.0/keel",
+                    "agent-tool",
+                    "vm.carry",
+                    "send",
+                    "$$1"
+                ]
+                .map(str::to_owned)
             )
         );
     }
@@ -735,7 +798,19 @@ mod tests {
                 job.file(format!("f{number}"), "/a", JobFileMode::ReadOnly)
             })
         };
+        let tool = |name: &str| AgentJob::tool("a", name, job().limits);
+        let mut both = tool("vm.carry");
+        both.program = "/bin/true".into();
         let refused = [
+            tool(""),
+            tool("../keel"),
+            tool("vm carry"),
+            both,
+            job().socket("peer", "/run/a b.sock"),
+            job().socket("peer", "/run/it's.sock"),
+            job().socket("peer", "/run/a:b.sock"),
+            job().socket("peer", "/run/%n.sock"),
+            job().socket("peer", "run/peer.sock"),
             program("bin/true"),
             program("/bin/../true"),
             program("/bin/tr\u{7}ue"),
@@ -855,6 +930,8 @@ mod tests {
             digest(&job().args(["a"]).credential("token", "two")).unwrap(),
             same
         );
+        let mut seen = BTreeSet::from([same]);
+        let tool = |name: &str| AgentJob::tool("copy-1", name, job().limits).args(["a"]);
         let mut slower = base();
         slower.limits = slower.limits.cpu_percent(50);
         let mut larger = base();
@@ -868,10 +945,14 @@ mod tests {
             }),
             base().network(JobNetwork::Full),
             base().file("f", "/a", JobFileMode::ReadOnly),
+            base().file("f", "/a", JobFileMode::ReadWrite),
+            base().socket("f", "/a"),
+            tool("vm.carry"),
+            tool("vm.read"),
             slower,
             larger,
         ] {
-            assert_ne!(digest(&other).unwrap(), same, "{other:?}");
+            assert!(seen.insert(digest(&other).unwrap()), "{other:?}");
         }
     }
 

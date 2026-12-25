@@ -11,7 +11,7 @@ use keel_host_agent::journal::JournalError;
 use keel_host_agent::{Agent, AgentError, Node, NodeError, Policy};
 use keel_release::ReleaseError;
 
-use crate::agent::{CommandError, Commands};
+use crate::agent::{CommandError, Commands, ToolError, Tools};
 
 pub(crate) use catalogue::Catalogue;
 pub(crate) use channel::{Source, SourceError};
@@ -46,6 +46,8 @@ pub(crate) enum PrivilegedError {
     Journal(#[from] JournalError),
     #[error(transparent)]
     Command(#[from] CommandError),
+    #[error(transparent)]
+    Tool(#[from] ToolError),
 }
 
 pub(crate) struct HostPolicy<'a> {
@@ -70,14 +72,18 @@ pub(crate) async fn serve(
 
 fn agent_of(host: HostPolicy<'_>) -> Result<Agent, PrivilegedError> {
     Commands::of(host.catalogue.commands)?;
+    Tools::of(host.catalogue.tools)?;
     let node = Node::load(host.node)?;
     let node_id = node.as_ref().and_then(|node| node.node);
     let is_node = node.is_some();
     let policy = Policy::load(host.policy);
     let operations = host.catalogue.operations.len();
     let templates = host.catalogue.templates.len();
+    let duties = host.catalogue.duties.len();
     let agent = Agent::for_user(policy, host.user, host.templates.to_owned(), node)?
-        .extend(host.catalogue.operations, host.catalogue.templates)?;
+        .extend(host.catalogue.operations, host.catalogue.templates)?
+        .duties(host.catalogue.duties)?
+        .held_by(host.catalogue.holds);
     tracing::info!(
         policy = %host.policy.display(),
         user = %host.user,
@@ -86,6 +92,7 @@ fn agent_of(host: HostPolicy<'_>) -> Result<Agent, PrivilegedError> {
         node_id = node_id.map(tracing::field::display),
         operations,
         templates,
+        duties,
         "keel privileged serves the host policy; the update policy runs from the request file"
     );
     Ok(agent)
@@ -110,9 +117,8 @@ mod tests {
             user: "keel",
             templates: absent,
             catalogue: Catalogue {
-                operations: Vec::new(),
-                templates: Vec::new(),
                 commands: vec![command("vm"), command("dns")],
+                ..Catalogue::default()
             },
         })
         .err();
@@ -138,11 +144,7 @@ mod tests {
                 node: &node,
                 user: "root",
                 templates: absent,
-                catalogue: Catalogue {
-                    operations: Vec::new(),
-                    templates: Vec::new(),
-                    commands: Vec::new(),
-                },
+                catalogue: Catalogue::default(),
             })
             .err()
         };
