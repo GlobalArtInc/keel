@@ -1,3 +1,5 @@
+mod registries;
+
 use keel::prelude::*;
 use keel::sdk::migrator::Migrations;
 use keel::sdk::sea_orm::{ConnectionTrait, DatabaseConnection};

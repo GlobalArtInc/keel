@@ -2361,6 +2361,8 @@ name = "keel-containers-core"
 version = "0.8.0-rc.2"
 dependencies = [
  "keel",
+ "keel-containers-registry",
+ "keel-containers-rules",
 ]
 
 [[package]]
@@ -2374,6 +2376,25 @@ dependencies = [
  "socket2",
  "tempfile",
  "thiserror",
+]
+
+[[package]]
+name = "keel-containers-registry"
+version = "0.8.0-rc.2"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "futures",
+ "rcgen",
+ "reqwest",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "thiserror",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]
