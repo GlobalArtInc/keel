@@ -69,7 +69,17 @@ the account may `get` and `list` Secrets, and a value is shown to a person who h
 alone: `list` on Secrets returns their contents.
 
 **Whoever can change workloads can also reach the Secrets of the same namespaces through a pod.**
-The screen says so.
+A pod can also run under any service account of its namespace and, where the namespace has no Pod
+Security restrictions, as a privileged one, which is root on the node. `work` in the whole cluster,
+with `kube-system` in it, is therefore close to `full`, and a list of namespaces is a limit against
+mistakes and not against a break-in. The screen says so and offers the chosen namespaces first.
+
+With a list of namespaces the nodes and the names of all namespaces stay visible at every level.
+
+**Another level.** Kubernetes does not let the role of an existing binding change, and a new manifest
+does not remove what the earlier one gave. At every change of the level, up or down, the screen first
+gives the command that removes the roles and bindings of Keel by their label and then the new
+manifest. The account and its token stay.
 
 ## 4. The cluster client
 
@@ -95,9 +105,12 @@ description of the whole API, and the binary is limited in size.
 ## 5. Reading
 
 Workloads are of five kinds: `Deployment`, `StatefulSet`, `DaemonSet`, `Job` and `CronJob`. Their
-state is derived from `status` and the conditions: ready, rolling out (`progress`), failed, stopped
-(0 of 0) or unknown. A broken pod is explained by a reason: the image cannot be pulled, it crashes
-again and again, it ran out of memory, there is no room for it, its probe fails.
+state is derived from `status`, the conditions and the pods: ready, rolling out (`progress`), failed
+or stopped (0 of 0). The panel shows `unknown` when the cluster is silent. A workload is failed only
+with a proof: the rollout ran past its deadline, or a pod of the newest version cannot start. The
+last pod of a normal rollout is not a failure. A broken pod is explained by a reason: the image
+cannot be pulled, it crashes again and again, it ran out of memory, there is no room for it, its
+probe fails.
 
 A workload page has the pods, their logs, the events, the YAML and the earlier versions. A cluster
 page has the problems, the load, the nodes with their readiness, the counts, the validity of the
@@ -119,10 +132,12 @@ Editing YAML goes in four steps:
 3. a confirmation;
 4. the write.
 
-The write is a server-side apply with `fieldManager=keel` and without `force`: a field owned by
-another manager is a conflict that names the owner, and it is not taken over. Before writing,
-`resourceVersion` is compared, so a change made meanwhile is not overwritten. New objects are
-created from YAML the same way.
+The write is a `PUT` with `fieldManager=keel` and the `resourceVersion` the person has read, and the
+dry run is the same `PUT`. A change made meanwhile is a conflict and is not overwritten, and a line
+the person removed is removed; a server-side apply of the whole object would leave it with its other
+owner. The step with the difference names who else writes a field that changes, from
+`managedFields`: an autoscaler that sets the number of pods will set it again. `managedFields` and
+`status` are neither shown nor sent. New objects are created from YAML the same way.
 
 ## 7. Flux and Argo CD
 
@@ -132,7 +147,10 @@ by:
 | Manager | Marks |
 |---------|-------|
 | Flux | the labels `kustomize.toolkit.fluxcd.io/name` and `helm.toolkit.fluxcd.io/name` (with `/namespace`) |
-| Argo CD | the annotation `argocd.argoproj.io/tracking-id` |
+| Argo CD | the list `status.resources` of its `Application`, else the annotation `argocd.argoproj.io/tracking-id` |
+
+Argo CD before version 3 marks objects with the label `app.kubernetes.io/instance`, which Helm
+charts set as well. The label alone therefore says nothing.
 
 Such a manager puts its own state back, so a change made in Keel is undone at its next check.
 Editing a managed object takes **a separate confirmation** that says so, and the screen offers the
@@ -204,5 +222,6 @@ own.
 
 CI runs the client against throwaway clusters of version 1.31 and of the latest one, with the
 account manifest of all three levels applied and the token taken from it: viewing cannot change
-anything, working does not see Secrets, a conflict of field owners is reported, an object with a
-Flux label can be edited, logs are read and a rollback works.
+anything, working does not see Secrets, a write over a parallel change is a conflict, a
+lower level takes the earlier rights away, an object with a Flux label can be edited, logs are read
+and a rollback works.
