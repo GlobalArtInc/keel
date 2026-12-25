@@ -1731,6 +1731,7 @@
           "context.user": "The user of the context is missing in the file",
           "context.username_password": "The context signs in with a user name and a password, which clusters no longer accept",
           "credential": "The stored key of the cluster cannot be used",
+          "detached": "The poll of the clusters has not started",
           "exists": "There is already a cluster named {name}",
           "field": "There is no such parameter",
           "file": {
@@ -1767,8 +1768,7 @@
           "unauthorized": "The cluster does not accept the key",
           "unchecked": "The cluster was not checked before saving",
           "unreachable": "The cluster cannot be reached",
-          "whole": "Namespaces are listed, but the whole cluster is chosen",
-          "detached": "The poll of the clusters has not started"
+          "whole": "Namespaces are listed, but the whole cluster is chosen"
         },
         "help": {
           "answer": "The whole output of the command. Stored encrypted",
@@ -1908,60 +1908,22 @@
           "probe": "The container runs but does not pass its readiness check"
         },
         "view": {
-          "title": "Workload",
-          "ready": "{ready} of {wanted} ready",
-          "restart": "Restart",
           "back": "Go back a version",
-          "silent": "{reason}. Shown is what Keel saw at {time}",
-          "stale": "The page could not be read again: {reason}. Shown is what Keel saw at {time}",
-          "unread": "Not read: {reason}",
+          "confirm": {
+            "backText": "The pods are replaced with pods of version {number}: {image}",
+            "backTitle": "Go back to version {number}?",
+            "changeAnyway": "Change anyway",
+            "delete": "Delete",
+            "deleteText": "The pod is stopped and removed. Its workload decides whether to start a new one.",
+            "deleteTitle": "Delete the pod {pod}?",
+            "managedBack": "{manager} manages {name} and will put the current version back. Go back to version {number} anyway?",
+            "managedChange": "{manager} manages this workload ({name}) and will put the change back.",
+            "managedScale": "{manager} manages {name} and will set the number of pods back. Set it to {replicas} anyway?",
+            "managedTitle": "{manager} will put it back",
+            "restartTitle": "Restart {name}?"
+          },
           "done": "The cluster took the change",
           "doneUnread": "The change is sent, the new state is not read yet",
-          "tab": {
-            "overview": "Overview",
-            "pods": "Pods",
-            "logs": "Logs",
-            "versions": "Versions"
-          },
-          "wrong": {
-            "title": "What is wrong",
-            "oomSince": "The pod {pod} was stopped {count} times since {since}: it needs more memory than its limit of {limit}.",
-            "oomSinceOnce": "The pod {pod} was stopped once since {since}: it needs more memory than its limit of {limit}.",
-            "oom": "The pod {pod} was stopped: it needs more memory than its limit of {limit}.",
-            "oomUnknown": "The pod {pod} was stopped: it needs more memory than it may take.",
-            "oomHintGit": "Raise the limit in Git, or find out in the logs why it needs so much.",
-            "oomHint": "Raise the limit, or find out in the logs why it needs so much.",
-            "imagePull": "The pod {pod} does not start: its image cannot be pulled.",
-            "imagePullHint": "Check the name of the image and the right to pull it.",
-            "containerConfig": "The pod {pod} does not start: the container {container} cannot be set up.",
-            "crashLoop": "The pod {pod} stops again and again after it starts.",
-            "crashLoopCount": "The pod {pod} stops again and again after it starts, {count} times so far.",
-            "crashHint": "The log of its last run may say why.",
-            "noRoom": "The pod {pod} waits: no node has room for it.",
-            "noRoomHint": "Free room on a node, add a node, or lower what the pod asks for.",
-            "probe": "The pod {pod} runs but does not pass its readiness check.",
-            "openLogs": "Open its logs"
-          },
-          "managed": {
-            "manages": "{manager} manages {name}.",
-            "undoes": "It undoes changes made here at its next check.",
-            "undoesWithin": "It undoes changes made here at its next check, within {interval}.",
-            "keep": "To keep a change, make it in Git.",
-            "keepPath": "To keep a change, make it in Git: {path}.",
-            "unread": "Keel could not read its source: {reason}. It may undo changes made here.",
-            "open": "Open in Git",
-            "title": "Managed by {manager}",
-            "source": "Source",
-            "file": "File",
-            "lastCheck": "Last check",
-            "nextCheck": "Next check",
-            "noDifferences": "{time}, no differences",
-            "notApplied": "{time}, not applied"
-          },
-          "scale": {
-            "back": "{manager} will set it back to {replicas}.",
-            "backWithin": "{manager} will set it back to {replicas} within {interval}."
-          },
           "duration": {
             "hours": "{count} hours",
             "hoursOne": "1 hour",
@@ -1970,90 +1932,128 @@
             "seconds": "{count} seconds",
             "secondsOne": "1 second"
           },
-          "spec": {
-            "title": "Workload",
-            "image": "Image",
-            "version": "Version",
-            "before": "Before it",
-            "memory": "Memory for a pod",
-            "cpu": "CPU for a pod",
-            "replaced": "Replaced",
-            "since": "{version}, since {when}",
-            "todayAt": "today at {time}",
-            "dateAt": "{date} at {time}",
-            "asked": "{value} asked",
-            "nothingAsked": "nothing asked",
-            "atMost": "{value} at most",
-            "noLimit": "no limit",
-            "core": "{value} core",
-            "cores": "{value} cores",
-            "oneAtATime": "One pod at a time",
-            "gradually": "A few pods at a time",
-            "graduallyLimits": "A few pods at a time: {surge} extra and {unavailable} missing at most",
-            "allAtOnce": "All pods at once",
-            "onDelete": "When a pod is deleted"
-          },
-          "pods": {
-            "title": "Pods",
-            "pod": "Pod",
-            "state": "State",
-            "node": "Node",
-            "memory": "Memory",
-            "restarts": "Restarts",
-            "open": "Open Pods",
-            "none": "No pods",
-            "shown": "Shown: {shown} of {total}",
-            "delete": "Delete the pod {pod}"
-          },
-          "podState": {
-            "running": "Running",
-            "notReady": "Not ready",
-            "pending": "Waiting to start",
-            "done": "Done",
-            "failed": "Failed",
-            "closing": "Stopping",
-            "image_pull": "Image not pulled",
-            "container_config": "Not set up",
-            "crash_loop": "Keeps stopping",
-            "out_of_memory": "Out of memory",
-            "no_room": "No room",
-            "probe": "Not ready"
-          },
           "events": {
-            "title": "Events",
-            "when": "When",
-            "what": "What happened",
-            "open": "Open Events",
             "none": "No events",
-            "repeated": "{text} (repeated: {count})"
-          },
-          "versions": {
-            "title": "Versions",
-            "number": "Version",
-            "made": "Made",
-            "current": "Runs now",
-            "back": "Go back to it",
-            "none": "The cluster keeps no versions of this workload"
+            "open": "Open Events",
+            "repeated": "{text} (repeated: {count})",
+            "title": "Events",
+            "what": "What happened",
+            "when": "When"
           },
           "logs": {
-            "pod": "Pod",
             "container": "Container",
+            "none": "There is no pod to read a log of",
+            "pod": "Pod",
             "previous": "Previous run",
-            "refused": "You may not read this log",
-            "none": "There is no pod to read a log of"
+            "refused": "You may not read this log"
           },
-          "confirm": {
-            "restartTitle": "Restart {name}?",
-            "deleteTitle": "Delete the pod {pod}?",
-            "deleteText": "The pod is stopped and removed. Its workload decides whether to start a new one.",
-            "delete": "Delete",
-            "backTitle": "Go back to version {number}?",
-            "backText": "The pods are replaced with pods of version {number}: {image}",
-            "managedTitle": "{manager} will put it back",
-            "managedScale": "{manager} manages {name} and will set the number of pods back. Set it to {replicas} anyway?",
-            "managedBack": "{manager} manages {name} and will put the current version back. Go back to version {number} anyway?",
-            "managedChange": "{manager} manages this workload ({name}) and will put the change back.",
-            "changeAnyway": "Change anyway"
+          "managed": {
+            "file": "File",
+            "keep": "To keep a change, make it in Git.",
+            "keepPath": "To keep a change, make it in Git: {path}.",
+            "lastCheck": "Last check",
+            "manages": "{manager} manages {name}.",
+            "nextCheck": "Next check",
+            "noDifferences": "{time}, no differences",
+            "notApplied": "{time}, not applied",
+            "open": "Open in Git",
+            "source": "Source",
+            "title": "Managed by {manager}",
+            "undoes": "It undoes changes made here at its next check.",
+            "undoesWithin": "It undoes changes made here at its next check, within {interval}.",
+            "unread": "Keel could not read its source: {reason}. It may undo changes made here."
+          },
+          "podState": {
+            "closing": "Stopping",
+            "container_config": "Not set up",
+            "crash_loop": "Keeps stopping",
+            "done": "Done",
+            "failed": "Failed",
+            "image_pull": "Image not pulled",
+            "no_room": "No room",
+            "notReady": "Not ready",
+            "out_of_memory": "Out of memory",
+            "pending": "Waiting to start",
+            "probe": "Not ready",
+            "running": "Running"
+          },
+          "pods": {
+            "delete": "Delete the pod {pod}",
+            "memory": "Memory",
+            "node": "Node",
+            "none": "No pods",
+            "open": "Open Pods",
+            "pod": "Pod",
+            "restarts": "Restarts",
+            "shown": "Shown: {shown} of {total}",
+            "state": "State",
+            "title": "Pods"
+          },
+          "ready": "{ready} of {wanted} ready",
+          "restart": "Restart",
+          "scale": {
+            "back": "{manager} will set it back to {replicas}.",
+            "backWithin": "{manager} will set it back to {replicas} within {interval}."
+          },
+          "silent": "{reason}. Shown is what Keel saw at {time}",
+          "spec": {
+            "allAtOnce": "All pods at once",
+            "asked": "{value} asked",
+            "atMost": "{value} at most",
+            "before": "Before it",
+            "core": "{value} core",
+            "cores": "{value} cores",
+            "cpu": "CPU for a pod",
+            "dateAt": "{date} at {time}",
+            "gradually": "A few pods at a time",
+            "graduallyLimits": "A few pods at a time: {surge} extra and {unavailable} missing at most",
+            "image": "Image",
+            "memory": "Memory for a pod",
+            "noLimit": "no limit",
+            "nothingAsked": "nothing asked",
+            "onDelete": "When a pod is deleted",
+            "oneAtATime": "One pod at a time",
+            "replaced": "Replaced",
+            "since": "{version}, since {when}",
+            "title": "Workload",
+            "todayAt": "today at {time}",
+            "version": "Version"
+          },
+          "stale": "The page could not be read again: {reason}. Shown is what Keel saw at {time}",
+          "tab": {
+            "logs": "Logs",
+            "overview": "Overview",
+            "pods": "Pods",
+            "versions": "Versions"
+          },
+          "title": "Workload",
+          "unread": "Not read: {reason}",
+          "versions": {
+            "back": "Go back to it",
+            "current": "Runs now",
+            "made": "Made",
+            "none": "The cluster keeps no versions of this workload",
+            "number": "Version",
+            "title": "Versions"
+          },
+          "wrong": {
+            "containerConfig": "The pod {pod} does not start: the container {container} cannot be set up.",
+            "crashHint": "The log of its last run may say why.",
+            "crashLoop": "The pod {pod} stops again and again after it starts.",
+            "crashLoopCount": "The pod {pod} stops again and again after it starts, {count} times so far.",
+            "imagePull": "The pod {pod} does not start: its image cannot be pulled.",
+            "imagePullHint": "Check the name of the image and the right to pull it.",
+            "noRoom": "The pod {pod} waits: no node has room for it.",
+            "noRoomHint": "Free room on a node, add a node, or lower what the pod asks for.",
+            "oom": "The pod {pod} was stopped: it needs more memory than its limit of {limit}.",
+            "oomHint": "Raise the limit, or find out in the logs why it needs so much.",
+            "oomHintGit": "Raise the limit in Git, or find out in the logs why it needs so much.",
+            "oomSince": "The pod {pod} was stopped {count} times since {since}: it needs more memory than its limit of {limit}.",
+            "oomSinceOnce": "The pod {pod} was stopped once since {since}: it needs more memory than its limit of {limit}.",
+            "oomUnknown": "The pod {pod} was stopped: it needs more memory than it may take.",
+            "openLogs": "Open its logs",
+            "probe": "The pod {pod} runs but does not pass its readiness check.",
+            "title": "What is wrong"
           }
         }
       },
@@ -2074,8 +2074,15 @@
           "title": "Releases"
         },
         "empty": "No releases yet",
+        "error": {
+          "detached": "The poll of the releases has not started"
+        },
         "list": {
           "title": "Releases"
+        },
+        "note": {
+          "secrets": "Keel may not see Secrets on {clusters}, so it does not read the releases there",
+          "unread": "The releases on {clusters} could not be read, so their state is unknown"
         },
         "status": {
           "deployed": "Deployed",
@@ -2087,13 +2094,6 @@
           "uninstalled": "Uninstalled",
           "uninstalling": "Uninstalling",
           "unknown": "Unknown"
-        },
-        "error": {
-          "detached": "The poll of the releases has not started"
-        },
-        "note": {
-          "secrets": "Keel may not see Secrets on {clusters}, so it does not read the releases there",
-          "unread": "The releases on {clusters} could not be read, so their state is unknown"
         }
       }
     },
