@@ -168,8 +168,11 @@ async fn create(suite: &mut Suite, what: &str) -> Result<Id, Failure> {
 
 async fn open_many(suite: &mut Suite, count: usize) -> Result<Vec<Stream>, Failure> {
     let mut streams = Vec::with_capacity(count);
-    for _ in 0..count {
-        streams.push(Stream::open(suite, None).await?);
+    for index in 0..count {
+        let stream = Stream::open(suite, None)
+            .await
+            .map_err(|failure| fail(format!("stream {}: {}", index + 1, failure.0)))?;
+        streams.push(stream);
     }
     Ok(streams)
 }
