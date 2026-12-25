@@ -282,23 +282,48 @@ seconds, since a kill in the middle of dpkg is worse than a long wait) and 20 mi
 has no result while its unit is not active, after a reboot, a stop or the time limit, reads as
 `interrupted` with `host.error.interrupted`; the agent writes that down when it first sees it.
 
+**A record that cannot be read.** The detail of an error is cut to 4 KiB and a record over 256 KiB,
+the most the agent reads, is not written. A record that still cannot be read counts as missing: with
+the unit active the host stays busy, without it the job is over, so a spoiled file never keeps
+`host.software.*` and `host.pkg.*` refused.
+
 **The steps.** The worker checks the job against the catalogue and the policy again and starts no
 job twice.
 
-1. `check`: `dpkg --configure -a`, which finishes what an earlier run left; `apt-get update` for an
-   installation, a failure of which is a line of the log only; `apt-get --simulate`, where a removal
-   of any package that was not asked for, or an upgrade of one outside the program, ends the job with
-   `host.error.conflict` and the names (new dependencies, the packages of the program's own family and
+1. `check`: the check of the PHP-FPM configuration, as in `configure`, for the version the job
+   changes and for each one that runs, before any package is touched: the trigger of the Debian
+   package restarts PHP-FPM, and one with a wrong configuration would stop and not come back. A
+   failure ends the job with `host.error.validate_failed` and the text of the check. While dpkg holds
+   unfinished packages of PHP, a check that cannot run at all, and a failed one of a PHP-FPM that does
+   not run, are lines of the log only, else a repeat could not repair an interrupted installation.
+   Then `dpkg --configure -a` with `--force-confdef --force-confold`, which finishes what an earlier
+   run left; `apt-get update` for an installation, a failure or a timeout of which is a line of the
+   log only; `apt-get --simulate`, where a removal of any package that was not asked for, or an
+   upgrade of one outside the program, ends the job with `host.error.conflict` and the names (new dependencies, the packages of the program's own family and
    the repair of a broken package are allowed); and the space from `--print-uris` against what is free
    for `/var/cache/apt/archives` and `/usr`, with 100 MB to spare, else `host.error.no_space`.
 2. `packages`: `apt-get install` with `DEBIAN_FRONTEND=noninteractive`, `--no-install-recommends`,
    `--no-remove`, `--fix-broken` and `--force-confdef --force-confold`, or `apt-get remove` without a
    purge; then dpkg is asked whether the result is there.
-3. `configure`: for PHP the check `php<version>-fpm.test` of the policy, or `php-fpm<version> -t`.
-4. `start`: a restart of the PHP-FPM units that ran. The trigger of the Debian package starts a
-   PHP-FPM that is enabled and stopped, so the worker notes the stopped ones before the packages and
-   stops them again, also when the job fails. The count of starts systemd limits is reset before a
-   restart, so a series of jobs does not leave the unit refused.
+3. `configure`: for PHP the check `php<version>-fpm.test` of the policy, or `php-fpm<version> -t`, of
+   the version the job changes and of those that run. Another installed version with a wrong
+   configuration is a line of the log.
+4. `start`: a restart of the same PHP-FPM units, only of those `services` of the policy admits.
+
+Three of these act on the whole server and not on the program alone: `dpkg --configure -a` finishes
+every package any earlier run left unfinished, `apt-get update` refreshes every source, and
+`--fix-broken` lets apt-get repair what is broken, within what the plan allows.
+
+**What runs and what is stopped.** Before the packages the worker writes into the state of the job
+which PHP-FPM units run and which are stopped. `active`, `failed` and every state in between count as
+running, only `inactive` as stopped. The trigger of the Debian package starts a PHP-FPM that is
+enabled and stopped, so the units noted as stopped are stopped again at the end. Those noted as
+running and found `failed` or still starting are started again when their configuration passes the
+check, and one that became `inactive` while the job ran was stopped by somebody and stays stopped.
+Both happen whether the job succeeds or fails. A worker that is killed cannot do it; the next job of
+the same program takes over the lists of the last one that ended without putting its units back.
+The count of starts systemd limits is reset before a restart, so a series of jobs does not leave the
+unit refused.
 
 A program with a setup of its own, such as a cluster of PostgreSQL, adds its work to `configure` and
 `start` and its typed values to the job; the steps stay the same four.

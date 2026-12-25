@@ -294,6 +294,13 @@ pub(crate) fn fpm(version: &str) -> String {
     format!("{PHP}{version}{FPM}")
 }
 
+pub(crate) fn fpm_version(service: &str) -> Option<&str> {
+    service
+        .strip_prefix(PHP)?
+        .strip_suffix(FPM)
+        .filter(|version| is_version(version))
+}
+
 fn presence_of(states: &[Option<Held>]) -> Presence {
     if states.iter().all(Option::is_none) {
         Presence::Absent
@@ -391,8 +398,7 @@ impl Inventory {
         let mut versions: Vec<&str> = self
             .packages
             .keys()
-            .filter_map(|name| name.strip_prefix(PHP)?.strip_suffix(FPM))
-            .filter(|version| is_version(version))
+            .filter_map(|name| fpm_version(name))
             .collect();
         versions.sort_by_key(|version| numbers(version));
         versions.into_iter().map(str::to_owned).collect()

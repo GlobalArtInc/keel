@@ -303,8 +303,9 @@ install, remove or read, and the release lists exactly those `install.sh` instal
 `ca-certificates`, `openssl`, `zstd`, `postgresql`, `bind9`, `bind9-utils`, `bind9-dnsutils` and the
 packages of `panel` named above. `software: { allow: [...] }` lists the programs `host.software.*`
 may change; a file without the key allows all of them while its `packages` are a list a release
-shipped, and otherwise only those whose packages it names. The file has no secret and travels verbatim in the support
-bundle.
+shipped, and otherwise only those whose packages it names. An agent of an earlier release does not
+read a file with the key `software`, so take the key out before going back to one. The file has no
+secret and travels verbatim in the support bundle.
 
 ## Running KeelDNS
 
@@ -829,7 +830,7 @@ describes, or install on a fresh machine with `--product panel`.
 
 ```
 ./uninstall.sh            # stops and disables the four units, removes them, the sockets under /run/keel, /usr/local/bin/keel and /opt/keel
-./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /run/keel, the user keel, and drops the database keel and the role keel
+./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /var/lib/keel-software, /run/keel, the user keel, and drops the database keel and the role keel
 ./uninstall.sh --purge --keep-backups   # the same, leaving the archives under /var/lib/keel/backups in place
 ```
 

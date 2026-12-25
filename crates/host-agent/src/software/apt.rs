@@ -7,7 +7,7 @@ pub(super) const ENVIRONMENT: [(&str, &str); 2] = [
     ("UCF_FORCE_CONFFOLD", "1"),
 ];
 pub(super) const UPDATE: [&str; 2] = ["update", "--quiet"];
-pub(super) const CONFIGURE: [&str; 2] = ["--configure", "-a"];
+pub(super) const CONFIGURE: [&str; 4] = ["--force-confdef", "--force-confold", "--configure", "-a"];
 pub(super) const SHOW: [&str; 2] = [
     "--show",
     "--showformat=${Package}\\t${db:Status-Abbrev}\\t${Version}\\n",
@@ -42,6 +42,7 @@ const LOCK_NOTES: [&str; 2] = [
     "and the entire system. See <",
 ];
 const FAILED_PACKAGES: &str = "Errors were encountered while processing:";
+const HOLDER_NAME_LIMIT: usize = 64;
 const REASON_LINES: usize = 8;
 const TAIL_LINES: usize = 4;
 
@@ -239,7 +240,7 @@ pub(super) fn holder(line: &str) -> Option<Holder> {
         .trim_start()
         .strip_prefix('(')
         .and_then(|rest| rest.split_once(')'))
-        .map(|(name, _)| name.to_owned())
+        .map(|(name, _)| name.chars().take(HOLDER_NAME_LIMIT).collect::<String>())
         .filter(|name| !name.is_empty());
     Some(Holder {
         pid: rest[..digits].parse().ok(),

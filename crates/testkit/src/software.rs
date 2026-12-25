@@ -16,6 +16,9 @@ const FOREIGN: &str = "foreign";
 const SIZES: &str = "sizes";
 const BUSY: &str = "busy";
 const REFUSED: &str = "refused";
+const LEFT: &str = "left";
+const WRONG: &str = "wrong";
+const POLICY: &str = "policy";
 const UNITS: &str = "units";
 const JOBS: &str = "jobs";
 
@@ -51,6 +54,7 @@ if [ $mode = plan ]; then
 fi
 if [ $mode = size ]; then cat ROOT/sizes; exit 0; fi
 LOCKED
+cp ROOT/left ROOT/units/php8.4-fpm.service
 if [ -f ROOT/refused ]; then cat ROOT/refused >&2; exit 100; fi
 for name in $names; do
   echo "$verb $name"
@@ -58,7 +62,6 @@ for name in $names; do
   [ "$verb" = install ] && printf '%s\tii \t%s\n' "$name" 8.4.29-1~deb13u1 >> ROOT/packages.new
   mv ROOT/packages.new ROOT/packages
 done
-echo active > ROOT/units/php8.4-fpm.service
 exit 0
 "#;
 const DPKG_QUERY: &str = r#"shift 2
@@ -76,8 +79,11 @@ case $1 in
     ;;
   start | restart) echo active > "ROOT/units/$unit" ;;
   stop) echo inactive > "ROOT/units/$unit" ;;
+  reset-failed) grep -qs failed "ROOT/units/$unit" && echo inactive > "ROOT/units/$unit" ;;
 esac
 exit 0
+"#;
+const PHP_FPM: &str = r#"if [ -f ROOT/wrong ]; then cat ROOT/wrong >&2; exit 78; fi
 "#;
 const SYSTEMD_RUN: &str = r#"if [ -f ROOT/job ]; then echo "Failed to start transient service unit: Unit keel-software.service was already loaded" >&2; exit 1; fi
 while [ "$1" != -- ]; do shift; done
@@ -111,13 +117,14 @@ impl SoftwareHost {
         host.set(CALLS, "")?;
         host.set(PACKAGES, "")?;
         host.needs("1000 kB", "3000 kB")?;
+        host.leaves_fpm("active")?;
         for (name, body) in [
             ("apt-get", APT_GET),
             ("dpkg", LOCKED),
             ("dpkg-query", DPKG_QUERY),
             ("systemctl", SYSTEMCTL),
             ("systemd-run", SYSTEMD_RUN),
-            ("php-fpm", ""),
+            ("php-fpm", PHP_FPM),
         ] {
             host.tool(name, body)?;
         }
@@ -183,24 +190,51 @@ impl SoftwareHost {
         self.set(REFUSED, stderr)
     }
 
+    pub fn leaves_fpm(&self, state: &str) -> io::Result<()> {
+        self.set(LEFT, &format!("{state}\n"))
+    }
+
+    pub fn finds_the_configuration_wrong(&self, stderr: &str) -> io::Result<()> {
+        self.set(WRONG, stderr)
+    }
+
+    pub fn spoil_record(&self, job: &str, record: &str) -> io::Result<()> {
+        self.set(&format!("{JOBS}/{job}.{record}.json"), "{")
+    }
+
     pub fn calls(&self) -> io::Result<Vec<String>> {
         Ok(self.get(CALLS)?.lines().map(str::to_owned).collect())
     }
 
     pub fn run_job(&self) -> Result<u8, SoftwareError> {
-        let argv = self.started()?;
-        let [_, _, _, policy, _, id] = argv.as_slice() else {
-            return Err(SoftwareError::Arguments(argv));
-        };
-        let status = software::serve(&Policy::load(Path::new(policy))?, id);
-        self.end_unit()?;
-        Ok(status)
+        let (policy, id) = self.arguments()?;
+        self.serve(&Policy::load(&policy)?, &id)
+    }
+
+    pub fn run_job_under(&self, policy: &str) -> Result<u8, SoftwareError> {
+        let (_, id) = self.arguments()?;
+        self.set(POLICY, policy)?;
+        self.serve(&Policy::load(&self.root.join(POLICY))?, &id)
     }
 
     pub fn lose_job(&self) -> Result<(), SoftwareError> {
         self.started()?;
         self.end_unit()?;
         Ok(())
+    }
+
+    fn arguments(&self) -> Result<(PathBuf, String), SoftwareError> {
+        let argv = self.started()?;
+        let [_, _, _, policy, _, id] = argv.as_slice() else {
+            return Err(SoftwareError::Arguments(argv));
+        };
+        Ok((PathBuf::from(policy), id.clone()))
+    }
+
+    fn serve(&self, policy: &Policy, id: &str) -> Result<u8, SoftwareError> {
+        let status = software::serve(policy, id);
+        self.end_unit()?;
+        Ok(status)
     }
 
     fn started(&self) -> Result<Vec<String>, SoftwareError> {

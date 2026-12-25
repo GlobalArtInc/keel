@@ -22,6 +22,7 @@ const LOG: &str = ".log";
 const TEMPORARY: &str = ".tmp";
 const PARTS: [&str; 5] = [LOG, ".state.json.tmp", STATE, ".job.json.tmp", JOB];
 const RECORD_LIMIT: u64 = 256 * 1024;
+const DETAIL_LIMIT: usize = 4 * 1024;
 const KEPT_JOBS: usize = 20;
 const ROOT_UID: u32 = 0;
 
@@ -77,6 +78,12 @@ pub(crate) struct Space {
     pub(crate) free: u64,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub(crate) struct Services {
+    pub(crate) running: Vec<String>,
+    pub(crate) resting: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub(crate) struct State {
     pub(crate) state: Phase,
@@ -86,6 +93,8 @@ pub(crate) struct State {
     pub(crate) waiting: Option<Holder>,
     pub(crate) space: Option<Space>,
     pub(crate) error: Option<Failure>,
+    #[serde(default)]
+    pub(crate) services: Option<Services>,
 }
 
 impl State {
@@ -103,6 +112,7 @@ impl State {
             waiting: None,
             space: None,
             error: None,
+            services: None,
         }
     }
 
@@ -118,7 +128,7 @@ impl State {
         self.state = phase;
         self.finished = Some(finished);
         self.waiting = None;
-        self.error = error;
+        self.error = error.map(clipped);
         if phase != Phase::Done {
             for entry in &mut self.steps {
                 if entry.state == StepPhase::Running {
@@ -127,6 +137,15 @@ impl State {
             }
         }
     }
+}
+
+fn clipped(mut failure: Failure) -> Failure {
+    let mut end = failure.detail.len().min(DETAIL_LIMIT);
+    while !failure.detail.is_char_boundary(end) {
+        end -= 1;
+    }
+    failure.detail.truncate(end);
+    failure
 }
 
 pub(crate) struct Page {
@@ -317,7 +336,11 @@ impl Store {
                 let name = named(id, part)?;
                 match at::unlinkat(&self.dir, &name, AtFlags::empty()) {
                     Ok(()) | Err(Errno::NOENT) => {}
-                    Err(errno) => return Err(self.failed_at(&name, errno)),
+                    Err(errno) => tracing::warn!(
+                        file = %self.path.join(&name).display(),
+                        %errno,
+                        "a file of an old software job could not be removed"
+                    ),
                 }
             }
         }
@@ -372,6 +395,15 @@ impl Store {
     fn write<T: Serialize>(&self, name: &str, record: &T) -> Result<(), Failure> {
         let bytes = serde_json::to_vec(record)
             .map_err(|error| Failure::io(self.path.join(name).display(), &error.into()))?;
+        if bytes.len() as u64 > RECORD_LIMIT {
+            return Err(Failure::new(
+                ERROR_IO,
+                format!(
+                    "{} would be over {RECORD_LIMIT} bytes",
+                    self.path.join(name).display()
+                ),
+            ));
+        }
         let temporary = format!("{name}{TEMPORARY}");
         match at::unlinkat(&self.dir, &temporary, AtFlags::empty()) {
             Ok(()) | Err(Errno::NOENT) => {}
@@ -471,6 +503,26 @@ mod tests {
         for bad in ["", "..", "../../etc/passwd", "ABCDEF0123456789", "0123"] {
             assert_eq!(store.job(bad).unwrap_err().key, "host.error.args", "{bad}");
         }
+    }
+
+    #[test]
+    fn a_record_is_never_written_longer_than_it_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::create(&dir.path().join("jobs")).unwrap();
+        let id = store.new_id().unwrap();
+        let mut state = State::begun(1);
+        state.end(
+            Phase::Failed,
+            2,
+            Some(Failure::policy(format!("x{}", "é".repeat(200_000)))),
+        );
+        store.save_state(&id, &state).unwrap();
+        let detail = store.state(&id).unwrap().unwrap().error.unwrap().detail;
+        assert_eq!(detail, format!("x{}", "é".repeat(2047)));
+        let mut long = job(&id);
+        long.actor = "a".repeat(300 * 1024);
+        assert_eq!(store.save_job(&long).unwrap_err().key, "host.error.io");
+        assert_eq!(store.job(&id).unwrap(), None);
     }
 
     #[test]
