@@ -835,7 +835,7 @@ async fn a_repeat_makes_what_is_asked_for_the_first_time_and_redraws_a_site_in_e
     assert_eq!(rows(&harness, "SELECT name FROM dns_zone").await, [DOMAIN]);
     assert_eq!(
         rows(&harness, "SELECT site_id FROM hosting_certificate").await,
-        [id.clone()]
+        [id.as_str()]
     );
     let first = with(
         with(asked, "domain", json!("two.example")),
