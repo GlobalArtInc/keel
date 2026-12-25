@@ -2,6 +2,7 @@
 name = "keel-dbclient"
 description = "The client of remote database servers: typed PostgreSQL and MariaDB operations behind the DbClient service and the dbclient module that registers it"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 publish.workspace = true
 repository.workspace = true
