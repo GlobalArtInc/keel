@@ -2151,10 +2151,12 @@
           "reload": "Reload",
           "restart": "Restart",
           "start": "Start",
-          "stop": "Stop"
+          "stop": "Stop",
+          "turnOn": "Turn on the component"
         },
         "column": {
           "bind": "BIND",
+          "component": "Component",
           "dovecot": "Dovecot",
           "installed": "Installed",
           "kernel": "Kernel",
@@ -2168,9 +2170,16 @@
           "state": "State",
           "vsftpd": "vsftpd"
         },
+        "component": {
+          "off": "{name} is turned off"
+        },
+        "confirm": {
+          "turnOn": "These components will be turned on:"
+        },
         "down": "The service {name} is {state}",
         "empty": "The policy of the host agent lists no services",
         "error": {
+          "component_off": "{name} is turned off. Turn it on in Components first",
           "detached": "The service watch has not started yet"
         },
         "list": {
