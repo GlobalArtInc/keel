@@ -779,7 +779,7 @@ async fn a_web_server_in_front_of_the_panel_is_hidden_but_not_stopped() {
         assert_eq!(error.key, "keel.component.error.carries_panel");
         assert_eq!(
             json!(error.params),
-            json!({ "name": "Web server", "proxy": "127.0.0.1/32" })
+            json!({ "name": "Web server", "id": "hosting.site", "proxy": "127.0.0.1/32" })
         );
     }
     let hide = json!({ "ids": ["hosting.site"], "hide": true });

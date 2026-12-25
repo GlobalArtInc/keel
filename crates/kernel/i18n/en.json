@@ -121,7 +121,7 @@
       "empty": "No module of this installation declares a component",
       "error": {
         "addresses": "The addresses of this server cannot be read: {reason}",
-        "carries_panel": "{name} cannot be stopped: the panel itself opens through it, since trusted_proxies in its configuration names {proxy}, and that is this server. The panel would close with it. {name} can only be hidden",
+        "carries_panel": "{name} cannot be stopped: the panel itself opens through it, since trusted_proxies in its configuration names {proxy}, and that is this server. The panel would close with it. {name} can only be hidden, with this command on the server as root: runuser -u keel -- keel ctl keel.component.off ids='[\"{id}\"]' hide=true",
         "needs": "{name} needs {needs}, which is turned off. Turn {needs} on first or together with it",
         "not_started": "{services} did not start. The log of the task says why",
         "not_stopped": "{services} did not stop. The log of the task says why",
