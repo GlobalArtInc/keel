@@ -438,6 +438,9 @@ fn rendered(serial: u64, address: &str) -> String {
 
 #[test]
 fn a_peer_that_is_not_the_configured_uid_is_refused() {
+    if own_uid() == 0 {
+        return;
+    }
     let other = Site::start_for("peer-other", own_uid() + 1);
     let request = json!({
         "id": 1,

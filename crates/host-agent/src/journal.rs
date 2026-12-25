@@ -6,6 +6,7 @@ use serde_json::Value;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::Directive;
 
+use crate::peer::Peer;
 use crate::protocol::{Failure, Request};
 
 const AUDIT: &str = "keel_host_agent::audit";
@@ -34,7 +35,7 @@ fn filter(from_env: Option<EnvFilter>) -> Result<EnvFilter, JournalError> {
 }
 
 pub(crate) fn operation(
-    peer: u32,
+    peer: Peer,
     request: &Request,
     class: Option<&str>,
     outcome: &Result<Value, Failure>,
@@ -50,7 +51,8 @@ pub(crate) fn operation(
             request_id = %request.request_id,
             product = %request.product,
             class = class.map(tracing::field::display),
-            peer_uid = peer,
+            peer_uid = peer.uid,
+            caller = %peer.caller,
             outcome = %"ok",
             elapsed_ms,
         ),
@@ -62,7 +64,8 @@ pub(crate) fn operation(
             request_id = %request.request_id,
             product = %request.product,
             class = class.map(tracing::field::display),
-            peer_uid = peer,
+            peer_uid = peer.uid,
+            caller = %peer.caller,
             outcome = %failure.key,
             detail = ?clip(&failure.detail),
             elapsed_ms,
@@ -71,7 +74,7 @@ pub(crate) fn operation(
 }
 
 pub(crate) fn returned_late(
-    peer: u32,
+    peer: Peer,
     request: &Request,
     class: Option<&str>,
     outcome: &Result<Value, Failure>,
@@ -87,7 +90,8 @@ pub(crate) fn returned_late(
             request_id = %request.request_id,
             product = %request.product,
             class = class.map(tracing::field::display),
-            peer_uid = peer,
+            peer_uid = peer.uid,
+            caller = %peer.caller,
             outcome = %"returned_late",
             result = %"ok",
             elapsed_ms,
@@ -100,7 +104,8 @@ pub(crate) fn returned_late(
             request_id = %request.request_id,
             product = %request.product,
             class = class.map(tracing::field::display),
-            peer_uid = peer,
+            peer_uid = peer.uid,
+            caller = %peer.caller,
             outcome = %"returned_late",
             result = %failure.key,
             detail = ?clip(&failure.detail),
@@ -139,7 +144,7 @@ pub(crate) fn processes_stopped(stop: &Stop<'_>) {
     );
 }
 
-pub(crate) fn frame(peer: u32, id: u64, failure: &Failure) {
+pub(crate) fn frame(peer: Peer, id: u64, failure: &Failure) {
     tracing::warn!(
         target: AUDIT,
         op = "-",
@@ -147,7 +152,8 @@ pub(crate) fn frame(peer: u32, id: u64, failure: &Failure) {
         level = "-",
         request_id = "-",
         product = "-",
-        peer_uid = peer,
+        peer_uid = peer.uid,
+        caller = %peer.caller,
         id,
         outcome = %failure.key,
         detail = ?clip(&failure.detail),

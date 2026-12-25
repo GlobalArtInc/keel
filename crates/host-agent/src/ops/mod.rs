@@ -32,6 +32,7 @@ use serde_json::{Value, json};
 
 use crate::accounts::{Accounts, User};
 use crate::agent::AgentError;
+use crate::peer::{Caller, Peer};
 use crate::policy::{Naming, Policy, Product, UidRange};
 use crate::protocol::{ERROR_UNKNOWN_OP, Failure, Request};
 
@@ -89,6 +90,7 @@ const NAME_LIMIT: usize = 32;
 pub(crate) struct Context {
     policy: Policy,
     admitted: u32,
+    node: bool,
     templates: PathBuf,
     compiled: BTreeMap<String, Template>,
     operations: BTreeMap<String, Operation>,
@@ -149,6 +151,7 @@ impl Context {
         Self {
             policy,
             admitted,
+            node: false,
             templates,
             compiled: BTreeMap::new(),
             operations: BTreeMap::new(),
@@ -163,8 +166,17 @@ impl Context {
         &self.templates
     }
 
+    pub(crate) fn on_node(mut self, node: bool) -> Self {
+        self.node = node;
+        self
+    }
+
     pub(crate) fn admitted(&self) -> u32 {
         self.admitted
+    }
+
+    pub(crate) fn peer(&self, uid: u32) -> Option<Peer> {
+        Peer::of(uid, self.admitted, self.node)
     }
 
     pub(crate) fn extend(
@@ -176,6 +188,9 @@ impl Context {
             let name = operation.name().to_owned();
             if name.starts_with(CATALOGUE_PREFIX) || name == OP_MARIADB_EXEC {
                 return Err(AgentError::BuiltIn(name));
+            }
+            if operation.is_at_console() && operation.is_stream() {
+                return Err(AgentError::StreamAtConsole(name));
             }
             if self.operations.insert(name.clone(), operation).is_some() {
                 return Err(AgentError::OperationTwice(name));
@@ -207,6 +222,38 @@ impl Context {
             .get(op)
             .and_then(Operation::limit)
             .unwrap_or_else(|| self.policy.answer_limit())
+    }
+
+    pub(crate) fn admit(&self, caller: Caller, request: &Request) -> Result<(), Failure> {
+        let op = request.op.as_str();
+        let operation = self.operations.get(op);
+        let at_console = operation.is_some_and(Operation::is_at_console);
+        match caller {
+            Caller::Kernel | Caller::Link if at_console => Err(Failure::policy(format!(
+                "{op} is called at the console of the host alone, not by its {caller}"
+            ))),
+            Caller::Kernel | Caller::Link => Ok(()),
+            Caller::Console if at_console => Ok(()),
+            Caller::Console => {
+                let reads = match operation {
+                    Some(operation) if operation.is_stream() => {
+                        return Err(Failure::policy(format!(
+                            "{op} opens a stream, which the console of the host is not handed"
+                        )));
+                    }
+                    Some(operation) => operation.access_of(&request.args) == Ok(Access::Read),
+                    None if matches!(op, plugin::OP_SPAWN | plugin::OP_STOP) => false,
+                    None => built_in(op).ok_or_else(|| unknown(op))? == Access::Read,
+                };
+                if reads {
+                    Ok(())
+                } else {
+                    Err(Failure::policy(format!(
+                        "{op} changes the host, and the console of the host calls reads and the operations kept for it"
+                    )))
+                }
+            }
+        }
     }
 
     pub(crate) fn claim(&self, request: &Request) -> Result<Claim, Failure> {
@@ -307,13 +354,20 @@ fn unknown(op: &str) -> Failure {
     )
 }
 
-pub(crate) fn execute(context: &Context, request: &Request) -> Result<Returned, Failure> {
+pub(crate) fn run(context: &Context, peer: Peer, request: &Request) -> Result<Returned, Failure> {
     match context.operations.get(&request.op) {
-        Some(operation) => {
-            extension::run(&context.call(&request.product)?, operation, &request.args)
-        }
-        None => catalogue(context, request).map(Returned::plain),
+        Some(operation) => extension::run(
+            &context.call(&request.product)?,
+            peer,
+            operation,
+            &request.args,
+        ),
+        None => execute(context, request),
     }
+}
+
+pub(crate) fn execute(context: &Context, request: &Request) -> Result<Returned, Failure> {
+    catalogue(context, request).map(Returned::plain)
 }
 
 fn catalogue(context: &Context, request: &Request) -> Result<Value, Failure> {

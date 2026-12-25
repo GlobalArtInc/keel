@@ -3,10 +3,11 @@ use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
-use keel_host_agent::{Access, Agent, Failure, Operation, OperationCall, Policy, Template};
+use keel_host_agent::{Access, Agent, Caller, Failure, Operation, OperationCall, Policy, Template};
 use keel_sdk::registrar::Contributions;
 use keel_sdk::{
-    AgentAccess, AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope, ConfigTemplate, JobState,
+    AgentAccess, AgentCaller, AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope,
+    ConfigTemplate, JobState,
 };
 use serde_json::Value;
 use tempfile::TempDir;
@@ -111,6 +112,14 @@ impl AgentScope for Scope<'_, '_> {
         self.0.caller_uid()
     }
 
+    fn caller(&self) -> AgentCaller {
+        match self.0.caller() {
+            Caller::Kernel => AgentCaller::Kernel,
+            Caller::Link => AgentCaller::Link,
+            Caller::Console => AgentCaller::Console,
+        }
+    }
+
     fn jobs(&self) -> &dyn AgentJobs {
         self
     }
@@ -146,6 +155,7 @@ fn operation(op: AgentOp) -> Operation {
     let name = op.name().to_owned();
     let class = op.class().to_owned();
     let limit = op.answer_limit();
+    let at_console = op.is_at_console();
     let named = op.clone();
     let operation = if op.is_stream() {
         Operation::stream(&name, &class, move |call, args| {
@@ -165,6 +175,11 @@ fn operation(op: AgentOp) -> Operation {
         Ok(AgentAccess::Object(key)) => Ok(Access::Object(key)),
         Err(error) => Err(Failure::new(error.key(), error.detail())),
     });
+    let operation = if at_console {
+        operation.at_console()
+    } else {
+        operation
+    };
     match limit {
         Some(limit) => operation.answers_within(limit),
         None => operation,
@@ -173,4 +188,48 @@ fn operation(op: AgentOp) -> Operation {
 
 fn template(template: &ConfigTemplate) -> Template {
     Template::new(template.id(), template.text(), template.check())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::UnixStream;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn an_operation_kept_for_the_console_is_closed_to_the_harness_as_to_a_panel() {
+        let given = |_: &dyn AgentScope, args: Value| Ok(args);
+        let mut contributions = Contributions::default();
+        contributions.add(AgentOp::new::<Value, Value>("probe.tune", given));
+        contributions.add(AgentOp::new::<Value, Value>("probe.purge", given).at_console());
+        let agent = Prepared::new("policy:\n  products:\n    demo: { classes: { probe: {} } }\n")
+            .unwrap()
+            .start(&contributions)
+            .await
+            .unwrap();
+        for (op, key) in [
+            ("probe.tune", Value::Null),
+            ("probe.purge", json!("host.error.policy")),
+        ] {
+            let request = json!({
+                "id": 1,
+                "op": op,
+                "actor": { "login": "alice", "level": "user" },
+                "request_id": "r",
+                "product": "demo",
+            });
+            let mut stream = UnixStream::connect(agent.socket()).await.unwrap();
+            stream
+                .write_all(format!("{request}\n").as_bytes())
+                .await
+                .unwrap();
+            let mut answer = String::new();
+            BufReader::new(stream).read_line(&mut answer).await.unwrap();
+            let answer: Value = serde_json::from_str(&answer).unwrap();
+            assert_eq!(answer["error"]["key"], key, "{op}: {answer}");
+        }
+        agent.stop().await;
+    }
 }

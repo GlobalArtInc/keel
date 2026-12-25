@@ -300,7 +300,7 @@ fn refused(error: io::Error) -> io::Error {
 fn closed() -> io::Error {
     io::Error::new(
         io::ErrorKind::UnexpectedEof,
-        "the agent closed the connection without an answer; it admits one account by its peer credentials",
+        "the agent closed the connection without an answer; it admits the account of its --user and root at the console, by their peer credentials",
     )
 }
 

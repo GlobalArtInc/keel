@@ -1,11 +1,12 @@
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 
-use keel_host_agent::{Access, Failure, Operation, OperationCall, Template};
+use keel_host_agent::{Access, Caller, Failure, Operation, OperationCall, Template};
 use keel_kernel::loader::BootError;
 use keel_sdk::serde_json::Value;
 use keel_sdk::{
-    AgentAccess, AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope, ConfigTemplate, JobState,
+    AgentAccess, AgentCaller, AgentCommand, AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope,
+    ConfigTemplate, JobState,
 };
 
 use crate::backup::throwaway_key;
@@ -15,6 +16,7 @@ use crate::runtime::Runtime;
 pub(crate) struct Catalogue {
     pub(crate) operations: Vec<Operation>,
     pub(crate) templates: Vec<Template>,
+    pub(crate) commands: Vec<AgentCommand>,
 }
 
 impl Runtime {
@@ -36,6 +38,7 @@ impl Runtime {
                 .map(operation)
                 .collect(),
             templates: contributions.of::<ConfigTemplate>().map(template).collect(),
+            commands: contributions.of::<AgentCommand>().cloned().collect(),
         })
     }
 }
@@ -57,6 +60,14 @@ impl AgentScope for Scope<'_, '_> {
 
     fn caller_uid(&self) -> u32 {
         self.0.caller_uid()
+    }
+
+    fn caller(&self) -> AgentCaller {
+        match self.0.caller() {
+            Caller::Kernel => AgentCaller::Kernel,
+            Caller::Link => AgentCaller::Link,
+            Caller::Console => AgentCaller::Console,
+        }
     }
 
     fn jobs(&self) -> &dyn AgentJobs {
@@ -94,6 +105,7 @@ fn operation(op: AgentOp) -> Operation {
     let name = op.name().to_owned();
     let class = op.class().to_owned();
     let limit = op.answer_limit();
+    let at_console = op.is_at_console();
     let named = op.clone();
     let operation = if op.is_stream() {
         Operation::stream(&name, &class, move |call, args| {
@@ -113,6 +125,11 @@ fn operation(op: AgentOp) -> Operation {
         Ok(AgentAccess::Object(key)) => Ok(Access::Object(key)),
         Err(error) => Err(Failure::new(error.key(), error.detail())),
     });
+    let operation = if at_console {
+        operation.at_console()
+    } else {
+        operation
+    };
     match limit {
         Some(limit) => operation.answers_within(limit),
         None => operation,
@@ -138,6 +155,7 @@ mod tests {
     use tokio::sync::oneshot;
 
     use super::*;
+    use crate::privileged::{HostPolicy, agent_of};
 
     async fn call(socket: &Path, op: &str) -> Value {
         let mut stream = UnixStream::connect(socket).await.unwrap();
@@ -164,16 +182,26 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn an_operation_of_a_product_keeps_its_access_its_limit_and_its_jobs_in_the_agent() {
+    async fn an_operation_of_a_product_keeps_its_access_its_limit_its_jobs_and_its_caller_in_the_agent()
+     {
         let dir = tempfile::Builder::new()
             .permissions(fs::Permissions::from_mode(0o700))
             .tempdir()
             .unwrap();
         let root = dir.path();
+        let getent = root.join("getent");
+        let uid = fs::metadata(root).unwrap().uid();
+        fs::write(
+            &getent,
+            format!("#!/bin/sh\necho keel:x:{uid}:{uid}::/nonexistent:/bin/sh\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&getent, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(root.join("node.yaml"), "").unwrap();
         fs::write(
             root.join("agent.yaml"),
             format!(
-                "policy:\n  tools: {{ jobs: {root}/jobs, credentials: {root}/credentials }}\n  timeouts: {{ answer_seconds: 600 }}\n  products:\n    demo: {{ classes: {{ probe: {{}} }} }}\n",
+                "policy:\n  tools: {{ getent: {root}/getent, jobs: {root}/jobs, credentials: {root}/credentials }}\n  timeouts: {{ answer_seconds: 600 }}\n  products:\n    demo: {{ classes: {{ probe: {{}} }} }}\n",
                 root = root.display()
             ),
         )
@@ -191,13 +219,23 @@ mod tests {
                 Err(error) => Ok(error.key().to_owned()),
             }
         });
+        let caller = AgentOp::read::<Value, String>("probe.caller", |scope, _| {
+            Ok(format!("{:?}", scope.caller()))
+        });
+        let purge = AgentOp::read::<Value, Value>("probe.purge", |_, args| Ok(args)).at_console();
         let socket = root.join("agent.sock");
-        let bound = Agent::new(
-            Policy::load(&root.join("agent.yaml")).unwrap(),
-            fs::metadata(root).unwrap().uid(),
-            root.join("templates"),
-        )
-        .extend([change, look].map(operation).into(), Vec::new())
+        let bound = agent_of(HostPolicy {
+            socket: &socket,
+            policy: &root.join("agent.yaml"),
+            node: &root.join("node.yaml"),
+            user: "keel",
+            templates: &root.join("templates"),
+            catalogue: Catalogue {
+                operations: [change, look, caller, purge].map(operation).into(),
+                templates: Vec::new(),
+                commands: Vec::new(),
+            },
+        })
         .unwrap()
         .bind(&socket)
         .await
@@ -211,6 +249,10 @@ mod tests {
         assert_eq!(late["error"]["key"], "host.error.timeout", "{late}");
         let read = call(&socket, "probe.look").await;
         assert_eq!(read["data"], "host.error.not_found", "{read}");
+        let caller = call(&socket, "probe.caller").await;
+        assert_eq!(caller["data"], "Link", "{caller}");
+        let kept = call(&socket, "probe.purge").await;
+        assert_eq!(kept["error"]["key"], "host.error.policy", "{kept}");
         let waiting = call(&socket, "probe.change").await;
         assert_eq!(waiting["error"]["key"], "host.error.busy", "{waiting}");
 

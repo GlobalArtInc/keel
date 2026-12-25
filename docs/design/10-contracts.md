@@ -910,10 +910,12 @@ the owner of the patch cleans its own storage.
 ## Host agent protocol
 
 The privileged process of the installation speaks JSON Lines with the kernel over
-`/run/keel/agent.sock`; the socket accepts only the uid `keel`, checked with `SO_PEERCRED`. The
-same protocol later runs over mTLS gRPC to a remote node without the module knowing which it
-talks to ([06-host.md](06-host.md)). On the socket, the successful answer of an operation made with
-`AgentOp::stream` is the ordinary line and exactly one descriptor beside it.
+`/run/keel/agent.sock`; the socket accepts the uid `keel` and, for reads and the operations kept for
+the console of the host, root, checked with `SO_PEERCRED` ([13-cluster.md](13-cluster.md),
+"Who calls the agent"). The same protocol later reaches a remote node through tunnels of HTTP/2 over
+TLS 1.3 ([13-cluster.md](13-cluster.md), "Tunnels"), without the module knowing which it talks to. On
+the socket, the successful answer of an operation made with `AgentOp::stream` is the ordinary line and
+exactly one descriptor beside it.
 
 ```jsonl
 → {"id":1,"op":"host.template.apply","actor":{"login":"alice","level":"user"},"request_id":"req-1a2b","product":"dns",

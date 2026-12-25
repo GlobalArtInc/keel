@@ -111,13 +111,13 @@ modules `auth`, `settings` and `audit` and the `demo` bundle, and since M2 the s
 `embed_frontend!`.
 
 On a host the binary is one installation with the subcommands `serve`, `ctl`, `product`,
-`privileged`, `migrate`, `backup`, `restore`, `doctor` and `support-bundle`. Which bundles are
-enabled is recorded in the installation's database: `install.sh --product panel` enables one on a
-clean host, `keel product enable panel` on an existing installation, and `keel product disable`
-stops loading the product's modules and leaves their tables in place as orphaned. A module that
-no bundle names belongs to the platform and is always loaded; a module named by a bundle is
-loaded only while that bundle is enabled, and once when two enabled bundles name it. Any bundle
-the binary carries may be enabled; there are no editions and no license keys, and every
+`privileged`, `agent`, `migrate`, `update`, `backup`, `restore`, `doctor` and `support-bundle`.
+Which bundles are enabled is recorded in the installation's database: `install.sh --product panel`
+enables one on a clean host, `keel product enable panel` on an existing installation, and
+`keel product disable` stops loading the product's modules and leaves their tables in place as
+orphaned. A module that no bundle names belongs to the platform and is always loaded; a module named
+by a bundle is loaded only while that bundle is enabled, and once when two enabled bundles name it.
+Any bundle the binary carries may be enabled; there are no editions and no license keys, and every
 installation has every function.
 
 The first bundles are `demo` (dogfood, no host access, compiled in only in development and CI),

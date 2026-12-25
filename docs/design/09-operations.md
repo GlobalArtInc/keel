@@ -79,6 +79,7 @@ The binary exposes the following subcommands:
 | `serve`          | `keel`       | the kernel process: HTTP/TLS listener, control socket, modules       |
 | `ctl`            | local caller | calls functions over the control socket; the caller is identified by peer credentials |
 | `privileged`     | root         | the single privileged code path: policies `update` and `host`        |
+| `agent`          | root         | the console of this host: `status` and the commands the products bring, over the agent socket, without the panel ([13-cluster.md](13-cluster.md), "Who calls the agent") |
 | `migrate`        | `keel`       | migration operations                                                 |
 | `product`        | `keel`       | lists, enables and disables product bundles                          |
 | `update`         | `keel`       | checks the channel, applies an update or rolls back, over the control socket |
@@ -277,8 +278,10 @@ the unit files from the release and restarts `keel-privileged.service` together 
 `keel.service`, so the privileged process is always the build of the kernel. The design fixes the
 four unit files, the file the path unit watches and the order of steps in the update. The flag
 spellings are those of `keel privileged --help`: `--socket` and `--policy` with the defaults
-above, `--user keel`, the one account the agent socket admits, and `--templates
-/etc/keel/templates`, the operator's template overrides; `update --from-request` with
+above, `--node /etc/keel/node.yaml`, the file that makes this host a node of a cluster, `--user
+keel`, the account the agent socket admits beside root at the console
+([13-cluster.md](13-cluster.md), "Who calls the agent"), and `--templates /etc/keel/templates`, the
+operator's template overrides; `update --from-request` with
 `--request`, `--channel-url` (an `https://` base, a `file://` URL or an absolute directory; an
 `http://` base only together with `--insecure-rehearsal-channel`), `--opt`, `--unit-dir`,
 `--systemctl` and `--release-key`, which exist so that a test or a rehearsal drives the whole

@@ -8,13 +8,13 @@ use std::sync::{Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
 
 use keel_host_agent::{
-    Access, Agent, AgentError, Failure, Operation, OperationCall, Policy, Template,
+    Access, Agent, AgentError, Caller, Failure, Operation, OperationCall, Policy, Template,
 };
 use keel_kernel::Composition;
 use keel_sdk::schemars::JsonSchema;
 use keel_sdk::{
-    AgentAccess, AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope, ConfigTemplate, JobState,
-    ModuleDef, Registrar,
+    AgentAccess, AgentCaller, AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope,
+    ConfigTemplate, JobState, ModuleDef, Registrar,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,6 +29,9 @@ const DIGEST_PEEK: &str = "note.digest.peek";
 const DIGEST_CLASS: &str = "note";
 const JOB_STATE: &str = "note.job.state";
 const JOB_CLASS: &str = "note.job";
+const CALLER: &str = "note.caller";
+const PURGE: &str = "note.purge";
+const PURGED_FILE: &str = "keel-demo-purged";
 const DIGEST_FILE: &str = "keel-demo-digest.txt";
 const CRON_FILE: &str = "keel-demo-recompute";
 
@@ -118,11 +121,22 @@ fn job_state(scope: &dyn AgentScope, args: JobArgs) -> Result<JobState, AgentOpE
     scope.jobs().state(&args.id)
 }
 
+fn caller(scope: &dyn AgentScope, _: Value) -> Result<String, AgentOpError> {
+    Ok(format!("{:?}", scope.caller()))
+}
+
+fn purge(scope: &dyn AgentScope, _: Value) -> Result<(), AgentOpError> {
+    fs::write(scope.resolve("notes", PURGED_FILE)?, "")
+        .map_err(|error| AgentOpError::new("host.error.io", error.to_string()))
+}
+
 fn note_init(r: &mut Registrar) -> keel_sdk::Result<()> {
     r.contribute(ConfigTemplate::new(DIGEST_TEMPLATE, DIGEST_TEXT).validate(DIGEST_CHECK))
         .contribute(AgentOp::read::<StatArgs, Stat>(DIGEST_STAT, stat).policy(DIGEST_CLASS))
         .contribute(AgentOp::new::<PeekArgs, Peek>(DIGEST_PEEK, peek).policy(DIGEST_CLASS))
-        .contribute(AgentOp::read::<JobArgs, JobState>(JOB_STATE, job_state).policy(JOB_CLASS));
+        .contribute(AgentOp::read::<JobArgs, JobState>(JOB_STATE, job_state).policy(JOB_CLASS))
+        .contribute(AgentOp::read::<Value, String>(CALLER, caller))
+        .contribute(AgentOp::new::<Value, ()>(PURGE, purge).at_console());
     Ok(())
 }
 
@@ -202,6 +216,14 @@ impl AgentScope for Scope<'_, '_> {
         self.0.caller_uid()
     }
 
+    fn caller(&self) -> AgentCaller {
+        match self.0.caller() {
+            Caller::Kernel => AgentCaller::Kernel,
+            Caller::Link => AgentCaller::Link,
+            Caller::Console => AgentCaller::Console,
+        }
+    }
+
     fn jobs(&self) -> &dyn AgentJobs {
         self
     }
@@ -250,6 +272,7 @@ fn operation(op: AgentOp) -> Operation {
     let name = op.name().to_owned();
     let class = op.class().to_owned();
     let limit = op.answer_limit();
+    let at_console = op.is_at_console();
     let named = op.clone();
     let operation = if op.is_stream() {
         Operation::stream(&name, &class, move |call, args| {
@@ -269,6 +292,11 @@ fn operation(op: AgentOp) -> Operation {
         Ok(AgentAccess::Object(key)) => Ok(Access::Object(key)),
         Err(error) => Err(Failure::new(error.key(), error.detail())),
     });
+    let operation = if at_console {
+        operation.at_console()
+    } else {
+        operation
+    };
     match limit {
         Some(limit) => operation.answers_within(limit),
         None => operation,
@@ -296,6 +324,10 @@ struct Site {
 
 impl Site {
     fn start(prefix: &str) -> Self {
+        Self::start_on(prefix, false)
+    }
+
+    fn start_on(prefix: &str, node: bool) -> Self {
         capture_journal();
         let dir = tempfile::Builder::new()
             .permissions(fs::Permissions::from_mode(0o700))
@@ -329,7 +361,8 @@ impl Site {
         fs::write(root.join("agent.yaml"), policy).expect("the policy");
         let policy = Policy::load(&root.join("agent.yaml")).expect("the policy parses");
         let (operations, templates) = demo_catalogue();
-        let agent = Agent::new(policy, uid, root.join("templates"))
+        let agent = Agent::for_user(policy, "tester", root.join("templates"), node)
+            .expect("the admitted account is found")
             .extend(operations, templates)
             .expect("the demo catalogue extends the agent");
         let socket = root.join("run/agent.sock");
@@ -1340,6 +1373,24 @@ fn a_product_agent_op_is_executed_under_its_policy_class_and_audited() {
 }
 
 #[test]
+fn an_operation_kept_for_the_console_is_closed_to_the_admitted_uid_which_its_handlers_know_by_name()
+{
+    for (prefix, node, caller) in [("caller", false, "Kernel"), ("caller-node", true, "Link")] {
+        let mut site = Site::start_on(prefix, node);
+        let answer = site.call(CALLER, "demo", json!({}));
+        assert_eq!(data(&answer), caller);
+        let answer = site.call(PURGE, "demo", json!({}));
+        let detail = refused(&answer, "host.error.policy");
+        assert!(detail.contains("console"), "{detail}");
+        assert!(!site.root().join("notes").join(PURGED_FILE).exists());
+        let line = site.audit_line(site.last_id());
+        let named = format!("caller={}", caller.to_lowercase());
+        assert!(line.contains(&named), "{named} in {line}");
+        assert!(line.contains("outcome=host.error.policy"), "{line}");
+    }
+}
+
+#[test]
 fn a_product_sees_no_job_of_another_through_its_operation() {
     let mut site = Site::start("job");
     let record = site.root().join("jobs/demo/copy-1");
@@ -1375,6 +1426,13 @@ fn the_agent_refuses_an_operation_named_like_the_catalogue_or_contributed_twice(
         .extend(vec![noop("note.a"), noop("note.a")], Vec::new())
         .err();
     assert!(matches!(refused, Some(AgentError::OperationTwice(name)) if name == "note.a"));
+    let console = Operation::stream("note.b", "note", |_, _| {
+        Err(Failure::new("host.error.io", "never opened"))
+    });
+    let refused = Agent::new(Policy::default(), 0, PathBuf::from("/nonexistent"))
+        .extend(vec![console.at_console()], Vec::new())
+        .err();
+    assert!(matches!(refused, Some(AgentError::StreamAtConsole(name)) if name == "note.b"));
     let template = || Template::new(DIGEST_TEMPLATE, "x", None);
     let refused = Agent::new(Policy::default(), 0, PathBuf::from("/nonexistent"))
         .extend(Vec::new(), vec![template(), template()])

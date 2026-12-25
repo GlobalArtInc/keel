@@ -41,7 +41,7 @@ On a host there are three kinds of process, plus local clients.
 | Process | Identity | Listens on | Connects to |
 |---------|----------|------------|-------------|
 | `keel serve` | uid `keel`; the unit grants no capability except `CAP_NET_BIND_SERVICE` | the TLS port (HTTP and SSE) and `/run/keel/core.sock` with peer-credential checks | Postgres over its unix socket; the privileged process over `/run/keel/agent.sock` (only while `host` is loaded); plugin processes over their stdio |
-| `keel privileged` | root | `/run/keel/agent.sock`; a connection is accepted only from uid `keel`, checked with `SO_PEERCRED` | nothing — it initiates no connection |
+| `keel privileged` | root | `/run/keel/agent.sock`; a connection is accepted from uid `keel` and, for reads and the commands of the console, from root, checked with `SO_PEERCRED` ([13-cluster.md](13-cluster.md), "Who calls the agent") | nothing — it initiates no connection |
 | a plugin | a separate uid `kp_<id>` per plugin, started by `privileged` | its stdio, JSON Lines | the `serve` process, over the socket `privileged` hands to it; its stderr is a pipe `privileged` reads into bounded `plugin output` records (see "Audit") |
 
 The `serve` process is the kernel: the HTTP and SSE transports, the dispatcher, the Postgres
@@ -65,10 +65,11 @@ on that socket yield a principal of level `owner`, whose call context records th
 ([02-functions.md](02-functions.md)).
 
 So the arrows are: plugin → `serve`; plugin (stderr) → `privileged`; `ctl` and `install.sh` → `serve`; `serve` → `privileged`.
-Nobody else connects to the privileged process, and the privileged process never initiates a
-connection on a single host. In a cluster the direction of the transport is reversed — the
-node's agent initiates an mTLS connection to the kernel — but the protocol is the same, and a
-module does not know whether its server is local or remote (see "Cluster" below).
+Beside them only root at the console of the host, with `keel agent`, connects to the privileged
+process, and the privileged process never initiates a connection on a single host. In a cluster the
+direction of the transport is reversed — the node's agent initiates an mTLS connection to the
+kernel — but the protocol is the same, and a module does not know whether its server is local or
+remote (see "Cluster" below).
 
 The `update` policy is driven differently from the `host` policy: the kernel does not call it over
 `agent.sock`. It waits for tasks to drain, writes `update.request` under
@@ -89,7 +90,7 @@ request beyond the version to install ([09-operations.md](09-operations.md)).
 | policy | `/etc/keel/agent.yaml` |
 | template overrides | `/etc/keel/templates/` |
 | update request | `/var/lib/keel/update.request` |
-| admitted peer | the account named by `--user`, `keel` by default |
+| admitted peers | the account named by `--user`, `keel` by default, and root as the console of the host |
 
 Products on one host share one agent, one socket and one policy file. What stays per product
 inside the policy is the drop-in prefix `keel-<product>-` and the operating-system user prefix,
@@ -853,7 +854,7 @@ mode `0600` in the root-only directory of the file, which no operation can name;
 dump whose bytes differ from its digest, `unpack` refuses an archive without its digest or with
 other bytes before anything of the home changes and extracts from a root-only copy made while
 hashing, so keel cannot rewrite the archive between the check and the extraction. The archive
-belongs to the calling uid with mode `0600` inside a root that stays root's with `0711`, for
+belongs to the admitted uid with mode `0600` inside a root that stays root's with `0711`, for
 which `AgentScope` carries `caller_uid`. A server block override is a list of lines of a grammar
 checked on save and again at every render: listed directives that name no file, socket or host
 name, `location` and `if` blocks two deep, comments, quotes only at the start of a word, no escape

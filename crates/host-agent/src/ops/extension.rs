@@ -8,6 +8,7 @@ use rustix::io::{FdFlags, fcntl_setfd};
 use serde_json::Value;
 
 use super::{Call, Dest, Jobs};
+use crate::peer::{Caller, Peer};
 use crate::policy::Product;
 use crate::protocol::{ERROR_IO, Failure};
 
@@ -44,6 +45,7 @@ pub struct Operation {
     class: String,
     access: Box<Accessor>,
     limit: Option<Duration>,
+    at_console: bool,
     handler: Answering,
 }
 
@@ -58,6 +60,7 @@ impl Operation {
             class: class.to_owned(),
             access: Box::new(|_| Ok(Access::Host)),
             limit: None,
+            at_console: false,
             handler: Answering::Plain(Box::new(handler)),
         }
     }
@@ -75,6 +78,7 @@ impl Operation {
             class: class.to_owned(),
             access: Box::new(|_| Ok(Access::Read)),
             limit: None,
+            at_console: false,
             handler: Answering::Stream(Box::new(handler)),
         }
     }
@@ -92,6 +96,11 @@ impl Operation {
         self
     }
 
+    pub fn at_console(mut self) -> Self {
+        self.at_console = true;
+        self
+    }
+
     pub(crate) fn name(&self) -> &str {
         &self.name
     }
@@ -102,6 +111,14 @@ impl Operation {
 
     pub(super) fn limit(&self) -> Option<Duration> {
         self.limit
+    }
+
+    pub(super) fn is_at_console(&self) -> bool {
+        self.at_console
+    }
+
+    pub(super) fn is_stream(&self) -> bool {
+        matches!(self.handler, Answering::Stream(_))
     }
 
     pub(super) fn access_of(&self, args: &Value) -> Result<Access, Failure> {
@@ -162,6 +179,7 @@ impl Template {
 pub struct OperationCall<'a> {
     call: &'a Call<'a>,
     policy: &'a Value,
+    caller: Caller,
 }
 
 impl OperationCall<'_> {
@@ -175,6 +193,10 @@ impl OperationCall<'_> {
 
     pub fn caller_uid(&self) -> u32 {
         self.call.admitted
+    }
+
+    pub fn caller(&self) -> Caller {
+        self.caller
     }
 
     pub fn resolve(&self, root: &str, name: &str) -> Result<PathBuf, Failure> {
@@ -191,11 +213,16 @@ impl OperationCall<'_> {
 
 pub(super) fn run(
     call: &Call<'_>,
+    peer: Peer,
     operation: &Operation,
     args: &Value,
 ) -> Result<Returned, Failure> {
     let policy = operation.granted(call.product, call.product_id)?;
-    let call = OperationCall { call, policy };
+    let call = OperationCall {
+        call,
+        policy,
+        caller: peer.caller,
+    };
     let args = given(args).into_owned();
     match &operation.handler {
         Answering::Plain(handler) => handler(&call, args).map(Returned::plain),
@@ -225,7 +252,7 @@ mod tests {
 
     use rustix::io::fcntl_getfd;
 
-    use super::super::{Context, execute};
+    use super::super::{Context, run};
     use super::*;
     use crate::policy::Policy;
     use crate::protocol::{Actor, Request};
@@ -252,7 +279,11 @@ mod tests {
             product: "demo".to_owned(),
             args: Value::Null,
         };
-        let stream = execute(&context, &request).unwrap().stream.unwrap();
+        let peer = Peer {
+            uid: 0,
+            caller: Caller::Kernel,
+        };
+        let stream = run(&context, peer, &request).unwrap().stream.unwrap();
         assert_eq!(fcntl_getfd(&stream).unwrap(), FdFlags::CLOEXEC);
     }
 }
