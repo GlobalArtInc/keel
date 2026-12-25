@@ -17,7 +17,7 @@ pub use accounts::{
     AccountState, Created, Group, Groups, HomeCheck, HostPolicy, IdRange, NameMode, Removed, User,
     UserCheck, Users,
 };
-pub use component::component_services;
+pub use component::{ServiceUnit, component_services};
 pub use files::{Attributes, Dest, Entry, FileContent, Files, Template};
 pub use info::{Capacity, Cpu, Disk, Load, SystemInfo, Ticks};
 pub use system::{
