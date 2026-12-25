@@ -3,6 +3,7 @@ use std::fmt;
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::schemars::JsonSchema;
+use keel_sdk::sea_orm::sea_query::Expr;
 use keel_sdk::sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
 use keel_sdk::serde::{Deserialize, Serialize};
 use semver::Version;
@@ -47,23 +48,76 @@ pub(super) struct Run<'a> {
     pub(super) at: DateTime<Utc>,
 }
 
+pub(super) struct Failure {
+    pub(super) version: String,
+    pub(super) at: DateTime<Utc>,
+    pub(super) error: String,
+}
+
 pub(super) async fn previous_of(db: &Db, running: &Version) -> Result<Option<Version>> {
     let latest = run::Entity::find()
         .filter(run::Column::ToVersion.eq(running.to_string()))
+        .filter(run::Column::FailedAt.is_null())
         .order_by_desc(run::Column::RequestedAt)
         .order_by_desc(run::Column::Id)
         .one(db)
         .await?;
     latest
-        .map(|row| {
-            row.from_version.parse::<Version>().map_err(|error| {
-                KeelError::internal(ERROR_HISTORY)
-                    .param("id", row.id.as_str())
-                    .param("version", row.from_version.as_str())
-                    .source(error)
-            })
-        })
+        .map(|row| version_of(&row.id, &row.from_version))
         .transpose()
+}
+
+pub(super) fn version_of(id: &str, version: &str) -> Result<Version> {
+    version.parse().map_err(|error: semver::Error| {
+        KeelError::internal(ERROR_HISTORY)
+            .param("id", id)
+            .param("version", version)
+            .source(error)
+    })
+}
+
+pub(super) async fn last(db: &Db) -> Result<Option<run::Model>> {
+    Ok(run::Entity::find()
+        .order_by_desc(run::Column::RequestedAt)
+        .order_by_desc(run::Column::Id)
+        .one(db)
+        .await?)
+}
+
+pub(super) async fn last_failure(db: &Db, running: &Version) -> Result<Option<Failure>> {
+    let running = running.to_string();
+    Ok(last(db)
+        .await?
+        .filter(|row| row.from_version == running)
+        .and_then(|row| {
+            Some(Failure {
+                version: row.to_version,
+                at: row.failed_at?,
+                error: row.error.unwrap_or_default(),
+            })
+        }))
+}
+
+pub(super) async fn fail(db: &Db, id: &str, at: DateTime<Utc>, error: &str) -> Result<bool> {
+    let failed = run::Entity::update_many()
+        .col_expr(run::Column::FailedAt, Expr::value(Some(at)))
+        .col_expr(run::Column::Error, Expr::value(Some(error.to_owned())))
+        .filter(run::Column::Id.eq(id))
+        .filter(run::Column::FailedAt.is_null())
+        .exec(db)
+        .await?;
+    Ok(failed.rows_affected > 0)
+}
+
+pub(super) async fn clear_failure(db: &Db, id: &str) -> Result<bool> {
+    let cleared = run::Entity::update_many()
+        .col_expr(run::Column::FailedAt, Expr::value(None::<DateTime<Utc>>))
+        .col_expr(run::Column::Error, Expr::value(None::<String>))
+        .filter(run::Column::Id.eq(id))
+        .filter(run::Column::FailedAt.is_not_null())
+        .exec(db)
+        .await?;
+    Ok(cleared.rows_affected > 0)
 }
 
 pub(super) async fn record(db: &Db, run: Run<'_>) -> Result<Id> {
@@ -80,6 +134,7 @@ pub(super) async fn record(db: &Db, run: Run<'_>) -> Result<Id> {
         dump_dir: Set(run.dump_dir.to_owned()),
         tables: Set(i32::try_from(run.tables).unwrap_or(i32::MAX)),
         requested_at: Set(run.at),
+        ..Default::default()
     }
     .insert(db)
     .await?;

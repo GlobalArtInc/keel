@@ -3589,6 +3589,7 @@
         "stable": "Stable"
       },
       "check": {
+        "failure": "{version} was not installed: {error}. Version {running} keeps running, start the update again.",
         "title": "Updates"
       },
       "column": {
@@ -3599,6 +3600,8 @@
         "channelUrl": "Channel address",
         "contract": "Contract of the available version",
         "lastCheck": "Last check",
+        "lastFailure": "Last failed update",
+        "lastFailureAt": "Failed at",
         "latest": "Available",
         "minUpgradeFrom": "Upgrades from",
         "notes": "Release notes",

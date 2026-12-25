@@ -228,6 +228,9 @@ mod tests {
                 allowed: true,
                 blocked_by: None,
                 previous: None,
+                last_failure: None,
+                last_failure_at: None,
+                last_failure_tone: None,
             },
             at: DateTime::<Utc>::UNIX_EPOCH,
         };

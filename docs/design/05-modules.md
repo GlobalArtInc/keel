@@ -990,6 +990,12 @@ function attribute ([06-host.md](06-host.md)).
   version X. Anti-rollback uses the minimum version in the channel manifest. Before an update the
   queue drains and a logical dump of the database is taken.
 - An update moves every enabled product at once, because there is one binary and one version.
+- An update that failed on the root side is recorded in the last row of `update_run` (`failed_at`,
+  `error`) and frees the task queue at once ([09-operations.md](09-operations.md)). `update.check`
+  answers `lastFailure`, a sentence worded in the language of the caller, and `lastFailureAt` while
+  the last run is a failed one and the installation still runs the version it was updated from;
+  a failed run is no source of the previous version. A start of the version the last run asked for
+  clears its failure.
 - A backup is `tar.zst` with a manifest, `BackupSource` contributions from modules and
   `--with-secret-key` under a passphrase. `BackupSource::new(name, write).restore(read)`: both
   hooks receive the source's directory in the archive, a pool `Db`, the data directory and the

@@ -1,5 +1,6 @@
 mod catalogue;
 mod channel;
+mod outcome;
 mod request;
 mod update;
 
@@ -12,12 +13,14 @@ use keel_release::ReleaseError;
 
 pub(crate) use catalogue::Catalogue;
 pub(crate) use channel::{Source, SourceError};
+pub(crate) use outcome::Report;
 pub(crate) use request::{Request, RequestError};
 pub(crate) use update::{Runner, UpdateError};
 
 pub(crate) const DEFAULT_SOCKET: &str = "/run/keel/agent.sock";
 pub(crate) const DEFAULT_POLICY: &str = "/etc/keel/agent.yaml";
 pub(crate) const DEFAULT_REQUEST: &str = "/var/lib/keel/update.request";
+pub(crate) const DEFAULT_RESULT: &str = "/run/keel-update/result.json";
 pub(crate) const DEFAULT_OPT: &str = "/opt/keel";
 pub(crate) const DEFAULT_UNIT_DIR: &str = "/etc/systemd/system";
 pub(crate) const DEFAULT_SYSTEMCTL: &str = "systemctl";

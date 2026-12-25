@@ -1,6 +1,10 @@
+use std::path::PathBuf;
+
 use keel_sdk::schemars::JsonSchema;
 use keel_sdk::serde::{Deserialize, Serialize};
 use keel_sdk::{KeelError, Result};
+
+use super::outcome::RESULT_PATH;
 
 pub const SECTION: &str = "update";
 pub const CHANNEL_URL: &str = "https://dl.globalart.hu/keel/";
@@ -13,6 +17,7 @@ pub const ERROR_CHANNEL_INSECURE: &str = "update.error.channel_insecure";
 pub(super) struct UpdateConfig {
     pub(super) channel_url: String,
     pub(super) insecure_rehearsal_channel: bool,
+    pub(super) result_path: PathBuf,
 }
 
 impl Default for UpdateConfig {
@@ -20,6 +25,7 @@ impl Default for UpdateConfig {
         Self {
             channel_url: CHANNEL_URL.to_owned(),
             insecure_rehearsal_channel: false,
+            result_path: PathBuf::from(RESULT_PATH),
         }
     }
 }
@@ -46,6 +52,10 @@ mod tests {
     fn the_default_channel_is_the_release_channel_and_a_base_ends_with_one_slash() {
         let config = UpdateConfig::default();
         assert_eq!(config.channel_url, "https://dl.globalart.hu/keel/");
+        assert_eq!(
+            config.result_path,
+            PathBuf::from("/run/keel-update/result.json")
+        );
         assert_eq!(config.base().unwrap(), "https://dl.globalart.hu/keel/");
         let bare = UpdateConfig {
             channel_url: "https://dl.example.org/channel".into(),
@@ -93,6 +103,7 @@ mod tests {
         let malformed = UpdateConfig {
             channel_url: "ftp://x/".into(),
             insecure_rehearsal_channel: true,
+            ..UpdateConfig::default()
         };
         assert_eq!(malformed.base().unwrap_err().key(), ERROR_CHANNEL_URL);
     }

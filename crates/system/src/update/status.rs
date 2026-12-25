@@ -2,6 +2,7 @@ use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::schemars::JsonSchema;
 use keel_sdk::serde::{Deserialize, Serialize};
+use keel_sdk::system::Texts;
 use keel_sdk::types::{ActionRole, Platform};
 use semver::Version;
 
@@ -11,6 +12,8 @@ use super::config::UpdateConfig;
 use super::{APPLY, CHANNEL_KEY, CHECK, MENU_ICON, ROLLBACK, history};
 
 pub(super) const ERROR_VERSION: &str = "update.error.version";
+const FAILURE_TEXT: &str = "update.check.failure";
+const TONE_FAILURE: &str = "warning";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde")]
@@ -34,6 +37,10 @@ pub(super) struct Status {
     pub(super) channel: Channel,
     pub(super) channel_url: String,
     pub(super) available: String,
+    #[schemars(extend("x-ui" = json!({ "badge": "lastFailureTone" })))]
+    pub(super) last_failure: Option<String>,
+    pub(super) last_failure_at: Option<DateTime<Utc>>,
+    pub(super) last_failure_tone: Option<String>,
     pub(super) notes: String,
     pub(super) min_upgrade_from: String,
     pub(super) contract: u32,
@@ -112,6 +119,9 @@ impl Status {
             channel,
             channel_url: channel_url.to_owned(),
             available: head.version.to_string(),
+            last_failure: None,
+            last_failure_at: None,
+            last_failure_tone: None,
             notes: head.notes.clone(),
             min_upgrade_from: head.min_upgrade_from.to_string(),
             contract: head.contract,
@@ -144,8 +154,23 @@ pub(super) fn check() -> FunctionDef {
             .action(Action::new("refresh", ActionRole::Refresh)))
         .handler(|call: Call<Nothing>| async move {
             let site = site(&call).await?;
-            let status = status(&site, call.db()).await?;
+            let mut status = status(&site, call.db()).await?;
             about::remember(call.db(), &status, site.now).await?;
+            if let Some(failure) = history::last_failure(call.db(), &site.running).await? {
+                let params = json!({
+                    "version": failure.version,
+                    "error": failure.error,
+                    "running": status.running,
+                });
+                let said = call.require::<dyn Texts>()?.text(
+                    &call.principal().lang,
+                    FAILURE_TEXT,
+                    &params,
+                );
+                status.last_failure = Some(said.unwrap_or(failure.error));
+                status.last_failure_at = Some(failure.at);
+                status.last_failure_tone = Some(TONE_FAILURE.to_owned());
+            }
             Ok(status)
         })
 }

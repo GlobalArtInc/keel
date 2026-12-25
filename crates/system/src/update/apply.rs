@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -11,6 +11,8 @@ use semver::Version;
 
 use super::super::tasks::api::Drain;
 use super::channel::Channel;
+use super::config::UpdateConfig;
+use super::follow::Follow;
 use super::history::{self, Run, RunKind};
 use super::status::{self, Blocker, Nothing, Site};
 use super::{APPLY, ROLLBACK, dump, request};
@@ -27,7 +29,6 @@ const PROGRESS_DRAIN: &str = "update.progress.drain";
 const PROGRESS_DUMP: &str = "update.progress.dump";
 const PROGRESS_REQUEST: &str = "update.progress.request";
 const STEPS: u64 = 3;
-const RESUME_AFTER: Duration = Duration::from_secs(15 * 60);
 const CHANNEL_WAIT: Duration = Duration::from_secs(4);
 
 pub(super) type Pool = Arc<OnceLock<Db>>;
@@ -104,6 +105,7 @@ async fn run(call: &Call<Nothing>, pool: &Pool, kind: RunKind) -> Result<Request
     };
     let drain = call.require::<Drain>()?;
     let data_dir = drain.data_dir()?;
+    let result_path = call.config::<UpdateConfig>()?.result_path.clone();
     let now = call.require::<dyn Clock>()?.now();
     task.progress(0, Some(STEPS), Some(PROGRESS_DRAIN)).await?;
     task.log(&format!(
@@ -134,20 +136,17 @@ async fn run(call: &Call<Nothing>, pool: &Pool, kind: RunKind) -> Result<Request
     };
     let outcome = requested(call, pool, &site, &plan).await;
     match &outcome {
-        Ok(_) => {
-            let drain = drain.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep(RESUME_AFTER).await;
-                if drain.is_quiesced().is_ok_and(|quiesced| quiesced) {
-                    tracing::warn!(
-                        "the update request was written {}s ago and the service still runs; the task queue resumes",
-                        RESUME_AFTER.as_secs()
-                    );
-                    if let Err(error) = drain.resume() {
-                        tracing::error!(error = %error, "the task queue could not resume");
-                    }
-                }
-            });
+        Ok(written) => {
+            let follow = Follow {
+                drain,
+                pool: pool.clone(),
+                request: written.request.clone(),
+                path: result_path,
+                run: written.run,
+                to,
+                asked_at: written.asked_at,
+            };
+            tokio::spawn(follow.watch());
         }
         Err(_) => {
             if let Err(error) = drain.resume() {
@@ -155,7 +154,14 @@ async fn run(call: &Call<Nothing>, pool: &Pool, kind: RunKind) -> Result<Request
             }
         }
     }
-    outcome
+    outcome.map(|written| written.answer)
+}
+
+struct Written {
+    answer: Requested,
+    request: PathBuf,
+    run: Id,
+    asked_at: DateTime<Utc>,
 }
 
 struct Plan<'a> {
@@ -171,7 +177,7 @@ async fn requested(
     pool: &Db,
     site: &Site,
     plan: &Plan<'_>,
-) -> Result<Requested> {
+) -> Result<Written> {
     let task = call
         .task()
         .ok_or_else(|| KeelError::internal(ERROR_INLINE))?;
@@ -197,6 +203,7 @@ async fn requested(
     task.progress(2, Some(STEPS), Some(PROGRESS_REQUEST))
         .await?;
     let principal = call.principal();
+    let asked_at = call.require::<dyn Clock>()?.now();
     let written = request::write(
         data_dir,
         &request::Request {
@@ -207,7 +214,7 @@ async fn requested(
     )
     .await?;
     let dump_dir = dumped.dir.display().to_string();
-    history::record(
+    let run = history::record(
         call.tx()?,
         Run {
             kind,
@@ -218,7 +225,7 @@ async fn requested(
             request_id: call.request_id(),
             dump_dir: &dump_dir,
             tables: dumped.tables.len(),
-            at: now,
+            at: asked_at,
         },
     )
     .await?;
@@ -229,17 +236,22 @@ async fn requested(
     .await?;
     task.progress(STEPS, Some(STEPS), Some(PROGRESS_REQUEST))
         .await?;
-    Ok(Requested {
-        kind,
-        from: running,
-        to: to.to_string(),
-        channel: site.channel,
-        requested_by: principal.login.clone(),
-        dump: dump_dir,
-        tables: u32::try_from(dumped.tables.len()).unwrap_or(u32::MAX),
-        request: written.display().to_string(),
-        left_running: u32::try_from(left_running).unwrap_or(u32::MAX),
-        restart: true,
+    Ok(Written {
+        answer: Requested {
+            kind,
+            from: running,
+            to: to.to_string(),
+            channel: site.channel,
+            requested_by: principal.login.clone(),
+            dump: dump_dir,
+            tables: u32::try_from(dumped.tables.len()).unwrap_or(u32::MAX),
+            request: written.display().to_string(),
+            left_running: u32::try_from(left_running).unwrap_or(u32::MAX),
+            restart: true,
+        },
+        request: written,
+        run,
+        asked_at,
     })
 }
 
@@ -351,7 +363,6 @@ mod tests {
                 json!("#/$defs/RunKind")
             );
         }
-        assert_eq!(RESUME_AFTER.as_secs(), 900);
         assert_eq!(STEPS, 3);
     }
 

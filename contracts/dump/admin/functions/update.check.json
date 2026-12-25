@@ -35,6 +35,28 @@
       "available": {
         "type": "string"
       },
+      "lastFailure": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-ui": {
+          "badge": "lastFailureTone"
+        }
+      },
+      "lastFailureAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "lastFailureTone": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "notes": {
         "type": "string"
       },

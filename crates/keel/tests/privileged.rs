@@ -224,6 +224,7 @@ impl Site {
 
     fn run(&self, channel: &str, tail: &[&str]) -> ExitCode {
         let request = self.path("lib/update.request");
+        let result = self.path("run/result.json");
         let opt = self.opt();
         let units = self.path("units");
         let systemctl = self.path("systemctl");
@@ -234,6 +235,8 @@ impl Site {
             "update",
             "--request",
             request.to_str().unwrap(),
+            "--result",
+            result.to_str().unwrap(),
             "--channel-url",
             channel,
             "--opt",
@@ -281,6 +284,10 @@ impl Site {
 
     fn clear_systemctl_calls(&self) {
         let _ = fs::remove_file(self.path("systemctl.log"));
+    }
+
+    fn result(&self) -> serde_json::Value {
+        serde_json::from_slice(&fs::read(self.path("run/result.json")).unwrap()).unwrap()
     }
 
     fn unit(&self, name: &str) -> Option<String> {
@@ -577,11 +584,6 @@ fn the_request_carries_no_command_the_root_side_obeys() {
     assert_eq!(site.systemctl_calls(), restart_sequence());
     assert!(fs::read_dir(&elsewhere).unwrap().next().is_none());
 
-    site.request(r#"{"version":"0.2.0","channel":"stable","requested_by":"admin"}"#);
-    site.clear_systemctl_calls();
-    assert_eq!(site.update(), ExitCode::FAILURE);
-    assert!(site.systemctl_calls().is_empty());
-
     site.request(r#"{"version":"0.3.0","channel":"nightly","requested_by":"admin"}"#);
     assert_eq!(site.update(), ExitCode::FAILURE);
     assert!(!site.path("lib/update.request").exists());
@@ -604,7 +606,7 @@ fn a_channel_served_over_http_installs_the_same_way() {
     assert_eq!(site.current(), site.binary_of("0.2.0"));
     assert_eq!(site.systemctl_calls(), restart_sequence());
 
-    site.request(r#"{"version":"0.2.0","channel":"stable","requested_by":"admin"}"#);
+    site.request(r#"{"version":"0.3.0","channel":"stable","requested_by":"admin"}"#);
     site.clear_systemctl_calls();
     let code = site.run(&format!("http://{addr}/keel"), &rehearsal);
     assert_eq!(code, ExitCode::FAILURE);
@@ -631,6 +633,109 @@ fn a_plain_http_channel_is_refused_by_the_root_side_without_the_rehearsal_flag()
     assert_eq!(code, ExitCode::SUCCESS);
     assert_eq!(site.current(), site.binary_of("0.2.0"));
     let _ = stop.send(());
+}
+
+#[test]
+fn the_root_side_leaves_how_the_update_ended_and_a_success_is_there_before_the_restart() {
+    let site = Site::new();
+    site.install_current("0.1.0", 1);
+    site.publish("0.2.0", 1, "0.1.0", Channel::Stable);
+    let asked = r#"{"version":"0.2.0","channel":"stable","requested_by":"admin"}"#;
+    let archive = site.path("channel/versions/0.2.0/keel-0.2.0-x86_64-linux-musl.tar.zst");
+    let kept = fs::read(&archive).unwrap();
+
+    fs::remove_file(&archive).unwrap();
+    site.request(asked);
+    let before = keel_sdk::chrono::Utc::now();
+    assert_eq!(site.update(), ExitCode::FAILURE);
+    let told = site.result();
+    assert_eq!(told["ok"], serde_json::json!(false));
+    assert_eq!(told["version"], serde_json::json!("0.2.0"));
+    assert_eq!(told["requested_by"], serde_json::json!("admin"));
+    let error = told["error"].as_str().unwrap();
+    assert!(error.ends_with("is not in the channel"), "{error}");
+    let finished: keel_sdk::chrono::DateTime<keel_sdk::chrono::Utc> =
+        told["finished_at"].as_str().unwrap().parse().unwrap();
+    assert!(finished >= before);
+
+    fs::write(&archive, kept).unwrap();
+    let stub = fs::read_to_string(site.path("systemctl")).unwrap();
+    let copy = format!(
+        "{stub}cp {} {}\n",
+        site.path("run/result.json").display(),
+        site.path("seen.json").display()
+    );
+    fs::write(site.path("systemctl"), copy).unwrap();
+    site.request(asked);
+    assert_eq!(site.update(), ExitCode::SUCCESS);
+    let told = site.result();
+    assert_eq!(told["ok"], serde_json::json!(true));
+    assert_eq!(told["error"], serde_json::Value::Null);
+    let seen: serde_json::Value =
+        serde_json::from_slice(&fs::read(site.path("seen.json")).unwrap()).unwrap();
+    assert_eq!(seen, told);
+
+    site.request("not a request");
+    assert_eq!(site.update(), ExitCode::FAILURE);
+    let told = site.result();
+    assert_eq!(told["ok"], serde_json::json!(false));
+    assert_eq!(told["version"], serde_json::Value::Null);
+
+    fs::remove_file(site.path("run/result.json")).unwrap();
+    assert_eq!(site.update(), ExitCode::FAILURE);
+    assert!(!site.path("run/result.json").exists());
+
+    site.publish("0.3.0", 1, "0.1.0", Channel::Stable);
+    fs::write(site.path("systemctl"), "#!/bin/sh\nexit 3\n").unwrap();
+    site.request(r#"{"version":"0.3.0","channel":"stable","requested_by":"admin"}"#);
+    assert_eq!(site.update(), ExitCode::FAILURE);
+    let error = site.result()["error"].as_str().unwrap().to_owned();
+    assert!(error.contains("daemon-reload exited with"), "{error}");
+
+    fs::write(site.path("systemctl"), stub).unwrap();
+    fs::remove_dir_all(site.path("run")).unwrap();
+    fs::write(site.path("run"), b"in the way").unwrap();
+    site.publish("0.4.0", 1, "0.1.0", Channel::Stable);
+    site.request(r#"{"version":"0.4.0","channel":"stable","requested_by":"admin"}"#);
+    assert_eq!(site.update(), ExitCode::SUCCESS);
+    assert_eq!(site.current(), site.binary_of("0.4.0"));
+}
+
+#[test]
+fn a_request_for_the_version_of_current_finishes_an_installation_cut_after_the_switch() {
+    let site = Site::new();
+    site.install_current("0.1.0", 1);
+    site.publish("0.2.0", 1, "0.1.0", Channel::Stable);
+    let asked = r#"{"version":"0.2.0","channel":"stable","requested_by":"admin"}"#;
+    let stub = fs::read_to_string(site.path("systemctl")).unwrap();
+    fs::write(site.path("systemctl"), "#!/bin/sh\nexit 3\n").unwrap();
+    site.request(asked);
+    assert_eq!(site.update(), ExitCode::FAILURE);
+    assert_eq!(site.current(), site.binary_of("0.2.0"));
+
+    fs::write(site.path("systemctl"), stub).unwrap();
+    fs::remove_file(site.path("units/keel.service")).unwrap();
+    fs::remove_file(site.path("channel/stable/manifest.json")).unwrap();
+    site.request(asked);
+    assert_eq!(site.update(), ExitCode::SUCCESS);
+    assert_eq!(site.systemctl_calls(), restart_sequence());
+    assert_eq!(
+        site.unit("keel.service").unwrap(),
+        format!("{KERNEL_UNIT}# 0.2.0\n")
+    );
+    assert_eq!(site.previous(), Some(site.binary_of("0.1.0")));
+    assert_eq!(site.result()["ok"], serde_json::json!(true));
+    site.clear_systemctl_calls();
+
+    let forged = SecretKey::generate("other").unwrap();
+    fs::write(
+        site.version_dir("0.2.0").join("manifest.json"),
+        site.signed_with(&forged, "0.2.0", 1, "0.1.0", b"forged", None),
+    )
+    .unwrap();
+    site.request(asked);
+    assert_eq!(site.update(), ExitCode::FAILURE);
+    assert!(site.systemctl_calls().is_empty());
 }
 
 fn serve_directory(root: PathBuf) -> (SocketAddr, tokio::sync::oneshot::Sender<()>) {

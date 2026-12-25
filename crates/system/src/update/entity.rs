@@ -17,6 +17,8 @@ pub(super) mod run {
         pub dump_dir: String,
         pub tables: i32,
         pub requested_at: DateTimeUtc,
+        pub failed_at: Option<DateTimeUtc>,
+        pub error: Option<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

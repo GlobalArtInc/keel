@@ -19,7 +19,9 @@ use crate::VERSION;
 use crate::backup::{self, BackupCliError, RESTORE_CLI, describe_manifest};
 use crate::doctor::SupportCliError;
 use crate::error::{Error, describe};
-use crate::privileged::{self, HostPolicy, PrivilegedError, Request, Runner, Source};
+use crate::privileged::{
+    self, HostPolicy, PrivilegedError, Report, Request, RequestError, Runner, Source,
+};
 use crate::products::{Switched, Wanted};
 use crate::runtime::{Runtime, Stopped};
 
@@ -264,6 +266,13 @@ pub(crate) struct UpdateArgs {
     pub(crate) from_request: bool,
     #[arg(long, default_value = privileged::DEFAULT_REQUEST, value_name = "PATH")]
     pub(crate) request: PathBuf,
+    #[arg(
+        long,
+        default_value = privileged::DEFAULT_RESULT,
+        value_name = "PATH",
+        help = "Where --from-request leaves how it ended, for the kernel to read"
+    )]
+    pub(crate) result: PathBuf,
     #[arg(long, default_value = keel_release::CHANNEL_URL, value_name = "URL|DIR")]
     pub(crate) channel_url: String,
     #[arg(
@@ -845,6 +854,24 @@ async fn privileged_update(args: UpdateArgs) -> ExitCode {
 }
 
 async fn run_update(args: UpdateArgs) -> Result<(), PrivilegedError> {
+    let from_request = args.action.is_none();
+    let report = Report::new(args.result.clone());
+    let mut asked = None;
+    let done = perform_update(args, &report, &mut asked).await;
+    if from_request
+        && let Err(error) = &done
+        && !matches!(error, PrivilegedError::Request(RequestError::Missing(_)))
+    {
+        report.failed(asked.as_ref(), error);
+    }
+    done
+}
+
+async fn perform_update(
+    args: UpdateArgs,
+    report: &Report,
+    asked: &mut Option<Request>,
+) -> Result<(), PrivilegedError> {
     let keys = match &args.release_key {
         Some(path) => KeyRing::new(PublicKey::read(path)?, Vec::new()),
         None => KeyRing::compiled()?,
@@ -873,8 +900,10 @@ async fn run_update(args: UpdateArgs) -> Result<(), PrivilegedError> {
             }
         }
         None => {
-            let request = Request::consume(&args.request)?;
-            let installed = runner.install(&request).await?;
+            let request = asked.insert(Request::consume(&args.request)?);
+            let installed = runner.install(request).await?;
+            report.succeeded(request);
+            runner.restart(false).await?;
             println!(
                 "installed {} from {} requested by {}; previous {}{}",
                 installed.version,
@@ -1179,6 +1208,7 @@ mod tests {
             update.request,
             PathBuf::from("/var/lib/keel/update.request")
         );
+        assert_eq!(update.result, PathBuf::from("/run/keel-update/result.json"));
         assert_eq!(update.channel_url, "https://dl.globalart.hu/keel/");
         assert!(!update.insecure_rehearsal_channel);
         assert_eq!(update.opt, PathBuf::from("/opt/keel"));
@@ -1192,6 +1222,8 @@ mod tests {
             "update",
             "--request",
             "/tmp/r",
+            "--result",
+            "/tmp/o",
             "--channel-url",
             "/tmp/channel",
             "--insecure-rehearsal-channel",
@@ -1217,6 +1249,7 @@ mod tests {
         };
         assert!(!update.from_request);
         assert_eq!(update.request, PathBuf::from("/tmp/r"));
+        assert_eq!(update.result, PathBuf::from("/tmp/o"));
         assert_eq!(update.channel_url, "/tmp/channel");
         assert!(update.insecure_rehearsal_channel);
         assert_eq!(update.opt, PathBuf::from("/tmp/opt"));

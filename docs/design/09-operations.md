@@ -149,6 +149,7 @@ One installation per host; nothing is namespaced by product:
 | `/var/lib/keel/tasks/`      | task logs and output files, `<id>.log` and `<id>.out` per task    |
 | `/run/keel/core.sock`       | control socket of the kernel (`ctl`)                              |
 | `/run/keel/agent.sock`      | host agent socket                                                 |
+| `/run/keel-update/`         | `result.json`, how the last update request ended; owned by root   |
 | database `keel`             | all tables of every enabled product, in the host's Postgres       |
 
 Products on one host share the unix user, the sockets, the listen port, the session cookie
@@ -276,11 +277,11 @@ four unit files, the file the path unit watches and the order of steps in the up
 spellings are those of `keel privileged --help`: `--socket` and `--policy` with the defaults
 above, `--user keel`, the one account the agent socket admits, and `--templates
 /etc/keel/templates`, the operator's template overrides; `update --from-request` with
-`--request`, `--channel-url` (an `https://` base, a `file://` URL or an absolute directory; an
-`http://` base only together with `--insecure-rehearsal-channel`), `--opt`, `--unit-dir`,
-`--systemctl` and `--release-key`, which exist so that a test or a rehearsal drives the whole
-sequence in another tree with a stub `systemctl` and a channel directory; and `update rollback
-[--restore <archive>]`. Everything the root side does is fixed by its flags, never by the
+`--request`, `--result`, `--channel-url` (an `https://` base, a `file://` URL or an absolute
+directory; an `http://` base only together with `--insecure-rehearsal-channel`), `--opt`,
+`--unit-dir`, `--systemctl` and `--release-key`, which exist so that a test or a rehearsal drives
+the whole sequence in another tree with a stub `systemctl` and a channel directory; and `update
+rollback [--restore <archive>]`. Everything the root side does is fixed by its flags, never by the
 request. The host agent's policy file `agent.yaml`, its operation catalogue and its impersonation
 rules are described in [06-host.md](06-host.md).
 
@@ -615,8 +616,12 @@ An update runs in two halves separated by the privilege boundary:
    `backups/pre-update-<version>-<instant>/`, one file per base table of the schema, loaded or
    orphaned, so the unprivileged process does not need to invoke `pg_dump`. This dump is taken
    before every update. Draining stops the task worker from starting a queued job and lets running
-   jobs see the cancellation at their next checkpoint; a refused update lifts the drain at once,
-   and a written request lifts it after fifteen minutes should the service still run.
+   jobs see the cancellation at their next checkpoint; a refused update lifts the drain at once.
+   After a written request the kernel looks every two seconds for the outcome the root side leaves
+   (step 4): a failure lifts the drain at once and is written into the row of `update_run`
+   (`failed_at`, `error`), a success keeps it for the restart, five minutes from it at least, and
+   without a readable outcome the drain is lifted after fifteen minutes should the service still
+   run.
 3. The kernel writes `update.request` with the requested version, channel and the requesting
    principal; an unconsumed request is replaced. The whole of steps 1 to 3 is the task
    `update.apply`, run from the button of the screen "Updates" or by `keel update apply`. A call
@@ -636,7 +641,31 @@ An update runs in two halves separated by the privilege boundary:
    manifest of every installed version is kept as `versions/<ver>/manifest.json`; a version
    without one has an unknown contract. `min_upgrade_from` is applied twice: the requested
    version must not be below the head's value, and the running version not below the target
-   manifest's.
+   manifest's. A read of the channel over http that is cut, times out, finds no connection or
+   answers 5xx or 429 is tried three times in all, two and then five seconds apart, a download
+   starting from an empty file each time; any other answer, a file over its limit, a failed write
+   and a failed verification end the update at the first attempt, and no attempt begins later than
+   ten minutes after the start. A request for the version `bin/current` already points at finishes
+   an installation that was cut after the switch: the root side verifies the signature of the
+   installed manifest, refreshes the unit files and restarts the services without reading the
+   channel.
+
+   How the run ended is left in `/run/keel-update/result.json` as `{"version","requested_by",
+   "finished_at","ok","error"}`, before the services are restarted when it succeeded. Root creates
+   the directory (0755) and replaces the file (0644) atomically, and does not write into a
+   directory that is a link, belongs to another account or is open to others; it never writes the
+   outcome under `/var/lib/keel` or `/run/keel`, which belong to `keel`. `error` is one line of at
+   most five hundred characters, `version` is `null` when the request could not be read, a run that
+   finds no request leaves no outcome, and an outcome that cannot be written is a warning in the
+   journal that changes nothing else. The kernel reads at most 4 KB of a regular file, never through
+   a link, and takes an outcome for its own only when `update.request` is gone and the outcome is
+   not older than the request and names the same version or none. A kernel that was
+   restarted while it waited reads the outcome when the module starts, and one that starts as the
+   version the last run asked for clears a failure recorded for it, so the rollback is offered
+   again. The screen "Updates" reads the channel first, so a failure that happened while the channel
+   was unreachable shows once the channel answers again. The path is `update.result_path` of
+   `config.yaml` on the side of the kernel and `--result` on the side of root. Either side works
+   with an older other one: without an outcome the fifteen minutes stand.
 5. The new binary starts, runs its migrations before opening the port, marks tasks that were
    running as `interrupted` and restarts only those declared resumable.
 
@@ -649,11 +678,11 @@ or index; no rename or drop), so `update rollback` within a major switches the s
 without down migrations. Crossing a contract boundary backwards is possible only with
 `--restore`, that is by restoring the pre-update backup. `update.rollback` and `keel update
 rollback` write an install request for the version the installation was updated from, read from
-the module's own history, and the root side installs a lower version only when it is the one
-`bin/previous` points at and lies within its contract; anything else is `keel privileged update
-rollback`, run by the operator. With `--restore` the root side stops `keel.service` instead of
-restarting it and prints the `keel restore` the operator runs, since the pre-update dump is a
-directory and `keel restore` reads a `keel backup` archive.
+the module's own history without the runs that failed, and the root side installs a lower version
+only when it is the one `bin/previous` points at and lies within its contract; anything else is
+`keel privileged update rollback`, run by the operator. With `--restore` the root side stops
+`keel.service` instead of restarting it and prints the `keel restore` the operator runs, since the
+pre-update dump is a directory and `keel restore` reads a `keel backup` archive.
 
 The signing key is kept offline; `previous_keys` compiled into the binary allow key rotation.
 Compromise of the signing key would compromise every installation, which is why the root side is
