@@ -2,6 +2,7 @@ mod flows;
 mod gate;
 mod http;
 mod jwt;
+mod passkey;
 
 use std::net::IpAddr;
 
