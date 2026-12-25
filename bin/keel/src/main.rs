@@ -22,6 +22,8 @@ fn main() -> keel::ExitCode {
     #[cfg(feature = "panel")]
     let runtime = runtime.product(&keel_panel::MANIFEST);
     #[cfg(feature = "containers")]
-    let runtime = runtime.product(&keel_containers::MANIFEST);
+    let runtime = runtime
+        .product(&keel_containers::MANIFEST)
+        .command(&keel_containers::COMMAND);
     runtime.run()
 }

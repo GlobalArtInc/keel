@@ -1,5 +1,6 @@
 mod creation;
 mod fake;
+mod keeper;
 mod operations;
 mod steps;
 
@@ -7,6 +8,7 @@ use std::fs::{self, Permissions};
 use std::net::IpAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use fake::{DIGESTS, Fake, REMAP, REPOSITORY};
@@ -26,6 +28,8 @@ const STACKS: &str = "/srv/containers";
 struct Ports {
     busy: Arc<Mutex<Vec<Taken>>>,
     guarded: Arc<Mutex<Vec<Published>>>,
+    is_broken: Arc<AtomicBool>,
+    is_ending: Arc<AtomicBool>,
 }
 
 impl System for Ports {
@@ -41,12 +45,23 @@ impl System for Ports {
     }
 
     fn guard_ports(&self, published: &[Published]) -> Result<(), String> {
+        if self.is_broken.load(Ordering::SeqCst) {
+            return Err("nft is not run".to_owned());
+        }
         *self.guarded.lock().unwrap() = published.to_vec();
         Ok(())
     }
 
     fn restart_engine(&self, _: Kind) -> Result<(), String> {
         Ok(())
+    }
+
+    fn has_guards(&self) -> Result<bool, String> {
+        Ok(!self.guarded.lock().unwrap().is_empty())
+    }
+
+    fn is_going_down(&self, _: Kind) -> Result<bool, String> {
+        Ok(self.is_ending.load(Ordering::SeqCst))
     }
 }
 

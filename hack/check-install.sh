@@ -201,7 +201,10 @@ check "keel.service runs as keel" test "$(unit_value keel.service User)" = "keel
 check "keel.service is Type=notify" test "$(unit_value keel.service Type)" = "notify"
 check "keel.service is watched every 60 s" test "$(unit_value keel.service WatchdogSec)" = "60"
 check "keel.service takes notifications from the main process" test "$(unit_value keel.service NotifyAccess)" = "main"
-check "the other units are not Type=notify" test -z "$(grep -l '^Type=notify$' deploy/systemd/keel-*.service 2>/dev/null)"
+check "keel-containers.service alone of the other units is Type=notify" test "$(grep -l '^Type=notify$' deploy/systemd/keel-*.service | tr '\n' ' ')" = "deploy/systemd/keel-containers.service "
+check "keel-containers.service sets the port rules before an engine and the agent start" test "$(unit_value keel-containers.service Before)" = "docker.service keel-podman.service keel-privileged.service"
+check "keel-podman.service leaves the containers running when it stops" test "$(unit_value keel-podman.service KillMode)" = "process"
+check "keel-podman.service reads no registry password of root" test "$(unit_value keel-podman.service Environment)" = "REGISTRY_AUTH_FILE=/run/keel-containers/empty-auth.json"
 check "keel.service restarts on the kernel's restart exit status" test "$(unit_value keel.service RestartForceExitStatus)" = "75"
 check "keel.service counts the restart exit status as a clean exit" test "$(unit_value keel.service SuccessExitStatus)" = "75"
 check "keel-privileged.service runs as root" test "$(unit_value keel-privileged.service User)" = "root"
@@ -300,6 +303,9 @@ for flag in --wait --out; do
 done
 
 for unit in deploy/systemd/*.service; do
+  if [ "$unit" = deploy/systemd/keel-podman.service ]; then
+    continue
+  fi
   line=$(sed -nE 's|^ExecStart=/opt/keel/bin/current (.*)$|\1|p' "$unit")
   check "$unit starts a subcommand of the binary" test -n "$line"
   read -r -a words <<<"$line"

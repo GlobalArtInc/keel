@@ -15,6 +15,7 @@ BOOT_WAIT=${STAND_BOOT_WAIT:-300}
 usage() {
   cat <<EOF
 usage: hack/containers-stand/run.sh <engine>
+       hack/containers-stand/run.sh <setup-podman|setup-docker>
 
   engine is one of: $ENGINES
 
@@ -26,6 +27,11 @@ $CACHE) inside QEMU with KVM, $CPUS cores and $MEM MiB, reachable only over a
 one-time SSH key created for this run and forwarded to 127.0.0.1:$SSH_PORT. It
 copies this directory in, installs the named engine, runs every file under
 checks/ as root, and collects their logs and inspect snapshots.
+
+setup-podman and setup-docker run no check of checks/. They need \$STAND_KEEL, a
+directory with the binaries keel and reboot and with agent.yaml, prepare the
+machine with keel containers setup, make containers, reboot the machine and look
+at what came up: see reboot.sh.
 
 Each check prints result lines
 
@@ -49,6 +55,11 @@ case "$engine" in
   -h|--help) usage; exit 0 ;;
   --fetch) ;;
   podman|docker-deb|docker-29|both) ;;
+  setup-podman|setup-docker)
+    for file in keel reboot agent.yaml; do
+      [ -f "${STAND_KEEL:-}/$file" ] || die "\$STAND_KEEL has no $file"
+    done
+    ;;
   *) usage >&2; exit 2 ;;
 esac
 
@@ -132,6 +143,49 @@ wait_ssh() {
   die "the machine did not answer over SSH within ${BOOT_WAIT}s"
 }
 
+inside() { ssh "${SSH_OPTS[@]}" root@127.0.0.1 "$@"; }
+
+boot_id() { inside cat /proc/sys/kernel/random/boot_id 2>/dev/null </dev/null; }
+
+reboot_inside() {
+  local earlier found deadline
+  earlier=$(boot_id)
+  inside systemctl reboot </dev/null || true
+  deadline=$((SECONDS + BOOT_WAIT))
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    sleep 5
+    found=$(boot_id) || continue
+    if [ -n "$found" ] && [ "$found" != "$earlier" ]; then
+      say "the machine is back after the reboot"
+      return 0
+    fi
+  done
+  tail -n 60 "$SERIAL" || true
+  die "the machine is not back within ${BOOT_WAIT}s after the reboot"
+}
+
+phase_inside() {
+  inside "bash /root/stand/reboot.sh $1 ${engine#setup-}" </dev/null 2>&1 \
+    | tee -a "$OUT/transcript.log"
+}
+
+run_setup() {
+  local failed=0
+  tar -C "$PWD" -cf - . | inside \
+    'rm -rf /root/stand && mkdir -p /root/stand/bin && tar -C /root/stand -xf -'
+  tar -C "$STAND_KEEL" -cf - keel reboot agent.yaml | inside 'tar -C /root/stand/bin -xf -'
+  phase_inside before || failed=1
+  if [ "$failed" -eq 0 ]; then
+    reboot_inside
+    phase_inside after || failed=1
+  fi
+  inside 'tar -C /root/stand/out -cf - .' </dev/null | tar -C "$OUT" -xf -
+  if [ "$failed" -ne 0 ]; then
+    tail -n 60 "$OUT"/logs/*.log || true
+    die "the check of the setup did not reach its end"
+  fi
+}
+
 run_inside() {
   tar -C "$PWD" -cf - . | ssh "${SSH_OPTS[@]}" root@127.0.0.1 \
     'rm -rf /root/stand && mkdir -p /root/stand && tar -C /root/stand -xf -'
@@ -182,6 +236,9 @@ fetch_image
 make_seed
 boot
 wait_ssh
-run_inside
+case "$engine" in
+  setup-*) run_setup ;;
+  *) run_inside ;;
+esac
 render
 say "the stand finished for $engine; results in $OUT"
