@@ -163,6 +163,11 @@ pub struct SoftwareProgress {
     pub log: SoftwareLog,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SoftwareOptions {
+    pub port: Option<u16>,
+}
+
 #[derive(Deserialize)]
 #[serde(crate = "keel_sdk::serde")]
 struct Started {
@@ -184,6 +189,20 @@ impl<'a> Software<'a> {
 
     pub async fn install(&self, program: &str, modules: &[&str]) -> Result<String> {
         self.start("host.software.install", program, modules).await
+    }
+
+    pub async fn install_with(
+        &self,
+        program: &str,
+        modules: &[&str],
+        options: &SoftwareOptions,
+    ) -> Result<String> {
+        let mut args = json!({ "program": program, "modules": modules });
+        if let Some(port) = options.port {
+            args["port"] = json!(port);
+        }
+        let started: Started = self.host.call("host.software.install", args).await?;
+        Ok(started.job)
     }
 
     pub async fn remove(&self, program: &str, modules: &[&str]) -> Result<String> {

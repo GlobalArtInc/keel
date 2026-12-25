@@ -301,6 +301,25 @@ runuser -u keel -- keel ctl keel.component.on ids='["hosting.site"]'
 The ids are `hosting.site`, `hosting.file`, `hosting.ftp`, `hosting.database`, `dns`,
 `hosting.mail` and `hosting.backup`; `keel ctl keel.component.list` shows the state of each.
 
+## PostgreSQL for the clients
+
+The screen Install PostgreSQL, or
+`runuser -u keel -- keel ctl hosting.database.postgresql.install port=5433 php=true`, puts a second
+PostgreSQL server on this machine for the databases of the clients. It has its own port and data
+directory and listens on `127.0.0.1` only; the database of the panel keeps port 5432 and is not
+touched. `php=true` adds the `pgsql` module to PHP, which restarts once. When the installation
+breaks off, start it again: it goes on from what is there.
+
+The server then stands in Databases → Servers as "PostgreSQL on this server". The panel keeps its
+address, login and password itself and sets a new password when the old one is refused. "Remove
+PostgreSQL" takes the server away once no database and no database user of the panel is on it.
+
+**Site backups do not include these databases yet.** Copy them yourself.
+
+When the form names a setting instead of the button, the policy of the host agent does not allow the
+program: add it to that setting in `/etc/keel/agent.yaml` as root, restart
+`keel-privileged.service` and open the form again.
+
 ## Run it
 
 | Task | How |

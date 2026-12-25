@@ -49,6 +49,7 @@ impl Place {
                     .field("server")
                     .param("server", id)
             })?;
+        server::refuse_leaving(&row).map_err(|refused| refused.field("server"))?;
         Self::of(row)
     }
 

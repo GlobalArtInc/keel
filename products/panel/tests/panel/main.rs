@@ -10,6 +10,7 @@ mod db_forms;
 mod db_hourly;
 mod db_live;
 mod db_network;
+mod db_postgresql;
 mod db_races;
 mod db_remote;
 mod db_rules;
