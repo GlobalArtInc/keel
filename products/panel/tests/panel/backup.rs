@@ -689,8 +689,9 @@ async fn while_the_databases_are_off_only_sites_without_databases_here_are_backe
         )
         .await;
     let task = data(&restore)["task"]["id"].as_str().expect("a task");
-    let ended =
-        format!("SELECT state || ' ' || error_json::text FROM task_job WHERE id = '{task}'");
+    let ended = format!(
+        "SELECT state || ' ' || coalesce(error_json::text, '') FROM task_job WHERE id = '{task}'"
+    );
     eventually("the restore is refused", async || {
         let seen = rows(&harness, &ended).await.join("");
         seen.starts_with("failed ") && seen.contains(off)
