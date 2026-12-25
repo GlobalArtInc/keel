@@ -20,12 +20,13 @@ pub use diff::{Action, Change, Reason, Thing, changes};
 pub use edit::replace_image;
 pub use env::read_env;
 pub use image::Image;
-pub use reader::{Input, StoredFile, Variable, read};
-pub use refusal::{KEYS, Refusal};
+pub use reader::{Input, Partly, StoredFile, Variable, read, read_partly};
+pub use refusal::{KEYS, Place, Refusal};
 pub use running::{
     Comparison, Difference, DifferenceKind, Running, RunningFile, RunningMount, RunningMountKind,
     RunningPort, RunningVariable, against_running,
 };
+pub use scalar::is_file_name;
 pub use stack::{
     Attachment, Condition, Content, Dependency, EnvFile, EnvironmentVariable, Exposed, Health,
     Label, Mount, NOTE_KEYS, Network, NetworkMode, Note, Port, Protocol, Restart, Section, Service,

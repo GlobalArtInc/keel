@@ -25,6 +25,7 @@ pub(crate) struct Key {
     pub name: Rc<str>,
     pub at: Place,
     pub span: (usize, usize),
+    pub repeated: bool,
     merge: bool,
 }
 
@@ -34,6 +35,7 @@ pub(crate) struct Node {
     pub body: Body,
     pub span: (usize, usize),
     pub aliased: bool,
+    pub flawed: bool,
     size: usize,
     bytes: usize,
     height: usize,
@@ -47,25 +49,29 @@ impl Node {
             body: Body::Scalar { text, style },
             span,
             aliased: false,
+            flawed: false,
             size: 1,
             height: 0,
         }
     }
 
-    fn list(at: Place, items: Vec<Rc<Node>>) -> Self {
+    fn list(at: Place, items: Vec<Rc<Node>>, flawed: bool) -> Self {
         let (size, bytes, height) = measure(items.iter());
+        let flawed = flawed || items.iter().any(|node| node.flawed);
         Self {
             at,
             body: Body::List(items),
             span: (0, 0),
             aliased: false,
+            flawed,
             size,
             bytes,
             height,
         }
     }
 
-    fn map(at: Place, entries: Vec<(Key, Rc<Node>)>) -> Self {
+    fn map(at: Place, entries: Vec<(Key, Rc<Node>)>, flawed: bool) -> Self {
+        let flawed = flawed || entries.iter().any(|(_, node)| node.flawed);
         let (size, bytes, height) = measure(entries.iter().map(|(_, node)| node));
         let names: usize = entries.iter().map(|(key, _)| key.name.len()).sum();
         Self {
@@ -76,6 +82,7 @@ impl Node {
             body: Body::Map(entries),
             span: (0, 0),
             aliased: false,
+            flawed,
         }
     }
 
@@ -100,17 +107,21 @@ fn measure<'n>(children: impl Iterator<Item = &'n Rc<Node>>) -> (usize, usize, u
     })
 }
 
+type Seen = HashMap<Rc<str>, (usize, usize)>;
+
 enum Frame {
     List {
         at: Place,
         anchor: usize,
+        flawed: bool,
         items: Vec<Rc<Node>>,
     },
     Map {
         at: Place,
         anchor: usize,
+        flawed: bool,
         entries: Vec<(Key, Rc<Node>)>,
-        seen: HashMap<Rc<str>, usize>,
+        seen: Seen,
         key: Option<Option<Key>>,
     },
 }
@@ -179,23 +190,25 @@ pub(crate) fn build(text: &str, refusals: &mut Refusals, budget: &mut usize) -> 
                 builder.scalar(at, range, &text, style, anchor, tag.as_deref())
             }
             Event::SequenceStart(anchor, tag) => {
-                builder.check_tag(at, tag.as_deref(), "seq");
+                let flawed = !builder.check_tag(at, tag.as_deref(), "seq");
                 builder.open(
                     at,
                     Frame::List {
                         at,
                         anchor,
+                        flawed,
                         items: Vec::new(),
                     },
                 )
             }
             Event::MappingStart(anchor, tag) => {
-                builder.check_tag(at, tag.as_deref(), "map");
+                let flawed = !builder.check_tag(at, tag.as_deref(), "map");
                 builder.open(
                     at,
                     Frame::Map {
                         at,
                         anchor,
+                        flawed,
                         entries: Vec::new(),
                         seen: HashMap::new(),
                         key: None,
@@ -243,13 +256,14 @@ fn indented_with_tab(text: &str, line: usize) -> bool {
 }
 
 impl Builder<'_> {
-    fn check_tag(&mut self, at: Place, tag: Option<&Tag>, expected: &str) {
-        if let Some(tag) = tag
-            && !(tag.is_yaml_core_schema() && tag.suffix == expected)
-        {
+    fn check_tag(&mut self, at: Place, tag: Option<&Tag>, expected: &str) -> bool {
+        let Some(tag) = tag else { return true };
+        let known = tag.is_yaml_core_schema() && tag.suffix == expected;
+        if !known {
             self.refusals
                 .push(Refusal::new(at, Why::Tag).with("tag", tag.to_string()));
         }
+        known
     }
 
     fn scalar(
@@ -261,14 +275,17 @@ impl Builder<'_> {
         anchor: usize,
         tag: Option<&Tag>,
     ) -> Option<()> {
-        self.check_tag(at, tag, "str");
+        let flawed = !self.check_tag(at, tag, "str");
         let style = match style {
             ScalarStyle::Plain if tag.is_none() => Style::Plain,
             ScalarStyle::Literal => Style::Literal,
             _ => Style::Quoted,
         };
-        let node = Rc::new(Node::scalar(at, span, Rc::from(text), style));
-        self.finish(node, anchor)
+        let node = Node {
+            flawed,
+            ..Node::scalar(at, span, Rc::from(text), style)
+        };
+        self.finish(Rc::new(node), anchor)
     }
 
     fn open(&mut self, at: Place, frame: Frame) -> Option<()> {
@@ -287,13 +304,22 @@ impl Builder<'_> {
 
     fn close(&mut self) -> Option<()> {
         let (node, anchor) = match self.frames.pop()? {
-            Frame::List { at, anchor, items } => (Node::list(at, items), anchor),
+            Frame::List {
+                at,
+                anchor,
+                flawed,
+                items,
+            } => (Node::list(at, items, flawed), anchor),
             Frame::Map {
                 at,
                 anchor,
+                mut flawed,
                 entries,
                 ..
-            } => (Node::map(at, self.merged(entries)), anchor),
+            } => {
+                let entries = self.merged(entries, &mut flawed);
+                (Node::map(at, entries, flawed), anchor)
+            }
         };
         self.finish(Rc::new(node), anchor)
     }
@@ -330,6 +356,7 @@ impl Builder<'_> {
         self.attach(match &node.body {
             Body::Scalar { text, style } => Rc::new(Node {
                 aliased: true,
+                flawed: node.flawed,
                 ..Node::scalar(at, node.span, Rc::clone(text), *style)
             }),
             _ => node,
@@ -342,13 +369,24 @@ impl Builder<'_> {
             None => self.root = Some(node),
             Some(Frame::List { items, .. }) => items.push(node),
             Some(Frame::Map {
-                entries, seen, key, ..
+                entries,
+                seen,
+                key,
+                flawed,
+                ..
             }) => match key.take() {
-                None => *key = Some(take_key(&node, seen, self.refusals)),
+                None => {
+                    let taken = take_key(&node, seen, entries, self.refusals);
+                    *flawed |= node.flawed || taken.is_none();
+                    *key = Some(taken);
+                }
                 Some(None) => {}
                 Some(Some(key)) => {
                     let node = if node.is_null() {
-                        Rc::new(Node::scalar(key.at, node.span, Rc::from(""), Style::Plain))
+                        Rc::new(Node {
+                            flawed: node.flawed,
+                            ..Node::scalar(key.at, node.span, Rc::from(""), Style::Plain)
+                        })
                     } else {
                         node
                     };
@@ -358,7 +396,7 @@ impl Builder<'_> {
         }
     }
 
-    fn merged(&mut self, entries: Vec<(Key, Rc<Node>)>) -> Vec<(Key, Rc<Node>)> {
+    fn merged(&mut self, entries: Vec<(Key, Rc<Node>)>, flawed: &mut bool) -> Vec<(Key, Rc<Node>)> {
         let (merges, mut own): (Vec<_>, Vec<_>) =
             entries.into_iter().partition(|(key, _)| key.merge);
         if merges.is_empty() {
@@ -367,6 +405,7 @@ impl Builder<'_> {
         let mut names: std::collections::HashSet<Rc<str>> =
             own.iter().map(|(key, _)| Rc::clone(&key.name)).collect();
         for (key, node) in &merges {
+            *flawed |= node.flawed;
             let sources = match &node.body {
                 Body::List(items) => items.iter().collect(),
                 _ => vec![node],
@@ -374,6 +413,7 @@ impl Builder<'_> {
             for source in sources {
                 let Body::Map(entries) = &source.body else {
                     self.refusals.push(Refusal::new(key.at, Why::BadMerge));
+                    *flawed = true;
                     continue;
                 };
                 for (key, node) in entries {
@@ -389,7 +429,8 @@ impl Builder<'_> {
 
 fn take_key(
     node: &Node,
-    seen: &mut HashMap<Rc<str>, usize>,
+    seen: &mut Seen,
+    entries: &mut [(Key, Rc<Node>)],
     refusals: &mut Refusals,
 ) -> Option<Key> {
     let Body::Scalar { text, style } = &node.body else {
@@ -400,19 +441,23 @@ fn take_key(
         refusals.push(Refusal::new(node.at, Why::BadKey));
         return None;
     }
-    if let Some(first) = seen.get(text) {
+    if let Some((first, index)) = seen.get(text) {
         refusals.push(
             Refusal::new(node.at, Why::RepeatedKey)
                 .with("key", text)
                 .with("first", first.to_string()),
         );
+        if let Some((key, _)) = entries.get_mut(*index) {
+            key.repeated = true;
+        }
         return None;
     }
-    seen.insert(Rc::clone(text), node.at.line);
+    seen.insert(Rc::clone(text), (node.at.line, entries.len()));
     Some(Key {
         name: Rc::clone(text),
         at: node.at,
         span: node.span,
+        repeated: false,
         merge: *style == Style::Plain && &**text == "<<",
     })
 }
