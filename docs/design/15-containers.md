@@ -137,6 +137,10 @@ An own container that somebody changed by hand becomes foreign or a violator, it
 `drifted` and the problem is visible. A verdict carries reasons as keys (`containers.violation.*`)
 with parameters, such as a volume name, a path or a capability, and the screen words them.
 
+Podman does not copy the annotations of an image to the container, so an annotation outside the
+short list of harmless ones was given by a person, and the image cannot make its container a
+violator.
+
 An ordinary Compose stack with `./data:/data` is therefore a violator until root has named the
 folder in `folders`.
 
@@ -327,6 +331,9 @@ new address.
   confirm it and the list shows it.
 - Service ports are closed: 22, 25, 53, 80, 443, 1500–1502, 2375, 2376, 5432, everything below 1024
   and everything that already has a listener.
+- Podman takes the ports of a container as soon as it is prepared, in the state `initialized`, before
+  it runs. A listener found then is the container itself and not a neighbour. A prepared container
+  is stopped without waiting: nothing runs in it yet.
 - The agent never touches foreign ports or foreign tables: SSH or port 1501 cannot be closed through
   Keel.
 
@@ -461,7 +468,8 @@ closes the gap that typed operation arguments leave
 | Field | Format |
 |-------|--------|
 | `id` | `[0-9a-f]{64}`, only the full one |
-| `name` of a container, volume, network, stack, folder, file | `[a-z0-9][a-z0-9_.-]{0,62}`, without `..`. Volumes and stacks taken under management may also have capitals |
+| `name` of a container, volume, network, stack, folder | `[a-z0-9][a-z0-9_.-]{0,62}`, without `..`. Volumes and stacks taken under management may also have capitals |
+| name of a settings file | `[A-Za-z0-9._-]{1,63}`, not `.` and not `..` |
 | `ref` | `<registry>/<path>:<tag>` or `@sha256:<64 hex>`, at most 255 characters. The registry is required (`docker.io/library/nginx`), `[a-z0-9.-]+(:port)?`; a path part is `[a-z0-9]+([._-]+[a-z0-9]+)*`; a tag is `[A-Za-z0-9_][A-Za-z0-9._-]{0,127}` |
 | `digest` | `sha256:[0-9a-f]{64}` |
 | `shell` | `sh`, `bash` or `ash`; the agent builds `/bin/<name>` itself |
@@ -629,7 +637,8 @@ compares it with the one on the screen before confirming the server.
 - **No connection.** Containers keep running. The panel shows the last snapshot marked with its
   time, actions are closed, and commands are not queued for later.
 - **A lost answer** leaves the state "outcome unknown" with no blind retry. When the connection is
-  back the panel asks by the operation number.
+  back the panel asks by the operation number. An update whose step has not changed for 16 minutes is
+  also shown as unknown: the longest step, the health check, takes up to 15.
 - **Updates and reboots** are completed by the server itself (section 11).
 - A server without a private network to the panel server cannot give its apps a domain (section 18).
 - A server with its own Keel installation is refused: a server has one owner. A KeelVM node is not
@@ -664,6 +673,12 @@ other `deploy`, `scale` and `deploy.replicas` above 1, a volume `driver` other t
 `driver_opts`, `external: true` (except in a stack being taken under management), `runtime`,
 `sysctls`, `gpus`, and `logging`, because Keel manages the logs. An unknown key is refused with the
 nearest known name.
+
+**Passwords in the text.** The file is kept as it was typed and is readable by whoever may read
+stacks. A secret with its `content:` in the text is refused and the file is not saved: its place is
+a file marked as secret or a secret variable. Two cases are not recognised and stay open in the
+database: a password in a file that cannot be read as YAML, which is still saved as a draft, and
+a password typed beside a `${VAR}` in the same value.
 
 **Volumes and files.** A named volume is a volume. `./folder:/path` is a folder of the stack of the
 first level. An absolute path is a folder of the server, which the policy must allow. A line such as
@@ -736,7 +751,7 @@ without rebuilding tables. Rows of a server go with it (`ON DELETE CASCADE`). Mi
 | `containers_volume` | `server_id`, `name` (unique per server), `driver`, `size`, `own`, `used_by` |
 | `containers_network` | `server_id`, `engine_id` (unique per server), `name`, `driver`, `subnet`, `own`, `used_by` |
 | `containers_registry` | `name`, unique `host`, `login`, `login_host` (another host that may be given the password), `password_sealed` (never returned), `checked_at`, `error` |
-| `containers_stack` | `server_id`, `name` (unique per server), `file`, `applied`, `state` (`draft`, `running`, `partial`, `stopped`, `error`), `error` |
+| `containers_stack` | `server_id`, `name` (unique per server), `file`, `applied_sealed` (the file and the values that were applied last, sealed whole), `state` (`draft`, `running`, `partial`, `stopped`, `error`), `error`, `revision` (a save names the one it started from, so two windows do not overwrite each other) |
 | `containers_stack_variable` | `stack_id`, `name` (unique per stack), exactly one of `value` and `sealed` |
 | `containers_stack_file` | `stack_id`, `name` (unique per stack), `content` (sealed when `secret`), `size`, `mark` (given by the agent, section 8), `secret` |
 
