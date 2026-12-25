@@ -166,6 +166,16 @@ export function versionText(images: readonly ImageView[]): string {
   return images.map((image) => image.version ?? image.image).join(', ');
 }
 
+function readyTone({ live, status, ready }: WorkloadPage): Tone {
+  if (!live) {
+    return 'muted';
+  }
+  if (status === 'ready') {
+    return 'success';
+  }
+  return status === 'failed' && ready === 0 ? 'danger' : 'warning';
+}
+
 export function readiness(page: WorkloadPage, t: Translate): PodState {
   switch (page.status) {
     case 'ready':
@@ -173,7 +183,7 @@ export function readiness(page: WorkloadPage, t: Translate): PodState {
     case 'failed':
       return {
         text: t(KEYS.ready, { ready: page.ready, wanted: page.wanted }),
-        tone: page.status === 'ready' ? 'success' : page.status === 'failed' ? 'danger' : 'warning',
+        tone: readyTone(page),
       };
     default:
       return { text: t(`kube.workload.status.${page.status}`), tone: 'muted' };
