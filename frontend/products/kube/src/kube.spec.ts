@@ -14,13 +14,13 @@ const LOGO = `/brand/${KUBE_ID}/logo.svg`;
 describe('@globalart/keel-kube', () => {
   afterEach(() => TestBed.resetTestingModule());
 
-  it('carries the kube id and registers no custom view, as views.json says', () => {
+  it('carries the kube id and registers the views views.json names', () => {
     const listed = JSON.parse(readFileSync(VIEWS, 'utf8')) as string[];
-    expect(listed).toEqual([]);
+    expect(listed).toEqual(['kube.cluster.create']);
     expect(KUBE_VIEWS.map((view) => view.func)).toEqual(listed);
     TestBed.configureTestingModule({ providers: [provideKeelKube()] });
     const views = TestBed.runInInjectionContext(injectKeelViews);
-    expect(views).toEqual([]);
+    expect(views.map((view) => view.func)).toEqual(listed);
     expect(KUBE_ID).toBe('kube');
   });
 
