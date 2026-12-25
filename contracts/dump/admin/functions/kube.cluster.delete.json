@@ -1,0 +1,49 @@
+{
+  "keel": 1,
+  "name": "kube.cluster.delete",
+  "module": "kube",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "kube.cluster.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "ClusterDelete",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "ClusterDeleted",
+    "type": "object",
+    "properties": {
+      "deleted": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "name": {
+        "type": "string"
+      },
+      "cleanupCommand": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "deleted",
+      "name",
+      "cleanupCommand"
+    ]
+  }
+}

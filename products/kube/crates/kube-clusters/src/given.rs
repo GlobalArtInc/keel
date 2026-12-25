@@ -347,7 +347,9 @@ mod tests {
                 .chain(&answers)
                 .chain(&certificates)
             {
-                assert!(errors[key.as_str()].is_string(), "{key}");
+                let nested = format!("/{}", key.replace('.', "/"));
+                let text = errors.get(key).or_else(|| errors.pointer(&nested));
+                assert!(text.is_some_and(Value::is_string), "{key}");
             }
         }
     }
