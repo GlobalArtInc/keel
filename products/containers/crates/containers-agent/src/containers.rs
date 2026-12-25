@@ -95,6 +95,8 @@ pub struct Pending {
 pub struct Former {
     pub id: ContainerId,
     pub name: EngineName,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub volumes: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

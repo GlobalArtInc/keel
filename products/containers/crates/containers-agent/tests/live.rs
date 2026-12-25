@@ -1,3 +1,4 @@
+use std::fs;
 use std::net::IpAddr;
 use std::process::Command;
 use std::thread;
@@ -87,6 +88,26 @@ impl Live {
         assert!(listed.missing.is_empty() && listed.broken.is_empty());
         let running = listed.containers.into_iter().filter(|one| one.running);
         running.map(|one| one.id).collect()
+    }
+
+    fn image_with_an_annotation(&self) -> String {
+        let folder = tempfile::tempdir().unwrap();
+        let recipe = format!("FROM {REPOSITORY}:3.20\n");
+        fs::write(folder.path().join("Containerfile"), recipe).unwrap();
+        let name = format!("{REPOSITORY}:annotated");
+        let folder = folder.path().to_str().unwrap();
+        self.cli(&[
+            "build",
+            "--annotation",
+            "run.oci.keep_original_groups=1",
+            "--tag",
+            &name,
+            folder,
+        ]);
+        let format = "{{json .Annotations}}";
+        let annotations = self.cli(&["image", "inspect", "--format", format, &name]);
+        assert!(annotations.contains("run.oci."), "{annotations}");
+        name
     }
 
     fn volume(&self, name: &str) -> Option<VolumeView> {
@@ -207,4 +228,17 @@ fn a_container_is_made_updated_returned_and_a_foreign_one_is_taken_over() {
     let shop = networks.iter().find(|network| network.name == "shop");
     let remove = json!({ "op": op(13), "id": shop.unwrap().id });
     server.network_remove(&asked(remove)).unwrap();
+
+    if live.engine == "podman" {
+        let image = live.image_with_an_annotation();
+        let mut wanted = spec("annotated", &live.digest("annotated"), "exec sleep 900");
+        wanted["image"]["reference"] = json!(image);
+        let request = json!({ "op": op(14), "spec": wanted });
+        let made = server.create(&asked(request)).unwrap().id.unwrap();
+        let format = "{{json .Config.Annotations}}";
+        let annotations = live.cli(&["inspect", "--format", format, made.as_str()]);
+        assert!(!annotations.contains("run.oci."), "{annotations}");
+        let remove = json!({ "op": op(15), "container": { "id": made } });
+        server.remove(&asked(remove)).unwrap();
+    }
 }

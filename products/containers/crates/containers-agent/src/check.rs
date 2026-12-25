@@ -14,7 +14,7 @@ use crate::ranges::Ranges;
 use crate::refused::Refused;
 use crate::server::Server;
 
-const LOCAL_TIME: [&str; 2] = ["/etc/localtime", "/etc/timezone"];
+pub(crate) const LOCAL_TIME: [&str; 2] = ["/etc/localtime", "/etc/timezone"];
 
 impl Server {
     pub(crate) fn before_start(

@@ -4,11 +4,12 @@ use std::time::Duration;
 use keel_containers_engine::{Ending, Progress, RegistryAuth};
 use keel_containers_rules::gate::{self, EngineOperation};
 use keel_containers_rules::images;
-use keel_containers_rules::names::{ImageRef, OperationId, Text};
+use keel_containers_rules::names::{ImageRef, Name, OperationId, Text};
 use serde::{Deserialize, Serialize};
 
 use crate::changes::kind;
 use crate::images::digest;
+use crate::keys::Mark;
 use crate::operations::Done;
 use crate::refused::Refused;
 use crate::secrets::Secrets;
@@ -39,9 +40,18 @@ impl Server {
     ) -> Result<Done, Refused> {
         let args = self.args(request)?;
         let kind = kind("image.pull")?;
-        if let Some(answer) = self.answered(&request.op, &kind, &args)? {
-            return answer;
-        }
+        self.led(&request.op, &kind, &args, || {
+            self.pull(request, &kind, &args, on_progress)
+        })
+    }
+
+    fn pull(
+        &self,
+        request: &ImagePull,
+        kind: &Name,
+        args: &Mark,
+        on_progress: &mut dyn FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<Done, Refused> {
         let look = self.look()?;
         gate::allowed_on_engine(EngineOperation::ImagePull, &look.taint)?;
         let (client, info) = (&look.client, &look.info);
@@ -70,7 +80,7 @@ impl Server {
         }
         let least = self.policy.min_free();
         self.host.has_room_for_images(&look.storage(), least)?;
-        self.begin(&request.op, &kind, &args)?;
+        self.begin(&request.op, kind, args)?;
 
         let credentials = request.credentials.as_ref();
         let secrets = credentials.map_or_else(Secrets::default, |credentials| {

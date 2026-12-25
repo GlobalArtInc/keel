@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+use std::ptr;
 use std::time::{Duration, SystemTime};
 
 use keel_containers_engine::{ContainerState, Error as EngineError, Timeouts};
@@ -9,9 +11,9 @@ use keel_containers_rules::names::{
 use keel_containers_rules::policy::RESERVED_NETWORKS;
 use keel_containers_rules::taint::{Seen, Uses};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
-use crate::containers::{ContainerRecord, Made, Number, Want};
+use crate::containers::{Bound, ContainerRecord, Made, Number, Want};
 use crate::error::Error;
 use crate::files::{Content, FileText, Owner};
 use crate::folders::Inside;
@@ -25,6 +27,7 @@ use crate::server::{CHANGING, Held, READING, Server};
 const GRACE: u32 = 10;
 const MOST_GRACE: u32 = 600;
 const SPARE: Duration = Duration::from_secs(60);
+const MADE_BY: &str = "keel.operation";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -122,75 +125,105 @@ pub struct EngineRestart {
 impl Server {
     pub fn start(&self, request: &Start) -> Result<Done, Refused> {
         self.once("start", &request.op, request, |held, _| {
-            let container = held.look.expect(request.id.as_str())?;
-            self.is_at_rest(&held.look, container)?;
-            self.is_current(&held.look, container)?;
-            self.run(held, container)
+            self.start_one(held, &request.id)
         })
+    }
+
+    fn start_one(&self, held: &Held<'_>, id: &ContainerId) -> Result<Done, Refused> {
+        let container = held.look.expect(id.as_str())?;
+        self.is_at_rest(&held.look, container)?;
+        self.is_current(&held.look, container)?;
+        self.run(held, container)
     }
 
     pub fn restart(&self, request: &Stop) -> Result<Done, Refused> {
         let grace = grace(request.grace)?;
-        self.once("restart", &request.op, request, |held, _| {
-            let look = &held.look;
-            let container = look.expect(request.id.as_str())?;
-            self.is_at_rest(look, container)?;
-            self.is_current(look, container)?;
-            self.before_start(look, container, Operation::Restart)?;
-            self.touch(held, container)?;
-            self.want(&held.guard, look, container, Want::Running)?;
-            let within = Timeouts::new(CHANGING.write, grace + SPARE);
-            let restarted = look
-                .client
-                .containers(within)
-                .restart(&container.seen.id, grace);
-            settled(look, &container.seen.id, restarted, |state| state.running)?;
-            done(look, container)
+        let (op, id) = (&request.op, request.id.as_str());
+        let (kind, args) = (kind("restart")?, self.args(request)?);
+        self.led(op, &kind, &args, || {
+            let held = self.hold()?;
+            let operations = self.store.operations();
+            operations.begin(&held.guard, op, &kind, &args, SystemTime::now())?;
+            let container = match self.may_restart(&held, &request.id) {
+                Ok(container) => container,
+                Err(refused) => return self.finish(&held.guard, op, Err(refused)),
+            };
+            if is_gone_when_stopped(container) {
+                let restarted = restart_whole(&held.look, container, grace);
+                return self.finish(&held.guard, op, restarted);
+            }
+            let Held { guard, look } = held;
+            drop(guard);
+            let stopped = stop(&look, id, grace);
+            let held = self.hold()?;
+            let restarted = stopped.and_then(|()| match held.look.recorded(id) {
+                Some((entry, _)) if entry.container.want == Want::Stopped => {
+                    Err(Refused::new("containers.failed.interrupted"))
+                }
+                _ => self.start_one(&held, &request.id),
+            });
+            self.finish(&held.guard, op, restarted)
         })
+    }
+
+    fn may_restart<'a>(
+        &self,
+        held: &'a Held<'_>,
+        id: &ContainerId,
+    ) -> Result<&'a Watched, Refused> {
+        let look = &held.look;
+        let container = look.expect(id.as_str())?;
+        self.is_at_rest(look, container)?;
+        self.is_current(look, container)?;
+        self.before_start(look, container, Operation::Restart)?;
+        self.touch(held, container)?;
+        self.want(&held.guard, look, container, Want::Running)?;
+        Ok(container)
     }
 
     pub fn stop(&self, request: &Stop) -> Result<Done, Refused> {
         let grace = grace(request.grace)?;
-        let look = self.look()?;
-        let container = look.expect(request.id.as_str())?;
-        gate::allowed(
-            Operation::Stop,
-            &container.seen,
-            &look.taint,
-            &look.facts.bounds,
-        )?;
-        let args = self.args(request)?;
-        let kind = kind("stop")?;
-        {
-            let guard = self.lock()?;
-            if let Some(answer) = self.answered(&request.op, &kind, &args)? {
-                return answer;
+        let op = &request.op;
+        let (kind, args) = (kind("stop")?, self.args(request)?);
+        self.led(op, &kind, &args, || {
+            let look = self.look()?;
+            let container = look.expect(request.id.as_str())?;
+            gate::allowed(
+                Operation::Stop,
+                &container.seen,
+                &look.taint,
+                &look.facts.bounds,
+            )?;
+            {
+                let guard = self.lock()?;
+                self.is_at_rest(&look, container)?;
+                let operations = self.store.operations();
+                operations.begin(&guard, op, &kind, &args, SystemTime::now())?;
+                self.want(&guard, &look, container, Want::Stopped)?;
             }
-            self.is_at_rest(&look, container)?;
-            let operations = self.store.operations();
-            operations.begin(&guard, &request.op, &kind, &args, SystemTime::now())?;
-            self.want(&guard, &look, container, Want::Stopped)?;
-        }
-        let stopped = stop(&look, &container.seen.id, grace).and_then(|()| done(&look, container));
-        let guard = self.lock()?;
-        self.finish(&guard, &request.op, stopped)
+            let stopped =
+                stop(&look, &container.seen.id, grace).and_then(|()| done(&look, container));
+            let guard = self.lock()?;
+            self.finish(&guard, op, stopped)
+        })
     }
 
     pub fn remove(&self, request: &Remove) -> Result<Done, Refused> {
         self.once("remove", &request.op, request, |held, _| {
             let look = &held.look;
-            let entry = match &request.container {
+            let (entry, asked) = match &request.container {
                 Which::Number(number) => {
                     let entry = look.records.iter().find(|entry| entry.number == *number);
-                    Some(entry.ok_or(Error::UnknownContainer(*number))?)
+                    (Some(entry.ok_or(Error::UnknownContainer(*number))?), None)
                 }
-                Which::Id(id) => look.recorded(id.as_str()).map(|(entry, _)| entry),
+                Which::Id(id) => look.recorded(id.as_str()).unzip(),
             };
             let Some(entry) = entry else {
                 let Which::Id(id) = &request.container else {
                     return Ok(Done::default());
                 };
                 let container = look.expect(id.as_str())?;
+                self.is_at_rest(look, container)?;
                 self.may_remove(look, container)?;
                 remove(look, &container.seen.id)?;
                 return done(look, container);
@@ -198,20 +231,31 @@ impl Server {
             if let Some(pending) = &entry.container.pending {
                 return Err(in_progress(&pending.operation));
             }
-            let bound = || {
-                entry
-                    .container
-                    .all_made()
-                    .filter_map(|made| made.bound.as_ref())
-            };
-            for container in bound().filter_map(|bound| look.find(bound.id.as_str())) {
+            let is_current = |made: &Made| ptr::eq(made, &entry.container.current);
+            let only_previous = asked.is_some_and(|made| !is_current(made));
+            let bound: Vec<&Bound> = entry
+                .container
+                .all_made()
+                .filter(|made| !only_previous || !is_current(made))
+                .filter_map(|made| made.bound.as_ref())
+                .collect();
+            for container in bound.iter().filter_map(|one| look.find(one.id.as_str())) {
                 self.may_remove(look, container)?;
             }
-            for bound in bound() {
-                stop(look, bound.id.as_str(), Duration::from_secs(GRACE.into()))?;
-                remove(look, bound.id.as_str())?;
+            for one in bound {
+                stop(look, one.id.as_str(), Duration::from_secs(GRACE.into()))?;
+                remove(look, one.id.as_str())?;
             }
-            self.store.containers().remove(&held.guard, entry.number)?;
+            let containers = self.store.containers();
+            if only_previous {
+                let record = ContainerRecord {
+                    previous: None,
+                    ..entry.container.clone()
+                };
+                containers.save(&held.guard, entry.number, &record)?;
+            } else {
+                containers.remove(&held.guard, entry.number)?;
+            }
             Ok(Done {
                 container: Some(entry.number),
                 ..Done::default()
@@ -220,27 +264,22 @@ impl Server {
     }
 
     pub fn volume_create(&self, request: &VolumeCreate) -> Result<Done, Refused> {
-        self.once(
-            "volume.create",
-            &request.op,
-            request,
-            |held, is_repeated| {
-                let wanted = EngineOperation::VolumeCreate {
-                    driver: "local",
-                    has_options: false,
-                };
-                gate::allowed_on_engine(wanted, &held.look.taint)?;
-                let is_there = |look: &Look| {
-                    let mut volumes = look.volumes.iter();
-                    volumes.any(|volume| volume.name == request.name.as_str())
-                };
-                if is_there(&held.look) && !is_repeated {
-                    return Err(exists(&request.name));
-                }
-                self.make_volume(held, request.name.as_str())?;
-                Ok(Done::default())
-            },
-        )
+        self.once("volume.create", &request.op, request, |held, _| {
+            let wanted = EngineOperation::VolumeCreate {
+                driver: "local",
+                has_options: false,
+            };
+            gate::allowed_on_engine(wanted, &held.look.taint)?;
+            let name = request.name.as_str();
+            let mut volumes = held.look.volumes.iter();
+            if let Some(there) = volumes.find(|volume| volume.name == name)
+                && !is_made_by(&request.op, &there.labels)
+            {
+                return Err(exists(name));
+            }
+            self.make_volume(held, name, &request.op)?;
+            Ok(Done::default())
+        })
     }
 
     pub fn volume_remove(&self, request: &VolumeRemove) -> Result<Done, Refused> {
@@ -271,37 +310,33 @@ impl Server {
     }
 
     pub fn network_create(&self, request: &NetworkCreate) -> Result<Done, Refused> {
-        self.once(
-            "network.create",
-            &request.op,
-            request,
-            |held, is_repeated| {
-                let look = &held.look;
-                let name = request.name.as_str();
-                let wanted = EngineOperation::NetworkCreate {
-                    driver: "bridge",
-                    has_options: false,
-                };
-                gate::allowed_on_engine(wanted, &look.taint)?;
-                let there = look.networks.iter().find(|network| network.name == name);
-                let id = match there {
-                    Some(network) if is_repeated => network.id.clone(),
-                    Some(_) => return Err(exists(&request.name)),
-                    None if RESERVED_NETWORKS.contains(&name) => return Err(exists(&request.name)),
-                    None => {
-                        let body = json!({
-                            "Name": name,
-                            "Driver": "bridge",
-                            "Internal": request.internal,
-                            "CheckDuplicate": true,
-                        });
-                        look.client.networks(CHANGING).create(&body)?.id
-                    }
-                };
-                self.store.ours().add_network(&held.guard, &id)?;
-                Ok(Done::default())
-            },
-        )
+        self.once("network.create", &request.op, request, |held, _| {
+            let look = &held.look;
+            let name = request.name.as_str();
+            let wanted = EngineOperation::NetworkCreate {
+                driver: "bridge",
+                has_options: false,
+            };
+            gate::allowed_on_engine(wanted, &look.taint)?;
+            let there = look.networks.iter().find(|network| network.name == name);
+            let id = match there {
+                Some(network) if is_made_by(&request.op, &network.labels) => network.id.clone(),
+                Some(_) => return Err(exists(name)),
+                None if RESERVED_NETWORKS.contains(&name) => return Err(exists(name)),
+                None => {
+                    let body = json!({
+                        "Name": name,
+                        "Driver": "bridge",
+                        "Internal": request.internal,
+                        "CheckDuplicate": true,
+                        "Labels": { MADE_BY: request.op },
+                    });
+                    look.client.networks(CHANGING).create(&body)?.id
+                }
+            };
+            self.store.ours().add_network(&held.guard, &id)?;
+            Ok(Done::default())
+        })
     }
 
     pub fn network_remove(&self, request: &NetworkRemove) -> Result<Done, Refused> {
@@ -399,6 +434,23 @@ impl Server {
         let begun = operations.begin(&held.guard, op, &kind, &args, SystemTime::now())?;
         let result = run(&held, matches!(begun, Begun::Earlier(_)));
         self.finish(&held.guard, op, result)
+    }
+
+    pub(crate) fn led(
+        &self,
+        op: &OperationId,
+        kind: &Name,
+        args: &Mark,
+        run: impl FnOnce() -> Result<Done, Refused>,
+    ) -> Result<Done, Refused> {
+        let lead = self.store.lead(op)?;
+        if let Some(answer) = self.answered(op, kind, args)? {
+            return answer;
+        }
+        match lead {
+            Some(_lead) => run(),
+            None => Err(in_progress(op)),
+        }
     }
 
     pub(crate) fn begin(&self, op: &OperationId, kind: &Name, args: &Mark) -> Result<(), Refused> {
@@ -572,14 +624,20 @@ impl Server {
         Ok(gate::allowed(operation, &planned, &look.taint, bounds)?)
     }
 
-    pub(crate) fn make_volume(&self, held: &Held<'_>, name: &str) -> Result<(), Refused> {
-        let body = json!({ "Name": name, "Driver": "local" });
+    pub(crate) fn make_volume(
+        &self,
+        held: &Held<'_>,
+        name: &str,
+        op: &OperationId,
+    ) -> Result<(), Refused> {
+        let body = json!({ "Name": name, "Driver": "local", "Labels": { MADE_BY: op } });
         let volumes = held.look.client.volumes(CHANGING);
         let volume = match volumes.create(&body) {
             Err(error) if error.outcome_unknown() => volumes.inspect(name)?.typed,
             other => other?,
         };
-        if volume.name != name || volume.driver != "local" || !volume.options.is_empty() {
+        let is_plain = volume.driver == "local" && volume.options.is_empty();
+        if volume.name != name || !is_plain || !is_made_by(op, &volume.labels) {
             return Err(exists(name));
         }
         Ok(self.store.ours().add_volume(&held.guard, &volume)?)
@@ -590,6 +648,23 @@ fn is_bound_to(made: &Made, id: &str) -> bool {
     made.bound
         .as_ref()
         .is_some_and(|bound| bound.id.as_str() == id)
+}
+
+fn is_made_by(op: &OperationId, labels: &BTreeMap<String, String>) -> bool {
+    labels.get(MADE_BY).is_some_and(|by| by == op.as_str())
+}
+
+fn is_gone_when_stopped(container: &Watched) -> bool {
+    let inspect = &container.inspect.raw;
+    inspect.pointer("/HostConfig/AutoRemove") == Some(&Value::Bool(true))
+}
+
+fn restart_whole(look: &Look, container: &Watched, grace: Duration) -> Result<Done, Refused> {
+    let id = &container.seen.id;
+    let within = Timeouts::new(CHANGING.write, grace + SPARE);
+    let restarted = look.client.containers(within).restart(id, grace);
+    settled(look, id, restarted, |state| state.running)?;
+    done(look, container)
 }
 
 pub(crate) fn kind(name: &str) -> Result<Name, Refused> {
@@ -672,4 +747,14 @@ pub(crate) fn remove(look: &Look, id: &str) -> Result<(), Refused> {
         }
         other => gone(other),
     }
+}
+
+pub(crate) fn clear(look: &Look, id: &str) -> Result<(), Refused> {
+    let found = look.client.containers(READING).inspect(id);
+    if found.is_ok_and(|found| found.typed.state.running)
+        && let Err(refused) = stop(look, id, Duration::ZERO)
+    {
+        tracing::warn!(id, %refused, "a container to be removed does not stop");
+    }
+    remove(look, id)
 }

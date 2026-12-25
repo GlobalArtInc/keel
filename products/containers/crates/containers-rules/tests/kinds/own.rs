@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use keel_containers_rules::kind::{Kind, Network, Reason, Record, classify, confirm};
+use keel_containers_rules::kind::{
+    Kind, Network, Reason, Record, classify, confirm, confirm_before_init,
+};
 use keel_containers_rules::taint::{Seen, Uses};
 use serde_json::{Value, json};
 
@@ -372,6 +374,30 @@ fn a_container_without_a_network_is_ours() {
     assert_eq!(verdict.kind, Kind::Own, "{verdict:#?}");
     assert!(verdict.reasons.is_empty());
     assert!(record(&root("initialized"), &wanted).is_err());
+}
+
+#[test]
+fn a_container_of_podman_is_compared_before_it_is_prepared() {
+    let mut one = snapshot("podman-libpod/own-alone-initialized");
+    one.facts.oci = None;
+    set(&mut one.inspect, "/OCIConfigPath", json!(""));
+    set(&mut one.inspect, "/State/Status", json!("created"));
+    let set_by_podman = json!({ "io.podman.annotations.init": "TRUE" });
+    for pointer in ["/Config/Annotations", "/HostConfig/Annotations"] {
+        set(&mut one.inspect, pointer, set_by_podman.clone());
+    }
+    let compared = |one: &Snapshot| {
+        let (files, described) = (BTreeSet::new(), Described::new());
+        confirm_before_init(one.engine, &one.inspect, files, &described, &one.facts)
+    };
+    compared(&one).expect("only what Podman sets itself");
+    let refused = record(&one, &Described::new()).expect_err("there is no config yet");
+    assert_eq!(refused[0].key, "containers.violation.unseen");
+    let unasked = json!({ "com.example.note": "a" });
+    set(&mut one.inspect, "/Config/Annotations", unasked);
+    let refused = compared(&one).expect_err("nobody asked for it");
+    assert_eq!(refused[0].key, "containers.violation.annotation");
+    assert_eq!(refused[0].params["name"], "com.example.note");
 }
 
 #[test]
