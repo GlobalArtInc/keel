@@ -135,6 +135,7 @@ export interface Found {
 }
 
 export interface Checked {
+  server: string | null;
   contexts: ContextRow[];
   checks: CheckRow[];
   found: Found | null;
@@ -143,7 +144,7 @@ export interface Checked {
 export type CheckState =
   | { phase: 'idle' }
   | { phase: 'running' }
-  | { phase: 'done'; checks: CheckRow[]; found: Found | null };
+  | { phase: 'done'; server: string | null; checks: CheckRow[]; found: Found | null };
 
 export type Tone = 'success' | 'warning' | 'danger' | 'muted';
 

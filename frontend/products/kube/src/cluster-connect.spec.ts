@@ -20,6 +20,7 @@ import { KubeClusterConnectComponent } from './cluster-connect/connect.component
 const ANSWER = 'kind: Secret\ndata:\n  token: c2VjcmV0LXRva2Vu\n';
 const FILE = 'kind: Config\ncontexts: []\nusers: []\n';
 const SERVER = 'https://198.51.100.80:6443';
+const PROVED = 'https://198.51.100.81:6443';
 
 function ok(data: unknown): Envelope {
   return { ok: true, data, meta: { requestId: 'req-kube' } };
@@ -34,12 +35,14 @@ function manifest(text: string): Envelope {
 }
 
 const CHECKED = ok({
+  server: SERVER,
   contexts: [],
   checks: [{ check: 'answers', namespace: null, result: 'yes', reason: null, version: '1.33.6' }],
   found: { nodes: 2, workloads: 9, managers: [{ manager: 'argo', workloads: 6 }] },
 });
 
 const CONTEXTS = ok({
+  server: null,
   contexts: [
     { name: 'good', current: true, server: SERVER, reasons: [] },
     { name: 'bad', current: false, server: null, reasons: ['kube.cluster.error.context.exec'] },
@@ -274,10 +277,31 @@ describe('the screen that connects a cluster', () => {
     expect(leave).not.toHaveBeenCalled();
   });
 
-  it('asks which of two contexts to take and connects with the address of the file', async () => {
+  it('asks which of two contexts to take and shows the address of the file', async () => {
     const { fixture, element, client, leave, screen } = await render({
-      [CLUSTER_CHECK]: CONTEXTS,
-      [CLUSTER_CREATE]: ok({}),
+      [CLUSTER_CHECK]: [
+        CONTEXTS,
+        ok({
+          server: PROVED,
+          contexts: [
+            { name: 'good', current: true, server: SERVER, reasons: [] },
+            {
+              name: 'bad',
+              current: false,
+              server: null,
+              reasons: ['kube.cluster.error.context.exec'],
+            },
+          ],
+          checks: [
+            { check: 'answers', namespace: null, result: 'yes', reason: null, version: '1.33.6' },
+          ],
+          found: null,
+        }),
+      ],
+      [CLUSTER_CREATE]: [
+        failed({ code: 'validation', key: CHOICE_ERROR, fields: [{ path: 'context' }] }),
+        ok({}),
+      ],
     });
     screen.wayControl.setValue('kubeconfig');
     screen.kubeconfig.setValue(FILE);
@@ -286,7 +310,7 @@ describe('the screen that connects a cluster', () => {
     await screen.connect();
     await settle(fixture);
     expect(element.querySelector('[data-field="server"]')).toBeNull();
-    expect(client.callsOf(CLUSTER_CREATE)).toHaveLength(0);
+    expect(client.callsOf(CLUSTER_CHECK)).toHaveLength(1);
     expect(screen.errors().context).toBe(CHOICE_ERROR);
     const radios = [...element.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
     expect(radios.map((radio) => radio.disabled)).toEqual([false, true]);
@@ -299,20 +323,19 @@ describe('the screen that connects a cluster', () => {
     screen.context.setValue('good');
     await settle(fixture);
     expect(address()?.textContent).toContain(SERVER);
-    expect(client.callsOf(CLUSTER_CREATE)).toHaveLength(0);
+    await screen.check();
+    await settle(fixture);
+    expect(address()?.textContent).toContain(PROVED);
     await screen.connect();
-    expect(client.callsOf(CLUSTER_CREATE).map((call) => call.params)).toEqual([
-      {
-        name: 'office-k8s',
-        server: SERVER,
-        way: 'kubeconfig',
-        kubeconfig: FILE,
-        context: 'good',
-        access: 'view',
-        namespaces: [],
-        secrets: false,
-      },
-    ]);
+    expect(client.callsOf(CLUSTER_CREATE)[1].params).toEqual({
+      name: 'office-k8s',
+      way: 'kubeconfig',
+      kubeconfig: FILE,
+      context: 'good',
+      access: 'view',
+      namespaces: [],
+      secrets: false,
+    });
     expect(leave).toHaveBeenCalledTimes(1);
   });
 

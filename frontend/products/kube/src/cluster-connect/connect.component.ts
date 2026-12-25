@@ -680,9 +680,11 @@ export class KubeClusterConnectComponent {
     const rows = this.contexts() ?? [];
     return rows.length > 1 || rows.some((row) => row.reasons.length > 0) ? rows : [];
   });
-  readonly fileAddress = computed(
-    () => chosenContext(this.contexts() ?? [], this.heldContext())?.server ?? null,
-  );
+  readonly fileAddress = computed(() => {
+    const state = this.checkState();
+    const checked = state.phase === 'done' ? state.server : null;
+    return checked ?? chosenContext(this.contexts() ?? [], this.heldContext())?.server ?? null;
+  });
   readonly mustChoose = computed(
     () => this.heldContext() === '' && this.listed().length > 1 && !this.refusal().placed.context,
   );
@@ -720,10 +722,8 @@ export class KubeClusterConnectComponent {
     };
   });
   readonly connectable = computed(() => {
-    const byFile = this.way() === 'kubeconfig';
-    const key = byFile ? this.heldKubeconfig() : this.heldAnswer();
-    const waiting = byFile && this.contexts() === null && this.running();
-    return this.heldName().trim() !== '' && key.trim() !== '' && !this.connecting() && !waiting;
+    const key = this.way() === 'kubeconfig' ? this.heldKubeconfig() : this.heldAnswer();
+    return this.heldName().trim() !== '' && key.trim() !== '' && !this.connecting();
   });
   readonly errors = computed<Partial<Record<Place, string>>>(() => {
     const placed = { ...this.manifestError().placed, ...this.refusal().placed };
@@ -837,10 +837,9 @@ export class KubeClusterConnectComponent {
       if (this.wayControl.value === 'kubeconfig') {
         this.contexts.set(checked.contexts);
       }
+      const { server, checks, found } = checked;
       this.checkState.set(
-        checked.checks.length > 0
-          ? { phase: 'done', checks: checked.checks, found: checked.found }
-          : { phase: 'idle' },
+        checks.length > 0 ? { phase: 'done', server, checks, found } : { phase: 'idle' },
       );
       return checked;
     } catch (error: unknown) {
@@ -859,14 +858,7 @@ export class KubeClusterConnectComponent {
     this.heldConnecting.set(true);
     this.heldRefusal.set(NO_REFUSAL);
     try {
-      const params: Record<string, unknown> = { name: this.name.value, ...this.keyParams() };
-      if (this.wayControl.value === 'kubeconfig') {
-        const server = await this.fileServer();
-        if (server === null) {
-          return;
-        }
-        params['server'] = server;
-      }
+      const params = { name: this.name.value, ...this.keyParams() };
       this.idempotencyKey ??= newIdempotencyKey();
       await ask(this.viewContext.client, CLUSTER_CREATE, params, {
         idempotencyKey: this.idempotencyKey,
@@ -874,7 +866,11 @@ export class KubeClusterConnectComponent {
       this.idempotencyKey = null;
       this.connected();
     } catch (error: unknown) {
-      this.refuse(refusalOf(callErrorOf(error), this.shownPlaces()));
+      const refusal = refusalOf(callErrorOf(error), this.shownPlaces());
+      if (refusal.placed.context !== undefined && this.contexts() === null) {
+        await this.check();
+      }
+      this.refuse(refusal);
     } finally {
       this.heldConnecting.set(false);
     }
@@ -961,22 +957,6 @@ export class KubeClusterConnectComponent {
       }
     }
     return params;
-  }
-
-  private async fileServer(): Promise<string | null> {
-    const contexts = this.contexts() ?? (await this.check())?.contexts;
-    if (contexts === undefined) {
-      return null;
-    }
-    const row = chosenContext(contexts, this.context.value);
-    if (row?.server) {
-      return row.server;
-    }
-    this.refuse({
-      placed: { context: { path: 'context', key: row?.reasons[0] ?? CHOICE_ERROR } },
-      general: [],
-    });
-    return null;
   }
 
   private shownPlaces(): Place[] {
