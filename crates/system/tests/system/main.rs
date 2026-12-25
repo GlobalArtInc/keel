@@ -12,6 +12,8 @@ mod audit;
 mod audit_alone;
 #[cfg(feature = "auth")]
 mod auth_grants;
+#[cfg(all(feature = "auth", feature = "settings"))]
+mod auth_group;
 #[cfg(feature = "auth")]
 mod auth_guards;
 #[cfg(feature = "auth")]

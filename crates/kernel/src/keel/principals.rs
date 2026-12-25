@@ -10,7 +10,7 @@ use keel_sdk::sea_orm::{
     QuerySelect, Set, SqlErr,
 };
 use keel_sdk::serde_json;
-use keel_sdk::system::{PLUGIN_ROLE, level_fits};
+use keel_sdk::system::{PLUGIN_ROLE, level_fits, principal_created};
 
 use super::accounts::{self, AccountUpsert, Upserted};
 use super::entity::{account, principal};
@@ -27,7 +27,6 @@ pub const DEFAULT_LANG: &str = "en";
 pub const EXTERNAL_PATTERN: &str = keel_types::EXTERNAL_PATTERN;
 pub(super) const UPSERT: &str = "keel.principal.upsert";
 pub(super) const DELETE: &str = "keel.principal.delete";
-const CREATED: &str = "keel.principal.created";
 const RENAMED: &str = "keel.principal.renamed";
 const DELETED: &str = "keel.principal.deleted";
 const SUBJECT: &str = "keel.principal";
@@ -97,14 +96,6 @@ struct PrincipalUpserted {
     id: Id,
     account_id: Id,
     created: bool,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Created<'a> {
-    id: Id,
-    login: &'a str,
-    account_id: Id,
 }
 
 #[derive(Serialize)]
@@ -218,7 +209,7 @@ pub fn create() -> FunctionDef {
                 now,
             )
             .await?;
-            emit_created(&call, id, &params.login, account_id)?;
+            principal_created(&call, id, &params.login, account_id)?;
             Ok(Saved { id })
         })
 }
@@ -476,7 +467,7 @@ async fn upsert_external(call: &Call<PrincipalUpsert>) -> Result<PrincipalUpsert
             .ok_or_else(|| KeelError::not_found("keel.error.principal_not_found"))?;
         return reconcile(call, &current, account_id).await;
     }
-    emit_created(call, id, &params.login, account_id)?;
+    principal_created(call, id, &params.login, account_id)?;
     Ok(PrincipalUpserted {
         id,
         account_id,
@@ -611,18 +602,6 @@ async fn change<P>(call: &Call<P>, current: &principal::Model, change: Change<'_
         call.emit_about(RENAMED, subject(id, account), &Renamed { id, login })?;
     }
     Ok(())
-}
-
-fn emit_created<P>(call: &Call<P>, id: Id, login: &str, account_id: Id) -> Result<()> {
-    call.emit_about(
-        CREATED,
-        subject(id, account_id),
-        &Created {
-            id,
-            login,
-            account_id,
-        },
-    )
 }
 
 pub(super) fn emit_deleted<P>(call: &Call<P>, member: &principal::Model) -> Result<()> {

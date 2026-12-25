@@ -18,6 +18,7 @@ use super::super::limits::Lockout;
 use super::super::mail::SETTING_SHELL_URL;
 use super::super::password::{hex, random_bytes};
 use super::super::session;
+use super::create;
 use super::flows::{Flow, Proof, ProviderFlow, Purpose};
 use super::jwt::Reason;
 use super::places::places_or_public;
@@ -295,6 +296,16 @@ pub fn turned_away<P>(call: &Call<P>, row: &method::Model, proof: &Proof) {
 }
 
 pub async fn resolve<P>(call: &Call<P>, row: &method::Model, proof: &Proof) -> Result<Id> {
+    match linked(call, row, proof).await? {
+        Some(known) => Ok(known),
+        None if row.create_login => create::login(call, row, proof).await,
+        None => {
+            Err(KeelError::forbidden("auth.error.identity_unknown").param("name", name_of(row)))
+        }
+    }
+}
+
+pub async fn linked<P>(call: &Call<P>, row: &method::Model, proof: &Proof) -> Result<Option<Id>> {
     let known = identity::Entity::find()
         .filter(identity::Column::MethodId.eq(row.id.as_str()))
         .filter(identity::Column::Issuer.eq(proof.issuer.as_str()))
@@ -302,16 +313,15 @@ pub async fn resolve<P>(call: &Call<P>, row: &method::Model, proof: &Proof) -> R
         .lock_shared()
         .one(call.tx()?)
         .await?;
-    match known {
-        Some(known) => known.principal_id.parse().map_err(|_| {
-            KeelError::new(ErrorCode::Internal)
-                .param("identity", known.id.as_str())
-                .param("principal", known.principal_id.as_str())
-        }),
-        None => {
-            Err(KeelError::forbidden("auth.error.identity_unknown").param("name", name_of(row)))
-        }
-    }
+    known
+        .map(|known| {
+            known.principal_id.parse().map_err(|_| {
+                KeelError::new(ErrorCode::Internal)
+                    .param("identity", known.id.as_str())
+                    .param("principal", known.principal_id.as_str())
+            })
+        })
+        .transpose()
 }
 
 impl Return<'_> {

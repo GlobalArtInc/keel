@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use keel_sdk::chrono::{DateTime, Duration, Utc};
 use keel_sdk::prelude::*;
+use keel_sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
 use keel_sdk::system::{Caller, PrincipalSource};
 
 use super::address;
@@ -17,6 +18,8 @@ const WINDOW_MINUTES: i64 = 60;
 pub const MINUTES: u32 = 60;
 pub const REASON_RESET: &str = "password_reset";
 pub const SETTING_MINUTES: &str = "auth.password.reset_minutes";
+const OUTSIDE: &str = "SELECT EXISTS (SELECT 1 FROM auth_identity WHERE principal_id = $1) \
+     AND NOT EXISTS (SELECT 1 FROM auth_password WHERE principal_id = $1) AS outside";
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Counted {
@@ -100,8 +103,23 @@ pub async fn deliver(db: &Db, request: Request) -> Result<()> {
     mail_link(db, principal, request).await
 }
 
+async fn enters_from_outside(db: &Db, principal: Id) -> Result<bool> {
+    let row = db
+        .query_one(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            OUTSIDE,
+            [principal.to_string().into()],
+        ))
+        .await?
+        .ok_or_else(|| KeelError::internal("keel.error.internal"))?;
+    Ok(row.try_get("", "outside")?)
+}
+
 async fn mail_link(db: &Db, principal: Principal, request: Request) -> Result<()> {
     if principal.level >= Level::Owner {
+        return Ok(());
+    }
+    if matches!(request.whom, Whom::Login(_)) && enters_from_outside(db, principal.id).await? {
         return Ok(());
     }
     if address::last_confirmed(db, principal.id).await?.is_none() {

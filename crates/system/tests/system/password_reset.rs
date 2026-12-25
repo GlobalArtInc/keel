@@ -1,5 +1,6 @@
 use keel_sdk::prelude::*;
 use keel_sdk::serde_json;
+use keel_sdk::system::PrincipalSource;
 use keel_system::auth::api::token_hash;
 use keel_system::auth::{
     ADDRESS_SET, MODULE as AUTH, PASSWORD_INVITE, REASON_RESET, RESET_CONFIRM, RESET_PER_CLIENT,
@@ -630,6 +631,72 @@ async fn an_invitation_mails_a_reset_link_to_a_confirmed_address_below_the_calle
         assert!(trail.contains(&a1.to_string()), "{trail}");
         assert!(!trail.contains(RESET_PREFIX), "{trail}");
     }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_login_that_enters_only_through_a_service_is_mailed_a_link_by_an_administrator_alone() {
+    let harness = Harness::new()
+        .module(&AUTH)
+        .module(&keel_system::settings::MODULE)
+        .boot()
+        .await;
+    let principals = harness.registry().services().get::<dyn PrincipalSource>();
+    let principals = principals.expect("the kernel provides the principals");
+    let idle = Arc::strong_count(&principals);
+    let delivered = || async { Arc::strong_count(&principals) == idle };
+    let everybody = [Who::A1, Who::A2, Who::Unrelated];
+    let [linked, plain, both] = everybody.map(|who| harness.principal(who).id);
+    let mut setup = vec![
+        (
+            "settings.set",
+            json!({ "key": SETTING_SHELL_URL, "value": SHELL }),
+        ),
+        (
+            "auth.password.set",
+            json!({ "principal": both, "password": PASSWORD }),
+        ),
+    ];
+    for who in everybody {
+        let value = format!("{who}@example.org");
+        let params = json!({ "principal": harness.principal(who).id, "value": value });
+        setup.push((ADDRESS_SET, params));
+    }
+    for (func, params) in setup {
+        let reply = harness.call(Who::Admin, func, params).await;
+        assert!(reply.data().is_some(), "{func}: {:?}", reply.error());
+    }
+    let bound = format!(
+        "WITH way AS (INSERT INTO auth_method (id, kind, enabled, created_at, updated_at) \
+         VALUES ('google', 'google', true, now(), now()) RETURNING id) \
+         INSERT INTO auth_identity (id, method_id, principal_id, issuer, subject, created_at) \
+         SELECT p.id, way.id, p.id, 'i', p.id, now() FROM way, keel_principal p \
+         WHERE p.id IN ('{linked}', '{both}') RETURNING id"
+    );
+    assert_eq!(harness.database().rows(&bound).await.len(), 2);
+    let issued = |principal: Id| {
+        let sql = format!(
+            "SELECT count(*)::text FROM auth_mail_token \
+             WHERE principal_id = '{principal}' AND purpose = 'reset'"
+        );
+        let harness = &harness;
+        async move { count(harness, &sql).await }
+    };
+    for who in everybody {
+        let params = json!({ "login": who.login() });
+        let reply = harness.call(Who::Guest, RESET_REQUEST, params).await;
+        assert_eq!(reply.data(), Some(&json!({})), "{who}: {:?}", reply.error());
+    }
+    wait_until("every delivery ends", delivered).await;
+    assert_eq!(issued(linked).await, "0");
+    assert_eq!(issued(plain).await, "1");
+    assert_eq!(issued(both).await, "1");
+
+    let invite = json!({ "principal": linked });
+    let invited = harness.call(Who::Admin, PASSWORD_INVITE, invite).await;
+    assert!(invited.data().is_some(), "{:?}", invited.error());
+    wait_until("the invitation is delivered", delivered).await;
+    assert_eq!(issued(linked).await, "1");
     harness.finish().await;
 }
 

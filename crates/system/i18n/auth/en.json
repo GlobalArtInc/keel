@@ -45,6 +45,8 @@
       "key_target": "Name the user either by its id or by its external id, not both",
       "level_account": "A login of level {level} does not fit an account of kind {kind}",
       "locked": "Too many failed attempts. Try again later or ask an administrator to unlock the login.",
+      "login_name": "{name} gave no name that can be a login",
+      "login_taken": "The login {login} already exists. Sign in with its password and link the account on the Security page",
       "method_builtin": "This method is built in",
       "method_exists": "{kind} is already added",
       "method_fixed": "The service and its address cannot be changed; add another method",

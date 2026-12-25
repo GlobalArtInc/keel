@@ -11,8 +11,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
 use keel_types::{
-    Account, BootProblems, CallError, DashboardLayout, DownloadFile, Event, Id, Level, Mode,
-    Principal, TaskState,
+    Account, BootProblems, CallError, DashboardLayout, DownloadFile, Event, EventSubject, Id,
+    Level, Mode, Principal, TaskState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -155,6 +155,33 @@ pub trait PrincipalSource: Send + Sync {
         now: DateTime<Utc>,
         db: &Db,
     ) -> Result<Principal>;
+}
+
+const PRINCIPAL: &str = "keel.principal";
+const PRINCIPAL_CREATED: &str = "keel.principal.created";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PrincipalCreated<'a> {
+    id: Id,
+    login: &'a str,
+    account_id: Id,
+}
+
+pub fn principal_created<P>(call: &Call<P>, id: Id, login: &str, account: Id) -> Result<()> {
+    call.emit_about(
+        PRINCIPAL_CREATED,
+        EventSubject {
+            kind: PRINCIPAL.to_owned(),
+            id,
+            account_id: Some(account),
+        },
+        &PrincipalCreated {
+            id,
+            login,
+            account_id: account,
+        },
+    )
 }
 
 #[async_trait]
