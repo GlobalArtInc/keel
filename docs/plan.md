@@ -9520,6 +9520,12 @@ named for M7 at the end.
   shown as active on the other side; the title of the browser tab is always Keel; `dns.nameserver`
   left at its default publishes zones under the name `localhost` and nothing warns about it; an
   account whose unix user the host refused to remove is reported as removed.
+- [ ] Sign-in through Google, Microsoft, Apple, Facebook, GitHub, GitLab, an OpenID Connect provider
+  of one's own and passkeys ([design/05-modules.md](design/05-modules.md),
+  [operator/sign-in-methods.md](operator/sign-in-methods.md)). The tests run every service against a
+  stand-in; left is a check by hand against the services themselves: Google, GitHub and an own
+  provider with a group, a return in the query from Apple, the ID token of Facebook, without which
+  Facebook does not ship, `prompt=login` at GitLab and a hardware key.
 - [ ] Someone other than the author installs `panel` from `docs/operator/`.
 - Left without a fix, for M7 step 5: the FTP directory a hosting user can turn into a link that vsftpd
   follows at login (no more rights than the user has through PHP); a zone and so a mail domain for a name

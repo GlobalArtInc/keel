@@ -262,7 +262,7 @@ Everything a module adds to the installation goes through `Registrar` inside `in
 | `DashboardWidget` | A widget for the `dashboard` block of `GET /api/v1/boot`: `stat`, `list`, `props` or `chart` over a function, with an optional title key, an optional screen its link opens, an optional `headerless` that hides the column header of a `list`, fixed equality filters for a `list` and `series` for a `chart` over `StatCollector` keys, an `order` (default 0, a stable sort by it comes before the layout the user saved), `aside` for the right column of the page, `stacked` for a `props` card that puts each label above its value, and for a `list` `columns` (names of columns of the list function in the order shown) and `row_action` (the one row action the card shows as a button); the freeze checks the function, the screen, the filter keys, the series keys, the column names and the row action | the shell ([08-frontend.md](08-frontend.md)) |
 | `DashboardShortcut` | A tile of the home screen: the screen (a function or a view), the label key and a phoenix icon, and an `order` (default 0, a stable sort); shown to a principal who may open the screen, and the freeze refuses an unknown screen, a duplicate or an unknown icon | the shell ([08-frontend.md](08-frontend.md)) |
 | `ProblemSource` | A source of problems for the problem registry | `notify` |
-| `MailTemplate` | A minijinja template for outgoing mail; the type lives in `keel-sdk` since M5 and `notify::api` re-exports it, so `auth` contributes the templates of the password reset without depending on `notify` | `notify` |
+| `MailTemplate` | A minijinja template for outgoing mail; the type lives in `keel-sdk` since M5 and `notify::api` re-exports it, so `auth` contributes the templates of its letters without depending on `notify` | `notify` |
 | `ConfigTemplate` | A configuration file template with its validate command, overridable in `/etc/keel/templates/`; ids are unique across the loaded set | `keel-host` ([06-host.md](06-host.md)) |
 | `AgentOp` | A typed host-agent operation: argument and result schemas, handler, policy class | `keel-host` ([06-host.md](06-host.md)) |
 | `BackupSource` | The module's own data in a backup archive | `backup` |
@@ -596,7 +596,7 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
 
 | Module | Responsibility | Milestone |
 |--------|----------------|-----------|
-| `auth` | Passwords, sessions, API tokens, one-time login keys, TOTP, `su`, IP rules, rate limit, login methods | M1 |
+| `auth` | Passwords, sessions, API tokens, one-time login keys, TOTP, `su`, IP rules, rate limit, sign-in through outside services and passkeys | M1 |
 | `settings` | Product settings, per-principal preferences, brand | M1 |
 | `audit` | Who, when, what, with which parameters, with what outcome | M1 |
 | `tasks`, `cron` | Long-running operations and periodic jobs | M3 |
@@ -625,13 +625,15 @@ function attribute ([06-host.md](06-host.md)).
 - `auth.login` is a function of level `guest`, so rate limiting, audit and hooks apply to it
   like to any other function. Passwords are argon2id PHC strings in `auth_password`; an unknown
   login and a wrong password are one answer, `auth.error.credentials`, after the same argon2
-  work, since a login without a row is verified against a decoy hash. Login methods are the
-  module's own extension point, `LoginMethod` in `auth::api`, `local` being the built-in one.
+  work, since a login without a row is verified against a decoy hash. `LoginMethod` in
+  `auth::api` is the module's own extension point of `auth.login` alone, `local` being the
+  built-in one; the outside services and passkeys are not behind it but rows of `auth_method`,
+  below.
 - The second factor is TOTP, RFC 6238 over HMAC-SHA1 with six digits and a 30-second step:
   `auth.totp.enroll` answers the secret and its `otpauth://` URI once, `auth.totp.confirm {
   code }` answers ten single-use recovery codes once, `auth.login` for an enrolled principal
   answers `{ state: "totp", challenge }` without a cookie and `auth.totp.verify { challenge,
-  code }` completes the login as `auth.login` would; the secret is stored sealed through the
+  code }` completes the login as the sign-in that asked would, with its method; the secret is stored sealed through the
   kernel's `SecretCipher`, recovery codes and challenges as hashes; a challenge lives five
   minutes and admits five attempts; a step, once matched, is never accepted again.
 - API tokens: `auth.token.create { name, level?, scope?, ipAllow?, expiresAt? }` answers the
@@ -675,7 +677,7 @@ function attribute ([06-host.md](06-host.md)).
   confirmed address and is valid for `auth.password.reset_minutes` (60). The guest
   `auth.password.reset.confirm { token, password }` applies the password policy, uses up every
   open reset token of the principal and revokes every session it holds or acts in; API tokens
-  stay. `auth.password.set` and `auth.address.set` also use up the open reset links, and every change
+  stay, except those opened through a linked service or a passkey that the reset removes. `auth.password.set` and `auth.address.set` also use up the open reset links, and every change
   of a password the open confirmation links, so an address somebody else set is not confirmed later.
   `auth.password.invite { principal }`, an admin action under `auth.password.manage`, mails the
   same reset link to a principal below the caller, as `auth.address.set` judges it, and only to a
@@ -685,26 +687,33 @@ function attribute ([06-host.md](06-host.md)).
   neither limit of the guest request. It is audited like every write, the token never in it.
   `auth.password.set` for another principal revokes, with the reason `password_changed`, every
   session the target holds or acts in, and for the caller's own password every such session but
-  the current one and its delegated child; API tokens stay. Every change of a password, the reset
-  included, also uses up the open second-factor challenges of the principal, so a sign-in started
-  with the old password does not finish. No hash is computed under a lock: a change checks the
+  the current one and its delegated child; API tokens stay. A reset and a password given by an
+  administrator take the login back: where the login had a password, `forget_ways` removes its
+  linked services and passkeys and ends what they opened, tokens included; the first password of
+  a login created by a sign-in removes nothing, and a change of one's own password neither. Every
+  change of a password, the reset included, also uses up the open second-factor challenges of the
+  principal, so a sign-in started with the old password does not finish. A request to reset the
+  password of a login that has a linked service and no password mails nothing, so someone who left
+  the group cannot give themselves one; `auth.password.invite` still does. No hash is computed under a lock: a change checks the
   current password and hashes the new one first, then reads the principal's `auth_password` row
   `FOR UPDATE` and refuses as for a wrong current password if the hash it checked is no longer
   the stored one, and the reset confirms its token again under that lock; a sign-in checks the
   password against the row read without a lock, then reads it `FOR SHARE` and refuses as for a
   wrong password if the hash changed meanwhile, so a sign-in racing a change either sees the new
-  password or opens a session the change then revokes. Every path takes the password row first,
-  before the sessions, tokens, links and challenges of the principal and before the chain of
+  password or opens a session the change then revokes. A path that takes the password row takes
+  it first, before the sessions, tokens, links and challenges of the principal and before the chain of
   accounts from the root down; this holds for the retirement of a link's credentials and for the
   `on_delete` of an account, which takes the password rows of all its principals, ordered by id,
   before anything else, after the kernel read the account row `FOR SHARE` for the handler. The
   `on_delete` of principals takes the password rows of all of them `FOR UPDATE` first as well,
   ordered by id, and the kernel locks no row of `keel_principal` before it: a sign-in in flight
-  either commits first, and the session it opened is deleted, or finds no password row and is
-  refused. New code takes the rows of `auth` in one order: `auth_password` → `auth_method` →
+  either commits first, and the session it opened is deleted, or finds no password row, identity
+  or passkey and is refused. New code takes the rows of `auth` in one order: `auth_password` →
+  `auth_method` → the transaction lock of an outside person, taken only to create their login →
   `auth_identity`, `auth_passkey` → `auth_login_challenge` → `auth_session` → `auth_token` → the
   chain of accounts. One older path differs within it: the retirement of a link's credentials takes
-  `auth_token`, then `auth_session`, then `auth_login_challenge`. A token keeps the method its session was opened with and, in
+  `auth_token`, then `auth_session`, then `auth_login_challenge`, and a change of a sign-in method
+  that loses a deadlock with it answers `conflict`. A token keeps the method its session was opened with and, in
   `signed_in_id`, the login that signed in, which under `su` is not the one the token acts for; one
   minted by a token repeats both. The session or the token it is minted from is held `FOR SHARE`
   until it is written, and one revoked meanwhile answers `401`, so what ends a method also ends the
@@ -725,8 +734,70 @@ function attribute ([06-host.md](06-host.md)).
   read at each check, and evict entries whose window has passed, so a map is bounded by the
   distinct keys of one window; a restart clears them, while IP rules, revocations and login keys
   are rows and survive it.
-- OIDC is a login method for corporate installations and the single sign-on path between
-  products ([07-ecosystem.md](07-ecosystem.md)).
+- Sign-in methods are the rows of `auth_method`: `password`, always on, and `passkey`, both
+  built in; `google`, `microsoft`, `apple`, `facebook`, `github` and `gitlab`, one of each with
+  the kind as its id; and any number of `oidc`, an OpenID Connect provider of one's own, with a
+  lowercase ULID as its id. Everything but the password is off until an administrator adds it or
+  turns it on, and every installation registers its own application at the provider. The client
+  secret or the key of Apple is stored sealed through the `SecretCipher` together with the id of
+  the row, so a ciphertext moved to another row does not open, and no function returns it. A
+  method that is on works while `auth.shell_url` is a usable `https` address and its secret opens,
+  and reads `broken` otherwise. `auth.method.list`, `get`, `new`, `create`, `update`, `check`,
+  `enable`, `disable` and `delete` are the administrator's; `auth.method.offered`, a guest
+  function, names the methods that work, the address of the panel and nothing else. `create`
+  reads the discovery document of the provider in a `before` hook, outside the transaction;
+  kind, issuer and tenant never change afterwards. `check` reads the document and the keys and
+  exchanges a code known to be wrong, to tell whether the provider accepts the client; for a
+  stored method it takes kind, issuer and tenant from the row, so a stored secret never goes to an
+  entered address. `disable` is always allowed and answers the number of `stranded` logins, those
+  with no password; `delete`, and a new client id that drops the links, refuse while there are any
+  (`auth.error.method_only_way`).
+- A sign-in through an outside service is `auth.provider.start`, the provider, a return to
+  `<auth.shell_url>/auth/callback/<id>` and `auth.provider.finish`. The begun sign-in (`state`, the
+  hash of a `binder` the browser keeps in `localStorage`, `nonce`, the PKCE verifier and the
+  revision of the method) lives in the memory of the process for ten minutes and is taken by the
+  first call that presents it, whatever comes of it; a guest displaces only the oldest of its own
+  address or network. Every method has a return address of its own, so the answer of one provider
+  is never exchanged at another. The network is in the `before` hook of `finish`, under its own
+  4.5 s and at most 8 exchanges at once per method and 2 per client address and per signed-in
+  login (`auth.error.busy`); what the hook proved reaches the handler through memory, never as a
+  parameter. The handler locks the method `FOR SHARE` against its revision, checks the group and
+  finds the login in `auth_identity` by `(method, issuer, subject)`: the mail address and the name
+  never pick a login. The ID token is checked for its signature (`RS256`, `ES256`, `EdDSA`),
+  issuer, audience, `exp`, `iat` and `nonce`; GitHub has no ID token and is read by the numeric id
+  of the account; Apple gets no PKCE, GitHub no `nonce`. Outbound requests are `https` alone
+  (`http` on a loopback address in a debug build), follow no redirect, take 3 s and read at most
+  256 KiB. Every sign-in, the password's too, ends in `admission::admit`: the lockout, the account
+  in service, the second factor, the name in the audit trail and a session that keeps its
+  `method`. The second factor is asked after an outside service unless the method trusts the one of
+  the provider, an administrator's statement that no claim is read for. A failed outside sign-in
+  counts against no lockout, since no login is known yet.
+- An `oidc` method may admit the members of a group, the value of the claim `groups` from the ID
+  token or from userinfo, compared exactly at every sign-in and link. With `createLogin` the first
+  sign-in of a member creates a login in the chosen account at the chosen level, role `owner`,
+  language `en`, without a password, named by `preferred_username` in lower case; a taken name is
+  refused, never merged with the login that has it. Login, link and the event
+  `keel.principal.created` are one transaction. Nothing later changes the level of such a login,
+  and leaving the group takes effect at the next sign-in: open sessions and API tokens live on.
+- A person links a service or adds a passkey on the Security page: `auth.identity.overview`,
+  `link`, `confirm`, `unlink` and `auth.passkey.begin`, `add`, `delete`. A change asks for a session
+  the person signed in to themselves (not `su`, not a token, not a session of a peer link or of a
+  login key, `auth.error.own_session`), and adding asks for the password and, if enrolled, a
+  second-factor code as well, counted by the lockout with no address. A login without a password
+  links and unlinks nothing: its provider manages it. What is added is told to the last confirmed
+  address by the letter `auth.identity.linked`. `auth.identity.unlink { principal }` removes every
+  link and passkey of a login below the caller.
+- Passkeys are WebAuthn credentials of the host of `auth.shell_url`, which must be a name, not an
+  IP address; a change of the host leaves the stored ones unusable. A login has at most 20, ES256
+  or RS256, without attestation; user verification is required, so a passkey sign-in asks no
+  second factor. `auth.passkey.challenge` names no credential, so it cannot tell which logins have
+  one. The public key is read from the authenticator data in its one canonical form, and a
+  signature counter that did not grow refuses the sign-in.
+- `sever::of_method` ends what a method opened, for one login or all: the pending second-factor
+  challenges, the sessions with their `su` children and the API tokens. `disable`, `delete`,
+  unlinking, deleting a passkey (the caller's own session stays), a reset, a password given by an
+  administrator and an edit that narrows a method (to a group, to another group, to no longer
+  trusting the second factor, to another client id) all go through it.
 - Fine-grained permissions, keys such as `dns.zone.manage` with defaults per level, are stored by
   `auth` through `PermissionSource`: rows of `auth_grant` (principal, account, key, granted),
   written by `auth.grant.set { principal, key, granted }` under `auth.grant.manage`, listed by

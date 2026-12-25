@@ -315,6 +315,8 @@ list of what is left to later milestones is at the end of the manual and in
 
 ## Where the detail is
 
+- [sign-in-methods.md](sign-in-methods.md): sign-in through outside services and passkeys, what to
+  enter at each provider, letting someone go and a taken-over login.
 - [deploy/README.md](../../deploy/README.md): the installer's flags, the processes and who runs
   them, the host agent and its policy, KeelDNS, KeelPanel, licenses, updates, backups, diagnostics,
   uninstalling.

@@ -64,7 +64,9 @@ every first-party product, with the one shell build embedded:
   `panel` at its start, 42,000,000 bytes; the secondary DNS servers raised it to 45,000,000, and
   0.7.0 to the 48,000,000 bytes `hack/size-cap` holds: its candidates grew by about 0.3 MB each,
   from 42,757,392 bytes at rc.5 to 45,150,928 at rc.8, with databases on servers of their own, the
-  home page and the workspace tabs and without a new dependency. `hack/check-size.sh` measures
+  home page and the workspace tabs and without a new dependency; sign-in through outside services
+  and passkeys added no crate either, and `keel-system` is compiled for size (`opt-level = "s"`) as
+  the crates of the products are. `hack/check-size.sh` measures
   the stripped musl binary against it with `wc -c`, in the Build workflow after
   `hack/check-size-test.sh` has fed it a file of exactly the cap, one byte more, a cap given as an
   argument and a cap file without a number, and in the release workflow in place of its 40 MB
@@ -426,6 +428,13 @@ that is not itself a trusted proxy, and the authority for the brand patch, `/boo
 is logged at debug level. The IP rules, the lockout and the audit record follow through the
 client address the transport resolved.
 
+Sign-in through an outside service and passkeys need the setting `auth.shell_url`: an `https`
+address, the only source of the return address a provider is given and of the relying party of a
+passkey, never `Host` or `Origin`; for a passkey its host is a name, not an IP address
+([05-modules.md](05-modules.md)). While it is empty or `http` no such method works. The service
+itself calls the providers over `https`, so a host behind an egress filter lets it reach them, and a
+provider inside the network needs a certificate the trust store of the operating system accepts.
+
 ## Configuration
 
 `config.yaml` holds only what the process cannot start without; the file may be absent. Its keys
@@ -746,19 +755,20 @@ pull of a secondary still lists every zone that was published before the restore
 of its copies. The file of a
 primary that bind cannot open is written again from the database before the primary is taken out
 of the index; one that bind refuses after that leaves the index as before. Without
-`--with-secret-key` the wrapped data key of the dump is kept when this host's `secret.key` opens
-it and dropped otherwise, so a restore on another host boots with a new data key while the sealed
-values of the dump do not open; the instance key, sealed under that data key, is dropped with it, so
-a copy restored on another host comes up under the instance id of the dump with a new instance key
-and with the dump's links, whose sealed tokens do not open: before it pairs again with a neighbour,
-an administrator on each side deletes the stale link with `peer.delete`
-([07-ecosystem.md](07-ecosystem.md)). A restore with the key keeps the identity and the links. The
-configuration file the restore runs with is never overwritten: the archive's copy lands beside it as
-`config.yaml.restored`, and when `/etc/keel` is not writable by `keel` the archive's tree lands
-under `<data_dir>/backups/<archive>.etc/`, since `agent.yaml` is root's policy and root copies it.
-Restore from the UI is the task `backup.restore`, which checks the archive and writes
-`<data_dir>/restore.request`; `keel serve` consumes the request before it opens its port, so the
-restore runs at the next restart.
+`--with-secret-key` the wrapped data key of the dump is kept when this host's `secret.key` opens it
+and dropped otherwise, so a restore on another host boots with a new data key while the sealed
+values of the dump do not open: a sign-in method reads `broken` until its secret is entered again,
+while linked identities and passkeys hold nothing sealed and work at the same address. The instance
+key, sealed under that data key, is dropped with it, so a copy restored on another host comes up
+under the instance id of the dump with a new instance key and with the dump's links, whose sealed
+tokens do not open: before it pairs again with a neighbour, an administrator on each side deletes
+the stale link with `peer.delete` ([07-ecosystem.md](07-ecosystem.md)). A restore with the key keeps
+the identity and the links. The configuration file the restore runs with is never overwritten: the
+archive's copy lands beside it as `config.yaml.restored`, and when `/etc/keel` is not writable by
+`keel` the archive's tree lands under `<data_dir>/backups/<archive>.etc/`, since `agent.yaml` is
+root's policy and root copies it. Restore from the UI is the task `backup.restore`, which checks the
+archive and writes `<data_dir>/restore.request`; `keel serve` consumes the request before it opens
+its port, so the restore runs at the next restart.
 
 ## Observability
 

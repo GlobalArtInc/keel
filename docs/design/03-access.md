@@ -207,8 +207,8 @@ Rules for `su`:
   scope answers `not_found`, one at or above the caller's level `auth.error.not_below`, and a
   caller already delegated `auth.error.su_nested`.
 - "Below the caller" is one rule of `auth` for every function that names another principal
-  (`auth.su`, `auth.password.set`, the grants, second factor, reset, login key and address
-  functions): the caller holds `keel.principal.read` at level `user` or above, the target lies in
+  (`auth.su`, `auth.password.set`, `auth.identity.unlink`, the grants, second factor, reset,
+  login key and address functions): the caller holds `keel.principal.read` at level `user` or above, the target lies in
   the caller's `AccountScope` and its stored level is strictly below the caller's, which leaves out
 the caller itself unless a peer token raised its level above its stored one. It
   reads the principals in one statement however many ids it is given. Modules ask the same rule
@@ -479,6 +479,31 @@ additive table `keel_membership` and a "current account" in the session, while t
 the audit record (one `(principal_id, account_id)` pair per call) and every `Owned` table stay as
 they are. Whether to start with N:M immediately is an open question (see below and
 [11-decisions.md](11-decisions.md)).
+
+### Ways to sign in
+
+Every login has a password unless a sign-in method created it; on top of that it may have linked
+services and passkeys ([05-modules.md](05-modules.md)). Who changes what:
+
+| Who | May |
+|-----|-----|
+| guest | sign in by a method that is on; learn nothing but the names of those methods and the address of the panel |
+| the person, in a session they signed in to | link a service and add a passkey with their password and, if enrolled, a code; unlink and delete their own |
+| the person under `su`, an API token, a peer link or a login key | see their own ways, change none (`auth.error.own_session`) |
+| an `admin` | add, edit, turn on and off and delete methods; `auth.identity.unlink { principal }` on a login below, and `auth.password.set { principal }` |
+
+Nobody links or adds for another: a way in that somebody else made would be theirs. `su` shows
+the ways of the entered user as read-only. `auth.identity.*` and `auth.passkey.begin`, `add` and
+`delete` run under the permission `auth.password.manage`, so a login that may not change its
+password gets no other way in either.
+
+A login created by a member of a group (`createLogin` of an `oidc` method) has no password: its
+provider manages it, so it can neither link nor unlink, the reset by mail writes it nothing, and
+an administrator who wants it to have a password gives one. Removing someone from the group stops
+new sign-ins only; open sessions run to their end and API tokens stay until the method is turned
+off, the link removed or the login deleted. A login deleted while its person stays in the group is
+created again at their next sign-in. Whoever manages a group that creates logins of level `admin`
+manages the installation.
 
 ## What the SDK gives to modules
 

@@ -767,6 +767,16 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   `keel.setup.admin`, a `guest` function that exists while the installation has no administrator
   and is reached through the one-time `kok_` link printed at first start. Each of these screens
   is headed by the same brand as the menu, centred, with a 30 px sign and the name in 28 px.
+- Below the password form `/login` offers the ways `auth.method.offered` names: the providers of
+  one's own as wide buttons, then the first of the ready services, the rest as a row of icon
+  buttons, and a passkey where the browser has `PublicKeyCredential`; the password form is drawn at
+  once and a failed list shows no buttons. Opened on another origin than the panel's address, the
+  buttons are links to `/login` there. A service is left for with a record `keel.signin.<state>` in
+  `localStorage` (not `sessionStorage`: a phone may come back in another tab) and returns to the
+  route `/auth/callback/:method`, which strips the query before it calls anything, refuses a return
+  with no record of its own, and finishes a sign-in with `auth.provider.finish` or a link with
+  `auth.identity.confirm`, repeating on `auth.error.busy`. A sign-in that asks for the second factor
+  goes on to the code screen with the challenge held in memory, never in the address.
 - The OwnLate to `PHX_LABELS` bridge feeds the labels phoenix-ui components need from the `phx.*`
   namespace of the translation bundles: the shell provides `PHX_LABELS` with a live object that
   reads `phx.*` of the loaded catalogue, so a language switch changes the labels in place without
@@ -816,10 +826,15 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   `provideKeelViews` like a product's view, listed in `frontend/apps/shell/views.json` and counted
   in the custom-views share: the settings value form, which replaces the generic form of
   `settings.set` and takes its control from the schema the row of `settings.get` carries, so an
-  integer setting is a number field and a boolean a toggle; and the security page registered for
-  `auth.totp.enroll`, with the caller's own password change and the second-factor enrolment — the
-  `otpauth://` URI as a QR drawn inline, the secret, the confirmation code and the recovery codes
-  shown the one time they arrive.
+  integer setting is a number field and a boolean a toggle; the form of a sign-in method,
+  registered for `auth.method.create` and `auth.method.update`, which draws the service as cards,
+  shows the return address with a copy button before the method is saved, asks what happens to the
+  existing links only when the client id changes and checks the connection with
+  `auth.method.check`; and the security page registered for `auth.totp.enroll` — the ways to sign
+  in of `auth.identity.overview` (the password, the passkeys, each linked service, with dialogs
+  that ask for the password and, if enrolled, a code), the second factor with the `otpauth://` URI
+  as a QR drawn inline, the secret, the confirmation code and the recovery codes shown the one time
+  they arrive, and the mail address.
 - The shell consumes the event stream: the progress modal, the task drawer and the notification
   centre above, scope-filtered `data.invalidate` through the lists, and catch-up by
   `Last-Event-ID`; the shell arms `KeelEvents` once and the client binds the stream to the

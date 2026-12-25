@@ -519,9 +519,12 @@ delayed older event never brings back an older state; it goes with the link. A r
 final, while an internal, unavailable or rate-limited error is tried again within the five attempts
 of the inbox.
 
-Single sign-on between products is the `oidc` login method of the `auth` module, the same method
-that serves corporate installations. The identity provider may later be the billing product
-itself; the design states this as a direction, not as a decided component.
+Single sign-on between products is a sign-in method of kind `oidc` of the `auth` module, the same
+kind that serves corporate installations ([05-modules.md](05-modules.md)). Every installation adds
+its own methods, with its own application at the provider and its own return address; a peer link
+carries no method, link or passkey, so a secondary server signs its people in by its own. The
+identity provider may later be the billing product itself; the design states this as a direction,
+not as a decided component.
 
 Account membership is one principal to one account at M0; membership of one person in several
 accounts, which a billing customer that is a company with several employees needs, is listed as an

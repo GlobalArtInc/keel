@@ -340,7 +340,7 @@ The request side follows these rules:
 | `limit_exceeded` | 409 | `call.check_limit(key, current)` found the account's limit reached ([03-access.md](03-access.md)) |
 | `license` | 402 | the required `feature` is not in the feature set, which holds every feature the enabled bundles declare, so no function of a product answers it any more; in practice it comes only from a neighbour older than 0.7.0-rc.5, for a feature its lease leaves out or a write under an expired lease |
 | `rate_limited` | 429 | a rate limit was hit (the `auth` module's login limits or request limits, the refused signatures of an address at the peers hook, the full inbox of a link) |
-| `unavailable` | 503 | the call cannot be executed now — for example, the cluster node that owns the function is unreachable |
+| `unavailable` | 503 | the call cannot be executed now — for example, the cluster node that owns the function is unreachable, a sign-in service does not answer or has no free place for another exchange (`auth.error.provider_unreachable`, `auth.error.busy`) |
 | `peer` | 502 | a call to a neighbour product failed: a refusal of the neighbour carrying its key, params and field errors, or the transport and answer errors of the calling module (`peer.error.unreachable`, `dns_peer.error.unreachable`) |
 | `internal` | 500 | anything else; details go to the log under `requestId`, not into the envelope |
 
@@ -351,6 +351,15 @@ Where each code originates in the pipeline is tabulated in [02-functions.md](02-
 - Browser sessions use the cookie `__Host-keel_session`, one for the installation, carrying an
   opaque `ks_` token; API tokens are `kat_` Bearer tokens, peer tokens `kpt_`, one-time login keys
   `kok_` ([03-access.md](03-access.md)).
+- Signing in through an outside service or with a passkey adds no route and no cookie. The
+  provider returns to `GET /auth/callback/<method id>`, which serves the shell like any page, and
+  the page posts `code`, `state`, `binder` and `iss` to `auth.provider.finish` on the same origin;
+  `auth.provider.start`, `auth.provider.finish`, `auth.passkey.challenge` and
+  `auth.passkey.verify` are guest calls over HTTP alone and answer the session cookie as
+  `auth.login` does. The `binder` of `start` is `x-keel.once`; `state`, `binder`, `code` and the
+  members of a passkey answer are `x-keel.secret`, and binary values travel as base64url without
+  padding. A `401` whose key is not `keel.error.unauthenticated`, such as `auth.error.flow`, is the
+  refusal of that call and not the end of a session.
 - Every API request that does not carry a Bearer token is checked by `Sec-Fetch-Site` /
   `Origin`: a request with `__Host-keel_session`, and a request with no credential at all, even
   when it carries other cookies; a Bearer request is not checked. The check reaches requests
