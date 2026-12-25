@@ -13,7 +13,8 @@ import {
   PhxTextButtonComponent,
 } from '@globalart/phoenix-ui';
 import { LOGIN_PATH } from '../guard';
-import { BRAND_KEY } from './login.component';
+import { KeelBrandComponent } from '../layout/brand.component';
+import { logonBrand } from './login.component';
 
 export const RESET_TITLE_KEY = 'keel.shell.reset.title';
 export const RESET_INTRO_KEY = 'keel.shell.reset.intro';
@@ -55,10 +56,11 @@ export function refusal(i18n: KeelI18n, error: CallError): string {
     PhxButtonComponent,
     PhxTextButtonComponent,
     PhxBannerComponent,
+    KeelBrandComponent,
   ],
   template: `
     <phx-fullscreen-layout>
-      <span phxLogo class="brand">{{ brand() }}</span>
+      <keel-brand phxLogo size="page" [brand]="brand()" />
       <phx-logon [title]="title()">
         @switch (stage()) {
           @case ('sent') {
@@ -135,10 +137,6 @@ export function refusal(i18n: KeelI18n, error: CallError): string {
     :host {
       display: block;
     }
-    .brand {
-      font: var(--phx-heading-25);
-      color: var(--phx-ink);
-    }
     .form {
       display: flex;
       flex-direction: column;
@@ -178,7 +176,7 @@ export class KeelResetComponent {
     return this.finished() ?? (token !== undefined && token !== '' ? 'confirm' : 'request');
   });
 
-  protected readonly brand = computed(() => this.i18n.t(this.boot.brand()?.name ?? BRAND_KEY));
+  protected readonly brand = computed(() => logonBrand(this.boot, this.i18n));
   protected readonly title = computed(() => this.i18n.t(RESET_TITLE_KEY));
   protected readonly intro = computed(() => this.i18n.t(RESET_INTRO_KEY));
   protected readonly loginLabel = computed(() => this.i18n.t(RESET_LOGIN_KEY));

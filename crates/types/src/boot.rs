@@ -160,6 +160,8 @@ pub struct BootBrand {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
     pub hue: u16,
     pub chroma: f64,
 }
@@ -249,6 +251,7 @@ mod tests {
                 brand: BootBrand {
                     name: "product.dns.brand".into(),
                     logo: Some("/brand/dns/logo.svg".into()),
+                    mark: Some("/brand/dns/mark.svg".into()),
                     hue: 264,
                     chroma: 0.12,
                 },
@@ -256,6 +259,7 @@ mod tests {
             brand: BootBrand {
                 name: "keel.brand".into(),
                 logo: None,
+                mark: Some("/brand/mark.svg".into()),
                 hue: 264,
                 chroma: 0.18,
             },
@@ -293,9 +297,9 @@ mod tests {
                 "keel": { "version": "0.1.0", "api": 1 },
                 "products": [
                     { "id": "dns", "name": "product.dns.brand", "edition": null,
-                      "brand": { "name": "product.dns.brand", "logo": "/brand/dns/logo.svg", "hue": 264, "chroma": 0.12 } }
+                      "brand": { "name": "product.dns.brand", "logo": "/brand/dns/logo.svg", "mark": "/brand/dns/mark.svg", "hue": 264, "chroma": 0.12 } }
                 ],
-                "brand": { "name": "keel.brand", "hue": 264, "chroma": 0.18 },
+                "brand": { "name": "keel.brand", "mark": "/brand/mark.svg", "hue": 264, "chroma": 0.18 },
                 "principal": null,
                 "features": [],
                 "license": null,

@@ -16,7 +16,8 @@ import {
   PhxTextButtonComponent,
 } from '@globalart/phoenix-ui';
 import { HOME_URL } from '../guard';
-import { BRAND_KEY } from './login.component';
+import { KeelBrandComponent } from '../layout/brand.component';
+import { logonBrand } from './login.component';
 import { refusal } from './reset.component';
 
 export const VERIFY_TITLE_KEY = 'keel.shell.verify.title';
@@ -36,10 +37,11 @@ export type VerifyState =
     PhxLogonComponent,
     PhxBannerComponent,
     PhxTextButtonComponent,
+    KeelBrandComponent,
   ],
   template: `
     <phx-fullscreen-layout [loading]="state().phase === 'pending'">
-      <span phxLogo class="brand">{{ brand() }}</span>
+      <keel-brand phxLogo size="page" [brand]="brand()" />
       <phx-logon [title]="title()">
         @switch (state().phase) {
           @case ('done') {
@@ -61,10 +63,6 @@ export type VerifyState =
   styles: `
     :host {
       display: block;
-    }
-    .brand {
-      font: var(--phx-heading-25);
-      color: var(--phx-ink);
     }
     .pending {
       margin: 0;
@@ -88,7 +86,7 @@ export class KeelVerifyComponent {
   readonly state = this.held.asReadonly();
   readonly homeUrl = HOME_URL;
 
-  protected readonly brand = computed(() => this.i18n.t(this.boot.brand()?.name ?? BRAND_KEY));
+  protected readonly brand = computed(() => logonBrand(this.boot, this.i18n));
   protected readonly title = computed(() => this.i18n.t(VERIFY_TITLE_KEY));
   protected readonly continueLabel = computed(() => this.i18n.t(VERIFY_CONTINUE_KEY));
   protected readonly message = computed(() => {

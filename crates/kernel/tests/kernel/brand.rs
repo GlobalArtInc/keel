@@ -7,7 +7,9 @@ use keel_testkit::{Answer, Harness, TestHttp, Who, tokio};
 
 const DEMO_LOGO: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><circle cx=\"4\" cy=\"4\" r=\"3\" fill=\"#1f9d6a\"/></svg>";
 const HOST_LOGO: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><rect width=\"8\" height=\"8\" fill=\"#c41e3a\"/></svg>";
-const KEEL_MARK: &str = include_str!("../../assets/keel.svg");
+const DEMO_MARK: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M1 1h6v6z\" fill=\"#1f9d6a\"/></svg>";
+const KEEL_LOGO: &str = include_str!("../../assets/keel.svg");
+const KEEL_MARK: &str = include_str!("../../assets/mark.svg");
 const WHITE_LABEL_HOST: &str = "panel.example";
 
 static DEMO_BUNDLE: ProductManifest = ProductManifest {
@@ -30,11 +32,18 @@ static DEMO_BUNDLE: ProductManifest = ProductManifest {
     account_kinds: &["user"],
     editions: &[],
     i18n: &[("en", r#"{ "product": { "demo": { "brand": "Demo" } } }"#)],
-    assets: &[Asset {
-        id: "product.demo.logo",
-        content_type: "image/svg+xml",
-        bytes: DEMO_LOGO.as_bytes(),
-    }],
+    assets: &[
+        Asset {
+            id: "product.demo.logo",
+            content_type: "image/svg+xml",
+            bytes: DEMO_LOGO.as_bytes(),
+        },
+        Asset {
+            id: "product.demo.mark",
+            content_type: "image/svg+xml",
+            bytes: DEMO_MARK.as_bytes(),
+        },
+    ],
 };
 
 static BARE_BUNDLE: ProductManifest = ProductManifest {
@@ -139,10 +148,34 @@ async fn a_product_logo_is_served_from_its_asset_and_the_effective_one_follows_t
         "/brand/nothing/logo.svg",
     );
     let both = svg(&http, "/brand/logo.svg", "keel.test").await;
-    assert_svg(&both, KEEL_MARK, "/brand/logo.svg with two products");
+    assert_svg(&both, KEEL_LOGO, "/brand/logo.svg with two products");
+    let both = svg(&http, "/brand/mark.svg", "keel.test").await;
+    assert_svg(&both, KEEL_MARK, "/brand/mark.svg with two products");
+    let demo = svg(&http, "/brand/demo/mark.svg", "keel.test").await;
+    assert_svg(&demo, DEMO_MARK, "/brand/demo/mark.svg");
+    assert_not_found(
+        &svg(&http, "/brand/bare/mark.svg", "keel.test").await,
+        "/brand/bare/mark.svg",
+    );
+    assert_not_found(
+        &svg(&http, "/brand/nothing/mark.svg", "keel.test").await,
+        "/brand/nothing/mark.svg",
+    );
     let boot = http.get(Who::Guest, "/api/v1/boot").await;
     assert_eq!(boot.json()["brand"]["name"], json!("keel.brand"));
     assert!(boot.json()["brand"].get("logo").is_none(), "{}", boot.body);
+    assert_eq!(boot.json()["brand"]["mark"], json!("/brand/mark.svg"));
+    let marks: Vec<_> = boot.json()["products"]
+        .as_array()
+        .expect("the products")
+        .iter()
+        .map(|product| (product["id"].clone(), product["brand"].get("mark").cloned()))
+        .collect();
+    assert!(
+        marks.contains(&(json!("demo"), Some(json!("/brand/demo/mark.svg")))),
+        "{marks:?}"
+    );
+    assert!(marks.contains(&(json!("bare"), None)), "{marks:?}");
     http.stop().await.expect("the server stops");
     harness.finish().await;
 
@@ -152,15 +185,20 @@ async fn a_product_logo_is_served_from_its_asset_and_the_effective_one_follows_t
     assert_svg(&effective, DEMO_LOGO, "/brand/logo.svg with one product");
     let boot = http.get(Who::Guest, "/api/v1/boot").await;
     assert_eq!(boot.json()["brand"]["logo"], json!("/brand/logo.svg"));
+    assert_eq!(boot.json()["brand"]["mark"], json!("/brand/mark.svg"));
+    let effective = svg(&http, "/brand/mark.svg", "keel.test").await;
+    assert_svg(&effective, DEMO_MARK, "/brand/mark.svg with one product");
     http.stop().await.expect("the server stops");
     single.finish().await;
 
     let none = Harness::new().boot().await;
     let http = none.http().await;
     let mark = svg(&http, "/brand/logo.svg", "keel.test").await;
-    assert_svg(&mark, KEEL_MARK, "/brand/logo.svg without a product");
+    assert_svg(&mark, KEEL_LOGO, "/brand/logo.svg without a product");
     assert!(mark.body.contains("<svg"), "{}", mark.body);
     assert!(!mark.body.contains("<script"), "{}", mark.body);
+    let mark = svg(&http, "/brand/mark.svg", "keel.test").await;
+    assert_svg(&mark, KEEL_MARK, "/brand/mark.svg without a product");
     assert_not_found(
         &svg(&http, "/brand/demo/logo.svg", "keel.test").await,
         "/brand/demo/logo.svg without the product",
@@ -174,6 +212,12 @@ async fn a_product_logo_is_served_from_its_asset_and_the_effective_one_follows_t
         &svg(&http, "/brand/logo.svg", "keel.test").await,
         "/brand/logo.svg with a product without an asset",
     );
+    assert_not_found(
+        &svg(&http, "/brand/mark.svg", "keel.test").await,
+        "/brand/mark.svg with a product without a mark",
+    );
+    let boot = http.get(Who::Guest, "/api/v1/boot").await;
+    assert!(boot.json()["brand"].get("mark").is_none(), "{}", boot.body);
     http.stop().await.expect("the server stops");
     asset_less.finish().await;
 }
@@ -208,7 +252,7 @@ async fn a_manifest_patch_for_the_request_host_changes_boot_and_the_effective_lo
         .await;
     assert_eq!(
         plain.json()["brand"],
-        json!({ "name": "product.demo.brand", "logo": "/brand/logo.svg", "hue": 150, "chroma": 0.1 })
+        json!({ "name": "product.demo.brand", "logo": "/brand/logo.svg", "mark": "/brand/mark.svg", "hue": 150, "chroma": 0.1 })
     );
     assert_eq!(patched.json()["meta"], plain.json()["meta"]);
     let logo = svg(&http, "/brand/logo.svg", "panel.example:1500").await;
@@ -217,6 +261,12 @@ async fn a_manifest_patch_for_the_request_host_changes_boot_and_the_effective_lo
     assert_svg(&own, DEMO_LOGO, "/brand/logo.svg for another host");
     let by_id = svg(&http, "/brand/demo/logo.svg", "panel.example").await;
     assert_svg(&by_id, DEMO_LOGO, "/brand/demo/logo.svg is never patched");
+    let mark = svg(&http, "/brand/mark.svg", "panel.example:1500").await;
+    assert_svg(&mark, HOST_LOGO, "/brand/mark.svg for the patched host");
+    let own = svg(&http, "/brand/mark.svg", "127.0.0.1").await;
+    assert_svg(&own, DEMO_MARK, "/brand/mark.svg for another host");
+    let by_id = svg(&http, "/brand/demo/mark.svg", "panel.example").await;
+    assert_svg(&by_id, DEMO_MARK, "/brand/demo/mark.svg is never patched");
     http.stop().await.expect("the server stops");
 
     let socket = harness.socket().await;

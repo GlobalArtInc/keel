@@ -10,7 +10,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::Response;
 use keel_sdk::system::ManifestPatch;
-use keel_sdk::{Asset, KeelError};
+use keel_sdk::{Asset, KeelError, ProductManifest};
 
 use super::Shared;
 use super::live::Live;
@@ -18,11 +18,14 @@ use super::proxy;
 use super::reply::{self, RequestId};
 use crate::boot;
 
-const KEEL_MARK: &[u8] = include_bytes!("../../assets/keel.svg");
+const KEEL_LOGO: &[u8] = include_bytes!("../../assets/keel.svg");
+const KEEL_MARK: &[u8] = include_bytes!("../../assets/mark.svg");
 const SVG: &str = "image/svg+xml";
 const OCTET_STREAM: &str = "application/octet-stream";
 const CACHE_NO_STORE: &str = "no-store";
 const IMAGE_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'";
+
+type Pick = fn(&ProductManifest) -> Option<&'static Asset>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct HostName(pub(super) Option<String>);
@@ -42,37 +45,71 @@ impl FromRequestParts<Arc<Shared>> for HostName {
     }
 }
 
-pub(super) async fn effective(
+pub(super) async fn effective_logo(
     State(state): State<Arc<Shared>>,
     live: Live,
     Extension(RequestId(request_id)): Extension<RequestId>,
     HostName(host): HostName,
 ) -> Response {
-    match boot::patch(&live.registry, &state.db, host.as_deref()).await {
+    let pick = ProductManifest::logo;
+    effective(&state, &live, host.as_deref(), pick, KEEL_LOGO, &request_id).await
+}
+
+pub(super) async fn effective_mark(
+    State(state): State<Arc<Shared>>,
+    live: Live,
+    Extension(RequestId(request_id)): Extension<RequestId>,
+    HostName(host): HostName,
+) -> Response {
+    let pick = ProductManifest::mark;
+    effective(&state, &live, host.as_deref(), pick, KEEL_MARK, &request_id).await
+}
+
+async fn effective(
+    state: &Shared,
+    live: &Live,
+    host: Option<&str>,
+    pick: Pick,
+    platform: &'static [u8],
+    request_id: &str,
+) -> Response {
+    match boot::patch(&live.registry, &state.db, host).await {
         Ok(Some(ManifestPatch {
             logo: Some(logo), ..
         })) => return image(SVG, Bytes::from(logo)),
         Ok(_) => {}
-        Err(error) => return reply::error(error, &request_id),
+        Err(error) => return reply::error(error, request_id),
     }
     match live.registry.products() {
-        [single] => answer(single.logo(), &request_id),
-        _ => image(SVG, Bytes::from_static(KEEL_MARK)),
+        [single] => answer(pick(single), request_id),
+        _ => image(SVG, Bytes::from_static(platform)),
     }
 }
 
-pub(super) async fn product(
+pub(super) async fn product_logo(
     live: Live,
     Extension(RequestId(request_id)): Extension<RequestId>,
     Path(id): Path<String>,
 ) -> Response {
-    let logo = live
+    product(&live, &id, ProductManifest::logo, &request_id)
+}
+
+pub(super) async fn product_mark(
+    live: Live,
+    Extension(RequestId(request_id)): Extension<RequestId>,
+    Path(id): Path<String>,
+) -> Response {
+    product(&live, &id, ProductManifest::mark, &request_id)
+}
+
+fn product(live: &Live, id: &str, pick: Pick, request_id: &str) -> Response {
+    let asset = live
         .registry
         .manifests()
         .iter()
         .find(|manifest| manifest.id == id)
-        .and_then(|manifest| manifest.logo());
-    answer(logo, &request_id)
+        .and_then(|manifest| pick(manifest));
+    answer(asset, request_id)
 }
 
 fn answer(asset: Option<&'static Asset>, request_id: &str) -> Response {
@@ -164,13 +201,15 @@ mod tests {
     }
 
     #[test]
-    fn the_kernel_mark_is_an_svg_document_without_a_script_element() {
-        let mark = std::str::from_utf8(KEEL_MARK).expect("UTF-8");
-        assert!(mark.trim_start().starts_with("<svg"), "{mark}");
-        assert!(!mark.contains("<script"), "{mark}");
-        assert!(
-            mark.contains("xmlns=\"http://www.w3.org/2000/svg\""),
-            "{mark}"
-        );
+    fn the_kernel_logo_and_mark_are_svg_documents_without_a_script_element() {
+        for bytes in [KEEL_LOGO, KEEL_MARK] {
+            let svg = std::str::from_utf8(bytes).expect("UTF-8");
+            assert!(svg.trim_start().starts_with("<svg"), "{svg}");
+            assert!(!svg.contains("<script"), "{svg}");
+            assert!(
+                svg.contains("xmlns=\"http://www.w3.org/2000/svg\""),
+                "{svg}"
+            );
+        }
     }
 }

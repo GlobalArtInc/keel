@@ -3,6 +3,7 @@ use keel::prelude::*;
 pub mod note;
 
 pub const LOGO: &str = "product.demo.logo";
+pub const MARK: &str = "product.demo.mark";
 
 #[cfg(feature = "host")]
 const MODULES: &[&ModuleDef] = &[&keel_host::MODULE, &note::MODULE];
@@ -40,11 +41,18 @@ pub static MANIFEST: ProductManifest = ProductManifest {
         ("en", include_str!("../i18n/en.json")),
         ("ru", include_str!("../i18n/ru.json")),
     ],
-    assets: &[Asset {
-        id: LOGO,
-        content_type: "image/svg+xml",
-        bytes: include_bytes!("../brand/logo.svg"),
-    }],
+    assets: &[
+        Asset {
+            id: LOGO,
+            content_type: "image/svg+xml",
+            bytes: include_bytes!("../brand/logo.svg"),
+        },
+        Asset {
+            id: MARK,
+            content_type: "image/svg+xml",
+            bytes: include_bytes!("../brand/mark.svg"),
+        },
+    ],
 };
 
 #[cfg(test)]
@@ -86,6 +94,9 @@ mod tests {
         assert_eq!(logo.id, LOGO);
         assert_eq!(logo.content_type, "image/svg+xml");
         assert_eq!(logo.bytes, include_bytes!("../brand/logo.svg"));
+        let mark = MANIFEST.mark().expect("the mark asset");
+        assert_eq!(mark.id, MARK);
+        assert_eq!(mark.bytes, include_bytes!("../brand/mark.svg"));
         assert!(std::str::from_utf8(logo.bytes).is_ok_and(|svg| svg.starts_with("<svg")));
         for (_, json) in MANIFEST.i18n {
             let messages: Value = serde_json::from_str(json).expect("a JSON dictionary");
@@ -116,5 +127,5 @@ mod tests {
         assert!(fills.iter().all(|fill| *fill == PLATFORM_FILL), "{fills:?}");
     }
 
-    const PLATFORM_FILL: &str = "#315fcf";
+    const PLATFORM_FILL: &str = "#3a69e4";
 }

@@ -6,6 +6,7 @@
   "products": [],
   "brand": {
     "name": "keel.brand",
+    "mark": "/brand/mark.svg",
     "hue": 264,
     "chroma": 0.18
   },

@@ -22,7 +22,11 @@ describe('KEEL_BOOT', () => {
     const dump = load('dump/admin/boot.json');
     const demo = dump.products.filter((product) => product.id === 'demo');
     expect(KEEL_BOOT.one.products).toEqual(demo);
-    expect(KEEL_BOOT.one.brand).toEqual({ ...demo[0].brand, logo: '/brand/logo.svg' });
+    expect(KEEL_BOOT.one.brand).toEqual({
+      ...demo[0].brand,
+      logo: '/brand/logo.svg',
+      mark: '/brand/mark.svg',
+    });
     const others = new Set(
       dump.products.map((product) => product.id).filter((id) => id !== 'demo'),
     );

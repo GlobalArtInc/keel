@@ -179,6 +179,7 @@ mod tests {
             brand: BootBrand {
                 name: id.to_owned(),
                 logo: None,
+                mark: None,
                 hue: 0,
                 chroma: 0.0,
             },

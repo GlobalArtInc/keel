@@ -313,6 +313,7 @@ export interface BootProduct {
 export interface BootBrand {
   name: string;
   logo?: string | null;
+  mark?: string | null;
   hue: number;
   chroma: number;
 }

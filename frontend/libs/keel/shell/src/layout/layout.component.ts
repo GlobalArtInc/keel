@@ -24,6 +24,7 @@ import { filter, map } from 'rxjs';
 import { KeelRailComponent } from '../rail/rail.component';
 import { KeelSu } from '../rail/su';
 import { KeelWorkspace } from '../workspace/workspace';
+import { KeelBrandComponent, markImage } from './brand.component';
 import {
   brandOf,
   problemKeysOf,
@@ -70,15 +71,20 @@ export function plainClick(event: MouseEvent): boolean {
     PhxTabGroupComponent,
     PhxTextButtonComponent,
     KeelRailComponent,
+    KeelBrandComponent,
   ],
   template: `
     <phx-layout [storageKey]="storageKey">
       <phx-sidebar phxSidebar density="compact" [label]="menuLabel()">
-        <phx-brand-logo [src]="brand().logo" [alt]="brand().name">
-          @if (brand().logo === null) {
-            <span phxLogoFull class="brand" [attr.title]="brand().name">{{ brand().name }}</span>
-          }
-          <span phxLogoMark class="mark" aria-hidden="true">{{ brand().mark }}</span>
+        <phx-brand-logo [alt]="brand().name">
+          <keel-brand phxLogoFull size="menu" [brand]="brand()" />
+          <span phxLogoMark class="mark" aria-hidden="true">
+            @if (brand().mark; as mark) {
+              <span class="glyph" [style.--keel-brand-mark]="markImage(mark)"></span>
+            } @else {
+              {{ brand().initial }}
+            }
+          </span>
         </phx-brand-logo>
         @for (group of groups(); track group.id) {
           <phx-sidebar-group class="group" [ariaLabel]="group.label" [attr.data-group]="group.id">
@@ -170,15 +176,6 @@ export function plainClick(event: MouseEvent): boolean {
       --phx-sidebar-width-collapsed: 56px;
       --phx-rail-width: 56px;
     }
-    .brand {
-      display: block;
-      min-width: 0;
-      overflow: hidden;
-      font: var(--phx-heading-18);
-      color: var(--phx-ink);
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
     .mark {
       display: inline-grid;
       place-items: center;
@@ -188,6 +185,15 @@ export function plainClick(event: MouseEvent): boolean {
       color: var(--phx-ink-on-status);
       background-color: var(--phx-accent);
       border-radius: var(--phx-radius-medium);
+    }
+    .glyph {
+      width: 16px;
+      height: 16px;
+      background: var(--phx-ink-on-status);
+      mask-image: var(--keel-brand-mark);
+      mask-repeat: no-repeat;
+      mask-position: center;
+      mask-size: contain;
     }
     phx-sidebar.dense ::ng-deep .panel > .header {
       display: flex;
@@ -300,6 +306,7 @@ export class KeelLayoutComponent {
   protected readonly workspace = inject(KeelWorkspace);
   protected readonly tabs = inject(PhxTabsService);
   protected readonly storageKey = SIDEBAR_STORAGE_KEY;
+  protected readonly markImage = markImage;
   readonly leaving = this.busy.asReadonly();
   readonly groups = computed(() => {
     const payload = this.boot.payload();

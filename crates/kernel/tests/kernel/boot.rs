@@ -673,9 +673,11 @@ async fn boot_over_the_socket_as_the_owner_carries_the_enabled_product_its_brand
         boot.products[0].brand.logo.as_deref(),
         Some("/brand/probe/logo.svg")
     );
+    assert_eq!(boot.products[0].brand.mark, None);
     assert_eq!(boot.products[0].brand.hue, 30);
     assert_eq!(boot.brand.name, "product.probe.brand");
     assert_eq!(boot.brand.logo.as_deref(), Some("/brand/logo.svg"));
+    assert_eq!(boot.brand.mark, None);
     assert_eq!(boot.brand.hue, 30);
     assert_eq!(boot.brand.chroma, 0.12);
     let principal = boot.principal.as_ref().expect("the owner");
@@ -763,6 +765,7 @@ async fn boot_without_a_product_shows_the_platform_brand_and_the_platform_group_
     assert!(boot.products.is_empty());
     assert_eq!(boot.brand.name, "keel.brand");
     assert!(boot.brand.logo.is_none());
+    assert_eq!(boot.brand.mark.as_deref(), Some("/brand/mark.svg"));
     assert_eq!(boot.brand.hue, 264);
     assert_eq!(boot.brand.chroma, 0.18);
     assert_eq!(

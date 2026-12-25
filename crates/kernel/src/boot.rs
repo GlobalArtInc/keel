@@ -19,11 +19,13 @@ pub(crate) const PLATFORM_BRAND: &str = "keel.brand";
 pub(crate) const PLATFORM_HUE: u16 = 264;
 pub(crate) const PLATFORM_CHROMA: f64 = 0.18;
 pub(crate) const EFFECTIVE_LOGO: &str = "/brand/logo.svg";
+pub(crate) const EFFECTIVE_MARK: &str = "/brand/mark.svg";
 
 pub(crate) fn platform_brand() -> BootBrand {
     BootBrand {
         name: PLATFORM_BRAND.to_owned(),
         logo: None,
+        mark: Some(EFFECTIVE_MARK.to_owned()),
         hue: PLATFORM_HUE,
         chroma: PLATFORM_CHROMA,
     }
@@ -34,6 +36,7 @@ pub(crate) fn brand(registry: &Registry) -> BootBrand {
         [single] => BootBrand {
             name: single.name.to_owned(),
             logo: Some(EFFECTIVE_LOGO.to_owned()),
+            mark: single.mark().map(|_| EFFECTIVE_MARK.to_owned()),
             hue: single.brand.hue,
             chroma: single.brand.chroma,
         },
@@ -47,6 +50,7 @@ pub(crate) fn apply(brand: &mut BootBrand, patch: &ManifestPatch) {
     }
     if patch.logo.is_some() {
         brand.logo = Some(EFFECTIVE_LOGO.to_owned());
+        brand.mark = None;
     }
     if let Some(hue) = patch.hue {
         brand.hue = hue;
@@ -71,6 +75,9 @@ pub(crate) fn product_brand(manifest: &ProductManifest) -> BootBrand {
     BootBrand {
         name: manifest.name.to_owned(),
         logo: Some(format!("/brand/{}/logo.svg", manifest.id)),
+        mark: manifest
+            .mark()
+            .map(|_| format!("/brand/{}/mark.svg", manifest.id)),
         hue: manifest.brand.hue,
         chroma: manifest.brand.chroma,
     }
@@ -392,6 +399,7 @@ mod tests {
         assert_eq!(brand.hue, 12);
         assert_eq!(brand.chroma, PLATFORM_CHROMA);
         assert!(brand.logo.is_none());
+        assert_eq!(brand.mark.as_deref(), Some(EFFECTIVE_MARK));
         apply(
             &mut brand,
             &ManifestPatch {
@@ -401,6 +409,7 @@ mod tests {
             },
         );
         assert_eq!(brand.logo.as_deref(), Some(EFFECTIVE_LOGO));
+        assert!(brand.mark.is_none());
         assert_eq!(brand.chroma, 0.3);
         assert_eq!(brand.name, "Panel Example");
         assert!(ManifestPatch::default().is_empty());

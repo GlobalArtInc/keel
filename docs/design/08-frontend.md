@@ -711,10 +711,13 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   scrolls sideways inside the screen and brings the selected tab into view; with one tab there is no
   strip.
 - The sidebar is compact (`density="compact"`, 200 px wide, the rail 56 px, rows of 32 px, item
-  text of 14 px). The header is one row of 56 px: the name or the logo on the left, the search and
-  the pin on the right as 32 px buttons; a long name is cut with an ellipsis and its full text is
+  text of 14 px). The header is one row of 56 px: the brand on the left, the search and
+  the pin on the right as 32 px buttons. The brand is the 19 px sign, painted through a CSS mask
+  in the accent colour, 5 px from the name in semibold 14 px; without a sign it is the logo picture,
+  and without either the name alone. A long name is cut with an ellipsis and its full text is
   its `title`, and the opened search field takes the row and hides the name while it is open. In
-  the rail the header is a column, the mark above the pin and no search. The same holds on a narrow
+  the rail the header is a column, an accent square with the sign, or the initial of the name
+  without one, above the pin and no search. The same holds on a narrow
   screen, where the menu slides over the page. The header belongs to `phx-sidebar`, whose sources
   are not here, so `KeelLayoutComponent` restyles it with `::ng-deep` on `phx-sidebar.dense`;
   in phoenix-ui this is to become a variant of `density="compact"` (a one-row header with 32 px
@@ -757,7 +760,8 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   same-origin `POST auth.key.redeem` itself, because a cross-site navigation would fail the
   `Sec-Fetch-Site` policy; the key is consumed on first use. The first-administrator screen is
   `keel.setup.admin`, a `guest` function that exists while the installation has no administrator
-  and is reached through the one-time `kok_` link printed at first start.
+  and is reached through the one-time `kok_` link printed at first start. Each of these screens
+  is headed by the same brand as the menu, centred, with a 30 px sign and the name in 28 px.
 - The OwnLate to `PHX_LABELS` bridge feeds the labels phoenix-ui components need from the `phx.*`
   namespace of the translation bundles: the shell provides `PHX_LABELS` with a live object that
   reads `phx.*` of the loaded catalogue, so a language switch changes the labels in place without
@@ -765,14 +769,19 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   kernel's dictionaries carry every key of phoenix-ui's default labels in `en` and `ru`.
 - The theme is derived from the brand: `hue` and `chroma` from `/boot.brand` go through
   `PhxThemeService`, the effective logo is served from `/brand/logo.svg` and each product's from
-  `/brand/<product>/logo.svg`. Every product of the line and the platform brand carry the palette
+  `/brand/<product>/logo.svg`, the signs from `/brand/mark.svg` and `/brand/<product>/mark.svg`;
+  `/brand/mark.svg` is the icon of the browser tab. A sign has no colour of its own in the shell:
+  the theme paints it, so it follows the dark theme and a white-label hue. A white-label logo
+  takes the sign away, since a foreign logo does not stand beside it, and is served as the tab
+  icon too. Every product of the line and the platform brand carry the palette
   of the platform applications, hue 264 and OKLCH chroma 0.18 — the defaults of phoenix-ui — so an
   installation looks the same whichever products are enabled; the brand fields exist for
   white-label, not for a colour per product. `chroma` is the OKLCH chroma itself, 0 to 0.4, while
   `PhxThemeService` takes a multiplier of the 0.18 the phoenix stylesheet applies at 1, so the
   shell divides by that base before feeding it. White-label by hostname is a `ManifestPatch` on
   the server side, answered by the `ManifestSource` of `settings` for the request's host
-  ([05-modules.md](05-modules.md)), so it changes `/boot` and `/brand/logo.svg` and needs no
+  ([05-modules.md](05-modules.md)), so it changes `/boot`, `/brand/logo.svg` and
+  `/brand/mark.svg` and needs no
   product code in the browser.
 - Metadata cache keyed by the meta version. Descriptor responses carry an `ETag` computed from the
   build, the loaded module set, the enabled products with their editions, the language, the

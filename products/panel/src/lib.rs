@@ -1,6 +1,7 @@
 use keel::prelude::*;
 
 const LOGO: &str = "product.panel.logo";
+const MARK: &str = "product.panel.mark";
 
 pub static MANIFEST: ProductManifest = ProductManifest {
     id: "panel",
@@ -69,11 +70,18 @@ pub static MANIFEST: ProductManifest = ProductManifest {
         ("en", include_str!("../i18n/en.json")),
         ("ru", include_str!("../i18n/ru.json")),
     ],
-    assets: &[Asset {
-        id: LOGO,
-        content_type: "image/svg+xml",
-        bytes: include_bytes!("../brand/logo.svg"),
-    }],
+    assets: &[
+        Asset {
+            id: LOGO,
+            content_type: "image/svg+xml",
+            bytes: include_bytes!("../brand/logo.svg"),
+        },
+        Asset {
+            id: MARK,
+            content_type: "image/svg+xml",
+            bytes: include_bytes!("../brand/mark.svg"),
+        },
+    ],
 };
 
 #[cfg(test)]
@@ -82,7 +90,7 @@ mod tests {
 
     use super::*;
 
-    const PLATFORM_FILL: &str = "#315fcf";
+    const PLATFORM_FILL: &str = "#3a69e4";
 
     #[test]
     fn the_bundle_names_its_modules_the_dns_bridge_one_group_and_the_lite_and_pro_editions() {
@@ -129,6 +137,9 @@ mod tests {
         let logo = MANIFEST.logo().expect("the logo asset");
         assert_eq!(logo.id, LOGO);
         assert_eq!(logo.content_type, "image/svg+xml");
+        let mark = MANIFEST.mark().expect("the mark asset");
+        assert_eq!(mark.id, MARK);
+        assert_eq!(mark.content_type, "image/svg+xml");
         for (_, json) in MANIFEST.i18n {
             let messages: Value = serde_json::from_str(json).expect("a JSON dictionary");
             assert_eq!(messages["product"]["panel"]["brand"], json!("KeelPanel"));

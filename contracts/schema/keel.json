@@ -334,6 +334,12 @@
             "null"
           ]
         },
+        "mark": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "hue": {
           "type": "integer",
           "format": "uint16",

@@ -14,6 +14,8 @@ import {
   PhxTextButtonComponent,
 } from '@globalart/phoenix-ui';
 import { RESET_PATH, RETURN_TO, returnTarget } from '../guard';
+import { KeelBrandComponent } from '../layout/brand.component';
+import { brandOf, type BrandView } from '../layout/sidebar';
 
 export const KEY_PARAM = 'key';
 export const BRAND_KEY = 'keel.brand';
@@ -38,6 +40,10 @@ export interface LoginNotice {
 
 const PASSWORD_STEP: LoginStep = { kind: 'password' };
 
+export function logonBrand(boot: KeelBoot, i18n: KeelI18n): BrandView {
+  return brandOf(boot.brand() ?? { name: BRAND_KEY, hue: 0, chroma: 0 }, (key) => i18n.t(key));
+}
+
 function required(): FormControl<string> {
   return new FormControl('', { nonNullable: true, validators: [Validators.required] });
 }
@@ -54,10 +60,11 @@ function required(): FormControl<string> {
     PhxButtonComponent,
     PhxTextButtonComponent,
     PhxBannerComponent,
+    KeelBrandComponent,
   ],
   template: `
     <phx-fullscreen-layout [loading]="redeeming()">
-      <span phxLogo class="brand">{{ brand() }}</span>
+      <keel-brand phxLogo size="page" [brand]="brand()" />
       <phx-logon [title]="title()">
         @if (redeeming()) {
           <p class="redeeming" role="status">{{ redeemingText() }}</p>
@@ -150,10 +157,6 @@ function required(): FormControl<string> {
     :host {
       display: block;
     }
-    .brand {
-      font: var(--phx-heading-25);
-      color: var(--phx-ink);
-    }
     .form {
       display: flex;
       flex-direction: column;
@@ -197,7 +200,7 @@ export class KeelLoginComponent {
   readonly redeeming = this.redeem.asReadonly();
   readonly notice = this.shown.asReadonly();
 
-  protected readonly brand = computed(() => this.i18n.t(this.boot.brand()?.name ?? BRAND_KEY));
+  protected readonly brand = computed(() => logonBrand(this.boot, this.i18n));
   protected readonly title = computed(() => this.i18n.t(LOGIN_TITLE_KEY));
   protected readonly loginLabel = computed(() => this.i18n.t(LOGIN_LOGIN_KEY));
   protected readonly passwordLabel = computed(() => this.i18n.t(LOGIN_PASSWORD_KEY));

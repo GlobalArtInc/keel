@@ -103,6 +103,10 @@ impl ProductManifest {
     pub fn logo(&self) -> Option<&'static Asset> {
         self.asset(self.brand.logo)
     }
+
+    pub fn mark(&self) -> Option<&'static Asset> {
+        self.asset(&format!("product.{}.mark", self.id))
+    }
 }
 
 impl fmt::Debug for ProductManifest {
@@ -205,11 +209,18 @@ mod tests {
             },
         ],
         i18n: &[("en", r#"{ "product": { "demo": { "brand": "Demo" } } }"#)],
-        assets: &[Asset {
-            id: "product.demo.logo",
-            content_type: "image/svg+xml",
-            bytes: b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
-        }],
+        assets: &[
+            Asset {
+                id: "product.demo.logo",
+                content_type: "image/svg+xml",
+                bytes: b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+            },
+            Asset {
+                id: "product.demo.mark",
+                content_type: "image/svg+xml",
+                bytes: b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+            },
+        ],
     };
 
     #[test]
@@ -242,7 +253,10 @@ mod tests {
         assert!(std::ptr::eq(DEMO.bridges[0].side(false), &REMOTE));
         assert!(debug.contains("hue: 150"), "{debug}");
         assert!(debug.contains("i18n: [\"en\"]"), "{debug}");
-        assert!(debug.contains("assets: [\"product.demo.logo\"]"), "{debug}");
+        assert!(
+            debug.contains("assets: [\"product.demo.logo\", \"product.demo.mark\"]"),
+            "{debug}"
+        );
     }
 
     #[test]
@@ -253,6 +267,8 @@ mod tests {
         assert!(logo.bytes.starts_with(b"<svg"));
         assert!(std::ptr::eq(logo, DEMO.asset("product.demo.logo").unwrap()));
         assert!(DEMO.asset("product.demo.icon").is_none());
+        let mark = DEMO.mark().expect("the mark asset");
+        assert_eq!(mark.id, "product.demo.mark");
         assert_eq!(
             format!("{logo:?}"),
             format!(

@@ -273,12 +273,23 @@ describe('the sidebar rule', () => {
   it('one product shows its items as the main block, then one block of access and system, under the product brand', async () => {
     const fixture = await render(oneProduct());
     expect(groupsOf(fixture)).toEqual([MAIN_DNS, SYSTEM]);
+    expect(brandShown(fixture)).toEqual({ alt: null, text: 'KeelDNS' });
+    const glyph = fixture.nativeElement.querySelector('phx-brand-logo .mark .glyph') as HTMLElement;
+    expect(glyph.style.getPropertyValue('--keel-brand-mark')).toBe('url("/brand/dns/mark.svg")');
+    expect(levelShown(fixture)).toBe('Partner');
+  });
+
+  it('a brand without a mark shows its logo picture and the initial in the collapsed menu', async () => {
+    const boot = oneProduct();
+    delete boot.brand.mark;
+    const fixture = await render(boot);
     expect(brandShown(fixture)).toEqual({ alt: 'KeelDNS', text: null });
     expect(fixture.nativeElement.querySelector('phx-brand-logo img')?.getAttribute('src')).toBe(
       '/brand/dns/logo.svg',
     );
-    expect(fixture.nativeElement.querySelector('phx-brand-logo .mark')?.textContent).toBe('K');
-    expect(levelShown(fixture)).toBe('Partner');
+    expect(fixture.nativeElement.querySelector('phx-brand-logo .mark')?.textContent?.trim()).toBe(
+      'K',
+    );
   });
 
   it('no caption is printed, every block keeps its accessible name and is divided from the one before and the sidebar is packed', async () => {
@@ -409,12 +420,15 @@ describe('the sidebar rule', () => {
     expect(brandOf({ name: 'keel.brand', hue: 264, chroma: 0.18 }, () => 'keel')).toEqual({
       name: 'keel',
       logo: null,
-      mark: 'K',
+      mark: null,
+      initial: 'K',
     });
-    expect(brandOf({ name: 'x', logo: '/brand/logo.svg', hue: 1, chroma: 0.1 }, () => '')).toEqual({
+    const marked = { name: 'x', logo: '/brand/logo.svg', mark: '/brand/mark.svg' };
+    expect(brandOf({ ...marked, hue: 1, chroma: 0.1 }, () => '')).toEqual({
       name: '',
       logo: '/brand/logo.svg',
-      mark: '',
+      mark: '/brand/mark.svg',
+      initial: '',
     });
   });
 });

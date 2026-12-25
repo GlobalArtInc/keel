@@ -36,7 +36,8 @@ export interface SidebarGroup {
 export interface BrandView {
   name: string;
   logo: string | null;
-  mark: string;
+  mark: string | null;
+  initial: string;
 }
 
 export function menuEntries(items: readonly BootMenuItem[], label: Translate): MenuEntry[] {
@@ -163,7 +164,8 @@ export function brandOf(brand: BootBrand, label: Translate): BrandView {
   return {
     name,
     logo: brand.logo ?? null,
-    mark: [...name][0]?.toLocaleUpperCase() ?? '',
+    mark: brand.mark ?? null,
+    initial: [...name][0]?.toLocaleUpperCase() ?? '',
   };
 }
 

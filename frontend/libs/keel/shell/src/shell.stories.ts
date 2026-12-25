@@ -284,9 +284,9 @@ export const OneProduct: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await canvas.findByText('Renew the certificates');
-    const logo = canvasElement.querySelector('phx-brand-logo img');
-    await expect(logo).toHaveAttribute('alt', 'Keel Demo');
-    await expect(logo).toHaveAttribute('src', '/brand/logo.svg');
+    await expect(brandTextOf(canvasElement)).toBe('Keel Demo');
+    await expect(canvasElement.querySelector('phx-brand-logo .sign')).not.toBeNull();
+    await expect(canvasElement.querySelector('phx-brand-logo img')).toBeNull();
     await expect(groupsOf(canvasElement)).toEqual(['main', 'monitor', 'system']);
     await expect(captionsOf(canvasElement)).toBe(0);
     await expect(canvas.getByRole('link', { name: /Notes/ })).toBeInTheDocument();

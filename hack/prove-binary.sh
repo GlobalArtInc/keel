@@ -565,7 +565,7 @@ check "GET /api/v1/boot is 200" http_is "$site/boot.json" 200 GET /api/v1/boot
 check "boot lists the demo product" json_is "$site/boot.json" 'any(p["id"] == "demo" for p in doc["products"])'
 check "boot carries the demo brand" json_is "$site/boot.json" 'doc["brand"]["name"] == "product.demo.brand" and doc["brand"]["hue"] == 264 and doc["brand"]["chroma"] == 0.18'
 check "boot names the keel version" json_is "$site/boot.json" "doc['keel']['version'] == '$version' and doc['keel']['api'] == 1"
-check "boot describes the demo product with its brand" json_is "$site/boot.json" 'doc["products"][0] == {"id": "demo", "name": "product.demo.brand", "edition": None, "brand": {"name": "product.demo.brand", "logo": "/brand/demo/logo.svg", "hue": 264, "chroma": 0.18}}'
+check "boot describes the demo product with its brand" json_is "$site/boot.json" 'doc["products"][0] == {"id": "demo", "name": "product.demo.brand", "edition": None, "brand": {"name": "product.demo.brand", "logo": "/brand/demo/logo.svg", "mark": "/brand/demo/mark.svg", "hue": 264, "chroma": 0.18}}'
 check "GET /api/v1/instance is 200 without a session" http_is "$site/instance.json" 200 GET /api/v1/instance
 check "the handshake names the instance id, the version, protocol 1, the demo product, an ed25519 key and the peers and svc features" json_is "$site/instance.json" "doc['instanceId'] == open('$site/lib/instance.id').read().strip() and doc['keel'] == '$version' and doc['protocol'] == 1 and doc['products'] == ['demo'] and doc['publicKey'].startswith('ed25519:MCowBQYDK2VwAyEA') and len(doc['publicKey']) == 68 and 'peers' in doc['features'] and 'svc' in doc['features'] and doc['serviceKinds'] == []"
 check "the instance key is sealed in keel_kv" sql_is "SELECT value->>'alg' FROM keel.keel_kv WHERE key = 'instance_key'" "A256GCM"
@@ -581,6 +581,11 @@ check "GET /brand/demo/logo.svg is 200" http_is "$site/logo-demo.svg" 200 GET /b
 check "the demo's logo route answers the same SVG" cmp -s "$site/logo-demo.svg" products/demo/brand/logo.svg
 check "GET /brand/nothing/logo.svg is 404" http_is "$site/logo-nothing.json" 404 GET /brand/nothing/logo.svg
 check "an unknown product's logo answers not_found" json_is "$site/logo-nothing.json" 'doc["ok"] is False and doc["error"]["key"] == "keel.error.not_found"'
+check "GET /brand/mark.svg is 200" http_is "$site/mark.svg" 200 GET /brand/mark.svg
+check "the effective mark is the demo's SVG" cmp -s "$site/mark.svg" products/demo/brand/mark.svg
+check "the effective mark is served as image/svg+xml no-store" svg_is_served "$site/mark.svg"
+check "GET /brand/demo/mark.svg is 200" http_is "$site/mark-demo.svg" 200 GET /brand/demo/mark.svg
+check "the demo's mark route answers the same SVG" cmp -s "$site/mark-demo.svg" products/demo/brand/mark.svg
 check "ctl settings.brand.set for panel.example" keel_ok "$site/brand-set.json" ctl settings.brand.set host=panel.example name="Panel Example" hue=350 chroma=0.2
 check "settings.brand.set answers the row without a logo" json_is "$site/brand-set.json" 'doc["ok"] is True and doc["data"]["host"] == "panel.example" and doc["data"]["hue"] == 350 and doc["data"]["logo"] is None'
 check "ctl settings.brand.logo uploads the logo of panel.example" keel_ok "$site/brand-logo.json" ctl settings.brand.logo host=panel.example logo="$(cat crates/kernel/assets/keel.svg)"
@@ -981,7 +986,9 @@ check "product disable demo prints demo: disabled" stdout_is "$site/disable.out"
 start_serve bare
 check "a start with an administrator logs no setup link" test -z "$(grep -oE '/setup\?key=kok_' "$serve_log" || true)"
 check "GET /brand/logo.svg without a product is 200" http_is "$site/logo-bare.svg" 200 GET /brand/logo.svg
-check "the effective logo without a product is the kernel's mark" cmp -s "$site/logo-bare.svg" crates/kernel/assets/keel.svg
+check "the effective logo without a product is the kernel's logo" cmp -s "$site/logo-bare.svg" crates/kernel/assets/keel.svg
+check "GET /brand/mark.svg without a product is 200" http_is "$site/mark-bare.svg" 200 GET /brand/mark.svg
+check "the effective mark without a product is the kernel's mark" cmp -s "$site/mark-bare.svg" crates/kernel/assets/mark.svg
 check "GET /brand/demo/logo.svg of the disabled bundle is 200" http_is "$site/logo-demo-bare.svg" 200 GET /brand/demo/logo.svg
 check "the disabled bundle's logo route still answers its asset" cmp -s "$site/logo-demo-bare.svg" products/demo/brand/logo.svg
 check "ctl keel.account.list" keel_ok "$site/accounts.json" ctl keel.account.list
