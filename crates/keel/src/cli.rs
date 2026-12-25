@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use keel_host_agent::exec::{self, Target};
-use keel_host_agent::home;
 use keel_host_agent::{DEFAULT_TEMPLATES, DEFAULT_USER, Policy};
+use keel_host_agent::{home, journal, software};
 use keel_kernel::ctl::{self, Out};
 use keel_kernel::doctor::{self, Layout};
 use keel_kernel::{Config, logging, restart};
@@ -84,6 +84,19 @@ pub(crate) enum Command {
         about = "Run one file operation inside a home as the account agent-exec became; the agent's operations on a home re-execute the binary through this subcommand"
     )]
     AgentHome(AgentHomeArgs),
+    #[command(
+        hide = true,
+        about = "Carry out one software job the agent has written down; the agent starts this subcommand in a transient unit of its own"
+    )]
+    AgentSoftware(AgentSoftwareArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct AgentSoftwareArgs {
+    #[arg(long, default_value = privileged::DEFAULT_POLICY, value_name = "PATH")]
+    pub(crate) policy: PathBuf,
+    #[arg(long, value_name = "ID")]
+    pub(crate) job: String,
 }
 
 #[derive(Debug, Args)]
@@ -444,6 +457,7 @@ impl Runtime {
         let command = match cli.command {
             Command::AgentExec(args) => return Ok(agent_exec(args)),
             Command::AgentHome(args) => return Ok(ExitCode::from(home::serve(&args.args))),
+            Command::AgentSoftware(args) => return Ok(agent_software(args)),
             command => command,
         };
         let executor = tokio::runtime::Builder::new_multi_thread()
@@ -523,6 +537,7 @@ impl Runtime {
                 },
                 Command::AgentExec(args) => Ok(agent_exec(args)),
                 Command::AgentHome(args) => Ok(ExitCode::from(home::serve(&args.args))),
+                Command::AgentSoftware(args) => Ok(agent_software(args)),
                 Command::Ctl(args) => {
                     let socket = match args.socket {
                         Some(socket) => socket,
@@ -910,6 +925,20 @@ fn agent_exec(args: AgentExecArgs) -> ExitCode {
     let error = exec::run(&policy, &target);
     eprintln!("error: {}", describe(&error));
     ExitCode::from(EXIT_CANNOT_EXECUTE)
+}
+
+fn agent_software(args: AgentSoftwareArgs) -> ExitCode {
+    if let Err(error) = journal::init() {
+        eprintln!("error: {}", describe(&error));
+        return ExitCode::from(EXIT_CANNOT_EXECUTE);
+    }
+    match Policy::load(&args.policy) {
+        Ok(policy) => ExitCode::from(software::serve(&policy, &args.job)),
+        Err(error) => {
+            eprintln!("error: {}", describe(&error));
+            ExitCode::from(EXIT_CANNOT_EXECUTE)
+        }
+    }
 }
 
 fn units_line(units: &[String]) -> String {
@@ -1303,6 +1332,26 @@ mod tests {
                 "/var/www/keel-panel-a/y"
             ]
         );
+    }
+
+    #[test]
+    fn agent_software_takes_the_policy_and_the_job_and_nothing_else() {
+        let cli = Cli::try_parse_from([
+            "keel",
+            "agent-software",
+            "--policy",
+            "/tmp/agent.yaml",
+            "--job",
+            "00676c0f2a1b2c3d",
+        ])
+        .unwrap();
+        let Command::AgentSoftware(args) = cli.command else {
+            panic!("expected agent-software");
+        };
+        assert_eq!(args.policy, PathBuf::from("/tmp/agent.yaml"));
+        assert_eq!(args.job, "00676c0f2a1b2c3d");
+        assert!(Cli::try_parse_from(["keel", "agent-software"]).is_err());
+        assert!(Cli::try_parse_from(["keel", "agent-software", "--job", "1", "php-gd"]).is_err());
     }
 
     #[test]

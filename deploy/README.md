@@ -231,6 +231,9 @@ sent SIGTERM and SIGKILL, summed over the rounds, and the number of rounds:
   and never as a pattern or a trailing `+` or `-` action, and only for the packages listed under
   `packages.allow`: a request naming another package is refused with `host.error.policy` before
   any tool runs, and a policy without the section allows no package;
+- `host.software.*` over a catalogue built into the agent, today the modules of PHP: the agent writes
+  a job into `/var/lib/keel-software`, a directory of root with mode `0700`, and starts the transient
+  unit `keel-software` that installs or removes the packages and outlives a restart of the panel;
 - `host.cron.*` writing the product's drop-ins under `/etc/cron.d`, whose jobs run an entry of
   `exec_allow` as `keel` or as the product's own users;
 - `host.quota.*` over `setquota` and `repquota`, answering `host.error.unavailable` on a host
@@ -262,14 +265,14 @@ outcome. The limits are the `timeouts` section: `default_seconds`, 120 when the 
 missing, and `tools`, a map from a tool to its own seconds. A tool is named as the policy names it:
 a check such as `nginx.test`, an entry of `exec_allow` such as `certbot`, or one of the tools the
 agent runs, `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`,
-`apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill` and `keel`; a name the policy
+`apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill`, `keel` and `systemd_run`; a name the policy
 does not know, a limit of zero and one over 86400 seconds are refused when the policy is read. The
 limit holds for each process, so an operation that runs several may take their sum. The release
 ships:
 
 | Tool | Seconds | Used by |
 |---|---|---|
-| `apt_get` | 1800 | `host.pkg.install`, `host.pkg.remove`, `host.pkg.refresh` |
+| `apt_get` | 1800 | `host.pkg.install`, `host.pkg.remove`, `host.pkg.refresh`, and the job of `host.software.*`, which takes at least 1800 seconds |
 | `certbot` | 600 | `host.exec` of the entry `certbot` |
 | `keel` | 600 | `host.home.*`, the helper that lists, reads and writes a hosting user's files for the file manager |
 | `mariadb` | 3600 | the statements and the `import` of `mariadb.exec` |
@@ -294,11 +297,13 @@ limit can leave work half-applied: a killed `apt-get` may need `dpkg --configure
 `agent.yaml` is the operator's file: the installer writes it from the release's
 `deploy/agent.yaml` with the allotted `uid_range`, keeps an existing one, and an update never
 touches it. Its shared keys are `uid_range`, `file_roots`, `services`, `checks`, `exec_allow`,
-`timeouts` and `packages`; under `products`, one section per product id carries `user_prefix`,
+`timeouts`, `packages` and `software`; under `products`, one section per product id carries `user_prefix`,
 `drop_in_prefix` and `classes`. `packages: { allow: [...] }` lists the packages `host.pkg.*` may
 install, remove or read, and the release lists exactly those `install.sh` installs: `curl`,
 `ca-certificates`, `openssl`, `zstd`, `postgresql`, `bind9`, `bind9-utils`, `bind9-dnsutils` and the
-packages of `panel` named above. The file has no secret and travels verbatim in the support
+packages of `panel` named above. `software: { allow: [...] }` lists the programs `host.software.*`
+may change; a file without the key allows all of them while its `packages` are a list a release
+shipped, and otherwise only those whose packages it names. The file has no secret and travels verbatim in the support
 bundle.
 
 ## Running KeelDNS
