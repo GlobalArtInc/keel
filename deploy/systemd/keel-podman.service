@@ -1,0 +1,27 @@
+[Unit]
+Description=Podman for the containers of keel
+Documentation=https://github.com/GlobalArtInc/keel
+After=network-online.target keel-containers.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=root
+Group=root
+Environment=REGISTRY_AUTH_FILE=/run/keel-containers/empty-auth.json
+RuntimeDirectory=keel-containers
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+ExecStartPre=/bin/sh -c 'umask 077 && echo "{}" >/run/keel-containers/empty-auth.json'
+ExecStart=/usr/bin/podman system service --time=0 unix:///run/keel-containers/podman.sock
+ExecStartPost=/bin/sh -c 'for i in $(seq 100); do [ -S /run/keel-containers/podman.sock ] && exec chmod 0600 /run/keel-containers/podman.sock; sleep 0.1; done; exit 1'
+WorkingDirectory=/
+KillMode=process
+Delegate=yes
+Restart=always
+RestartSec=2
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target

@@ -2337,13 +2337,21 @@ dependencies = [
 name = "keel-containers"
 version = "0.8.0-rc.4"
 dependencies = [
+ "clap",
  "keel",
+ "keel-containers-agent",
  "keel-containers-core",
+ "keel-containers-engine",
+ "keel-containers-rules",
  "keel-containers-servers",
  "keel-containers-stacks",
  "keel-host",
  "keel-system",
  "keel-testkit",
+ "rustix",
+ "saphyr-parser",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]

@@ -1,4 +1,11 @@
+mod command;
+mod section;
+mod service;
+mod setup;
+
 use keel::prelude::*;
+
+pub use command::COMMAND;
 
 pub const LOGO: &str = "product.containers.logo";
 pub const MARK: &str = "product.containers.mark";

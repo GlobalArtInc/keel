@@ -251,6 +251,13 @@ pub(crate) fn goes_on(operation: &Operation) -> bool {
     Change::of(operation).is_some() && operation.step.is_some()
 }
 
+pub(crate) fn is_driven(operation: &Operation) -> bool {
+    matches!(
+        Step::of(operation),
+        Ok(Step::Stop | Step::Rename | Step::Create | Step::Start)
+    )
+}
+
 fn broken() -> Refused {
     Refused::new("containers.failed.state").with("message", "the change has lost its containers")
 }

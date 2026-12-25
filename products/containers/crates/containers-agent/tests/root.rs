@@ -3,9 +3,12 @@ use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use keel_containers_agent::{Error, Folders, Host, Inside, Remap, Store};
+use keel_containers_agent::{
+    Error, Folders, Host, Inside, Machine, Program, Programs, Remap, Store, System,
+};
 use keel_containers_rules::names::{AdoptedName, Folder, Name};
 use keel_containers_rules::policy::Policy;
+use keel_containers_rules::ports::{Port, Published, TABLE};
 use serde_json::json;
 
 const STRANGER: u32 = 1000;
@@ -83,4 +86,34 @@ fn a_directory_of_a_stranger_is_neither_a_state_nor_a_way_to_a_folder() {
         command.as_deref(),
         Some("chown root:root /opt/app && chmod go-w /opt/app")
     );
+}
+
+#[test]
+#[ignore = "needs root"]
+fn the_kernel_takes_the_table_and_a_new_one_replaces_it_whole() {
+    let policy = json!({
+        "site_address": "10.20.0.5",
+        "panel_addresses": ["10.20.0.1", "10.20.0.2", "fd00::1"],
+    });
+    let policy = Policy::parse(&policy).unwrap();
+    let port = |address: &str, protocol: &str| -> Published {
+        let port: Port = serde_json::from_value(json!({
+            "address": address, "server_port": 18080, "container_port": 80, "protocol": protocol,
+        }))
+        .unwrap();
+        port.published(&policy)
+    };
+    let nft = |args: &[&str]| Programs::default().run(Program::Nft, args, None).unwrap();
+    let machine = Machine::new(policy.clone(), "/");
+    assert!(!machine.has_guards().unwrap());
+    machine
+        .guard_ports(&[port("10.20.0.5", "tcp"), port("10.20.0.5", "udp")])
+        .unwrap();
+    assert!(machine.has_guards().unwrap());
+    machine.guard_ports(&[port("10.20.0.5", "udp")]).unwrap();
+    let kept = nft(&["list", "table", "inet", TABLE]).whole().unwrap().out;
+    assert_eq!(kept.matches("udp dport 18080").count(), 2, "{kept}");
+    assert!(!kept.contains("tcp dport"), "{kept}");
+    assert!(kept.contains("127.0.0.0/8"), "{kept}");
+    assert!(nft(&["delete", "table", "inet", TABLE]).is_success());
 }

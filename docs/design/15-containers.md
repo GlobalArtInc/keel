@@ -350,6 +350,7 @@ catches it there.
 | `next.json` | the number of the next container and the place in the ranges to look from. Numbers are never given twice |
 | `touched.json` | the volumes and folders of section 6 |
 | `ops/<op>.json` | the operation, the mark of its arguments, the step, the outcome. Kept for 7 days |
+| `watch.json` | what the service keeps: the boot it has seen, the containers it still has to start after that boot, the problems it found |
 | `files/` | section 8; `files/<owner>/index.json` says which name of the owner is which file |
 | `key` | 32 random bytes, `0600`: the key of the marks of section 8 |
 
@@ -382,6 +383,17 @@ It, and not the restart policy of the engine, decides what starts after a reboot
   1, 2, 5, 10 and 30 seconds; the pass every 30 seconds remains as a backstop. The service carries
   out the `restart` field of the description (`no`, `on-failure`, `always`). Foreign policies are
   not changed.
+- After a reboot of the server every container with `want: running` is started once, whatever its
+  `restart` says; from then on `restart` decides. A reboot is recognised by the `boot_id` of the
+  kernel, so a restart of the service alone starts nothing a second time.
+- The service continues an update from its check onwards at once. The steps before the check belong
+  to the agent that began them: the service takes them over when nothing has moved for 60 seconds,
+  or at once after a reboot.
+- When `nft` refuses the rules, the service does not report ready and containers with ports do not
+  start. A record that cannot be read leaves the table in place as it is.
+- While the server shuts down or the engine is being stopped, nothing is started.
+- The service is part of `keel-privileged.service`: a Keel update restarts both, and the containers
+  run on.
 - The agent and the service share an `flock` on the state directory. A Keel update stops no
   container.
 - It is a `.service` and not a timer: a Keel update carries over only `.service` and `.path` units.
@@ -538,7 +550,11 @@ violator.
 server. It installs Podman from Debian when there is no engine, adds the section (a copy of the
 previous file, a check by loading the policy, then the replacement), asks about `shared_ids` when it
 finds Docker, and sets up the services. The installation of a remote server runs the same. Nothing
-is added to `packages.allow`: the panel does not install engines.
+is added to `packages.allow`: the panel does not install engines. `--check` shows what would be
+changed. Without a terminal the answers are the keys `--engine=docker|podman`, asked when both are
+installed, and `--shared-ids=refuse|accept`. A repeat changes only what is missing. The section is
+put in as text, so every other byte of the file stays; a file laid out in another way is refused with
+the lines to add by hand.
 
 The question it asks about Docker: the user numbers of containers and server are shared; may the
 panel create containers? A break-in into the panel then equals root on this server. "Yes" writes

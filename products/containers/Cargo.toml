@@ -10,12 +10,20 @@ repository.workspace = true
 [lib]
 
 [dependencies]
+clap = { workspace = true }
 keel = { workspace = true }
+keel-containers-agent = { workspace = true }
 keel-containers-core = { workspace = true }
+keel-containers-engine = { workspace = true }
+keel-containers-rules = { workspace = true }
 keel-containers-servers = { workspace = true }
 keel-containers-stacks = { workspace = true }
 keel-host = { workspace = true }
+rustix = { workspace = true }
+saphyr-parser = { workspace = true }
+thiserror = { workspace = true }
 
 [dev-dependencies]
 keel-system = { workspace = true, features = ["audit", "cron", "tasks"] }
 keel-testkit = { workspace = true }
+tempfile = { workspace = true }

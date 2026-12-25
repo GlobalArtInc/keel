@@ -17,4 +17,12 @@ pub trait System: Send + Sync {
     fn guard_ports(&self, published: &[Published]) -> Result<(), String>;
 
     fn restart_engine(&self, engine: Kind) -> Result<(), String>;
+
+    fn has_guards(&self) -> Result<bool, String> {
+        Ok(false)
+    }
+
+    fn is_going_down(&self, _engine: Kind) -> Result<bool, String> {
+        Ok(false)
+    }
 }

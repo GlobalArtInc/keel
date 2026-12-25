@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use keel_host_agent::exec::{self, Target};
 use keel_host_agent::home;
 use keel_host_agent::{DEFAULT_TEMPLATES, DEFAULT_USER, Policy};
@@ -424,12 +424,25 @@ impl Runtime {
         I: IntoIterator<Item = T>,
         T: Into<OsString> + Clone,
     {
-        let cli = match Cli::try_parse_from(args) {
+        let mut known = Cli::command();
+        for command in &self.commands {
+            known = known.subcommand(command.clap());
+        }
+        let wrong = |error: clap::Error| {
+            let _ = error.print();
+            ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2))
+        };
+        let matches = match known.try_get_matches_from_mut(args) {
+            Ok(matches) => matches,
+            Err(error) => return wrong(error),
+        };
+        let mut commands = self.commands.iter();
+        if let Some(code) = commands.find_map(|command| command.answer(&matches)) {
+            return code;
+        }
+        let cli = match Cli::from_arg_matches(&matches) {
             Ok(cli) => cli,
-            Err(error) => {
-                let _ = error.print();
-                return ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2));
-            }
+            Err(error) => return wrong(error.format(&mut known)),
         };
         match self.execute(cli) {
             Ok(code) => code,
@@ -963,6 +976,8 @@ async fn signals() {
 
 #[cfg(test)]
 mod tests {
+    use crate::command::Command as ProductCommand;
+
     use super::*;
 
     #[test]
@@ -1469,5 +1484,24 @@ mod tests {
         assert_eq!(code, ExitCode::from(2));
         let help = Runtime::new().run_from(["keel", "--version"]);
         assert_eq!(help, ExitCode::SUCCESS);
+    }
+
+    #[test]
+    fn a_command_of_a_product_gets_its_arguments_as_they_are() {
+        static ECHO: ProductCommand = ProductCommand {
+            name: "echo",
+            about: "Count the arguments",
+            run: |args| match args.iter().map(|arg| arg.to_str()).collect::<Vec<_>>()[..] {
+                [Some("setup"), Some("--check"), Some("--help")] => ExitCode::from(7),
+                _ => ExitCode::from(8),
+            },
+        };
+        let run = |args: &[&str]| Runtime::new().command(&ECHO).run_from(args.to_vec());
+        assert_eq!(
+            run(&["keel", "echo", "setup", "--check", "--help"]),
+            ExitCode::from(7)
+        );
+        assert_eq!(run(&["keel", "echo"]), ExitCode::from(8));
+        assert_eq!(run(&["keel", "nothing"]), ExitCode::from(2));
     }
 }

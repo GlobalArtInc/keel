@@ -21,6 +21,7 @@ use keel_sdk::types::Id;
 use keel_sdk::{ModuleDef, ProductManifest};
 
 use crate::VERSION;
+use crate::command::Command;
 use crate::error::Error;
 use crate::notify::Notifier;
 
@@ -31,6 +32,7 @@ const RESTART_TASK_POLL: Duration = Duration::from_millis(100);
 pub struct Runtime {
     pub(crate) modules: Vec<&'static ModuleDef>,
     pub(crate) products: Vec<&'static ProductManifest>,
+    pub(crate) commands: Vec<&'static Command>,
     pub(crate) frontend: Option<Frontend>,
 }
 
@@ -64,6 +66,11 @@ impl Runtime {
 
     pub fn product(mut self, bundle: &'static ProductManifest) -> Self {
         self.products.push(bundle);
+        self
+    }
+
+    pub fn command(mut self, command: &'static Command) -> Self {
+        self.commands.push(command);
         self
     }
 
