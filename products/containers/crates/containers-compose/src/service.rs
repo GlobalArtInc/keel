@@ -14,7 +14,8 @@ use crate::tree::{Body, Key, Node};
 use crate::value::Value;
 use crate::words::{self, WordFault};
 use crate::{
-    ALIAS_LIMIT, NETWORK_LIMIT, PORT_LIMIT, VALUE_LIMIT, VARIABLE_LIMIT, mounts, ports, scalar,
+    ALIAS_LIMIT, ENV_FILE_LIMIT, ITEM_LIMIT, NETWORK_LIMIT, PORT_LIMIT, SERVICE_LIMIT, VALUE_LIMIT,
+    VARIABLE_LIMIT, mounts, ports, scalar,
 };
 
 const KEYS: &[&str] = &[
@@ -365,6 +366,9 @@ fn read_simple(
         "cap_add" => service.capabilities = read_capabilities(reader, name, value),
         "cap_drop" => service.cap_drop = read_capabilities(reader, name, value),
         "security_opt" => {
+            if !reader.within(name, value, ITEM_LIMIT) {
+                return;
+            }
             for item in reader.items(name, value) {
                 if let Some(option) = reader.text(name, item) {
                     if option == "no-new-privileges:true" {
@@ -426,7 +430,7 @@ fn read_scale(reader: &mut Reader<'_>, field: &'static str, node: &Node) {
 }
 
 fn read_command(reader: &mut Reader<'_>, field: &'static str, node: &Node) -> Option<Vec<Value>> {
-    if node.is_null() {
+    if node.is_null() || !reader.within(field, node, ITEM_LIMIT) {
         return None;
     }
     if let Body::List(items) = &node.body {
@@ -447,6 +451,10 @@ fn read_command(reader: &mut Reader<'_>, field: &'static str, node: &Node) -> Op
     }
     let (why, near) = match words::split(&resolved) {
         Ok(words) if words.is_empty() => return empty_command(reader, field, node.at),
+        Ok(words) if words.len() > ITEM_LIMIT => {
+            reader.too_many_items(field, node.at, ITEM_LIMIT);
+            return None;
+        }
         Ok(words) => return Some(words),
         Err(WordFault::FromVariable) => (Why::AmbiguousCommand, String::new()),
         Err(WordFault::Unclosed) => (Why::BadCommand, String::new()),
@@ -573,6 +581,9 @@ fn read_environment(reader: &mut Reader<'_>, node: &Node, service: &mut Service)
 }
 
 fn read_labels(reader: &mut Reader<'_>, node: &Node, service: &mut Service) {
+    if !reader.within("labels", node, ITEM_LIMIT) {
+        return;
+    }
     for pair in pairs(reader, "labels", node) {
         if pair.name.is_empty()
             || pair.name.len() > 255
@@ -608,6 +619,12 @@ fn read_env_files(reader: &mut Reader<'_>, node: &Node, service: &mut Service) {
         Body::List(items) => items.iter().map(|item| &**item).collect(),
         _ => vec![node],
     };
+    if let Some(item) = items.get(ENV_FILE_LIMIT) {
+        reader.refusals.push(
+            Refusal::new(item.at, Why::TooManyEnvFiles).with("limit", ENV_FILE_LIMIT.to_string()),
+        );
+        return;
+    }
     for item in items {
         let Some((at, name, required)) = env_file(reader, item) else {
             continue;
@@ -904,6 +921,9 @@ fn read_dependencies(
     node: &Node,
     service: &mut Service,
 ) {
+    if !reader.within("depends_on", node, SERVICE_LIMIT) {
+        return;
+    }
     let mut wanted: Vec<(Place, String, Condition)> = Vec::new();
     match &node.body {
         Body::List(items) => {
@@ -1015,6 +1035,9 @@ fn read_health(reader: &mut Reader<'_>, node: &Node) -> Option<Health> {
 }
 
 fn read_test(reader: &mut Reader<'_>, node: &Node) -> Option<Vec<Value>> {
+    if !reader.within("test", node, ITEM_LIMIT) {
+        return None;
+    }
     let Body::List(items) = &node.body else {
         let command = reader.value("test", node)?;
         return Some(vec![Value::plain("CMD-SHELL"), command]);
@@ -1102,6 +1125,9 @@ fn drop_all(service: &mut Service) {
 
 fn read_capabilities(reader: &mut Reader<'_>, field: &'static str, node: &Node) -> Vec<String> {
     let mut out = Vec::new();
+    if !reader.within(field, node, ITEM_LIMIT) {
+        return out;
+    }
     let mut seen = HashSet::new();
     for item in reader.items(field, node) {
         let found = reader.checked(field, item, Why::BadName, |text| {

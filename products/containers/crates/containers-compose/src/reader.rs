@@ -10,7 +10,7 @@ use crate::stack::{
 use crate::substitute::{Fault, Layer, Resolved, substitute};
 use crate::tree::{self, Body, Key, Node, Style};
 use crate::value::Value;
-use crate::{FILE_LIMIT, SERVICE_LIMIT, TEXT_LIMIT, VALUE_LIMIT, order, service};
+use crate::{FILE_LIMIT, ITEM_LIMIT, SERVICE_LIMIT, TEXT_LIMIT, VALUE_LIMIT, order, service};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Variable {
@@ -187,6 +187,26 @@ impl<'a> Reader<'a> {
                 &[]
             }
         }
+    }
+
+    pub fn within(&mut self, field: &'static str, node: &Node, limit: usize) -> bool {
+        let over = match &node.body {
+            Body::List(items) => items.get(limit).map(|item| item.at),
+            Body::Map(entries) => entries.get(limit).map(|(key, _)| key.at),
+            Body::Scalar { .. } => None,
+        };
+        if let Some(at) = over {
+            self.too_many_items(field, at, limit);
+        }
+        over.is_none()
+    }
+
+    pub fn too_many_items(&mut self, field: &'static str, at: Place, limit: usize) {
+        self.refusals.push(
+            Refusal::new(at, Why::TooManyItems)
+                .with("field", field)
+                .with("limit", limit.to_string()),
+        );
     }
 
     pub fn not_a(&mut self, field: &'static str, node: &Node, expected: &'static str) {
@@ -588,6 +608,9 @@ impl<'a> Reader<'a> {
         let Some(node) = node else {
             return Vec::new();
         };
+        if !self.within(field, node, ITEM_LIMIT) {
+            return Vec::new();
+        }
         let mut out = Vec::new();
         for (key, node) in self.entries(field, node) {
             if key.name.starts_with("x-") {
@@ -648,7 +671,7 @@ impl<'a> Reader<'a> {
         let field = section.as_str();
         let secret = section == Section::Secrets;
         let mut out = BTreeMap::new();
-        let Some(node) = node else {
+        let Some(node) = node.filter(|node| self.within(field, node, ITEM_LIMIT)) else {
             return out;
         };
         for (key, node) in self.entries(field, node) {

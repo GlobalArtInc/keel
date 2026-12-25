@@ -283,6 +283,8 @@ fn every_reason_has_a_case() {
             "too_many_refusals",
             "not_text",
             "too_many_open_files",
+            "too_many_env_files",
+            "too_many_items",
             "image_from_variable",
             "image_shared",
             "no_image_here",
@@ -899,6 +901,63 @@ fn a_hostile_env_file_ends_quickly() {
         assert!(refusals.iter().any(|refusal| refusal.key == key), "{key}");
     }
     assert!(started.elapsed() < Duration::from_secs(20));
+}
+
+#[test]
+fn every_list_has_a_limit() {
+    let started = Instant::now();
+    let list = |count: usize| -> String {
+        let items: Vec<String> = (0..count).map(|n| format!("{n:x}")).collect();
+        items.join(",")
+    };
+    let map = |count: usize| -> String { (0..count).map(|n| format!("k{n}: ,")).collect() };
+    let mut cases = vec![(
+        "too_many_env_files",
+        app(&format!("    env_file: [{}]\n", list(40_000))),
+    )];
+    cases.push((
+        "too_many_env_files",
+        app(&format!("    env_file: [{}]\n", list(33))),
+    ));
+    for (key, limit) in [
+        ("depends_on", 64),
+        ("cap_add", 256),
+        ("cap_drop", 256),
+        ("labels", 256),
+        ("command", 256),
+        ("entrypoint", 256),
+        ("security_opt", 256),
+    ] {
+        for count in [limit + 1, 40_000] {
+            let text = app(&format!("    {key}: [{}]\n", list(count)));
+            cases.push(("too_many_items", text));
+        }
+    }
+    let words = "a ".repeat(257);
+    cases.push(("too_many_items", app(&format!("    command: {words}\n"))));
+    let test = format!("    healthcheck: {{test: [CMD, {}]}}\n", list(256));
+    cases.push(("too_many_items", app(&test)));
+    for section in ["volumes", "networks", "configs", "secrets"] {
+        let text = app(&format!("{section}: {{{}}}\n", map(257)));
+        cases.push(("too_many_items", text));
+    }
+    for (key, text) in cases {
+        assert!(text.len() <= FILE_LIMIT);
+        let refusals = read_with(&text, false).unwrap_err();
+        let key = format!("containers.compose.{key}");
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+        assert_eq!(refusals[0].key, key);
+    }
+    let files: Vec<String> = (0..32).map(|n| format!("e{n}")).collect();
+    let files: Vec<StoredFile<'_>> = files.iter().map(|name| stored(name, "", false)).collect();
+    let names: Vec<&str> = files.iter().map(|file| file.name).collect();
+    let text = app(&format!(
+        "    env_file: [{}]\n    command: [{}]\n",
+        names.join(","),
+        "a,".repeat(256)
+    ));
+    assert!(read_files(&text, &files).is_ok());
+    assert!(started.elapsed() < Duration::from_secs(10));
 }
 
 #[test]

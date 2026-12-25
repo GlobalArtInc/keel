@@ -43,5 +43,7 @@ pub const MOUNT_LIMIT: usize = 100;
 pub const PORT_LIMIT: usize = 100;
 pub const NETWORK_LIMIT: usize = 32;
 pub const ALIAS_LIMIT: usize = 64;
+pub const ENV_FILE_LIMIT: usize = 32;
+pub const ITEM_LIMIT: usize = 256;
 pub const VARIABLE_LIMIT: usize = 500;
 pub const VALUE_LIMIT: usize = 32 * 1024;

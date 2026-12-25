@@ -156,6 +156,8 @@ reasons! {
     TooLarge => "too_large",
     TooLong => "too_long",
     TooManyAliases => "too_many_aliases",
+    TooManyEnvFiles => "too_many_env_files",
+    TooManyItems => "too_many_items",
     TooManyMounts => "too_many_mounts",
     TooManyNetworks => "too_many_networks",
     TooManyNodes => "too_many_nodes",
