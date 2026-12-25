@@ -1,7 +1,7 @@
 import type { Routes } from '@angular/router';
 import type { TaskRow } from '@globalart/keel/client';
 import type { Boot, Choices, HomePayload } from '@globalart/keel/meta';
-import { SCREEN_PATH } from '@globalart/keel/renderer';
+import { KeelScreenComponent, SCREEN_PATH } from '@globalart/keel/renderer';
 import {
   ACCOUNT_ID,
   KEEL_BOOT,
@@ -15,7 +15,7 @@ import {
   withKeel,
   type CannedAnswer,
 } from '@globalart/keel/testing';
-import { moduleMetadata, type Meta, type StoryObj } from '@storybook/angular';
+import { applicationConfig, moduleMetadata, type Meta, type StoryObj } from '@storybook/angular';
 import { of } from 'rxjs';
 import { expect, screen, userEvent, waitFor, within } from 'storybook/test';
 import { KeelHomeComponent } from './home/home.component';
@@ -23,6 +23,8 @@ import { KeelLayoutComponent } from './layout/layout.component';
 import { KeelLoginComponent } from './login/login.component';
 import { KeelSetupComponent } from './login/setup.component';
 import { screenRoutes } from './routes';
+import { TOTP_ENROLL } from './security/totp';
+import { provideKeelShellViews } from './views';
 
 interface ShellArgs {
   screen: 'layout' | 'login' | 'setup';
@@ -722,5 +724,101 @@ export const SectionsNarrow: Story = {
     }
     await expect(strip.scrollWidth).toBeGreaterThan(strip.clientWidth);
     await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+  },
+};
+
+const SECURITY_CALLS: Record<string, CannedAnswer> = {
+  ...CALLS,
+  'auth.address.get': okEnvelope({
+    principal: '01J8A0000000000000000000B1',
+    value: 'root@example.com',
+    verified: true,
+    verifiedAt: '2026-12-24T10:00:00Z',
+  }),
+  'auth.identity.overview': okEnvelope({
+    editable: true,
+    password: { set: true, changedAt: '2026-12-24T10:00:00Z' },
+    passkeys: {
+      offered: true,
+      items: [
+        {
+          id: '01J8A0000000000000000000K1',
+          name: 'MacBook Pro',
+          createdAt: '2026-12-25T10:00:00Z',
+          usable: true,
+        },
+      ],
+    },
+    methods: [
+      {
+        id: '01J8A0000000000000000000G1',
+        kind: 'google',
+        name: 'Google',
+        enabled: true,
+        trusted: false,
+        identity: {
+          id: '01J8A0000000000000000000I1',
+          label: 'admin@example.com',
+          createdAt: '2026-12-24T10:00:00Z',
+        },
+      },
+      {
+        id: '01J8A0000000000000000000G2',
+        kind: 'github',
+        name: 'GitHub',
+        enabled: true,
+        trusted: false,
+      },
+      {
+        id: '01J8A0000000000000000000G3',
+        kind: 'oidc',
+        name: 'Example SSO',
+        enabled: true,
+        trusted: false,
+      },
+    ],
+  }),
+};
+
+function withFactor(boot: Boot): Boot {
+  return boot.principal ? { ...boot, principal: { ...boot.principal, totp: true } } : boot;
+}
+
+export const Security: Story = {
+  decorators: [
+    applicationConfig({ providers: [provideKeelShellViews()] }),
+    withKeel({
+      boot: withFactor(KEEL_BOOT.one),
+      calls: SECURITY_CALLS,
+      routes: routesTo(TOTP_ENROLL),
+    }),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByText('admin@example.com, linked Dec 24, 2026');
+    await expect(canvas.getByRole('button', { name: 'Unlink' })).toBeInTheDocument();
+    await expect(canvas.getAllByRole('button', { name: 'Link' })).toHaveLength(2);
+    await expect(canvas.getByRole('button', { name: 'Remove MacBook Pro' })).toBeInTheDocument();
+    await expect(canvas.getByRole('button', { name: 'Disable' })).toBeInTheDocument();
+  },
+};
+
+export const SecurityNarrow: Story = {
+  decorators: [
+    moduleMetadata({ imports: [KeelScreenComponent] }),
+    applicationConfig({ providers: [provideKeelShellViews()] }),
+    withKeel({ boot: withFactor(KEEL_BOOT.one), calls: SECURITY_CALLS }),
+  ],
+  render: () => ({
+    template: `<div style="width: 366px"><keel-screen func="${TOTP_ENROLL}" /></div>`,
+  }),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByText('admin@example.com, linked Dec 24, 2026');
+    const rows = [...canvasElement.querySelectorAll<HTMLElement>('keel-security-row')];
+    await expect(rows).toHaveLength(6);
+    for (const row of rows) {
+      await expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth);
+    }
   },
 };

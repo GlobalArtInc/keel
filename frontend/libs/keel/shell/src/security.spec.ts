@@ -1,22 +1,35 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { getDebugNode } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import {
+  AUTH_IDENTITY_LINK,
+  AUTH_IDENTITY_OVERVIEW,
+  AUTH_IDENTITY_UNLINK,
+  AUTH_PASSKEY_ADD,
+  AUTH_PASSKEY_BEGIN,
+  AUTH_PASSKEY_DELETE,
   KeelBoot,
   KeelClient,
   KeelI18n,
   type Catalogue,
   type Fetched,
+  type IdentityOverview,
+  type OwnMethod,
 } from '@globalart/keel/client';
 import type { Boot, Descriptor, Envelope, Messages } from '@globalart/keel/meta';
-import { KeelScreenComponent, injectKeelViews } from '@globalart/keel/renderer';
+import { KEEL_OPEN_EXTERNAL, KeelScreenComponent, injectKeelViews } from '@globalart/keel/renderer';
 import {
   ADDRESS_GET,
   ADDRESS_SET,
+  ATTEMPT_LIFE_MS,
+  ATTEMPT_PREFIX,
+  KEEL_PAGE_ADDRESS,
   KeelSecurityComponent,
   KeelSettingsValueComponent,
+  KeelSignInState,
   PASSWORD_SET,
   SHELL_VIEWS,
   TOTP_CONFIRM,
@@ -28,6 +41,7 @@ import {
   provideKeelShellViews,
   qrOf,
   viewBoxOf,
+  type KeelOwnerConfirmComponent,
 } from '@globalart/keel/shell';
 import { KeelMockClient } from '@globalart/keel/testing';
 import { PhxModalService, PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
@@ -67,6 +81,40 @@ const ADDRESS = snapshot(ADDRESS_SET, 'user');
 const PRINCIPAL_ID = '01J9Q3W6B1R8N5X2K4T7M0V9A1';
 const NO_ADDRESS = { principal: PRINCIPAL_ID, value: null, verified: false, verifiedAt: null };
 
+const DAY = '2026-12-24T10:00:00Z';
+const GOOGLE: OwnMethod = {
+  id: 'm-google',
+  kind: 'google',
+  name: 'Google',
+  enabled: true,
+  trusted: false,
+  identity: { id: 'i-google', label: '<img src=x onerror=alert(1)>', createdAt: DAY },
+};
+const GITHUB: OwnMethod = {
+  id: 'm-github',
+  kind: 'github',
+  name: 'GitHub',
+  enabled: true,
+  trusted: false,
+};
+const SSO: OwnMethod = {
+  id: 'm-sso',
+  kind: 'oidc',
+  name: 'Example SSO',
+  enabled: false,
+  trusted: true,
+  identity: { id: 'i-sso', label: null, createdAt: DAY },
+};
+const APPLE: OwnMethod = {
+  id: 'm-apple',
+  kind: 'apple',
+  name: 'Apple',
+  enabled: false,
+  trusted: false,
+};
+const LAPTOP = { id: 'k-1', name: 'MacBook Pro', createdAt: DAY, usable: true };
+const OLD_KEY = { id: 'k-2', name: 'Old key', createdAt: DAY, usable: false };
+
 const MESSAGES: Messages = {
   menu: { system: 'System' },
   auth: {
@@ -87,6 +135,9 @@ const MESSAGES: Messages = {
     },
     error: {
       code: 'The code is wrong',
+      credentials: 'The login or the password is wrong',
+      own_session: 'Sign in to this login yourself first',
+      passkey_exists: 'This passkey is already added',
       current_required: 'The current password is required',
       totp_enrolled: 'A second factor is already enrolled; disable it first',
     },
@@ -98,6 +149,7 @@ const MESSAGES: Messages = {
     account: { list: { title: 'Accounts' } },
     principal: { list: { title: 'Principals' } },
     product: { list: { title: 'Products' } },
+    confirm: { one: 'Continue with {action}?' },
     action: { save: 'Save', retry: 'Retry', done: '{action} completed', finish: 'Finish' },
     error: { request: '{message} (request {id})', forbidden: 'You are not allowed to do this' },
     shell: {
@@ -110,13 +162,33 @@ const MESSAGES: Messages = {
         logout: 'Log out',
       },
       language: { en: 'English', ru: 'Russian' },
+      reset: { failed: 'The request failed; try again' },
       rail: { notifications: 'Notifications', tasks: 'Tasks', help: 'Help', later: 'Later' },
       security: {
         title: 'Security',
         password: 'Password',
-        password_hint: 'Change the password of your account',
+        ways: 'Ways to sign in',
+        changed: 'Changed {date}',
+        change: 'Change',
+        managed: 'Set by an administrator',
+        passkeys: 'Passkeys',
+        passkey_name: 'Name of the passkey',
+        passkey_added: '{name}, added {date}',
+        passkey_elsewhere: 'added for another address',
+        add: 'Add',
+        add_another: 'Add another',
+        remove: 'Remove',
+        linked: 'Linked {date}',
+        linked_label: '{label}, linked {date}',
+        not_linked: 'Not linked',
+        link: 'Link',
+        unlink: 'Unlink',
+        link_done: '{name} is linked',
+        link_done_as: '{name} ({label}) is linked',
         totp: 'Second factor',
-        enrolled: 'A second factor is enrolled',
+        totp_app: 'Authenticator app',
+        enrolled: 'Asked after every linked service',
+        enrolled_except: 'Asked after every linked service except {names}',
         not_enrolled: 'No second factor is enrolled',
         enroll: 'Set up',
         confirm: 'Confirm',
@@ -139,6 +211,7 @@ function bootWith(totp: boolean): Boot {
   const boot = load<Boot>('boot.json');
   if (boot.principal) {
     boot.principal.totp = totp;
+    boot.principal.lang = 'en';
   }
   return boot;
 }
@@ -162,6 +235,17 @@ function refused(key: string, path?: string): Envelope {
   return error;
 }
 
+function overview(change: Partial<IdentityOverview> = {}): Envelope {
+  const whole: IdentityOverview = {
+    editable: true,
+    password: { set: true, changedAt: DAY },
+    passkeys: { offered: true, items: [] },
+    methods: [GOOGLE, GITHUB],
+    ...change,
+  };
+  return ok(whole);
+}
+
 class SecurityClient extends KeelMockClient {
   current: Boot;
   boots = 0;
@@ -174,7 +258,11 @@ class SecurityClient extends KeelMockClient {
     super({
       boot,
       descriptors: [ENROLL, PASSWORD, ADDRESS],
-      answers: { [ADDRESS_GET]: ok(NO_ADDRESS), ...answers },
+      answers: {
+        [ADDRESS_GET]: ok(NO_ADDRESS),
+        [AUTH_IDENTITY_OVERVIEW]: overview(),
+        ...answers,
+      },
     });
     this.current = boot;
   }
@@ -254,6 +342,33 @@ function submit(form: Element | null): void {
   form.dispatchEvent(new Event('submit'));
 }
 
+function row(element: HTMLElement, kind: string): HTMLElement {
+  const found = element.querySelector<HTMLElement>(`[data-row="${kind}"]`);
+  if (found === null) {
+    throw new Error(`no row ${kind}`);
+  }
+  return found;
+}
+
+function dialog(): HTMLElement {
+  const found = overlay().querySelector<HTMLElement>('phx-modal keel-owner-confirm');
+  if (found === null) {
+    throw new Error('no confirmation dialog');
+  }
+  return found;
+}
+
+function answerConfirm(label: string): void {
+  const button = [...overlay().querySelectorAll<HTMLElement>('phx-confirm button')].find(
+    (entry) => entry.textContent?.trim() === label,
+  );
+  click(button ?? null);
+}
+
+function bytes(...values: number[]): ArrayBuffer {
+  return Uint8Array.from(values).buffer;
+}
+
 function totpSection(element: HTMLElement): HTMLElement | null {
   return element.querySelector('[data-section="totp"]');
 }
@@ -282,7 +397,7 @@ describe('the security page of the shell', () => {
     expect(page?.getAttribute('data-security')).toBe(TOTP_ENROLL);
     expect(element.querySelector('phx-page-header .title__text')?.textContent).toBe('Security');
     expect(totpSection(element)?.getAttribute('data-enrolled')).toBe('false');
-    expect(totpSection(element)?.querySelector('.description')?.textContent).toBe(
+    expect(totpSection(element)?.querySelector('.note')?.textContent).toBe(
       'No second factor is enrolled',
     );
     expect(totpSection(element)?.querySelector('button.disable')).toBeNull();
@@ -327,8 +442,8 @@ describe('the security page of the shell', () => {
     expect(overlay().querySelector('keel-totp-enroll')).toBeNull();
     expect(client.boots).toBe(boots + 1);
     expect(totpSection(element)?.getAttribute('data-enrolled')).toBe('true');
-    expect(totpSection(element)?.querySelector('.description')?.textContent).toBe(
-      'A second factor is enrolled',
+    expect(totpSection(element)?.querySelector('.note')?.textContent).toBe(
+      'Asked after every linked service',
     );
     expect(totpSection(element)?.querySelector('button.enroll')).toBeNull();
     expect(document.body.textContent).not.toContain(CODES[0]);
@@ -398,22 +513,28 @@ describe('the security page of the shell', () => {
     expect(totpSection(element)?.getAttribute('data-enrolled')).toBe('false');
   });
 
-  it('the password form posts auth.password.set { current, password } without the principal field', async () => {
+  it('the password dialog posts auth.password.set { current, password } without the principal field and closes', async () => {
     const client = new SecurityClient(bootWith(false), {
       [PASSWORD_SET]: [
         refused('auth.error.current_required', 'current'),
         ok({ principal: '01J8A0000000000000000000B1' }, 'req-changed'),
       ],
+      [AUTH_IDENTITY_OVERVIEW]: [
+        overview(),
+        overview({ password: { set: true, changedAt: '2026-12-25T10:00:00Z' } }),
+      ],
     });
     const fixture = await render(client);
     const element: HTMLElement = fixture.nativeElement;
-    const section = element.querySelector('[data-section="password"]');
-    expect(element.querySelector('keel-security')?.getAttribute('data-password')).toBe('ready');
-    expect(section?.querySelector('.title')?.textContent).toBe('Password');
-    expect(section?.querySelector('.description')?.textContent).toBe(
-      'Change the password of your account',
-    );
-    const labels = [...(section?.querySelectorAll('phx-form-row .label__text') ?? [])].map(
+    expect(row(element, 'lock').querySelector('.name')?.textContent).toBe('Password');
+    expect(row(element, 'lock').querySelector('.note')?.textContent).toBe('Changed Dec 24, 2026');
+    click(row(element, 'lock').querySelector('button.change'));
+    await settle(fixture);
+    await settle(fixture);
+    const form = overlay().querySelector<HTMLElement>('phx-modal keel-password-change');
+    expect(overlay().querySelector('phx-modal .title')?.textContent).toBe('Change password');
+    expect(form?.getAttribute('data-password')).toBe('ready');
+    const labels = [...(form?.querySelectorAll('phx-form-row .label__text') ?? [])].map(
       (label) => label.textContent,
     );
     expect(labels).toEqual(['Current password', 'New password']);
@@ -421,19 +542,16 @@ describe('the security page of the shell', () => {
       { id: 'main', fields: ['current', 'password'] },
     ]);
 
-    const inputs = section?.querySelectorAll('phx-password input') ?? [];
+    const inputs = form?.querySelectorAll('phx-password input') ?? [];
     type(inputs[1] ?? null, 'correct-horse-battery');
-    click(section?.querySelector('button.save') ?? null);
+    click(form?.querySelector('button.save') ?? null);
     await settle(fixture);
-    expect(client.callsOf(PASSWORD_SET).map((call) => call.params)).toEqual([
-      { current: null, password: 'correct-horse-battery' },
-    ]);
-    expect(section?.querySelector('phx-field-error')?.textContent?.trim()).toBe(
+    expect(form?.querySelector('phx-field-error')?.textContent?.trim()).toBe(
       'The current password is required',
     );
 
     type(inputs[0] ?? null, 'old-password');
-    click(section?.querySelector('button.save') ?? null);
+    click(form?.querySelector('button.save') ?? null);
     await settle(fixture);
     await settle(fixture);
     expect(client.callsOf(PASSWORD_SET).map((call) => call.params)).toEqual([
@@ -443,8 +561,8 @@ describe('the security page of the shell', () => {
     expect(overlay().querySelector('phx-toast')?.textContent).toContain(
       'Change password completed',
     );
-    const fresh = section?.querySelectorAll<HTMLInputElement>('phx-password input') ?? [];
-    expect([...fresh].map((input) => input.value)).toEqual(['', '']);
+    expect(overlay().querySelector('keel-password-change')).toBeNull();
+    expect(row(element, 'lock').querySelector('.note')?.textContent).toBe('Changed Dec 25, 2026');
   });
 
   it('the address panel shows the state of the address, posts auth.address.set { value, current } and says a confirmation mail is on its way', async () => {
@@ -535,5 +653,329 @@ describe('the security page of the shell', () => {
     expect(TestBed.inject(Router).url).toBe(`/f/${TOTP_ENROLL}`);
     expect(element.querySelector('keel-screen')?.getAttribute('data-phase')).toBe('view');
     expect(element.querySelector('keel-security')).not.toBeNull();
+  });
+});
+
+describe('the ways to sign in of the login itself', () => {
+  const leave = jest.fn();
+  const make = jest.fn();
+
+  function open(client: SecurityClient): Promise<ComponentFixture<KeelScreenComponent>> {
+    TestBed.overrideProvider(KEEL_OPEN_EXTERNAL, { useValue: leave });
+    TestBed.overrideProvider(KEEL_PAGE_ADDRESS, {
+      useValue: { origin: 'https://panel.example.com', hostname: 'panel.example.com' },
+    });
+    return render(client);
+  }
+
+  async function send(
+    fixture: ComponentFixture<unknown>,
+    password: string,
+    code: string | null = null,
+  ): Promise<void> {
+    type(dialog().querySelector('phx-password input'), password);
+    if (code !== null) {
+      type(dialog().querySelector('input[autocomplete="one-time-code"]'), code);
+    }
+    submit(dialog().querySelector('form'));
+    await settle(fixture);
+    await settle(fixture);
+  }
+
+  function started(url: string): Envelope {
+    return ok({ url, state: 'st_1', binder: 'bi_1', expiresAt: '2001-01-01T00:00:00Z' });
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+    leave.mockReset();
+    make.mockReset();
+    Object.defineProperty(window, 'PublicKeyCredential', { configurable: true, value: jest.fn() });
+    Object.defineProperty(navigator, 'credentials', {
+      configurable: true,
+      value: { create: make },
+    });
+  });
+
+  afterEach(() => {
+    TestBed.inject(PhxModalService).closeAll();
+    TestBed.inject(PhxToastService).closeAll();
+    TestBed.resetTestingModule();
+    Reflect.deleteProperty(window, 'PublicKeyCredential');
+    Reflect.deleteProperty(navigator, 'credentials');
+  });
+
+  it('the rows keep the order of the server, a label is text, and a disabled service shows only while linked', async () => {
+    const client = new SecurityClient(bootWith(false), {
+      [AUTH_IDENTITY_OVERVIEW]: overview({ methods: [SSO, GITHUB, APPLE, GOOGLE] }),
+    });
+    const fixture = await open(client);
+    const element: HTMLElement = fixture.nativeElement;
+    const rows = [...element.querySelectorAll('[data-section="ways"] [data-row]')].map((entry) => [
+      entry.getAttribute('data-row'),
+      entry.querySelector('.name')?.textContent,
+      entry.querySelector('.note')?.textContent ?? null,
+      entry.querySelector('.action button')?.textContent?.trim() ?? null,
+    ]);
+    expect(rows).toEqual([
+      ['lock', 'Password', 'Changed Dec 24, 2026', 'Change'],
+      ['passkey', 'Passkeys', null, 'Add'],
+      ['oidc', 'Example SSO', 'Linked Dec 24, 2026', 'Unlink'],
+      ['github', 'GitHub', 'Not linked', 'Link'],
+      ['google', 'Google', '<img src=x onerror=alert(1)>, linked Dec 24, 2026', 'Unlink'],
+    ]);
+    expect(element.querySelector('img')).toBeNull();
+  });
+
+  it.each([
+    ['a foreign session', { editable: false }, 'Changed Dec 24, 2026', true],
+    ['a login without a password', { password: { set: false } }, 'Set by an administrator', false],
+  ])('%s may change neither services nor passkeys', async (_case, change, note, told) => {
+    const client = new SecurityClient(bootWith(false), {
+      [AUTH_IDENTITY_OVERVIEW]: overview({
+        passkeys: { offered: true, items: [LAPTOP] },
+        ...change,
+      }),
+    });
+    const fixture = await open(client);
+    const element: HTMLElement = fixture.nativeElement;
+    expect(row(element, 'lock').querySelector('.note')?.textContent).toBe(note);
+    expect(element.querySelector('[data-section="ways"] phx-banner') !== null).toBe(told);
+    for (const kind of ['passkey', 'google', 'github']) {
+      expect(row(element, kind).querySelector('button')).toBeNull();
+    }
+    expect(row(element, 'lock').querySelector('button') !== null).toBe(told);
+  });
+
+  it('the row of the second factor names the linked services that are trusted without a code', async () => {
+    const client = new SecurityClient(bootWith(true), {
+      [AUTH_IDENTITY_OVERVIEW]: overview({ methods: [GOOGLE, SSO, { ...GITHUB, trusted: true }] }),
+    });
+    const fixture = await open(client);
+    expect(totpSection(fixture.nativeElement)?.querySelector('.note')?.textContent).toBe(
+      'Asked after every linked service except Example SSO',
+    );
+  });
+
+  it('linking needs the password and the code, keeps the dialog on a refusal and leaves with an attempt of its own', async () => {
+    const client = new SecurityClient(bootWith(true), {
+      [AUTH_IDENTITY_LINK]: [
+        refused('auth.error.credentials'),
+        refused('auth.error.code', 'code'),
+        started('https://github.example.com/authorize?state=st_1'),
+      ],
+    });
+    const fixture = await open(client);
+    click(row(fixture.nativeElement, 'github').querySelector('button.link'));
+    await settle(fixture);
+    submit(dialog().querySelector('form'));
+    await settle(fixture);
+    await send(fixture, 'old-password');
+    expect(client.callsOf(AUTH_IDENTITY_LINK)).toHaveLength(0);
+
+    await send(fixture, 'old-password', '000000');
+    expect(dialog().querySelector('phx-password phx-field-error')?.textContent).toContain(
+      'The login or the password is wrong',
+    );
+    await send(fixture, 'old-password', '000001');
+    expect(dialog().querySelector('phx-input phx-field-error')?.textContent?.trim()).toBe(
+      'The code is wrong',
+    );
+    expect(leave).not.toHaveBeenCalled();
+
+    const before = Date.now();
+    await send(fixture, 'old-password', '123456');
+    expect(client.callsOf(AUTH_IDENTITY_LINK).at(-1)?.params).toEqual({
+      method: 'm-github',
+      current: 'old-password',
+      code: '123456',
+    });
+    expect(overlay().querySelector('keel-owner-confirm')).toBeNull();
+    expect(leave).toHaveBeenCalledWith('https://github.example.com/authorize?state=st_1');
+    const { until, ...attempt } = JSON.parse(
+      localStorage.getItem(`${ATTEMPT_PREFIX}st_1`) ?? '{}',
+    ) as Record<string, unknown>;
+    expect(attempt).toEqual({
+      binder: 'bi_1',
+      purpose: 'link',
+      method: 'm-github',
+      returnTo: `/f/${TOTP_ENROLL}`,
+    });
+    expect(until).toBeGreaterThanOrEqual(before + ATTEMPT_LIFE_MS);
+  });
+
+  it('an address that is not https is refused in the dialog and nothing is kept', async () => {
+    const client = new SecurityClient(bootWith(false), {
+      [AUTH_IDENTITY_LINK]: started('javascript:alert(1)'),
+    });
+    const fixture = await open(client);
+    click(row(fixture.nativeElement, 'github').querySelector('button.link'));
+    await settle(fixture);
+    await send(fixture, 'old-password');
+    expect(dialog().querySelector('phx-banner')?.textContent).toContain(
+      'The request failed; try again',
+    );
+    expect(leave).not.toHaveBeenCalled();
+    expect(localStorage).toHaveLength(0);
+  });
+
+  it('closing the dialog empties the form and drops the answer that was on its way', async () => {
+    const client = new SecurityClient(bootWith(true), {
+      [AUTH_IDENTITY_LINK]: started('https://github.example.com/authorize'),
+    });
+    const fixture = await open(client);
+    click(row(fixture.nativeElement, 'github').querySelector('button.link'));
+    await settle(fixture);
+    const component = getDebugNode(dialog())?.componentInstance as KeelOwnerConfirmComponent;
+    type(dialog().querySelector('phx-password input'), 'old-password');
+    type(dialog().querySelector('input[autocomplete="one-time-code"]'), '123456');
+    expect(component.form.getRawValue()).toMatchObject({ current: 'old-password', code: '123456' });
+    submit(dialog().querySelector('form'));
+    TestBed.inject(PhxModalService).closeAll();
+    expect(component.form.getRawValue()).toEqual({ name: '', current: '', code: '' });
+    await settle(fixture);
+    await settle(fixture);
+    expect(leave).not.toHaveBeenCalled();
+    expect(localStorage).toHaveLength(0);
+  });
+
+  it('the return from a service is announced once', async () => {
+    const success = jest.spyOn(PhxToastService.prototype, 'success').mockReturnThis();
+    const state = new KeelSignInState();
+    state.leaveLinked({ name: 'GitHub', label: 'octocat' });
+    TestBed.overrideProvider(KeelSignInState, { useValue: state });
+    await open(new SecurityClient(bootWith(false), {}));
+    expect(success.mock.calls).toEqual([['GitHub (octocat) is linked']]);
+    expect(state.takeLinked()).toBeNull();
+    success.mockRestore();
+  });
+
+  it('unlinking and removing a passkey ask first and read the ways again', async () => {
+    const client = new SecurityClient(bootWith(false), {
+      [AUTH_IDENTITY_OVERVIEW]: [
+        overview({ passkeys: { offered: false, items: [LAPTOP, OLD_KEY] } }),
+        overview({
+          passkeys: { offered: false, items: [LAPTOP, OLD_KEY] },
+          methods: [{ ...GOOGLE, identity: null }],
+        }),
+        overview({ passkeys: { offered: false, items: [LAPTOP] } }),
+      ],
+      [AUTH_IDENTITY_UNLINK]: ok({ removed: 1 }),
+      [AUTH_PASSKEY_DELETE]: ok({ deleted: true }),
+    });
+    const fixture = await open(client);
+    const element: HTMLElement = fixture.nativeElement;
+    const keys = (): (string | undefined)[] =>
+      [...row(element, 'passkey').querySelectorAll('.key__text')].map((key) =>
+        key.textContent?.trim(),
+      );
+    expect(keys()).toEqual([
+      'MacBook Pro, added Dec 24, 2026',
+      'Old key, added for another address',
+    ]);
+    expect(row(element, 'passkey').querySelector('button.add')).toBeNull();
+
+    click(row(element, 'google').querySelector('button.unlink'));
+    await settle(fixture);
+    expect(client.callsOf(AUTH_IDENTITY_UNLINK)).toHaveLength(0);
+    answerConfirm('Unlink');
+    await settle(fixture);
+    await settle(fixture);
+    expect(client.callsOf(AUTH_IDENTITY_UNLINK).map((call) => call.params)).toEqual([
+      { id: 'i-google' },
+    ]);
+    expect(row(element, 'google').querySelector('.note')?.textContent).toBe('Not linked');
+
+    click(element.querySelector('[data-passkey="k-2"] button[aria-label="Remove Old key"]'));
+    await settle(fixture);
+    expect(client.callsOf(AUTH_PASSKEY_DELETE)).toHaveLength(0);
+    answerConfirm('Remove');
+    await settle(fixture);
+    await settle(fixture);
+    expect(client.callsOf(AUTH_PASSKEY_DELETE).map((call) => call.params)).toEqual([{ id: 'k-2' }]);
+    expect(keys()).toEqual(['MacBook Pro, added Dec 24, 2026']);
+  });
+
+  it('a passkey is made for this login only, sent as base64url, and a closed prompt is no error', async () => {
+    const begun = ok({
+      challenge: '-_8',
+      rpId: 'panel.example.com',
+      rpName: 'panel.example.com',
+      user: { id: 'AQI', name: 'res1' },
+      algorithms: [-7, -257],
+      exclude: ['AwQ'],
+      timeout: 300_000,
+    });
+    const client = new SecurityClient(bootWith(false), {
+      [AUTH_PASSKEY_BEGIN]: begun,
+      [AUTH_PASSKEY_ADD]: ok({ id: 'k-1', name: 'My key' }),
+      [AUTH_IDENTITY_OVERVIEW]: [
+        overview(),
+        overview({ passkeys: { offered: true, items: [LAPTOP] } }),
+      ],
+    });
+    const fixture = await open(client);
+    const element: HTMLElement = fixture.nativeElement;
+    make
+      .mockRejectedValueOnce(new DOMException('there', 'InvalidStateError'))
+      .mockRejectedValueOnce(new DOMException('closed', 'NotAllowedError'))
+      .mockResolvedValueOnce({
+        rawId: bytes(251, 255),
+        response: { clientDataJSON: bytes(1), getAuthenticatorData: () => bytes(255, 254) },
+      });
+
+    click(row(element, 'passkey').querySelector('button.add'));
+    await settle(fixture);
+    await send(fixture, 'old-password');
+    expect(dialog().querySelector('phx-banner')?.textContent).toContain(
+      'This passkey is already added',
+    );
+    await send(fixture, 'old-password');
+    expect(overlay().querySelector('keel-owner-confirm')).toBeNull();
+    expect(overlay().querySelector('phx-toast')).toBeNull();
+    expect(client.callsOf(AUTH_PASSKEY_ADD)).toHaveLength(0);
+
+    click(row(element, 'passkey').querySelector('button.add'));
+    await settle(fixture);
+    type(dialog().querySelector('phx-input input'), ' My key ');
+    await send(fixture, 'old-password');
+    const { publicKey } = make.mock.lastCall[0] as CredentialCreationOptions;
+    expect(publicKey).toMatchObject({
+      rp: { id: 'panel.example.com', name: 'panel.example.com' },
+      user: { name: 'res1' },
+      pubKeyCredParams: [
+        { type: 'public-key', alg: -7 },
+        { type: 'public-key', alg: -257 },
+      ],
+      authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+      attestation: 'none',
+      timeout: 300_000,
+    });
+    expect([...(publicKey?.challenge as Uint8Array)]).toEqual([251, 255]);
+    expect([...(publicKey?.excludeCredentials?.[0].id as Uint8Array)]).toEqual([3, 4]);
+    expect(client.callsOf(AUTH_PASSKEY_BEGIN).at(-1)?.params).toEqual({ current: 'old-password' });
+    expect(client.callsOf(AUTH_PASSKEY_ADD).map((call) => call.params)).toEqual([
+      { name: 'My key', id: '-_8', clientData: 'AQ', authenticatorData: '__4' },
+    ]);
+    expect(row(element, 'passkey').querySelector('button.add')?.textContent?.trim()).toBe(
+      'Add another',
+    );
+  });
+
+  it('a failed reading offers a retry and leaves the second factor and the address alone', async () => {
+    const client = new SecurityClient(bootWith(true), {
+      [AUTH_IDENTITY_OVERVIEW]: [refused('keel.error.forbidden'), overview()],
+    });
+    const fixture = await open(client);
+    const element: HTMLElement = fixture.nativeElement;
+    expect(element.querySelector('[data-section="ways"] phx-error')?.textContent).toContain(
+      'You are not allowed to do this',
+    );
+    expect(totpSection(element)?.querySelector('button.disable')).not.toBeNull();
+    expect(totpSection(element)?.querySelector('.note')).toBeNull();
+    expect(element.querySelector('[data-address="ready"]')).not.toBeNull();
+    click(element.querySelector('[data-section="ways"] phx-error button'));
+    await settle(fixture);
+    expect(row(element, 'google')).not.toBeNull();
   });
 });

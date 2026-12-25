@@ -6,27 +6,30 @@ import {
   inject,
   signal,
 } from '@angular/core';
-import { KeelBoot, KeelCallError, KeelDescriptors, KeelI18n } from '@globalart/keel/client';
+import { Router } from '@angular/router';
 import {
-  KeelFindingsComponent,
-  KeelPageComponent,
-  SAVE_KEY,
-  buildForm,
-  injectKeelWidgets,
-  unreachable,
-  type KeelForm,
-} from '@globalart/keel/forms';
-import type { CallError, Envelope } from '@globalart/keel/meta';
+  KeelAuth,
+  KeelBoot,
+  KeelDates,
+  KeelI18n,
+  type IdentityOverview,
+  type OwnMethod,
+} from '@globalart/keel/client';
+import { unreachable } from '@globalart/keel/forms';
+import type { Envelope } from '@globalart/keel/meta';
 import {
-  DONE_KEY,
+  CONFIRM_ONE_KEY,
+  KEEL_OPEN_EXTERNAL,
   RETRY_KEY,
   describeError,
   injectKeelViewContext,
 } from '@globalart/keel/renderer';
 import {
+  PhxBannerComponent,
   PhxButtonComponent,
+  PhxConfirmService,
   PhxErrorComponent,
-  PhxFormButtonsComponent,
+  PhxIconButtonComponent,
   PhxLoaderComponent,
   PhxModalService,
   PhxPageHeaderComponent,
@@ -34,30 +37,68 @@ import {
   PhxToastService,
 } from '@globalart/phoenix-ui';
 import { firstValueFrom } from 'rxjs';
+import { screenUrl } from '../guard';
+import { KEEL_PAGE_ADDRESS, trustedAddress } from '../login/address';
+import { KeelSignInAttempts } from '../login/attempts';
+import { RESET_FAILED_KEY } from '../login/reset.component';
+import { KeelSignInState } from '../login/sign-in-state';
+import { available, create } from '../login/webauthn';
 import { KeelSecurityAddressComponent } from './address.component';
+import {
+  KeelOwnerConfirmComponent,
+  refusedWith,
+  type ConfirmAnswer,
+  type ConfirmOutcome,
+  type ConfirmRequest,
+} from './confirm.component';
 import { KeelTotpDisableComponent } from './disable.component';
 import { KeelTotpEnrollComponent } from './enroll.component';
+import { KeelPasswordChangeComponent } from './password.component';
+import { KeelSecurityRowComponent } from './row.component';
 import {
   DISABLE_TITLE_KEY,
   ENROLL_TITLE_KEY,
-  PASSWORD_SET,
+  PASSWORD_TITLE_KEY,
   SECURITY_DISABLE_KEY,
+  SECURITY_ENROLLED_EXCEPT_KEY,
   SECURITY_ENROLLED_KEY,
   SECURITY_ENROLL_KEY,
   SECURITY_NOT_ENROLLED_KEY,
-  SECURITY_PASSWORD_HINT_KEY,
   SECURITY_PASSWORD_KEY,
   SECURITY_TITLE_KEY,
+  SECURITY_TOTP_APP_KEY,
   SECURITY_TOTP_KEY,
   TOTP_ENROLL,
-  ownPasswordDescriptor,
   type Enrolled,
 } from './totp';
-
-export type PasswordState =
-  { phase: 'loading' } | { phase: 'ready'; form: KeelForm } | { phase: 'failed'; error: CallError };
+import {
+  OWN_SESSION_KEY,
+  PASSKEY_EXISTS_KEY,
+  PASSKEY_UNSUPPORTED_KEY,
+  SECURITY_ADD_ANOTHER_KEY,
+  SECURITY_ADD_KEY,
+  SECURITY_CHANGE_KEY,
+  SECURITY_LINK_DONE_AS_KEY,
+  SECURITY_LINK_DONE_KEY,
+  SECURITY_LINK_KEY,
+  SECURITY_PASSKEYS_KEY,
+  SECURITY_REMOVE_KEY,
+  SECURITY_UNLINK_KEY,
+  SECURITY_WAYS_KEY,
+  answered,
+  changeable,
+  deviceName,
+  passkeyLines,
+  passwordNote,
+  serviceLines,
+  trustedNames,
+  type OverviewState,
+  type PasskeyLine,
+} from './ways';
 
 export const MODAL_WIDTH = 400;
+export const PASSWORD_MODAL_WIDTH = 560;
+export const ATTEMPT_LIFE_MS = 600_000;
 
 @Component({
   selector: 'keel-security',
@@ -66,16 +107,16 @@ export const MODAL_WIDTH = 400;
     PhxPanelComponent,
     PhxLoaderComponent,
     PhxErrorComponent,
+    PhxBannerComponent,
     PhxButtonComponent,
-    PhxFormButtonsComponent,
-    KeelFindingsComponent,
-    KeelPageComponent,
+    PhxIconButtonComponent,
     KeelSecurityAddressComponent,
+    KeelSecurityRowComponent,
   ],
   template: `
     <phx-page-header [title]="title()" />
-    <phx-panel data-section="password" [title]="passwordLabel()" [description]="passwordHint()">
-      @switch (password().phase) {
+    <phx-panel class="rows" padding="compact" data-section="ways" [title]="waysLabel()">
+      @switch (ways().phase) {
         @case ('loading') {
           <div class="loading"><phx-loader [size]="24" /></div>
         }
@@ -83,45 +124,99 @@ export const MODAL_WIDTH = 400;
           <phx-error [text]="message()" [retryLabel]="retryLabel()" (retry)="load()" />
         }
         @case ('ready') {
-          <form class="form" novalidate (submit)="save($event)">
-            @if (form().unmapped().length) {
-              <keel-findings [findings]="form().unmapped()" />
-            }
-            @for (page of form().visiblePages(); track page.id) {
-              <keel-page [page]="page" />
-            }
-            <phx-form-buttons align="end">
+          @if (foreign()) {
+            <phx-banner class="foreign" status="info">{{ foreignText() }}</phx-banner>
+          }
+          <keel-security-row kind="lock" [name]="passwordLabel()" [note]="passwordText()">
+            @if (withPassword()) {
               <button
-                phxButton="primary"
-                type="submit"
-                class="save"
-                [loading]="form().pending()"
-                [disabled]="form().pending()"
+                keelRowAction
+                phxButton
+                type="button"
+                class="act change"
+                (click)="changePassword()"
               >
-                {{ saveLabel() }}
+                {{ changeLabel() }}
               </button>
-            </phx-form-buttons>
-          </form>
+            }
+          </keel-security-row>
+          @if (withPasskeys()) {
+            <keel-security-row kind="passkey" [name]="passkeysLabel()">
+              @for (line of passkeys(); track line.passkey.id) {
+                <div class="key" [attr.data-passkey]="line.passkey.id">
+                  <span class="key__text">{{ line.text }}</span>
+                  @if (editable()) {
+                    <button
+                      phxIconButton
+                      type="button"
+                      size="small"
+                      icon="trash-2"
+                      class="remove"
+                      [label]="line.removeLabel"
+                      [title]="line.removeLabel"
+                      [loading]="busy() === line.passkey.id"
+                      [disabled]="busy() !== null"
+                      (click)="removePasskey(line)"
+                    ></button>
+                  }
+                </div>
+              }
+              @if (addable()) {
+                <button
+                  keelRowAction
+                  phxButton
+                  type="button"
+                  class="act add"
+                  (click)="addPasskey()"
+                >
+                  {{ addLabel() }}
+                </button>
+              }
+            </keel-security-row>
+          }
+          @for (line of services(); track line.method.id) {
+            <keel-security-row
+              [kind]="line.method.kind"
+              [name]="line.method.name"
+              [note]="line.note"
+              [attr.data-method]="line.method.id"
+            >
+              @if (line.action !== null) {
+                <button
+                  keelRowAction
+                  phxButton
+                  type="button"
+                  [class]="'act ' + line.action"
+                  [loading]="busy() === line.method.id"
+                  [disabled]="busy() !== null"
+                  (click)="line.action === 'link' ? link(line.method) : unlink(line.method)"
+                >
+                  {{ line.action === 'link' ? linkLabel() : unlinkLabel() }}
+                </button>
+              }
+            </keel-security-row>
+          }
         }
       }
     </phx-panel>
-    <keel-security-address />
     <phx-panel
+      class="rows"
+      padding="compact"
       data-section="totp"
       [title]="totpLabel()"
-      [description]="totpState()"
       [attr.data-enrolled]="enrolled()"
     >
-      <phx-form-buttons>
+      <keel-security-row kind="phone" [name]="totpAppLabel()" [note]="totpState()">
         @if (enrolled()) {
-          <button phxButton type="button" class="disable" (click)="disable()">
+          <button keelRowAction phxButton type="button" class="act disable" (click)="disable()">
             {{ disableLabel() }}
           </button>
         } @else {
           <button
-            phxButton="primary"
+            keelRowAction
+            phxButton
             type="button"
-            class="enroll"
+            class="act enroll"
             [loading]="enrolling()"
             [disabled]="enrolling()"
             (click)="enroll()"
@@ -129,30 +224,59 @@ export const MODAL_WIDTH = 400;
             {{ enrollLabel() }}
           </button>
         }
-      </phx-form-buttons>
+      </keel-security-row>
     </phx-panel>
+    <keel-security-address />
   `,
   styles: `
     :host {
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 12px;
       min-height: 0;
+    }
+    phx-page-header {
+      margin-bottom: 4px;
+    }
+    phx-panel.rows {
+      padding: 16px 16px 12px;
+    }
+    :host ::ng-deep phx-panel.rows > .header {
+      margin-bottom: 10px;
+    }
+    :host ::ng-deep phx-panel.rows > .header .title {
+      font: 600 17px/24px var(--phx-font-sans);
     }
     .loading {
       display: flex;
       justify-content: center;
       padding: 24px 0;
     }
-    .form {
+    .foreign {
+      margin-bottom: 12px;
+    }
+    .act {
+      --phx-control-height: 30px;
+
+      padding: 0 12px;
+      font: 400 14px/20px var(--phx-font-sans);
+    }
+    .key {
       display: flex;
-      flex-direction: column;
-      gap: var(--phx-form-row-gap, 28px);
+      gap: 4px;
+      align-items: center;
+    }
+    .key__text {
+      min-width: 0;
+    }
+    .remove {
+      margin: -3px 0;
     }
   `,
   host: {
     '[attr.data-security]': 'func',
-    '[attr.data-password]': 'password().phase',
+    '[attr.data-ways]': 'ways().phase',
+    '(window:pageshow)': 'resume($event)',
   },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -160,88 +284,184 @@ export class KeelSecurityComponent {
   readonly context = injectKeelViewContext();
   readonly func = this.context.descriptor?.name ?? TOTP_ENROLL;
 
+  private readonly auth = inject(KeelAuth);
   private readonly boot = inject(KeelBoot);
   private readonly i18n = inject(KeelI18n);
-  private readonly descriptors = inject(KeelDescriptors);
+  private readonly dates = inject(KeelDates);
+  private readonly router = inject(Router);
   private readonly modals = inject(PhxModalService);
+  private readonly confirms = inject(PhxConfirmService);
   private readonly toasts = inject(PhxToastService);
-  private readonly widgets = injectKeelWidgets();
-  private readonly held = signal<PasswordState>({ phase: 'loading' });
+  private readonly attempts = inject(KeelSignInAttempts);
+  private readonly signIn = inject(KeelSignInState);
+  private readonly page = inject(KEEL_PAGE_ADDRESS);
+  private readonly leave = inject(KEEL_OPEN_EXTERNAL);
+  private readonly held = signal<OverviewState>({ phase: 'loading' });
   private readonly working = signal(false);
+  private readonly acting = signal<string | null>(null);
+  private readonly overview = computed(() => {
+    const state = this.held();
+    return state.phase === 'ready' ? state.overview : null;
+  });
   private sequence = 0;
+  private gone = false;
 
-  readonly password = this.held.asReadonly();
+  readonly ways = this.held.asReadonly();
+  readonly busy = this.acting.asReadonly();
   readonly enrolling = this.working.asReadonly();
   readonly enrolled = computed(() => this.boot.principal()?.totp === true);
 
-  protected readonly form = computed(() => {
-    const state = this.held();
-    if (state.phase !== 'ready') {
-      throw new TypeError('the password form is not ready');
-    }
-    return state.form;
-  });
   protected readonly title = computed(() => this.i18n.t(SECURITY_TITLE_KEY));
-  protected readonly passwordLabel = computed(() => this.i18n.t(SECURITY_PASSWORD_KEY));
-  protected readonly passwordHint = computed(() => this.i18n.t(SECURITY_PASSWORD_HINT_KEY));
-  protected readonly totpLabel = computed(() => this.i18n.t(SECURITY_TOTP_KEY));
-  protected readonly totpState = computed(() =>
-    this.i18n.t(this.enrolled() ? SECURITY_ENROLLED_KEY : SECURITY_NOT_ENROLLED_KEY),
-  );
-  protected readonly enrollLabel = computed(() => this.i18n.t(SECURITY_ENROLL_KEY));
-  protected readonly disableLabel = computed(() => this.i18n.t(SECURITY_DISABLE_KEY));
-  protected readonly saveLabel = computed(() => this.i18n.t(SAVE_KEY));
+  protected readonly waysLabel = computed(() => this.i18n.t(SECURITY_WAYS_KEY));
   protected readonly retryLabel = computed(() => this.i18n.t(RETRY_KEY));
   protected readonly message = computed(() => {
     const state = this.held();
     return state.phase === 'failed' ? describeError(this.i18n, state.error) : null;
   });
+  protected readonly withPassword = computed(() => this.overview()?.password.set === true);
+  protected readonly foreign = computed(
+    () => this.withPassword() && this.overview()?.editable === false,
+  );
+  protected readonly foreignText = computed(() => this.i18n.t(OWN_SESSION_KEY));
+  protected readonly editable = computed(() => {
+    const overview = this.overview();
+    return overview !== null && changeable(overview);
+  });
+  protected readonly passwordLabel = computed(() => this.i18n.t(SECURITY_PASSWORD_KEY));
+  protected readonly passwordText = computed(() =>
+    this.described((overview) => passwordNote(overview, this.i18n, this.dates), null),
+  );
+  protected readonly changeLabel = computed(() => this.i18n.t(SECURITY_CHANGE_KEY));
+  protected readonly passkeysLabel = computed(() => this.i18n.t(SECURITY_PASSKEYS_KEY));
+  protected readonly passkeys = computed(() =>
+    this.described((overview) => passkeyLines(overview, this.i18n, this.dates), []),
+  );
+  protected readonly withPasskeys = computed(
+    () => this.overview()?.passkeys.offered === true || this.passkeys().length > 0,
+  );
+  protected readonly addable = computed(
+    () => this.editable() && this.overview()?.passkeys.offered === true && available(),
+  );
+  protected readonly addLabel = computed(() =>
+    this.i18n.t(this.passkeys().length > 0 ? SECURITY_ADD_ANOTHER_KEY : SECURITY_ADD_KEY),
+  );
+  protected readonly services = computed(() =>
+    this.described((overview) => serviceLines(overview, this.i18n, this.dates), []),
+  );
+  protected readonly linkLabel = computed(() => this.i18n.t(SECURITY_LINK_KEY));
+  protected readonly unlinkLabel = computed(() => this.i18n.t(SECURITY_UNLINK_KEY));
+  protected readonly totpLabel = computed(() => this.i18n.t(SECURITY_TOTP_KEY));
+  protected readonly totpAppLabel = computed(() => this.i18n.t(SECURITY_TOTP_APP_KEY));
+  protected readonly totpState = computed(() => {
+    if (!this.enrolled()) {
+      return this.i18n.t(SECURITY_NOT_ENROLLED_KEY);
+    }
+    return this.described((overview) => {
+      const names = trustedNames(overview);
+      return names.length > 0
+        ? this.i18n.t(SECURITY_ENROLLED_EXCEPT_KEY, { names: names.join(', ') })
+        : this.i18n.t(SECURITY_ENROLLED_KEY);
+    }, null);
+  });
+  protected readonly enrollLabel = computed(() => this.i18n.t(SECURITY_ENROLL_KEY));
+  protected readonly disableLabel = computed(() => this.i18n.t(SECURITY_DISABLE_KEY));
 
   constructor() {
-    this.load();
-    inject(DestroyRef).onDestroy(() => this.drop());
+    inject(DestroyRef).onDestroy(() => (this.gone = true));
+    this.announceLinked();
+    void this.load();
   }
 
-  load(): void {
+  async load(): Promise<void> {
+    if (this.gone) {
+      return;
+    }
     const started = ++this.sequence;
-    this.drop();
-    this.held.set({ phase: 'loading' });
-    this.descriptors.get(PASSWORD_SET).then(
-      (descriptor) => {
-        if (started !== this.sequence) {
-          return;
-        }
-        const form = buildForm(ownPasswordDescriptor(descriptor), {
-          mode: 'create',
-          client: this.context.client,
-          principal: this.boot.principal(),
-          widgets: this.widgets,
-        });
-        this.held.set({ phase: 'ready', form });
-      },
-      (error: unknown) => {
-        if (started === this.sequence) {
-          this.held.set({
-            phase: 'failed',
-            error: error instanceof KeelCallError ? error.error : unreachable(error),
-          });
-        }
-      },
+    if (this.held().phase !== 'ready') {
+      this.held.set({ phase: 'loading' });
+    }
+    const envelope = await answered(this.auth.identityOverview());
+    if (started !== this.sequence || this.gone) {
+      return;
+    }
+    this.held.set(
+      envelope.ok
+        ? { phase: 'ready', overview: envelope.data }
+        : { phase: 'failed', error: envelope.error },
     );
   }
 
-  async save(event?: Event): Promise<void> {
-    event?.preventDefault();
-    const state = this.held();
-    if (state.phase !== 'ready' || state.form.pending()) {
+  changePassword(): void {
+    const ref = this.modals.open(KeelPasswordChangeComponent, {
+      title: this.i18n.t(PASSWORD_TITLE_KEY),
+      width: PASSWORD_MODAL_WIDTH,
+    });
+    ref.afterClosed.subscribe(() => void this.load());
+  }
+
+  link(method: OwnMethod): void {
+    if (this.busy() !== null) {
       return;
     }
-    const envelope = await state.form.submit();
-    if (envelope === null || !envelope.ok) {
-      return;
+    let target: URL | null = null;
+    const request: ConfirmRequest = {
+      label: this.linkLabel(),
+      suggested: null,
+      run: async ({ proof }, isOpen) => {
+        const envelope = await answered(this.auth.linkIdentity({ method: method.id, ...proof }));
+        if (!isOpen()) {
+          return { state: 'cancelled' };
+        }
+        if (!envelope.ok) {
+          return { state: 'refused', error: envelope.error };
+        }
+        const { url, state, binder } = envelope.data;
+        const address = trustedAddress(url, this.page);
+        const saved =
+          address !== null &&
+          this.attempts.save(state, {
+            binder,
+            purpose: 'link',
+            method: method.id,
+            returnTo: this.router.serializeUrl(screenUrl(this.router, TOTP_ENROLL)),
+            until: Date.now() + ATTEMPT_LIFE_MS,
+          });
+        if (!saved) {
+          return refusedWith(RESET_FAILED_KEY);
+        }
+        target = address;
+        return { state: 'done' };
+      },
+    };
+    this.confirm(`${this.linkLabel()} ${method.name}`, request, () => {
+      if (target !== null) {
+        this.acting.set(method.id);
+        this.leave(target.href);
+      }
+    });
+  }
+
+  async unlink(method: OwnMethod): Promise<void> {
+    const identity = method.identity;
+    if (identity) {
+      await this.revoke(method.id, SECURITY_UNLINK_KEY, method.name, () =>
+        this.auth.unlinkIdentity({ id: identity.id }),
+      );
     }
-    this.toasts.success(this.i18n.t(DONE_KEY, { action: this.i18n.t(state.form.title) }));
-    this.load();
+  }
+
+  addPasskey(): void {
+    const request: ConfirmRequest = {
+      label: this.i18n.t(SECURITY_ADD_KEY),
+      suggested: deviceName(navigator.userAgent),
+      run: (answer, isOpen) => this.enrolPasskey(answer, isOpen),
+    };
+    this.confirm(this.passkeysLabel(), request, () => void this.load());
+  }
+
+  async removePasskey(line: PasskeyLine): Promise<void> {
+    const { id, name } = line.passkey;
+    await this.revoke(id, SECURITY_REMOVE_KEY, name, () => this.auth.deletePasskey({ id }));
   }
 
   async enroll(): Promise<void> {
@@ -288,10 +508,96 @@ export class KeelSecurityComponent {
     }
   }
 
-  private drop(): void {
-    const state = this.held();
-    if (state.phase === 'ready') {
-      state.form.destroy();
+  protected resume(event: PageTransitionEvent): void {
+    if (event.persisted) {
+      this.acting.set(null);
     }
+  }
+
+  private announceLinked(): void {
+    const linked = this.signIn.takeLinked();
+    if (linked !== null) {
+      const { name, label } = linked;
+      this.toasts.success(
+        label === null
+          ? this.i18n.t(SECURITY_LINK_DONE_KEY, { name })
+          : this.i18n.t(SECURITY_LINK_DONE_AS_KEY, { name, label }),
+      );
+    }
+  }
+
+  private confirm(title: string, request: ConfirmRequest, done: () => void): void {
+    const ref = this.modals.open(KeelOwnerConfirmComponent, {
+      title,
+      width: MODAL_WIDTH,
+      data: request,
+    });
+    ref.afterClosed.subscribe((confirmed) => {
+      if (confirmed === true && !this.gone) {
+        done();
+      }
+    });
+  }
+
+  private async enrolPasskey(
+    { proof, name }: ConfirmAnswer,
+    isOpen: () => boolean,
+  ): Promise<ConfirmOutcome> {
+    const begun = await answered(this.auth.beginPasskey(proof));
+    if (!isOpen()) {
+      return { state: 'cancelled' };
+    }
+    if (!begun.ok) {
+      return { state: 'refused', error: begun.error };
+    }
+    const made = await create(begun.data);
+    if (!isOpen() || made.state === 'cancelled') {
+      return { state: 'cancelled' };
+    }
+    if (made.state !== 'created') {
+      return refusedWith(made.state === 'exists' ? PASSKEY_EXISTS_KEY : PASSKEY_UNSUPPORTED_KEY);
+    }
+    const added = await answered(this.auth.addPasskey({ name, ...made.passkey }));
+    if (added.ok && !isOpen()) {
+      void this.load();
+    }
+    return added.ok ? { state: 'done' } : { state: 'refused', error: added.error };
+  }
+
+  private async revoke(
+    id: string,
+    action: string,
+    item: string,
+    send: () => Promise<Envelope>,
+  ): Promise<void> {
+    if (this.busy() !== null) {
+      return;
+    }
+    const label = this.i18n.t(action);
+    const confirmed = await this.confirms.confirm({
+      title: label,
+      text: this.i18n.t(CONFIRM_ONE_KEY, { action: label }),
+      items: [item],
+      confirmLabel: label,
+      destructive: true,
+    });
+    if (!confirmed || this.gone || this.busy() !== null) {
+      return;
+    }
+    this.acting.set(id);
+    try {
+      const envelope = await answered(send());
+      if (!envelope.ok) {
+        this.toasts.danger(describeError(this.i18n, envelope.error));
+      }
+      await this.load();
+    } finally {
+      this.acting.set(null);
+    }
+  }
+
+  private described<T>(read: (overview: IdentityOverview) => T, otherwise: T): T {
+    const overview = this.overview();
+    return overview === null ? otherwise : read(overview);
   }
 }

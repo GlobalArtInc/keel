@@ -272,16 +272,17 @@ export {
   QUIET_ZONE,
   SECURITY_CONFIRM_KEY,
   SECURITY_DISABLE_KEY,
+  SECURITY_ENROLLED_EXCEPT_KEY,
   SECURITY_ENROLLED_KEY,
   SECURITY_ENROLL_KEY,
   SECURITY_NOT_ENROLLED_KEY,
-  SECURITY_PASSWORD_HINT_KEY,
   SECURITY_PASSWORD_KEY,
   SECURITY_RECOVERY_HINT_KEY,
   SECURITY_RECOVERY_KEY,
   SECURITY_SECRET_HINT_KEY,
   SECURITY_SECRET_KEY,
   SECURITY_TITLE_KEY,
+  SECURITY_TOTP_APP_KEY,
   SECURITY_TOTP_KEY,
   TOTP_CONFIRM,
   TOTP_DISABLE,
@@ -308,8 +309,25 @@ export {
   ownAddressDescriptor,
 } from './security/address.component';
 export type { AddressState, AddressView } from './security/address.component';
-export { KeelSecurityComponent, MODAL_WIDTH } from './security/security.component';
-export type { PasswordState } from './security/security.component';
+export {
+  ATTEMPT_LIFE_MS,
+  KeelSecurityComponent,
+  MODAL_WIDTH,
+  PASSWORD_MODAL_WIDTH,
+} from './security/security.component';
+export { KeelSecurityRowComponent } from './security/row.component';
+export { KeelPasswordChangeComponent } from './security/password.component';
+export type { PasswordState } from './security/password.component';
+export { KeelOwnerConfirmComponent } from './security/confirm.component';
+export type {
+  ConfirmAnswer,
+  ConfirmForm,
+  ConfirmOutcome,
+  ConfirmRequest,
+  ConfirmRun,
+} from './security/confirm.component';
+export { deviceName } from './security/ways';
+export type { OverviewState } from './security/ways';
 export { KeelTotpEnrollComponent } from './security/enroll.component';
 export type { EnrollStage } from './security/enroll.component';
 export { KeelTotpDisableComponent } from './security/disable.component';

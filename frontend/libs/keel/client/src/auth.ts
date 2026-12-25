@@ -21,6 +21,12 @@ export const AUTH_PROVIDER_FINISH = 'auth.provider.finish';
 export const AUTH_PASSKEY_CHALLENGE = 'auth.passkey.challenge';
 export const AUTH_PASSKEY_VERIFY = 'auth.passkey.verify';
 export const AUTH_IDENTITY_CONFIRM = 'auth.identity.confirm';
+export const AUTH_IDENTITY_OVERVIEW = 'auth.identity.overview';
+export const AUTH_IDENTITY_LINK = 'auth.identity.link';
+export const AUTH_IDENTITY_UNLINK = 'auth.identity.unlink';
+export const AUTH_PASSKEY_BEGIN = 'auth.passkey.begin';
+export const AUTH_PASSKEY_ADD = 'auth.passkey.add';
+export const AUTH_PASSKEY_DELETE = 'auth.passkey.delete';
 
 export interface LoginParams {
   login: string;
@@ -124,6 +130,89 @@ export interface IdentityConfirmed {
   label?: string | null;
 }
 
+export interface OwnPassword {
+  set: boolean;
+  changedAt?: string | null;
+}
+
+export interface OwnPasskey {
+  id: string;
+  name: string;
+  createdAt: string;
+  usable: boolean;
+}
+
+export interface OwnPasskeys {
+  offered: boolean;
+  items: OwnPasskey[];
+}
+
+export interface OwnIdentity {
+  id: string;
+  label?: string | null;
+  createdAt: string;
+}
+
+export interface OwnMethod extends SignInMethod {
+  enabled: boolean;
+  trusted: boolean;
+  identity?: OwnIdentity | null;
+}
+
+export interface IdentityOverview {
+  editable: boolean;
+  password: OwnPassword;
+  passkeys: OwnPasskeys;
+  methods: OwnMethod[];
+}
+
+export interface OwnerProof {
+  current: string;
+  code?: string;
+}
+
+export interface LinkIdentityParams extends OwnerProof {
+  method: string;
+}
+
+export interface UnlinkIdentityParams {
+  id: string;
+}
+
+export interface PasskeyUser {
+  id: string;
+  name: string;
+}
+
+export interface PasskeyCreation {
+  challenge: string;
+  rpId: string;
+  rpName: string;
+  user: PasskeyUser;
+  algorithms: number[];
+  exclude: string[];
+  timeout: number;
+}
+
+export interface CreatedPasskey {
+  id: string;
+  clientData: string;
+  authenticatorData: string;
+}
+
+export interface AddPasskeyParams extends CreatedPasskey {
+  name: string;
+}
+
+export interface PasskeyAdded {
+  id: string;
+  name: string;
+}
+
+export interface DeletePasskeyParams {
+  id: string;
+}
+
 export type LoggedIn =
   { state: 'authenticated'; principal: MetaPrincipal } | { state: 'totp'; challenge: string };
 
@@ -214,6 +303,30 @@ export class KeelAuth {
 
   confirmIdentity(params: FinishProviderParams): Promise<Envelope<IdentityConfirmed>> {
     return firstValueFrom(this.client.call<IdentityConfirmed>(AUTH_IDENTITY_CONFIRM, params));
+  }
+
+  identityOverview(): Promise<Envelope<IdentityOverview>> {
+    return firstValueFrom(this.client.call<IdentityOverview>(AUTH_IDENTITY_OVERVIEW, {}));
+  }
+
+  linkIdentity(params: LinkIdentityParams): Promise<Envelope<ProviderStarted>> {
+    return firstValueFrom(this.client.call<ProviderStarted>(AUTH_IDENTITY_LINK, params));
+  }
+
+  unlinkIdentity(params: UnlinkIdentityParams): Promise<Envelope> {
+    return firstValueFrom(this.client.call(AUTH_IDENTITY_UNLINK, params));
+  }
+
+  beginPasskey(params: OwnerProof): Promise<Envelope<PasskeyCreation>> {
+    return firstValueFrom(this.client.call<PasskeyCreation>(AUTH_PASSKEY_BEGIN, params));
+  }
+
+  addPasskey(params: AddPasskeyParams): Promise<Envelope<PasskeyAdded>> {
+    return firstValueFrom(this.client.call<PasskeyAdded>(AUTH_PASSKEY_ADD, params));
+  }
+
+  deletePasskey(params: DeletePasskeyParams): Promise<Envelope> {
+    return firstValueFrom(this.client.call(AUTH_PASSKEY_DELETE, params));
   }
 
   private async run<T>(

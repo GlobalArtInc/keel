@@ -1,6 +1,18 @@
-import type { PasskeyChallenge, VerifyPasskeyParams } from '@globalart/keel/client';
+import type {
+  CreatedPasskey,
+  PasskeyChallenge,
+  PasskeyCreation,
+  VerifyPasskeyParams,
+} from '@globalart/keel/client';
 
 const SILENT = ['NotAllowedError', 'AbortError'];
+const ALREADY_THERE = 'InvalidStateError';
+
+export type PasskeyMade =
+  | { state: 'created'; passkey: CreatedPasskey }
+  | { state: 'cancelled' }
+  | { state: 'exists' }
+  | { state: 'unsupported' };
 
 export function toBase64Url(buffer: ArrayBuffer): string {
   const binary = Array.from(new Uint8Array(buffer), (byte) => String.fromCharCode(byte)).join('');
@@ -53,5 +65,58 @@ export async function get(
     authenticatorData: toBase64Url(authenticatorData),
     signature: toBase64Url(signature),
     userHandle: toBase64Url(userHandle),
+  };
+}
+
+export async function create(creation: PasskeyCreation): Promise<PasskeyMade> {
+  let credential: Credential | null;
+  try {
+    credential = await navigator.credentials.create({
+      publicKey: {
+        challenge: fromBase64Url(creation.challenge),
+        rp: { id: creation.rpId, name: creation.rpName },
+        user: {
+          id: fromBase64Url(creation.user.id),
+          name: creation.user.name,
+          displayName: creation.user.name,
+        },
+        pubKeyCredParams: creation.algorithms.map((alg) => ({ type: 'public-key', alg })),
+        excludeCredentials: creation.exclude.map((id) => ({
+          type: 'public-key',
+          id: fromBase64Url(id),
+        })),
+        authenticatorSelection: {
+          residentKey: 'required',
+          requireResidentKey: true,
+          userVerification: 'required',
+        },
+        attestation: 'none',
+        timeout: creation.timeout,
+      },
+    });
+  } catch (error: unknown) {
+    if (error instanceof DOMException && SILENT.includes(error.name)) {
+      return { state: 'cancelled' };
+    }
+    if (error instanceof DOMException && error.name === ALREADY_THERE) {
+      return { state: 'exists' };
+    }
+    throw error;
+  }
+  if (credential === null) {
+    throw new TypeError('the browser made no passkey');
+  }
+  const { rawId, response } = credential as PublicKeyCredential;
+  const attestation = response as AuthenticatorAttestationResponse;
+  if (typeof attestation.getAuthenticatorData !== 'function') {
+    return { state: 'unsupported' };
+  }
+  return {
+    state: 'created',
+    passkey: {
+      id: toBase64Url(rawId),
+      clientData: toBase64Url(attestation.clientDataJSON),
+      authenticatorData: toBase64Url(attestation.getAuthenticatorData()),
+    },
   };
 }
