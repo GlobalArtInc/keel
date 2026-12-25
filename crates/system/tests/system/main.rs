@@ -69,6 +69,8 @@ mod backup_password;
 mod backup_schedule;
 #[cfg(feature = "backup")]
 mod backup_storages;
+#[cfg(feature = "cluster")]
+mod cluster;
 #[cfg(all(
     feature = "cron",
     feature = "notify",

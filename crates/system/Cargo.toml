@@ -21,6 +21,7 @@ default = [
   "stats",
   "peers",
   "svc",
+  "cluster",
   "plugins",
 ]
 audit = ["dep:tokio", "dep:tracing"]
@@ -38,6 +39,7 @@ backup = [
   "dep:tracing",
   "dep:zeroize",
 ]
+cluster = ["auth", "notify", "dep:keel-link", "dep:tokio", "dep:tracing"]
 cron = ["dep:croner", "dep:tokio", "dep:tracing"]
 peers = [
   "auth",
@@ -110,6 +112,7 @@ hmac = { workspace = true, optional = true }
 ipnet = { workspace = true, optional = true }
 jsonschema = { workspace = true, optional = true }
 keel-age = { workspace = true, optional = true }
+keel-link = { workspace = true, optional = true }
 keel-sdk = { workspace = true }
 keel-storage = { workspace = true, optional = true }
 keel-words = { workspace = true }

@@ -3140,6 +3140,7 @@ dependencies = [
  "jsonschema",
  "keel-age",
  "keel-host",
+ "keel-link",
  "keel-sdk",
  "keel-storage",
  "keel-testkit",

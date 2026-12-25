@@ -6,6 +6,8 @@ pub mod audit;
 pub mod auth;
 #[cfg(feature = "backup")]
 pub mod backup;
+#[cfg(feature = "cluster")]
+pub mod cluster;
 #[cfg(feature = "cron")]
 pub mod cron;
 #[cfg(feature = "notify")]

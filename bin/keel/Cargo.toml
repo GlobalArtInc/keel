@@ -28,7 +28,7 @@ keel-demo = { workspace = true, optional = true }
 keel-dns = { workspace = true, optional = true }
 keel-kube = { workspace = true, optional = true }
 keel-panel = { workspace = true, optional = true }
-keel-system = { workspace = true, features = ["auth", "settings", "audit", "tasks", "cron", "notify", "webhooks", "update", "backup", "peers", "svc", "stats"] }
+keel-system = { workspace = true, features = ["auth", "settings", "audit", "tasks", "cron", "notify", "webhooks", "update", "backup", "peers", "svc", "stats", "cluster"] }
 
 [dev-dependencies]
 keel-testkit = { workspace = true }

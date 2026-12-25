@@ -665,7 +665,7 @@ jobs:
       fail-fast: false
       matrix:
         sets: >-
-          ${{ fromJSON(github.event_name == 'pull_request' && '["peers", "auth", "webhooks plugins update", "notify stats cron backup", "svc tasks audit settings"]' || '["peers", "auth", "webhooks plugins update", "notify stats cron backup", "svc tasks audit settings", "auth,settings,audit,cron,notify,webhooks", "auth,settings,audit,tasks,cron,notify tasks,backup", "auth,audit,tasks,cron,notify,webhooks settings,audit,tasks,cron,notify,webhooks", "auth,settings,audit,tasks,cron auth,settings,tasks,cron,notify,webhooks", "auth,settings,audit,tasks tasks,cron,notify,update"]') }}
+          ${{ fromJSON(github.event_name == 'pull_request' && '["peers", "auth", "webhooks plugins update", "notify stats cron backup", "svc tasks audit settings cluster"]' || '["peers", "auth", "webhooks plugins update", "notify stats cron backup", "svc tasks audit settings cluster", "auth,settings,audit,cron,notify,webhooks", "auth,settings,audit,tasks,cron,notify tasks,backup", "auth,audit,tasks,cron,notify,webhooks settings,audit,tasks,cron,notify,webhooks", "auth,settings,audit,tasks,cron auth,settings,tasks,cron,notify,webhooks", "auth,settings,audit,tasks tasks,cron,notify,update"]') }}
 
     services:
       postgres:
