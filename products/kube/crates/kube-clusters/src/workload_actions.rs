@@ -367,8 +367,7 @@ impl Desk {
         let started = Instant::now();
         let mut told = self.act.told();
         if !self.principal.scope.admits_write() {
-            let refused =
-                KeelError::forbidden(READ_ONLY).param("function", self.act.function());
+            let refused = KeelError::forbidden(READ_ONLY).param("function", self.act.function());
             self.tell(told, Some(&refused), started);
             return Err(refused);
         }

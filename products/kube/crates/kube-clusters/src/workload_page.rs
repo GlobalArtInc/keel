@@ -13,8 +13,8 @@ use keel::types::ErrorCode;
 use keel_kube_client::ownership::{self, Owner};
 use keel_kube_client::status::{self, Trouble};
 use keel_kube_client::{
-    Client, Container, ContainerState, Error, Event, Kind as WorkloadKind,
-    Name, Namespace, Pod, PodUsage, Revision, Scope, Source, Subject, Workload,
+    Client, Container, ContainerState, Error, Event, Kind as WorkloadKind, Name, Namespace, Pod,
+    PodUsage, Revision, Scope, Source, Subject, Workload,
 };
 
 use crate::access::{Granted, Refused, Rights};
