@@ -300,11 +300,17 @@ impl World {
             }
             ("POST", ["volumes", "create"]) => {
                 let name = body["Name"].as_str().unwrap().to_owned();
-                if !self.volumes.contains_key(&name) {
-                    self.put_volume(&name);
-                    self.volumes.get_mut(&name).unwrap()["Labels"] = body["Labels"].clone();
+                if let Some(there) = self.volumes.get(&name) {
+                    let mut there = there.clone();
+                    if !self.is_podman {
+                        there["Labels"] = Value::Null;
+                    }
+                    return (201, there);
                 }
-                (201, self.volumes[&name].clone())
+                self.put_volume(&name);
+                let made = self.volumes.get_mut(&name).unwrap();
+                made["Labels"] = body["Labels"].clone();
+                (201, made.clone())
             }
             ("GET", ["volumes", name]) => match self.volumes.get(*name) {
                 Some(volume) => (200, volume.clone()),
@@ -385,10 +391,15 @@ impl World {
             return (500, json!({ "message": format!("{call} is not done") }));
         }
         let running = inspect["State"]["Running"] == true;
+        let is_paused = inspect["State"]["Paused"] == true;
         let is_prepared = inspect["State"]["Status"] == "initialized";
         match (method, rest) {
             ("GET", ["json"]) => return (200, inspect.clone()),
             ("GET", ["logs"]) => return (200, json!("")),
+            ("POST", ["unpause"]) if is_paused => set_running(inspect, true, 0),
+            ("POST" | "DELETE", ["start" | "stop"] | []) if is_paused && self.is_podman => {
+                return (500, json!({ "message": "the container is paused" }));
+            }
             ("POST", ["start"]) if running => return (304, Value::Null),
             ("POST", ["stop"]) if inspect["State"]["Status"] == "created" => {}
             ("POST", ["stop"]) if !running && !is_prepared => return (304, Value::Null),
@@ -495,6 +506,7 @@ pub fn mounted(asked: &Value) -> Value {
 
 pub fn set_running(inspect: &mut Value, running: bool, code: i64) {
     inspect["State"]["Running"] = json!(running);
+    inspect["State"]["Paused"] = json!(false);
     inspect["State"]["Status"] = json!(if running { "running" } else { "exited" });
     inspect["State"]["ExitCode"] = json!(code);
 }

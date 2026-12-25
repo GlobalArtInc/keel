@@ -47,6 +47,14 @@ impl Watched {
     pub(crate) fn is_running(&self) -> bool {
         self.inspect.typed.state.running
     }
+
+    pub(crate) fn is_paused(&self) -> bool {
+        self.inspect.typed.state.paused
+    }
+
+    pub(crate) fn is_alive(&self) -> bool {
+        self.is_running() || self.is_paused()
+    }
 }
 
 impl Look {

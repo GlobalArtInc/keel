@@ -264,6 +264,10 @@ impl<'a> Containers<'a> {
             .map(drop)
     }
 
+    pub fn unpause(&self, id: &str) -> Result<(), Error> {
+        self.change(self.of(id)?.fixed("unpause")).map(drop)
+    }
+
     pub fn rename(&self, id: &str, name: &str) -> Result<(), Error> {
         if name.is_empty() {
             return Err(Error::Invalid(NEW_NAME));

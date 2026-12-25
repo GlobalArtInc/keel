@@ -1,15 +1,17 @@
 use std::fs;
 use std::ops::ControlFlow;
 use std::sync::mpsc::channel;
-use std::time::{Instant, SystemTime};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 use keel_containers_agent::{Error, ImagePull, Outcome, Progress, Server, Store};
+use keel_containers_engine::Kind;
 use keel_containers_rules::names::{ContainerId, Name};
 use keel_containers_rules::taint::{HostPath, Uses};
-use nix::unistd::geteuid;
+use nix::unistd::{getegid, geteuid};
 use serde_json::json;
 
-use super::fake::{DIGESTS, REPOSITORY, mounted, set_running};
+use super::fake::{Cut, DIGESTS, REPOSITORY, mounted, set_running};
 use super::{
     Room, SECRET, STACKS, alone, asked, create, hold_the_socket, hold_the_socket_and_the_volume,
     id, key, op, own, plain, shop,
@@ -239,6 +241,128 @@ fn a_settings_file_belongs_only_to_a_container_that_is_still_ours() {
         inspect["HostConfig"]["Privileged"] = json!(true);
     }
     assert_eq!(put(4, 1), "denied.violator");
+}
+
+#[test]
+fn a_settings_file_that_is_removed_leaves_no_content_behind() {
+    let room = shop();
+    own(&room);
+    let server = room.server();
+    let text = "listen on every address";
+    let owner = json!({ "container": 1 });
+    let put = json!({ "op": op(2), "owner": owner, "name": "a.conf", "content": text });
+    assert_eq!(key(server.file_put(&asked(put))), "yes");
+    assert!(room.kept().contains(text));
+    let remove = |number, owner: u64| {
+        let owner = json!({ "container": owner });
+        let request = json!({ "op": op(number), "owner": owner, "name": "a.conf" });
+        key(server.file_remove(&asked(request)))
+    };
+    assert_eq!(remove(3, 9), "failed.not_found");
+    assert_eq!(remove(4, 1), "yes");
+    assert!(!room.kept().contains(text));
+}
+
+#[test]
+fn a_folder_of_a_stack_is_made_and_a_second_call_keeps_what_is_in_it() {
+    let room = Room::new();
+    room.make("/var/lib/docker", 0o700);
+    room.fake.world().shares_ids = true;
+    let server = room.server_with(json!({ "engine": "docker", "shared_ids": "accept" }));
+    let make = |number| {
+        let inside = json!({ "uid": geteuid().as_raw(), "gid": getegid().as_raw() });
+        let request = json!({
+            "op": op(number), "stack": "shop", "folder": "data", "inside": inside,
+        });
+        key(server.folder_create(&asked(request)))
+    };
+    let file = room.base().join("srv/containers/shop/data/file");
+    assert_eq!(make(1), "yes");
+    fs::write(&file, "kept").unwrap();
+    assert_eq!(make(2), "yes");
+    assert_eq!(fs::read_to_string(file).unwrap(), "kept");
+}
+
+#[test]
+fn the_engine_restarts_only_when_no_violator_comes_up_beside_an_own_container() {
+    let room = shop();
+    own(&room);
+    let server = room.server();
+    let restart = |number| server.engine_restart(&asked(json!({ "op": op(number) })));
+    assert_eq!(key(restart(2)), "yes");
+    assert_eq!(key(restart(2)), "yes");
+    assert_eq!(*room.ports.restarted.lock().unwrap(), [Kind::Docker]);
+    let mut world = room.fake.world();
+    world.put("runner", hold_the_socket_and_the_volume);
+    drop(world);
+    let refused = restart(3).unwrap_err();
+    assert_eq!(refused.key(), "containers.denied.engine_restart");
+    assert_eq!(refused.params()["container"], "runner");
+    assert_eq!(room.ports.restarted.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn nothing_else_changes_a_container_while_it_restarts() {
+    let room = shop();
+    let own = own(&room);
+    let (say, heard) = channel();
+    let (beside, id) = (room.server(), own.clone());
+    let act = move || {
+        let update = json!({ "op": op(2), "id": id, "digest": DIGESTS[1] });
+        let remove = json!({ "op": op(3), "container": { "id": id } });
+        let update = key(beside.update_start(&asked(update)));
+        say.send([update, key(beside.remove(&asked(remove)))])
+            .unwrap();
+    };
+    room.fake.world().on_call = Some(("/stop", Box::new(act)));
+    let server = room.server();
+    let restart = json!({ "op": op(4), "id": own });
+    assert_eq!(key(server.restart(&asked(restart))), "yes");
+    assert_eq!(heard.recv().unwrap(), ["failed.in_progress"; 2]);
+    assert!(room.fake.world().is_running(own.as_str()));
+    let remove = json!({ "op": op(5), "container": { "id": own } });
+    assert_eq!(key(server.remove(&asked(remove))), "yes");
+}
+
+#[test]
+fn a_stop_in_the_middle_of_a_restart_has_the_last_word() {
+    let room = shop();
+    let own = own(&room);
+    let (say, heard) = channel();
+    let beside = room.server();
+    let stop = json!({ "op": op(2), "id": own });
+    let act = move || say.send(key(beside.stop(&asked(stop)))).unwrap();
+    room.fake.world().on_call = Some(("/stop", Box::new(act)));
+    let server = room.server();
+    let change = |number| json!({ "op": op(number), "id": own });
+    assert_eq!(key(server.restart(&asked(change(3)))), "failed.interrupted");
+    assert_eq!(heard.recv().unwrap(), "yes");
+    assert!(room.fake.world().running().is_empty());
+    assert_eq!(key(server.start(&asked(change(4)))), "yes");
+}
+
+#[test]
+fn a_restart_starts_the_container_once_the_engine_answers_again() {
+    let room = shop();
+    let own = own(&room);
+    let fake = room.fake.clone();
+    let act = move || {
+        fake.world().cut = Some(Cut {
+            after: 1,
+            performed: false,
+            has_come: false,
+        });
+        thread::spawn(move || {
+            while fake.world().cut.take_if(|cut| cut.has_come).is_none() {
+                thread::sleep(Duration::from_millis(10));
+            }
+        });
+    };
+    room.fake.world().on_call = Some(("/stop", Box::new(act)));
+    let restart = json!({ "op": op(2), "id": own });
+    assert_eq!(key(room.server().restart(&asked(restart))), "yes");
+    assert!(room.fake.world().cut.is_none());
+    assert!(room.fake.world().is_running(own.as_str()));
 }
 
 #[test]
