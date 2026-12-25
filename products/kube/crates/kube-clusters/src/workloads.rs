@@ -6,6 +6,7 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Quer
 use keel::sdk::system::Texts;
 
 use crate::workload;
+use crate::workload_actions::{RESTART, SCALE};
 
 const READ: &str = "kube.workload.read";
 const READINESS: &str = "kube.workload.readiness";
@@ -148,6 +149,35 @@ pub(crate) fn list() -> FunctionDef {
                     .filter_options(MANAGERS.map(|(value, _)| value)),
             )
             .column(Column::new("changedAt", ColumnType::Datetime).sortable())
+            .action(
+                Action::new("restart", ActionRole::Button)
+                    .function(RESTART)
+                    .params([("id", "$id")])
+                    .icon("rotate-cw")
+                    .confirm_with(ConfirmDetails {
+                        items: Some("name".to_owned()),
+                        ..ConfirmDetails::default()
+                    })
+                    .hidden_if("manager != null || kind in ['Job', 'CronJob']")
+                    .row_only(),
+            )
+            .action(
+                Action::new("restart_managed", ActionRole::Button)
+                    .screen(RESTART)
+                    .params([("id", "$id")])
+                    .icon("rotate-cw")
+                    .hidden_if("manager == null || kind in ['Job', 'CronJob']")
+                    .row_only(),
+            )
+            .action(
+                Action::new("scale", ActionRole::Button)
+                    .screen(SCALE)
+                    .params([("id", "$id")])
+                    .icon("sliders-horizontal")
+                    .hidden_if("kind in ['DaemonSet', 'Job', 'CronJob']")
+                    .row_only(),
+            )
+            .row_actions(["restart", "restart_managed", "scale"])
             .empty("kube.workload.empty", None)
             .invalidate_on(["kube.workload.*", "kube.cluster.*"]))
         .default_sort("name", SortDir::Asc)

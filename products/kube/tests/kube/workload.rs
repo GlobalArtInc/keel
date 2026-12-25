@@ -1,0 +1,421 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use keel::prelude::*;
+use keel::sdk::system::{AuditEvent, AuditOutcome};
+use keel_testkit::{Harness, HttpOptions, PRINCIPAL_HEADER, TestHttp, Who, tokio};
+
+use crate::fake::{Answer, Fake, Seen};
+use crate::support::{PRODUCTION, attach, data, execute, journal, seeded};
+
+const GET: &str = "kube.workload.get";
+const SCALE: &str = "kube.workload.scale";
+const RESTART: &str = "kube.workload.restart";
+const DELETE_POD: &str = "kube.workload.pod.delete";
+const ROLLBACK: &str = "kube.workload.rollback";
+const CHECKOUT: &str = "00000000000000000000000011";
+const PROXY: &str = "00000000000000000000000013";
+const DEPLOYMENT: &str = "/apis/apps/v1/namespaces/shop/deployments/checkout";
+const POD: &str = "/api/v1/namespaces/shop/pods/checkout-1";
+const HERE: &str = "[\"shop\", \"kube-system\"]";
+const SOON: Duration = Duration::from_secs(10);
+
+struct Shop {
+    flux: bool,
+    replicas: AtomicU64,
+}
+
+impl Shop {
+    fn new(flux: bool) -> Self {
+        Self {
+            flux,
+            replicas: AtomicU64::new(3),
+        }
+    }
+
+    fn answer(&self, seen: &Seen) -> Answer {
+        let list = |items: Value| {
+            Answer::Json(
+                200,
+                json!({ "kind": "PartialObjectMetadataList", "items": items }),
+            )
+        };
+        match (seen.method.as_str(), seen.path.as_str()) {
+            ("GET", DEPLOYMENT) => Answer::Json(200, self.deployment()),
+            ("GET", "/api/v1/namespaces/shop/pods") => list(json!([pod()])),
+            ("GET", "/apis/apps/v1/namespaces/shop/replicasets") => {
+                list(json!([version(3, "3.8.1"), version(2, "3.8.0")]))
+            }
+            ("GET", "/api/v1/namespaces/shop/events") => {
+                Answer::Json(403, json!({ "message": "events are not for you" }))
+            }
+            ("PATCH", path) if path.ends_with("/checkout/scale") => {
+                let asked = seen.body["spec"]["replicas"].as_u64().expect("a number");
+                self.replicas.store(asked, Ordering::SeqCst);
+                Answer::Json(200, json!({}))
+            }
+            ("PATCH", DEPLOYMENT) | ("DELETE", POD) => Answer::Json(200, json!({})),
+            ("GET", path) if path.ends_with("/checkout-1/log") => Answer::Log(
+                format!(
+                    "2026-12-25T10:00:00Z ready\u{1b}[2J\n2026-12-25T10:00:01Z {}\n",
+                    "x".repeat(20_000)
+                ),
+                true,
+            ),
+            _ => Answer::Json(404, json!({ "message": "not found" })),
+        }
+    }
+
+    fn deployment(&self) -> Value {
+        let replicas = self.replicas.load(Ordering::SeqCst);
+        let labels = if self.flux {
+            json!({ "kustomize.toolkit.fluxcd.io/name": "apps",
+                    "kustomize.toolkit.fluxcd.io/namespace": "flux-system" })
+        } else {
+            json!({})
+        };
+        json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {
+                "name": "checkout", "namespace": "shop", "uid": "u1", "generation": 1, "labels": labels,
+                "annotations": { "deployment.kubernetes.io/revision": "3" },
+            },
+            "spec": {
+                "replicas": replicas,
+                "selector": { "matchLabels": { "app": "checkout" } },
+                "strategy": { "type": "RollingUpdate" },
+                "template": template("3.8.1"),
+            },
+            "status": { "observedGeneration": 1, "replicas": replicas, "readyReplicas": 2,
+                        "updatedReplicas": replicas },
+        })
+    }
+}
+
+fn template(version: &str) -> Value {
+    json!({ "spec": { "containers": [{
+        "name": "app",
+        "image": format!("registry.example.com/shop/checkout:{version}"),
+        "resources": { "limits": { "memory": "256Mi" } },
+    }] } })
+}
+
+fn version(number: i64, tag: &str) -> Value {
+    json!({
+        "metadata": {
+            "name": format!("checkout-{number}"), "namespace": "shop", "uid": format!("r{number}"),
+            "annotations": { "deployment.kubernetes.io/revision": number.to_string() },
+            "ownerReferences": [{ "uid": "u1", "controller": true }],
+        },
+        "spec": { "template": template(tag) },
+    })
+}
+
+fn pod() -> Value {
+    json!({
+        "metadata": { "name": "checkout-1", "namespace": "shop", "uid": "p1" },
+        "spec": { "nodeName": "one\u{202e}" },
+        "status": {
+            "phase": "Running",
+            "containerStatuses": [{
+                "name": "app", "ready": false, "started": false, "restartCount": 6,
+                "state": { "waiting": { "reason": "CrashLoopBackOff" } },
+                "lastState": { "terminated": { "reason": "OOMKilled", "exitCode": 137 } },
+            }],
+        },
+    })
+}
+
+fn shop(flux: bool) -> Fake {
+    let shop = Shop::new(flux);
+    Fake::start(move |seen| shop.answer(seen))
+}
+
+fn changes(fake: &Fake) -> Vec<Seen> {
+    fake.seen()
+        .into_iter()
+        .filter(|seen| seen.method != "GET")
+        .collect()
+}
+
+async fn working(fake: &Fake) -> Harness {
+    let harness = seeded().await;
+    attach(&harness, fake, "work", HERE).await;
+    harness
+}
+
+async fn refused(harness: &Harness, function: &str, params: Value) -> String {
+    let reply = harness.call(Who::Admin, function, params).await;
+    let error = reply
+        .error()
+        .unwrap_or_else(|| panic!("{function} answered {:?}", reply.data()));
+    match error.fields.first() {
+        Some(field) => field.key.clone().unwrap_or_default(),
+        None => error.key.clone(),
+    }
+}
+
+fn audited(function: &str, matches: impl Fn(&AuditEvent) -> bool) -> AuditEvent {
+    journal()
+        .into_iter()
+        .find(|event| event.function == function && matches(event))
+        .unwrap_or_else(|| panic!("there is no audit of {function}"))
+}
+
+#[tokio::test]
+async fn the_page_shows_what_answered_and_says_what_did_not() {
+    let fake = shop(true);
+    let harness = working(&fake).await;
+
+    let reply = harness
+        .call(Who::Admin, GET, json!({ "id": CHECKOUT }))
+        .await;
+    let page = data(&reply);
+    assert_eq!(page["live"], json!(true), "{page}");
+    assert_eq!(page["cluster"], json!("production"));
+    assert_eq!(page["replicas"], json!(3));
+    assert_eq!(page["troubles"][0]["key"], json!("out_of_memory"), "{page}");
+    assert_eq!(page["troubles"][0]["container"], json!("app"));
+    assert_eq!(page["pods"][0]["node"], json!("one"));
+    assert_eq!(page["pods"][0]["restarts"], json!(6));
+    assert_eq!(page["events"], json!([]));
+    assert_eq!(
+        page["eventsReason"],
+        json!("kube.cluster.error.forbidden"),
+        "{page}"
+    );
+    assert_eq!(page["usageReason"], json!("kube.cluster.error.metrics"));
+    assert_eq!(page["versions"][0]["current"], json!(true), "{page}");
+    assert_eq!(page["versions"][1]["images"][0]["version"], json!("3.8.0"));
+    assert_eq!(page["resources"][0]["memoryLimit"], json!("256Mi"));
+    assert_eq!(page["strategy"]["way"], json!("RollingUpdate"));
+    assert_eq!(page["manager"]["tool"], json!("flux"));
+    assert_eq!(
+        page["actions"],
+        json!(["restart", "scale", "delete_pod", "rollback"])
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_silent_cluster_leaves_the_last_known_state_and_the_time_it_was_seen() {
+    let fake = shop(true);
+    let harness = working(&fake).await;
+    execute(
+        &harness,
+        "UPDATE kube_cluster SET server = 'https://127.0.0.1:1'",
+    )
+    .await;
+
+    let reply = harness
+        .call(Who::Admin, GET, json!({ "id": CHECKOUT }))
+        .await;
+    let page = data(&reply);
+    assert_eq!(page["live"], json!(false), "{page}");
+    assert_eq!(page["reason"], json!("kube.cluster.error.unreachable"));
+    assert_eq!(page["status"], json!("progress"));
+    assert_eq!((&page["ready"], &page["wanted"]), (&json!(2), &json!(3)));
+    assert_eq!(page["images"][0]["version"], json!("3.8.1"));
+    assert!(page["seenAt"].is_string(), "{page}");
+
+    let key = refused(
+        &harness,
+        RESTART,
+        json!({ "id": CHECKOUT, "managed": true }),
+    )
+    .await;
+    assert_eq!(key, "kube.workload.error.not_sent");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_level_that_only_looks_and_a_foreign_namespace_are_refused_before_the_cluster_is_asked() {
+    let fake = shop(false);
+    let harness = working(&fake).await;
+    let asked = json!({ "id": CHECKOUT });
+
+    attach(&harness, &fake, "view", HERE).await;
+    let key = refused(&harness, RESTART, asked.clone()).await;
+    assert_eq!(key, "kube.workload.error.view_only");
+    attach(&harness, &fake, "full", "[\"blog\"]").await;
+    let key = refused(&harness, RESTART, asked.clone()).await;
+    assert_eq!(key, "kube.workload.error.namespace");
+    attach(&harness, &fake, "view", "[\"blog\"]").await;
+    let page = harness.call(Who::Admin, GET, asked).await;
+    assert_eq!(data(&page)["live"], json!(false));
+    assert_eq!(
+        data(&page)["reason"],
+        json!("kube.workload.error.namespace")
+    );
+    assert!(fake.seen().is_empty(), "{:?}", fake.seen());
+
+    let told = audited(
+        RESTART,
+        |event| matches!(&event.outcome, AuditOutcome::Failed { error } if error.key == "kube.workload.error.view_only"),
+    );
+    assert_eq!(told.params["namespace"], json!("shop"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_managed_workload_is_changed_only_when_asked_so_and_the_row_follows_at_once() {
+    let fake = shop(true);
+    let harness = working(&fake).await;
+    execute(&harness, "UPDATE kube_workload SET manager = NULL").await;
+
+    let mut asked = json!({ "id": CHECKOUT, "replicas": 7 });
+    let key = refused(&harness, SCALE, asked.clone()).await;
+    assert_eq!(key, "kube.workload.error.managed");
+    assert!(changes(&fake).is_empty());
+
+    asked["managed"] = json!(true);
+    let done = harness.call(Who::Admin, SCALE, asked).await;
+    assert_eq!(data(&done)["wanted"], json!(7));
+    let sent = changes(&fake);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].body["spec"]["replicas"], json!(7));
+    let row = format!("SELECT wanted::text FROM kube_workload WHERE id = '{CHECKOUT}'");
+    assert_eq!(harness.database().rows(&row).await, ["7"]);
+
+    let told = audited(SCALE, |event| {
+        event.params["to"] == json!(7) && event.outcome.is_committed()
+    });
+    assert_eq!(told.principal.login, Who::Admin.login());
+    assert_eq!(told.subject.as_deref(), Some(CHECKOUT));
+    assert_eq!(told.params["from"], json!(3));
+    assert_eq!(told.params["cluster"], json!("production"));
+    assert_eq!(told.params["kind"], json!("Deployment"));
+    assert_eq!(told.params["name"], json!("checkout"));
+    assert_eq!(told.params["managed"], json!("Flux"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_kind_without_a_number_of_pods_and_a_number_out_of_bounds_are_not_sent() {
+    let fake = shop(false);
+    let harness = working(&fake).await;
+    let key = refused(&harness, SCALE, json!({ "id": PROXY, "replicas": 2 })).await;
+    assert_eq!(key, "kube.workload.error.kind");
+    let key = refused(&harness, SCALE, json!({ "id": CHECKOUT, "replicas": 1001 })).await;
+    assert_eq!(key, "keel.schema.maximum");
+    assert!(fake.seen().is_empty(), "{:?}", fake.seen());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_lost_answer_is_told_and_the_request_is_not_sent_again() {
+    let shop = Shop::new(false);
+    let fake = Fake::start(move |seen| match seen.method.as_str() {
+        "PATCH" => Answer::Torn,
+        _ => shop.answer(seen),
+    });
+    let harness = working(&fake).await;
+    let key = refused(&harness, RESTART, json!({ "id": CHECKOUT })).await;
+    assert_eq!(key, "kube.workload.error.lost");
+    assert_eq!(changes(&fake).len(), 1);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn only_the_pod_that_was_seen_is_deleted_and_only_an_earlier_version_comes_back() {
+    let fake = shop(false);
+    let harness = working(&fake).await;
+    let pod = |uid: &str| json!({ "id": CHECKOUT, "pod": "checkout-1", "uid": uid });
+    let number = |number: i64| json!({ "id": CHECKOUT, "number": number });
+
+    let key = refused(&harness, DELETE_POD, pod("p0")).await;
+    assert_eq!(key, "kube.workload.error.pod_changed");
+    let key = refused(&harness, ROLLBACK, number(3)).await;
+    assert_eq!(key, "kube.workload.error.version_current");
+    let key = refused(&harness, ROLLBACK, number(1)).await;
+    assert_eq!(key, "kube.workload.error.version");
+    assert!(changes(&fake).is_empty());
+
+    data(&harness.call(Who::Admin, DELETE_POD, pod("p1")).await);
+    data(&harness.call(Who::Admin, ROLLBACK, number(2)).await);
+    let sent = changes(&fake);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[0].path, POD);
+    assert_eq!(sent[0].body["preconditions"]["uid"], json!("p1"));
+    let image = &sent[1].body["spec"]["template"]["spec"]["containers"][0]["image"];
+    assert_eq!(*image, json!("registry.example.com/shop/checkout:3.8.0"));
+    let told = audited(ROLLBACK, |event| event.params["to"] == json!(2));
+    assert_eq!(told.params["from"], json!(3));
+    harness.finish().await;
+}
+
+async fn served(harness: &Harness) -> TestHttp {
+    harness
+        .http_with(HttpOptions {
+            sse_keep_alive: Duration::from_millis(200),
+            ..HttpOptions::default()
+        })
+        .await
+}
+
+fn log_of(pod: &str) -> String {
+    format!("/api/v1/x/kube/workload.log?id={CHECKOUT}&pod={pod}&container=app&tail=50")
+}
+
+#[tokio::test]
+async fn the_log_of_a_pod_of_another_workload_is_not_asked_for() {
+    let fake = shop(false);
+    let harness = working(&fake).await;
+    let http = served(&harness).await;
+    let answer = http.get(Who::Admin, &log_of("orders-1")).await;
+    assert_eq!(answer.status, 400, "{}", answer.body);
+    assert!(
+        answer.body.contains("kube.workload.error.pod"),
+        "{}",
+        answer.body
+    );
+    assert!(!fake.seen().iter().any(|seen| seen.path.ends_with("/log")));
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_open_log_ends_with_the_right_of_its_reader_and_with_the_access_of_the_cluster() {
+    let fake = shop(false);
+    let harness = working(&fake).await;
+    let http = served(&harness).await;
+    let admin = [(PRINCIPAL_HEADER, Who::Admin.login())];
+
+    let mut log = http.stream(&log_of("checkout-1"), &admin).await;
+    assert_eq!(log.status(), 200);
+    let first = log.next_event().await.json();
+    assert_eq!(first["text"], json!("ready\u{1b}[2J"));
+    assert_eq!(first["level"], json!("info"));
+    let long = log.next_event().await.json();
+    let length = long["text"].as_str().map_or(0, str::len);
+    assert!((16_000..=16 << 10).contains(&length), "{length}");
+    let mark = log.next_event().await.json();
+    assert_eq!(mark["level"], json!("warn"));
+    let asked = fake
+        .seen()
+        .into_iter()
+        .find(|seen| seen.path.ends_with("/checkout-1/log"))
+        .expect("the log was asked for");
+    assert!(asked.query.contains("tailLines=50"), "{}", asked.query);
+
+    execute(
+        &harness,
+        &format!("UPDATE kube_cluster SET access = 'view' WHERE id = '{PRODUCTION}'"),
+    )
+    .await;
+    assert_eq!(log.next_event().await.json()["level"], json!("error"));
+    assert!(log.closes_within(SOON).await, "the access has changed");
+
+    let mut log = http.stream(&log_of("checkout-1"), &admin).await;
+    assert_eq!(log.status(), 200);
+    log.next_event().await;
+    execute(
+        &harness,
+        "UPDATE keel_principal SET level = 'user' WHERE login = 'admin'",
+    )
+    .await;
+    assert!(log.closes_within(SOON).await, "the right is taken away");
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
