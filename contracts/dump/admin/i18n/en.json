@@ -259,7 +259,7 @@
         "title": "Export a list"
       },
       "form": {
-        "cut": "Only part of the list is shown",
+        "cut": "Only part of the list is shown; choose more in the fields above to narrow it",
         "upload": "Upload a file",
         "uploaded": "The file {name} is uploaded",
         "uploading": "Uploading the file {name}"
@@ -2298,10 +2298,11 @@
           "remote": "A database of another server is never handled through the host agent: {server}",
           "repair_first": "{name} failed; retry it before sending its rights again",
           "reserved": "{name} is kept by the database server or by the panel itself",
-          "rights_left": "The server has not confirmed that access to {databases} was taken away, so it may remain; use \"Apply again\" to send it once more",
+          "rights_left": "The server has not confirmed the rights to {databases}, so the former ones may remain; use \"Apply again\", after a retry of the database if it failed",
           "server": "Choose one of the database servers",
           "server_gone": "The database server of this row is gone: {server}",
           "unready": "Only databases created on the server can be granted; {name} is not",
+          "unready_rights": "{name} is not ready, so its rights may only stay as they are or be taken away altogether",
           "user_adopted": "The database user {name} was taken over from its server; release it instead of deleting it",
           "user_busy": "The user still owns {databases} database(s) and {users} database user(s); delete them first",
           "user_exists": "The database user already exists: {name}",

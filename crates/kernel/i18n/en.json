@@ -257,7 +257,7 @@
       "title": "Export a list"
     },
     "form": {
-      "cut": "Only part of the list is shown",
+      "cut": "Only part of the list is shown; choose more in the fields above to narrow it",
       "upload": "Upload a file",
       "uploaded": "The file {name} is uploaded",
       "uploading": "Uploading the file {name}"
