@@ -1,6 +1,6 @@
 import { computed, signal, type Signal } from '@angular/core';
 import type { FormControl } from '@angular/forms';
-import type { KeelClient } from '@globalart/keel/client';
+import { keyedOptions, type KeelClient } from '@globalart/keel/client';
 import type { CallError, Descriptor, KeelAttrs } from '@globalart/keel/meta';
 import { firstValueFrom, type Subscription } from 'rxjs';
 import type { RemoteOptions } from './options';
@@ -72,6 +72,7 @@ export class RemoteUpload {
   private readonly announced = signal<UploadNotice | null>(null);
   private pending: Subscription | null = null;
   private readonly watch: Subscription;
+  private descriptor: Descriptor | null = null;
   private destroyed = false;
 
   readonly state: Signal<UploadState> = this.phase.asReadonly();
@@ -116,7 +117,7 @@ export class RemoteUpload {
         this.func,
         { [shape.nameField]: file.name },
         { [shape.fileField]: [file] },
-        { idempotencyKey: newIdempotencyKey() },
+        keyedOptions(this.descriptor, newIdempotencyKey()),
       )
       .subscribe({
         next: (envelope) => {
@@ -189,6 +190,7 @@ export class RemoteUpload {
         this.phase.set('idle');
         return;
       }
+      this.descriptor = descriptor;
       this.shape.set(shape);
       this.phase.set('ready');
     } catch (error: unknown) {

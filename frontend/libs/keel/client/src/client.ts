@@ -140,6 +140,10 @@ export function callHeaders(options: CallOptions): HttpHeaders {
   return headers;
 }
 
+export function keyedOptions(func: Descriptor | null, idempotencyKey: string): CallOptions {
+  return func?.mode === 'write' ? { idempotencyKey } : {};
+}
+
 export function sessionExpired(body: unknown): boolean {
   return !isEnvelope(body) || body.ok || body.error.key === UNAUTHENTICATED_KEY;
 }

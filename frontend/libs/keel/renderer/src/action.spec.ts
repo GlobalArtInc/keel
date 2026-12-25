@@ -34,6 +34,8 @@ function load<T>(name: string): T {
 const LIST = load<Descriptor>('descriptor-dns-zone-list.json');
 const PRODUCTS = load<Descriptor>('descriptors/keel.product.list.json');
 const ENABLE = load<Descriptor>('descriptors/keel.product.enable.json');
+const ZONE_DELETE = load<Descriptor>('../dump/admin/functions/dns.zone.delete.json');
+const PRIMARY_SYNC = load<Descriptor>('../dump/admin/functions/dns.primary.sync.json');
 const BOOT = load<Boot>('boot.json');
 const ZONES: Row[] = [
   { id: 'z1', name: 'a.org', records: 3, status: 'active' },
@@ -143,6 +145,7 @@ describe('the action runner', () => {
   it('a destructive confirm lists the items and requires the count', async () => {
     const client = new KeelMockClient({
       boot: BOOT,
+      descriptors: [ZONE_DELETE],
       catalogue: { lang: 'en', messages: MESSAGES },
       answers: { 'dns.zone.delete': ok({ deleted: 2 }) },
     });
@@ -184,6 +187,26 @@ describe('the action runner', () => {
     expect(client.calls[0].params).toEqual({ ids: ['z1', 'z2'] });
     expect(client.calls[0].options.idempotencyKey).toMatch(UUID);
     expect(TestBed.inject(PhxToastService).toasts()).toHaveLength(0);
+  });
+
+  it('an action carries a key only when the description of its own function says it writes', async () => {
+    const functions = ['dns.zone.delete', 'dns.primary.sync', 'dns.zone.unknown'];
+    const client = new KeelMockClient({
+      boot: BOOT,
+      descriptors: [ZONE_DELETE, PRIMARY_SYNC],
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: Object.fromEntries(functions.map((func) => [func, ok({})])),
+    });
+    const service = await runner(client);
+    for (const func of functions) {
+      const run: Action = { id: 'run', role: 'button', function: func };
+      await service.run({ descriptor: LIST, action: run, rows: [] });
+    }
+    expect(client.calls.map((call) => [call.func, call.options.idempotencyKey])).toEqual([
+      ['dns.zone.delete', expect.stringMatching(UUID)],
+      ['dns.primary.sync', undefined],
+      ['dns.zone.unknown', undefined],
+    ]);
   });
 
   it('a confirm by name stays off until the name of the row is typed exactly and Enter before that sends nothing', async () => {
