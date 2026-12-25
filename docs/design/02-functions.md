@@ -53,7 +53,7 @@ are removed) and carries the top-level fields below. The complete example for `d
 | `module` | Id of the owning module.                                                                 |
 | `kind`   | One of the closed `kind` enum, see below.                                                |
 | `mode`   | `read` or `write`; decides whether the pipeline opens a transaction.                     |
-| `access` | `{ level, permission, feature }`.                                                        |
+| `access` | `{ level, permission }`.                                                                 |
 | `key`    | Name of the parameter that identifies the owned row (`"id"`); its presence makes the function subject to `OwnedGuard`. |
 | `params` | JSON Schema of the parameters; lists point at `keel://ListQuery` through `$ref`.        |
 | `result` | JSON Schema of the result.                                                               |
@@ -384,7 +384,7 @@ A function declares `mode: read | write`, and the mode decides which stages exis
 
 1. **Resolve.** The name is looked up in the frozen registry; kind and mode are read from the
    descriptor. An unknown name ends the call here.
-2. **Guards.** Level, permission, feature, token scope, module guards, and `OwnedGuard` for
+2. **Guards.** Level, permission, token scope, module guards, and `OwnedGuard` for
    functions with a `key`. Any failure ends the call here. Between the module guards and
    `OwnedGuard` a string or an object key holding U+0000 anywhere in the parameters is refused with
    `validation` and the key `keel.error.nul_character`, on the field when it is the value of a
@@ -473,7 +473,8 @@ are specified in [03-access.md](03-access.md).
 A column of a `ui` block may declare a level only when the row schema of the result describes its
 key: the rows of `data[]` for the columns of a list, the rows of `bands.<id>[]` for the columns of
 a report band. The kernel does not start with a module that breaks the rule and refuses a plugin
-that does, naming the module, the function and the column.
+that does, naming the module, the function and the column. In a report the level of a band's
+column hides the column alone; the value itself is cut by `x-keel.level` in the result schema.
 
 A field or column whose `x-keel.level` is above the caller's level does not exist for that
 caller:

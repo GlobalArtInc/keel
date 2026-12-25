@@ -748,7 +748,7 @@ runuser -u keel -- keel ctl auth.password.set principal=<id> password=<new>
 `keel backup` as the user `keel` writes a `tar.zst` archive, by default
 `/var/lib/keel/backups/keel-<version>-<instant>.tar.zst`, or where `--out` says; it never
 overwrites an archive. The archive carries `manifest.json` (the keel version, the enabled
-products with their editions, the schema version of every module ledger, the tables with their
+products, the schema version of every module ledger, the tables with their
 columns), a `COPY` dump of every table of the schema taken in one snapshot over the kernel's own
 connection, `/etc/keel/` in full (the parent directory of the configuration file the command
 runs with, regular files only), `instance.id` and the TLS material under `/var/lib/keel`, and

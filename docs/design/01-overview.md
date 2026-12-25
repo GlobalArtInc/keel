@@ -78,8 +78,8 @@ storage in [04-storage.md](04-storage.md).
 
 A product is a bundle: a lib crate exporting `pub static MANIFEST: ProductManifest` — the
 product's id, name and brand, the definitions of the modules it enables, the bridges through
-which it reaches other products, its menu groups, its level labels, its editions with their
-feature sets, the account kinds it creates and its own dictionaries
+which it reaches other products, its menu groups, its level labels, the account kinds it creates
+and its own dictionaries
 ([05-modules.md](05-modules.md)) — together with the module crates it names. A bundle builds
 nothing on its own. Every first-party bundle and every module it names are compiled into the one
 binary `keel`; nothing is loaded dynamically. The composition is an explicit builder,
@@ -245,7 +245,7 @@ lists them with the product they belong to, not as a fixed path.
 | `bin/keel` | `keel-bin`: the binary `keel`; the explicit composition of every module and every bundle; the only crate that depends on product crates; cargo feature `demo` |
 | `products/demo` | dogfood bundle without host access, a lib crate: `MANIFEST` and the `note` module; compiled in only with the `demo` feature |
 | `products/dns` | bundle crate (lib): `MANIFEST`, `brand/`, `i18n/`, the product's section of `agent.yaml`; owns the module crates `dns-zones`, `dns-records`, `dns-templates` |
-| `products/panel` | bundle crate (lib): `MANIFEST` with the editions `lite` and `pro` and the bridge to `dns`, `brand/`, `i18n/`; custom views in `frontend/products/panel`; owns the module crates `hosting-users`, `hosting-web`, `hosting-mail`, `hosting-db`, `hosting-ftp`, `hosting-ssl`, `hosting-backup`, `hosting-services`, `dns-local`, `dns-peer` |
+| `products/panel` | bundle crate (lib): `MANIFEST` with the bridge to `dns`, `brand/`, `i18n/`; custom views in `frontend/products/panel`; owns the module crates `hosting-users`, `hosting-web`, `hosting-mail`, `hosting-db`, `hosting-ftp`, `hosting-ssl`, `hosting-backup`, `hosting-services`, `dns-local`, `dns-peer` |
 | `frontend/` | pnpm workspace, Angular 19: `libs/keel` (entry points `meta`, `client`, `forms`, `renderer`, `shell`, `testing` and the nested `testing/playwright`), `apps/shell` (the one shell application), `products/<id>` (an Angular library per product with custom views; `demo` at M2), `.storybook/`, `e2e/` (the Playwright suite) and `tools/` (the generators, the theme boot script, the brotli twins, the version stamp) |
 | `contracts/` | `fixtures/*.json`, `fixtures/descriptors/keel.*.json` (the kernel's descriptor snapshots); from M2 `schema/` (the JSON Schema of `keel-types`), `dump/` (the projected contract of the binary per level), `icons.json` (the phoenix icon set the kernel embeds) and the generated `openapi.json`, all committed for diffs; from M3 `i18n.json`, the translation projects with their dictionary directories and key prefixes; later `protocol.md`, the prose of the contract |
 | `plugins/` | Python plugin SDK and example plugins |

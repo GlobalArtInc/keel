@@ -5,6 +5,7 @@ use keel_types::descriptor::KeelAttrs;
 use serde_json::{Map, Value};
 
 const MAX_DEPTH: usize = 8;
+const BRANCHES: [&str; 3] = ["anyOf", "oneOf", "allOf"];
 const OPENING: [&str; 10] = [
     "$ref",
     "additionalProperties",
@@ -44,12 +45,7 @@ pub struct Node {
 
 impl Tree {
     pub fn of(schema: &Value) -> Self {
-        let defs = schema
-            .get("$defs")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        build(schema, &defs, 0)
+        build(schema, &definitions(schema), 0)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -95,7 +91,7 @@ fn build(schema: &Value, defs: &Map<String, Value>, depth: usize) -> Tree {
             items: (!nested.is_empty()).then(|| Box::new(nested)),
         };
     }
-    for combinator in ["anyOf", "oneOf", "allOf"] {
+    for combinator in BRANCHES {
         for branch in schema
             .get(combinator)
             .and_then(Value::as_array)
@@ -109,6 +105,49 @@ fn build(schema: &Value, defs: &Map<String, Value>, depth: usize) -> Tree {
         }
     }
     Tree::default()
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Step<'a> {
+    Member(&'a str),
+    Entry(&'a str),
+    Items,
+}
+
+pub fn reaches(schema: &Value, path: &[Step<'_>]) -> bool {
+    walk(schema, &definitions(schema), path, 0)
+}
+
+fn walk(schema: &Value, defs: &Map<String, Value>, path: &[Step<'_>], depth: usize) -> bool {
+    let Some((step, rest)) = path.split_first() else {
+        return true;
+    };
+    if depth > MAX_DEPTH {
+        return false;
+    }
+    let Some(schema) = resolve(schema, defs) else {
+        return false;
+    };
+    let property = |name: &str| schema.get("properties").and_then(|all| all.get(name));
+    let next = match *step {
+        Step::Member(name) => property(name),
+        Step::Entry(name) => property(name).or_else(|| schema.get("additionalProperties")),
+        Step::Items => schema.get("items"),
+    };
+    next.is_some_and(|next| walk(next, defs, rest, depth + 1))
+        || BRANCHES
+            .iter()
+            .filter_map(|combinator| schema.get(*combinator).and_then(Value::as_array))
+            .flatten()
+            .any(|branch| walk(branch, defs, path, depth + 1))
+}
+
+fn definitions(schema: &Value) -> Map<String, Value> {
+    schema
+        .get("$defs")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default()
 }
 
 fn resolve<'a>(schema: &'a Value, defs: &'a Map<String, Value>) -> Option<&'a Value> {

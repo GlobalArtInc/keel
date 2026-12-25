@@ -226,7 +226,7 @@ installation's own address and raises the guest rate, starts `serve` and runs th
 `KEEL_CONFORMANCE_COMPOSITIONS` names other sets, such as `"dns,panel"`. The suite is a black-box
 client of the started binary on `keel-client`, typed with `keel-types`, that prints one line per
 check and exits non-zero on any failure: health, boot, auth, tokens, lists, export, errors,
-features, the fields a descriptor shows and hides, webhooks with their signature and retries, the
+the fields a descriptor shows and hides, webhooks with their signature and retries, the
 event stream, idempotency, every service kind of `svc.kinds` built from its schemas, and peers,
 where a listener of the suite plays the neighbouring installations for pairing, scopes, on-behalf
 calls, deliveries, the pull feed, the inbox and revocation. It takes `--url`, `--admin-login`,

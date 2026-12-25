@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
 use keel_sdk::schemars::Schema;
-use keel_sdk::serde::Deserialize;
+use keel_sdk::serde::{Deserialize, Deserializer};
 use keel_sdk::serde_json::{self, Map, Value};
 use keel_sdk::system::Landscape;
 use keel_sdk::types::ui::ScreenUi;
@@ -114,6 +114,7 @@ pub(super) struct FunctionSpec {
     pub(super) kind: Kind,
     #[serde(default)]
     pub(super) mode: Option<Mode>,
+    #[serde(deserialize_with = "strict_access")]
     pub(super) access: Access,
     #[serde(default)]
     pub(super) key: Option<String>,
@@ -125,6 +126,19 @@ pub(super) struct FunctionSpec {
     pub(super) result: Option<Schema>,
     #[serde(default)]
     pub(super) ui: Option<ScreenUi>,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel_sdk::serde", deny_unknown_fields)]
+struct AccessSpec {
+    level: Level,
+    #[serde(default)]
+    permission: Option<String>,
+}
+
+fn strict_access<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Access, D::Error> {
+    let AccessSpec { level, permission } = AccessSpec::deserialize(deserializer)?;
+    Ok(Access { level, permission })
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -183,9 +197,22 @@ pub(super) fn parse(text: &str) -> Result<Manifest, String> {
     let value: Value =
         serde_json::from_str(text).map_err(|error| format!("{FILE} is not JSON: {error}"))?;
     let protocol = value.get("protocol").and_then(Value::as_u64);
+    let access = misfit_access(&value);
     serde_json::from_value(value).map_err(|error| match protocol {
         Some(protocol) if !spoken(protocol) => unspoken(protocol),
-        _ => format!("{FILE} does not fit: {error}"),
+        _ => format!(
+            "{FILE} does not fit: {}",
+            access.unwrap_or_else(|| error.to_string())
+        ),
+    })
+}
+
+fn misfit_access(manifest: &Value) -> Option<String> {
+    let functions = manifest.get("functions")?.as_array()?;
+    functions.iter().find_map(|function| {
+        let error = AccessSpec::deserialize(function.get("access")?).err()?;
+        let name = function.get("name")?.as_str()?;
+        Some(format!("the access of the function {name}: {error}"))
     })
 }
 
@@ -652,6 +679,20 @@ mod tests {
         typo["setings"] = json!([]);
         let error = parse(&typo.to_string()).expect_err("an unknown section is refused");
         assert!(error.contains("unknown field `setings`"), "{error}");
+    }
+
+    #[test]
+    fn an_unknown_member_of_a_functions_access_is_refused_naming_both() {
+        for member in ["feature", "permision"] {
+            let mut value = manifest();
+            value["functions"][1]["access"][member] = json!("acme.sync.run");
+            let error = parse(&value.to_string()).expect_err("an unknown member of access");
+            assert!(
+                error.contains("the function acme.sync.run")
+                    && error.contains(&format!("unknown field `{member}`")),
+                "{error}"
+            );
+        }
     }
 
     #[test]

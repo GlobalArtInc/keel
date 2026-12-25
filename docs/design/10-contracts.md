@@ -57,7 +57,7 @@ an audit event ([02-functions.md](02-functions.md)).
 | Route | Purpose |
 |-------|---------|
 | `GET /healthz`, `GET /readyz` | liveness, `{ "status": "ok" }` as soon as the listener is bound; readiness answers `{ "status": "ready" }` once the database answers `SELECT 1`, the migrations are applied and the process is not draining, else `503` with `migrating`, `draining` or `database` ([09-operations.md](09-operations.md)) |
-| `GET /api/v1/boot` | the first request of the frontend: keel version, enabled products, effective brand, principal, menu, features, dashboard, metadata version |
+| `GET /api/v1/boot` | the first request of the frontend: keel version, enabled products, effective brand, principal, menu, dashboard, metadata version |
 | `GET /api/v1/home?q=` | every card of the home screen in one answer, `HomePayload` ([02-functions.md](02-functions.md)) |
 | `GET /api/v1/functions`, `GET /api/v1/functions/{func}` | descriptors, projected under the calling principal |
 | `POST /api/v1/call/{func}` | the call; `GET` is accepted for `kind: list \| get` |
@@ -595,7 +595,7 @@ there. The freeze refuses the attribute beside no `options`, on a field that is 
 a function that is not registered or not an upload, or naming an upload that does not have exactly
 one file field and exactly one other required field, a string, whose name is also a string property of
 the result; that property becomes the value of the select. The projection drops the attribute for a
-caller who may not call the upload function (level, permission or feature).
+caller who may not call the upload function (level or permission).
 
 `ui.result = task` opens the progress modal driven by `task.progress` events
 ([08-frontend.md](08-frontend.md)). `recompute` returns a patch, not the whole value set, so the
@@ -689,7 +689,11 @@ manifest is `keel-plugin.json`.
   "level": "user", "storage": "kv",
   "rights": { "observe": ["keel.account.*", "auth.login"], "hook": ["dns.zone.delete"], "patch": ["dns.zone.edit"] },
   "functions": [ { "name": "acme.sync.list", "kind": "list", "access": { "level": "user" }, "key": "id",
-                   "params": { "$ref": "keel://ListQuery" }, "ui": { "title": "acme.sync.list.title", "columns": [ … ] } } ],
+                   "params": { "$ref": "keel://ListQuery" },
+                   "result": { "type": "object", "properties": { "data": { "type": "array", "items": { "type": "object",
+                               "properties": { "id": { "type": "string" }, "token": { "type": "string" } } } } } },
+                   "ui": { "title": "acme.sync.list.title", "columns": [ { "key": "id", "type": "text" },
+                           { "key": "token", "type": "text", "access": { "level": "admin" } } ] } } ],
   "patches": [ { "target": "dns.zone.edit", "op": "add_field", "after": "ttl",
                  "field": { "name": "acmeSync", "schema": { "type": "boolean", "default": true }, "store": "acme" } } ],
   "settings": [ { "key": "acme.email", "schema": { "type": "string", "format": "email" } } ],
@@ -709,7 +713,7 @@ manifest is `keel-plugin.json`.
 | `rights.observe` | event masks the plugin receives asynchronously from the outbox, after commit; any event may be observed |
 | `rights.hook` | functions on which the plugin may run a `before` hook and veto; not above its own level and never on `keel.*` / `auth.*`, enforced by the kernel |
 | `rights.patch` | functions whose descriptors the plugin may patch; a patch cannot weaken `access`, and an added field must declare `store` |
-| `functions` | the plugin's own functions with descriptors in the same shape as compiled ones; calls are forwarded to the process |
+| `functions` | the plugin's own functions with descriptors in the same shape as compiled ones; calls are forwarded to the process. `access` takes `level` and `permission` and nothing else. A column with a level needs a `result` schema that describes it, in `data[]` for a list and in `bands.<id>[]` for a report ([02-functions.md](02-functions.md)), or the plugin is refused |
 | `patches` | descriptor patches; `add_field` inserts `field` after the named one |
 | `settings`, `cron`, `menu`, `i18n` | the same contributions a compiled module registers: `SettingDef`, `CronJob`, menu nodes, message catalogues; `problems` and `widgets` sections exist as well |
 
@@ -882,7 +886,7 @@ Labels in `menu`, `brand.name` and `products[].brand.name` are i18n keys resolve
 from the catalogues served under `/api/v1/i18n`. Over the control socket the same payload is
 answered to the frame `{ "boot": true }` as the owner, as the `data` of an envelope.
 `contracts/fixtures/boot.json` is the golden fixture of this shape as M0 serves it:
-`edition: null`, no lease, no dashboard, no views; `contracts/fixtures/boot-none.json` is the
+no dashboard, no views; `contracts/fixtures/boot-none.json` is the
 payload without a product, written from the kernel's own test, and `contracts/dump/<level>/boot.json`
 the payload of the real binary with the `demo` bundle enabled per level. The three feed the
 shell's Storybook stories of the brand rule as `KEEL_BOOT` of `@globalart/keel/testing`.

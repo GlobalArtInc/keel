@@ -698,7 +698,7 @@ is an update from 0.1 to 0.2 by a button in the UI and a rollback without losing
 ## Backup and restore
 
 A backup is a `tar.zst` archive with a manifest recording the keel version, the enabled products
-with their editions and the schema versions of the modules. It contains:
+and the schema versions of the modules. It contains:
 
 - the database: a logical `COPY` dump of every base table of the schema, taken in one `REPEATABLE
   READ` snapshot over the kernel's own connection with the column list in each statement and the

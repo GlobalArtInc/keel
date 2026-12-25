@@ -7843,7 +7843,7 @@ modules, the `level`, and the rights — a `hook` on `keel.*` or `auth.*`, or on
 the plugin's level, rejects the plugin at start with a problem, the kernel starting without it —
 and registers its `functions` (descriptors in the compiled shape, calls forwarded to the process
 in 1c), `settings`, `cron`, `menu`, `problems`, `widgets` and `i18n` through the same
-`Registrar`, so the frontend, the CLI, audit and the license see no difference; a plugin
+`Registrar`, so the frontend, the CLI and audit see no difference; a plugin
 principal per plugin at its `level` in the root account. `plugin.list|get|enable|disable` for an
 admin, a change applied by a restart as products are.
 
@@ -8025,8 +8025,8 @@ checklist of the milestone closed.
 
 ### 6a. the operator documentation
 
-**Goal.** `docs/operator/`: installing Keel with a product, enabling and disabling products, the
-license, users and access, backup and restore, updates and rollback, the host agent's policy,
+**Goal.** `docs/operator/`: installing Keel with a product, enabling and disabling products,
+users and access, backup and restore, updates and rollback, the host agent's policy,
 troubleshooting with `doctor` and `support-bundle`, and peers; written for someone who has never
 seen the project, every command in it run by `hack/check-docs.sh` against the binary where it can
 be run unprivileged.

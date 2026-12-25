@@ -35,7 +35,7 @@ use crate::backup;
 use crate::clock::Clock;
 use crate::components::{self, Switches};
 use crate::dispatcher::guards::RegisteredPermissions;
-use crate::dispatcher::strip::Plan;
+use crate::dispatcher::strip::{Plan, describes_band_row, describes_row};
 use crate::dispatcher::{CallerHandle, LiveBus, MaskHandle, OutboxFeed};
 use crate::doctor;
 use crate::instance;
@@ -2844,15 +2844,14 @@ impl References<'_> {
     }
 
     fn column_levels(&mut self, descriptor: &Descriptor, ui: &ScreenUi) {
-        let rows = Plan::of_schema(descriptor.result.as_value());
+        let result = descriptor.result.as_value();
         let listed = ui.columns.iter().map(|column| {
-            let described = rows.describes_row(&column.key);
+            let described = describes_row(result, &column.key);
             ("column".to_owned(), column, described)
         });
         let banded = ui.bands.iter().flat_map(|band| {
-            let rows = &rows;
             band.columns.iter().map(move |column| {
-                let described = rows.describes_band_row(&band.id, &column.key);
+                let described = describes_band_row(result, &band.id, &column.key);
                 (format!("band {} column", band.id), column, described)
             })
         });

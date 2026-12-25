@@ -375,6 +375,19 @@ fn entries_of(archive: &Path) -> (BTreeSet<String>, BackupManifest) {
     (names, manifest.expect("a manifest"))
 }
 
+fn raw_manifest_of(archive: &Path) -> Value {
+    let file = std::fs::File::open(archive).expect("the archive opens");
+    let decoder = zstd::Decoder::new(file).expect("a zstd stream");
+    let mut tar = tar::Archive::new(decoder);
+    let mut entry = tar
+        .entries()
+        .expect("entries")
+        .map(|entry| entry.expect("an entry"))
+        .find(|entry| entry.path().expect("a path") == Path::new("manifest.json"))
+        .expect("a manifest");
+    serde_json::from_reader(&mut entry).expect("the manifest parses")
+}
+
 fn with_edition(archive: &Path, out: &Path, edition: &str) {
     let decoder = zstd::Decoder::new(std::fs::File::open(archive).expect("the archive opens"))
         .expect("a zstd stream");
@@ -854,6 +867,10 @@ async fn an_archive_of_an_older_binary_naming_an_edition_is_restored() {
     );
     let older = source.archive("older.tar.zst");
     with_edition(&archive, &older, "pro");
+    assert_eq!(
+        raw_manifest_of(&older)["products"][0]["edition"],
+        json!("pro")
+    );
 
     let target = site().await;
     assert_eq!(

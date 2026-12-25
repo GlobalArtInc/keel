@@ -248,7 +248,7 @@ fn init(r: &mut Registrar) -> Result<()> {
             .ui(Report::new("probe.report.sums.title")
                 .band(
                     Band::new("rows")
-                        .column(Column::new("name", ColumnType::Text))
+                        .column(Column::new("name", ColumnType::Text).edit("probe.admin"))
                         .column(
                             Column::new("secret", ColumnType::Number)
                                 .level(Level::Admin)
@@ -1058,6 +1058,8 @@ async fn a_report_projects_its_band_columns_and_charts_by_level() {
         seen(&as_user.body),
         (vec!["name".to_owned()], vec!["mine".to_owned()])
     );
+    let name = &as_user.body["ui"]["bands"][0]["columns"][0];
+    assert!(name.get("edit").is_none(), "{name}");
     let as_admin = bench
         .get("/api/v1/functions/probe.report.sums", Some(&admin()))
         .await;
@@ -1067,6 +1069,10 @@ async fn a_report_projects_its_band_columns_and_charts_by_level() {
             vec!["name".to_owned(), "secret".to_owned()],
             vec!["mine".to_owned(), "all".to_owned()]
         )
+    );
+    assert_eq!(
+        as_admin.body["ui"]["bands"][0]["columns"][0]["edit"],
+        json!({ "function": "probe.admin" })
     );
     bench.finish().await;
 }

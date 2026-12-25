@@ -3,9 +3,28 @@ use keel_types::descriptor::KeelAttrs;
 use keel_types::{Descriptor, ErrorCode, FieldError, FileAttrs, Kind, Level};
 use serde_json::{Map, Value};
 
-use super::schema::{Node, Tree, push_index, push_segment};
+use super::schema::{Node, Step, Tree, push_index, push_segment, reaches};
 
 pub const MASK: &str = "***";
+
+pub fn describes_row(result: &Value, key: &str) -> bool {
+    reaches(
+        result,
+        &[Step::Member("data"), Step::Items, Step::Member(key)],
+    )
+}
+
+pub fn describes_band_row(result: &Value, band: &str, key: &str) -> bool {
+    reaches(
+        result,
+        &[
+            Step::Member("bands"),
+            Step::Entry(band),
+            Step::Items,
+            Step::Member(key),
+        ],
+    )
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plan(Tree);
@@ -23,13 +42,11 @@ impl Plan {
         let mut tree = Tree::of(descriptor.result.as_value());
         if descriptor.kind == Kind::List
             && let Some(ui) = &descriptor.ui
-            && let Some(row) = tree
-                .fields
-                .get_mut("data")
-                .and_then(|data| data.nested.items.as_deref_mut())
         {
             for column in &ui.columns {
                 if let Some(level) = column.access.as_ref().and_then(|access| access.level) {
+                    let data = tree.fields.entry("data".to_owned()).or_default();
+                    let row = data.nested.items.get_or_insert_default();
                     let node = row.fields.entry(column.key.clone()).or_default();
                     node.attrs.level =
                         Some(node.attrs.level.map_or(level, |known| known.max(level)));
@@ -106,19 +123,6 @@ impl Plan {
         self.row_field(key)
             .and_then(|node| node.attrs.level)
             .is_none_or(|required| level >= required)
-    }
-
-    pub fn describes_row(&self, key: &str) -> bool {
-        self.row_field(key).is_some()
-    }
-
-    pub fn describes_band_row(&self, band: &str, key: &str) -> bool {
-        self.0
-            .fields
-            .get("bands")
-            .and_then(|bands| bands.nested.fields.get(band))
-            .and_then(|band| band.nested.items.as_deref())
-            .is_some_and(|row| row.fields.contains_key(key))
     }
 
     fn row_field(&self, key: &str) -> Option<&Node> {
@@ -241,6 +245,7 @@ fn collect_forbidden(
 #[cfg(test)]
 mod tests {
     use keel_sdk::prelude::*;
+    use keel_sdk::serde::de::DeserializeOwned;
     use keel_types::ColumnType;
 
     use super::*;
@@ -382,5 +387,82 @@ mod tests {
         let mut absent = json!({ "title": "x", "receipt": null });
         plan.mask_once(&mut absent);
         assert_eq!(absent["receipt"], Value::Null);
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    #[serde(tag = "kind", rename_all = "lowercase")]
+    enum Shape {
+        Zone { serial: u32 },
+        Host { address: String },
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Shaped {
+        id: String,
+        #[serde(flatten)]
+        shape: Shape,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Banded {
+        bands: std::collections::BTreeMap<String, Vec<Shaped>>,
+    }
+
+    fn levelled<T>(key: &str) -> Descriptor
+    where
+        T: Serialize + DeserializeOwned + JsonSchema + Send + 'static,
+    {
+        function::<ListQuery, Page<T>>("t.shape.list")
+            .kind(Kind::List)
+            .level(Level::User)
+            .unowned()
+            .ui(List::new("t.shape.list.title")
+                .column(Column::new(key, ColumnType::Text).level(Level::Admin)))
+            .handler(|_: Call<ListQuery>| async { unreachable!() })
+            .descriptor()
+            .unwrap()
+    }
+
+    fn assert_cut_from_rows(descriptor: &Descriptor, key: &str) {
+        let mut page = json!({ "data": [ { "id": "a", key: "secret" } ], "total": 1 });
+        Plan::of_result(descriptor).strip(Level::User, &mut page);
+        assert_eq!(page["data"][0], json!({ "id": "a" }));
+    }
+
+    #[test]
+    fn a_row_is_described_by_any_branch_of_an_enum_and_its_levelled_column_is_cut() {
+        for descriptor in [levelled::<Shaped>("address"), levelled::<Shape>("address")] {
+            let result = descriptor.result.as_value();
+            assert!(describes_row(result, "address"), "{result}");
+            assert!(describes_row(result, "serial"), "{result}");
+            assert!(!describes_row(result, "ghost"), "{result}");
+            assert_cut_from_rows(&descriptor, "address");
+        }
+    }
+
+    #[test]
+    fn a_column_is_cut_from_rows_whose_schema_gives_the_stripping_nothing() {
+        let mut descriptor = levelled::<Shape>("address");
+        descriptor.result = json!({
+            "type": "object",
+            "properties": { "data": { "type": "array", "items": {
+                "properties": {},
+                "oneOf": [ { "properties": { "address": {} } } ]
+            } } }
+        })
+        .try_into()
+        .unwrap();
+        assert!(describes_row(descriptor.result.as_value(), "address"));
+        assert_cut_from_rows(&descriptor, "address");
+    }
+
+    #[test]
+    fn a_band_row_is_described_when_the_bands_are_a_map() {
+        let schema = keel_sdk::schemars::schema_for!(Banded);
+        let result = schema.as_value();
+        assert!(describes_band_row(result, "totals", "id"), "{result}");
+        assert!(describes_band_row(result, "totals", "address"), "{result}");
+        assert!(!describes_band_row(result, "totals", "ghost"), "{result}");
+        assert!(!describes_row(result, "id"), "{result}");
     }
 }
