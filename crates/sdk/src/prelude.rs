@@ -16,7 +16,9 @@ pub use crate::access::{AccountScope, Owned, ScopePolicy, scope_by_account};
 pub use crate::backup::{BackupDir, BackupSource};
 pub use crate::call::{AfterContext, Call};
 pub use crate::clock::Clock;
-pub use crate::component::{ComponentDef, ComponentFacts};
+pub use crate::component::{
+    ComponentDef, ComponentFacts, ComponentPrograms, ProgramNow, ProgramOpen, ProgramState,
+};
 pub use crate::config::ConfigSection;
 pub use crate::context::Context;
 pub use crate::dashboard::{DashboardShortcut, DashboardWidget};

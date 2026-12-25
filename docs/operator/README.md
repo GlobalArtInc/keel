@@ -269,13 +269,20 @@ and in forms, and a call of a person or of an API token to it, `keel ctl` includ
 with `keel.error.component_off`. FTP server and Site backups need Web server: they go off with it
 and come back with it, except one that was turned off by hand.
 
+Under a part the list shows the programs it runs on: nginx and PHP, vsftpd, MariaDB and PostgreSQL,
+BIND, Postfix and Dovecot, each with its state and version. A program that is not installed reads
+`Not installed`; PostgreSQL then offers `Install`, and PHP leads to the page of its modules. When the
+host agent does not answer, or is of a version before the software catalogue, the programs are listed
+without a state. The rows of programs cannot be selected: a part is turned off and on as a whole.
+
 Turning FTP server off stops `vsftpd` and takes it out of the start of the server, so it stays
 stopped after a reboot; open FTP sessions end. Accounts, passwords and files are kept, and turning
 the part on starts the service again. A service that did not stop or start leaves the state `Off,
 vsftpd is still running` or `On, vsftpd is stopped`, the reason is in the log of the task, and the
 action can be repeated. The panel does not watch the service afterwards: one that root starts by hand
 keeps running. Version 0.8.0-rc.2 only hides a part, so after going back to it FTP is started with
-`systemctl enable --now vsftpd`. To hide the part and leave the service alone, pass `hide=true`:
+`systemctl enable --now vsftpd`. To hide the part and leave the service alone, tick `Only hide it,
+keep vsftpd running` in the dialog of Turn off, or pass `hide=true`:
 
 ```
 runuser -u keel -- keel ctl keel.component.off ids='["hosting.ftp"]' hide=true

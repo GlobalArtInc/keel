@@ -1,6 +1,6 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
-use keel_host::api::{HostExecutor, Origin, package_fact};
+use keel_host::api::{HostExecutor, Origin, component_programs, package_fact};
 
 use crate::{PRODUCT, database, login, server};
 
@@ -10,6 +10,12 @@ pub(crate) fn definition() -> ComponentDef {
         .order(40)
         .covers(["hosting_database"])
         .facts(facts)
+        .programs(component_programs(PRODUCT, ["mariadb", "postgresql"]).open(
+            "postgresql",
+            ProgramState::Absent,
+            "hosting.database.component.install",
+            "hosting.database.postgresql.install",
+        ))
 }
 
 async fn facts(call: Call<()>) -> Result<ComponentFacts> {

@@ -3,6 +3,7 @@ mod component;
 mod files;
 mod info;
 mod software;
+mod software_task;
 mod system;
 
 use keel_sdk::prelude::*;
@@ -18,7 +19,7 @@ pub use accounts::{
     AccountState, Created, Group, Groups, HomeCheck, HostPolicy, IdRange, NameMode, Removed, User,
     UserCheck, Users,
 };
-pub use component::component_services;
+pub use component::{HostPrograms, component_programs, component_services};
 pub use files::{Attributes, Dest, Entry, FileContent, Files, Template};
 pub use info::{Capacity, Cpu, Disk, Load, SystemInfo, Ticks};
 pub use software::{
@@ -27,6 +28,7 @@ pub use software::{
     SoftwareProgram, SoftwareProgress, SoftwareSpace, SoftwareStage, SoftwareStep,
     SoftwareStepPhase,
 };
+pub use software_task::follow_software;
 pub use system::{
     Cron, CronJob, Limits, PackageChange, PackageChanges, Packages, Quota, QuotaReport,
     ServiceState, ServiceStatus, Services, Usage, UserQuota, package_fact, upstream_version,

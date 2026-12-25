@@ -21,6 +21,14 @@
       "unsupported": "The host agent does not support this yet: {detail}",
       "validate_failed": "The configuration check failed and the previous file was restored: {detail}"
     },
+    "software": {
+      "step": {
+        "check": "Checking the server",
+        "configure": "Configuring",
+        "packages": "Installing the packages",
+        "start": "Starting the services"
+      }
+    },
     "system": {
       "cpu": "CPU",
       "disk": "Disk /",

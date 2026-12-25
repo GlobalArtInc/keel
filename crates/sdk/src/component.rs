@@ -21,6 +21,7 @@ pub struct ComponentDef {
     covers: Vec<String>,
     facts: Option<Gather>,
     switch: Option<Switch>,
+    programs: Option<Arc<dyn ComponentPrograms>>,
 }
 
 #[derive(Clone)]
@@ -74,6 +75,41 @@ pub trait ComponentServices: Send + Sync {
     async fn bring(&self, call: Call<()>, target: ServiceTarget) -> Result<Vec<ServiceOutcome>>;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProgramState {
+    Running,
+    Stopped,
+    Installed,
+    Partial,
+    Absent,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProgramOpen {
+    pub label_key: String,
+    pub screen: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProgramNow {
+    pub id: String,
+    pub title: String,
+    pub state: ProgramState,
+    pub version: Option<String>,
+    pub note: Option<String>,
+    pub open: Option<ProgramOpen>,
+}
+
+#[async_trait]
+pub trait ComponentPrograms: Send + Sync {
+    fn opens(&self) -> Vec<ProgramOpen> {
+        Vec::new()
+    }
+
+    async fn list(&self, call: &Call<()>) -> Result<Vec<ProgramNow>>;
+}
+
 impl ComponentDef {
     pub fn new(id: &str, title: &str) -> Self {
         Self {
@@ -85,6 +121,7 @@ impl ComponentDef {
             covers: Vec::new(),
             facts: None,
             switch: None,
+            programs: None,
         }
     }
 
@@ -133,6 +170,11 @@ impl ComponentDef {
         self
     }
 
+    pub fn programs(mut self, programs: impl ComponentPrograms + 'static) -> Self {
+        self.programs = Some(Arc::new(programs));
+        self
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -161,6 +203,10 @@ impl ComponentDef {
         self.switch.as_ref().map(|switch| &switch.services)
     }
 
+    pub fn program_source(&self) -> Option<&Arc<dyn ComponentPrograms>> {
+        self.programs.as_ref()
+    }
+
     pub fn keeps_key(&self) -> Option<&str> {
         self.switch.as_ref().map(|switch| switch.keeps.as_str())
     }
@@ -184,6 +230,7 @@ impl fmt::Debug for ComponentDef {
                 "services",
                 &self.services().map(|services| services.names()),
             )
+            .field("programs", &self.programs.is_some())
             .finish()
     }
 }

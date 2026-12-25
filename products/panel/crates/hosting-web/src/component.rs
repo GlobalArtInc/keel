@@ -1,6 +1,6 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::{EntityTrait, PaginatorTrait};
-use keel_host::api::{HostExecutor, Origin, package_fact};
+use keel_host::api::{HostExecutor, Origin, component_programs, package_fact};
 
 use crate::{PRODUCT, site};
 
@@ -17,6 +17,21 @@ pub(crate) fn definition() -> ComponentDef {
             "dns_local",
         ])
         .facts(facts)
+        .programs(
+            component_programs(PRODUCT, ["nginx", "php"])
+                .open(
+                    "php",
+                    ProgramState::Running,
+                    "hosting.site.component.modules",
+                    "hosting.site.php.modules",
+                )
+                .open(
+                    "php",
+                    ProgramState::Installed,
+                    "hosting.site.component.modules",
+                    "hosting.site.php.modules",
+                ),
+        )
 }
 
 async fn facts(call: Call<()>) -> Result<ComponentFacts> {

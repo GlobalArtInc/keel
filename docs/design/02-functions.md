@@ -691,6 +691,16 @@ when the work must survive a restart, report progress or be cancelled (see
 [05-modules.md](05-modules.md)); the design does not define retry semantics for a failed
 `after_commit` callback beyond that.
 
+A change of the software of the host runs for minutes in a unit of its own, and a task follows it
+with `keel_host::api::follow_software(task, host, job)`. It asks the agent for the progress of the
+job once a second, writes its log into the log of the task, reports the steps as progress under
+`host.software.step.*`, says in the log which program holds the package system while the job waits
+for it, and returns when the job is done, or fails with the key and the text of the agent when the
+job failed or was interrupted. An agent that cannot be reached is asked again for 60 s. The job
+lives in the agent: a task that runs again after a restart of the panel follows the same job when
+its caller keeps the job id in the checkpoint, and it writes the log from the start again.
+Cancelling the task stops the following only, and the log says that the change goes on.
+
 ### Limits
 
 Per function, declared on the definition:

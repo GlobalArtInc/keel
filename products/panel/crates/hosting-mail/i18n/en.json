@@ -11,6 +11,10 @@
         "mailboxes_kept_one": "1 mailbox keeps working",
         "mailboxes_one": "1 mailbox",
         "mailboxes_zero": "no mailboxes",
+        "program": {
+          "dovecot": "Keeps the mailboxes, IMAP",
+          "postfix": "Receives and sends mail"
+        },
         "title": "Mail server"
       },
       "domain": {

@@ -1,6 +1,6 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::{EntityTrait, PaginatorTrait};
-use keel_host::api::{HostExecutor, Origin, package_fact};
+use keel_host::api::{HostExecutor, Origin, component_programs, package_fact};
 
 use crate::{PRODUCT, replica, zone};
 
@@ -10,6 +10,7 @@ pub(crate) fn definition() -> ComponentDef {
         .order(50)
         .covers(["dns_record", "dns_template"])
         .facts(facts)
+        .programs(component_programs(PRODUCT, ["bind"]))
 }
 
 async fn facts(call: Call<()>) -> Result<ComponentFacts> {

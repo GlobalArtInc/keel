@@ -267,7 +267,33 @@ async fn the_components_screen_and_its_dialog_say_what_keeps_working() {
         .iter()
         .find(|row| row["id"] == "hosting.site")
         .expect("the web server");
-    assert_eq!(web["facts"], json!("nginx 1.26.3, PHP 8.4, 1 site"));
+    assert_eq!(web["facts"], json!("1 site"));
+    let programs: Vec<String> = data(&listed)["data"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .filter(|row| row["program"] == true)
+        .map(|row| {
+            format!(
+                "{} {} {}",
+                row["id"].as_str().expect("an id"),
+                row["state"].as_str().unwrap_or("unknown"),
+                row["facts"].as_str().unwrap_or("-")
+            )
+        })
+        .collect();
+    assert_eq!(
+        programs,
+        [
+            "hosting.site:nginx installed 1.26.3",
+            "hosting.site:php running 8.4.29",
+            "hosting.ftp:vsftpd absent -",
+            "hosting.database:mariadb installed 11.8.3",
+            "hosting.database:postgresql absent -",
+            "hosting.mail:postfix installed 3.10.5",
+            "hosting.mail:dovecot stopped 2.4.1",
+        ]
+    );
     let preview = harness
         .call(
             Who::Admin,

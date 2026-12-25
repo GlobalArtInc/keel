@@ -10,8 +10,10 @@ use serde_json::json;
 const EN: &str = r#"{ "yard": {
     "brand": "Yard",
     "menu": { "sites": "Sites", "ftp": "FTP accounts" },
+    "ftp": { "component": { "program": { "vsftpd": "Serves the accounts" } } },
     "component": {
         "site": "Web server", "ftp": "FTP server", "keeps": "Accounts and files are kept.",
+        "install": "Install",
         "accounts": "{count} accounts", "accounts_kept": "{count} FTP accounts keep working",
         "accounts_lost": "{count} FTP accounts can no longer sign in"
     }
@@ -94,6 +96,43 @@ impl ComponentServices for Vsftpd {
     }
 }
 
+struct Programs;
+
+fn install(screen: &str) -> ProgramOpen {
+    ProgramOpen {
+        label_key: "yard.component.install".to_owned(),
+        screen: screen.to_owned(),
+    }
+}
+
+#[async_trait]
+impl ComponentPrograms for Programs {
+    fn opens(&self) -> Vec<ProgramOpen> {
+        vec![install("yard.ftp.list"), install("yard.later.install")]
+    }
+
+    async fn list(&self, _: &Call<()>) -> Result<Vec<ProgramNow>> {
+        let program = |id: &str, state, version: Option<&str>, screen: Option<&str>| ProgramNow {
+            id: id.to_owned(),
+            title: id.to_owned(),
+            state,
+            version: version.map(str::to_owned),
+            note: None,
+            open: screen.map(install),
+        };
+        Ok(vec![
+            program("vsftpd", ProgramState::Running, Some("3.0.5"), None),
+            program("extra", ProgramState::Absent, None, Some("yard.ftp.list")),
+            program(
+                "later",
+                ProgramState::Unknown,
+                None,
+                Some("yard.later.install"),
+            ),
+        ])
+    }
+}
+
 static YARD: ModuleDef = ModuleDef {
     id: "yard",
     version: "0.1.0",
@@ -124,7 +163,8 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .order(20)
                 .needs(["yard.site"])
                 .facts(|_| async { Ok(ComponentFacts::new().holds("yard.component.accounts", 4)) })
-                .switch("yard.component.keeps", Vsftpd(engine)),
+                .switch("yard.component.keeps", Vsftpd(engine))
+                .programs(Programs),
         )
         .i18n("en", EN);
     Ok(())
@@ -428,12 +468,23 @@ async fn the_dialog_of_a_part_that_stops_counts_who_loses_it_and_of_a_hidden_one
         json!({
             "title": "Turn off FTP server",
             "banner": banner,
+            "banner_status": "warning",
             "text": "What this changes",
             "items": [
                 "4 FTP accounts can no longer sign in",
                 "The FTP accounts section leaves the menu for everyone",
                 "Problems about it are no longer reported",
             ],
+            "option": {
+                "param": "hide",
+                "label": "Only hide it, keep vsftpd running",
+                "hint": "4 FTP accounts keep working",
+                "content": {
+                    "banner": "Nothing is stopped or deleted. 4 FTP accounts keep working. Turn it on again here at any time.",
+                    "text": "Hidden from everyone in the menu, on the home page and in forms. Problems about them are no longer reported.",
+                    "items": ["FTP accounts"],
+                },
+            },
         })
     );
     let site = json!({ "ids": ["yard.site"] });
@@ -466,5 +517,55 @@ async fn the_dialog_of_a_part_that_stops_counts_who_loses_it_and_of_a_hidden_one
         again["items"],
         json!(["4 FTP accounts can no longer sign in"])
     );
+    yard.harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_programs_of_a_part_stand_under_it_and_link_only_to_screens_that_exist() {
+    let yard = Yard::boot().await;
+    let page = yard.ask(LIST, json!({})).await;
+    let program = |id: &str, more: Value| {
+        let mut row = json!({
+            "id": format!("yard.ftp:{id}"),
+            "name": id,
+            "icon": null,
+            "sections": null,
+            "facts": null,
+            "needs": null,
+            "blocked": false,
+            "startable": false,
+            "stoppable": false,
+            "program": true,
+        });
+        if let (Some(row), Some(more)) = (row.as_object_mut(), more.as_object()) {
+            row.extend(more.clone());
+        }
+        row
+    };
+    assert_eq!(page["total"], 5);
+    assert_eq!(
+        page["data"].as_array().map(|rows| rows[2..].to_vec()),
+        Some(vec![
+            program(
+                "vsftpd",
+                json!({ "state": "running", "sections": "Serves the accounts", "facts": "3.0.5" })
+            ),
+            program(
+                "extra",
+                json!({ "state": "absent", "facts": "Install", "openScreen": "yard.ftp.list" })
+            ),
+            program("later", json!({})),
+        ])
+    );
+    let list = yard.harness.registry().function(LIST).expect("the list");
+    let screens: Vec<&str> = list
+        .descriptor()
+        .ui
+        .iter()
+        .flat_map(|ui| &ui.columns)
+        .flat_map(|column| &column.links)
+        .filter_map(|link| link.screen.as_deref())
+        .collect();
+    assert_eq!(screens, ["yard.ftp.list"]);
     yard.harness.finish().await;
 }

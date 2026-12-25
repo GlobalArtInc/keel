@@ -114,8 +114,7 @@
       "column": {
         "facts": "On this server",
         "name": "Component",
-        "needs": "Needs",
-        "sections": "Sections",
+        "sections": "Covers",
         "state": "State"
       },
       "empty": "No module of this installation declares a component",
@@ -145,6 +144,8 @@
         "and": "{first} and {last}",
         "changes": "What this changes",
         "goes": "{sections}, they need {needs}",
+        "hide": "Only hide it, keep {services} running",
+        "hide_many": "Only hide them, keep {services} running",
         "leaves": "The {sections} section leaves the menu for everyone",
         "leaves_many": "{sections} leave the menu for everyone",
         "safe": "Nothing is stopped or deleted.",
@@ -161,8 +162,10 @@
         "title": "Stop or start the services of components"
       },
       "state": {
+        "absent": "Not installed",
         "hidden": "Hidden",
         "hiddenWith": "Hidden with {name}",
+        "installed": "Installed",
         "off": "Off",
         "offBoot": "Off, {services} starts again with the server",
         "offBoot_many": "Off, {services} start again with the server",
@@ -176,7 +179,10 @@
         "onStopped": "On, {services} is stopped",
         "onStopped_many": "On, {services} are stopped",
         "onUnknown": "On, the state of {services} is unknown",
+        "partial": "Partly installed",
+        "running": "Running",
         "starting": "Starting {services}",
+        "stopped": "Stopped",
         "stopping": "Stopping {services}"
       }
     },

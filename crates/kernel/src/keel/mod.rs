@@ -18,6 +18,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::{MenuSection, ModuleDef, Registrar};
 
 pub use accounts::{RESELLER_KIND, SYSTEM_KIND};
+pub(crate) use components::{LIST as COMPONENT_LIST, link_programs};
 use health::DOCTOR_RUN;
 pub use health::LOGS_TAIL;
 pub use idempotency::PRUNE as IDEMPOTENCY_PRUNE;
