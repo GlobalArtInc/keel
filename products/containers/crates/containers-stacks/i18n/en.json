@@ -1,0 +1,24 @@
+{
+  "containers": {
+    "stack": {
+      "column": {
+        "containers": "Containers",
+        "serverId": "Server"
+      },
+      "component": {
+        "title": "Stacks"
+      },
+      "empty": "No stacks yet",
+      "list": {
+        "title": "Stacks"
+      },
+      "state": {
+        "draft": "Draft",
+        "error": "Error",
+        "partial": "Partly running",
+        "running": "Running",
+        "stopped": "Stopped"
+      }
+    }
+  }
+}
