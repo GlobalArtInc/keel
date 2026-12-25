@@ -22,6 +22,7 @@ mod servers;
 mod sizes;
 mod survey;
 mod unassigned;
+mod undumped;
 mod widget;
 
 use keel::prelude::*;
@@ -129,6 +130,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .badge(servers::DOWN),
         )
         .within("hosting.user.delete", limit::refuse_busy_users)
+        .within("keel.account.delete", limit::refuse_stranded)
         .contribute(
             LimitDef::new(DATABASE_LIMIT, Unit::Count)
                 .default(LIMIT_DEFAULT)
@@ -151,6 +153,11 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(lifecycle::contribution())
         .contribute(servers::problems())
         .contribute(sizes.job())
+        .contribute(
+            BackupSource::new(undumped::SOURCE, |_| async { Ok(()) })
+                .restore(|dir: BackupDir| async move { undumped::mark(&dir).await })
+                .forget("hosting_database", "undumped"),
+        )
         .contribute(BackupSource::new(BACKUP, move |dir: BackupDir| {
             let dumps = Arc::clone(&dumps);
             async move { dumps.write(&dir).await }

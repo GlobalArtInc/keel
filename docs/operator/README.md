@@ -269,13 +269,17 @@ and in forms, and a call of a person or of an API token to it, `keel ctl` includ
 with `keel.error.component_off`. FTP server and Site backups need Web server: they go off with it
 and come back with it, except one that was turned off by hand.
 
-Web server, FTP server and Site backups stop working when they are turned off; the other parts only
-leave the screens. Turning a part on again brings everything back.
+Every part stops working when it is turned off, except Files, which has no service and only leaves the
+screens. Turning a part on again brings everything back.
 
 | Part | What Turn off does |
 |---|---|
 | Web server | stops nginx and every installed `php*-fpm`, and with them FTP server and Site backups; sites do not open and certificates are not renewed |
+| Files | hides the file manager; it has no service, and the files stay |
 | FTP server | stops `vsftpd`; open FTP sessions end and nobody signs in |
+| Databases | stops `mariadb`; sites that use a database of this server show an error |
+| DNS | stops `named`; the zones of this server are not answered here |
+| Mail server | stops `postfix` and `dovecot`; mail is neither received nor read, and mailboxes are kept |
 | Site backups | pauses the schedules; it has no service, and backups that exist are kept |
 
 A service that is stopped this way is also taken out of the start of the server, so it stays stopped
@@ -290,8 +294,8 @@ A service that did not stop or start leaves the state `Off, vsftpd is still runn
 stopped`, the reason is in the log of the task, and the action can be repeated. The panel does not
 watch the service afterwards: one that root starts by hand keeps running. Version 0.8.0-rc.2 only
 hides a part, so after going back to it the services are started with `systemctl enable --now nginx
-php8.4-fpm vsftpd`, with the PHP versions of the server. To hide the part and leave its services
-alone, pass `hide=true`:
+php8.4-fpm vsftpd mariadb postfix dovecot named`, with the PHP versions of the server and without what
+is not installed. To hide the part and leave its services alone, pass `hide=true`:
 
 ```
 runuser -u keel -- keel ctl keel.component.off ids='["hosting.ftp"]' hide=true
@@ -306,11 +310,36 @@ would close with it. The panel takes this from `trusted_proxies` in its configur
 runuser -u keel -- keel ctl keel.component.off ids='["hosting.site"]' hide=true
 ```
 
-A part that is only hidden shows `Hidden`; the other parts are always of this kind, and so is a part
-turned off by 0.8.0-rc.2 or earlier. Hiding stops, deletes and uninstalls nothing. Data,
-configuration, packages and services stay: sites are served, certificates renewed, scheduled backups
-made, zones replicated to linked servers, and tasks already queued finish. When a service of a hidden
-part still runs, the screen says so, and Turn off stops it.
+Turning Databases off stops MariaDB. The PostgreSQL that holds the data of the panel keeps running, and
+so do databases on other servers. While it is off:
+
+- sites that use a database of this server show an error;
+- scheduled backups of sites whose users have databases here are left out, a backup by hand and a
+  restore of such a site are refused;
+- the backup of the panel (`keel backup`) is made without the databases of this server, and
+  `sources/hosting_database.undumped/databases.json` in the archive names them. A restore of such an
+  archive leaves these databases as they are on the server. One that the server does not have gets the
+  state `error`, with the reason that the backup has no dump of it, when the part is turned on or
+  within an hour while MariaDB runs; Retry creates it empty;
+- a user can be suspended, and his database logins are locked as soon as MariaDB runs again;
+- an account with databases or database users here cannot be deleted; turn the part on first.
+
+Turning Mail server off stops Postfix and Dovecot: mail is neither received nor read, and other
+servers retry theirs for some days. Mail that sites send through `sendmail` waits in the queue; a site
+that connects to port 25 of this server gets an error. If the panel sends its own mail through this
+server, its notifications and password links stop too, and the dialog says so.
+
+Turning DNS off stops BIND: the zones of this server and the copies of zones of other servers are not
+answered here. The panel stops fetching zones from other servers and still gives them its own list.
+Changes are written to the zone files and are served when the part is on again, and the zones of other
+servers are fetched at once. If `/etc/resolv.conf` leads to this BIND, the server itself stops
+resolving names; the dialog warns about it. Name another resolver there first.
+
+A part that is only hidden shows `Hidden`; Files is always of this kind, and so is a part turned off by
+0.8.0-rc.2 or earlier. Hiding stops, deletes and uninstalls nothing. Data, configuration, packages and
+services stay: sites are served, certificates renewed, scheduled backups made, zones replicated to
+linked servers, and tasks already queued finish. When a service of a hidden part still runs, the screen
+says so, and Turn off stops it.
 
 A billing system gets no new orders for a part that is off, and what it sold before can still be
 suspended, resumed and closed. Problems about a part that is off are not reported: the open ones

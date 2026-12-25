@@ -407,6 +407,33 @@ r.contribute(
   again. If the request is cancelled while the commit is on its way, the memory may stay behind the
   database until the next change or a restart.
 
+Databases, Mail server and DNS stop their services as well, and each keeps its own work in step with
+that:
+
+- `hosting.database` stops `mariadb` and a cluster `postgresql@*-clients` when the server has one. The
+  PostgreSQL of the panel is not in the list and never stops. While the component is paused the hourly
+  job asks neither the local server nor a remote one, except a remote one that still owes a lock or an
+  unlock. The lock or unlock of a login of the local server is not sent and stays owed (`behind`);
+  `bring` sends what is owed as soon as MariaDB runs, and what fails there goes with the hourly job.
+  Sizes are measured by that job. Deleting an account that has databases or logins on this server is
+  refused with `hosting.database.error.account_turned_off` before any module starts to erase it. The
+  backup of the panel is taken without the dumps of this server and names what it left out
+  ([09-operations.md](09-operations.md#backup-and-restore)).
+- `hosting.backup` asks `paused("hosting.database")`: a schedule that came due moves on and takes no
+  backup when the user of the site has databases on this server, since an archive without them would
+  push a whole one out. The other sites are backed up. A backup by hand and a restore of such a site
+  are refused with `hosting.backup.error.databases_off`.
+- `hosting.mail` stops `postfix` and then `dovecot`. Suspending, resuming and deleting go on in the
+  maps and the passwd-file, and the services start with what was written. The dialog says that mail of
+  sites waits in the queue, and that the mail of the panel stops too when an enabled `email` channel
+  leads to an address of this server.
+- `dns` stops `named`. While it is paused the server asks no other server for zones: `dns.primary.sync`
+  ends at once, the standing question is not asked and a restored backup adopts no links. The answer to
+  other servers, `dns.secondary.pull`, goes on. Zone files are written and checked without a reload.
+  When `named` runs again, `bring` starts `dns.primary.sync`. The dialog warns when
+  `/etc/resolv.conf`, read as the user of the panel, names `127.0.0.1` or `::1` or names no server,
+  because then the server resolves names through this BIND.
+
 The freeze refuses an id declared twice, prefixes of two components that overlap, a component that
 covers no registered function or view, a prefix of a module outside the product bundles, so the
 platform cannot be turned off, a need no module declares, a cycle of needs, an icon outside the set
@@ -1152,7 +1179,8 @@ function attribute ([06-host.md](06-host.md)).
   through `OutboxSubscriber` and creates one `notify_delivery` per enabled channel; the sender
   retries on the ladder 1m, 5m, 30m, 2h, 12h and raises `notify.delivery_failed` for the channel
   after the last rung. `notify.channel.test` sends a test message to the caller on that channel
-  alone.
+  alone. `Channels::email_hosts` of `notify::api` answers the host names of the enabled `email`
+  channels and nothing else of them, for a module that has to know where the mail of the panel goes.
 - A delivery never stops the others. U+0000 in a reason is stored as U+FFFD, and when the outcome
   of an attempt cannot be written at all, the failure is logged and the sender goes on with the next
   row. The row is left out of its queries for a pause of the same ladder, counted in the memory of the

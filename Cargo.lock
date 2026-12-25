@@ -2536,6 +2536,8 @@ dependencies = [
  "keel",
  "keel-host",
  "keel-hosting-web",
+ "keel-system",
+ "tracing",
 ]
 
 [[package]]

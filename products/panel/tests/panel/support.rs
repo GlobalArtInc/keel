@@ -61,7 +61,7 @@ esac
 exit 0
 "#;
 const DPKG_QUERY: &str = "echo \"dpkg-query $*\" >> LOG\nif [ -f ROOT/dpkg-query.broken ]; then echo 'dpkg-query: the database is locked' >&2; exit 2; fi\nshift 2\nmissing=0\nfor name; do\n  case $name in\n    nginx) version='1.26.3-3+deb13u1';;\n    php-fpm) version='2:8.4+96';;\n    mariadb-server) version='1:11.8.3-0+deb13u1';;\n    postfix) version='3.10.5-1~deb13u1';;\n    dovecot-core) version='1:2.4.1+dfsg1-6';;\n    *) missing=1; continue;;\n  esac\n  printf '%s\\tii \\t%s\\n' \"$name\" \"$version\"\ndone\nexit $missing\n";
-const MARIADB: &str = "input=$(cat)\n{ echo \"mariadb $*\"; printf '%s\\n' \"$input\"; } >> LOG\nif [ -f ROOT/hold-mariadb ]; then : > ROOT/held-mariadb; while [ -f ROOT/hold-mariadb ]; do sleep 0.05; done; rm -f ROOT/held-mariadb; fi\nif [ -f ROOT/mariadb-refusal ]; then cat ROOT/mariadb-refusal >&2; rm ROOT/mariadb-refusal; exit 1; fi\ncase \"$input\" in *'HEX(`host`) AS `h`'*) printf 'keel-row\\t6C6F63616C686F7374\\nkeel-end\\n';; esac\n";
+const MARIADB: &str = "input=$(cat)\n{ echo \"mariadb $*\"; printf '%s\\n' \"$input\"; } >> LOG\nif [ -e ROOT/stopped-mariadb ]; then echo \"ERROR 2002 (HY000): Can't connect to local server through socket '/run/mysqld/mysqld.sock' (2)\" >&2; exit 1; fi\nif [ -f ROOT/hold-mariadb ]; then : > ROOT/held-mariadb; while [ -f ROOT/hold-mariadb ]; do sleep 0.05; done; rm -f ROOT/held-mariadb; fi\nif [ -f ROOT/mariadb-refusal ]; then cat ROOT/mariadb-refusal >&2; rm ROOT/mariadb-refusal; exit 1; fi\ncase \"$input\" in *'HEX(`host`) AS `h`'*) printf 'keel-row\\t6C6F63616C686F7374\\nkeel-end\\n';; *SCHEMATA*) if [ -f ROOT/mariadb-databases ]; then cat ROOT/mariadb-databases; fi;; esac\n";
 const MARIADB_DUMP: &str = "echo \"mariadb-dump $*\" >> LOG\nfor last; do :; done\nprintf -- '-- dump of %s\\n' \"$last\"\n";
 const TAR: &str = "echo \"tar $*\" >> LOG\nprintf 'the maildirs of the test\\n'\n";
 const KEEL: &str = r#"echo "keel $*" >> LOG
@@ -381,6 +381,11 @@ pub(crate) fn composed(site: &Site) -> Builder {
 pub(crate) fn composed_ftp(site: &Site) -> Builder {
     let policy = site.policy("").replace("dovecot]\n", "dovecot, vsftpd]\n");
     composed_with_policy(site, &policy).module(&keel_system::audit::MODULE)
+}
+
+pub(crate) fn composed_data(site: &Site) -> Builder {
+    let policy = site.policy("").replace("dovecot]\n", "dovecot, mariadb]\n");
+    composed_with_policy(site, &policy)
 }
 
 pub(crate) fn composed_bare(site: &Site) -> Builder {

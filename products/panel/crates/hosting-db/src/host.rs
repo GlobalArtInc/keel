@@ -13,7 +13,7 @@ use keel::sdk::system::AccountSource;
 use keel::sdk::tokio;
 use keel::types::{AccountState, ErrorCode};
 use keel_dbclient::api::Rights;
-use keel_host::api::{Dest, HostExecutor, Origin};
+use keel_host::api::{Dest, Host, HostExecutor, Origin};
 use keel_hosting_users::api::HostNaming;
 
 mod marked;
@@ -22,10 +22,11 @@ mod repeat;
 pub(crate) use repeat::Repeats;
 use repeat::Turn;
 
+use crate::component::{ID, MARIADB};
 use crate::config::DatabaseConfig;
 use crate::road::{Engine, Lanes, Road, Verdict, Ways, gone};
 use crate::server::{self, LOCAL, UNREACHED, VIA_NETWORK};
-use crate::{PRODUCT, database, grant, limit, login};
+use crate::{PRODUCT, database, grant, limit, login, undumped};
 
 const OP: &str = "mariadb.exec";
 const DUMP_ROOT: &str = "dumps";
@@ -45,6 +46,7 @@ const CLIENT_BUSY: &str = "dbclient.error.busy";
 const UNUSABLE: &str = "hosting.database.error.database_unusable";
 const REFUSALS: [&str; 2] = ["dbclient.error.", "host.error."];
 const SILENT: usize = 3;
+const RESTING: [&str; 2] = ["inactive", "failed"];
 
 pub(crate) struct Gone {
     pub(crate) server: String,
@@ -108,6 +110,7 @@ pub(crate) struct Effects {
     lanes: Arc<Lanes>,
     repeats: Arc<Repeats>,
     pauses: Arc<Vec<Duration>>,
+    components: Arc<dyn Components>,
 }
 
 impl Effects {
@@ -121,6 +124,7 @@ impl Effects {
             lanes: call.require::<Lanes>()?,
             repeats: call.require::<Repeats>()?,
             pauses: Arc::new(config.lock_pauses()),
+            components: call.require::<dyn Components>()?,
         })
     }
 
@@ -134,7 +138,12 @@ impl Effects {
             lanes: ctx.require::<Lanes>()?,
             repeats: ctx.require::<Repeats>()?,
             pauses: Arc::new(config.lock_pauses()),
+            components: ctx.require::<dyn Components>()?,
         })
+    }
+
+    pub(crate) fn paused(&self) -> bool {
+        self.components.paused(ID)
     }
 
     async fn road(&self, ctx: &AfterContext, server: &str) -> Result<Road> {
@@ -710,6 +719,13 @@ impl Effects {
             return Ok(());
         };
         let road = self.road_for(errand, &seen.server_id).await?;
+        if matches!(touch, Touch::State) && !road.networked() && self.paused() {
+            tracing::info!(
+                login = seen.name.as_str(),
+                "the database server of this host is turned off; the lock or unlock is sent when it is on again"
+            );
+            return Ok(());
+        }
         let _lane = self.lanes.enter(&road, db).await?;
         let tx = begin(db).await?;
         if matches!(touch, Touch::State) {
@@ -918,6 +934,16 @@ impl Effects {
         Ok(())
     }
 
+    pub(crate) async fn check_undumped(&self, errand: &Errand) -> Result<()> {
+        undumped::check(
+            self.ways.host.as_ref(),
+            &errand.db,
+            errand.origin.clone(),
+            self.clock.now(),
+        )
+        .await
+    }
+
     async fn over_network(&self, errand: &Errand, id: &str) -> Result<Option<String>> {
         let db = &errand.db;
         let Some(row) = login::Entity::find_by_id(id).one(db).await? else {
@@ -1098,6 +1124,27 @@ struct DumpStatement<'a> {
 struct Attached {
     host: Arc<dyn HostExecutor>,
     config: Arc<DatabaseConfig>,
+    components: Arc<dyn Components>,
+}
+
+impl Attached {
+    async fn turned_off(&self, host: &Host<'_>) -> bool {
+        let services = match host.services().status().await {
+            Ok(services) => services,
+            Err(error) => {
+                tracing::warn!(
+                    error = %error,
+                    "the state of {MARIADB} cannot be read, so its databases are dumped as if it ran"
+                );
+                return false;
+            }
+        };
+        services.iter().any(|service| {
+            service.name == MARIADB
+                && RESTING.contains(&service.state.as_str())
+                && (service.enabled == Some(false) || self.components.paused(ID))
+        })
+    }
 }
 
 #[derive(Default)]
@@ -1110,6 +1157,7 @@ impl Dumps {
         let _ = self.attached.set(Attached {
             host: ctx.require::<dyn HostExecutor>()?,
             config: ctx.config::<DatabaseConfig>()?,
+            components: ctx.require::<dyn Components>()?,
         });
         Ok(())
     }
@@ -1136,12 +1184,18 @@ impl Dumps {
             .order_by_asc(database::Column::Name)
             .all(dir.db())
             .await?;
+        if rows.is_empty() {
+            return Ok(());
+        }
         let request = Id::generate().to_string();
         let host = attached.host.on(Origin::installation(PRODUCT, &request));
-        for row in rows {
+        if attached.turned_off(&host).await {
+            return leave_out(dir, &rows).await;
+        }
+        for (at, row) in rows.iter().enumerate() {
             let file = format!("{DUMP_PREFIX}{}.sql", row.id);
             let dest = Dest::new(DUMP_ROOT, &file);
-            let _: Value = host
+            let dumped: Result<Value> = host
                 .op(
                     OP,
                     &DumpStatement {
@@ -1150,7 +1204,13 @@ impl Dumps {
                         dest: &dest,
                     },
                 )
-                .await?;
+                .await;
+            if let Err(error) = dumped {
+                if attached.turned_off(&host).await {
+                    return leave_out(dir, &rows[at..]).await;
+                }
+                return Err(error);
+            }
             let source = attached.config.dump_path(&file);
             let copied = copy(
                 Path::new(&source),
@@ -1166,6 +1226,16 @@ impl Dumps {
         }
         Ok(())
     }
+}
+
+async fn leave_out(dir: &BackupDir, left: &[database::Model]) -> Result<()> {
+    undumped::record(dir.path(), left).await?;
+    tracing::warn!(
+        databases = left.len(),
+        "MariaDB is turned off, so the backup of the panel carries no dumps of these databases of this server; the source {} of the archive names them",
+        undumped::SOURCE
+    );
+    Ok(())
 }
 
 async fn copy(source: &Path, target: &Path) -> io::Result<()> {

@@ -17,7 +17,7 @@ pub(crate) const LIST: &str = "hosting.backup.list";
 pub(crate) const SITES: &str = "hosting.backup.sites";
 pub(crate) const DUE: &str = "hosting.backup.due";
 
-const CREATE: &str = "hosting.backup.create";
+pub(crate) const CREATE: &str = "hosting.backup.create";
 const RESTORE: &str = "hosting.backup.restore";
 const DELETE: &str = "hosting.backup.delete";
 const DOWNLOAD: &str = "hosting.backup.download";
@@ -284,10 +284,41 @@ pub(crate) fn due() -> FunctionDef {
                 );
                 return Ok(Started { started: 0 });
             }
+            let sites = ready(&call, sites).await?;
             let started = u64::try_from(sites.len()).unwrap_or(u64::MAX);
             spawn_after_commit(&call, sites)?;
             Ok(Started { started })
         })
+}
+
+async fn ready<P>(call: &Call<P>, sites: Vec<String>) -> Result<Vec<String>> {
+    if sites.is_empty() || !run::databases_paused(call)? {
+        return Ok(sites);
+    }
+    let mut ready = Vec::with_capacity(sites.len());
+    for site in sites {
+        let held = match site.parse::<Id>() {
+            Ok(id) => run::databases_of(call, &id).await,
+            Err(_) => Err(KeelError::internal(run::SITE_ROW).param("site", site.as_str())),
+        };
+        match held {
+            Ok(databases) if databases.is_empty() => ready.push(site),
+            Ok(databases) => tracing::info!(
+                site,
+                databases = databases.len(),
+                "the databases are turned off, so the scheduled backup of a site with databases on this server is left out"
+            ),
+            Err(error) => {
+                tracing::warn!(
+                    site,
+                    error = %error,
+                    "the databases of a site could not be read; its scheduled backup starts and says why itself"
+                );
+                ready.push(site);
+            }
+        }
+    }
+    Ok(ready)
 }
 
 fn spawn_after_commit<P>(call: &Call<P>, sites: Vec<String>) -> Result<()> {

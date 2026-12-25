@@ -397,7 +397,7 @@ async fn databases_of_this_server_made_outside_the_panel_are_shown_and_never_tak
     harness.finish().await;
 }
 
-fn hex(text: &str) -> String {
+pub(crate) fn hex(text: &str) -> String {
     text.bytes().map(|b| format!("{b:02X}")).collect()
 }
 
