@@ -1699,9 +1699,9 @@ dependencies = [
 
 [[package]]
 name = "hyper"
-version = "1.11.1"
+version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "27b501faa50e7a26c3d3560ca625132f4078a17771f4810baf70475ae48cbe43"
+checksum = "0b4103e2402359816f712c8d94e2258d6a1af36030e67bdec27448b22526eb0c"
 dependencies = [
  "atomic-waker",
  "bytes",
@@ -2244,7 +2244,7 @@ dependencies = [
 
 [[package]]
 name = "keel"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "axum",
  "clap",
@@ -2274,12 +2274,13 @@ dependencies = [
 
 [[package]]
 name = "keel-bin"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "keel",
  "keel-containers",
  "keel-demo",
  "keel-dns",
+ "keel-kube",
  "keel-panel",
  "keel-system",
  "keel-testkit",
@@ -2292,7 +2293,7 @@ dependencies = [
 
 [[package]]
 name = "keel-client"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "axum",
  "axum-server",
@@ -2315,7 +2316,7 @@ dependencies = [
 
 [[package]]
 name = "keel-conformance"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2335,7 +2336,7 @@ dependencies = [
 
 [[package]]
 name = "keel-containers"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "clap",
  "keel",
@@ -2356,7 +2357,7 @@ dependencies = [
 
 [[package]]
 name = "keel-containers-agent"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "hmac 0.13.0",
  "keel-containers-engine",
@@ -2373,7 +2374,7 @@ dependencies = [
 
 [[package]]
 name = "keel-containers-compose"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "insta",
  "proptest",
@@ -2385,7 +2386,7 @@ dependencies = [
 
 [[package]]
 name = "keel-containers-core"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "keel",
  "keel-containers-agent",
@@ -2400,7 +2401,7 @@ dependencies = [
 
 [[package]]
 name = "keel-containers-engine"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "base64 0.22.1",
  "httparse",
@@ -2413,7 +2414,7 @@ dependencies = [
 
 [[package]]
 name = "keel-containers-registry"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -2432,7 +2433,7 @@ dependencies = [
 
 [[package]]
 name = "keel-containers-rules"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "insta",
  "ipnet",
@@ -2446,14 +2447,14 @@ dependencies = [
 
 [[package]]
 name = "keel-containers-servers"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "keel",
 ]
 
 [[package]]
 name = "keel-containers-stacks"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "keel",
  "keel-containers-compose",
@@ -2465,7 +2466,7 @@ dependencies = [
 
 [[package]]
 name = "keel-dbclient"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "base64 0.22.1",
  "hmac 0.13.0",
@@ -2484,7 +2485,7 @@ dependencies = [
 
 [[package]]
 name = "keel-demo"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "keel",
  "keel-host",
@@ -2497,7 +2498,7 @@ dependencies = [
 
 [[package]]
 name = "keel-dev"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "axum",
  "clap",
@@ -2515,7 +2516,7 @@ dependencies = [
 
 [[package]]
 name = "keel-dns"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "keel",
  "keel-dns-records",
@@ -2532,7 +2533,7 @@ dependencies = [
 
 [[package]]
 name = "keel-dns-local"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "keel",
  "keel-hosting-web",
@@ -2540,7 +2541,7 @@ dependencies = [
 
 [[package]]
 name = "keel-dns-peer"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "keel",
  "keel-hosting-users",
@@ -2550,7 +2551,7 @@ dependencies = [
 
 [[package]]
 name = "keel-dns-records"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "keel",
  "keel-dns-zones",
@@ -2559,7 +2560,7 @@ dependencies = [
 
 [[package]]
 name = "keel-dns-templates"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "keel",
  "keel-dns-records",
@@ -2568,7 +2569,7 @@ dependencies = [
 
 [[package]]
 name = "keel-dns-zones"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "base64 0.22.1",
  "keel",
@@ -2583,7 +2584,7 @@ dependencies = [
 
 [[package]]
 name = "keel-host"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "keel-sdk",
  "keel-testkit",
@@ -2598,7 +2599,7 @@ dependencies = [
 
 [[package]]
 name = "keel-host-agent"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "keel-kernel",
  "keel-sdk",
@@ -2621,7 +2622,7 @@ dependencies = [
 
 [[package]]
 name = "keel-hosting-backup"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "croner",
  "keel",
@@ -2643,7 +2644,7 @@ dependencies = [
 
 [[package]]
 name = "keel-hosting-db"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "keel",
  "keel-dbclient",
@@ -2655,7 +2656,7 @@ dependencies = [
 
 [[package]]
 name = "keel-hosting-ftp"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "keel",
  "keel-host",
@@ -2667,7 +2668,7 @@ dependencies = [
 
 [[package]]
 name = "keel-hosting-mail"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "argon2",
  "keel",
@@ -2679,7 +2680,7 @@ dependencies = [
 
 [[package]]
 name = "keel-hosting-services"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "keel",
  "keel-host",
@@ -2688,7 +2689,7 @@ dependencies = [
 
 [[package]]
 name = "keel-hosting-ssl"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "base64 0.22.1",
  "instant-acme",
@@ -2704,7 +2705,7 @@ dependencies = [
 
 [[package]]
 name = "keel-hosting-users"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "base64 0.22.1",
  "keel",
@@ -2714,7 +2715,7 @@ dependencies = [
 
 [[package]]
 name = "keel-hosting-web"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "keel",
  "keel-host",
@@ -2727,7 +2728,7 @@ dependencies = [
 
 [[package]]
 name = "keel-import"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "base64 0.22.1",
  "idna",
@@ -2750,7 +2751,7 @@ dependencies = [
 
 [[package]]
 name = "keel-kernel"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -2761,6 +2762,7 @@ dependencies = [
  "chrono-tz",
  "ed25519-dalek",
  "futures",
+ "hmac 0.13.0",
  "hostname",
  "ipnet",
  "jsonschema",
@@ -2789,12 +2791,70 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ulid",
+ "zeroize",
  "zstd",
 ]
 
 [[package]]
+name = "keel-kube"
+version = "0.8.0-rc.6"
+dependencies = [
+ "base64 0.22.1",
+ "keel",
+ "keel-kube-clusters",
+ "keel-kube-releases",
+ "keel-system",
+ "keel-testkit",
+ "rcgen",
+ "rustls",
+]
+
+[[package]]
+name = "keel-kube-client"
+version = "0.8.0-rc.6"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "chrono",
+ "futures",
+ "insta",
+ "proptest",
+ "rcgen",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "thiserror",
+ "tokio",
+ "x509-parser",
+ "zeroize",
+]
+
+[[package]]
+name = "keel-kube-clusters"
+version = "0.8.0-rc.6"
+dependencies = [
+ "keel",
+ "keel-kube-client",
+ "keel-system",
+ "tracing",
+]
+
+[[package]]
+name = "keel-kube-releases"
+version = "0.8.0-rc.6"
+dependencies = [
+ "keel",
+ "keel-kube-client",
+ "keel-kube-clusters",
+ "keel-system",
+ "tracing",
+]
+
+[[package]]
 name = "keel-panel"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "keel",
  "keel-dbclient",
@@ -2826,7 +2886,7 @@ dependencies = [
 
 [[package]]
 name = "keel-release"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "base64 0.22.1",
  "clap",
@@ -2844,7 +2904,7 @@ dependencies = [
 
 [[package]]
 name = "keel-sdk"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2864,7 +2924,7 @@ dependencies = [
 
 [[package]]
 name = "keel-sdk-probe"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "keel-sdk",
  "keel-testkit",
@@ -2872,7 +2932,7 @@ dependencies = [
 
 [[package]]
 name = "keel-system"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "argon2",
  "axum",
@@ -2910,7 +2970,7 @@ dependencies = [
 
 [[package]]
 name = "keel-testkit"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "axum",
  "chrono",
@@ -2932,7 +2992,7 @@ dependencies = [
 
 [[package]]
 name = "keel-types"
-version = "0.8.0-rc.4"
+version = "0.8.0-rc.6"
 dependencies = [
  "chrono",
  "regex",
@@ -5651,9 +5711,9 @@ dependencies = [
 
 [[package]]
 name = "want"
-version = "0.3.1"
+version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bfa7760aed19e106de2c7c0b581b509f2f25d3dacaf737cb82ac61bc6d760b0e"
+checksum = "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b"
 dependencies = [
  "try-lock",
 ]

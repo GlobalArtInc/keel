@@ -245,6 +245,8 @@ pub struct ConfirmOption {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub always: bool,
     pub content: ConfirmContent,
 }
 

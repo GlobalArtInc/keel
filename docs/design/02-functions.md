@@ -188,7 +188,7 @@ list that does not use them has the descriptor it had before:
 |---------|------|--------------|
 | `Column::new(key, ColumnType::Tag).hues([(value, 1..=10)])` | `type: "tag"`, `hues` | a coloured pill with the value as its text; a hue outside 1 to 10, or `hues` on a column of another type, fails the registration |
 | `Column::to_if(condition, screen, params)` and `Column::plain_if(condition)` | `links: [{ when, screen?, params? }]` | ordered alternatives to `to`: the first whose condition holds for the row wins, `plain_if` shows the cell as text, none holding falls back to `to`; the screen names are checked when the registries are frozen like `to`, and `params` admit the same `$id` token as `to` |
-| `List::fixed_if(condition)` | `ui.fixed_if` | a row for which it holds has no checkbox, no row actions and no default action, and the group actions never receive it; a click on it opens the link of the primary column, if it has one |
+| `List::fixed_if(condition)` | `ui.fixed_if` | a row for which it holds has no checkbox, no default action and no row actions but the `row_only` ones, and the group actions never receive it; a click on it opens the link of the primary column, if it has one |
 | `Action::params([(name, "$selected")])` | `params.<name>: "$selected"` | a button of the toolbar with the role `button` and a `screen` hands the form it opens the array of the keys of the selected rows; it is off with nothing selected and carries their number in its label; the freeze refuses it anywhere else (see [10-contracts.md](10-contracts.md)) |
 | `Action::count_from(func)` | `count_from` | the button shows the number `{ count }` that the `get` function answers, drawn like a count of the menu; the function takes no parameters and the button is one of the toolbar of a list (role `new` or `button`), else the freeze fails |
 | `Page::new(rows, total).heading(text).notes(lines)` | `heading`, `notes` of the page | `heading` replaces the title of the screen, `notes` are plain text lines shown above the table, or under the empty title when there is no row; both are absent from the answer when empty |
@@ -396,6 +396,8 @@ A function declares `mode: read | write`, and the mode decides which stages exis
 4. **Idempotency.** Write mode only: a repeated `Idempotency-Key` is either replayed or
    rejected with `409`. A replay ends the call here; nothing below runs again. A function that
    requires the key refuses a call without one here, after its parameters were validated.
+   The browser repeats a call by itself only when it carries a key, so it sends one for a
+   `write` function alone, and none when it cannot read the description of the function.
 5. **Before hooks.** Outside the transaction, with a timeout; they may read, enrich the
    parameters, veto, or wait on the network. This is the stage open to plugins.
 6. **Transaction.** Write mode only: the kernel opens the transaction that `call.tx()` exposes; a
@@ -596,12 +598,13 @@ the list when a matching `data.invalidate` arrives, filtered by the principal's 
 ### `Idempotency-Key`
 
 The kernel, not the module, implements idempotent writes. A client sends `Idempotency-Key` on a
-write call; the kernel records the key together with the principal, the function and a hash of
-the request body, and the response once it exists. A repeat with the same key and the same body
-is answered with the stored response and the header `X-Keel-Idempotent-Replay`; a repeat with the
-same key and a different body is `409` with `code: idempotency_mismatch`. The records live in
-`keel_idempotency` with an expiry (see [04-storage.md](04-storage.md)). Because the stage sits
-before the hooks and the handler, a replay costs no hook, no transaction and no second event.
+write call; the kernel records the key together with the principal, the function and a keyed
+fingerprint of the request body, and the response once it exists. A repeat with the same key and
+the same body is answered with the stored response and the header `X-Keel-Idempotent-Replay`; a
+repeat with the same key and a different body is `409` with `code: idempotency_mismatch`. The
+records live in `keel_idempotency` with an expiry (see [04-storage.md](04-storage.md)). Because the
+stage sits before the hooks and the handler, a replay costs no hook, no transaction and no second
+event.
 
 The details the mechanism fixes:
 
@@ -632,8 +635,20 @@ The details the mechanism fixes:
   job `cron.idempotency.prune`, so a composition without `cron` keeps expired records, which are
   never replayed and are taken over by the next call with their key.
 - A key is 1 to 255 printable ASCII characters, otherwise the write answers `422` with
-  `keel.error.idempotency_key`. The request hash covers the caller's level beside the canonical
-  parameters, so a key replays only at the level its answer was stripped for.
+  `keel.error.idempotency_key`. The request fingerprint covers the principal, the key, the
+  function and the caller's level beside the canonical parameters, so a key replays only at the
+  level its answer was stripped for.
+- The parameters may carry a password whose neighbours in the call are easy to guess, so the
+  fingerprint is not a plain digest a reader of the database could test guesses against: it is
+  HMAC-SHA-256 under a key derived from the installation's data key
+  ([04-storage.md](04-storage.md)), recorded as `v1:<hex>`. The principal, the key and the function
+  are part of its input, so whoever reads the database cannot test a guess by sending it in another
+  call, even one under the same principal, and comparing the two records. A record without the mark
+  comes from an earlier release and is compared with the SHA-256 of the level and the parameters
+  alone; every new record is keyed. The records of earlier releases stay a plain SHA-256 until they
+  expire, and in copies of the database taken before then for good. Both comparisons take constant
+  time. A composition without a data key, which no installation is, refuses a keyed write with `500
+  internal` instead of recording a plain digest.
 - A function declares `.idempotent(Idempotency::Required)`, which puts `idempotency: required` in
   its descriptor and a required `Idempotency-Key` header in its OpenAPI operation; a call without a
   key then answers `422 validation` with `keel.error.idempotency_required`, except a call through
@@ -690,6 +705,16 @@ keeps a slow or failed external step from leaving the database undecided. A task
 when the work must survive a restart, report progress or be cancelled (see
 [05-modules.md](05-modules.md)); the design does not define retry semantics for a failed
 `after_commit` callback beyond that.
+
+A change of the software of the host runs for minutes in a unit of its own, and a task follows it
+with `keel_host::api::follow_software(task, host, job)`. It asks the agent for the progress of the
+job once a second, writes its log into the log of the task, reports the steps as progress under
+`host.software.step.*`, says in the log which program holds the package system while the job waits
+for it, and returns when the job is done, or fails with the key and the text of the agent when the
+job failed or was interrupted. An agent that cannot be reached is asked again for 60 s. The job
+lives in the agent: a task that runs again after a restart of the panel follows the same job when
+its caller keeps the job id in the checkpoint, and it writes the log from the start again.
+Cancelling the task stops the following only, and the log says that the change goes on.
 
 ### Limits
 

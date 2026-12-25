@@ -123,6 +123,7 @@ describe('KeelMockClient', () => {
     expect(boot.products().map((product) => product.id)).toEqual([
       'demo',
       'dns',
+      'kube',
       'panel',
       'containers',
     ]);

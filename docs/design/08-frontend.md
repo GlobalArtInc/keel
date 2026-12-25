@@ -53,6 +53,9 @@ cross-bumping six to eight separate npm packages. The whole library is released 
 | `@globalart/keel/client`   | `call()`, list adapter, download and upload, SSE, notifications and problems, auth and idempotency, dates | yes  |
 | `@globalart/keel/forms`    | schema + `ui` to a reactive form; pages, conditions, wizard       | yes     |
 | `@globalart/keel/renderer` | renderers by `kind`, the object renderer; view registry with generic fallback | yes |
+| `@globalart/keel/log`      | a live log: search, period, pause, wrap, download                 | yes     |
+| `@globalart/keel/diff`     | the difference of two texts, line by line                         | yes     |
+| `@globalart/keel/terminal` | a terminal over a byte stream the host provides                   | yes     |
 | `@globalart/keel/shell`    | `bootstrapKeel()`, layout, navigation, login, theme, system screens | yes   |
 | `@globalart/keel/testing`  | mock client, principal fixtures, Storybook decorators, Playwright | yes     |
 
@@ -359,7 +362,8 @@ stays off until the typed text equals it, Enter before that sends nothing; an ac
 dialog opens, and the `ConfirmPreview` it answers fills the title, the banner (in the tone
 `banner_status`, `info` unless it says `warning`), the text and the items, the first six of them in
 sight and the rest one press away, the button keeping the label of the action; an `option` in the
-answer is drawn as a checkbox with its hint, as described in [10-contracts.md](10-contracts.md); when the call fails the failure is shown as
+answer is drawn as a checkbox with its hint, or without one when it is `always` and its parameter
+goes with every confirmation, as described in [10-contracts.md](10-contracts.md); when the call fails the failure is shown as
 a failed action's and the action does not run, and while it is pending no other confirmation
 opens), `hidden_if`, `default`; `row_actions`; an `empty` state, a title and nothing else when the action it
 names is in the panel of actions (a `new` action always is), a plain button when it is not, never an
@@ -505,15 +509,18 @@ span where it does not, both with the whole value in the `title`. The server alr
 alternative whose screen the caller cannot call down to a plain one, so the browser never has to
 guess permissions.
 
-A list that declares `fixed_if` has rows the user cannot act on. A row for which the condition
-holds has no checkbox, no row menu (and no context menu), no default action and no part in a
-selection: the list drops its key from every change of the selection, so "select all" takes the
+A list that declares `fixed_if` has rows the user cannot pick. A row for which the condition
+holds has no checkbox, no default action and no part in a selection, and its row menu and context
+menu hold only its `row_only` actions; with none of them it has no menu. The list drops its key from every change of the selection, so "select all" takes the
 other rows and a toolbar action never receives it. phoenix-ui has no per-row switch for the
 checkbox and the kebab yet, so the list marks the row element with `data-fixed` after each render
 (`markFixedRows` in `list/fixed.ts`, run after every render of the list and on every change of the
-table's DOM), sets `inert` on the checkbox and on the menu button and hides both with a style; a
+table's DOM), sets `inert` on the checkbox and hides it with a style; a
 `rowSelectable` input in phoenix-ui would replace the marking, and the header checkbox stays
 unchecked while a fixed row is on the page.
+
+A row whose every action is hidden has no row menu and no context menu, and it keeps its checkbox
+unless it is fixed: the same pass marks it with `data-bare` and sets `inert` on the menu button.
 
 A click anywhere on a row runs the default action. A list without a default action, and a fixed row
 of any list, opens the link of the primary column instead, the same one the click on the cell opens;
@@ -644,6 +651,66 @@ a wizard with unsaved input is kept, so a save shows the server's refusal like a
 view is judged by `/boot.views`: a link to a view that is not listed asks for its descriptor and
 shows the same refusal, and an open view is checked again when the refetched boot stops or starts
 listing it; unsaved input inside a view is not kept.
+
+### `/log`, `/diff` and `/terminal`
+
+Three widgets that know nothing about a product. Containers, Kubernetes and the console of a virtual
+machine place them on their own screens, each is an entry point of its own so that a screen pays
+only for what it shows, and their labels are `keel.log.*`, `keel.diff.*` and `keel.terminal.*`.
+
+- `keel-log` takes `lines`, an observable of `{ time?, source?, level?, text }` or of arrays of
+  them, and `state`, one of `live`, `waiting`, `ended` and `broken`; a source that completes or
+  fails says so itself. A broken log offers Retry, which leaves as the `retry` output, and `waiting`
+  is how the host says that it is connecting again. An ended log has nothing to pause. It asks for
+  nothing: a chosen period leaves as the `period` output and the host answers with a new `lines`.
+  Lines are gathered and drawn once per frame, the last 10 000 are kept, one line is kept up to
+  8 000 characters, ANSI and other control sequences are removed, invisible and direction-changing
+  characters are spelled out (`<U+202E>`), and only the rows around the visible ones are in the
+  document. Download and Copy give what is shown, cut lines marked as such.
+- `keel-diff` takes `before`, `after`, `language` (`yaml` is coloured, anything else is plain),
+  `marks` of `{ line, tone, text }` against the lines of `after`, and `mode`, `whole` or `changes`
+  with three lines around each. `reveal(line)` scrolls to a line, opening the whole file when the
+  line is hidden. A side over 256 KiB, or two sides more than 3 000 line edits apart, are not
+  compared: `after` is shown whole, with the reason. At most 5 000 lines are drawn, and the widget
+  says out of how many. A change past that opens `changes`, the changed lines left out of the view
+  are counted, and `reveal(line)` moves the drawn lines to the one asked for. Two sides that differ
+  only in line endings are reported as such.
+- `keel-terminal` takes a `KeelDuplex`: `input(bytes)`, `resize(cols, rows)`, `output`, a `state`
+  signal of `connecting`, `open`, `waiting` and `closed`, `close()` and `retry()`. The transport is
+  the host's, and so is the session: the widget never closes it on its own. xterm.js is loaded when
+  the first terminal is drawn. What the terminal prints is hostile: the operating system commands
+  that set the title, write the clipboard (OSC 52) or hide a link behind other text (OSC 8) are
+  swallowed, and a link opens only for `http` and `https`, in a new tab without an opener.
+
+  A session has an xterm.js instance of its own, which speaks to its `KeelDuplex` and to no other. A
+  new `duplex` and `retry()` dispose of the instance with its queue of unparsed output and start a
+  clean one, and an open question about a paste is withdrawn. A host that restarts a session without
+  being asked by `retry()` hands over a new `KeelDuplex`.
+
+  Pasted text loses its control characters except tabs and line breaks. Text with a line break is
+  confirmed first: the dialog shows all of it, wrapped and scrolled but never cut, with ↵ after each
+  line that runs and with invisible and direction-changing characters spelled out (`<U+202E>`); what
+  is shown and what is sent are made from one string, and the focus is on Cancel. More than 200 lines
+  or 64 KiB are refused with the reason. Text that a phone keyboard, a composition or a drop brings
+  past the paste event meets the same rule when it holds a control character; keys do not.
+
+  A terminal also answers some output with input. The reports of colours (OSC 4, 10, 11, 12, 104,
+  110, 111, 112), of settings (DECRQSS), of modes (DECRQM) and of the version (DA2) are swallowed;
+  the last one holds `>`, so after Enter a shell would write a file. DSR 5 and 6 and DA1 are
+  answered, because editors, shells and inline prompts wait for them. Answering only on the
+  alternate screen or under bracketed paste does not help: hostile output switches both on itself,
+  while line editors that ask from the main screen without either, the one of BusyBox among them,
+  would lose track of the cursor. What remains does not run by itself: printing a file that asks can
+  leave text like `[24;80R` at the prompt, but the text is made of the terminal's own numbers and
+  holds neither a line break nor an output redirection. Focus reports and mouse reports in the SGR
+  encoding (1006), which output can switch on too, are of the same kind. Mouse reports in the old
+  encoding are not sent: it writes coordinates as characters, and `>` can be one of them, so the
+  mouse works only in programs that ask for SGR.
+
+  Tab and Shift+Tab belong to the shell while the session lives. Ctrl+Shift+Enter moves the keyboard
+  to the status line under the terminal, which does nothing by itself, and Tab goes on from there.
+  When the session ends under the keyboard, the focus moves to Try again; the rest of a line that was
+  being typed does not press it.
 
 ### `/shell`
 
@@ -880,7 +947,23 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   only left the screens; it shows `stateText` when only a needed component holds it there, "Off with
   {name}" or "Hidden with {name}", and when a service does not match, does not answer or is on its
   way, such as "Off, {services} is still running" or "Stopping {services}"), the sections it hides
-  (the labels of its menu nodes, in menu order), what is on this server and what it needs. `keel.component.on` and `keel.component.off` are
+  (the labels of its menu nodes, in menu order) and what is on this server. The programs of a component are rows of their own under it,
+  drawn nested (`nested_from`): the name, the state ("Running", "Stopped", "Installed", "Partly installed",
+  "Not installed", or nothing when it is not known), under "On this server" the version and the words
+  of its link, such as "8.4.29, 6 modules", and under "Covers" what it does for the component. The
+  kernel adds to that column one `links` alternative for each screen the programs of the loaded
+  components may open. Turn on and Turn off are not for a program row. While no
+  program offers Install or Remove such a row is fixed (`fixed_if`) and cannot be selected, so
+  selecting every row takes the components alone. Otherwise it can be selected, and with one
+  such row selected Install opens the installation of a program that is not installed (`openScreen`)
+  and Remove calls the function that removes an installed one with the `removeId` of the row, after a
+  dialog that takes its text from `keel.component.removal` and asks to type the name of the program.
+  The menu of the row holds the same two and Modules, as far as they are for this program; a program
+  with none of them has no menu. While the component is off or hidden, its programs have no link and no
+  removal, and the words of the link are not shown. While the
+  state of every program of a component is known, the row of the component leaves their packages out
+  of "On this server". The list counts the rows of programs in its total and offers neither search
+  nor sorting, so a program stays under its component. `keel.component.on` and `keel.component.off` are
   `group` actions over `{ ids }`: Turn on is hidden for a row whose needed component is off and for
   one that is on with its services running, Turn off for a row that is off with its services stopped
   and for a hidden one that has nothing to stop or pause; the row says so in `startable` and `stoppable`. Turn
@@ -896,12 +979,20 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   holds nothing gets a note over the list. For the dialog a module may add `<key>_kept` and
   `<key>_kept_one`, a clause about what keeps working while the component is off; the clauses of the
   counts above zero make up the banner, and the kernel adds none of its own. The dialog of a
-  component that stops services names them and what is kept in the banner and lists the consequences
+  component that stops services names them and what is kept in a `warning` banner and lists the
+  consequences
   under "What this changes": `<key>_lost` and `<key>_lost_one`, such as "4 FTP accounts can no longer
   sign in", with "they need Web server" behind those of a component that goes only because of a need,
   then what leaves the menu, a section by its own name when all of its tabs leave. `<key>_kept` is told
   only of a component that ends up hidden, and not of one whose services are not installed or already
-  stopped, because nothing of it works.
+  stopped, because nothing of it works. Under the consequences the dialog offers "Only hide it, keep
+  {services} running": ticked, it shows the dialog of hiding and sends `hide: true`. It is not offered
+  when a chosen component is already off and its services still run. For a component the panel itself is
+  reached through, the dialog says in a `warning` banner why it cannot be stopped and that it will only be hidden, and its
+  confirmation sends `hide: true`. The hint under it
+  is made of `<key>_hidden`, such as "FTP accounts keep signing in", or of the `_kept` clause when a
+  module has none, for everything that would stop or pause. When no service would stop, there is no
+  checkbox and the banner has no tone.
 - The shell consumes the event stream: the progress modal, the task drawer and the notification
   centre above, scope-filtered `data.invalidate` through the lists, and catch-up by
   `Last-Event-ID`; the shell arms `KeelEvents` once and the client binds the stream to the
@@ -994,8 +1085,9 @@ protocol, is code of `/renderer` and `/forms`:
 - the link between table selection and the bulk-action panel;
 - export.
 
-What goes into neither is a custom view of the product: the file manager, the terminal (xterm) and
-the permission matrix.
+What goes into neither is a custom view of the product: the file manager and the permission matrix.
+The terminal, the log and the difference of two texts are shared by several products and are entry
+points of `@globalart/keel` (above).
 
 Eleven components in another repository sit on the critical path of forms already in M2. The
 measures are batches bound to milestones, phoenix-ui versions pinned in `peerDependencies`, and the

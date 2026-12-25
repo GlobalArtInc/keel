@@ -9,7 +9,7 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
 use keel_system::cron::ERROR_RUNNING;
 use keel_system::cron::api::{Outcome, Scheduler};
-use keel_testkit::{Builder, Harness, Reply, Who, tokio};
+use keel_testkit::{Builder, Harness, Reply, SoftwareHost, Who, tokio};
 
 pub(crate) const PATIENCE: Duration = Duration::from_secs(20);
 pub(crate) const FIRST_UID: u32 = 100_000;
@@ -27,7 +27,7 @@ const GROUPADD: &str =
     "echo \"groupadd $*\" >> LOG\nprintf '%s:x:%s:\\n' \"$3\" \"$2\" >> ROOT/group\n";
 const GROUPDEL: &str = "echo \"groupdel $*\" >> LOG\nawk -F: -v k=\"$1\" '$1 != k' ROOT/group > ROOT/group.new && mv ROOT/group.new ROOT/group\n";
 const CHECK: &str = "echo \"NAME $*\" >> LOG\nif [ -f FLAG ]; then echo \"NAME: [emerg] the configuration of the test is broken\" >&2; exit 1; fi\nexit 0\n";
-const NGINX: &str = "echo \"nginx $*\" >> LOG\nif [ -f FLAG ]; then echo \"nginx: [emerg] the configuration of the test is broken\" >&2; exit 1; fi\nif grep -qs keel_test_refused ROOT/vhosts/*.conf; then echo \"nginx: [emerg] unknown directive \\\"keel_test_refused\\\" in ROOT/vhosts\" >&2; exit 1; fi\nexit 0\n";
+const NGINX: &str = "echo \"nginx $*\" >> LOG\nif [ -f ROOT/hold-nginx ]; then : > ROOT/held-nginx; while [ -f ROOT/hold-nginx ]; do if rm ROOT/pass-nginx 2>/dev/null; then break; fi; sleep 0.05; done; rm -f ROOT/held-nginx; fi\nif [ -f FLAG ]; then echo \"nginx: [emerg] the configuration of the test is broken\" >&2; exit 1; fi\nif grep -qs keel_test_refused ROOT/vhosts/*.conf; then echo \"nginx: [emerg] unknown directive \\\"keel_test_refused\\\" in ROOT/vhosts\" >&2; exit 1; fi\nexit 0\n";
 const SYSTEMCTL: &str = r#"echo "systemctl $*" >> LOG
 case $1 in
   list-unit-files) printf 'php8.4-fpm.service enabled enabled\nphp8.3-fpm.service enabled enabled\n' ;;
@@ -43,6 +43,8 @@ case $1 in
       sep=1
       if [ -e "ROOT/failed-$unit" ]; then
         printf 'LoadState=loaded\nActiveState=failed\nMemoryCurrent=[not set]\nActiveEnterTimestamp=@1789000000\n'
+      elif [ -e "ROOT/stopping-$unit" ]; then
+        printf 'LoadState=loaded\nActiveState=deactivating\nMemoryCurrent=7340032\nActiveEnterTimestamp=@1790000000\n'
       elif [ -e "ROOT/stopped-$unit" ]; then
         printf 'LoadState=loaded\nActiveState=inactive\nMemoryCurrent=[not set]\nActiveEnterTimestamp=@1789000000\n'
       else
@@ -65,7 +67,7 @@ case $1 in
 esac
 exit 0
 "#;
-const DPKG_QUERY: &str = "echo \"dpkg-query $*\" >> LOG\nif [ -f ROOT/dpkg-query.broken ]; then echo 'dpkg-query: the database is locked' >&2; exit 2; fi\nshift 2\nmissing=0\nfor name; do\n  case $name in\n    nginx) version='1.26.3-3+deb13u1';;\n    php-fpm) version='2:8.4+96';;\n    mariadb-server) version='1:11.8.3-0+deb13u1';;\n    postfix) version='3.10.5-1~deb13u1';;\n    dovecot-core) version='1:2.4.1+dfsg1-6';;\n    *) missing=1; continue;;\n  esac\n  printf '%s\\tii \\t%s\\n' \"$name\" \"$version\"\ndone\nexit $missing\n";
+const DPKG_QUERY: &str = "echo \"dpkg-query $*\" >> LOG\nif [ -f ROOT/dpkg-query.broken ]; then echo 'dpkg-query: the database is locked' >&2; exit 2; fi\nshift 2\nif [ $# -eq 0 ]; then\n  printf 'php8.4-fpm\\tii \\t8.4.29-1~deb13u1\\n'\n  set -- nginx php-fpm mariadb-server mariadb-client postfix dovecot-core dovecot-imapd dovecot-lmtpd\nfi\nmissing=0\nfor name; do\n  case $name in\n    nginx) version='1.26.3-3+deb13u1';;\n    php-fpm) version='2:8.4+96';;\n    mariadb-server|mariadb-client) version='1:11.8.3-0+deb13u1';;\n    postfix) version='3.10.5-1~deb13u1';;\n    dovecot-core|dovecot-imapd|dovecot-lmtpd) version='1:2.4.1+dfsg1-6';;\n    *) missing=1; continue;;\n  esac\n  printf '%s\\tii \\t%s\\n' \"$name\" \"$version\"\ndone\nexit $missing\n";
 const MARIADB: &str = "input=$(cat)\n{ echo \"mariadb $*\"; printf '%s\\n' \"$input\"; } >> LOG\nif [ -e ROOT/stopped-mariadb ]; then echo \"ERROR 2002 (HY000): Can't connect to local server through socket '/run/mysqld/mysqld.sock' (2)\" >&2; exit 1; fi\nif [ -f ROOT/hold-mariadb ]; then : > ROOT/held-mariadb; while [ -f ROOT/hold-mariadb ]; do sleep 0.05; done; rm -f ROOT/held-mariadb; fi\nif [ -f ROOT/mariadb-refusal ]; then cat ROOT/mariadb-refusal >&2; rm ROOT/mariadb-refusal; exit 1; fi\ncase \"$input\" in *'HEX(`host`) AS `h`'*) printf 'keel-row\\t6C6F63616C686F7374\\nkeel-end\\n';; *SCHEMATA*) if [ -f ROOT/mariadb-databases ]; then cat ROOT/mariadb-databases; fi;; esac\n";
 const MARIADB_DUMP: &str = "echo \"mariadb-dump $*\" >> LOG\nfor last; do :; done\nif [ -e \"ROOT/stops-at-$last\" ]; then : > ROOT/disabled-mariadb; : > ROOT/stopped-mariadb; fi\nif [ -e ROOT/stopped-mariadb ]; then echo \"mariadb-dump: Got error: 2002: Can't connect to local server\" >&2; exit 2; fi\nprintf -- '-- dump of %s\\n' \"$last\"\n";
 const TAR: &str = "echo \"tar $*\" >> LOG\nprintf 'the maildirs of the test\\n'\n";
@@ -274,6 +276,10 @@ impl Site {
         fs::remove_file(self.path(&format!("hold-{tool}"))).expect("the hold of a stub goes");
     }
 
+    pub(crate) fn pass_nginx_once(&self) {
+        fs::write(self.path("pass-nginx"), "").expect("the pass of one held check");
+    }
+
     pub(crate) fn held(&self, tool: &str) -> bool {
         self.path(&format!("held-{tool}")).exists()
     }
@@ -390,6 +396,22 @@ pub(crate) fn composed_ftp(site: &Site) -> Builder {
 
 pub(crate) fn composed_data(site: &Site) -> Builder {
     let policy = site.policy("").replace("dovecot]\n", "dovecot, mariadb]\n");
+    composed_with_policy(site, &policy)
+}
+
+pub(crate) fn composed_software(site: &Site, software: &SoftwareHost, packages: &str) -> Builder {
+    let bin = site.path("bin").display().to_string();
+    let own = format!("    systemctl: {bin}/systemctl\n    dpkg_query: {bin}/dpkg-query\n");
+    let theirs: String = software
+        .tools()
+        .split(", ")
+        .map(|tool| format!("    {tool}\n"))
+        .collect();
+    let policy = site.policy("");
+    assert!(policy.contains(&own), "{policy}");
+    let policy = policy
+        .replace(&own, &theirs)
+        .replace("allow: [nginx,", &format!("allow: [{packages}, nginx,"));
     composed_with_policy(site, &policy)
 }
 

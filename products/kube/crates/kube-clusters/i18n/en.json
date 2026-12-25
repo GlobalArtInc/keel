@@ -1,0 +1,473 @@
+{
+  "kube": {
+    "cluster": {
+      "access": "Rights",
+      "access.full": "Everything",
+      "access.submit": "Save",
+      "access.title": "Change the access",
+      "access.view": "Only look",
+      "access.work": "Change workloads",
+      "action": {
+        "connect": "Connect a cluster",
+        "disconnect": "Disconnect"
+      },
+      "answer": "Paste the answer",
+      "column": {
+        "cpu": "CPU",
+        "memory": "Memory",
+        "nodes": "Nodes",
+        "server": "Address",
+        "version": "Version"
+      },
+      "component": {
+        "clusters": "{count} clusters",
+        "clusters_one": "1 cluster",
+        "clusters_zero": "no clusters",
+        "title": "Kubernetes"
+      },
+      "confirm": {
+        "disconnect": "The cluster, its workloads and its releases leave the panel, and the stored key is erased. Nothing changes in the cluster itself: if it holds an account made for Keel, the command that removes it is shown next."
+      },
+      "connect": {
+        "address": "Address",
+        "addressFromFile": "Taken from the file",
+        "addressHint": "The panel must be able to reach it",
+        "answer": "Paste the answer",
+        "answerHint": "Stored encrypted",
+        "apply": "Apply this in the cluster",
+        "cancel": "Cancel",
+        "check": "Check",
+        "checkAgain": "Check again",
+        "checking": "Checking",
+        "chooseFile": "Choose a file",
+        "cluster": "Cluster",
+        "command": "Command",
+        "connect": "Connect",
+        "context": "Context",
+        "copied": "Copied",
+        "copy": "Copy",
+        "copyCommand": "Copy the command",
+        "copyFailed": "The text could not be copied",
+        "download": "Download",
+        "file": "File",
+        "fileHint": "Made from the rights above. Read it, then apply it yourself: Keel has no access yet",
+        "found": "Found in the cluster",
+        "kubeconfig": "kubeconfig file",
+        "kubeconfigHint": "The keys must be inside the file. Stored encrypted",
+        "later": "You can connect now and add the missing right later.",
+        "managed": "Managed by",
+        "managedBy": "{manager}, {managed} of {total} workloads",
+        "managedNone": "Neither Flux nor Argo CD",
+        "may": "What Keel may do",
+        "name": "Name",
+        "namespaces": "In namespaces",
+        "namespacesHint": "Elsewhere Keel can only look",
+        "nodes": "Nodes",
+        "result": "Result",
+        "result.applyAgain": "No, apply the file again",
+        "result.asChosen": "No, as chosen",
+        "result.no": "No",
+        "result.noBecause": "No: {reason}",
+        "result.unknown": "Unknown",
+        "result.unknownBecause": "Unknown: {reason}",
+        "result.yes": "Yes",
+        "result.yesVersion": "Yes, Kubernetes {version}",
+        "rights": "Rights",
+        "rightsFull": "Everything",
+        "rightsView": "Only look",
+        "rightsWork": "Change workloads",
+        "row": {
+          "answers": "The cluster answers",
+          "certificate": "Its certificate matches",
+          "change": "Can change workloads in {namespace}",
+          "changeAll": "Can change workloads",
+          "metrics": "CPU and memory numbers",
+          "secrets": "Can see values of Secrets"
+        },
+        "secrets": "Secrets",
+        "secretsHint": "Off: Keel sees nothing of them, and Helm releases stay hidden",
+        "secretsShow": "Let Keel show values of Secrets",
+        "secretsWarning": "Whoever can change workloads can also reach the Secrets of the same namespaces through a pod.",
+        "showToken": "Show the token",
+        "showTokenHint": "Run it where kubectl works",
+        "title": "Connect a cluster",
+        "token": "Token",
+        "way": "How to connect",
+        "wayAccount": "Service account",
+        "wayFile": "kubeconfig file",
+        "wayHint": "A service account has only the rights you choose here",
+        "what": "What",
+        "workloads": "Workloads"
+      },
+      "context": "Context",
+      "create": {
+        "submit": "Connect",
+        "title": "Connect a cluster"
+      },
+      "empty": "No clusters yet",
+      "error": {
+        "answer": "The answer of the cluster is not understood",
+        "certificate": {
+          "authority": "The certificate of the authority is not readable",
+          "client_certificate": "The client certificate in the file is not readable",
+          "client_key": "The key of the client certificate is not readable or belongs to another certificate",
+          "client_refused": "The cluster does not accept the client certificate",
+          "expired": "The certificate of the cluster has expired",
+          "not_yet_valid": "The certificate of the cluster is not valid yet",
+          "unacceptable": "The certificate of the cluster is not acceptable",
+          "unknown_issuer": "The certificate of the cluster is not signed by the given authority",
+          "wrong_name": "The certificate of the cluster is issued for another address"
+        },
+        "changed": "The cluster was changed meanwhile. Check it again",
+        "choice": "The file names several contexts: choose one",
+        "context": "The file has no such context",
+        "context.auth_provider": "The context signs in through auth-provider, which Keel does not run",
+        "context.certificate_authority": "The context names a file with the certificate of the authority instead of holding it",
+        "context.certificate_authority_data": "The certificate of the authority is missing or not readable",
+        "context.client_certificate": "The context names a file with a client certificate instead of holding it",
+        "context.client_certificate_data": "The client certificate or its key is not readable",
+        "context.client_key": "The context names a file with a key instead of holding it",
+        "context.cluster": "The cluster of the context is missing in the file",
+        "context.exec": "The context starts a program to sign in (exec), and Keel starts no programs",
+        "context.impersonation": "The context acts as another user, which is not supported",
+        "context.insecure_skip_tls_verify": "The context turns the certificate check off",
+        "context.name": "The name of the context is empty, repeated or holds foreign signs",
+        "context.no_credential": "The user of the context has neither a token nor a client certificate",
+        "context.proxy_url": "The context goes through a proxy, which is not supported",
+        "context.server": "The address of the cluster is not valid",
+        "context.tls_server_name": "The context checks the certificate for another name, which is not supported",
+        "context.token": "The token of the context is not readable",
+        "context.token_file": "The context names a file with a token instead of holding it",
+        "context.two_credentials": "The user of the context has both a token and a client certificate",
+        "context.unknown_field": "The context holds a field Keel does not know",
+        "context.user": "The user of the context is missing in the file",
+        "context.username_password": "The context signs in with a user name and a password, which clusters no longer accept",
+        "credential": "The stored key of the cluster cannot be used",
+        "detached": "The poll of the clusters has not started",
+        "exists": "There is already a cluster named {name}",
+        "field": "There is no such parameter",
+        "file": {
+          "anchors": "The anchors of the file unfold into too much",
+          "empty": "The file names no context",
+          "too_large": "The file is larger than 256 KiB",
+          "too_many": "The file names too many contexts",
+          "unreadable": "This is not a kubeconfig file"
+        },
+        "forbidden": "The key has no right to ask the cluster",
+        "key": "The address changes only together with a new key",
+        "metrics": "The cluster has no metrics.k8s.io",
+        "missing": "This is needed",
+        "name": "The name is empty or holds foreign signs",
+        "namespace": "This is not a name of a namespace: small letters, digits and hyphens, at most 63",
+        "pasted": {
+          "anchors": "The anchors of the answer unfold into too much",
+          "authority": "The answer has no readable certificate of the cluster (ca.crt)",
+          "kind": "The answer is not a Secret. Paste the whole output of the command",
+          "no_token": "The Secret holds no token yet. Run the command again in a few seconds",
+          "token": "The token in the answer is not readable",
+          "too_large": "The answer is larger than 256 KiB",
+          "type": "The Secret does not hold the token of a service account",
+          "unreadable": "The answer cannot be read. Paste the whole output of the command"
+        },
+        "right": "The key has no such right. Apply the file again",
+        "server": "The address looks like https://10.0.0.7:6443: https only, without a path, a login or parameters",
+        "server_differs": "The file holds another address: {server}",
+        "server_forbidden": "The panel never connects to this address",
+        "server_panel": "This is the address of the panel itself",
+        "server_unresolved": "The name of the cluster is not found",
+        "slow": "The cluster did not answer within {seconds} seconds. The check waits longer than saving does, so a slow cluster passes the one and not the other: try once more",
+        "timeout": "The cluster did not answer in time",
+        "unauthorized": "The cluster does not accept the key",
+        "unchecked": "The cluster was not checked before saving",
+        "unreachable": "The cluster cannot be reached",
+        "whole": "Namespaces are listed, but the whole cluster is chosen"
+      },
+      "help": {
+        "answer": "The whole output of the command. Stored encrypted",
+        "kubeconfig": "The keys must be inside the file. Stored encrypted",
+        "named": "Elsewhere Keel can only look",
+        "namespaces": "Elsewhere Keel can only look. Empty means the whole cluster",
+        "secrets": "Off: Keel sees nothing of them, and Helm releases stay hidden",
+        "server": "The panel must be able to reach it",
+        "way": "A service account has only the rights you choose here"
+      },
+      "hint": {
+        "key": "Only for a new key; leave it empty to keep the stored one"
+      },
+      "kubeconfig": "kubeconfig file",
+      "list": {
+        "title": "Clusters"
+      },
+      "name": "Name",
+      "namespaces": "In namespaces",
+      "nodes": "{ready} of {total}",
+      "note": {
+        "account": "The account of Keel is still in the cluster {server}, and its key still works. Run the command there to remove it: every other connection of that cluster through the same account stops working.",
+        "pods": "Whoever can change workloads can also reach the Secrets of the same namespaces through a pod.",
+        "rights": "The account of Keel in the cluster {server} still holds its former rights. Run the command to take them back, then apply the manifest with the new ones: until then every connection through the same account stops working."
+      },
+      "page": {
+        "cluster": "Cluster",
+        "key": "New key",
+        "rights": "What Keel may do"
+      },
+      "scope": "Where",
+      "scope.all": "In the whole cluster",
+      "scope.named": "Only in some namespaces",
+      "secrets": "Let Keel show values of Secrets",
+      "server": "Address",
+      "state": {
+        "connected": "Connected",
+        "error": "Error",
+        "new": "New",
+        "refused": "Refused",
+        "silent": "No answer"
+      },
+      "way": "How to connect",
+      "way.account": "Service account",
+      "way.kubeconfig": "kubeconfig file"
+    },
+    "menu": {
+      "title": "Kubernetes"
+    },
+    "workload": {
+      "action": {
+        "restart": "Restart",
+        "scale": "Set the number of pods"
+      },
+      "column": {
+        "changedAt": "Changed",
+        "clusterId": "Cluster",
+        "image": "Image",
+        "kind": "Type",
+        "manager": "Managed by",
+        "namespace": "Namespace",
+        "status": "Ready"
+      },
+      "confirm": {
+        "restart": "The pods are replaced with new ones in the order the workload sets."
+      },
+      "empty": "No workloads yet",
+      "error": {
+        "busy": "Another action on this workload is still running",
+        "changed": "The access to the cluster changed in the meantime. Nothing was sent; open the page again",
+        "container": "The pod has no such container",
+        "gone": "The cluster has no such workload any more",
+        "kind": "{kind} does not take this action",
+        "lost": "The request was sent, but the answer of the cluster was lost. Check the state before you try again",
+        "managed": "{manager} manages this workload ({name}) and will put the change back. Confirm to go on",
+        "namespace": "Keel is not given this namespace of the cluster",
+        "not_sent": "Nothing was sent to the cluster: {reason}",
+        "pod": "The workload has no such pod any more",
+        "pod_changed": "The pod {pod} has been replaced by a new one. Nothing was deleted",
+        "refused": "The cluster refused: {reason}",
+        "source": "Keel cannot tell whether Flux or Argo CD manages this workload. Nothing was sent",
+        "unread": "The log cannot be read: {reason}",
+        "version": "The cluster no longer keeps version {number}",
+        "version_current": "Version {number} is the one that runs now",
+        "view_only": "Keel may only look at this cluster. Give it more access to act"
+      },
+      "help": {
+        "managed": "If Flux or Argo CD manages the workload, it puts the change back at its next check"
+      },
+      "kind": {
+        "CronJob": "CronJob",
+        "DaemonSet": "DaemonSet",
+        "Deployment": "Deployment",
+        "Job": "Job",
+        "StatefulSet": "StatefulSet"
+      },
+      "list": {
+        "title": "Workloads"
+      },
+      "log": {
+        "broken": "The log ended: {reason}",
+        "changed": "The access to the cluster changed, the log is closed",
+        "cut": "The line above is longer than 16 KiB and is cut",
+        "quiet": "The log has been quiet for a while and was closed. Open it again to go on",
+        "unchecked": "The access to the cluster could not be checked again, the log is closed"
+      },
+      "managed": "Change it even if Flux or Argo CD will put it back",
+      "manager": {
+        "argo": "Argo CD",
+        "flux": "Flux"
+      },
+      "page": {
+        "main": "Workload"
+      },
+      "readiness": "{ready} of {wanted}",
+      "replicas": "Number of pods",
+      "scale": {
+        "submit": "Set",
+        "title": "Number of pods"
+      },
+      "source": {
+        "partial": "Keel may not read every source: Flux or Argo CD may still manage this workload"
+      },
+      "status": {
+        "failed": "Failed",
+        "progress": "In progress",
+        "ready": "Ready",
+        "stopped": "Turned off",
+        "unknown": "Unknown"
+      },
+      "trouble": {
+        "container_config": "The container cannot be set up",
+        "crash_loop": "The container stops again and again after it starts",
+        "image_pull": "The image cannot be pulled",
+        "no_room": "No node has room for the pod",
+        "out_of_memory": "The container needs more memory than its limit",
+        "probe": "The container runs but does not pass its readiness check"
+      },
+      "view": {
+        "back": "Go back a version",
+        "confirm": {
+          "backText": "The pods are replaced with pods of version {number}: {image}",
+          "backTitle": "Go back to version {number}?",
+          "changeAnyway": "Change anyway",
+          "delete": "Delete",
+          "deleteText": "The pod is stopped and removed. Its workload decides whether to start a new one.",
+          "deleteTitle": "Delete the pod {pod}?",
+          "managedBack": "{manager} manages {name} and will put the current version back. Go back to version {number} anyway?",
+          "managedChange": "{manager} manages this workload ({name}) and will put the change back.",
+          "managedScale": "{manager} manages {name} and will set the number of pods back. Set it to {replicas} anyway?",
+          "managedTitle": "{manager} will put it back",
+          "restartTitle": "Restart {name}?"
+        },
+        "done": "The cluster took the change",
+        "doneUnread": "The change is sent, the new state is not read yet",
+        "duration": {
+          "hours": "{count} hours",
+          "hoursOne": "1 hour",
+          "minutes": "{count} minutes",
+          "minutesOne": "1 minute",
+          "seconds": "{count} seconds",
+          "secondsOne": "1 second"
+        },
+        "events": {
+          "none": "No events",
+          "open": "Open Events",
+          "repeated": "{text} (repeated: {count})",
+          "title": "Events",
+          "what": "What happened",
+          "when": "When"
+        },
+        "logs": {
+          "container": "Container",
+          "none": "There is no pod to read a log of",
+          "pod": "Pod",
+          "previous": "Previous run",
+          "refused": "You may not read this log"
+        },
+        "managed": {
+          "file": "File",
+          "keep": "To keep a change, make it in Git.",
+          "keepPath": "To keep a change, make it in Git: {path}.",
+          "lastCheck": "Last check",
+          "manages": "{manager} manages {name}.",
+          "nextCheck": "Next check",
+          "noDifferences": "{time}, no differences",
+          "notApplied": "{time}, not applied",
+          "open": "Open in Git",
+          "source": "Source",
+          "title": "Managed by {manager}",
+          "undoes": "It undoes changes made here at its next check.",
+          "undoesWithin": "It undoes changes made here at its next check, within {interval}.",
+          "unread": "Keel could not read its source: {reason}. It may undo changes made here."
+        },
+        "podState": {
+          "closing": "Stopping",
+          "container_config": "Not set up",
+          "crash_loop": "Keeps stopping",
+          "done": "Done",
+          "failed": "Failed",
+          "image_pull": "Image not pulled",
+          "no_room": "No room",
+          "notReady": "Not ready",
+          "out_of_memory": "Out of memory",
+          "pending": "Waiting to start",
+          "probe": "Not ready",
+          "running": "Running"
+        },
+        "pods": {
+          "delete": "Delete the pod {pod}",
+          "memory": "Memory",
+          "node": "Node",
+          "none": "No pods",
+          "open": "Open Pods",
+          "pod": "Pod",
+          "restarts": "Restarts",
+          "shown": "Shown: {shown} of {total}",
+          "state": "State",
+          "title": "Pods"
+        },
+        "ready": "{ready} of {wanted} ready",
+        "restart": "Restart",
+        "scale": {
+          "back": "{manager} will set it back to {replicas}.",
+          "backWithin": "{manager} will set it back to {replicas} within {interval}."
+        },
+        "silent": "{reason}. Shown is what Keel saw at {time}",
+        "spec": {
+          "allAtOnce": "All pods at once",
+          "asked": "{value} asked",
+          "atMost": "{value} at most",
+          "before": "Before it",
+          "core": "{value} core",
+          "cores": "{value} cores",
+          "cpu": "CPU for a pod",
+          "dateAt": "{date} at {time}",
+          "gradually": "A few pods at a time",
+          "graduallyLimits": "A few pods at a time: {surge} extra and {unavailable} missing at most",
+          "image": "Image",
+          "memory": "Memory for a pod",
+          "noLimit": "no limit",
+          "nothingAsked": "nothing asked",
+          "onDelete": "When a pod is deleted",
+          "oneAtATime": "One pod at a time",
+          "replaced": "Replaced",
+          "since": "{version}, since {when}",
+          "title": "Workload",
+          "todayAt": "today at {time}",
+          "version": "Version"
+        },
+        "stale": "The page could not be read again: {reason}. Shown is what Keel saw at {time}",
+        "tab": {
+          "logs": "Logs",
+          "overview": "Overview",
+          "pods": "Pods",
+          "versions": "Versions"
+        },
+        "title": "Workload",
+        "unread": "Not read: {reason}",
+        "versions": {
+          "back": "Go back to it",
+          "current": "Runs now",
+          "made": "Made",
+          "none": "The cluster keeps no versions of this workload",
+          "number": "Version",
+          "title": "Versions"
+        },
+        "wrong": {
+          "containerConfig": "The pod {pod} does not start: the container {container} cannot be set up.",
+          "crashHint": "The log of its last run may say why.",
+          "crashLoop": "The pod {pod} stops again and again after it starts.",
+          "crashLoopCount": "The pod {pod} stops again and again after it starts, {count} times so far.",
+          "imagePull": "The pod {pod} does not start: its image cannot be pulled.",
+          "imagePullHint": "Check the name of the image and the right to pull it.",
+          "noRoom": "The pod {pod} waits: no node has room for it.",
+          "noRoomHint": "Free room on a node, add a node, or lower what the pod asks for.",
+          "oom": "The pod {pod} was stopped: it needs more memory than its limit of {limit}.",
+          "oomHint": "Raise the limit, or find out in the logs why it needs so much.",
+          "oomHintGit": "Raise the limit in Git, or find out in the logs why it needs so much.",
+          "oomSince": "The pod {pod} was stopped {count} times since {since}: it needs more memory than its limit of {limit}.",
+          "oomSinceOnce": "The pod {pod} was stopped once since {since}: it needs more memory than its limit of {limit}.",
+          "oomUnknown": "The pod {pod} was stopped: it needs more memory than it may take.",
+          "openLogs": "Open its logs",
+          "probe": "The pod {pod} runs but does not pass its readiness check.",
+          "title": "What is wrong"
+        }
+      }
+    }
+  }
+}

@@ -1,6 +1,6 @@
 {
   "keel": {
-    "version": "0.8.0-rc.4",
+    "version": "0.8.0-rc.6",
     "api": 1
   },
   "products": [
@@ -22,6 +22,17 @@
         "name": "product.dns.brand",
         "logo": "/brand/dns/logo.svg",
         "mark": "/brand/dns/mark.svg",
+        "hue": 264,
+        "chroma": 0.18
+      }
+    },
+    {
+      "id": "kube",
+      "name": "product.kube.brand",
+      "brand": {
+        "name": "product.kube.brand",
+        "logo": "/brand/kube/logo.svg",
+        "mark": "/brand/kube/mark.svg",
         "hue": 264,
         "chroma": 0.18
       }

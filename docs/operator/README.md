@@ -269,6 +269,14 @@ and in forms, and a call of a person or of an API token to it, `keel ctl` includ
 with `keel.error.component_off`. FTP server and Site backups need Web server: they go off with it
 and come back with it, except one that was turned off by hand.
 
+Under a part the list shows the programs it runs on: nginx and PHP, vsftpd, MariaDB, BIND, Postfix and
+Dovecot, each with its state and version. A program that is not installed reads `Not installed`.
+Installed PHP leads to the page of its modules.
+When the host agent does not answer, or is of a version before the software catalogue, the programs
+are listed without a state. A part is turned off and on as a whole, so `Turn on` and `Turn off` are not
+for the rows of programs. `Modules` in the menu of the row of PHP opens the page of its modules. While
+its part is off or hidden, a program offers nothing.
+
 Every part stops working when it is turned off, except Files, which has no service and only leaves the
 screens. Turning a part on again brings everything back.
 
@@ -295,16 +303,21 @@ stopped`, the reason is in the log of the task, and the action can be repeated. 
 watch the service afterwards: one that root starts by hand keeps running. Version 0.8.0-rc.2 only
 hides a part, so after going back to it the services are started with `systemctl enable --now nginx
 php8.4-fpm vsftpd mariadb postfix dovecot named`, with the PHP versions of the server and without what
-is not installed. To hide the part and leave its services alone, pass `hide=true`:
+is not installed. To hide the part and leave its services alone, tick `Only hide it` in the dialog of
+Turn off, or pass `hide=true`:
 
 ```
 runuser -u keel -- keel ctl keel.component.off ids='["hosting.ftp"]' hide=true
 ```
 
+This is for a part that is on. Hiding a part that is already turned off changes nothing, its services
+stay stopped; turn it on first.
+
 If nginx on this server stands in front of the panel, Web server cannot be turned off, because the panel
 would close with it. The panel takes this from `trusted_proxies` in its configuration: an entry that is
 `127.0.0.1` or another loopback address, or exactly an address of this server. A wider network such as
-`10.0.0.0/8` does not count. The screen does not offer to hide it there, so hide it from the shell:
+`10.0.0.0/8` does not count. The dialog of `Turn off` then says so and only hides Web server, and nginx
+keeps running. The same from the shell, where `hide=true` has to be given or the call is refused:
 
 ```
 runuser -u keel -- keel ctl keel.component.off ids='["hosting.site"]' hide=true
@@ -363,6 +376,27 @@ runuser -u keel -- keel ctl keel.component.on ids='["hosting.site"]'
 
 The ids are `hosting.site`, `hosting.file`, `hosting.ftp`, `hosting.database`, `dns`,
 `hosting.mail` and `hosting.backup`; `keel ctl keel.component.list` shows the state of each.
+
+## PHP modules
+
+The PHP page of KeelPanel is for administrators. It opens from the PHP row in Installation →
+Components: press the number of modules, such as "6 modules", there. "Versions" shows the PHP
+version of the server, its exact build and how many sites use it. The server carries that one
+version; another one needs one more package source, which only root can allow.
+
+"Modules of PHP" lists the modules the panel can install, with what each is for and a tick at the
+ones that are there. Tick or untick them and press Save: only the difference is installed or
+removed, in one task whose log shows what the installer does. **Unticking a module removes it at
+once, without a further question**, and a site that needs it stops working. While the installer is
+busy with other work, the page says so and refuses another change. When the modules changed while
+the page was open, Save changes nothing and asks to reload it.
+
+PHP restarts after the change, twice when modules are both removed and installed, so sites may
+answer with errors for a moment. When the check of the configuration or the restart fails after a
+change, correct the setting and restart PHP in Services (Server in the menu). A module that says
+root has to add something to `/etc/keel/agent.yaml` is not allowed by the policy of this server:
+root adds the named entry to the named list and restarts `keel-privileged.service`. Nothing is
+installed while Web server is turned off or hidden.
 
 ## Run it
 

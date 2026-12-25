@@ -1,6 +1,6 @@
 {
   "name": "keel-frontend",
-  "version": "0.8.0-rc.4",
+  "version": "0.8.0-rc.6",
   "private": true,
   "packageManager": "pnpm@11.1.1",
   "engines": {
@@ -11,7 +11,7 @@
     "generate": "node tools/generate.mjs && node tools/icons.mjs && node tools/boot.mjs",
     "lint": "eslint . && tsc -p e2e/tsconfig.json",
     "test": "node --no-sparkplug node_modules/jest/bin/jest.js",
-    "build": "ng build keel && ng build demo && ng build dns && ng build panel && ng build containers && ng build shell && node tools/theme-boot.mjs dist/shell && node tools/product-chunks.mjs dist/shell && node tools/compress.mjs dist/shell",
+    "build": "ng build keel && ng build demo && ng build dns && ng build kube && ng build panel && ng build containers && ng build shell && node tools/theme-boot.mjs dist/shell && node tools/product-chunks.mjs dist/shell && node tools/compress.mjs dist/shell",
     "format": "prettier --check .",
     "storybook": "ng run keel:storybook",
     "build-storybook": "ng run keel:build-storybook",
@@ -31,6 +31,10 @@
     "@fontsource/ibm-plex-mono": "^5.2.0",
     "@fontsource/ibm-plex-sans": "^5.2.0",
     "@globalart/phoenix-ui": "0.6.4",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-search": "^0.16.0",
+    "@xterm/addon-web-links": "^0.12.0",
+    "@xterm/xterm": "^6.0.0",
     "lucide-angular": "^1.0.0",
     "qrcode": "^1.5.4",
     "rxjs": "~7.8.2",

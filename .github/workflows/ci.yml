@@ -481,6 +481,9 @@ jobs:
       - name: The binary with the dns bundle alone
         run: cargo build -p keel-bin --no-default-features --features dns
 
+      - name: The binary with the kube bundle alone
+        run: cargo build -p keel-bin --no-default-features --features kube
+
       - name: The binary with the panel bundle alone
         run: cargo build -p keel-bin --no-default-features --features panel
 
@@ -647,6 +650,48 @@ jobs:
       - name: The operations on a live engine
         run: products/containers/crates/containers-agent/tests/live.sh ${{ matrix.engine }}
 
+  kube-client:
+    name: kubernetes client, ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '1.31'
+            image: mirror.gcr.io/kindest/node@sha256:6f86cf509dbb42767b6e79debc3f2c32e4ee01386f0489b3b2be24b0a55aac2b
+          - version: '1.37'
+            image: mirror.gcr.io/kindest/node@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: Install kind
+        env:
+          KIND_VERSION: v0.33.0
+          KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+        run: |
+          mkdir -p "$RUNNER_TEMP/kind"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/kind/kind" \
+            "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          echo "$KIND_SHA256  $RUNNER_TEMP/kind/kind" | sha256sum --check --strict
+          chmod +x "$RUNNER_TEMP/kind/kind"
+          echo "$RUNNER_TEMP/kind" >> "$GITHUB_PATH"
+
+      - name: The client with view, work and full rights against a cluster
+        run: products/kube/crates/kube-client/tests/live.sh "${{ matrix.image }}"
+
+      - name: Show the disk
+        if: always()
+        run: df -h /
+
   frontend:
     name: frontend lint, format, test, build, storybook
     runs-on: ubuntu-24.04
@@ -787,7 +832,7 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [lint, test, build, binary, browser, bundles, system, import-reader, containers-engine, containers-agent, frontend, rehearsal]
+    needs: [lint, test, build, binary, browser, bundles, system, import-reader, kube-client, containers-engine, containers-agent, frontend, rehearsal]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
 

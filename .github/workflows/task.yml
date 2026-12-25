@@ -291,6 +291,10 @@ jobs:
           KEEL_UPDATE_DUMP: '1'
         run: hack/descriptors.sh target/debug/keel
 
+      - name: Regenerate the schema of the wire contract
+        if: ${{ !cancelled() && steps.services.outcome == 'success' }}
+        run: cargo run -p keel-dev -- types --out contracts/schema
+
       - name: Update the kernel snapshots
         if: ${{ !cancelled() && steps.services.outcome == 'success' && needs.scope.outputs.kernel_snapshots == 'true' }}
         env:
@@ -376,6 +380,10 @@ jobs:
       - name: Lint
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm lint
+
+      - name: Format
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm format
 
       - name: Test
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}

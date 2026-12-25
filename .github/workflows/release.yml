@@ -87,12 +87,15 @@ jobs:
           cargo run -p keel-dev -- i18n pull --out .
           git diff --exit-code -- crates/kernel/i18n crates/host/i18n crates/dbclient/i18n crates/system/i18n products/demo/i18n \
             products/dns/i18n products/dns/crates/dns-zones/i18n products/dns/crates/dns-records/i18n products/dns/crates/dns-templates/i18n \
+            products/kube/i18n products/kube/crates/kube-clusters/i18n products/kube/crates/kube-releases/i18n \
             products/panel/i18n products/panel/crates/hosting-users/i18n products/panel/crates/hosting-web/i18n products/panel/crates/hosting-db/i18n \
             products/panel/crates/hosting-mail/i18n products/panel/crates/hosting-ftp/i18n products/panel/crates/hosting-backup/i18n \
-            products/panel/crates/hosting-services/i18n products/panel/crates/hosting-ssl/i18n products/panel/crates/dns-peer/i18n
+            products/panel/crates/hosting-services/i18n products/panel/crates/hosting-ssl/i18n products/panel/crates/dns-peer/i18n \
+            products/containers/i18n products/containers/crates/containers-servers/i18n products/containers/crates/containers-core/i18n \
+            products/containers/crates/containers-stacks/i18n
 
       - name: Build
-        run: cargo build --release --target x86_64-unknown-linux-musl -p keel-bin --no-default-features --features dns,panel
+        run: cargo build --release --target x86_64-unknown-linux-musl -p keel-bin --no-default-features --features dns,kube,panel,containers
 
       - name: The binary is static
         run: |

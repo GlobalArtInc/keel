@@ -110,14 +110,16 @@
       },
       "component": {
         "action": {
+          "install": "Install",
+          "modules": "Modules",
           "off": "Turn off",
-          "on": "Turn on"
+          "on": "Turn on",
+          "remove": "Remove"
         },
         "column": {
           "facts": "On this server",
           "name": "Component",
-          "needs": "Needs",
-          "sections": "Sections",
+          "sections": "Covers",
           "state": "State"
         },
         "empty": "No module of this installation declares a component",
@@ -147,12 +149,17 @@
           "again": "Turn it on again here at any time.",
           "again_many": "Turn them on again here at any time.",
           "and": "{first} and {last}",
+          "carries_panel": "{name} cannot be stopped: the panel itself opens through it, since trusted_proxies in its configuration names {proxy}, and that is this server. The panel would close with it.",
           "changes": "What this changes",
           "goes": "{sections}, they need {needs}",
+          "hide": "Only hide it, keep {services} running",
+          "hide_many": "Only hide them, keep {services} running",
           "leaves": "The {sections} section leaves the menu for everyone",
           "leaves_many": "{sections} leave the menu for everyone",
           "lost": "{text}, they need {needs}",
           "lost_one": "{text}, it needs {needs}",
+          "only_hidden": "{name} will only be hidden.",
+          "only_hidden_many": "The chosen components will only be hidden.",
           "safe": "Nothing is stopped or deleted.",
           "silent": "Problems about it are no longer reported",
           "silent_many": "Problems about them are no longer reported",
@@ -167,8 +174,10 @@
           "title": "Stop or start the services of components"
         },
         "state": {
+          "absent": "Not installed",
           "hidden": "Hidden",
           "hiddenWith": "Hidden with {name}",
+          "installed": "Installed",
           "off": "Off",
           "offBoot": "Off, {services} starts again with the server",
           "offBoot_many": "Off, {services} start again with the server",
@@ -182,7 +191,10 @@
           "onStopped": "On, {services} is stopped",
           "onStopped_many": "On, {services} are stopped",
           "onUnknown": "On, the state of {services} is unknown",
+          "partial": "Partly installed",
+          "running": "Running",
           "starting": "Starting {services}",
+          "stopped": "Stopped",
           "stopping": "Stopping {services}"
         }
       },
@@ -195,6 +207,25 @@
       "createdAt": "Created",
       "detail": {
         "empty": "Select a row to see what it holds"
+      },
+      "diff": {
+        "added": "Added line",
+        "beyond": "Changed lines past the first {limit}: {count}, so only the changes are shown",
+        "endings": "Only the line endings changed",
+        "first": "Showing the first {shown} lines of {total}",
+        "hidden": "Changed lines not shown: {count}",
+        "label": "File with its changes",
+        "mode": {
+          "changes": "Only changes",
+          "label": "What to show",
+          "whole": "Whole file"
+        },
+        "removed": "Removed line",
+        "same": "No changes",
+        "skipped": "Unchanged lines hidden: {count}",
+        "tooDifferent": "The two versions differ too much to compare, so the new one is shown whole",
+        "tooLarge": "The file is larger than 256 KiB, so it is shown whole, without the differences",
+        "window": "Showing lines {from}–{to} of {total}"
       },
       "doctor": {
         "action": {
@@ -371,6 +402,56 @@
         "copyLink": "Copy link",
         "linkCopied": "Link copied",
         "linkFailed": "The link could not be copied"
+      },
+      "log": {
+        "copied": "Copied",
+        "copy": "Copy",
+        "copyFailed": "Could not copy",
+        "cut": "the line is cut at {limit} characters",
+        "download": "Download",
+        "end": "To the end",
+        "found": "Found: {count} lines",
+        "found_one": "Found: 1 line",
+        "label": "Log",
+        "level": {
+          "all": "All levels",
+          "error": "Errors",
+          "label": "Level",
+          "warn": "Warnings"
+        },
+        "limit": "Only the last {limit} lines are kept here. Older lines dropped: {count}",
+        "newLines": "New lines appear here",
+        "next": "Next match",
+        "none": "No lines",
+        "only": "Only matching lines",
+        "pause": "Pause",
+        "period": {
+          "custom": "Custom period",
+          "day": "Last 24 hours",
+          "from": "From",
+          "hour": "Last hour",
+          "label": "Period",
+          "order": "The end must be later than the start",
+          "quarter": "Last 15 minutes",
+          "show": "Show",
+          "start": "Choose the start of the period",
+          "tail": "Last lines",
+          "to": "To"
+        },
+        "previous": "Previous match",
+        "resume": "Resume",
+        "search": "Search the log",
+        "state": {
+          "broken": "Connection lost",
+          "ended": "Ended",
+          "live": "Live",
+          "paused": "Paused",
+          "waiting": "Reconnecting"
+        },
+        "time": "Show time",
+        "unmatched": "No line matches",
+        "waiting": "New lines: {count}",
+        "wrap": "Wrap lines"
       },
       "login": "Login",
       "logs": {
@@ -775,6 +856,45 @@
         "live": "Live",
         "reconnect": "Reconnect"
       },
+      "terminal": {
+        "close": "Close the session",
+        "closeShort": "Close",
+        "confirm": {
+          "list": "Text to paste",
+          "text": "Lines in the text: {count}. A line with ↵ runs as a command. Characters that cannot be seen are shown by their codes.",
+          "title": "Paste text that runs at once?"
+        },
+        "copy": "Copy",
+        "down": "Arrow down",
+        "ended": "The session has ended",
+        "input": "Terminal input",
+        "keys": "Extra keys",
+        "label": "Terminal",
+        "leave": "Ctrl+Shift+Enter moves the keyboard out of the terminal",
+        "maximize": "Fill the window",
+        "next": "Next match",
+        "notFound": "Nothing found",
+        "paste": "Paste",
+        "previous": "Previous match",
+        "problem": {
+          "copy": "Could not copy",
+          "large": "Not pasted. Lines in the text: {lines}, size: {size} KiB. One paste takes up to {maxLines} lines and {maxSize} KiB",
+          "load": "The terminal could not be loaded",
+          "lost": "Output came faster than it could be shown, part of it is missing",
+          "paste": "The browser did not give the clipboard. Press Ctrl+Shift+V or Cmd+V in the terminal"
+        },
+        "restore": "Back to the normal size",
+        "search": "Search the terminal",
+        "searchClose": "Close the search",
+        "state": {
+          "closed": "Session ended",
+          "connecting": "Connecting",
+          "open": "Connected",
+          "waiting": "Waiting for the connection"
+        },
+        "status": "Terminal status",
+        "up": "Arrow up"
+      },
       "title": "Title",
       "type": "Type",
       "unit": {
@@ -805,7 +925,8 @@
       "demo": "Demo",
       "dns": "DNS",
       "panel": "Hosting",
-      "containers": "Containers"
+      "containers": "Containers",
+      "kube": "Kubernetes"
     },
     "phx": {
       "add": "Add",
@@ -2040,9 +2161,14 @@
     "host": {
       "error": {
         "args": "The host operation does not accept these arguments: {detail}",
+        "busy": "The host is still busy with another change of its software: {detail}",
+        "config_broken": "The configuration of a service does not pass its check: {detail}",
+        "conflict": "The change would touch packages of other programs: {detail}",
         "exec_failed": "The program allowed on the host failed: {detail}",
         "frame": "The host agent and the kernel did not understand each other: {detail}",
+        "interrupted": "The change of the software was interrupted, repeat it to finish: {detail}",
         "io": "The host could not read or write a file: {detail}",
+        "no_space": "The host has too little free disk space: {detail}",
         "not_found": "The host has no such resource: {detail}",
         "not_started": "The host module has not started yet",
         "policy": "The host policy does not allow this operation: {detail}",
@@ -2052,7 +2178,17 @@
         "unavailable": "The host lacks the tool this operation needs: {detail}",
         "unknown_op": "The host agent does not know this operation: {detail}",
         "unreachable": "The host agent cannot be reached: {detail}",
+        "unsupported": "The host agent does not support this yet: {detail}",
         "validate_failed": "The configuration check failed and the previous file was restored: {detail}"
+      },
+      "software": {
+        "step": {
+          "check": "Checking the server",
+          "configure": "Configuring",
+          "packages": "Installing the packages",
+          "remove": "Removing the packages",
+          "start": "Starting the services"
+        }
       },
       "system": {
         "cpu": "CPU",
@@ -2347,6 +2483,9 @@
       "component": {
         "keeps": "Zones and records are kept, and other servers can still take the list of zones.",
         "outside_lost": "Other zones in the same BIND that are not listed here stop answering too",
+        "program": {
+          "bind": "Answers for the zones"
+        },
         "replicas": "{count} zones of other servers",
         "replicas_kept": "{count} zones of other servers are still served",
         "replicas_kept_one": "1 zone of another server is still served",
@@ -3209,6 +3348,9 @@
           "logins_kept_one": "1 database user keeps working",
           "logins_one": "1 database user",
           "outside_lost": "Databases on this server that are not in the panel stop too",
+          "program": {
+            "mariadb": "Databases of the clients"
+          },
           "servers": "{count} servers",
           "servers_one": "1 server",
           "servers_zero": "no servers",
@@ -3533,11 +3675,19 @@
           "root": "Document root",
           "state": "State",
           "suspended": "Suspended",
+          "target": "Address of the application",
           "zoneError": "DNS zone error"
         },
         "component": {
           "certificates_lost": "Certificates are not renewed until it is on again",
           "keeps": "Sites, files and settings are kept.",
+          "modules": "{count} modules",
+          "modules_one": "1 module",
+          "modules_zero": "no modules",
+          "program": {
+            "nginx": "Serves the sites",
+            "php": "Runs the scripts of the sites"
+          },
           "sites": "{count} sites",
           "sites_kept": "{count} sites keep working, their certificates are renewed",
           "sites_kept_one": "1 site keeps working, its certificate is renewed",
@@ -3597,9 +3747,21 @@
           "name": "{name} is not a host name",
           "page": "The first page of the site could not be rendered",
           "php": "{php} is not a PHP version",
+          "php_busy": "The installer is busy with another job. Try again when it ends.",
+          "php_catalogue": "The host agent does not list PHP among its programs",
+          "php_changed": "The modules have changed since this page was opened. Reload it and save again.",
+          "php_denied": "The host agent does not allow this: root has to add {add} to {key} in /etc/keel/agent.yaml",
+          "php_module": "The catalogue has no such PHP module",
+          "php_nothing": "Nothing to change",
+          "php_task": "This step runs only as a task",
+          "publisher": "The account has no hosting user or has several of them; name the one the site belongs to",
+          "removing": "The site {name} is being deleted; wait until it is gone",
           "root": "{root} cannot be the document root: it has to be a directory inside the home directory, and no name in it may start with a dot",
           "root_deep": "The document root is {levels} directories deep; at most {max} are allowed",
           "site_id": "The site id {site} is not an id",
+          "target": "{target} cannot be the address of an application: it has to be http://<address>:<port> with 127.0.0.1 or an address of a private network and a port from 1024 on that no service of the server uses",
+          "target_fixed": "The application sets this address and it is not changed here; if the application has moved, open the site again",
+          "target_php": "A site that passes requests to an application runs no PHP",
           "tls_path": "The certificate path {path} is not a plain absolute path",
           "unprepared": "The document root of the site could not be made; save the site again to retry",
           "user": "No such hosting user",
@@ -3626,6 +3788,40 @@
           "tls": "Certificate"
         },
         "php": "PHP version",
+        "php.absent": "PHP is not installed on this server",
+        "php.busy": "The installer is busy with another job. Modules can be changed when it ends.",
+        "php.module.follow.title": "Changing PHP modules",
+        "php.module.modules": "Modules",
+        "php.module.modules.installed": "Installed",
+        "php.module.modules.title": "Module",
+        "php.module.note.removal": "Unticking a module removes it. Sites that need it will stop working. Sites may not answer for a moment while PHP restarts.",
+        "php.module.page.modules": "Modules of PHP",
+        "php.module.page.versions": "Versions",
+        "php.module.unfinished": "Not installed so far: {modules}. If this task has ended, tick what is missing on the PHP page and save again.",
+        "php.module.versions": "Version",
+        "php.module.versions.installed": "Installed",
+        "php.module.versions.title": "Version",
+        "php.only": "This server carries PHP {version} only. Other versions need one more package source, and only root of this server can allow it.",
+        "php.only_named": "{system} carries PHP {version} only. Other versions need one more package source, and only root of this server can allow it.",
+        "php.purpose.bcmath": "exact arithmetic for shops",
+        "php.purpose.curl": "requests to other services",
+        "php.purpose.gd": "pictures",
+        "php.purpose.imagick": "pictures, more formats",
+        "php.purpose.intl": "languages and dates",
+        "php.purpose.mbstring": "text in any language",
+        "php.purpose.mysql": "MariaDB and MySQL",
+        "php.purpose.opcache": "faster pages: compiled scripts stay in memory",
+        "php.purpose.pgsql": "PostgreSQL",
+        "php.purpose.redis": "Redis cache",
+        "php.purpose.soap": "SOAP services",
+        "php.purpose.xml": "XML and feeds",
+        "php.purpose.zip": "archives, plugin updates",
+        "php.reason.denied": "root has to add {add} to {key} in /etc/keel/agent.yaml",
+        "php.reason.part": "A part of PHP, it cannot be removed",
+        "php.restart": "Version {version}. PHP restarts after saving",
+        "php.title": "PHP",
+        "php.used": "{count} sites use PHP {version}",
+        "php.used_one": "1 site uses PHP {version}",
         "root": "Document root",
         "service": {
           "title": "Sites"
@@ -3636,8 +3832,11 @@
         "state": {
           "active": "Active",
           "error": "Error",
-          "pending": "Pending"
+          "pending": "Pending",
+          "removing": "Being deleted"
         },
+        "stuck": "The site {domain} could not be deleted: {error}. Until it is, nginx may go on forwarding the domain to the application, and the port of the application stays taken",
+        "target": "Address of the application",
         "user": "Hosting user",
         "widget": {
           "title": "Sites"
@@ -3724,6 +3923,7 @@
         },
         "component": {
           "accounts": "{count} accounts",
+          "accounts_hidden": "FTP accounts keep signing in",
           "accounts_kept": "{count} FTP accounts keep working",
           "accounts_kept_one": "1 FTP account keeps working",
           "accounts_lost": "{count} FTP accounts can no longer sign in",
@@ -3731,6 +3931,9 @@
           "accounts_one": "1 account",
           "accounts_zero": "no accounts",
           "keeps": "Accounts, passwords and files are kept.",
+          "program": {
+            "vsftpd": "Serves the FTP accounts"
+          },
           "title": "FTP server"
         },
         "create": {
@@ -3789,6 +3992,10 @@
           "mailboxes_one": "1 mailbox",
           "mailboxes_zero": "no mailboxes",
           "panel_lost": "The panel sends its own mail through this server: notifications and password links do not go out",
+          "program": {
+            "dovecot": "Keeps the mailboxes, IMAP",
+            "postfix": "Receives and sends mail"
+          },
           "queue_lost": "Mail that sites send through sendmail waits in the queue; sites that send to port 25 get an error",
           "title": "Mail server"
         },
@@ -4820,6 +5027,519 @@
       },
       "containers": {
         "brand": "KeelContainers"
+      },
+      "kube": {
+        "brand": "KeelKube"
+      }
+    },
+    "kube": {
+      "cluster": {
+        "access": "Rights",
+        "access.full": "Everything",
+        "access.submit": "Save",
+        "access.title": "Change the access",
+        "access.view": "Only look",
+        "access.work": "Change workloads",
+        "action": {
+          "connect": "Connect a cluster",
+          "disconnect": "Disconnect"
+        },
+        "answer": "Paste the answer",
+        "column": {
+          "cpu": "CPU",
+          "memory": "Memory",
+          "nodes": "Nodes",
+          "server": "Address",
+          "version": "Version"
+        },
+        "component": {
+          "clusters": "{count} clusters",
+          "clusters_one": "1 cluster",
+          "clusters_zero": "no clusters",
+          "title": "Kubernetes"
+        },
+        "confirm": {
+          "disconnect": "The cluster, its workloads and its releases leave the panel, and the stored key is erased. Nothing changes in the cluster itself: if it holds an account made for Keel, the command that removes it is shown next."
+        },
+        "connect": {
+          "address": "Address",
+          "addressFromFile": "Taken from the file",
+          "addressHint": "The panel must be able to reach it",
+          "answer": "Paste the answer",
+          "answerHint": "Stored encrypted",
+          "apply": "Apply this in the cluster",
+          "cancel": "Cancel",
+          "check": "Check",
+          "checkAgain": "Check again",
+          "checking": "Checking",
+          "chooseFile": "Choose a file",
+          "cluster": "Cluster",
+          "command": "Command",
+          "connect": "Connect",
+          "context": "Context",
+          "copied": "Copied",
+          "copy": "Copy",
+          "copyCommand": "Copy the command",
+          "copyFailed": "The text could not be copied",
+          "download": "Download",
+          "file": "File",
+          "fileHint": "Made from the rights above. Read it, then apply it yourself: Keel has no access yet",
+          "found": "Found in the cluster",
+          "kubeconfig": "kubeconfig file",
+          "kubeconfigHint": "The keys must be inside the file. Stored encrypted",
+          "later": "You can connect now and add the missing right later.",
+          "managed": "Managed by",
+          "managedBy": "{manager}, {managed} of {total} workloads",
+          "managedNone": "Neither Flux nor Argo CD",
+          "may": "What Keel may do",
+          "name": "Name",
+          "namespaces": "In namespaces",
+          "namespacesHint": "Elsewhere Keel can only look",
+          "nodes": "Nodes",
+          "result": "Result",
+          "result.applyAgain": "No, apply the file again",
+          "result.asChosen": "No, as chosen",
+          "result.no": "No",
+          "result.noBecause": "No: {reason}",
+          "result.unknown": "Unknown",
+          "result.unknownBecause": "Unknown: {reason}",
+          "result.yes": "Yes",
+          "result.yesVersion": "Yes, Kubernetes {version}",
+          "rights": "Rights",
+          "rightsFull": "Everything",
+          "rightsView": "Only look",
+          "rightsWork": "Change workloads",
+          "row": {
+            "answers": "The cluster answers",
+            "certificate": "Its certificate matches",
+            "change": "Can change workloads in {namespace}",
+            "changeAll": "Can change workloads",
+            "metrics": "CPU and memory numbers",
+            "secrets": "Can see values of Secrets"
+          },
+          "secrets": "Secrets",
+          "secretsHint": "Off: Keel sees nothing of them, and Helm releases stay hidden",
+          "secretsShow": "Let Keel show values of Secrets",
+          "secretsWarning": "Whoever can change workloads can also reach the Secrets of the same namespaces through a pod.",
+          "showToken": "Show the token",
+          "showTokenHint": "Run it where kubectl works",
+          "title": "Connect a cluster",
+          "token": "Token",
+          "way": "How to connect",
+          "wayAccount": "Service account",
+          "wayFile": "kubeconfig file",
+          "wayHint": "A service account has only the rights you choose here",
+          "what": "What",
+          "workloads": "Workloads"
+        },
+        "context": "Context",
+        "create": {
+          "submit": "Connect",
+          "title": "Connect a cluster"
+        },
+        "empty": "No clusters yet",
+        "error": {
+          "answer": "The answer of the cluster is not understood",
+          "certificate": {
+            "authority": "The certificate of the authority is not readable",
+            "client_certificate": "The client certificate in the file is not readable",
+            "client_key": "The key of the client certificate is not readable or belongs to another certificate",
+            "client_refused": "The cluster does not accept the client certificate",
+            "expired": "The certificate of the cluster has expired",
+            "not_yet_valid": "The certificate of the cluster is not valid yet",
+            "unacceptable": "The certificate of the cluster is not acceptable",
+            "unknown_issuer": "The certificate of the cluster is not signed by the given authority",
+            "wrong_name": "The certificate of the cluster is issued for another address"
+          },
+          "changed": "The cluster was changed meanwhile. Check it again",
+          "choice": "The file names several contexts: choose one",
+          "context": "The file has no such context",
+          "context.auth_provider": "The context signs in through auth-provider, which Keel does not run",
+          "context.certificate_authority": "The context names a file with the certificate of the authority instead of holding it",
+          "context.certificate_authority_data": "The certificate of the authority is missing or not readable",
+          "context.client_certificate": "The context names a file with a client certificate instead of holding it",
+          "context.client_certificate_data": "The client certificate or its key is not readable",
+          "context.client_key": "The context names a file with a key instead of holding it",
+          "context.cluster": "The cluster of the context is missing in the file",
+          "context.exec": "The context starts a program to sign in (exec), and Keel starts no programs",
+          "context.impersonation": "The context acts as another user, which is not supported",
+          "context.insecure_skip_tls_verify": "The context turns the certificate check off",
+          "context.name": "The name of the context is empty, repeated or holds foreign signs",
+          "context.no_credential": "The user of the context has neither a token nor a client certificate",
+          "context.proxy_url": "The context goes through a proxy, which is not supported",
+          "context.server": "The address of the cluster is not valid",
+          "context.tls_server_name": "The context checks the certificate for another name, which is not supported",
+          "context.token": "The token of the context is not readable",
+          "context.token_file": "The context names a file with a token instead of holding it",
+          "context.two_credentials": "The user of the context has both a token and a client certificate",
+          "context.unknown_field": "The context holds a field Keel does not know",
+          "context.user": "The user of the context is missing in the file",
+          "context.username_password": "The context signs in with a user name and a password, which clusters no longer accept",
+          "credential": "The stored key of the cluster cannot be used",
+          "detached": "The poll of the clusters has not started",
+          "exists": "There is already a cluster named {name}",
+          "field": "There is no such parameter",
+          "file": {
+            "anchors": "The anchors of the file unfold into too much",
+            "empty": "The file names no context",
+            "too_large": "The file is larger than 256 KiB",
+            "too_many": "The file names too many contexts",
+            "unreadable": "This is not a kubeconfig file"
+          },
+          "forbidden": "The key has no right to ask the cluster",
+          "key": "The address changes only together with a new key",
+          "metrics": "The cluster has no metrics.k8s.io",
+          "missing": "This is needed",
+          "name": "The name is empty or holds foreign signs",
+          "namespace": "This is not a name of a namespace: small letters, digits and hyphens, at most 63",
+          "pasted": {
+            "anchors": "The anchors of the answer unfold into too much",
+            "authority": "The answer has no readable certificate of the cluster (ca.crt)",
+            "kind": "The answer is not a Secret. Paste the whole output of the command",
+            "no_token": "The Secret holds no token yet. Run the command again in a few seconds",
+            "token": "The token in the answer is not readable",
+            "too_large": "The answer is larger than 256 KiB",
+            "type": "The Secret does not hold the token of a service account",
+            "unreadable": "The answer cannot be read. Paste the whole output of the command"
+          },
+          "right": "The key has no such right. Apply the file again",
+          "server": "The address looks like https://10.0.0.7:6443: https only, without a path, a login or parameters",
+          "server_differs": "The file holds another address: {server}",
+          "server_forbidden": "The panel never connects to this address",
+          "server_panel": "This is the address of the panel itself",
+          "server_unresolved": "The name of the cluster is not found",
+          "slow": "The cluster did not answer within {seconds} seconds. The check waits longer than saving does, so a slow cluster passes the one and not the other: try once more",
+          "timeout": "The cluster did not answer in time",
+          "unauthorized": "The cluster does not accept the key",
+          "unchecked": "The cluster was not checked before saving",
+          "unreachable": "The cluster cannot be reached",
+          "whole": "Namespaces are listed, but the whole cluster is chosen"
+        },
+        "help": {
+          "answer": "The whole output of the command. Stored encrypted",
+          "kubeconfig": "The keys must be inside the file. Stored encrypted",
+          "named": "Elsewhere Keel can only look",
+          "namespaces": "Elsewhere Keel can only look. Empty means the whole cluster",
+          "secrets": "Off: Keel sees nothing of them, and Helm releases stay hidden",
+          "server": "The panel must be able to reach it",
+          "way": "A service account has only the rights you choose here"
+        },
+        "hint": {
+          "key": "Only for a new key; leave it empty to keep the stored one"
+        },
+        "kubeconfig": "kubeconfig file",
+        "list": {
+          "title": "Clusters"
+        },
+        "name": "Name",
+        "namespaces": "In namespaces",
+        "nodes": "{ready} of {total}",
+        "note": {
+          "account": "The account of Keel is still in the cluster {server}, and its key still works. Run the command there to remove it: every other connection of that cluster through the same account stops working.",
+          "pods": "Whoever can change workloads can also reach the Secrets of the same namespaces through a pod.",
+          "rights": "The account of Keel in the cluster {server} still holds its former rights. Run the command to take them back, then apply the manifest with the new ones: until then every connection through the same account stops working."
+        },
+        "page": {
+          "cluster": "Cluster",
+          "key": "New key",
+          "rights": "What Keel may do"
+        },
+        "scope": "Where",
+        "scope.all": "In the whole cluster",
+        "scope.named": "Only in some namespaces",
+        "secrets": "Let Keel show values of Secrets",
+        "server": "Address",
+        "state": {
+          "connected": "Connected",
+          "error": "Error",
+          "new": "New",
+          "refused": "Refused",
+          "silent": "No answer"
+        },
+        "way": "How to connect",
+        "way.account": "Service account",
+        "way.kubeconfig": "kubeconfig file"
+      },
+      "menu": {
+        "title": "Kubernetes"
+      },
+      "workload": {
+        "action": {
+          "restart": "Restart",
+          "scale": "Set the number of pods"
+        },
+        "column": {
+          "changedAt": "Changed",
+          "clusterId": "Cluster",
+          "image": "Image",
+          "kind": "Type",
+          "manager": "Managed by",
+          "namespace": "Namespace",
+          "status": "Ready"
+        },
+        "confirm": {
+          "restart": "The pods are replaced with new ones in the order the workload sets."
+        },
+        "empty": "No workloads yet",
+        "error": {
+          "busy": "Another action on this workload is still running",
+          "changed": "The access to the cluster changed in the meantime. Nothing was sent; open the page again",
+          "container": "The pod has no such container",
+          "gone": "The cluster has no such workload any more",
+          "kind": "{kind} does not take this action",
+          "lost": "The request was sent, but the answer of the cluster was lost. Check the state before you try again",
+          "managed": "{manager} manages this workload ({name}) and will put the change back. Confirm to go on",
+          "namespace": "Keel is not given this namespace of the cluster",
+          "not_sent": "Nothing was sent to the cluster: {reason}",
+          "pod": "The workload has no such pod any more",
+          "pod_changed": "The pod {pod} has been replaced by a new one. Nothing was deleted",
+          "refused": "The cluster refused: {reason}",
+          "source": "Keel cannot tell whether Flux or Argo CD manages this workload. Nothing was sent",
+          "unread": "The log cannot be read: {reason}",
+          "version": "The cluster no longer keeps version {number}",
+          "version_current": "Version {number} is the one that runs now",
+          "view_only": "Keel may only look at this cluster. Give it more access to act"
+        },
+        "help": {
+          "managed": "If Flux or Argo CD manages the workload, it puts the change back at its next check"
+        },
+        "kind": {
+          "CronJob": "CronJob",
+          "DaemonSet": "DaemonSet",
+          "Deployment": "Deployment",
+          "Job": "Job",
+          "StatefulSet": "StatefulSet"
+        },
+        "list": {
+          "title": "Workloads"
+        },
+        "log": {
+          "broken": "The log ended: {reason}",
+          "changed": "The access to the cluster changed, the log is closed",
+          "cut": "The line above is longer than 16 KiB and is cut",
+          "quiet": "The log has been quiet for a while and was closed. Open it again to go on",
+          "unchecked": "The access to the cluster could not be checked again, the log is closed"
+        },
+        "managed": "Change it even if Flux or Argo CD will put it back",
+        "manager": {
+          "argo": "Argo CD",
+          "flux": "Flux"
+        },
+        "page": {
+          "main": "Workload"
+        },
+        "readiness": "{ready} of {wanted}",
+        "replicas": "Number of pods",
+        "scale": {
+          "submit": "Set",
+          "title": "Number of pods"
+        },
+        "source": {
+          "partial": "Keel may not read every source: Flux or Argo CD may still manage this workload"
+        },
+        "status": {
+          "failed": "Failed",
+          "progress": "In progress",
+          "ready": "Ready",
+          "stopped": "Turned off",
+          "unknown": "Unknown"
+        },
+        "trouble": {
+          "container_config": "The container cannot be set up",
+          "crash_loop": "The container stops again and again after it starts",
+          "image_pull": "The image cannot be pulled",
+          "no_room": "No node has room for the pod",
+          "out_of_memory": "The container needs more memory than its limit",
+          "probe": "The container runs but does not pass its readiness check"
+        },
+        "view": {
+          "back": "Go back a version",
+          "confirm": {
+            "backText": "The pods are replaced with pods of version {number}: {image}",
+            "backTitle": "Go back to version {number}?",
+            "changeAnyway": "Change anyway",
+            "delete": "Delete",
+            "deleteText": "The pod is stopped and removed. Its workload decides whether to start a new one.",
+            "deleteTitle": "Delete the pod {pod}?",
+            "managedBack": "{manager} manages {name} and will put the current version back. Go back to version {number} anyway?",
+            "managedChange": "{manager} manages this workload ({name}) and will put the change back.",
+            "managedScale": "{manager} manages {name} and will set the number of pods back. Set it to {replicas} anyway?",
+            "managedTitle": "{manager} will put it back",
+            "restartTitle": "Restart {name}?"
+          },
+          "done": "The cluster took the change",
+          "doneUnread": "The change is sent, the new state is not read yet",
+          "duration": {
+            "hours": "{count} hours",
+            "hoursOne": "1 hour",
+            "minutes": "{count} minutes",
+            "minutesOne": "1 minute",
+            "seconds": "{count} seconds",
+            "secondsOne": "1 second"
+          },
+          "events": {
+            "none": "No events",
+            "open": "Open Events",
+            "repeated": "{text} (repeated: {count})",
+            "title": "Events",
+            "what": "What happened",
+            "when": "When"
+          },
+          "logs": {
+            "container": "Container",
+            "none": "There is no pod to read a log of",
+            "pod": "Pod",
+            "previous": "Previous run",
+            "refused": "You may not read this log"
+          },
+          "managed": {
+            "file": "File",
+            "keep": "To keep a change, make it in Git.",
+            "keepPath": "To keep a change, make it in Git: {path}.",
+            "lastCheck": "Last check",
+            "manages": "{manager} manages {name}.",
+            "nextCheck": "Next check",
+            "noDifferences": "{time}, no differences",
+            "notApplied": "{time}, not applied",
+            "open": "Open in Git",
+            "source": "Source",
+            "title": "Managed by {manager}",
+            "undoes": "It undoes changes made here at its next check.",
+            "undoesWithin": "It undoes changes made here at its next check, within {interval}.",
+            "unread": "Keel could not read its source: {reason}. It may undo changes made here."
+          },
+          "podState": {
+            "closing": "Stopping",
+            "container_config": "Not set up",
+            "crash_loop": "Keeps stopping",
+            "done": "Done",
+            "failed": "Failed",
+            "image_pull": "Image not pulled",
+            "no_room": "No room",
+            "notReady": "Not ready",
+            "out_of_memory": "Out of memory",
+            "pending": "Waiting to start",
+            "probe": "Not ready",
+            "running": "Running"
+          },
+          "pods": {
+            "delete": "Delete the pod {pod}",
+            "memory": "Memory",
+            "node": "Node",
+            "none": "No pods",
+            "open": "Open Pods",
+            "pod": "Pod",
+            "restarts": "Restarts",
+            "shown": "Shown: {shown} of {total}",
+            "state": "State",
+            "title": "Pods"
+          },
+          "ready": "{ready} of {wanted} ready",
+          "restart": "Restart",
+          "scale": {
+            "back": "{manager} will set it back to {replicas}.",
+            "backWithin": "{manager} will set it back to {replicas} within {interval}."
+          },
+          "silent": "{reason}. Shown is what Keel saw at {time}",
+          "spec": {
+            "allAtOnce": "All pods at once",
+            "asked": "{value} asked",
+            "atMost": "{value} at most",
+            "before": "Before it",
+            "core": "{value} core",
+            "cores": "{value} cores",
+            "cpu": "CPU for a pod",
+            "dateAt": "{date} at {time}",
+            "gradually": "A few pods at a time",
+            "graduallyLimits": "A few pods at a time: {surge} extra and {unavailable} missing at most",
+            "image": "Image",
+            "memory": "Memory for a pod",
+            "noLimit": "no limit",
+            "nothingAsked": "nothing asked",
+            "onDelete": "When a pod is deleted",
+            "oneAtATime": "One pod at a time",
+            "replaced": "Replaced",
+            "since": "{version}, since {when}",
+            "title": "Workload",
+            "todayAt": "today at {time}",
+            "version": "Version"
+          },
+          "stale": "The page could not be read again: {reason}. Shown is what Keel saw at {time}",
+          "tab": {
+            "logs": "Logs",
+            "overview": "Overview",
+            "pods": "Pods",
+            "versions": "Versions"
+          },
+          "title": "Workload",
+          "unread": "Not read: {reason}",
+          "versions": {
+            "back": "Go back to it",
+            "current": "Runs now",
+            "made": "Made",
+            "none": "The cluster keeps no versions of this workload",
+            "number": "Version",
+            "title": "Versions"
+          },
+          "wrong": {
+            "containerConfig": "The pod {pod} does not start: the container {container} cannot be set up.",
+            "crashHint": "The log of its last run may say why.",
+            "crashLoop": "The pod {pod} stops again and again after it starts.",
+            "crashLoopCount": "The pod {pod} stops again and again after it starts, {count} times so far.",
+            "imagePull": "The pod {pod} does not start: its image cannot be pulled.",
+            "imagePullHint": "Check the name of the image and the right to pull it.",
+            "noRoom": "The pod {pod} waits: no node has room for it.",
+            "noRoomHint": "Free room on a node, add a node, or lower what the pod asks for.",
+            "oom": "The pod {pod} was stopped: it needs more memory than its limit of {limit}.",
+            "oomHint": "Raise the limit, or find out in the logs why it needs so much.",
+            "oomHintGit": "Raise the limit in Git, or find out in the logs why it needs so much.",
+            "oomSince": "The pod {pod} was stopped {count} times since {since}: it needs more memory than its limit of {limit}.",
+            "oomSinceOnce": "The pod {pod} was stopped once since {since}: it needs more memory than its limit of {limit}.",
+            "oomUnknown": "The pod {pod} was stopped: it needs more memory than it may take.",
+            "openLogs": "Open its logs",
+            "probe": "The pod {pod} runs but does not pass its readiness check.",
+            "title": "What is wrong"
+          }
+        }
+      },
+      "release": {
+        "column": {
+          "changedAt": "Changed",
+          "chart": "Chart",
+          "chartVersion": "Version",
+          "clusterId": "Cluster",
+          "namespace": "Namespace",
+          "revision": "Revision",
+          "status": "State"
+        },
+        "component": {
+          "releases": "{count} releases",
+          "releases_one": "1 release",
+          "releases_zero": "no releases",
+          "title": "Releases"
+        },
+        "empty": "No releases yet",
+        "error": {
+          "detached": "The poll of the releases has not started"
+        },
+        "list": {
+          "title": "Releases"
+        },
+        "note": {
+          "secrets": "Keel may not see Secrets on {clusters}, so it does not read the releases there",
+          "unread": "The releases on {clusters} could not be read, so their state is unknown"
+        },
+        "status": {
+          "deployed": "Deployed",
+          "failed": "Failed",
+          "pending-install": "Installing",
+          "pending-rollback": "Rolling back",
+          "pending-upgrade": "Upgrading",
+          "superseded": "Replaced",
+          "uninstalled": "Uninstalled",
+          "uninstalling": "Uninstalling",
+          "unknown": "Unknown"
+        }
       }
     }
   }

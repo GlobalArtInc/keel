@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Duration, Utc};
 use keel::sdk::serde_json;
+use keel::types::{ErrorCode, Scope, Via};
 use keel::{ExitCode, Runtime};
 use keel_system::cron::api::{Outcome, Scheduler};
 use keel_testkit::{Harness, Reply, Who, tokio};
@@ -23,6 +24,7 @@ const DOMAIN: &str = "shop.example.org";
 const ADDRESS: &str = "info@shop.example.org";
 const DATABASE: &str = "hp_shop_wp";
 const PASSWORD: &str = "correct horse battery";
+const CREATE: &str = "hosting.backup.create";
 const SCHEDULED_JOB: &str = "hosting.backup.scheduled";
 const DOWNLOAD_ROUTE: &str = "/api/v1/x/hosting_backup/download";
 
@@ -361,6 +363,31 @@ async fn a_site_backup_contains_files_databases_and_mail_and_restores() {
 }
 
 #[tokio::test]
+async fn a_read_only_token_cannot_back_up_a_site() {
+    let site = Site::new();
+    let harness = panel(&site, None).await;
+    let (id, _) = hosted(&harness, &site).await;
+    let mut reader = harness.principal(Who::A1).clone();
+    reader.scope = Scope::ReadOnly;
+
+    let reply = harness
+        .call_as_principal(&reader, CREATE, json!({ "site": id }))
+        .await;
+    assert_eq!(reply.status(), 403, "{reply:?}");
+    let error = reply.error().expect("a refusal");
+    assert_eq!(
+        (error.code, error.key.as_str()),
+        (ErrorCode::Forbidden, "keel.error.token_read_only")
+    );
+    assert_eq!(error.params["function"], json!(CREATE));
+    let started = format!(
+        "SELECT (SELECT count(*) FROM hosting_backup) || ' ' || (SELECT count(*) FROM task_job WHERE function = '{CREATE}')"
+    );
+    assert_eq!(rows(&harness, &started).await, ["0 0"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_restore_over_the_page_of_a_new_site_replaces_it_only_with_an_index_of_the_archive() {
     let site = Site::new();
     let harness = panel(&site, None).await;
@@ -395,6 +422,66 @@ async fn a_restore_over_the_page_of_a_new_site_replaces_it_only_with_an_index_of
             "<?php echo 'shop';"
         );
     }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_restore_brings_back_the_files_of_a_published_site_and_not_the_address_it_had() {
+    let site = Site::new();
+    let harness = panel(&site, None).await;
+    let user = create(&harness, Who::A1, "shop").await;
+    state_becomes(&harness, &user, "active").await;
+    let mut module = harness.principal(Who::A1).clone();
+    module.via = Via::Internal;
+    let published = harness
+        .call_as_principal(
+            &module,
+            "hosting.site.publish",
+            json!({
+                "account": harness.fixtures().accounts.a1,
+                "domain": DOMAIN,
+                "target": "http://127.0.0.1:3000",
+                "origin": "containers:shop",
+            }),
+        )
+        .await;
+    let id = data(&published)["id"].as_str().expect("an id").to_owned();
+    state_is(&harness, "hosting_site", &id, "active").await;
+    let note = site.home("shop").join(DOMAIN).join("note.txt");
+    fs::write(&note, "kept").expect("a file of the customer");
+    let backup = backed_up(&harness, &id).await;
+
+    fs::remove_file(&note).expect("the customer removes the file");
+    let moved = harness
+        .call_as_principal(
+            &module,
+            "hosting.site.retarget",
+            json!({ "id": id, "origin": "containers:shop", "target": "http://127.0.0.1:4000" }),
+        )
+        .await;
+    data(&moved);
+    state_is(&harness, "hosting_site", &id, "active").await;
+    let restored = harness
+        .call(
+            Who::A1,
+            "hosting.backup.restore",
+            json!({ "id": backup["id"] }),
+        )
+        .await;
+    finished(&harness, &restored).await;
+    assert_eq!(
+        fs::read_to_string(&note).expect("the restored file"),
+        "kept"
+    );
+    assert_eq!(
+        rows(&harness, "SELECT target FROM hosting_site").await,
+        ["http://127.0.0.1:4000"]
+    );
+    let vhost = fs::read_to_string(site.vhost(DOMAIN)).expect("the server block");
+    assert!(
+        vhost.contains("proxy_pass http://127.0.0.1:4000;"),
+        "{vhost}"
+    );
     harness.finish().await;
 }
 

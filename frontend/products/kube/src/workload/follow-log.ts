@@ -1,0 +1,164 @@
+import type { KeelLogLine } from '@globalart/keel/log';
+import type { LogLine } from '@globalart/keel/meta';
+import { Observable, type Subscription } from 'rxjs';
+
+export const RECONNECT_MIN_MS = 1000;
+export const RECONNECT_MAX_MS = 30_000;
+
+export type LogPhase = 'live' | 'waiting' | 'broken' | 'ended' | 'refused';
+
+export interface LogParams {
+  id: string;
+  pod: string;
+  container: string;
+  previous: boolean;
+  since?: string;
+}
+
+export interface LogFeed {
+  retried: Observable<unknown>;
+  open(params: LogParams): Observable<LogLine>;
+  allowed(): Promise<boolean>;
+  refusal(note: string): boolean;
+  phase(phase: LogPhase): void;
+  note(text: string | null): void;
+}
+
+export function followLog(
+  asked: LogParams,
+  until: string | null,
+  feed: LogFeed,
+): Observable<KeelLogLine> {
+  return new Observable<KeelLogLine>((subscriber) => {
+    const end = until === null ? null : Date.parse(until);
+    const seen = new Set<string>();
+    let last: number | null = null;
+    let delay = RECONNECT_MIN_MS;
+    let source: Subscription | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let stopped = false;
+    let attempt = 0;
+    let shown: LogPhase | null = null;
+    let noted = false;
+
+    const show = (phase: LogPhase): void => {
+      if (phase !== shown) {
+        shown = phase;
+        feed.phase(phase);
+      }
+    };
+
+    const retry = (): void => {
+      show('waiting');
+      timer = setTimeout(() => {
+        timer = null;
+        connect();
+      }, delay);
+      delay = Math.min(delay * 2, RECONNECT_MAX_MS);
+    };
+
+    const connect = (): void => {
+      let resumed = last !== null;
+      let skipped = false;
+      let broken = false;
+      let refused = false;
+      const mine = ++attempt;
+      if (last === null) {
+        show('live');
+      }
+      const params = last === null ? asked : { ...asked, since: new Date(last).toISOString() };
+      source = feed.open(params).subscribe({
+        next: (line) => {
+          const told = { time: line.at ?? null, text: line.text };
+          if (line.level !== 'info') {
+            if (line.level === 'error') {
+              broken = true;
+              refused = feed.refusal(line.text);
+              noted = true;
+              feed.note(line.text);
+            } else if (skipped) {
+              return;
+            }
+            subscriber.next({ ...told, level: line.level });
+            return;
+          }
+          show('live');
+          const at = line.at ? Date.parse(line.at) : null;
+          skipped =
+            resumed &&
+            at !== null &&
+            last !== null &&
+            (at < last || (at === last && seen.has(line.text)));
+          if (skipped) {
+            return;
+          }
+          if (noted) {
+            noted = false;
+            feed.note(null);
+          }
+          if (at !== null) {
+            if (end !== null && at > end) {
+              source?.unsubscribe();
+              show('ended');
+              return;
+            }
+            if (last === null || at > last) {
+              resumed = false;
+              seen.clear();
+              last = at;
+            }
+            if (at === last) {
+              seen.add(line.text);
+            }
+          }
+          delay = RECONNECT_MIN_MS;
+          subscriber.next({ ...told, level: null });
+        },
+        complete: () => {
+          if (refused) {
+            show('broken');
+          } else if (broken && !asked.previous) {
+            retry();
+          } else {
+            show('ended');
+          }
+        },
+        error: () => {
+          show('waiting');
+          void feed.allowed().then((allowed) => {
+            if (stopped || mine !== attempt) {
+              return;
+            }
+            if (allowed) {
+              retry();
+            } else {
+              show('refused');
+            }
+          });
+        },
+      });
+    };
+
+    const halt = (): void => {
+      source?.unsubscribe();
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const again = feed.retried.subscribe(() => {
+      halt();
+      delay = RECONNECT_MIN_MS;
+      connect();
+    });
+
+    feed.note(null);
+    connect();
+    return () => {
+      stopped = true;
+      again.unsubscribe();
+      halt();
+    };
+  });
+}

@@ -7,6 +7,7 @@ use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::Directive;
 
 use crate::protocol::{Failure, Request};
+use crate::software;
 
 const AUDIT: &str = "keel_host_agent::audit";
 const DETAIL_LIMIT: usize = 1024;
@@ -41,6 +42,14 @@ pub(crate) fn operation(
     elapsed: Duration,
 ) {
     let elapsed_ms = elapsed.as_millis();
+    let subject = software::subject(request);
+    let program = subject.as_ref().map(|subject| subject.program);
+    let modules = subject.as_ref().map(|subject| subject.modules.as_str());
+    let job = subject
+        .as_ref()
+        .and(outcome.as_ref().ok())
+        .and_then(|data| data.get("job"))
+        .and_then(Value::as_str);
     match outcome {
         Ok(_) => tracing::info!(
             target: AUDIT,
@@ -50,6 +59,9 @@ pub(crate) fn operation(
             request_id = %request.request_id,
             product = %request.product,
             class = class.map(tracing::field::display),
+            program = program.map(tracing::field::display),
+            modules = modules.map(tracing::field::display),
+            job = job.map(tracing::field::display),
             peer_uid = peer,
             outcome = %"ok",
             elapsed_ms,
@@ -62,6 +74,9 @@ pub(crate) fn operation(
             request_id = %request.request_id,
             product = %request.product,
             class = class.map(tracing::field::display),
+            program = program.map(tracing::field::display),
+            modules = modules.map(tracing::field::display),
+            job = job.map(tracing::field::display),
             peer_uid = peer,
             outcome = %failure.key,
             detail = ?clip(&failure.detail),
@@ -98,6 +113,52 @@ pub(crate) fn processes_stopped(stop: &Stop<'_>) {
         rounds = stop.rounds,
         outcome = %"processes_stopped",
     );
+}
+
+pub(crate) struct SoftwareEnd<'a> {
+    pub(crate) op: &'a str,
+    pub(crate) actor: &'a str,
+    pub(crate) level: &'a str,
+    pub(crate) request_id: &'a str,
+    pub(crate) product: &'a str,
+    pub(crate) program: &'a str,
+    pub(crate) modules: &'a str,
+    pub(crate) job: &'a str,
+    pub(crate) error: Option<&'a Failure>,
+    pub(crate) elapsed: Duration,
+}
+
+pub(crate) fn software_ended(end: &SoftwareEnd<'_>) {
+    let elapsed_ms = end.elapsed.as_millis();
+    match end.error {
+        None => tracing::info!(
+            target: AUDIT,
+            op = %end.op,
+            actor = %end.actor,
+            level = %end.level,
+            request_id = %end.request_id,
+            product = %end.product,
+            program = %end.program,
+            modules = %end.modules,
+            job = %end.job,
+            outcome = %"software_done",
+            elapsed_ms,
+        ),
+        Some(failure) => tracing::warn!(
+            target: AUDIT,
+            op = %end.op,
+            actor = %end.actor,
+            level = %end.level,
+            request_id = %end.request_id,
+            product = %end.product,
+            program = %end.program,
+            modules = %end.modules,
+            job = %end.job,
+            outcome = %failure.key,
+            detail = ?clip(&failure.detail),
+            elapsed_ms,
+        ),
+    }
 }
 
 pub(crate) fn frame(peer: u32, id: u64, failure: &Failure) {
@@ -143,10 +204,97 @@ fn clip(detail: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use serde_json::json;
     use tracing::Level;
     use tracing_subscriber::layer::SubscriberExt;
 
     use super::*;
+    use crate::protocol::Actor;
+
+    #[derive(Clone, Default)]
+    struct Buffer(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Buffer {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn recorded(work: impl FnOnce()) -> String {
+        let buffer = Buffer::default();
+        let writer = buffer.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .without_time()
+            .finish();
+        tracing::subscriber::with_default(subscriber, work);
+        let bytes = buffer.0.lock().unwrap().clone();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    #[test]
+    fn a_software_change_is_recorded_with_its_program_modules_and_job_and_again_at_its_end() {
+        let request = |op: &str, args: Value| Request {
+            id: 1,
+            op: op.to_owned(),
+            actor: Actor {
+                login: "alice".to_owned(),
+                level: "admin".to_owned(),
+            },
+            request_id: "req-1".to_owned(),
+            product: "panel".to_owned(),
+            args,
+        };
+        let install = request(
+            "host.software.install",
+            json!({ "program": "php", "modules": ["zip", "gd"] }),
+        );
+        let text = recorded(|| {
+            operation(
+                0,
+                &install,
+                None,
+                &Ok(json!({ "job": "00676c0f2a1b2c3d" })),
+                Duration::ZERO,
+            );
+        });
+        assert!(
+            text.contains("program=php modules=gd,zip job=00676c0f2a1b2c3d peer_uid=0 outcome=ok"),
+            "{text}"
+        );
+        let get = request("host.pkg.get", json!({ "name": "nginx" }));
+        let text = recorded(|| operation(0, &get, None, &Ok(json!({})), Duration::ZERO));
+        assert!(!text.contains("program="), "{text}");
+        let failure = Failure::new("host.error.interrupted", "the unit ended");
+        let end = |error| SoftwareEnd {
+            op: "host.software.install",
+            actor: "alice",
+            level: "admin",
+            request_id: "req-1",
+            product: "panel",
+            program: "php",
+            modules: "gd,zip",
+            job: "00676c0f2a1b2c3d",
+            error,
+            elapsed: Duration::from_secs(5),
+        };
+        let text = recorded(|| {
+            software_ended(&end(None));
+            software_ended(&end(Some(&failure)));
+        });
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        assert!(lines[0].contains("job=00676c0f2a1b2c3d outcome=software_done elapsed_ms=5000"));
+        assert!(lines[1].contains("outcome=host.error.interrupted detail=\"the unit ended\""));
+    }
 
     #[test]
     fn the_audit_target_stays_on_whatever_the_environment_filters() {

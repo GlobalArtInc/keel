@@ -98,6 +98,9 @@
               "null"
             ]
           },
+          "always": {
+            "type": "boolean"
+          },
           "content": {
             "$ref": "#/$defs/ConfirmContent"
           }

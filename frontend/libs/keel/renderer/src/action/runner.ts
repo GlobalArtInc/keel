@@ -10,6 +10,7 @@ import {
   KeelRestart,
   announcesRestart,
   isTaskRef,
+  keyedOptions,
 } from '@globalart/keel/client';
 import { newIdempotencyKey, noticeOf, tellNotice, unreachable } from '@globalart/keel/forms';
 import {
@@ -273,8 +274,9 @@ export class KeelActionRunner {
       await this.downloads.save({ function: func, params: body }, label);
       return null;
     }
+    const callee = await this.callee(request.descriptor, func);
     const envelope = await firstValueFrom(
-      this.client.call<T>(func, body, { idempotencyKey: newIdempotencyKey() }),
+      this.client.call<T>(func, body, keyedOptions(callee, newIdempotencyKey())),
     ).catch((error: unknown): Envelope<T> => ({ ok: false, error: unreachable(error) }));
     if (!envelope.ok) {
       this.toasts.danger(describeError(this.i18n, envelope.error), { title: label });
@@ -297,6 +299,13 @@ export class KeelActionRunner {
       await this.open(envelope.data, label);
     }
     return envelope;
+  }
+
+  private callee(screen: Descriptor, func: string): Promise<Descriptor | null> {
+    if (func === screen.name) {
+      return Promise.resolve(screen);
+    }
+    return this.descriptors.get(func).catch(() => null);
   }
 
   private async tell(
@@ -410,14 +419,15 @@ export class KeelActionRunner {
       }
     }
     const option = preview?.option ?? null;
-    if (option !== null) {
+    const always = option?.always === true;
+    if (option !== null && !always) {
       options.checkbox = checkboxOf(option);
     }
     const result = await this.confirms.open(options).afterClosed;
     if (!result.confirmed) {
       return null;
     }
-    return option !== null && result.checked ? { [option.param]: true } : {};
+    return option !== null && (always || result.checked) ? { [option.param]: true } : {};
   }
 
   private confirmText(request: ActionRequest, label: string, count: number): string {

@@ -34,6 +34,8 @@ function load<T>(name: string): T {
 const LIST = load<Descriptor>('descriptor-dns-zone-list.json');
 const PRODUCTS = load<Descriptor>('descriptors/keel.product.list.json');
 const ENABLE = load<Descriptor>('descriptors/keel.product.enable.json');
+const ZONE_DELETE = load<Descriptor>('../dump/admin/functions/dns.zone.delete.json');
+const PRIMARY_SYNC = load<Descriptor>('../dump/admin/functions/dns.primary.sync.json');
 const BOOT = load<Boot>('boot.json');
 const ZONES: Row[] = [
   { id: 'z1', name: 'a.org', records: 3, status: 'active' },
@@ -143,6 +145,7 @@ describe('the action runner', () => {
   it('a destructive confirm lists the items and requires the count', async () => {
     const client = new KeelMockClient({
       boot: BOOT,
+      descriptors: [ZONE_DELETE],
       catalogue: { lang: 'en', messages: MESSAGES },
       answers: { 'dns.zone.delete': ok({ deleted: 2 }) },
     });
@@ -184,6 +187,26 @@ describe('the action runner', () => {
     expect(client.calls[0].params).toEqual({ ids: ['z1', 'z2'] });
     expect(client.calls[0].options.idempotencyKey).toMatch(UUID);
     expect(TestBed.inject(PhxToastService).toasts()).toHaveLength(0);
+  });
+
+  it('an action carries a key only when the description of its own function says it writes', async () => {
+    const functions = ['dns.zone.delete', 'dns.primary.sync', 'dns.zone.unknown'];
+    const client = new KeelMockClient({
+      boot: BOOT,
+      descriptors: [ZONE_DELETE, PRIMARY_SYNC],
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: Object.fromEntries(functions.map((func) => [func, ok({})])),
+    });
+    const service = await runner(client);
+    for (const func of functions) {
+      const run: Action = { id: 'run', role: 'button', function: func };
+      await service.run({ descriptor: LIST, action: run, rows: [] });
+    }
+    expect(client.calls.map((call) => [call.func, call.options.idempotencyKey])).toEqual([
+      ['dns.zone.delete', expect.stringMatching(UUID)],
+      ['dns.primary.sync', undefined],
+      ['dns.zone.unknown', undefined],
+    ]);
   });
 
   it('a confirm by name stays off until the name of the row is typed exactly and Enter before that sends nothing', async () => {
@@ -411,7 +434,7 @@ describe('the action runner', () => {
     },
   };
 
-  async function suspending(): Promise<{
+  async function suspending(answer: Record<string, unknown> = optional): Promise<{
     client: KeelMockClient;
     run: Promise<unknown>;
     open: HTMLElement;
@@ -419,7 +442,7 @@ describe('the action runner', () => {
     const client = new KeelMockClient({
       boot: BOOT,
       catalogue: { lang: 'en', messages: MESSAGES },
-      answers: { 'dns.zone.preview': ok(optional), 'dns.zone.suspend': ok({}) },
+      answers: { 'dns.zone.preview': ok(answer), 'dns.zone.suspend': ok({}) },
     });
     const run = (await runner(client)).run({
       descriptor: LIST,
@@ -457,6 +480,22 @@ describe('the action runner', () => {
     confirmButton().click();
     await run;
     expect(client.calls[0].params).not.toHaveProperty('keep');
+    expect(client.calls[1].params).toEqual({
+      ...(client.calls[0].params as Record<string, unknown>),
+      keep: true,
+    });
+  });
+
+  it('an option that always holds has no checkbox and its parameter goes with the call', async () => {
+    const { client, run, open } = await suspending({
+      ...optional,
+      option: { ...optional.option, always: true },
+    });
+    expect(open.querySelector('phx-checkbox')).toBeNull();
+    expect(open.querySelector('phx-banner')?.textContent).toContain('Records stop answering.');
+
+    confirmButton().click();
+    await run;
     expect(client.calls[1].params).toEqual({
       ...(client.calls[0].params as Record<string, unknown>),
       keep: true,

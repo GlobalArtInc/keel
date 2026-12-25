@@ -201,7 +201,7 @@ listen: 127.0.0.1:$port
 socket: $site/run/core.sock
 data_dir: $site/lib
 database: $(database_url "$admin_url" "$database")
-log: { level: info, format: text }
+log: { level: "info,keel_kernel::http::events=debug", format: text }
 host: { socket: $site/agent/agent.sock }
 dns: { zones_dir: $site/agent/zones, include_dir: $site/agent/named }
 hosting: { transfer_dir: $site/agent/transfer }
@@ -240,7 +240,13 @@ EOF
   if [ -n "$cacert" ]; then
     args+=(--cacert "$cacert")
   fi
-  KEEL_CONFORMANCE_ADMIN_PASSWORD="$admin_password" "$conformance" "${args[@]}"
+  local status=0
+  KEEL_CONFORMANCE_ADMIN_PASSWORD="$admin_password" "$conformance" "${args[@]}" || status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "the last 200 lines of keel serve, $serve_log:" >&2
+    tail -n 200 "$serve_log" | sed 's/^/  /' >&2
+    exit "$status"
+  fi
 
   case ",$products," in *,dns,*)
     keel_ok "$site/off.json" ctl keel.component.off 'ids=["dns"]'

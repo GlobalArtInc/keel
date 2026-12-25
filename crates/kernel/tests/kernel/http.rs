@@ -13,6 +13,7 @@ use keel_kernel::http::{
     IDEMPOTENCY_KEY, IDEMPOTENT_REPLAY, META_VERSION, ON_BEHALF_OF, ON_BEHALF_REFUSED, REQUEST_ID,
     SESSION_COOKIE,
 };
+use keel_kernel::secret::Key;
 use keel_kernel::{Composition, Http, HttpError, HttpOptions, Kernel, Readiness, Storage};
 use keel_sdk::Registrar;
 use keel_sdk::prelude::*;
@@ -375,6 +376,7 @@ async fn bench() -> Bench {
 async fn bench_with(composition: Composition, options: HttpOptions) -> Bench {
     let database = TestDatabase::create().await;
     let storage = database.storage().await;
+    let composition = composition.key(Key::generate().expect("entropy"));
     let kernel = Kernel::boot(composition, &storage)
         .await
         .expect("the kernel boots");

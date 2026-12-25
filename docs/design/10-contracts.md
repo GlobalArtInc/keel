@@ -192,7 +192,7 @@ source string.
 | `params`, `result` | JSON Schema; `keel://ListQuery` is the shared list query, and the result of a list is the page schema, titled `Page_<Row>` after the Rust row type, with `data`, `total`, `totals` and, only when set, `heading` (replaces the title of the screen), `notes` (text lines shown as an information block above the table, or under the empty title when there is no row) and `footer` (one line, in the language of the caller, after the totals at the foot of the list); the example abbreviates its body |
 | `ui.title`, `ui.search` | title key and the columns full-text search runs over |
 | `ui.columns[]` | `key`, `type` (mapped onto `PhxColumn.type`; `tag` is a coloured pill, `bytes` a whole number of bytes told in binary units, `tags` an array of strings drawn as chips that takes no `sortable`, `edit`, `total` or `filter`), `sortable`, `primary`, `nested_from` (the primary column only, see [08-frontend.md](08-frontend.md)), `relative` (a `datetime` column only; the compact list of a home card tells the moment as an age), `message` (`text` and `link` columns only; the value names words of the catalogue, or is the text of an error, and is shown as words, see [08-frontend](08-frontend.md)), `icon_from` (`text` and `link` columns only; names the field of the row that holds the name of the icon of the value), `empty_text` (`text`, `date` and `datetime` columns only; the key of the word shown for an empty value), `component` (a key; the column is left out while the component that covers it is turned off), `beside` (`status` columns only; the narrow list also draws the value as a small tag beside the primary value of the row, when its tone is not `success`), `text_from` (`status` columns only; names the field of the row whose text is shown instead of the word of the value when the row has it, the tone still coming from `map`), `total` (footer aggregate), `map` (value → status tone), `hues` (`tag` columns: value → slot 1 to 10, a value outside the slots is a registration error), `filter` with either static `options` or a `remote` options function, `to` for `link` columns (target `screen` with `params`), `links` (an ordered list of `{ when, screen?, params? }`: the first alternative whose condition holds for the row wins, one without a `screen` makes the cell plain text, none holding falls back to `to`), `edit` for in-cell editing through another function, and `access` that projects the column away for callers below it |
-| `ui.fixed_if` | a condition over the row: a row for which it holds has no checkbox, no row actions and no default action, and no group action receives it |
+| `ui.fixed_if` | a condition over the row: a row for which it holds has no checkbox, no default action and no row actions but the `row_only` ones, and no group action receives it |
 | `ui.actions[]` | `id`, `role`, and either a `screen` to open or a `function` to call; `icon`; `default` marks the action a row opens, and without one the row opens the link of its primary column; `params` for child screens; `confirm` as `true` or `{ destructive, items, input, from }` (show the affected items by the named column and ask the user to type their count, or with `input: name` the value of the primary column of the one row; `from` names a `get` the client calls with the parameters of the action before the dialog opens, see below); `hidden_if` as a condition AST; `formats` for `export`; `count_from` naming a `get` without parameters whose `{ count }` the button shows; `row_only` keeps the action to the menu of a row, and the freeze refuses it on an action outside `ui.row_actions` or one that `ui.empty.action` names |
 | `ui.row_actions` | which actions appear on a row; the rest are toolbar and group actions |
 | `ui.empty` | empty-state title and the action it offers |
@@ -245,11 +245,14 @@ order. `banner_status` is `info`, the default, or `warning`. The freeze refuses 
 not registered or not a `get`, and a descriptor leaves `from` out, keeping the action and its
 confirmation, for a caller who may not call the function.
 
-`option` is `{ param, label, hint?, content }`, a checkbox under the items that starts unticked.
+`option` is `{ param, label, hint?, always?, content }`, a checkbox under the items that starts unticked.
 `content` is `{ banner?, banner_status?, text?, items }`, what the dialog shows instead of its own
 banner, text and items while the box is ticked; a banner or a text it leaves out is not shown. Both
 come in the one answer, so ticking the box calls nothing. A confirmation with the box ticked adds
-`{ "<param>": true }` to the parameters of the action; with the box unticked nothing is added. The
+`{ "<param>": true }` to the parameters of the action; with the box unticked nothing is added. With
+`always: true` there is no choice: the dialog draws no checkbox, shows its own banner, text and items,
+which have to say what the parameter does, and the confirmation always adds the parameter. The
+function of the action still checks the call, since the dialog is only a courtesy. The
 freeze cannot check `param`, which is known only from an answer: the client sends the name as it
 came, and the function of the action has to declare it.
 
@@ -413,12 +416,13 @@ with `keel.error.idempotency_key` and `{ max: 255 }`. A key is the caller's: the
 the principal and the key, so another principal sending the same key and body is answered anew. A
 repeat with the same key and the same body is a replay of the stored response marked with
 `X-Keel-Idempotent-Replay`; the same key with a different body, or from a credential of the same
-principal at another level, since the request hash covers the caller's level beside the canonical
-body, is `409 idempotency_mismatch`, so a key replays only at the level its answer was stripped
-for. The stored response is masked like every stored copy, `once` members included, so a replay
-answers the first answer with its `once` members as `***` and never hands out a secret again. A
-concurrent repeat waits for the first call and is then replayed or refused by what it committed,
-so the handler runs once ([02-functions.md](02-functions.md)). A record lives the hours of the
+principal at another level, since the request fingerprint covers the principal, the key, the
+function and the caller's level beside the canonical body, is `409 idempotency_mismatch`, so a key
+replays only at the level its answer was stripped for. The stored response is masked like every
+stored copy, `once` members included, so a replay answers the first answer with its `once` members
+as `***` and never hands out a secret again. A concurrent repeat waits for the first call and is
+then replayed or refused by what it committed, so the handler runs once
+([02-functions.md](02-functions.md)). A record lives the hours of the
 kernel's setting `keel.idempotency.hours` (1 to 720, 24 by default). A function that declares
 `.idempotent(Idempotency::Required)` carries `idempotency: required` in its descriptor and a
 required `Idempotency-Key` header in its OpenAPI operation; a call without a key answers `422

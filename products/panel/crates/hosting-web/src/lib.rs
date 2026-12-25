@@ -6,19 +6,22 @@ mod functions;
 mod host;
 mod lifecycle;
 mod limit;
+mod modules;
 mod names;
 mod overrides;
 mod page;
 mod problems;
+mod publish;
 mod service;
 mod site;
 mod stats;
 mod svc;
+mod target;
 mod widget;
 
 use keel::prelude::*;
 use keel::sdk::limit::Unit;
-use keel::sdk::system::AccountSource;
+use keel::sdk::system::{AccountSource, Caller, TaskRunner};
 use keel_host::api::HostExecutor;
 use keel_hosting_users::api::{HostingHomes, HostingUsers};
 
@@ -37,7 +40,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "hosting_site",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["host", "hosting", "notify", "stats"],
+    requires: &["host", "hosting", "cron", "notify", "stats", "task"],
     migrations: Some(&MIGRATIONS),
     init,
 };
@@ -47,10 +50,13 @@ fn init(r: &mut Registrar) -> Result<()> {
     let renderer = Arc::new(Renderer::new(Arc::clone(&turn)));
     let started = Arc::clone(&renderer);
     let catching_up = Arc::clone(&renderer);
+    let emptying = Arc::clone(&renderer);
     r.require::<dyn HostExecutor>()
         .require::<dyn HostingUsers>()
         .require::<dyn HostingHomes>()
         .require::<dyn AccountSource>()
+        .require::<dyn Caller>()
+        .require::<dyn TaskRunner>()
         .require::<dyn api::DnsProvider>()
         .provide::<dyn api::Sites>(renderer)
         .function(functions::list())
@@ -59,8 +65,16 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::create(Arc::clone(&turn)))
         .function(functions::edit(Arc::clone(&turn)))
         .function(functions::delete(Arc::clone(&turn)))
+        .function(publish::publish(Arc::clone(&turn)))
+        .function(publish::retarget(Arc::clone(&turn)))
+        .function(publish::unpublish())
         .function(functions::open_zone())
         .function(functions::php())
+        .function(modules::page())
+        .function(modules::releases())
+        .function(modules::options())
+        .function(modules::save())
+        .function(modules::follow())
         .function(config::get(Arc::clone(&turn)))
         .function(config::set(Arc::clone(&turn)))
         .before(config::SET, {
@@ -100,7 +114,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(widget::shortcut())
         .contribute(svc::kind(Arc::clone(&turn)))
         .contribute(problems::source(Arc::clone(&turn)))
-        .contribute(lifecycle::contribution(turn))
+        .contribute(problems::stuck())
+        .contribute(lifecycle::contribution(turn, emptying))
         .contribute(
             ConfigTemplate::new(
                 SERVER_TEMPLATE,

@@ -146,10 +146,12 @@ enabled bundle names `host` in its `modules`, and product modules that need the 
   16 MiB and checks its id. The client timeout is `timeout_seconds` of the section, 60 by
   default. An agent error surfaces in the call envelope as its key with the detail as the
   parameter `detail`, and the code follows the key: `host.error.policy` is `forbidden`, `args`,
-  `render_failed` and `validate_failed` are `validation`, `not_found` is `not_found`,
-  `unavailable` is `unavailable`, and any other key, a product operation's own included, is
-  `internal`. The client adds `host.error.unreachable` (the socket is missing, refuses, or closes
-  without an answer, which is how the agent turns away a peer it does not admit) and
+  `render_failed`, `validate_failed`, `config_broken` (a job of `host.software.*` met a service whose
+  configuration does not pass its check) and `unsupported` are `validation`, `not_found` is
+  `not_found`, `busy` and `conflict` are `conflict`, `unavailable` and `no_space` are `unavailable`,
+  and any other key, a product operation's own included, is `internal`. The client adds
+  `host.error.unreachable` (the socket is missing, refuses, or closes without an answer, which is
+  how the agent turns away a peer it does not admit) and
   `host.error.timeout`, both `unavailable`; the agent answers `host.error.timeout` itself when a
   process it runs outlasts its limit of the `timeouts` section, so a limit above the client
   timeout is never reached by a caller that waits for the answer.
@@ -216,7 +218,8 @@ and a policy that constrains it. There is no "run this command" operation with f
 | `host.fs.*` | files and directories | path policy from `file_roots`; writes go through a temporary file and rename |
 | `host.template.apply` | render a configuration file from a `ConfigTemplate` | render → swap → validate → reload → rollback, the check running with the file in place; see "Configuration templates" |
 | `host.service.*` | reload, restart, list, and since M5 start, stop and status | only units named in `services`, an entry carrying at most one `*` that stands for a version of digits and dots (`php*-fpm`), expanded over `systemctl list-unit-files`; `systemctl` is executed as a process, without D-Bus, so the binary stays a musl static build; start and reload take an optional check; a reload of a unit that is `inactive` and `disabled` or masked is left out and answers `reload: false`, and any other unit that does not reload is an error; stop and start take an optional `boot`, false by default, which makes them `systemctl disable --now` and `enable --now`, so the service also stays away from or comes back at the next start of the host, and a unit that such a stop leaves `failed` is cleared with `systemctl reset-failed`, so that a unit stopped on purpose never reads as one that broke; `keel-host` sends `boot` only when it is asked for, since an agent before 0.8 refuses it with `host.error.args`; status runs one `systemctl show --timestamp=unix` for `LoadState`, `ActiveState`, `MemoryCurrent`, `ActiveEnterTimestamp` and `UnitFileState` and answers `name`, `state`, `installed`, `memory` in bytes (`null` without accounting), `since`, the start in unix seconds (`null` unless active), and `enabled`, whether the unit starts with the host (`null` when it is neither enabled nor disabled, as a static one, or from an older agent) |
-| `host.pkg.*` | packages: install, remove, get, refresh | `apt-get` with a fixed argument vector and `APT::Cmd::Pattern-Only=true`, each name taken as that package and never as a pattern or a trailing `+` or `-` action, and only a package of `packages.allow`; `changes` lists every requested package whose installed version moved, read from `dpkg-query` before and after |
+| `host.pkg.*` | packages: install, remove, get, refresh | `apt-get` with a fixed argument vector and `APT::Cmd::Pattern-Only=true`, each name taken as that package and never as a pattern or a trailing `+` or `-` action, and only a package of `packages.allow`; `changes` lists every requested package whose installed version moved, read from `dpkg-query` before and after; install, remove and refresh answer `host.error.busy` while a software job is not finished |
+| `host.software.*` | programs of a catalogue built into the agent: `list`, `install`, `remove` and `progress`, the work done by a job in a unit of its own | the request carries ids of the catalogue only, never a package, a path or a command; `software.allow` names the programs; see "The software catalogue" |
 | `host.cron.*` | scheduled jobs on the host | drop-ins in `/etc/cron.d` under the product's `drop_in_prefix`, mode `0644`, written through a temporary file and a rename; a job runs an entry of `exec_allow`, never a command, as `keel` or as one of the product's own users, never as root; five fields or a nickname |
 | `host.quota.*` | disk quotas | `setquota` and `repquota`; `host.error.unavailable` on a host without them |
 | `host.system.info` | what the host is and how loaded it is, without arguments: `cpu` (`model` from `model name` of `/proc/cpuinfo`, `null` on arm64, which names none, and `cores`, the `processor` entries), `memory` and `swap` in bytes (`{ total, used }`, `used` being `MemTotal − MemAvailable` and `SwapTotal − SwapFree`), `disks`, one `{ mount, total, used }` per device (`st_dev`) among `/` and the `file_roots`, the first met kept, sized by `statvfs` as `df` sizes it (`used` is blocks less free blocks, `total`
@@ -229,6 +232,133 @@ the first, `load` (`{ one, five, fifteen }`), `uptime` in whole seconds, `proces
 | `host.home.*` | list, mkdir, rename, remove, chmod, read and write in the home of a product's account | the account under `user_prefix`, or by the rules of `names: bare`, with its uid and gid inside `uid_range`; the path joined under the home and canonicalised, a parent, an absolute path or a link leaving the home answering `host.error.policy` before anything runs; the work runs as that uid through `agent-exec --uid`, which starts the hidden worker `keel agent-home` from the policy's tool `keel` (`/proc/self/exe`), and the worker checks every path again, never follows a link at the last component and writes through a temporary; a transfer is staged in the root `transfer`, an upload only from a file the kernel's uid owns and a download owned by that uid with mode `0600`; a mode is three octal digits |
 | `host.plugin.*` | the process of a plugin: `account`, `spawn` and `stop`, built-in operations under the `plugins` section of the policy, sent by the kernel with the product `plugin` and the installation as actor | `account` creates `kp_<id>` (the `user_prefix` of `plugins` and the plugin id) through the code of `host.user.create`, uid and gid inside `uid_range`, home `/nonexistent`, shell `nologin`, and answers the existing account when it is there; `spawn` takes the plugin id and the run command, at most 64 arguments of at most 4096 bytes without a NUL, resolves its first word as a relative path canonicalised inside `<root>/<id>` to a regular file (an absolute path, a parent or a link leaving the directory answering `host.error.policy`), and starts `keel agent-exec --uid <uid> --policy <file> -- <program> <arguments>` from the tool `keel`, with a cleared environment, `/` as its working directory and a process group of its own; one end of a socket pair is the process's stdin and stdout, the other travels back with the answer `{ pid }` as `SCM_RIGHTS`, and when that answer cannot be sent the agent stops the process at once; its stderr is read by the agent (see "Audit"); at most 16 running and 16 ended processes are kept per plugin; `stop` sends `SIGKILL` to the process group of one pid or of every process of the plugin and answers how many were running and, for one pid, the exit code; a stop without a pid also runs `kill -s KILL -- -1` from the tool `kill` as the account through `agent-exec`, so a process that left its group ends too, and answers `host.error.exec_failed` with the output when that run exits non-zero for any reason other than `No such process` (nothing was left to kill); when the leader of a group ends, the agent kills what is left of the group while the ended leader still holds the pid (`waitid` with `WNOWAIT` and `WNOHANG` on Linux, checked again on every `SIGCHLD` and once a second, so a running process holds no thread) and reaps it afterwards, so the signal never reaches a group that reuses the pid; stopping the agent kills every plugin process |
 | `mariadb.exec` | MariaDB statements from a fixed set: `database.create`, `database.drop`, `database.list`, `user.create`, `user.password`, `user.drop`, `user.lock`, `user.unlock`, `user.list`, `grant`, `revoke`, `privileges.set`, `dump` and `import` | the statement rendered by the agent, never taken from a request; names under the product's `user_prefix`, or by the rules of "MariaDB names and the journal" under `names: bare`, at most 64 bytes of `[a-z0-9_-]`, quoted as identifiers and as `'name'@'host'`; underscores escaped in grants, where `_` and `%` are patterns; passwords escaped as literals after the script sets the session `sql_mode` to `STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION`, whatever the server's global mode, sent on stdin and redacted from a failure, which also drops the statement the client echoes: a password of 4 characters or more is masked in the client's text, and for a shorter one the client's text is withheld whole; the client always runs with `--sandbox` and `--default-character-set=utf8mb4`, the dump with `--skip-comments`; a dump is sealed with its digest, and `import` loads only a dump of the root `dumps` the agent itself wrote and sealed; the agent keeps the journal `keel_agent.owned` of what it made in both modes and, under `names: bare`, acts only on what the journal names |
+
+### The software catalogue
+
+`host.pkg.install` holds the lock of the agent and has to answer within the time the client waits,
+which an installation of a real program does not fit. `host.software.*` splits it: the operation
+checks the request, writes a job down and starts a unit that does the work, and the caller asks for
+its progress.
+
+The catalogue is code (`crates/host-agent/src/software/catalogue.rs`), not configuration: `nginx`,
+`php`, `vsftpd`, `mariadb`, `postgresql`, `bind`, `postfix` and `dovecot`, each with the release of
+Debian 13, its packages, its services, the modules it has and whether the agent installs and removes
+it. This revision installs and removes modules of PHP only: `bcmath`, `curl`, `gd`, `imagick`,
+`intl`, `mbstring`, `mysql`, `pgsql`, `redis`, `soap`, `xml` and `zip`, each through its default
+package `php-<id>`, which brings `php<version>-<id>`. `opcache` is `php<version>-opcache`, which
+PHP-FPM depends on, so it is never removed. The version is that of the installed `php-fpm`, and
+without that package the newest `php<version>-fpm`.
+
+| Operation | Arguments | Answer |
+|---|---|---|
+| `host.software.list` | none | `{ job, programs }`: the id of the job that is not finished or `null`, and per program `id`, `title`, `release`, `state` (`installed`, `partial`, `absent`), `version`, `packages` (`{ name, version }`), `services`, `installable`, `removable`, `allowed`, `missing` and `modules`, each module with `id`, `installed`, `version`, `installable`, `removable`, `allowed` and `missing`; all of it from one `dpkg-query` |
+| `host.software.install`, `remove` | `{ program, modules }` | `{ job }` at once |
+| `host.software.progress` | `{ job, from }` | `action`, `program`, `modules`, `state` (`running`, `done`, `failed`, `interrupted`), `started`, `elapsed`, `steps` (`check`, `packages`, `configure`, `start`, each `pending`, `running`, `done` or `failed`), `waiting` (`{ pid, name }` of the program that holds the package system), `space` (`{ needed, free }` in bytes), `error` (`{ key, detail }`) and `log`, whole lines from the byte `from` on, at most 64 KiB, with `next`, the offset to ask from, and `more` |
+
+`missing` is `{ key, add }`: the key of `agent.yaml` and what it lacks. A package that dpkg left
+half-installed or not configured makes its program `partial`. `postgresql` is always `absent` in this
+revision, whatever its packages, which `packages` shows: the server of the panel keeps its own
+database in a cluster of that package, so only a cluster for clients (`17/clients`, the service
+`postgresql@17-clients`) will make the program `installed`.
+
+These operations need the section of the product as every other one does, but take no part in the
+lock of the agent; a lock of their own keeps two requests from starting two jobs. A request that
+comes while a job is not finished answers `host.error.busy` with the id of that job. What this
+revision does not install or remove answers `host.error.unsupported`, a module without PHP on the
+host `host.error.not_found`.
+
+**The job.** The agent keeps jobs in `/var/lib/keel-software` (the tool `software_dir`), which it
+creates as `root` with mode `0700`, outside `/var/lib/keel`, which belongs to `keel`. Every use
+opens it without following a link and refuses it when it belongs to another uid, when its group or
+others may write to it, or when its parent may be written by others without the sticky bit. A job is
+three flat files with mode `0600`: `<id>.job.json`, what to do and who asked, `<id>.state.json`, and
+`<id>.log`; they are opened below that directory without following a link, checked for their owner
+and mode, and the records are replaced by a rename after `fsync`. An id is 16 hexadecimal digits of
+the agent's making. The last 20 finished jobs are kept.
+
+**The unit.** `systemd-run --unit=keel-software` starts the hidden subcommand
+`keel agent-software --policy <file> --job <id>` of the same binary as root, outside the unit of the
+agent, so a restart of the panel or of the agent does not touch it. The fixed name makes systemd
+refuse a second one. `RuntimeMaxSec` is twice the limit of `apt_get` (taken as at least 1800
+seconds, since a kill in the middle of dpkg is worse than a long wait) and 20 minutes. A job that
+has no result while its unit is not active, after a reboot, a stop or the time limit, reads as
+`interrupted` with `host.error.interrupted`; the agent writes that down when it first sees it.
+
+**A record that cannot be read.** The detail of an error is cut to 4 KiB and a record over 256 KiB,
+the most the agent reads, is not written. A record that still cannot be read counts as missing: with
+the unit active the host stays busy, without it the job is over, so a spoiled file never keeps
+`host.software.*` and `host.pkg.*` refused.
+
+**The steps.** The worker checks the job against the catalogue and the policy again and starts no
+job twice.
+
+1. `check`: the check of the PHP-FPM configuration, as in `configure`, for the version the job
+   changes and for each one that runs, before any package is touched: the trigger of the Debian
+   package restarts PHP-FPM, and one with a wrong configuration would stop and not come back. A
+   failure ends the job with `host.error.config_broken` and the text of the check. While dpkg holds
+   unfinished packages of PHP, a check that cannot run at all, and a failed one of a PHP-FPM that is
+   not among those noted as running below, are lines of the log only, else a repeat could not repair
+   an interrupted installation.
+   Then `dpkg --configure -a` with `--force-confdef --force-confold`, which finishes what an earlier
+   run left; `apt-get update` for an installation, a failure or a timeout of which is a line of the
+   log only; `apt-get --simulate`, where a removal of any package that was not asked for, or an
+   upgrade of one outside the program, ends the job with `host.error.conflict` and the names (new
+   dependencies, the packages of the program's own family and the repair of a broken package are
+   allowed); and the space from `--print-uris` against what is free
+   for `/var/cache/apt/archives` and `/usr`, with 100 MB to spare, else `host.error.no_space`.
+2. `packages`: `apt-get install` with `DEBIAN_FRONTEND=noninteractive`, `--no-install-recommends`,
+   `--no-remove`, `--fix-broken` and `--force-confdef --force-confold`, or `apt-get remove` without a
+   purge; then dpkg is asked whether the result is there.
+3. `configure`: for PHP the check `php<version>-fpm.test` of the policy, or `php-fpm<version> -t`, of
+   the version the job changes and of those that run. Another installed version with a wrong
+   configuration is a line of the log.
+4. `start`: `try-restart` of the PHP-FPM units that are active, which leaves alone one that was
+   stopped a moment before, and `restart` of those noted as running that are `failed` or still
+   starting. Only units that `services` of the policy admits are restarted; of the others an active
+   one is a line of the log, and one that is `failed` or still starting ends the job with
+   `host.error.policy`.
+
+Three of these act on the whole server and not on the program alone: `dpkg --configure -a` finishes
+every package any earlier run left unfinished, `apt-get update` refreshes every source, and
+`--fix-broken` lets apt-get repair what is broken, within what the plan allows.
+
+**What runs and what is stopped.** Before the packages the worker reads `ActiveState` and
+`UnitFileState` of each PHP-FPM unit and writes into the state of the job which units run and which
+are stopped. `active`, `failed` and every state in between count as running, only `inactive` as
+stopped. At the end, whether the job succeeds or fails:
+
+- A unit noted as stopped that runs is stopped again and its count of starts reset, since the trigger
+  of the Debian package starts a PHP-FPM that is enabled and stopped. It is left running when it
+  became enabled while the job ran, which is somebody turning it on, and when `services` of the
+  policy does not admit it, which is a line of the log.
+- A unit noted as running that is `failed` or still starting is started again when its configuration
+  passes the check. One that became `inactive`, or disabled without being active, while the job ran
+  was stopped by somebody and stays so.
+
+A unit started by hand while the job ran, without being enabled by that, cannot be told from one the
+trigger started and is stopped again.
+
+A worker that is killed, or that could not put a unit back, leaves its lists to the next job of the
+same program, which takes over only what the host still bears out: of the stopped units those that
+are `inactive` now, of the running ones all but those `inactive` with a unit file that is disabled or
+masked, and neither for a version of PHP that is not installed any more. Every other unit is noted
+afresh. The count of starts systemd limits is reset before a restart, so a series of jobs does not
+leave the unit refused.
+
+A program with a setup of its own, such as a cluster of PostgreSQL, adds its work to `configure` and
+`start` and its typed values to the job; the steps stay the same four.
+
+While another program holds the package system the worker tries again every 2 seconds for 5 minutes
+in all, names the holder in `waiting`, and then ends with `host.error.busy`. It does the waiting
+itself and not through `DPkg::Lock::Timeout`: `apt-get update` and `dpkg` do not know that option,
+and the plan is checked again before each try, since the holder may have changed what it was made
+for. A job and `host.pkg.*` therefore never write at once: the latter is refused while a job is not
+finished, a job started during the latter waits for it, and dpkg's own lock stands behind both. What
+a job can disturb is a check that runs at the same moment, such as `php-fpm -t` inside
+`host.template.apply` while the files of PHP are being replaced; that operation rolls back and
+answers `host.error.validate_failed`, and a repeat passes.
+
+A finished job may be repeated: when dpkg says that everything is as asked, no apt-get runs.
 
 ### Resource identifiers instead of paths
 
@@ -299,6 +429,7 @@ policy:
     panel: { user_prefix: hp_, names: bare, home_roots: [www], home_group: www-data, account_roots: [ftp-users], classes: { backup: { archives: backups, homes: www, maildirs: maildirs, dumps: dumps } }, drop_in_prefix: keel-panel- }
   timeouts: { default_seconds: 120, tools: { apt_get: 1800, certbot: 600, keel: 600, mariadb: 3600, mariadb-dump: 3600, mail.archive: 3600 } }
   packages: { allow: [curl, ca-certificates, openssl, zstd, postgresql, nginx, php-fpm, php-curl, php-gd, php-intl, php-mbstring, php-mysql, php-xml, php-zip, mariadb-server, mariadb-client, postfix, dovecot-core, dovecot-imapd, dovecot-lmtpd, vsftpd, libpam-pwdfile, bind9, bind9-utils, bind9-dnsutils] }
+  software: { allow: [nginx, php, vsftpd, mariadb, postgresql, bind, postfix, dovecot] }
 ```
 
 This is `deploy/agent.yaml` as the release ships it; the installer writes the range it allotted
@@ -311,11 +442,12 @@ over `uid_range`.
 | `services` | units the service operations may act on, an entry carrying at most one `*` for a version |
 | `checks` | named validation commands with a fixed argument vector; `validate` in a request refers to a check by name |
 | `exec_allow` | entries `host.exec` and cron jobs may run: a binary name, or `name: [binary, arguments…]`; a name appearing twice fails the policy |
-| `tools` | the paths of the tools the agent runs, each with a default: `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, the `shells` file, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `cron_dir`, `cron_spool`, the directory of the per-user crontabs `host.user.delete` clears, `/var/spool/cron/crontabs` by default, `kill`, which `host.plugin.stop` runs under a plugin's account to end every process of it, and `keel`, the binary `host.home.*` re-executes, `/proc/self/exe` by default; the tests point them at stubs |
+| `tools` | the paths of the tools the agent runs, each with a default: `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, the `shells` file, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `cron_dir`, `cron_spool`, the directory of the per-user crontabs `host.user.delete` clears, `/var/spool/cron/crontabs` by default, `kill`, which `host.plugin.stop` runs under a plugin's account to end every process of it, `dpkg`, `systemd_run`, `software_dir`, the directory of the software jobs, `/var/lib/keel-software` by default, and `keel`, the binary `host.home.*` re-executes, `/proc/self/exe` by default; the tests point them at stubs |
 | `products` | a section per product id: `user_prefix`, the prefix of the operating-system user names the agent creates and manages for that product; `drop_in_prefix`, the prefix of that product's own files in include directories; `account_roots`, the file roots whose file names are account names under `user_prefix` instead of names under `drop_in_prefix` (the per-login files of vsftpd), each of them a file root of a product with a `user_prefix`; `classes`, the policy classes of its `AgentOp` contributions; `names`, `strict` when the key is missing or `bare`, which only one product may name and only with a `uid_range` (see "Account names and homes"); `home_roots`, the file roots that hold the homes of its accounts, each a file root that is not one of its `account_roots`, admitted only with `names: bare`; `home_group`, the group the web server runs in, which gets search on every home the agent makes in a home root, admitted only with `home_roots`. The agent applies the section named by the `product` field of the request and refuses a request whose product has no section; the `host.plugin.*` operations alone take the `plugins` section in its place, under the product `plugin`, which has no section. |
-| `timeouts` | `{ default_seconds, tools }`: the seconds every process an operation runs may take, `default_seconds` for all but the tools named in `tools`, 120 when the section is missing. A tool is named as the policy names it: a check, an entry of `exec_allow`, or one of the tools the agent runs (`systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill`, `keel`); a name the policy does not know, zero and more than 86400 fail the policy. When the time passes the process and its process group are killed, the lock is released, and the operation answers `host.error.timeout`, which its journal line carries as the outcome. A tool whose stdout and stderr together exceed 16 MiB, the frame limit of the client, is killed and answers `host.error.io`; a tool that exits while a descendant still holds its pipes returns what it wrote after a grace of 2 seconds, the agent logs a warning, and the descendant is left running |
+| `timeouts` | `{ default_seconds, tools }`: the seconds every process an operation runs may take, `default_seconds` for all but the tools named in `tools`, 120 when the section is missing. A tool is named as the policy names it: a check, an entry of `exec_allow`, or one of the tools the agent runs (`systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill`, `keel`, `systemd_run`; `dpkg` runs under the limit of `apt_get`); a name the policy does not know, zero and more than 86400 fail the policy. When the time passes the process and its process group are killed, the lock is released, and the operation answers `host.error.timeout`, which its journal line carries as the outcome. A tool whose stdout and stderr together exceed 16 MiB, the frame limit of the client, is killed and answers `host.error.io`; a tool that exits while a descendant still holds its pipes returns what it wrote after a grace of 2 seconds, the agent logs a warning, and the descendant is left running |
 | `reserved` | user and group names a new account under `names: bare` may not take, on top of the list the agent carries (see "Account names and homes"); each a valid user or group name |
 | `packages` | `{ allow }`: the package names `host.pkg.install`, `remove` and `get` accept, each a valid package name; a request naming another package is refused with `host.error.policy` before any tool runs, and without the section no package is allowed |
+| `software` | `{ allow }`: the ids of the catalogue `host.software.install` and `remove` accept, a program with all its modules; an id the catalogue does not carry fails the policy. An update does not edit this file, so the key is missing on hosts installed before it. Without it the whole catalogue is allowed when `packages.allow` equals, as a set, one of the lists a release shipped, which the agent carries; a list an operator changed allows only the programs and modules whose packages it names |
 | `plugins` | `{ root, user_prefix }`: `root`, the directory holding one directory per plugin, `/var/lib/keel/plugins` as shipped; `user_prefix`, the prefix of the plugin accounts, `kp_` as shipped, refused when it is a prefix of the `user_prefix` of a product or that one of it, so a plugin account is never a product's account; a plugin id longer than 29 characters gives no account name and its start fails; without the section every `host.plugin.*` operation answers `host.error.policy` |
 
 The placement rules hold for every file the agent writes. The root of `file_roots` is
@@ -669,7 +801,7 @@ typed:
 | Module | Roots | Templates, checks and services |
 |--------|-------|--------------------------------|
 | `hosting-users` | homes under `www` | `host.user.create` and `modify`; the file manager through `host.home.*` and `transfer`; `HostingHomes`, which makes the document root of a new site through `host.home.mkdir`, `list` and `write` |
-| `hosting-web` | `vhosts`, `pools-8.2`, `pools-8.3`, `pools-8.4` | `panel/nginx-site.conf.j2` checked by `nginx.test`, `panel/php-fpm-pool.conf.j2` by `php<version>-fpm.test`, reloading `nginx` and `php<version>-fpm`; the pool's socket is named after the site id, since a unix socket path holds 107 bytes and php-fpm cuts a longer one; the server block carries `disable_symlinks if_not_owner from=<home>`, so a tenant never serves another tenant's files through a link, the document root and the directories above it included (see below), and a suspended site answers `403` inside `location /`, after the challenge location; the document root and its first page are made as the hosting user before the server block; the row keeps `php_applied`, so the pool of the previous version is removed only after the server block points at the new one |
+| `hosting-web` | `vhosts`, `pools-8.2`, `pools-8.3`, `pools-8.4` | `panel/nginx-site.conf.j2` checked by `nginx.test`, `panel/php-fpm-pool.conf.j2` by `php<version>-fpm.test`, reloading `nginx` and `php<version>-fpm`; the pool's socket is named after the site id, since a unix socket path holds 107 bytes and php-fpm cuts a longer one; the server block carries `disable_symlinks if_not_owner from=<home>`, so a tenant never serves another tenant's files through a link, the document root and the directories above it included (see below), and a suspended site answers `403` inside `location /`, after the challenge location; a site with a `target` forwards `location /` to an application of a near address, which the template checks itself (see below); the document root and its first page are made as the hosting user before the server block; the row keeps `php_applied`, so the pool of the previous version is removed only after the server block points at the new one |
 | `hosting-ssl` | `certs` (`keel-panel-<id>.crt` `0644` and `.key` `0600`, a fresh id per installation so the previous pair stays valid until `nginx -t` accepts the new block), `acme` (`keel-panel-<token>`, served by a regex location through `alias` and removed when the order ends) | the server block again with `listen 443 ssl` |
 | `hosting-db` | `dumps` | `mariadb.exec`; the `exec_allow` entries `mariadb` and `mariadb-dump` |
 | `hosting-mail` | `mail` (the maps `keel-panel-domains`, `keel-panel-mailboxes`, `keel-panel-aliases`), `dovecot` (`keel-panel-passwd`, owned by `dovecot`, `0640`), `maildirs` (`keel-panel-<mailbox id>`, owned by `vmail`) | `panel/postfix-map.j2` checked by `postfix.check`, then the `exec_allow` entry `postmap` and a reload of `postfix` while a rebuild is pending; `panel/dovecot-passwd.j2` checked by `dovecot.check`; passwords as `{ARGON2ID}` hashes with `m=19456,t=2,p=1`, which the libsodium build of dovecot verifies; the backup of the maildirs through the `exec_allow` entry `mail.archive` with a `dest` |
@@ -705,6 +837,11 @@ side with the same request id ([05-modules.md](05-modules.md)), so the two trail
 agent touched for it and whether the validation passed. The frame fields that reach every record
 — the operation, the actor, the request id and the product — are capped at 1024 bytes each, and
 so is the detail a record carries.
+
+A software job leaves two records. The first is that of `host.software.install` or `remove` itself
+and carries `program`, `modules` and `job` beside the usual fields; the second is written when the
+job ends, by the worker, or by the agent for a job that was interrupted, with the same actor and
+`request_id`, the outcome `software_done` or the key of the error, and the time the job took.
 
 The stderr of a plugin process is a pipe the agent reads, never a descriptor it shares: each
 line becomes a record `plugin output` of its own with the fields `plugin`, `pid`, `cut` and
@@ -746,13 +883,14 @@ that is a link of another owner than its target, as `ln -s` run by root makes it
 from the first start with this template on, though it was served before; `chown -h <user> <link>`,
 with the owner of the target, brings the site back.
 
-At every start `hosting-web` renders the files of the sites that are there once more in the background,
-so a site made by an older version gets the template of the new one without an edit. A file that is
-already current costs neither a check nor a reload. The state of an active site does not change,
-whatever the outcome, and its files are not touched. A `pending` site, one whose write was cut short,
-gets its document root prepared and then its files, and becomes `active` or `error`; a site in `error`
-gets its files, its root only when the root was the error, and becomes `active` when they are accepted.
-A suspended site is rendered as suspended and keeps answering 403.
+At every start `hosting-web` renders the files of the sites that are there once more in the
+background, so a site made by an older version gets the template of the new one without an edit. A
+file that is already current costs neither a check nor a reload, except that nginx is reloaded once
+for all the sites that forward, for the reason given below. The state of an active site does not
+change, whatever the outcome, and its files are not touched. A `pending` site, one whose write was
+cut short, gets its document root prepared and then its files, and becomes `active` or `error`; a
+site in `error` gets its files, its root only when the root was the error, and becomes `active` when
+they are accepted. A suspended site is rendered as suspended and keeps answering 403.
 
 A block that was refused stays as it was and is tried again after 30 seconds and then at growing
 intervals, up to an hour. Where the block in force does not check the document root, the log says so at
@@ -762,6 +900,49 @@ accepted, by a retry or by an edit, or after the site was deleted. While the age
 all, nothing is known of the blocks: the log says that, and the open problems stand. A
 `panel/nginx-site.conf.j2` an operator placed under `/etc/keel/templates` wins over the new text and
 has to be brought up to date by hand.
+
+A site that forwards to an application ([05-modules.md](05-modules.md)) gets a `location /` with
+`proxy_pass` to `http://<address>:<port>`. The address is an IP address and never a name:
+`127.0.0.1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` or `fc00::/7`. The
+port is one from 1024 to 65535 except 1500, 1501, 1502, 2375, 2376, 3306 and 5432, where the panel,
+a container engine and the databases listen. Two sides hold the rule. `hosting-web` checks it when
+the address is written and again at every render, and sends the template `target: { address, port }`
+rather than a text. The template, which the agent has in its own binary, checks the address and the
+port once more before its first line and fails the render with `host.error.render_failed` on any
+other, so a panel that was taken over does not reach another address through this variable. It is no
+wall against such a panel: the lines of `custom` and `host.fs.write` into `vhosts` are not checked
+by the agent (see
+[Threat model and review notes](#threat-model-and-review-notes)). The panel's own
+port is known to neither side when an operator has chosen another than 1500; the panel speaks TLS
+alone there, so a forwarded request gets no answer from it.
+
+The application learns the client from `X-Real-IP` and `X-Forwarded-For`, which are replaced by the
+address of the connection and never appended to, from `X-Forwarded-Proto`, `X-Forwarded-Host` and
+`X-Forwarded-Port`. Headers in which the client could write a false address, name or path are
+removed: `Forwarded`, `X-Forwarded-Prefix`, `X-Forwarded-Server`, `X-Forwarded-Ssl`,
+`X-Forwarded-Scheme`, `X-Forwarded-Protocol`, `X-Url-Scheme`, `Front-End-Https`, `X-Client-IP`,
+`True-Client-IP`, `CF-Connecting-IP`, `X-Cluster-Client-IP`, `Fastly-Client-IP`, `X-Original-URL`,
+`X-Rewrite-URL` and `Proxy`. `Upgrade` is passed on only for `websocket`, decided by two variables
+of the server block: any other protocol, `h2c` above all, would open a tunnel in which nginx no
+longer replaces these headers. The answer may take 300 seconds. The body of a request may be 100 MB,
+unless the own lines of the site set `client_max_body_size` outside a `location`. The block has no
+`root`: the only files it serves are the answers to the challenges, whose location names their
+directory itself. The challenge location and the `403` of a suspended site work as for any other
+site, and a suspended one names no address at all. One that is being deleted answers `503` and names
+no address either.
+
+An agent that is killed between writing a block and reloading nginx leaves a current file that nginx
+has not read, and the next render of the same block changes nothing and reloads nothing. For a site
+that forwards, `hosting-web` therefore asks for a reload whenever the file was already current, and
+the site counts as moved or emptied only after it.
+
+The template takes `target` and `removing` as variables that may be absent, so an agent of this
+release renders the sites of a panel of the previous one while the two are updated in turn. The way
+back is not covered: after a rollback to the previous release forwarding does not work, since that
+release knows nothing of the address, and the site serves its folder. The address stays in the row,
+so the start of a release that knows it opens the site to its application again; a site deleted in
+between has to be published anew. A template an operator placed under `/etc/keel/templates` before
+serves the folder of such a site until it is brought up to date.
 
 ## Configuration templates
 
@@ -841,8 +1022,9 @@ one `SCM_RIGHTS` control message holding the kernel's end of the plugin's socket
 reads it with `recvmsg` and marks it close-on-exec. The agent closes its copy when the client
 sends its next line or hangs up.
 
-Streaming, progress and cancellation of long agent operations are not fixed by this revision; on
-the kernel side a long host operation is a task.
+Streaming and cancellation of long agent operations are not fixed by this revision; on the kernel
+side a long host operation is a task. The one operation that reports its progress is a software job,
+which the caller polls (see "The software catalogue").
 
 ## Cluster
 
@@ -865,6 +1047,15 @@ The agent under root is the main attack surface of a host-managing product: the 
 symlink and time-of-check races, the exec allowlist, and product `AgentOp` handlers. The measures
 are fuzzing of operation schemas, a security review at M4 and again at M7, and the journald
 record of every operation.
+
+What a compromised panel gains from `host.software.*` is a choice among the modules the catalogue
+lists and the policy allows: it can install and remove those modules of PHP, each time restarting
+PHP-FPM, and so slow down or break sites that need them. It cannot name a package, a version, a source
+or an option, reach a program the catalogue does not install, remove a package that depends on a
+module, start a service an administrator stopped, or write what the worker reads, since the jobs are
+the agent's and the worker checks them against the catalogue and the policy again. What it can fill
+is bounded: one job at a time, 20 kept, a log of at most 4 MiB each. The packages themselves are
+trusted as far as apt trusts the sources of the host, and their scripts run as root.
 
 The review of M4 went over the agent, the root half of the update and the release verifier as an
 adversary would, and every finding it fixed carries a named test in the crate it concerns: the
@@ -906,8 +1097,9 @@ customer, since zone creation proves nothing about ownership, so the mail-domain
 capture of names already on the installation by another customer but does not prove ownership of the
 registered domain, and a proof of control by a DNS lookup waits for a resolver; the agent renders a
 template with the variables the kernel sends, so a compromised kernel reaches the override lines
-unchecked, a variable schema in the agent belonging to the M7 review; and an offline lease cannot
-tell a clock set back before the first start.
+unchecked, a variable schema in the agent belonging to the M7 review (the address of a forwarding
+site is the one variable a template checks itself); and an offline lease cannot tell a clock set back
+before the first start.
 
 Self-update under root has its own risk: a compromise of the release signing key is a compromise
 of every installation. The measures are the offline key, `previous_keys` in the binary, and a

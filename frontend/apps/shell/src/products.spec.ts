@@ -8,10 +8,11 @@ import { SHELL_PRODUCTS } from './products';
 const DEMO_VIEWS = resolve(__dirname, '../../../products/demo/views.json');
 
 describe('the products of the shell application', () => {
-  it('lists demo, dns, panel and containers, only the panel chunk resolving custom views: the file manager and the configuration editor', async () => {
+  it('lists demo, dns, kube, panel and containers, the dns and containers chunks resolving no custom view, the kube chunk its own screens and the panel chunk the file manager and the configuration editor', async () => {
     expect(SHELL_PRODUCTS.map((product) => product.id)).toEqual([
       'demo',
       'dns',
+      'kube',
       'panel',
       'containers',
     ]);
@@ -26,7 +27,12 @@ describe('the products of the shell application', () => {
           .map((view) => view.func),
       );
     }
-    expect(resolved).toEqual([[], ['hosting.file-manager', 'hosting.site.config-editor'], []]);
+    expect(resolved).toEqual([
+      [],
+      ['kube.cluster.create', 'kube.workload.get'],
+      ['hosting.file-manager', 'hosting.site.config-editor'],
+      [],
+    ]);
   });
 
   it('lists demo, whose chunk resolves the views its views.json names', async () => {

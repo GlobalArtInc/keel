@@ -389,6 +389,7 @@ mod privileged {
     feature = "containers",
     feature = "demo",
     feature = "dns",
+    feature = "kube",
     feature = "panel"
 )))]
 #[test]
@@ -664,6 +665,7 @@ mod demo {
         let carried = [
             Some("demo"),
             cfg!(feature = "dns").then_some("dns"),
+            cfg!(feature = "kube").then_some("kube"),
             cfg!(feature = "panel").then_some("panel"),
             cfg!(feature = "containers").then_some("containers"),
         ]
@@ -684,6 +686,9 @@ mod demo {
         let mut listed = format!("demo\tenabled\t{}", env!("CARGO_PKG_VERSION"));
         if cfg!(feature = "dns") {
             listed.push_str(&format!("\ndns\tdisabled\t{}", env!("CARGO_PKG_VERSION")));
+        }
+        if cfg!(feature = "kube") {
+            listed.push_str(&format!("\nkube\tdisabled\t{}", env!("CARGO_PKG_VERSION")));
         }
         if cfg!(feature = "panel") {
             listed.push_str(&format!("\npanel\tdisabled\t{}", env!("CARGO_PKG_VERSION")));

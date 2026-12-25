@@ -676,7 +676,7 @@ export interface BesideTag {
     }
     :host ::ng-deep [data-fixed] .cell_check > *,
     :host ::ng-deep [data-fixed] .card__check > *,
-    :host ::ng-deep [data-fixed] .kebab {
+    :host ::ng-deep [data-bare] .kebab {
       visibility: hidden;
       pointer-events: none;
     }
@@ -1174,9 +1174,14 @@ export class KeelListComponent {
       label: this.labelOf(action),
       appearance: action.role === 'delete' ? 'danger' : 'default',
       hidden: (row: Row) =>
-        this.unresolved(action) || isHidden(action, row, scope) || this.fixedRow(row),
+        this.unresolved(action) ||
+        isHidden(action, row, scope) ||
+        (action.row_only !== true && this.fixedRow(row)),
     }));
   });
+  private readonly hidesActions = computed(() =>
+    rowActionsOf(this.descriptor()).some((action) => (action.hidden_if ?? null) !== null),
+  );
   private readonly actionCell = viewChild<TemplateRef<PhxCellContext<Row>>>('actionCell');
   readonly compactAction = computed<PhxRowAction<Row> | null>(() => {
     if (this.compact() === null || this.narrow()) {
@@ -1777,13 +1782,21 @@ export class KeelListComponent {
     return isFixed(this.descriptor(), row, this.rowScope());
   }
 
+  private bareRow(row: Row): boolean {
+    return (
+      (this.hidesActions() || this.fixedRow(row)) &&
+      this.rowActions().every((action) => action.hidden?.(row) ?? false)
+    );
+  }
+
   private markFixed(): void {
-    if (this.descriptor().ui?.fixed_if) {
+    if (this.descriptor().ui?.fixed_if || this.hidesActions()) {
       markFixedRows(
         this.host.nativeElement,
         this.shownRows(),
         (row) => this.fixedRow(row),
         (row) => this.picking() || this.primaryLink(row) === null,
+        (row) => this.bareRow(row),
       );
     }
   }
@@ -1804,7 +1817,7 @@ export class KeelListComponent {
   }
 
   protected onContextMenu(event: PhxRowEvent<Row>): void {
-    if (this.fixedRow(event.row)) {
+    if (this.bareRow(event.row)) {
       event.event.preventDefault();
     }
   }

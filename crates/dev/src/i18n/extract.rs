@@ -296,6 +296,7 @@ pub(super) mod tests {
                 "keel-core",
                 "keel-demo",
                 "keel-dns",
+                "keel-kube",
                 "keel-panel"
             ]
         );

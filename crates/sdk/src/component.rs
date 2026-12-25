@@ -22,6 +22,7 @@ pub struct ComponentDef {
     facts: Option<Gather>,
     switch: Option<Switch>,
     carries_panel: bool,
+    programs: Option<Arc<dyn ComponentPrograms>>,
 }
 
 #[derive(Clone)]
@@ -81,6 +82,60 @@ pub trait ComponentServices: Send + Sync {
     async fn bring(&self, call: Call<()>, target: ServiceTarget) -> Result<Vec<ServiceOutcome>>;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProgramState {
+    Running,
+    Stopped,
+    Installed,
+    Partial,
+    Absent,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProgramOpen {
+    pub when: ProgramState,
+    pub label_key: String,
+    pub screen: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProgramRemoval {
+    pub function: String,
+    pub confirm_key: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProgramTarget {
+    pub function: String,
+    pub id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProgramNow {
+    pub id: String,
+    pub title: String,
+    pub state: ProgramState,
+    pub version: Option<String>,
+    pub note: Option<String>,
+    pub open: Option<ProgramOpen>,
+    pub count: Option<u64>,
+    pub removal: Option<ProgramTarget>,
+}
+
+#[async_trait]
+pub trait ComponentPrograms: Send + Sync {
+    fn opens(&self) -> Vec<ProgramOpen> {
+        Vec::new()
+    }
+
+    fn removals(&self) -> Vec<ProgramRemoval> {
+        Vec::new()
+    }
+
+    async fn list(&self, call: &Call<()>) -> Result<Vec<ProgramNow>>;
+}
+
 impl ComponentDef {
     pub fn new(id: &str, title: &str) -> Self {
         Self {
@@ -93,6 +148,7 @@ impl ComponentDef {
             facts: None,
             switch: None,
             carries_panel: false,
+            programs: None,
         }
     }
 
@@ -154,6 +210,11 @@ impl ComponentDef {
         self
     }
 
+    pub fn programs(mut self, programs: impl ComponentPrograms + 'static) -> Self {
+        self.programs = Some(Arc::new(programs));
+        self
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -190,6 +251,10 @@ impl ComponentDef {
         self.switch.as_ref()?.services.as_ref()
     }
 
+    pub fn program_source(&self) -> Option<&Arc<dyn ComponentPrograms>> {
+        self.programs.as_ref()
+    }
+
     pub fn keeps_key(&self) -> Option<&str> {
         self.switch.as_ref().map(|switch| switch.keeps.as_str())
     }
@@ -214,6 +279,7 @@ impl fmt::Debug for ComponentDef {
                 "services",
                 &self.services().map(|services| services.names()),
             )
+            .field("programs", &self.programs.is_some())
             .finish()
     }
 }

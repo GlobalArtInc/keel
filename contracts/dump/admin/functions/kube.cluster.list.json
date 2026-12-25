@@ -1,0 +1,200 @@
+{
+  "keel": 1,
+  "name": "kube.cluster.list",
+  "module": "kube",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.cluster.read"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_Cluster",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Cluster"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "Cluster": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "server": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nodes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cpu": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "memory": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state",
+          "server"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "kube.cluster.list.title",
+    "search": [
+      "name",
+      "server"
+    ],
+    "columns": [
+      {
+        "key": "name",
+        "type": "text",
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "state",
+        "type": "status",
+        "sortable": true,
+        "map": {
+          "connected": "success",
+          "error": "danger",
+          "new": "neutral",
+          "refused": "danger",
+          "silent": "warning"
+        },
+        "filter": {
+          "options": [
+            "new",
+            "connected",
+            "silent",
+            "refused",
+            "error"
+          ]
+        },
+        "beside": true
+      },
+      {
+        "key": "server",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "version",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "nodes",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "cpu",
+        "type": "text"
+      },
+      {
+        "key": "memory",
+        "type": "text"
+      }
+    ],
+    "actions": [
+      {
+        "id": "connect",
+        "role": "new",
+        "screen": "kube.cluster.create",
+        "icon": "plus"
+      },
+      {
+        "id": "disconnect",
+        "role": "button",
+        "function": "kube.cluster.delete",
+        "icon": "unlink",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": {
+          "destructive": true,
+          "input": "name"
+        }
+      }
+    ],
+    "row_actions": [
+      "disconnect"
+    ],
+    "empty": {
+      "title": "kube.cluster.empty",
+      "action": "connect"
+    },
+    "invalidate_on": [
+      "kube.cluster.*"
+    ]
+  }
+}

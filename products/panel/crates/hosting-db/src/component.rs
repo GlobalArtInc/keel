@@ -1,7 +1,9 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use keel::sdk::{ComponentServices, ServiceNow, ServiceOutcome, ServiceTarget};
-use keel_host::api::{HostExecutor, Origin, ServiceUnit, component_services, package_fact};
+use keel_host::api::{
+    HostExecutor, Origin, ServiceUnit, component_programs, component_services, package_fact,
+};
 
 use crate::host::{Effects, Errand};
 use crate::{PRODUCT, database, login, server};
@@ -24,6 +26,7 @@ pub(crate) fn definition() -> ComponentDef {
         .covers(["hosting_database"])
         .facts(facts)
         .switch("hosting.database.component.keeps", LocalServers(services))
+        .programs(component_programs(PRODUCT, [MARIADB]))
 }
 
 struct LocalServers<S>(S);

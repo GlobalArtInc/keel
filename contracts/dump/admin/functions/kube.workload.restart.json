@@ -1,0 +1,62 @@
+{
+  "keel": 1,
+  "name": "kube.workload.restart",
+  "module": "kube",
+  "kind": "action",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.workload.operate"
+  },
+  "key": "id",
+  "params": {
+    "title": "WorkloadRestart",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "WorkloadDone",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string"
+      },
+      "ready": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "wanted": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "seen": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "id",
+      "status",
+      "ready",
+      "wanted",
+      "seen"
+    ]
+  }
+}
