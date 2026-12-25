@@ -32,6 +32,7 @@ keel-hosting-users = { path = "products/panel/crates/hosting-users" }
 keel-hosting-web = { path = "products/panel/crates/hosting-web" }
 keel-import = { path = "products/import" }
 keel-kernel = { path = "crates/kernel" }
+keel-link = { path = "crates/link" }
 keel-panel = { path = "products/panel" }
 keel-release = { path = "crates/release" }
 keel-sdk = { path = "crates/sdk" }
@@ -166,6 +167,9 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.keel-import]
+opt-level = "s"
+
+[profile.release.package.keel-link]
 opt-level = "s"
 
 [profile.release.package.keel-panel]

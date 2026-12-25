@@ -2659,6 +2659,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "keel-link"
+version = "0.7.0-rc.10"
+dependencies = [
+ "base64 0.22.1",
+ "hmac 0.13.0",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "x509-parser",
+]
+
+[[package]]
 name = "keel-panel"
 version = "0.7.0-rc.10"
 dependencies = [
