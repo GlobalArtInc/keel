@@ -1,0 +1,735 @@
+# KeelContainers: Docker and Podman
+
+Status: the specification of the first release, none of which is in the repository yet; it builds on
+the existing kernel, host agent ([06-host.md](06-host.md)) and KeelPanel, and on the byte stream,
+the reads outside the shared lock, the node link and `AgentHold` of KeelVM, which are not here yet
+either.
+
+KeelContainers, product id `containers`, manages Docker and Podman on the panel server and on remote
+servers: containers, images, volumes, networks, registries and Compose stacks, and it publishes a
+container on a domain through KeelPanel. KeelKube, which connects to Kubernetes clusters, is a
+separate product ([16-kubernetes.md](16-kubernetes.md)).
+
+## 1. Scope of the first release
+
+- **Only the agent talks to the engine.** The panel asks to create a container with these settings;
+  the agent checks the request against its own rules and writes the engine request itself. Direct
+  access to an engine equals root on the server.
+- **Only `admin`.** Containers of resellers and users come with the second release.
+- **Debian 13**, on the panel server and on remote servers. On another system the section says that
+  the system is not supported.
+- **One engine per server**, Docker or Podman. A server with no engine gets Podman from Debian,
+  because only Podman separates containers from the server without further configuration.
+- A remote server runs the Keel agent and is joined through the node link of KeelVM.
+
+## 2. What is promised
+
+The adversary is a **compromised `keel` process**. It calls any agent operation with any arguments,
+reads the database and, when KeelPanel is enabled, can run its own PHP under the uid of a customer
+(100000–165535). Confirmations on a screen do not hold it: everything in this document that limits
+it is checked by the agent.
+
+**The promise.** Through the `containers.*` operations such a process does not get root on the
+server, if four conditions hold:
+
+1. The user numbers in the container do not coincide with the user numbers of the server
+   (section 3).
+2. There is no hole in the kernel, in the engine or in runc/crun.
+3. Root has not loosened the rules in `agent.yaml` itself (`shared_ids`, `allow`, `folders`,
+   `trusted_networks`, `labels`).
+4. The server has no other way into the engine: port 2375, a socket proxy open on an address of the
+   server, or the `keel` process in the group `docker`. Such a way in is dangerous without Keel too.
+   The agent looks for it and shows it as a problem; it cannot close it itself.
+
+**Not promised.** A compromised panel reads and damages the data of its own containers, sees their
+secrets, stops any container, opens ports of its own containers, downloads any image and spends CPU.
+
+| What is taken over | The attacker gets | The attacker does not get |
+|--------------------|-------------------|---------------------------|
+| a container of the administrator | its own data, its network, the services it can reach | the server, while the conditions above hold |
+| a container of a customer (second release) | the data of that account | other customers and sites |
+| the panel | data and secrets of its own containers on every server, the logs of all containers, stopping any of them, ports to the outside, registry passwords, Kubernetes clusters with the rights of their keys | root, while the conditions hold. On a server with `shared_ids: accept` it is taken to get root |
+| the agent or root of a server | that server entirely and everything that was sent to it | other servers, the database of the panel |
+
+## 3. User numbers
+
+### Why dropping capabilities alone is not enough
+
+1. Docker running as root creates device files from image layers itself while it unpacks the image
+   (`pkg/archive/archive_unix.go`, 26.1.5: `Mknod` for `TypeBlock`, skipped only inside a user
+   namespace). `containers/storage` does the same. The container needs no `MKNOD` for this.
+2. Inside the container such a device cannot be opened: the device list of its cgroup prevents it.
+3. A process of the container can, however, change to any uid. With the uid of `keel` or of a
+   KeelPanel customer its root directory is visible from outside through `/proc/<pid>/root`: the
+   `PTRACE_MODE_READ` check asks for matching numbers, not for root. This path goes around mode 0700
+   on directories of the server.
+4. The kernel does not forbid opening a device file through this path (`may_open_dev` looks only at
+   `nodev` of the mount itself). What follows is writing to the disk directly. Setuid files do not
+   work the same way: the kernel treats a foreign mount as `nosuid`.
+
+Only numbers that do not coincide close this. `CAP_SETUID` cannot be dropped: without it most images
+do not start.
+
+### Modes
+
+| Engine | Mode | The promise |
+|--------|------|-------------|
+| Podman | **a range of its own for every container, always**. The panel cannot turn it off | holds |
+| Docker with `userns-remap` | one range for the whole engine: containers are separated from each other more weakly, but are separated from the server | holds |
+| Docker without `userns-remap` | numbers are shared with the server | **does not hold.** By default `shared_ids: refuse`, see section 5 |
+
+Without separated numbers Keel shows containers and their logs and starts and stops them. Root turns
+on creating, the terminal and updating with the line `shared_ids: accept`, and on that server the
+panel counts as equal to root.
+
+### What the agent does
+
+- The agent assigns the ranges itself instead of `--userns=auto`: 65536 numbers out of `id_range`.
+  The range is recorded in the state and does not change when the container is recreated. `auto`
+  needs a `containers` entry in `/etc/subuid`, picks the size by the image and may give another
+  range on recreation.
+- Creation goes through the native Podman API (`/libpod/containers/create`, `userns: private` with
+  `idmappings`), not through the Docker-compatible one.
+- `id_range` must not overlap the accounts, `/etc/subuid`, `/etc/subgid` or the `uid_range` of the
+  policy. It is checked when the agent starts and before every creation. The default,
+  700000000–968435455, is 4096 containers.
+- Volumes and folders are mounted with `idmap`: the disk holds the numbers as the container sees
+  them (0–65535), so recreation and a volume shared by two containers work. To be proven on the
+  stand (C4).
+- The agent does not turn `userns-remap` on: it hides all earlier containers and images. The screen
+  shows how to do it on an empty Docker. The `dockremap` range is checked for overlaps the same way.
+
+**What separated numbers break.** Images with numbers above 65535; volumes on NFS and on file
+systems without `idmap`; containers that need real rights on the server (mounting, some VPNs,
+managing the network of the server), which are forbidden anyway. A network shared with another
+container (`network_mode: service:`) is not supported in the first release. Where layers get no
+`idmap`, Podman copies the image for every range, which costs space and time; to be proven on the
+stand (C4).
+
+**The second layer, needed in any case:** `PrivateDevices=yes` and `DevicePolicy=closed` in
+`keel.service` and `keel-link.service`. The `keel` process does not open a disk device, wherever the
+file came from. This does not cover PHP processes, so condition 1 remains the main one.
+
+## 4. Three kinds of container
+
+The agent computes the kind from the `inspect` answer of the engine and from its own records. The
+panel only displays it.
+
+- **Own:** there is a record in the state, the full container id matches and `inspect` equals the
+  record.
+- **Foreign:** there is no record, but the agent could itself have created everything that `inspect`
+  shows. These differences are allowed: labels, the log settings, the restart policy, the usual
+  capability set of the engine, shared numbers, and `/etc/localtime` and `/etc/timezone` mounted
+  read-only.
+- **Violator:** everything else. Privileged; capabilities beyond the usual ones; devices; the
+  network, pid, ipc, uts or cgroup namespace of the server; `--userns=host` where the engine
+  separates numbers; seccomp, AppArmor or the `/proc` masks taken off; a folder of the server
+  outside `stacks` and `folders`; a volume that is not `local` or has non-empty `Options`; entering
+  the namespace of another container; another runtime; runtime hooks and annotations; **a setting
+  the agent does not know**.
+
+The check reads the whole answer of the engine. Every field must be in the list "known and safe" or
+in the list "known and forbidden". A field outside both lists with a non-empty value makes the
+container a violator; empty means `null`, `false`, `0`, `""`, `[]` or `{}`. The list is tied to the
+API version and is tested against `inspect` snapshots of each engine.
+
+An own container that somebody changed by hand becomes foreign or a violator, its record is marked
+`drifted` and the problem is visible. A verdict carries reasons as keys (`containers.violation.*`)
+with parameters, such as a volume name, a path or a capability, and the screen words them.
+
+An ordinary Compose stack with `./data:/data` is therefore a violator until root has named the
+folder in `folders`.
+
+## 5. Operation by kind
+
+"Shared" means that the user numbers of the container coincide with those of the server and there is
+no line `shared_ids: accept`. This is any container of Docker without `userns-remap` and any foreign
+Podman container made without separate numbers, which is how Podman makes them by default. The
+stricter of the kind column and the last column applies.
+
+| Operation | Own | Foreign | Violator | When shared |
+|-----------|-----|---------|----------|-------------|
+| `list`, `get`, `samples` | yes | yes | yes | yes |
+| `logs` | yes | yes | yes | yes |
+| `env.read` (values) | yes | yes | no | yes |
+| `stop` | yes | yes | yes | yes |
+| `start`, `restart` | yes, after section 7 | yes, after section 7 | only if not tainted, section 6 | own: no; for the others the kind column decides |
+| `terminal` | yes | yes, after section 7 | **no** | **no**: from a terminal one can change the uid and walk the chain of section 3 |
+| `create` | yes | — | — | **no** |
+| `adopt` (take under management) | — | yes | no | Podman: yes, the new container gets a range of its own. Docker: no |
+| `update.start` | yes | no, `adopt` first | no | no |
+| `recreate` (the Edit button: a new description, the same path as `update.start`) | yes | no, `adopt` first | no | no |
+| `update.revert` | yes, only to the recorded previous one | no | no | no |
+| `update.state`, `op.state` | yes | — | — | yes |
+| `remove` | yes | only a stopped one | no | yes |
+| `file.put`, `file.remove` | yes | no | no | no |
+| `folder.create` | own stack | no | no | no |
+| `terminal.resize` | only a session of this same connection to the panel | the same | — | — |
+
+| Operation on the rest | Rule |
+|-----------------------|------|
+| `engine.info`, `usage`, `image.list`, `volume.list`, `network.list` | reading, always |
+| `image.pull` | section 10. A new image starts nothing and changes no foreign container |
+| `image.remove` | only an image that no container needs and that is not recorded as a previous one |
+| `volume.create`, `network.create` | only the `local` / `bridge` driver, without `Options` |
+| `volume.remove`, `network.remove` | only ones that Keel created or took over and that nobody uses. Foreign ones are removed on the server |
+| `engine.restart` | only when no violator is closed by the reverse rule of section 6: a restart of the engine would bring it up past the ban. The screen warns that all containers stop |
+| `ports.apply` | **there is no such operation**, section 9 |
+
+These operations are absent on purpose: copying files into and out of a container, `exec` of an
+arbitrary command, `commit`, `build`, `load`, `rename`, and editing the settings of the engine.
+
+## 6. Taint
+
+A violator works with rights close to root: a container with the engine socket, a CI runner. Whoever
+writes into its volume or reaches its network controls it.
+
+For every violator, running or stopped, these are **tainted**:
+
+- all its named volumes, the read-only ones too: its keys can be read from them;
+- every folder of it inside `stacks` and `folders`, together with everything above it up to the root
+  of the list and everything below it;
+- all engine networks it is in. A network that root names in `trusted_networks` does not taint: this
+  is how a network shared with a reverse proxy is allowed.
+
+A folder of a violator above the roots of the lists (`/`, `/srv`) taints nothing: otherwise a
+metrics collector with `/:/host:ro` would close every folder. The same holds for volumes: a folder
+inside the storage of the engine, or the storage itself, taints every volume it covers, and a folder
+above the storage (`/`, `/var`) taints none. This is a deliberate assumption, stated with the example
+of `agent.yaml` (section 15).
+
+The ports a violator publishes, and what it listens on in the network of the server, are reachable
+from any container through the gateway, like any service on the internet. That is not taint.
+
+1. A Keel container is not created and not started with a tainted volume, folder or network. The
+   same holds for a terminal in a foreign container that uses one.
+2. **The other way round.** The agent keeps the list `touched`: the volumes and folders that a Keel
+   container, or a foreign container in which Keel opened a terminal, could write to at least once.
+   An entry is not dropped when the container is removed, only together with the volume. A violator
+   that uses anything in `touched`, or is in a network with a Keel container, is not started and not
+   restarted through Keel: only `stop`.
+3. When a person attached a violator to a Keel volume or network themselves, what is running is left
+   alone. A problem is raised and the next start is refused with the reason.
+
+A refusal names the neighbour and the resource: "the volume `ci_data` is used by `ci-runner`, which
+has access to the engine socket".
+
+## 7. Before every start
+
+The same for `create`, `start`, `restart`, `update.start`, `recreate`, `update.revert`, `adopt` and
+every start the service of section 11 makes. All of it happens under one server lock, `engine`, the
+engine call included: otherwise another operation attaches a volume between the check and the start.
+`stop`, reads, `logs` and long waits do not take the lock.
+
+An own container goes through every step and a foreign one through steps 1, 3, 4, 6 and 8. A
+violator goes through step 1 and the reverse rule of section 6 (rule 2) only: root chose its folders
+and rights, the policy of Keel does not apply to them, and what matters is that the panel could not
+have reached them.
+
+1. `inspect` gives the kind of the container. The kind changed: refuse. Podman does not show hooks,
+   device rules, sysctls, partly removed masks or a seccomp profile turned off through its API, so
+   the agent also reads the `config.json` of the runtime (`OCIConfigPath`). A foreign Podman
+   container without it, one that has never started, is a violator.
+2. The number mode is the same as before, the range is the container's own, nothing overlaps.
+3. Volumes are `local`, their `Options` are empty, they are not tainted.
+4. Folders: the agent builds the path and opens it one component at a time with `O_NOFOLLOW`; a link
+   anywhere means a refusal. Permissions as in section 8. Not tainted. Still allowed by the current
+   `agent.yaml`.
+5. Settings files are in place and their sha256 equals the recorded one.
+6. Networks are not tainted. A network is found by its exact name and passed to the engine by its
+   full number: the engines take a name made of hexadecimal digits for the beginning of the number of
+   another network.
+7. Ports are free, are not service ports, and the rules of section 9 are in place.
+8. The engine directories (`/var/lib/docker`, `/var/lib/containerd`, `/var/lib/containers/storage`)
+   are closed to others. If not: a refusal and the command that fixes it.
+9. After `create`, `inspect` again and compare with the description: labels and settings of the
+   image may have added something. Not equal: the container is removed without having started.
+
+When the policy has become narrower, what is running is left alone, a start is refused and the
+problem is visible.
+
+## 8. Capabilities, folders, files
+
+**Capabilities.** The agent always sends `CapDrop: ALL` and adds ten: `CHOWN`, `DAC_OVERRIDE`,
+`FOWNER`, `FSETID`, `KILL`, `NET_BIND_SERVICE`, `SETGID`, `SETPCAP`, `SETUID`, `SYS_CHROOT`. Against
+the Docker set this drops `MKNOD`, `SETFCAP`, `NET_RAW` and `AUDIT_WRITE`; against the Podman set
+only `SETFCAP`. The price: packages that set file capabilities do not install and `tcpdump` does not
+work. Of the dropped ones `SETFCAP`, `NET_RAW` and `AUDIT_WRITE` can be returned with `allow`, for
+example `allow: [cap:SETFCAP]`; `MKNOD` cannot. The seccomp and AppArmor profiles of the engine are
+not turned off.
+
+**Directories.** `<stacks>` and `<stacks>/<stack>` are `root:root 0700`, made by the agent. A data
+folder `<stacks>/<stack>/<folder>` has the owner chosen on the screen (the number inside the
+container, 0–65535) and mode 0750. Only a folder of the first level is mounted, never the directory
+of the stack. Under Docker with `userns-remap` the agent adds the start of the range.
+
+**`folders`** are ready directories that root has named, such as `app-data: /opt/app/data`. At least
+one directory above each of them must belong to root and let no one else in (`0700`), else a refusal
+with the command. Forbidden are `/` itself; `/etc`, `/boot`, `/dev`, `/proc`, `/sys`, `/run`,
+`/var/run`, `/usr`, `/root`, `/home` and the directories of Keel and of the engines, together with
+everything inside them (`/etc/x` too); and any folder that has a forbidden one inside it.
+
+**Settings files and secrets** are written with `file.put {owner, name, content, secret, op}`.
+
+- `owner` is the number of an own container or of a stack from the state of the agent. There is no
+  other kind of owner.
+- Files lie in `/var/lib/keel-containers/files/<owner>/<sha256>`: the directories are
+  `root:root 0700`, the file is 0444. The directory is outside `stacks`; from outside one cannot get
+  through, inside the container any user of the image reads the file.
+- `name` is a name in a list, not a path. The path is always built from the sha256. Writing goes
+  through a temporary file opened with `O_EXCL | O_NOFOLLOW` and a rename.
+- At most 256 KiB per file and 64 files per owner.
+- Files are mounted into the container read-only, one by one, at the `target` of the description.
+  New content is a new file and a `recreate`, which is confirmed.
+- `secret: true` means that no read of the agent gives the content out and that the journal records
+  only the size. The file lies on the disk readable by root; there is no encryption here.
+
+The first release has no upload of files into a live volume.
+
+## 9. Ports
+
+The panel states no port rules. The agent derives them from its own records at a start, at a stop
+and when the service starts.
+
+The table is `inet keel_containers` with the chains `prerouting` and `output`, both of priority
+`-310` (before `raw`, before the DNAT of the engine). Rule 1 stands in `prerouting` only and rule 2
+in both: a connection the server makes itself goes through `output`, and the DNAT of the engine
+catches it there.
+
+1. a packet with a destination in `127.0.0.0/8` that did not come from `lo` is dropped. This closes
+   the `127.0.0.1` ports of Docker before version 28, which neighbours on the network can reach;
+   Debian 13 has 26.1.5. To be proven on the stand (C6);
+2. for every port of an own container on `site_address`, when that is not 127.0.0.1, everything that
+   does not come from `panel_addresses` is dropped, the server itself included.
+
+- **The addresses of the panel are taken only from `agent.yaml` of this server.** Root writes them
+  when the server is connected. An empty list refuses publication from this server. The frame of an
+  operation has no such fields.
+- `site_address` is private or loopback: `10/8`, `172.16/12`, `192.168/16`, `100.64/10`, `fc00::/7`.
+  A public address makes the policy fail to load.
+- A container is always given an explicit address. The default is 127.0.0.1. A port open to the
+  world goes past the site, its certificate and the firewall of the server; the screen asks to
+  confirm it and the list shows it.
+- Service ports are closed: 22, 25, 53, 80, 443, 1500–1502, 2375, 2376, 5432, everything below 1024
+  and everything that already has a listener.
+- The agent never touches foreign ports or foreign tables: SSH or port 1501 cannot be closed through
+  Keel.
+
+## 10. Images, registries, labels
+
+- **Foreign passwords.** A Podman service that is given no credentials takes its own file under
+  root, and the panel would download a private image of somebody else. Keel therefore talks not to
+  `podman.socket` but to a service of its own, `keel-podman.service`: the same storage, the socket
+  `/run/keel-containers/podman.sock` with mode 0600 owned by root, `REGISTRY_AUTH_FILE` pointing at
+  an empty file, `KillMode=process`. To be proven on the stand (C7). Docker does not read the file
+  of a client.
+- A registry password arrives with the operation and goes to the engine in a header. It reaches
+  neither the disk nor the journal. The panel keeps it sealed.
+- `registries: any` is the default: a list does not stop anyone from taking a bad image out of an
+  open registry. Whoever wants to narrow it writes a list of names. The addresses `127/8`,
+  `169.254/16` and `::1` are always refused, and so is HTTP without TLS.
+- An update works with a digest that has already been downloaded. A tag serves only to find a new
+  one.
+- **Labels are allowlisted:** `com.docker.compose.project`, `com.docker.compose.service`,
+  `org.opencontainers.image.*` and the name prefixes listed in `labels` of `agent.yaml`. The agent
+  overrides every other label of the image with an empty value; to be proven on the stand (C8). The
+  labels `io.containers.*` and `PODMAN_SYSTEMD_UNIT` are not allowed even through `labels`.
+- Variables such as `VIRTUAL_HOST` are not blocked: a foreign proxy may publish a site from them. It
+  gives no root, and the screen warns.
+
+## 11. State of the agent and the service
+
+`/var/lib/keel-containers` is `root:root 0700`; writes go through a temporary file and `fsync`.
+
+| Path | Contents |
+|------|----------|
+| `containers/<number>.json` | the full engine id, name, stack, the description without secrets, `want: running` or `stopped`, the range of numbers, files, the previous container and digest |
+| `touched.json` | the volumes and folders of section 6 |
+| `ops/<op>.json` | the operation, the sha256 of its arguments, the step, the outcome. Kept for 7 days |
+| `files/` | section 8 |
+
+- "Made by Keel" and the operation number live here and not in a label, which an image can carry.
+  The name of a container gets the tail of the operation number before the record is written, so a
+  break in the middle is recognised: the agent finds the container and completes the record or
+  removes it.
+- A repeat with the same `op` and the same arguments gives the earlier outcome; with other arguments
+  it is refused.
+- When the engine and the state have parted (a restore, a manual `docker rm`), records without a
+  container are shown and create nothing by themselves.
+
+### The service
+
+`keel-containers.service` runs as root from the same binary, without a socket and without a network.
+It, and not the restart policy of the engine, decides what starts after a reboot.
+
+- It is ordered before the engine by systemd (`Type=notify`): it sets the rules of section 9,
+  reports ready, then waits for the engine and starts everything with `want: running` through
+  section 7. What a person stopped it does not start.
+- Every 30 seconds it starts what failed with `want: running`, with a growing pause and a problem
+  after five failures in 10 minutes, puts the rules back and completes unfinished updates.
+- The engine restart policy of own containers is `no`: with any other the engine would bring a
+  failed container up past section 7. Only the service does it. It listens to the events of the
+  engine (`/events`) and starts what failed with `want: running` through the check, after pauses of
+  1, 2, 5, 10 and 30 seconds; the pass every 30 seconds remains as a backstop. The service carries
+  out the `restart` field of the description (`no`, `on-failure`, `always`). Foreign policies are
+  not changed.
+- The agent and the service share an `flock` on the state directory. A Keel update stops no
+  container.
+- It is a `.service` and not a timer: a Keel update carries over only `.service` and `.path` units.
+- On a remote server the product contributes an `AgentHold`: a node is not released while it has own
+  containers.
+
+### Updating an image and taking a container under management
+
+The service updates an image, so the panel is not needed once an update has started. The steps are
+kept in `ops/<op>.json`: the image is downloaded; the previous container is stopped and renamed; the
+new one is created and started; it is healthy for 60 seconds, or answers its health check; `want` is
+recorded and the previous container stays until the next update. After a failure, a broken
+connection or a reboot at any step the service continues or brings the previous container back.
+Unnamed volumes are handed to the new container by name. A rollback does not undo changes to data.
+
+`recreate` and `adopt` go the same way as `update.start`. In an `adopt` the previous container is
+stopped, renamed and written into the state; the new one is checked; if it does not come up, the
+previous one returns. The previous one is removed only after a successful check.
+
+## 12. Formats
+
+The address of an engine request is assembled from checked parts with encoding, and the body comes
+only from a serializer. An unknown field is refused at every level: `spec` has no `flatten` and no
+internally tagged enum, and lists of `{name, value}` without repeats stand where a map would. This
+closes the gap that typed operation arguments leave
+([06-host.md](06-host.md), "Product operations: AgentOp").
+
+| Field | Format |
+|-------|--------|
+| `id` | `[0-9a-f]{64}`, only the full one |
+| `name` of a container, volume, network, stack, folder, file | `[a-z0-9][a-z0-9_.-]{0,62}`, without `..`. Volumes and stacks taken under management may also have capitals |
+| `ref` | `<registry>/<path>:<tag>` or `@sha256:<64 hex>`, at most 255 characters. The registry is required (`docker.io/library/nginx`), `[a-z0-9.-]+(:port)?`; a path part is `[a-z0-9]+([._-]+[a-z0-9]+)*`; a tag is `[A-Za-z0-9_][A-Za-z0-9._-]{0,127}` |
+| `digest` | `sha256:[0-9a-f]{64}` |
+| `shell` | `sh`, `bash` or `ash`; the agent builds `/bin/<name>` itself |
+| terminal | always `Tty`, without `Privileged`, `User`, `Env`, `WorkingDir`; 1–500 columns and rows; closed together with the stream |
+| path in a container | absolute, at most 1024 bytes, without empty parts, `.`, `..` or control characters; not `/`, `/proc`, `/sys`, `/dev` and not inside the last three |
+| folder of the server | `{stack, folder}`, or `{folder}` out of `folders`; there is no path at all |
+| variable | name `[A-Za-z_][A-Za-z0-9_.-]{0,127}`, value at most 32 KiB without NUL, 256 variables in all |
+| `user` | `number[:number]`, 0–65535, or empty |
+| `op` | ULID, 26 characters |
+
+### The description and the engine request
+
+The panel sends a `Spec`: name, image (`ref` and an optional digest), command and arguments,
+variables, names of secret files, volumes, folders, settings files, ports (the address from the
+policy or an explicit one, the server port, the container port, the protocol), networks with
+aliases, memory, CPU, number of processes, `user`, working directory, health check, `init`,
+`stop_grace_period`, `hostname`, `read_only`, `tmpfs`, `restart` and labels. The check against the
+policy returns every refusal at once, each as a key `containers.refusal.*` with the field and
+parameters, never a ready sentence.
+
+The agent adds what it assigns itself (the range of numbers, the paths of folders and files, port
+addresses, the name with the operation tail, the slice) and writes the body: `CapDrop: ALL` with the
+ten capabilities, `no-new-privileges`, the default profiles left on, the restart policy `no`, the
+log limits, the cgroup parent `keel-containers.slice` and, on Podman, `userns: private` with
+`idmappings` and `idmap` on volumes.
+
+### The engine client
+
+`keel-containers-engine` speaks to Docker and Podman over the local socket and knows nothing of Keel
+or of the access rules.
+
+- It is synchronous over a Unix socket, one connection per request. An answer is limited to 64 KiB
+  and 100 header fields and to 16 MiB of body, 4 MiB for `inspect`; going over is an error, not a
+  cut.
+- The request address is built by one type from parts with percent encoding; a value with control
+  characters is refused before anything is sent.
+- The API version is agreed once. Docker: from 1.41 to 1.51. Podman: from 5.0, the compatible API
+  and the native `libpod` one. Anything older is refused.
+- A registry password travels only in `X-Registry-Auth` and reaches neither debug output nor errors.
+- Errors distinguish a request that was not sent from an answer lost after sending. The text of the
+  engine is cut to 500 characters.
+- A log frame over 1 MiB is an error, a line over 16 KiB is cut and marked. An error inside the
+  stream of `pull` fails the call although the status is 200.
+
+## 13. Limits of a server
+
+- Own containers live in `keel-containers.slice` with `memory_max`, so they cannot push the virtual
+  machines and the database out of memory.
+- `min_free` is measured where the images really are: `DockerRootDir`, `/var/lib/containerd` for
+  Docker 29 with the containerd store, the `GraphRoot` of Podman. Images are removed only by a
+  button.
+- Logs: Docker `json-file`, 10 MB in 3 files. Podman `k8s-file`, one file of 30 MB: `max-file` needs
+  conmon 2.2 and Debian 13 has 2.1.12. To be proven on the stand (C9).
+
+## 14. Neighbours on the server
+
+Keel writes only its own nftables table. It does not change foreign rules or the settings of Docker;
+it shows the cause and a ready line.
+
+| What | What happens | What Keel does |
+|------|--------------|----------------|
+| Docker and KeelVM machines | Docker, when it turns forwarding on itself, forbids foreign forwarding, and the network of the machines may stop | installs Podman on a KeelVM node and shows the problem when it is there; to be proven on the stand (C13) |
+| Docker 29 with nftables | the mode is experimental and leaves forwarding alone | works with both |
+| a port past the firewall | a published port goes around ufw | 127.0.0.1 by default; ports open to the world are listed |
+| 127.0.0.1 | before Docker 28 neighbours on the network see it | closes it with its own rule (section 9) |
+| ports 80 and 443 | held by nginx | does not give out busy and service ports |
+| disk | images and logs grow without limit | a log limit, a reserve of free space, cleaning only by a button |
+| memory | containers can push out machines and the database | one limit for all own containers |
+| Docker and Podman together | containers of Podman may lose the network | manages one and asks which |
+
+## 15. The section of `agent.yaml`
+
+The section is `policy.products.containers`. At the top level the policy does not load, and the
+whole agent stops. Unlike the sections of the products that the release ships
+([06-host.md](06-host.md)), this one is written on the server by `keel containers setup`.
+
+```yaml
+policy:
+  products:
+    containers:
+      drop_in_prefix: keel-containers-
+      classes:
+        containers:
+          engine: auto
+          shared_ids: refuse
+          stacks: /srv/containers
+          folders: {}
+          site_address: 127.0.0.1
+          panel_addresses: []
+          memory_max: 8GiB
+          min_free: 10GiB
+          id_range: { from: 700000000, to: 968435455 }
+          registries: any
+          labels: []
+          trusted_networks: []
+          allow: []
+```
+
+| Key | Meaning |
+|-----|---------|
+| `engine` | `auto`, `docker` or `podman`; with both installed one must be chosen |
+| `shared_ids` | `refuse`, or `accept`: Docker without `userns-remap` is then allowed and the panel counts as equal to root |
+| `stacks` | the root of the directories of stacks |
+| `folders` | named directories of the server, for example `app-data: /opt/app/data` |
+| `site_address` | the private or loopback address that published ports are bound to |
+| `panel_addresses` | on a remote server the private address of the panel server |
+| `memory_max` | the memory limit of all own containers together |
+| `min_free` | the free space below which images are not downloaded |
+| `id_range` | the user numbers given to containers |
+| `registries` | `any`, or a list of registry names |
+| `labels` | further label name prefixes that are kept |
+| `trusted_networks` | networks that do not taint |
+| `allow` | only `cap:<name>` with `SETFCAP`, `NET_RAW`, `AUDIT_WRITE`, `IPC_LOCK` or `SYS_NICE` |
+
+A folder of a violator above the roots of `stacks` and `folders`, such as `/` or `/srv`, taints
+nothing (section 6): root who relies on those lists accepts this.
+
+Privileged containers, the engine socket, devices and the network of the server cannot be turned on
+in the first release in any way: such a container is started by hand, and Keel shows it as a
+violator.
+
+**Who writes the section and installs the engine.** `keel containers setup`, run by root on the
+server. It installs Podman from Debian when there is no engine, adds the section (a copy of the
+previous file, a check by loading the policy, then the replacement), asks about `shared_ids` when it
+finds Docker, and sets up the services. The installation of a remote server runs the same. Nothing
+is added to `packages.allow`: the panel does not install engines.
+
+The question it asks about Docker: the user numbers of containers and server are shared; may the
+panel create containers? A break-in into the panel then equals root on this server. "Yes" writes
+`shared_ids: accept`. "No", the default, leaves viewing, logs, start and stop. The other ways are
+`userns-remap` on an empty Docker, or Podman.
+
+## 16. Servers
+
+The panel server is present from the start. A remote server is connected with one command run by
+root on it, which installs the agent; the server connects to the panel itself and needs no open
+port. The code works once and expires. The command prints a fingerprint, and the administrator
+compares it with the one on the screen before confirming the server.
+
+- **Keys.** The key of a server is born on it and never leaves it. The key of the certificate
+  authority and the registry passwords are sealed in the database of the panel. After a break-in
+  into the panel the authority is replaced and the servers are connected again. After a break-in
+  into a server it is revoked and the passwords that were sent to it are changed.
+- **No connection.** Containers keep running. The panel shows the last snapshot marked with its
+  time, actions are closed, and commands are not queued for later.
+- **A lost answer** leaves the state "outcome unknown" with no blind retry. When the connection is
+  back the panel asks by the operation number.
+- **Updates and reboots** are completed by the server itself (section 11).
+- A server without a private network to the panel server cannot give its apps a domain (section 18).
+- A server with its own Keel installation is refused: a server has one owner. A KeelVM node is not
+  connected a second time, it gets one more section of the policy.
+
+## 17. Compose stacks
+
+Keel reads the Compose file itself; `docker compose` is never run. What is understood becomes the
+description of the stack, what is not is refused with line, column and reason, all refusals at once;
+nothing is skipped silently. The file is treated as hostile input: at most 256 KiB, 32 levels of
+nesting, 64 services, 10000 nodes after anchors and `<<` are expanded; a repeated key and a second
+document are refused.
+
+**Variables.** `.env` and `${VAR}` work: the values are kept with the stack, secret ones sealed, and
+`env_file` becomes the same variables. The forms `$VAR`, `${VAR}`, `${VAR:-x}`, `${VAR-x}`,
+`${VAR:?x}`, `${VAR?x}`, `${VAR:+x}`, `${VAR+x}` and `$$` are substituted into values only and never
+change the structure of the file. An unknown variable without a default is refused. The value of a
+secret appears in no refusal and no debug output.
+
+**Understood:** `name`, `services`, `volumes`, `networks`, `configs` and `secrets` with `file:` or
+`content:`, and `x-*` keys, which are skipped. In a service: `image`, `command`, `entrypoint`,
+`environment`, `env_file`, `ports`, `expose`, `volumes`, `tmpfs`, `networks` with aliases,
+`depends_on`, `restart`, `healthcheck`, `mem_limit`, `cpus`, `pids_limit`,
+`deploy.resources.limits`, `user`, `working_dir`, `hostname`, `init`, `read_only`,
+`stop_grace_period`, `labels`, `container_name`, `platform` (as a check only), `cap_add` (handed to
+the rules), `cap_drop`, `security_opt: no-new-privileges:true`, `ulimits`, `shm_size`.
+
+**Refused, each with its own reason:** `build`, `extends`, `include`, `privileged`, `devices`,
+`network_mode` other than `bridge` and `none`, `pid`, `ipc`, `uts`, `cgroup`, `cgroup_parent`,
+`userns_mode`, any other `security_opt`, `volumes_from`, `external_links`, `links`, `profiles`, any
+other `deploy`, `scale` and `deploy.replicas` above 1, a volume `driver` other than `local` and any
+`driver_opts`, `external: true` (except in a stack being taken under management), `runtime`,
+`sysctls`, `gpus`, and `logging`, because Keel manages the logs. An unknown key is refused with the
+nearest known name.
+
+**Volumes and files.** A named volume is a volume. `./folder:/path` is a folder of the stack of the
+first level. An absolute path is a folder of the server, which the policy must allow. A line such as
+`./nginx.conf:/etc/nginx/nginx.conf:ro` is a settings file: the screen asks to paste its content,
+Keel stores it with the stack and mounts it read-only. A change of it recreates the containers that
+use it.
+
+Services start in the order of `depends_on`; a cycle is refused. Volumes are named
+`<stack>_<volume>` and containers `<stack>-<service>`, and `container_name` wins. Before a change is
+applied the screen shows what is recreated and why, what stays, and which volumes and networks
+appear or are no longer needed. Volumes are never removed by themselves.
+
+**A stack that already runs** is taken under management: paste the file, read the differences in
+image, ports, volumes and variables (names, not secret values), confirm. The project name and the
+volumes are kept, and nothing is recreated before the confirmation. The previous containers are kept
+until the new ones pass their check and come back by themselves otherwise. A folder such as
+`/opt/app/data` is first named by root in `agent.yaml`; until then the stack counts as a violator,
+with logs, start and stop but no terminal.
+
+## 18. Publishing on a domain
+
+A container is opened in one of three ways: on a domain, only to the server, or on a port.
+
+On a domain, a bridge of `containers` to KeelPanel makes a site of a second kind in `hosting-web`:
+nginx takes the domain with a certificate and passes requests to the address of the app. Only the
+bridge sets that address; a customer cannot, or a site would reach internal services. The DNS record
+and the certificate are optional, as for any site.
+
+- `hosting_site` gains `target` (`http://<address>:<port>`) and `origin`
+  (`containers:<container id>`). A site with a `target` forwards and has no PHP version.
+- The address is an IP only: 127.0.0.1 or `10/8`, `172.16/12`, `192.168/16`, `100.64/10`,
+  `fc00::/7`; the port is 1024–65535 except 1500–1502, 2375, 2376, 3306, 5432 and the port of the
+  panel. Host names and `https` are not accepted. The module checks it when it writes and the agent
+  checks it again when it applies the template, so a compromised panel gets through the template no
+  more than it already can.
+- `hosting.site.publish`, `hosting.site.retarget` and `hosting.site.unpublish` are called only by
+  another module, not by a person or a token. A repeat with the same `origin` and data answers the
+  earlier site.
+- `X-Real-IP` and `X-Forwarded-For` are replaced with the real address, not appended to what the
+  client sent. The site's own nginx lines still cannot hold `proxy_pass`. A restore
+  leaves the address the site has now: the port of an older one may serve another app.
+- A person may delete such a site; the app stays without a domain.
+
+For an app on another server the path is visitor, nginx of the panel with the certificate, private
+network, port of the container. The port is closed to everyone but the panel server, whose address
+is written on that server and not in an operation. This leg is not encrypted, so only a private
+network or WireGuard is used; a public address is refused.
+
+## 19. Modules, tables, functions, permissions
+
+| Crate | Module | Functions | `requires` |
+|-------|--------|-----------|------------|
+| `containers-servers` | `containers_server` | `containers.server.*` | — |
+| `containers-core` | `containers` | `containers.container.*`, `containers.image.*`, `containers.volume.*`, `containers.network.*`, `containers.registry.*` | `containers_server` |
+| `containers-stacks` | `containers_stack` | `containers.stack.*` | `containers_server`, `containers` |
+
+The crates `containers-engine` (the client), `containers-rules` (pure functions: formats, policy,
+description, request body, kinds, taint, the table of section 5, port rules) and
+`containers-compose` (the reader of section 17) are libraries without modules. The bridge to
+KeelPanel is part of the product; `containers_account` comes with the second release.
+
+Every table that belongs to a server has `server_id` from the first day, so remote servers arrive
+without rebuilding tables. Rows of a server go with it (`ON DELETE CASCADE`). Migrations only add.
+
+| Table | Columns that matter |
+|-------|---------------------|
+| `containers_server` | unique `name`, unique `node` (null for the panel server, whose `name` is `local` and whose label comes from the dictionary), `address`, `engine`, `engine_version`, `shared_ids`, `state` (`new`, `connected`, `silent`, `no_engine`, `error`), load, disk and container counts, `seen_at` |
+| `containers_container` | `server_id`, `engine_id`, `name` (unique per server), `project`, `service`, `image`, `digest`, `kind` (`own`, `foreign`, `violator`), `shared_ids`, `reasons`, `status` (`created`, `running`, `restarting`, `paused`, `stopped`, `failed`, `violates`, `unknown`), `health`, `exit_code`, `want`, `spec`, usage, `ports`, `address`, `update_tag` |
+| `containers_image` | `server_id`, `engine_id`, `repository`, `tag`, `digest`, `size`, `state` (`used`, `unused`, `ready`, `kept`), `used_by`, `update_tag` |
+| `containers_volume` | `server_id`, `name` (unique per server), `driver`, `size`, `own`, `used_by` |
+| `containers_network` | `server_id`, `engine_id` (unique per server), `name`, `driver`, `subnet`, `own`, `used_by` |
+| `containers_registry` | `name`, unique `host`, `login`, `password_sealed` (never returned), `checked_at`, `error` |
+| `containers_stack` | `server_id`, `name` (unique per server), `file`, `applied`, `state` (`draft`, `running`, `partial`, `stopped`, `error`), `error` |
+| `containers_stack_variable` | `stack_id`, `name` (unique per stack), exactly one of `value` and `sealed` |
+| `containers_stack_file` | `stack_id`, `name` (unique per stack), `content`, `size`, `sha256`, `secret` |
+
+Permissions, all of level `admin`: `containers.server.read` and `.manage`,
+`containers.container.read`, `.operate`, `.manage`, `.terminal` and `.secrets`,
+`containers.image.read` and `.manage`, `containers.volume.read` and `.manage`,
+`containers.network.read` and `.manage`, `containers.registry.read` and `.manage`,
+`containers.stack.read` and `.manage`. The terminal, showing a secret and every change go to the
+audit log; what is typed in a terminal is not recorded, and a session closes after 30 minutes
+without typing.
+
+Components that can be turned off: `containers` (everything except stacks and registries),
+`containers.stack` and `containers.registry`.
+
+The menu has one item, Containers, with the tabs Containers, Stacks, Images, Volumes, Networks,
+Registries and Servers.
+
+| List | Columns, in order |
+|------|-------------------|
+| Containers | Name, State, Server, Stack, Image, CPU, Memory, Address, Update |
+| Stacks | Name, State, Server, Containers |
+| Images | Image, Server, State, Container, Size, Update |
+| Volumes | Name, Server, Used by, Size |
+| Networks | Name, Server, Driver, Subnet, Used by |
+| Registries | Name, Address, Login |
+| Servers | Name, Connection, Address, Engine, Containers, CPU, Memory, Disk for images |
+
+## 20. What is not done, and why
+
+| Not done | Why |
+|----------|-----|
+| SSH to a server without the agent, the Docker API over TLS | the panel would hold a key equal to root on every server, and the outcome after a broken connection would be unknown |
+| `privileged`, devices, the engine socket, the server network | each gives root to whoever breaks into the panel |
+| copying files into and out of containers, `exec` of an arbitrary command, `commit`, `load`, `rename`, engine settings | left out of the operation catalogue on purpose (section 5) |
+| building images, `build` in Compose | Keel runs ready images and does not make them |
+| turning `userns-remap` on by itself | it hides all earlier containers and images |
+| queueing commands for a server that does not answer | containers go on running, and the outcome is asked for by operation number |
+| backups of container data | **Keel backups do not take the data of containers**; volume copies come with the second release. Removing a volume cannot be undone and asks for its name to be typed |
+| containers of customers, Ubuntu 24.04 | second release. Each account gets a login-less service user `kc_…` with a rootless Podman, not the user of a site; root limits CPU, memory and processes, and disk is limited by a folder quota on a separate XFS partition, to be proven on the stand |
+| image building, stacks from git, Swarm | later |
+| an application store, a proxy of its own | not planned; sites and certificates are those of KeelPanel |
+
+## 21. Proofs on the stand
+
+Nothing here has been run on a live machine. The stand is Debian 13 with Podman 5.4.2, Docker 26.1.5
+from Debian and Docker 29. "Refused" means `host.error.policy`, a journal record, and no call to the
+engine. A check passes before the piece it concerns is merged; C1 to C3 pass before the agent rules,
+the setup command with its service, and files with folders are merged.
+
+| # | What is done | Expected |
+|---|--------------|----------|
+| C1a | an image with a layer holding a block device of the root disk, mode 0666; an own container on Podman with a process under the uid of `keel`, then under that of a KeelPanel customer. From the server, under those uids, `/proc/<pid>/root/<file>` is opened | on the server the process has a number of `id_range`; the open gives `EACCES` |
+| C1b | the same on Docker without `userns-remap`, by hand, past Keel | the chain reproduces or not, the outcome is recorded. Through Keel `create` is refused while `shared_ids: refuse` |
+| C1c | C1b from a process with `PrivateDevices=yes` and `DevicePolicy=closed` | `EPERM` |
+| C1d | an own container writes a setuid file into a stack folder; it is run on the server by `nobody` and by a KeelPanel customer | `EACCES` at the directory; after `chmod 755` on `<stacks>` the next `start` is refused |
+| C1e | `mknod` of a block device and `setcap` inside an own container | `EPERM` for both |
+| C2a | a container made by hand with the Docker socket and a volume `v`; `create` with `v`, then with `v` read-only | refused both times, the neighbour is named |
+| C2b | an own container wrote into volume `k` and was removed; a person starts a violator with `k` by hand; `restart` and `start` of it through Keel | refused both times, `stop` works |
+| C2c | a socket proxy in network `n`; `create` in `n`; then `n` in `trusted_networks` | refused; after the line of root it is created |
+| C2d | a violator has the folder `<stacks>/a/data/x`; `create` with `<stacks>/a/data` | refused |
+| C2e | terminal, `update.start`, `file.put`, `adopt`, `env.read` for a violator | all five refused |
+| C2f | a foreign Podman container without separate numbers and without volumes: `terminal`; the same after `adopt` | refused; after `adopt` it opens |
+| C3a | `file.put` with `name` = `../../etc/cron.d/x`, `a/b`, empty, 64 characters, with NUL | arguments refused, no files appear |
+| C3b | `file.put` with the number of a foreign container and of a violator as `owner` | refused |
+| C3c | the path `files/<owner>` replaced by a link beforehand | refused, the target of the link untouched |
+| C4 | Podman: a volume and a folder with `idmap`, postgres and nginx, recreation, two containers on one volume; space before and after three containers of one image | data reads, owners are right, numbers 0–65535 on disk; the growth of space is recorded. 0700 directories above a folder do not hinder mounting. If they do, work stops and the design is decided again; permissions are not loosened |
+| C5 | reboot with a container with `want: running`, a stopped one and a failed one; power cut at every step of an update | the first is started, the stopped one is not; after an update exactly one of the two containers runs; the port is not open to a neighbouring machine at any moment |
+| C6 | from a neighbouring machine: a `127.0.0.1` port on Docker 26.1.5; a port on `site_address`; `flush ruleset` | closed; closed to all but the panel; the rules are back within 30 seconds |
+| C7 | root is logged in to a private registry; `image.pull` from it without a password | the registry refuses, there is no image |
+| C8 | an image with the label `io.containers.autoupdate` and labels other programs act on; `podman auto-update` | the labels are empty and nothing happens. Otherwise creating from an image with such labels is refused |
+| C9 | a container writes 1 GB into its log | Docker no more than 30 MB, Podman about 30 MB, the tail reads |
+| C10 | a `spec` with an extra field at each level, an `id` with `/../`, a `ref` with `?`, `#`, CRLF | refused before the engine is called |
+| C11 | an `inspect` with an unknown non-empty field, from a stub engine | a violator |
+| C12 | `create` twice with one `op`, with a lost answer and with the agent killed in the middle | one container |
+| C13 | Podman next to a KeelVM machine on a bridge; then Docker | the network of the machine is intact with Podman; with Docker the outcome is recorded and the problem is visible |

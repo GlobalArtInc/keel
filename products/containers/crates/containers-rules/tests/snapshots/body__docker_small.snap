@@ -1,0 +1,65 @@
+---
+source: products/containers/crates/containers-rules/tests/body.rs
+expression: "body::docker(&prepared)"
+---
+{
+  "Image": "docker.io/library/ghost@sha256:4f1c09e2a92e4f1c09e2a92e4f1c09e2a92e4f1c09e2a92e4f1c09e2a92eabcd",
+  "Env": [],
+  "Labels": {
+    "com.example.kept": "",
+    "io.containers.autoupdate": "",
+    "scheduler.enabled": ""
+  },
+  "Tty": false,
+  "OpenStdin": false,
+  "ExposedPorts": {},
+  "HostConfig": {
+    "Privileged": false,
+    "CapDrop": [
+      "ALL"
+    ],
+    "CapAdd": [
+      "CHOWN",
+      "DAC_OVERRIDE",
+      "FOWNER",
+      "FSETID",
+      "KILL",
+      "NET_BIND_SERVICE",
+      "SETGID",
+      "SETPCAP",
+      "SETUID",
+      "SYS_CHROOT"
+    ],
+    "SecurityOpt": [
+      "no-new-privileges"
+    ],
+    "ReadonlyRootfs": false,
+    "PidMode": "",
+    "UTSMode": "",
+    "UsernsMode": "",
+    "IpcMode": "private",
+    "CgroupnsMode": "private",
+    "CgroupParent": "keel-containers.slice",
+    "RestartPolicy": {
+      "Name": "no"
+    },
+    "AutoRemove": false,
+    "PublishAllPorts": false,
+    "Init": false,
+    "LogConfig": {
+      "Type": "json-file",
+      "Config": {
+        "max-size": "10m",
+        "max-file": "3"
+      }
+    },
+    "PidsLimit": 2048,
+    "Ulimits": [],
+    "Mounts": [],
+    "PortBindings": {},
+    "NetworkMode": "none"
+  },
+  "NetworkingConfig": {
+    "EndpointsConfig": {}
+  }
+}
