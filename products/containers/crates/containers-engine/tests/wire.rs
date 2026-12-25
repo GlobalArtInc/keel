@@ -315,9 +315,9 @@ fn a_network_of_podman_has_its_real_name_and_interface() {
     assert_eq!(
         named,
         [
-            ("podman", Some("podman0")),
             ("keel-test-a", Some("podman1")),
             ("keel-test-m", None),
+            ("podman", Some("podman0")),
         ]
     );
     assert!(
@@ -331,7 +331,7 @@ fn a_network_of_podman_has_its_real_name_and_interface() {
             .starts_with("GET /v5.0.0/libpod/networks/keel-test-a/json HTTP/1.1\r\n")
     );
     let network = inspect.typed;
-    assert_eq!(network.id, listed[1].id);
+    assert_eq!(network.id, listed[0].id);
     assert_eq!(network.interface.as_deref(), Some("podman1"));
     assert_eq!(network.labels["keel"], "1");
     let members: Vec<_> = network.containers.values().collect();
@@ -357,16 +357,16 @@ fn a_network_of_docker_has_an_interface_only_when_the_engine_names_it() {
     assert_eq!(
         list(&said),
         [
+            named("keel-test-b", Some("keelb0")),
             named("none", None),
             named("host", None),
             named("bridge", Some("docker0")),
             named("keel-test-a", None),
-            named("keel-test-b", Some("keelb0")),
         ]
     );
     for hostile in ["", "..", "../../etc", "a b", "a\n", "sixteen-letters-"] {
-        said[4]["Options"]["com.docker.network.bridge.name"] = hostile.into();
-        assert_eq!(list(&said)[4], named("keel-test-b", None), "{hostile:?}");
+        said[0]["Options"]["com.docker.network.bridge.name"] = hostile.into();
+        assert_eq!(list(&said)[0], named("keel-test-b", None), "{hostile:?}");
     }
 }
 

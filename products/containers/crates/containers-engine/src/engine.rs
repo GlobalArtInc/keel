@@ -260,12 +260,17 @@ struct SaidPodmanInfo {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum PodmanRegistry {
-    Search(Vec<String>),
+    #[serde(deserialize_with = "a_list_of_names")]
+    Search(()),
     #[serde(rename_all = "PascalCase")]
     Configured {
         insecure: Option<bool>,
         mirrors: Option<Vec<PodmanMirror>>,
     },
+}
+
+fn a_list_of_names<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
+    Vec::<String>::deserialize(deserializer).map(drop)
 }
 
 #[derive(Deserialize)]
