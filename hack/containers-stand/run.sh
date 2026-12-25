@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+
+ENGINES="podman docker-deb docker-29 both"
+IMAGE=debian-13-genericcloud-amd64.qcow2
+BASE_URL=${STAND_BASE_URL:-https://cloud.debian.org/images/cloud/trixie/latest}
+CACHE=${STAND_CACHE:-$PWD/.cache}
+SSH_PORT=${STAND_SSH_PORT:-2222}
+DISK=${STAND_DISK:-24G}
+MEM=${STAND_MEM:-4096}
+CPUS=${STAND_CPUS:-2}
+BOOT_WAIT=${STAND_BOOT_WAIT:-300}
+
+usage() {
+  cat <<EOF
+usage: hack/containers-stand/run.sh <engine>
+
+  engine is one of: $ENGINES
+
+Learns, on a live throwaway machine, the facts the container agent is designed
+around: whether the separation of containers from the server holds and whether
+Podman behaves as planned. It boots a Debian 13 cloud image
+($IMAGE, verified against SHA512SUMS and cached under
+$CACHE) inside QEMU with KVM, $CPUS cores and $MEM MiB, reachable only over a
+one-time SSH key created for this run and forwarded to 127.0.0.1:$SSH_PORT. It
+copies this directory in, installs the named engine, runs every file under
+checks/ as root, and collects their logs and inspect snapshots.
+
+Each check prints result lines
+
+  ok|FAIL|note <number> <what> — <fact>
+
+and writes its raw facts to its own log. A FAIL is a broken protection promise
+and turns the job red. A note is an expected observation that is not a promise,
+for instance "the escape chain reproduces on Docker without userns-remap".
+
+Output goes to \$STAND_OUT (default a temporary directory): results.md for the
+step summary, logs/ and inspect/ for the artifact. Nothing outside the
+throwaway machine is touched; the stand protects Keel's own product.
+EOF
+}
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'run.sh: %s\n' "$1" >&2; exit 1; }
+
+engine=${1:-}
+case "$engine" in
+  -h|--help) usage; exit 0 ;;
+  --fetch) ;;
+  podman|docker-deb|docker-29|both) ;;
+  *) usage >&2; exit 2 ;;
+esac
+
+OUT=${STAND_OUT:-$(mktemp -d)}
+WORK=$(mktemp -d)
+KEY=$WORK/id_ed25519
+SEED=$WORK/seed.img
+OVERLAY=$WORK/disk.qcow2
+SERIAL=$WORK/serial.log
+PIDFILE=$WORK/qemu.pid
+mkdir -p "$OUT" "$CACHE"
+
+SSH_OPTS=(-i "$KEY" -p "$SSH_PORT"
+  -o StrictHostKeyChecking=no
+  -o UserKnownHostsFile=/dev/null
+  -o LogLevel=ERROR
+  -o ConnectTimeout=10)
+
+cleanup() {
+  if [ -f "$PIDFILE" ]; then
+    local pid
+    pid=$(cat "$PIDFILE" 2>/dev/null || true)
+    [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
+  fi
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+fetch_image() {
+  local sums=$CACHE/SHA512SUMS
+  if [ ! -f "$CACHE/$IMAGE" ] || [ ! -f "$sums" ]; then
+    say "fetching $IMAGE and SHA512SUMS"
+    curl -fsSL -o "$sums" "$BASE_URL/SHA512SUMS"
+    curl -fsSL -o "$CACHE/$IMAGE" "$BASE_URL/$IMAGE"
+  fi
+  say "verifying $IMAGE against SHA512SUMS"
+  ( cd "$CACHE" && grep "  $IMAGE\$" SHA512SUMS | sha512sum -c - ) \
+    || die "checksum of $IMAGE does not match SHA512SUMS"
+}
+
+make_seed() {
+  ssh-keygen -q -t ed25519 -N '' -C stand -f "$KEY"
+  local pub
+  pub=$(cat "$KEY.pub")
+  cat >"$WORK/user-data" <<EOF
+#cloud-config
+disable_root: false
+ssh_pwauth: false
+users:
+  - name: root
+    ssh_authorized_keys:
+      - $pub
+EOF
+  printf 'instance-id: stand\nlocal-hostname: stand\n' >"$WORK/meta-data"
+  cloud-localds "$SEED" "$WORK/user-data" "$WORK/meta-data"
+}
+
+boot() {
+  qemu-img create -q -f qcow2 -b "$CACHE/$IMAGE" -F qcow2 "$OVERLAY" "$DISK"
+  qemu-system-x86_64 \
+    -machine q35,accel=kvm -cpu host -smp "$CPUS" -m "$MEM" \
+    -nographic -serial "file:$SERIAL" -display none \
+    -drive "if=virtio,file=$OVERLAY,format=qcow2" \
+    -drive "if=virtio,file=$SEED,format=raw" \
+    -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22" \
+    -device virtio-net-pci,netdev=n0 \
+    -pidfile "$PIDFILE" &
+}
+
+wait_ssh() {
+  local deadline=$((SECONDS + BOOT_WAIT))
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    if ssh "${SSH_OPTS[@]}" root@127.0.0.1 true 2>/dev/null; then
+      say "the machine answers over SSH"
+      return 0
+    fi
+    sleep 5
+  done
+  say "---- serial log tail ----"
+  tail -n 60 "$SERIAL" || true
+  die "the machine did not answer over SSH within ${BOOT_WAIT}s"
+}
+
+run_inside() {
+  tar -C "$PWD" -cf - . | ssh "${SSH_OPTS[@]}" root@127.0.0.1 \
+    'rm -rf /root/stand && mkdir -p /root/stand && tar -C /root/stand -xf -'
+  ssh "${SSH_OPTS[@]}" root@127.0.0.1 \
+    "bash /root/stand/inside.sh $engine" 2>&1 | tee "$OUT/transcript.log"
+  ssh "${SSH_OPTS[@]}" root@127.0.0.1 \
+    'tar -C /root/stand/out -cf - .' | tar -C "$OUT" -xf -
+}
+
+render() {
+  local results=$OUT/results.txt md=$OUT/results.md
+  [ -f "$results" ] || die "the machine produced no results"
+  local total ok note failc
+  total=$(grep -cE '^(ok|FAIL|note) ' "$results" || true)
+  ok=$(grep -cE '^ok ' "$results" || true)
+  note=$(grep -cE '^note ' "$results" || true)
+  failc=$(grep -cE '^FAIL ' "$results" || true)
+  {
+    printf '# Containers stand: %s\n\n' "$engine"
+    printf '%s results — %s ok, %s note, **%s FAIL**\n\n' \
+      "$total" "$ok" "$note" "$failc"
+    printf '| status | number | what | fact |\n|---|---|---|---|\n'
+    sed -E 's/^(ok|FAIL|note) ([^ ]+) (.*) — (.*)$/| \1 | \2 | \3 | \4 |/' "$results"
+    printf '\n'
+    if [ "$failc" -gt 0 ]; then
+      printf '## Broken promises\n\n'
+      grep -E '^FAIL ' "$results" | sed -E 's/^/- /'
+    fi
+  } >"$md"
+  cat "$md"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    cat "$md" >>"$GITHUB_STEP_SUMMARY"
+  fi
+  [ "$failc" -eq 0 ] || die "$failc protection promise(s) broke on $engine"
+}
+
+if [ "$engine" = --fetch ]; then
+  fetch_image
+  say "the image is cached under $CACHE"
+  exit 0
+fi
+
+command -v qemu-system-x86_64 >/dev/null || die "qemu-system-x86_64 is missing"
+command -v cloud-localds >/dev/null || die "cloud-localds is missing (cloud-image-utils)"
+[ -e /dev/kvm ] || die "/dev/kvm is missing; this runner has no nested virtualisation"
+
+fetch_image
+make_seed
+boot
+wait_ssh
+run_inside
+render
+say "the stand finished for $engine; results in $OUT"
