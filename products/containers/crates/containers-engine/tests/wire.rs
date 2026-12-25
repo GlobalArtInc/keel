@@ -397,8 +397,9 @@ fn unknown_insecure_registries_are_told_from_none() {
         docker(|_| {}).insecure_registries,
         told(&["registry.test:5000", "10.20.0.0/16", "127.0.0.0/8"])
     );
-    let unknown: [Edit; 4] = [
+    let unknown: [Edit; 5] = [
         |said| *said = json!(null),
+        |said| drop(said.as_object_mut().expect("an object").remove("Mirrors")),
         |said| said["IndexConfigs"] = json!(null),
         |said| said["InsecureRegistryCIDRs"] = json!(null),
         |said| said["IndexConfigs"]["docker.io"] = json!({}),
@@ -420,6 +421,59 @@ fn unknown_insecure_registries_are_told_from_none() {
     ];
     for edit in unknown {
         assert_eq!(podman(edit).insecure_registries, None);
+    }
+}
+
+#[test]
+fn a_mirror_without_a_verified_certificate_makes_docker_hub_insecure() {
+    let recorded = include_str!("answers/docker-26.1.4/registries.json");
+    let hub_is_insecure = |mirrors: &[&str], range: &str| {
+        let mut registries: serde_json::Value = serde_json::from_str(recorded).expect("JSON");
+        registries["Mirrors"] = json!(mirrors);
+        registries["InsecureRegistryCIDRs"] = json!([range, "::1/128", "127.0.0.0/8"]);
+        let said = json!({ "DockerRootDir": "/", "MemTotal": 1, "RegistryConfig": registries });
+        let (_fake, engine) = Fake::docker(vec![sized("200 OK", &said)]);
+        let info = engine.info(QUICK).expect("the information");
+        let insecure = info.insecure_registries.expect("a known list");
+        insecure.iter().any(|name| name == "docker.io")
+    };
+    let loopback = "127.0.0.0/8";
+    let secure = [
+        "https://mirror.test/",
+        "HTTPS://mirror.test:5000/hub/",
+        "https://[fd00::1]:5000/",
+        "https://registry.test/",
+    ];
+    assert!(!hub_is_insecure(&secure, loopback));
+    for mirror in [
+        "http://mirror.test/",
+        "HTTP://mirror.test/",
+        "mirror.test:5000",
+        "https://",
+        "https://mirror.test:port/",
+        "https://mirror test/",
+        "",
+        "https://registry.test:5000/",
+        "https://127.0.0.1:5000/",
+    ] {
+        assert!(
+            hub_is_insecure(&[secure[0], mirror], loopback),
+            "{mirror:?}"
+        );
+    }
+    for (mirror, range, insecure) in [
+        ("https://10.20.255.1:5000/", "10.20.0.0/16", true),
+        ("https://10.21.0.1:5000/", "10.20.0.0/16", false),
+        ("https://[fd00::1]/", "fd00::/8", true),
+        ("https://[fd00::1]/", "10.20.0.0/16", false),
+        ("https://mirror.test/", "10.20.0.0/16", true),
+        ("https://10.21.0.1/", "10.20.0.0", true),
+    ] {
+        assert_eq!(
+            hub_is_insecure(&[mirror], range),
+            insecure,
+            "{mirror} {range}"
+        );
     }
 }
 

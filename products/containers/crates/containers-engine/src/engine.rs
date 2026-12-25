@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 use std::fmt;
+use std::net::{IpAddr, Ipv6Addr};
 use std::ops::ControlFlow;
 use std::path::{Path as FilePath, PathBuf};
 use std::time::SystemTime;
 
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use crate::containers::Containers;
@@ -24,6 +25,7 @@ use crate::wire::{Patience, Timeouts};
 const OLDEST_API: ApiVersion = ApiVersion::new(1, 41);
 const NEWEST_API: ApiVersion = ApiVersion::new(1, 51);
 const OLDEST_PODMAN: u32 = 5;
+const DOCKER_HUB: &str = "docker.io";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -135,6 +137,14 @@ struct DockerRegistries {
     index_configs: Option<BTreeMap<String, DockerRegistry>>,
     #[serde(rename = "InsecureRegistryCIDRs")]
     insecure_ranges: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "none_when_null")]
+    mirrors: Option<Vec<String>>,
+}
+
+fn none_when_null<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    or_default(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -145,14 +155,99 @@ struct DockerRegistry {
 
 impl DockerRegistries {
     fn insecure(self) -> Option<Vec<String>> {
+        let mirrors = self.mirrors?;
+        let ranges = self.insecure_ranges?;
         let mut found = Vec::new();
         for (name, registry) in self.index_configs? {
             if !registry.secure? {
-                found.push(plain(&name));
+                found.push(name);
             }
         }
-        found.extend(self.insecure_ranges?.iter().map(|range| plain(range)));
-        Some(found)
+        let verified = mirrors
+            .iter()
+            .all(|mirror| is_verified(mirror, &found, &ranges));
+        if !verified && !found.iter().any(|name| name == DOCKER_HUB) {
+            found.push(DOCKER_HUB.to_owned());
+        }
+        found.extend(ranges);
+        Some(found.iter().map(|name| plain(name)).collect())
+    }
+}
+
+fn is_verified(mirror: &str, insecure: &[String], ranges: &[String]) -> bool {
+    let Some((address, host)) = tls_address(mirror) else {
+        return false;
+    };
+    let in_reach = |range: &String| match (Range::parse(range), host) {
+        (None, _) => true,
+        (Some(range), Host::Ip(ip)) => range.contains(ip),
+        (Some(range), Host::Name) => !range.is_loopback(),
+    };
+    !insecure.iter().any(|name| name == address) && !ranges.iter().any(in_reach)
+}
+
+#[derive(Clone, Copy)]
+enum Host {
+    Name,
+    Ip(IpAddr),
+}
+
+fn tls_address(mirror: &str) -> Option<(&str, Host)> {
+    let (scheme, rest) = mirror.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("https") {
+        return None;
+    }
+    let address = rest.split('/').next()?;
+    let (host, port) = match address.rsplit_once(':') {
+        Some((host, port)) if !port.ends_with(']') => (host, Some(port)),
+        _ => (address, None),
+    };
+    if port.is_some_and(|port| port.parse::<u16>().is_err()) {
+        return None;
+    }
+    if let Some(ip) = host.strip_prefix('[') {
+        let ip: Ipv6Addr = ip.strip_suffix(']')?.parse().ok()?;
+        return Some((address, Host::Ip(ip.to_canonical())));
+    }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return Some((address, Host::Ip(ip)));
+    }
+    let is_name = !host.is_empty()
+        && host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b".-_".contains(&byte));
+    is_name.then_some((address, Host::Name))
+}
+
+struct Range {
+    base: IpAddr,
+    length: u32,
+}
+
+impl Range {
+    fn parse(text: &str) -> Option<Self> {
+        let (base, length) = text.split_once('/')?;
+        let base: IpAddr = base.parse().ok()?;
+        let length: u32 = length.parse().ok()?;
+        let longest = if base.is_ipv4() { 32 } else { 128 };
+        (base == base.to_canonical() && length <= longest).then_some(Self { base, length })
+    }
+
+    fn contains(&self, ip: IpAddr) -> bool {
+        match (self.base, ip) {
+            (IpAddr::V4(base), IpAddr::V4(ip)) => {
+                (u32::from(base) ^ u32::from(ip)).leading_zeros() >= self.length
+            }
+            (IpAddr::V6(base), IpAddr::V6(ip)) => {
+                (u128::from(base) ^ u128::from(ip)).leading_zeros() >= self.length
+            }
+            _ => false,
+        }
+    }
+
+    fn is_loopback(&self) -> bool {
+        let shortest = if self.base.is_ipv4() { 8 } else { 128 };
+        self.base.is_loopback() && self.length >= shortest
     }
 }
 
