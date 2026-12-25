@@ -1,5 +1,6 @@
 pub mod boot;
 pub mod check;
+pub mod decode;
 pub mod descriptor;
 pub mod envelope;
 pub mod event;
@@ -22,6 +23,7 @@ pub use boot::{
     WidgetQuery, WidgetSeries,
 };
 pub use check::{Check, quote_text};
+pub use decode::without_value;
 pub use descriptor::{
     Access, CheckBy, Control, DESCRIPTOR_VERSION, Descriptor, FileAttrs, IDEMPOTENCY_KEY_MAX_LEN,
     Idempotency, KeelAttrs, Kind, MemberAccess, Mode, POST_ONLY, UiAttrs, X_KEEL, X_UI,

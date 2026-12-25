@@ -174,9 +174,9 @@ impl<'a> Template<'a> {
     pub fn vars(mut self, vars: &impl Serialize) -> Self {
         self.vars = match serde_json::to_value(vars) {
             Ok(Value::Object(map)) => Ok(map),
-            Ok(other) => Err(failure(
+            Ok(_) => Err(failure(
                 ERROR_ARGS,
-                format!("the variables of {} are not an object: {other}", self.id),
+                format!("the variables of {} are not an object", self.id),
             )),
             Err(error) => Err(failure(ERROR_ARGS, error)),
         };
@@ -262,12 +262,16 @@ mod tests {
         assert_eq!(missing.key(), "host.error.args");
         let scalar = host
             .template("bind/zone.j2")
-            .vars(&3)
+            .vars(&"hunter2")
             .dest("zones", "keel-dns-a.org.zone")
             .apply()
             .await
             .unwrap_err();
         assert_eq!(scalar.key(), "host.error.args");
+        assert_eq!(
+            scalar.params()["detail"],
+            "the variables of bind/zone.j2 are not an object"
+        );
         assert_eq!(
             recorder.calls(),
             [(

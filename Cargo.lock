@@ -2465,6 +2465,7 @@ version = "0.7.0-rc.9"
 dependencies = [
  "keel-kernel",
  "keel-sdk",
+ "keel-types",
  "minijinja",
  "nix",
  "proptest",

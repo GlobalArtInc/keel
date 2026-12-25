@@ -8,6 +8,7 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+keel-types = { workspace = true }
 minijinja = { workspace = true }
 nix = { workspace = true }
 rustix = { workspace = true }

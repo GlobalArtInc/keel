@@ -2,6 +2,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use keel_types::without_value;
 use schemars::{JsonSchema, Schema, schema_for};
 use serde::Serialize;
 use serde::de::{
@@ -69,7 +70,7 @@ impl AgentOp {
     {
         let erased = move |scope: &dyn AgentScope, args: Value| {
             let args = A::deserialize(Strict(&args))
-                .map_err(|error| AgentOpError::new(ERROR_ARGS, error.to_string()))?;
+                .map_err(|error| AgentOpError::new(ERROR_ARGS, without_value(&error)))?;
             let result = handler(scope, args)?;
             serde_json::to_value(result)
                 .map_err(|error| AgentOpError::new(ERROR_RESULT, error.to_string()))
@@ -540,7 +541,7 @@ mod tests {
         let error = op
             .run(&scope, json!({ "name": 5, "pins": [] }))
             .unwrap_err();
-        assert!(error.detail().contains("invalid type"), "{error}");
+        assert_eq!(error.detail(), "invalid type, expected a string");
     }
 
     #[test]

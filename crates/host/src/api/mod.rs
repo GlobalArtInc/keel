@@ -6,6 +6,7 @@ mod system;
 use keel_sdk::prelude::*;
 use keel_sdk::serde::de::DeserializeOwned;
 use keel_sdk::serde_json;
+use keel_sdk::types::without_value;
 
 use crate::frame::{ERROR_ARGS, ERROR_FRAME, failure};
 
@@ -145,7 +146,8 @@ impl Host<'_> {
 
     async fn call<R: DeserializeOwned>(&self, op: &str, args: Value) -> Result<R> {
         let data = self.executor.execute(&self.origin, op, args).await?;
-        serde_json::from_value(data).map_err(|error| failure(ERROR_FRAME, format!("{op}: {error}")))
+        serde_json::from_value(data)
+            .map_err(|error| failure(ERROR_FRAME, format!("{op}: {}", without_value(&error))))
     }
 }
 
@@ -215,7 +217,7 @@ mod tests {
             json!({ "output": "done\n" }),
             json!({ "bytes": 5 }),
             json!({ "lines": 3 }),
-            json!({ "unexpected": true }),
+            json!({ "lines": "hunter2" }),
         ]);
         let executor: &dyn HostExecutor = &recorder;
         let host = executor.on(origin());
@@ -246,6 +248,10 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.key(), "host.error.frame");
+        assert_eq!(
+            error.params()["detail"],
+            "note.digest.stat: invalid type, expected usize"
+        );
         assert_eq!(
             recorder.calls(),
             [

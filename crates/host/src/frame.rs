@@ -1,6 +1,6 @@
 use keel_sdk::serde::{Deserialize, Serialize};
 use keel_sdk::serde_json::{self, Value};
-use keel_sdk::types::ErrorCode;
+use keel_sdk::types::{ErrorCode, without_value};
 use keel_sdk::{KeelError, Result};
 
 use crate::api::Origin;
@@ -71,8 +71,8 @@ pub(crate) fn request(id: u64, origin: &Origin, op: &str, args: Value) -> Result
 }
 
 pub(crate) fn answer(id: u64, line: &[u8]) -> Result<Value> {
-    let answer: Answer =
-        serde_json::from_slice(line).map_err(|error| failure(ERROR_FRAME, error))?;
+    let answer: Answer = serde_json::from_slice(line)
+        .map_err(|error| failure(ERROR_FRAME, without_value(&error)))?;
     if answer.id != id {
         return Err(failure(
             ERROR_FRAME,
@@ -163,6 +163,8 @@ mod tests {
             answer(5, b"not json").unwrap_err().code(),
             ErrorCode::Internal
         );
+        let unfit = answer(5, br#"{"id":5,"ok":"hunter2"}"#).unwrap_err();
+        assert_eq!(unfit.params()[DETAIL], "invalid type, expected a boolean");
         assert_eq!(
             answer(6, br#"{"id":6,"ok":false}"#).unwrap_err().key(),
             ERROR_FRAME

@@ -22,6 +22,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use keel_types::without_value;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -304,7 +305,7 @@ fn parse<T: DeserializeOwned>(value: &Value) -> Result<T, Failure> {
     } else {
         value.clone()
     };
-    serde_json::from_value(value).map_err(|error| Failure::args(error.to_string()))
+    serde_json::from_value(value).map_err(|error| Failure::args(without_value(&error)))
 }
 
 impl Call<'_> {
@@ -582,6 +583,36 @@ fn parse_mode(text: &str, limit: u32) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_of_the_arguments_does_not_repeat_the_value_that_was_sent() {
+        #[derive(Debug, Deserialize)]
+        #[allow(dead_code)]
+        struct Args {
+            count: u32,
+            access: Option<Mark>,
+        }
+        #[derive(Debug, Deserialize)]
+        enum Mark {
+            On,
+            Off,
+        }
+        let secret = "hunter2, expected hunter2";
+        for (sent, expected) in [
+            (json!({ "count": secret }), "invalid type, expected u32"),
+            (
+                json!({ "count": 1, "access": secret }),
+                "unknown variant, expected `On` or `Off`",
+            ),
+            (Value::Null, "missing field `count`"),
+        ] {
+            let failure = parse::<Args>(&sent).unwrap_err();
+            assert_eq!(
+                (failure.key.as_str(), failure.detail.as_str()),
+                ("host.error.args", expected)
+            );
+        }
+    }
 
     #[test]
     fn account_names_carry_the_prefix_and_the_characters_the_tools_accept() {
