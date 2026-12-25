@@ -1,12 +1,16 @@
 use std::error::Error;
 
+use tracing::Subscriber;
 use tracing_subscriber::EnvFilter;
-use tracing_subscriber::filter::ParseError;
+use tracing_subscriber::filter::{ParseError, filter_fn};
 use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::config::{Log, LogFormat};
 use crate::logs;
+
+const WRITE_CONTENT: [&str; 2] = ["tungstenite", "tokio_tungstenite"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoggingError {
@@ -20,10 +24,21 @@ fn filter(log: &Log) -> Result<EnvFilter, LoggingError> {
     Ok(EnvFilter::try_new(&log.level)?)
 }
 
-pub fn init(log: &Log) -> Result<(), LoggingError> {
-    let layers = tracing_subscriber::registry()
+fn writes_content(target: &str) -> bool {
+    let library = target.split_once("::").map_or(target, |(root, _)| root);
+    WRITE_CONTENT.contains(&library)
+}
+
+pub fn filtered(
+    log: &Log,
+) -> Result<impl Subscriber + for<'span> LookupSpan<'span> + Send + Sync + use<>, LoggingError> {
+    Ok(tracing_subscriber::registry()
         .with(filter(log)?)
-        .with(logs::layer());
+        .with(filter_fn(|metadata| !writes_content(metadata.target()))))
+}
+
+pub fn init(log: &Log) -> Result<(), LoggingError> {
+    let layers = filtered(log)?.with(logs::layer());
     match log.format {
         LogFormat::Json => layers
             .with(tracing_subscriber::fmt::layer().json())
@@ -61,6 +76,27 @@ mod tests {
         let error = filter(&log).unwrap_err();
         assert!(matches!(error, LoggingError::Level(_)));
         assert!(error.to_string().contains("log.level"), "{error}");
+    }
+
+    #[test]
+    fn no_level_lets_out_what_a_library_writes_of_the_content_of_a_connection() {
+        for level in [
+            "trace",
+            "tungstenite=trace,keel_kernel=trace",
+            "tungstenite::protocol=trace,tokio_tungstenite=trace,keel_kernel=trace",
+        ] {
+            let log = Log {
+                level: level.to_owned(),
+                format: LogFormat::Text,
+            };
+            tracing::subscriber::with_default(filtered(&log).unwrap(), || {
+                use tracing::Level;
+                assert!(!tracing::enabled!(target: "tungstenite", Level::ERROR));
+                assert!(!tracing::enabled!(target: "tungstenite::protocol", Level::TRACE));
+                assert!(!tracing::enabled!(target: "tokio_tungstenite::compat", Level::TRACE));
+                assert!(tracing::enabled!(target: "keel_kernel::http", Level::TRACE));
+            });
+        }
     }
 
     #[test]

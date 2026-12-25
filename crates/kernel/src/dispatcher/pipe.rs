@@ -41,6 +41,19 @@ impl Passage {
     pub fn request_id(&self) -> &str {
         &self.request_id
     }
+
+    #[cfg(test)]
+    pub(crate) fn probe(principal: Principal) -> Self {
+        Self {
+            request_id: "probe".to_owned(),
+            function: "probe.open".to_owned(),
+            principal,
+            client: None,
+            tz: Tz::UTC,
+            params: Value::Null,
+            subject: None,
+        }
+    }
 }
 
 impl fmt::Debug for Passage {
@@ -113,7 +126,7 @@ impl Inner {
         timed(def, async {
             let params = self.before(function, &pool, params).await?;
             unmoved(def, asked.as_ref(), &params)?;
-            let (params, changed) = self.consult(function, &pool, params).await?;
+            let (mut params, changed) = self.consult(function, &pool, params).await?;
             unmoved(def, asked.as_ref(), &params)?;
             if changed {
                 self.admit(target, &pool, &params, true).await?;
@@ -123,6 +136,7 @@ impl Inner {
             let stream = pool.take_pipe().ok_or_else(|| {
                 KeelError::internal("keel.error.pipe_missing").param("function", def.name())
             })?;
+            target.prepared.drop_undeclared(def.key(), &mut params);
             Ok(Executed {
                 data,
                 replay: false,

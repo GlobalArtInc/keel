@@ -51,8 +51,9 @@ rule for `PROTOCOL` are stated in [01-overview.md](01-overview.md); `PROTOCOL` i
 The routes this design names. Anything else the installation serves is a raw route under
 `/api/v1/x/<module>/…`: today the kernel's projection of every `download` and `upload` function
 and the `Endpoint` routes a module contributes, which authenticate on their own and may answer a
-guest ([05-modules.md](05-modules.md)); later a route a module registers with a mandatory guard and
-an audit event ([02-functions.md](02-functions.md)).
+guest ([05-modules.md](05-modules.md)). A module registers no route for a two-way stream of bytes:
+every stream a function opened is carried by the one route `GET /api/v1/pipe` ("Byte streams"
+below).
 
 | Route | Purpose |
 |-------|---------|
@@ -63,8 +64,9 @@ an audit event ([02-functions.md](02-functions.md)).
 | `POST /api/v1/call/{func}` | the call; `GET` is accepted for `kind: list \| get` |
 | `GET /api/v1/i18n?lang=` | the message catalogue of one language, `en` filling every gap |
 | `GET /api/v1/instance` | instance identity for peers, `InstanceInfo`: `instanceId`, `keel`, `protocol`, `products`, the instance public key, `features` and service kinds; served outside authentication, `503 unavailable` without an instance identity; `?challenge=` of 32 to 128 letters, digits, `-` and `_` answers `ProvenInstance`, the same with `proof`, a signature of the instance key over the challenge and the handshake, and a malformed or repeated challenge `422 validation` with `keel.error.challenge` on `challenge` ([07-ecosystem.md](07-ecosystem.md)) |
-| `/api/v1/x/<module>/<name>` | raw routes: `GET` or `POST` for a `download` function and `POST` multipart for an `upload`, `<name>` being the function name without its module prefix, behind authentication, the cross-site check and the whole pipeline; `GET` for a `stream` function, answering `text/event-stream`; `GET` or `POST` for an `Endpoint` a module contributes, which receives the body, the query and the headers without the credential and runs neither the guards nor the audit of the pipeline, so it authenticates on its own and may answer a guest: the peers hook `POST /api/v1/x/peer/hook`, authenticated by the HMAC signature of the delivery, and the pull feed `GET /api/v1/x/peer/feed?after=seq`, behind the peer token of a link; a terminal and the screen of a machine have no raw route, a function registered with `r.pipe` opens them |
+| `/api/v1/x/<module>/<name>` | raw routes: `GET` or `POST` for a `download` function and `POST` multipart for an `upload`, `<name>` being the function name without its module prefix, behind authentication, the cross-site check and the whole pipeline; `GET` for a `stream` function, answering `text/event-stream`; `GET` or `POST` for an `Endpoint` a module contributes, which receives the body, the query and the headers without the credential and runs neither the guards nor the audit of the pipeline, so it authenticates on its own and may answer a guest: the peers hook `POST /api/v1/x/peer/hook`, authenticated by the HMAC signature of the delivery, and the pull feed `GET /api/v1/x/peer/feed?after=seq`, behind the peer token of a link; a terminal and the screen of a machine have no raw route, a function registered with `r.pipe` opens them and `GET /api/v1/pipe` carries them |
 | `GET /api/v1/events` | the server-sent event stream, `text/event-stream` with `Cache-Control: no-store`, resumed by `Last-Event-ID` or the query member `after` |
+| `GET /api/v1/pipe` | the WebSocket of a byte stream a function opened: the handshake presents the ticket of the call as a subprotocol, the frames carry the bytes; anything but a WebSocket handshake answers `422 keel.error.pipe_upgrade` ("Byte streams" below) |
 | `GET /brand/logo.svg`, `GET /brand/<id>/logo.svg` | the effective brand's logo and each compiled-in bundle's, served from the bundle's `assets` or the kernel's own mark, `no-store` ([08-frontend.md](08-frontend.md)) |
 | `/login?key=…` | the page that redeems a one-time login key same-origin ([07-ecosystem.md](07-ecosystem.md)) |
 | everything else | the embedded shell: an asset by name, or `index.html` for a path whose last segment carries no extension the shell build emits ([09-operations.md](09-operations.md)) |
@@ -362,6 +364,14 @@ Where each code originates in the pipeline is tabulated in [02-functions.md](02-
   `Origin` is admitted. This is why the one-time login key is redeemed by a same-origin page at
   `/login?key=…` that posts `auth.key.redeem`, instead of the key being accepted on a cross-site
   navigation ([07-ecosystem.md](07-ecosystem.md)).
+- A WebSocket handshake with `__Host-keel_session` must name its `Origin`: `GET /api/v1/pipe`
+  answers one without it, or with one that is not text, `403 keel.error.cross_site`, although any
+  other request is admitted without it. The cookie is `SameSite=Lax`, so a browser keeps it back
+  from a WebSocket that a page of another site opens, but not from one that a page of another
+  origin of the same site does, a neighbouring subdomain or another port of this host, and it lets
+  that page read what comes back. The origin, which a browser always names in such a handshake, is
+  all that tells such a page from our screen. A Bearer handshake needs no `Origin`: no page can
+  make a browser send that header.
 - The `__Host-` prefix requires TLS, so the installation listens only on TLS from the first start
   ([09-operations.md](09-operations.md)).
 - A peer token granted `onBehalf` may carry `X-Keel-On-Behalf-Of: origin=<name>:<instance>;
@@ -414,19 +424,68 @@ stream:
   in no log, no audit event and no table, and an `Idempotency-Key` has no effect, so a repeated
   call opens another stream. A client that went away before it read the answer leaves its stream to
   the same 30 seconds.
-- A principal holds at most 8 streams at once, and the installation 128. A place is taken once
-  the body of the call has been read, so a client that never finishes its body holds none, and
-  before the function runs; the waiting ticket and the open stream hold it alike, and a call that
-  opened no stream gives it back at once.
+- A principal holds at most 8 streams at once, and the installation 128, of which the last 16 are
+  given to an admin and the owner alone, so that customers cannot take the consoles from those who
+  run the installation. A place is taken once the body of the call has been read, so a client that
+  never finishes its body holds none, and before the function runs; the waiting ticket and the open
+  stream hold it alike, and a call that opened no stream gives it back at once.
 - A guest is answered `401 unauthenticated`, before a place is taken and without an audit event; a
   `GET` answers `keel.error.method_not_allowed` like any other write.
 
 | Key | Code | Raised when |
 |-----|------|-------------|
 | `keel.error.pipe_limit` | `limit_exceeded`, 409 | the principal holds `limit` streams |
-| `keel.error.pipe_full` | `unavailable`, 503 | the installation holds all the streams it may |
+| `keel.error.pipe_full` | `unavailable`, 503 | the installation holds all the streams it may, or all but those kept for an admin |
 | `keel.error.pipe_draining` | `unavailable`, 503 | the process is stopping |
 | `keel.error.pipe_entropy` | `internal`, 500 | the operating system gave no random bytes; the stream is closed |
+
+The function has not run when `pipe_limit`, `pipe_full` or `pipe_draining` is answered, so none of
+the three is audited. `pipe_full` is logged as a warning with the id of the principal, at most once
+a minute.
+
+The client presents the ticket in the handshake of a WebSocket, in a header and not in the address,
+so that no proxy logs it:
+
+```http
+GET /api/v1/pipe
+Sec-WebSocket-Protocol: keel.pipe.1, <64 hex digits>
+
+101  Sec-WebSocket-Protocol: keel.pipe.1
+```
+
+What is wrong is told by an ordinary envelope before the connection turns into a WebSocket, checked
+in this order, a credential that is not valid and a foreign `Origin` before all of it, as on any
+route. A browser shows the page none of it, which is why everything a person should read is
+answered by the call.
+
+| Key | Code | Raised when | The ticket |
+|-----|------|-------------|------------|
+| `keel.error.pipe_upgrade` | `validation`, 422 | the request is no WebSocket handshake | still works |
+| `keel.error.unauthenticated` | `unauthenticated`, 401 | the caller is a guest | still works |
+| `keel.error.pipe_draining` | `unavailable`, 503 | the process is stopping | is gone |
+| `keel.error.cross_site` | `forbidden`, 403 | the session cookie comes without the `Origin` of this installation | still works |
+| `keel.error.pipe_ticket` | `forbidden`, 403 | the protocols are not `keel.pipe.1` and one ticket, or the ticket is unknown, spent, out of time or another's | is spent if it was another's |
+| the refusal of the function | as the call | the caller may no longer open this object | is spent |
+
+- A ticket opens one connection: of two that present it at once, one gets the stream.
+- It belongs to the caller that got it: the same cookie or token, the same `X-Keel-On-Behalf-Of`,
+  principal and level. Presented by anyone else it is spent, the stream is closed as `refused`, and
+  the answer is that of a ticket that never was, so it tells nobody whether a ticket exists.
+- The access is checked again as at the opening, up to the parameters, for the caller and the
+  address of the handshake, within 10 seconds. A right that is gone closes the stream as `refused`,
+  one that could not be read as `failed`; so does a handshake the client breaks off or leaves
+  unfinished for another 30 seconds.
+- A frame of bytes is binary and holds at most 64 KiB, a message in several fragments no more than
+  one frame. A text frame, a longer message or a frame that breaks the protocol of WebSocket ends
+  the stream as `misused`, and nothing of it reaches the module. Frames keep no boundaries: bytes
+  may arrive cut otherwise than they were sent.
+- Nothing is queued in either direction: the next piece is read once the last one is written, so a
+  slow client slows the machine down and a slow machine slows the input down, neither the other.
+- A stream that takes no more input is still read for up to 2 seconds, so the last output of a
+  machine that is going off reaches the client and the stream ends as `done`; one that does not end
+  by then ends as `failed`.
+- When the stream ends the server sends a close frame with the code and the reason of the table
+  below and waits up to 2 seconds for the answer of the client.
 
 The opening is audited as the call it is. The end of every stream that was opened is a second event,
 `keel.pipe.close` of the module `keel`, with the request id, the subject, the principal and the
@@ -441,7 +500,7 @@ WebSocket closes with where it has one, are:
 | `silent` | 1011 | the client said nothing for 90 seconds | connects again |
 | `failed` | 1011 | reading or writing the stream failed, or the rights could not be checked | connects again |
 | `draining` | 1012 | the process is stopping | connects again |
-| `misused` | 1003 | a text frame, or a frame above 64 KiB | does not connect again |
+| `misused` | 1003 | a text frame, a message above 64 KiB, or a frame that breaks the protocol | does not connect again |
 | `expired` | 4001 | the session, the right or the ownership is gone | does not connect again |
 | `limit` | 4002 | the stream has been open for 8 hours | does not connect again |
 | `unclaimed` | — | nobody presented the ticket in time, or the process stopped before that | — |

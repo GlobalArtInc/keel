@@ -739,7 +739,9 @@ restore runs at the next restart.
 
 ## Observability
 
-- Logs go through `tracing` in JSON or text, selected by `log.format`. Log levels can be changed
+- Logs go through `tracing` in JSON or text, selected by `log.format`. `log.level` is a filter of
+  levels by target, such as `info,keel_kernel=debug`, and no value of it lets out what the library
+  of WebSocket connections writes, since that is the content of consoles. Log levels can be changed
   per module at runtime. A ring buffer of 10 000 entries backs the `keel.logs.tail` function and
   the support bundle.
 - Every response carries `X-Keel-Request-Id`; the host agent writes every operation to journald

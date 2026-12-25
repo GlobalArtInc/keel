@@ -221,6 +221,8 @@
         "pipe_missing": "The function {function} opened no stream",
         "pipe_moved": "A hook changed the object the function {function} opens",
         "pipe_route": "The function {function} opens a byte stream; call it over HTTP and connect with the ticket it answers",
+        "pipe_ticket": "The ticket is not valid; open the stream again",
+        "pipe_upgrade": "This address accepts WebSocket connections only",
         "principal_not_found": "The user {login} does not exist",
         "query_not_json": "The parameter {parameter} is not JSON",
         "query_not_object": "The parameter {parameter} is not a JSON object",

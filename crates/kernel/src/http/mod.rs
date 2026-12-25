@@ -230,6 +230,7 @@ impl Http {
             .route("/call/{func}", get(call::get).post(call::post))
             .route("/i18n", get(i18n::serve))
             .route("/events", get(events::serve))
+            .route("/pipe", get(pipe::serve))
             .route(
                 "/x/{module}/{name}",
                 get(raw::get)

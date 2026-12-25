@@ -221,6 +221,8 @@
         "pipe_missing": "Функция {function} не открыла поток",
         "pipe_moved": "Хук подменил объект, который открывает функция {function}",
         "pipe_route": "Функция {function} открывает поток байтов; вызовите её по HTTP и подключитесь по билету из ответа",
+        "pipe_ticket": "Билет недействителен; откройте поток заново",
+        "pipe_upgrade": "Этот адрес принимает только соединения WebSocket",
         "principal_not_found": "Пользователь {login} не существует",
         "query_not_json": "Параметр {parameter} не является JSON",
         "query_not_object": "Параметр {parameter} не является объектом JSON",

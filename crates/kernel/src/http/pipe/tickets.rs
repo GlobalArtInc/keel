@@ -1,26 +1,27 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use axum::http::HeaderMap;
 use chrono::Utc;
 use keel_sdk::{ByteStream, KeelError};
-use keel_types::{Id, PipeTicket};
+use keel_types::{Id, Level, PipeTicket, Principal};
 use rand::TryRng;
 use rand::rngs::SysRng;
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
-use super::{PIPE_PATH, PipeOptions, Reason};
+use super::{ERROR_DRAINING, PIPE_PATH, PipeOptions, Reason};
 use crate::dispatcher::{Dispatcher, Passage, PipeClosed};
-use crate::http::Readiness;
-use crate::http::events::draining;
+use crate::http::events::{SessionKey, draining, session_key};
+use crate::http::{Readiness, auth};
 
 const TICKET_LEN: usize = 32;
+const WARN_EVERY: Duration = Duration::from_secs(60);
 const ERROR_LIMIT: &str = "keel.error.pipe_limit";
 const ERROR_FULL: &str = "keel.error.pipe_full";
-const ERROR_DRAINING: &str = "keel.error.pipe_draining";
 const ERROR_ENTROPY: &str = "keel.error.pipe_entropy";
 
 type TicketKey = [u8; 32];
@@ -29,6 +30,21 @@ type TicketKey = [u8; 32];
 struct State {
     held: HashMap<Id, usize>,
     parked: HashMap<TicketKey, Parked>,
+    warned: Option<Instant>,
+}
+
+impl State {
+    fn may_warn(&mut self) -> bool {
+        let now = Instant::now();
+        if self
+            .warned
+            .is_some_and(|warned| now.duration_since(warned) < WARN_EVERY)
+        {
+            return false;
+        }
+        self.warned = Some(now);
+        true
+    }
 }
 
 pub(in crate::http) struct Pipes {
@@ -48,34 +64,62 @@ impl Pipes {
         }
     }
 
-    pub(super) fn reserve(self: &Arc<Self>, principal: Id) -> Result<Place, KeelError> {
+    pub(super) fn reserve(self: &Arc<Self>, principal: &Principal) -> Result<Place, KeelError> {
         if self.readiness.is_draining() {
             return Err(KeelError::unavailable(ERROR_DRAINING));
         }
         let mut state = self.state();
-        let held = state.held.get(&principal).copied().unwrap_or_default();
+        let held = state.held.get(&principal.id).copied().unwrap_or_default();
         if held >= self.options.per_principal {
             return Err(
                 KeelError::limit_exceeded(ERROR_LIMIT).param("limit", self.options.per_principal)
             );
         }
-        if *self.open.borrow() >= self.options.total {
+        let open = *self.open.borrow();
+        if open >= self.room(principal.level) {
+            let warn = state.may_warn();
+            drop(state);
+            if warn {
+                tracing::warn!(
+                    principal = %principal.id,
+                    open,
+                    total = self.options.total,
+                    reserved = self.options.reserved,
+                    "a byte stream was refused for want of room"
+                );
+            }
             return Err(KeelError::unavailable(ERROR_FULL));
         }
-        state.held.insert(principal, held + 1);
+        state.held.insert(principal.id, held + 1);
         self.open.send_modify(|open| *open += 1);
         Ok(Place {
             pipes: self.clone(),
-            principal,
+            principal: principal.id,
         })
+    }
+
+    fn room(&self, level: Level) -> usize {
+        if level >= Level::Admin {
+            self.options.total
+        } else {
+            self.options.total.saturating_sub(self.options.reserved)
+        }
     }
 
     pub(super) fn park(
         self: &Arc<Self>,
         stream: ByteStream,
         journey: Journey,
+        holder: Holder,
     ) -> Result<PipeTicket, KeelError> {
-        let parked = Parked { stream, journey };
+        let deadline = tokio::time::Instant::now() + self.options.ticket_life;
+        let expires_at = Utc::now() + self.options.ticket_life;
+        let parked = Parked {
+            stream,
+            journey,
+            holder,
+            deadline,
+        };
         let ticket = match issue() {
             Ok(ticket) => ticket,
             Err(error) => {
@@ -87,8 +131,6 @@ impl Pipes {
             pipes: self.clone(),
             key: key_of(&ticket),
         };
-        let deadline = tokio::time::Instant::now() + self.options.ticket_life;
-        let expires_at = Utc::now() + self.options.ticket_life;
         let displaced = self.state().parked.insert(keeper.key, parked);
         drop(displaced);
         let mut drained = self.readiness.drained();
@@ -104,6 +146,18 @@ impl Pipes {
             path: PIPE_PATH.to_owned(),
             expires_at,
         })
+    }
+
+    pub(super) fn claim(&self, ticket: &str) -> Option<Parked> {
+        let key = key_of(ticket);
+        let parked = match self.state().parked.entry(key) {
+            Entry::Occupied(parked) if tokio::time::Instant::now() < parked.get().deadline => {
+                parked.remove()
+            }
+            Entry::Occupied(_) | Entry::Vacant(_) => return None,
+        };
+        parked.journey.ends(Reason::Failed);
+        Some(parked)
     }
 
     fn take(&self, key: &TicketKey) -> Option<Parked> {
@@ -156,6 +210,22 @@ impl Journey {
             _place: place,
         }
     }
+
+    pub(super) fn passage(&self) -> &Passage {
+        &self.passage
+    }
+
+    pub(super) fn ends(&self, reason: Reason) {
+        *self.reason.lock().unwrap_or_else(PoisonError::into_inner) = reason;
+    }
+
+    pub(super) fn sent(&self, bytes: usize) {
+        self.sent.fetch_add(bytes as u64, Ordering::Relaxed);
+    }
+
+    pub(super) fn received(&self, bytes: usize) {
+        self.received.fetch_add(bytes as u64, Ordering::Relaxed);
+    }
 }
 
 impl Drop for Journey {
@@ -174,14 +244,38 @@ impl Drop for Journey {
     }
 }
 
-struct Parked {
-    stream: ByteStream,
-    journey: Journey,
+#[derive(PartialEq, Eq)]
+pub(super) struct Holder {
+    key: SessionKey,
+    on_behalf: Option<String>,
+    principal: Id,
+    level: Level,
+}
+
+impl Holder {
+    pub(super) fn of(headers: &HeaderMap, principal: &Principal) -> Option<Self> {
+        let credential = auth::credential(headers)?;
+        Some(Self {
+            key: session_key(&credential),
+            on_behalf: auth::on_behalf(headers),
+            principal: principal.id,
+            level: principal.level,
+        })
+    }
+}
+
+pub(super) struct Parked {
+    pub(super) stream: ByteStream,
+    pub(super) journey: Journey,
+    pub(super) holder: Holder,
+    deadline: tokio::time::Instant,
 }
 
 impl Parked {
-    fn close(self) {
-        let Parked { stream, journey } = self;
+    pub(super) fn close(self) {
+        let Parked {
+            stream, journey, ..
+        } = self;
         drop(stream);
         drop(journey);
     }
@@ -208,6 +302,57 @@ fn issue() -> Result<String, KeelError> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
+pub(super) fn is_ticket(offer: &str) -> bool {
+    offer.len() == TICKET_LEN * 2 && offer.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 fn key_of(ticket: &str) -> TicketKey {
     Sha256::digest(ticket.as_bytes()).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::HeaderValue;
+    use axum::http::header::AUTHORIZATION;
+    use sea_orm::DatabaseConnection;
+
+    use super::*;
+    use crate::loader::Composition;
+
+    #[test]
+    fn a_ticket_out_of_time_claims_nothing_before_its_keeper_wakes_and_stays_unclaimed() {
+        let frozen = Composition::new()
+            .resolve()
+            .expect("nothing to resolve")
+            .init()
+            .expect("nothing to register")
+            .freeze()
+            .expect("the registries freeze");
+        let registry = frozen.registry().clone();
+        let dispatcher = Dispatcher::new(registry, DatabaseConnection::Disconnected);
+        let dispatcher = Arc::new(dispatcher.expect("a dispatcher"));
+        let pipes = Arc::new(Pipes::new(Readiness::new(), PipeOptions::default()));
+        let principal = auth::guest("en");
+        let bearer = HeaderValue::from_static("Bearer probe");
+        let headers = HeaderMap::from_iter([(AUTHORIZATION, bearer)]);
+        let now = tokio::time::Instant::now();
+        for (ticket, deadline) in [("late", now), ("early", now + Duration::from_secs(30))] {
+            let place = pipes.reserve(&principal).expect("a place");
+            let passage = Passage::probe(principal.clone());
+            let parked = Parked {
+                stream: ByteStream::new(tokio::io::empty()),
+                journey: Journey::new(dispatcher.clone(), passage, place),
+                holder: Holder::of(&headers, &principal).expect("a holder"),
+                deadline,
+            };
+            pipes.state().parked.insert(key_of(ticket), parked);
+        }
+
+        assert!(pipes.claim("late").is_none());
+        let late = pipes.take(&key_of("late")).expect("left to its keeper");
+        assert_eq!(*late.journey.reason.lock().unwrap(), Reason::Unclaimed);
+        let early = pipes.claim("early").expect("a ticket in time");
+        assert_eq!(*early.journey.reason.lock().unwrap(), Reason::Failed);
+        assert!(pipes.claim("early").is_none());
+    }
 }
