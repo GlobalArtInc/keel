@@ -930,15 +930,15 @@ async fn a_zone_waiting_for_the_hold_of_its_account_is_refused_once_the_account_
     let alice = account_of(&harness, "alice").await;
     execute(
         &harness,
-        "CREATE TABLE probe_gate (account_id TEXT REFERENCES keel_account(id))",
+        "CREATE TABLE a_probe_gate (account_id TEXT REFERENCES keel_account(id))",
     )
     .await;
     let gate = harness.db().begin().await.expect("a transaction");
-    gate.execute_unprepared("LOCK TABLE probe_gate IN ACCESS EXCLUSIVE MODE")
+    gate.execute_unprepared("LOCK TABLE a_probe_gate IN ACCESS EXCLUSIVE MODE")
         .await
         .expect("the probe is held");
     let task = undo_started(&harness).await;
-    waiting(&harness, "probe_gate").await;
+    waiting(&harness, "a_probe_gate").await;
     let (reply, ()) = tokio::join!(
         harness.call(
             Who::Admin,
