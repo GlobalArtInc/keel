@@ -128,6 +128,8 @@ export const Ended: Story = { render: story(feed(LINES.slice(0, 5), 'complete'))
 
 export const Broken: Story = { render: story(feed(LINES.slice(0, 5), 'error')) };
 
+export const Reconnecting: Story = { render: story(feed(LINES.slice(0, 5)), 'waiting') };
+
 export const Empty: Story = { render: story(feed([], 'complete')) };
 
 export const Waiting: Story = { name: 'Live without lines', render: story(feed([])) };

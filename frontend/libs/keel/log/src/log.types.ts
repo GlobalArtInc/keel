@@ -7,7 +7,7 @@ export interface KeelLogLine {
   text: string;
 }
 
-export type KeelLogState = 'live' | 'ended' | 'broken';
+export type KeelLogState = 'live' | 'waiting' | 'ended' | 'broken';
 
 export type KeelLogPeriodKind = 'tail' | 'quarter' | 'hour' | 'day' | 'custom';
 

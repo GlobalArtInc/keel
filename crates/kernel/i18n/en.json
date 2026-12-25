@@ -427,7 +427,8 @@
         "broken": "Connection lost",
         "ended": "Ended",
         "live": "Live",
-        "paused": "Paused"
+        "paused": "Paused",
+        "waiting": "Reconnecting"
       },
       "time": "Show time",
       "unmatched": "No line matches",
