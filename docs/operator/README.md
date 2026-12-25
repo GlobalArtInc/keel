@@ -283,7 +283,7 @@ screens. Turning a part on again brings everything back.
 | Web server | stops nginx and every installed `php*-fpm`, and with them FTP server and Site backups; sites do not open and certificates are not renewed |
 | Files | hides the file manager; it has no service, and the files stay |
 | FTP server | stops `vsftpd`; open FTP sessions end and nobody signs in |
-| Databases | stops `mariadb`; sites that use a database of this server show an error |
+| Databases | stops `mariadb` and, when it is installed, PostgreSQL for clients, `postgresql@17-clients`; sites that use a database of this server show an error |
 | DNS | stops `named`; the zones of this server are not answered here |
 | Mail server | stops `postfix` and `dovecot`; mail is neither received nor read, and mailboxes are kept |
 | Site backups | pauses the schedules; it has no service, and backups that exist are kept |
@@ -317,18 +317,18 @@ would close with it. The panel takes this from `trusted_proxies` in its configur
 runuser -u keel -- keel ctl keel.component.off ids='["hosting.site"]' hide=true
 ```
 
-Turning Databases off stops MariaDB. The PostgreSQL that holds the data of the panel keeps running, and
-so do databases on other servers. While it is off:
+Turning Databases off stops MariaDB and PostgreSQL for clients. The PostgreSQL that holds the data of
+the panel keeps running, and so do databases on other servers. While it is off:
 
 - sites that use a database of this server show an error;
 - scheduled backups of sites whose users have databases here are left out, a backup by hand and a
   restore of such a site are refused;
-- the backup of the panel (`keel backup`) is made without the databases of this server, and
+- the backup of the panel (`keel backup`) is made without the MariaDB databases of this server, and
   `sources/hosting_database.undumped/databases.json` in the archive names them. A restore of such an
   archive leaves these databases as they are on the server. One that the server does not have gets the
   state `error`, with the reason that the backup has no dump of it, when the part is turned on or
   within an hour while MariaDB runs; Retry creates it empty;
-- a user can be suspended, and his database logins are locked as soon as MariaDB runs again;
+- a user can be suspended, and his database logins are locked as soon as their server runs again;
 - an account with databases or database users here cannot be deleted; turn the part on first.
 
 Turning Mail server off stops Postfix and Dovecot: mail is neither received nor read, and other
@@ -424,7 +424,8 @@ systemctl daemon-reload
 userdel keel-panel-pg
 ```
 
-`keel backup` holds the database of the panel, not this server.
+`keel backup` holds the database of the panel and the MariaDB databases of the clients. It never holds
+the databases of this PostgreSQL, whether Databases is on or off; site backups do.
 
 ## Site backups
 
@@ -446,8 +447,7 @@ The panel waits `host.timeout_seconds` of `config.yaml` for a database, 60 by de
 3600. Raise it when databases take longer: the task fails when the time passes, though the server
 finishes the database it works on.
 
-The backup of the installation, `keel backup`, does not hold the PostgreSQL databases of the
-accounts.
+The backup of the installation, `keel backup`, does not hold the PostgreSQL databases of the clients.
 
 ## Run it
 

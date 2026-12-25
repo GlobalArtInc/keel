@@ -11,9 +11,10 @@ use keel_host::api::{
     SoftwarePresence, SoftwareProgram, follow_software,
 };
 
+use crate::component::ID;
 use crate::host::{begin, commit};
 use crate::servers::{Keeper, say};
-use crate::{COMPONENT, PRODUCT, server};
+use crate::{PRODUCT, server};
 
 pub(crate) const INSTALL: &str = "hosting.database.postgresql.install";
 pub(crate) const REMOVE: &str = "hosting.database.postgresql.remove";
@@ -396,7 +397,7 @@ fn spoken<P>(call: &Call<P>, key: &str, params: Value) -> Result<String> {
 
 fn refuse_off<P>(call: &Call<P>) -> Result<()> {
     let components = call.require::<dyn Components>()?;
-    if components.shown(COMPONENT) && !components.paused(COMPONENT) {
+    if components.shown(ID) && !components.paused(ID) {
         Ok(())
     } else {
         Err(KeelError::conflict(ERROR_OFF))

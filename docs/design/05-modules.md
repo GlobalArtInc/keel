@@ -1746,7 +1746,10 @@ a database or a database user of the panel is on it, marks the row with
 `hosting.database.postgresql.dismantle`, which removes the program and then the row. A removal the
 agent refuses takes the mark off and checks the server; one that broke off is finished by removing
 it again, or undone by installing it again. While Databases is turned off the installation is
-refused, and while the part is stopped the hourly job leaves the server alone.
+refused. While the part is stopped the server counts as one of this host, as the local MariaDB does:
+the hourly job leaves it alone, a lock or an unlock waits and is sent when the part is on again, an
+account with rows on it cannot be deleted, and a site whose user has databases there is neither
+backed up nor restored.
 
 **Databases already on a server.** `hosting.database.unassigned.list`, for administrators, asks
 every server, the network ones through `DbClient` and `local` through the agent's `database.list`,

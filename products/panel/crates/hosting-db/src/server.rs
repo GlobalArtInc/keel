@@ -1,5 +1,6 @@
 use keel::sdk::sea_orm;
 use keel::sdk::sea_orm::entity::prelude::*;
+use keel::sdk::sea_orm::{Condition, QuerySelect};
 
 pub(crate) const LOCAL: &str = "local";
 pub(crate) const KIND_MARIADB: &str = "mariadb";
@@ -48,6 +49,24 @@ pub struct Model {
 pub enum Relation {}
 
 impl ActiveModelBehavior for ActiveModel {}
+
+pub(crate) fn on_this_host(row: &Model) -> bool {
+    row.via == VIA_AGENT || row.cluster.is_some()
+}
+
+pub(crate) async fn ids_on_this_host<C: ConnectionTrait>(db: &C) -> Result<Vec<String>, DbErr> {
+    Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .filter(
+            Condition::any()
+                .add(Column::Via.eq(VIA_AGENT))
+                .add(Column::Cluster.is_not_null()),
+        )
+        .into_tuple()
+        .all(db)
+        .await
+}
 
 pub(crate) fn unreached(row: &Model) -> bool {
     row.state == STATE_ERROR && row.error.as_deref() == Some(UNREACHED)

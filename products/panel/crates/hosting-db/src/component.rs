@@ -5,19 +5,21 @@ use keel_host::api::{
     HostExecutor, Origin, ServiceUnit, component_programs, component_services, package_fact,
 };
 
+use crate::api::local_postgres;
 use crate::host::{Effects, Errand};
 use crate::{PRODUCT, database, login, server};
 
 pub(crate) const ID: &str = "hosting.database";
 pub(crate) const TITLE: &str = "hosting.database.component.title";
 pub(crate) const MARIADB: &str = "mariadb";
+const CLIENTS: &str = "postgresql@*-clients";
 
 pub(crate) fn definition() -> ComponentDef {
     let services = component_services(
         PRODUCT,
         [
             ServiceUnit::new(MARIADB),
-            ServiceUnit::new("postgresql@*-clients").label("PostgreSQL *"),
+            ServiceUnit::new(CLIENTS).label("PostgreSQL *"),
         ],
     );
     ComponentDef::new(ID, TITLE)
@@ -58,13 +60,23 @@ impl<S: ComponentServices> ComponentServices for LocalServers<S> {
         let errand = Errand::installation(call.db().clone(), call.request_id());
         let effects = Effects::of(&call);
         let outcomes = self.0.bring(call, target).await?;
-        let answers = target == ServiceTarget::Running
-            && outcomes
-                .iter()
-                .any(|outcome| outcome.now.name == MARIADB && outcome.now.running);
-        if answers {
+        let running = |mariadb: bool| {
+            target == ServiceTarget::Running
+                && outcomes
+                    .iter()
+                    .any(|outcome| outcome.now.running && (outcome.now.name == MARIADB) == mariadb)
+        };
+        let (mariadb, postgresql) = (running(true), running(false));
+        if mariadb || postgresql {
             match effects {
-                Ok(effects) => catch_up(&effects, &errand).await,
+                Ok(effects) => {
+                    if mariadb {
+                        catch_up(&effects, &errand).await;
+                    }
+                    if postgresql {
+                        catch_up_postgresql(&effects, &errand).await;
+                    }
+                }
                 Err(error) => tracing::error!(
                     error = %error,
                     "what waited for the database server was not done; the hourly job does it"
@@ -75,13 +87,29 @@ impl<S: ComponentServices> ComponentServices for LocalServers<S> {
     }
 }
 
-async fn catch_up(effects: &Effects, errand: &Errand) {
-    if let Err(error) = effects.send_again(errand, server::LOCAL).await {
+async fn send_waiting(effects: &Effects, errand: &Errand, server: &str) {
+    if let Err(error) = effects.send_again(errand, server).await {
         tracing::error!(
+            server,
             error = %error,
             "the locks and unlocks that waited for the database server were not sent; the hourly job sends them"
         );
     }
+}
+
+async fn catch_up_postgresql(effects: &Effects, errand: &Errand) {
+    match local_postgres(&errand.db).await {
+        Ok(Some(server)) => send_waiting(effects, errand, &server.to_string()).await,
+        Ok(None) => {}
+        Err(error) => tracing::error!(
+            error = %error,
+            "the PostgreSQL server of this host could not be read, so its waiting locks and unlocks were not sent; the hourly job sends them"
+        ),
+    }
+}
+
+async fn catch_up(effects: &Effects, errand: &Errand) {
+    send_waiting(effects, errand, server::LOCAL).await;
     if let Err(error) = effects.check_undumped(errand).await {
         tracing::error!(
             error = %error,
@@ -101,7 +129,7 @@ async fn facts(call: Call<()>) -> Result<ComponentFacts> {
     let servers = servers.count(call.db()).await?;
     let databases = database::Entity::find().count(call.db()).await?;
     let here = database::Entity::find()
-        .filter(database::Column::ServerId.eq(server::LOCAL))
+        .filter(database::Column::ServerId.is_in(server::ids_on_this_host(call.db()).await?))
         .count(call.db())
         .await?;
     let mut facts = package_fact(ComponentFacts::new(), "MariaDB", mariadb)

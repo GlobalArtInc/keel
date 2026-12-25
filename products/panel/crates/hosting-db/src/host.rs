@@ -77,7 +77,7 @@ enum Touch<'a> {
 
 #[derive(Clone)]
 pub(crate) struct Errand {
-    db: Db,
+    pub(crate) db: Db,
     origin: Origin,
 }
 
@@ -719,10 +719,10 @@ impl Effects {
             return Ok(());
         };
         let road = self.road_for(errand, &seen.server_id).await?;
-        if matches!(touch, Touch::State) && !road.networked() && self.paused() {
+        if matches!(touch, Touch::State) && road.on_this_host && self.paused() {
             tracing::info!(
                 login = seen.name.as_str(),
-                "the database server of this host is turned off; the lock or unlock is sent when it is on again"
+                "the database servers of this host are turned off; the lock or unlock is sent when it is on again"
             );
             return Ok(());
         }

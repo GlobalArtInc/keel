@@ -72,7 +72,7 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
         .await?
         .into_iter()
         .partition(|database| database.restorable);
-    refuse_paused(call, &databases)?;
+    refuse_paused(call, &on_this_host(&databases, &postgres))?;
     let elsewhere = lookup.elsewhere(db, &target.account, &target.user).await?;
     let mailboxes = call
         .require::<dyn Mailboxes>()?
@@ -206,7 +206,7 @@ pub(crate) async fn restore<P>(call: &Call<P>, id: &Id) -> Result<Restored> {
         .into_iter()
         .filter(|database| database.restorable && row.postgres.0.contains(&database.name))
         .collect();
-    refuse_paused(call, &databases)?;
+    refuse_paused(call, &on_this_host(&databases, &postgres))?;
     let mailboxes: Vec<Mailbox> = call
         .require::<dyn Mailboxes>()?
         .of_domain(db, &target.account, &view.domain)
@@ -277,9 +277,17 @@ pub(crate) async fn refuse_early(call: Call<Value>) -> Result<Before> {
 pub(crate) async fn databases_of<P>(call: &Call<P>, site: &Id) -> Result<Vec<String>> {
     let view = site_of(call, site).await?;
     let (_, account, user) = owner_of(&view)?;
-    call.require::<dyn Databases>()?
-        .of_user(call.db(), &account, &user)
-        .await
+    let lookup = call.require::<dyn Databases>()?;
+    let databases = lookup.of_user(call.db(), &account, &user).await?;
+    let mut postgres = lookup.postgres_of_user(call.db(), &account, &user).await?;
+    postgres.retain(|database| database.restorable);
+    Ok(on_this_host(&databases, &postgres))
+}
+
+fn on_this_host(databases: &[String], postgres: &[PostgresDatabase]) -> Vec<String> {
+    let mut held = databases.to_vec();
+    held.extend(named(postgres));
+    held
 }
 
 fn owner_of(view: &SiteView) -> Result<(Id, Id, Id)> {

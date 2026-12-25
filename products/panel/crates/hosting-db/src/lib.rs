@@ -42,7 +42,6 @@ use servers::Gate;
 use sizes::Sizes;
 
 const PRODUCT: &str = "panel";
-const COMPONENT: &str = "hosting.database";
 const DATABASE_LIMIT: &str = "hosting.database.max";
 const LOGIN_LIMIT: &str = "hosting.database.user.max";
 const LIMIT_DEFAULT: u64 = 10;

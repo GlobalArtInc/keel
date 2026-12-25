@@ -11,7 +11,7 @@ use crate::host::{Effects, Errand, begin, commit};
 use crate::server::{self, STATE_CONNECTED, VIA_AGENT};
 use crate::servers::Keeper;
 use crate::survey::{self, bounded};
-use crate::{COMPONENT, PRODUCT, database, lifecycle, login, servers, unassigned, undumped};
+use crate::{PRODUCT, database, lifecycle, login, servers, unassigned, undumped};
 
 pub(crate) const JOB: &str = "hosting_database.sizes";
 const EVERY: &str = "0 * * * *";
@@ -26,7 +26,6 @@ pub(crate) struct Sizes {
 struct Attached {
     effects: Effects,
     keeper: Keeper,
-    components: Arc<dyn Components>,
     clock: Arc<dyn Clock>,
 }
 
@@ -35,7 +34,6 @@ impl Sizes {
         let effects = Effects::at_start(ctx)?;
         let _ = self.attached.set(Attached {
             keeper: Keeper::at_start(ctx, Arc::clone(&effects.ways))?,
-            components: ctx.require::<dyn Components>()?,
             effects,
             clock: ctx.require::<dyn Clock>()?,
         });
@@ -85,7 +83,7 @@ impl Attached {
             return Ok(());
         };
         let paused = self.effects.paused();
-        if paused && (row.via == VIA_AGENT || !login::owed(&db, id).await?) {
+        if paused && (server::on_this_host(&row) || !login::owed(&db, id).await?) {
             return Ok(());
         }
         let errand = Errand::installation(run.db(), &run.request_id());
@@ -93,7 +91,7 @@ impl Attached {
             self.send_again(&errand, id).await;
             return self.measure_local(run, &row).await;
         }
-        if row.cluster.is_some() && (server::leaving(&row) || self.components.paused(COMPONENT)) {
+        if server::leaving(&row) {
             return Ok(());
         }
         let ways = &self.effects.ways;

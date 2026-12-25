@@ -22,6 +22,7 @@ use crate::support::{
 const DOMAIN: &str = "shop.example.org";
 const ADDRESS: &str = "info@shop.example.org";
 const DATABASE: &str = "hp_shop_wp";
+const CLIENTS: &str = "INSERT INTO hosting_database_server (id, name, kind, via, host, port, login, password_enc, tls, state, cluster, created_at, updated_at) VALUES ('01k5zcm3rj5x0v0h2q9w8e7r6t', 'Clients', 'postgresql', 'network', '127.0.0.1', 1, 'keel', 'sealed', 'off', 'connected', '17/clients', now(), now()) RETURNING id";
 const PASSWORD: &str = "correct horse battery";
 const SCHEDULED_JOB: &str = "hosting.backup.scheduled";
 const DOWNLOAD_ROUTE: &str = "/api/v1/x/hosting_backup/download";
@@ -681,6 +682,17 @@ async fn while_the_databases_are_off_only_sites_without_databases_here_are_backe
     let error = manual.error().expect("a backup without its databases");
     assert_eq!(error.key, off);
     assert_eq!(error.params["databases"], json!(DATABASE));
+    let clients = rows(&harness, CLIENTS).await.concat();
+    let shop = format!(
+        "INSERT INTO hosting_database (id, account_id, user_id, server_id, name, owner_role, state, created_at, updated_at) SELECT 'shop', account_id, id, '{clients}', 'shop', 'shop_owner', 'active', now(), now() FROM hosting_user WHERE id = '{user}' RETURNING id"
+    );
+    rows(&harness, &shop).await;
+    let manual = harness
+        .call(Who::A1, "hosting.backup.create", json!({ "site": free }))
+        .await;
+    let error = manual.error().expect("a backup without its PostgreSQL");
+    assert_eq!(error.key, off);
+    assert_eq!(error.params["databases"], "shop");
     let restore = harness
         .call(
             Who::A1,

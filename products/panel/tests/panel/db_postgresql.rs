@@ -11,11 +11,14 @@ use keel_testkit::{Harness, Reply, Who, tokio};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
+use crate::db_drops::{LOGINS, delete_login, gone_from, opens, turn};
 use crate::db_live::{Scene, postgres, refused};
 use crate::db_network::state_of;
+use crate::remote::{PASSWORD, can_log_in};
 use crate::servers::tables_holding;
+use crate::stops::switch;
 use crate::support::{
-    Site, composed, create, data, eventually, panel, rows, run_job, state_becomes,
+    Site, composed, composed_data, create, data, eventually, panel, rows, run_job, state_becomes,
 };
 
 const DEFAULTS: &str = "hosting.database.postgresql.defaults";
@@ -23,6 +26,7 @@ const INSTALL: &str = "hosting.database.postgresql.install";
 const REMOVE: &str = "hosting.database.postgresql.remove";
 const CHECK: &str = "hosting.database.server.check";
 const LIST: &str = "hosting.database.server.list";
+const SERVICE: &str = "postgresql@17-clients";
 const SIZES: &str = "hosting_database.sizes";
 const LOCAL: &str = "SELECT cluster || ' ' || host || ' ' || state || ' ' || login FROM hosting_database_server WHERE cluster IS NOT NULL";
 const LOCAL_ID: &str = "SELECT id FROM hosting_database_server WHERE cluster IS NOT NULL";
@@ -32,6 +36,7 @@ struct Machine {
     role: String,
     port: u16,
     cluster: Option<u16>,
+    running: bool,
     pgsql: bool,
     allowed: bool,
     failing: Option<String>,
@@ -58,6 +63,7 @@ impl Fake {
                 role: scene.prefix.clone(),
                 port: postgres().port,
                 cluster: None,
+                running: true,
                 pgsql: false,
                 allowed: true,
                 failing: None,
@@ -107,6 +113,12 @@ impl Fake {
                 }
             };
             format!("{answer}\n").into_bytes()
+        } else if op == "host.service.status" {
+            self.with_the_cluster(&self.passed_on(&line).await)
+        } else if request["args"]["name"] == SERVICE {
+            self.turned(op);
+            let answer = json!({ "id": request["id"], "ok": true, "data": { "name": SERVICE } });
+            format!("{answer}\n").into_bytes()
         } else {
             self.passed_on(&line).await
         };
@@ -121,6 +133,27 @@ impl Fake {
             let _ = real.read_to_end(&mut answer).await;
         }
         answer
+    }
+
+    fn with_the_cluster(&self, answer: &[u8]) -> Vec<u8> {
+        let mut answer: Value = serde_json::from_slice(answer).expect("the answer of the agent");
+        let machine = self.machine();
+        if machine.cluster.is_some()
+            && let Some(services) = answer["data"]["services"].as_array_mut()
+        {
+            services.push(json!({
+                "name": SERVICE, "installed": true, "memory": null, "since": null,
+                "state": if machine.running { "active" } else { "inactive" },
+                "enabled": machine.running,
+            }));
+        }
+        format!("{answer}\n").into_bytes()
+    }
+
+    fn turned(&self, op: &str) {
+        let mut machine = self.machine();
+        machine.calls.push(op.to_owned());
+        machine.running = op == "host.service.start";
     }
 
     async fn answer(&self, op: &str, args: &Value) -> std::result::Result<Value, &'static str> {
@@ -138,8 +171,8 @@ impl Fake {
             _ => {
                 let cluster = machine.cluster.map(|port| {
                     json!({
-                        "version": "17", "name": "clients", "port": port, "running": true,
-                        "enabled": true, "service": "postgresql@17-clients", "data_bytes": null,
+                        "version": "17", "name": "clients", "port": port, "running": machine.running,
+                        "enabled": machine.running, "service": SERVICE, "data_bytes": null,
                     })
                 });
                 Ok(json!({ "cluster": cluster }))
@@ -453,6 +486,54 @@ async fn the_server_leaves_only_with_the_program_and_never_while_it_holds_a_data
     let reply = harness.call(Who::Admin, REMOVE, remove).await;
     assert_eq!(ended(&harness, &reply).await, "done");
     assert!(rows(&harness, LOCAL_ID).await.is_empty());
+    scene.clean(&harness).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn while_the_databases_are_off_the_server_gets_no_lock_and_catches_up_when_they_are_on() {
+    let site = Site::new();
+    let harness = composed_data(&site).boot().await;
+    let alice = create(&harness, Who::A1, "alice").await;
+    state_becomes(&harness, &alice, "active").await;
+    let scene = Scene::new(&harness).await;
+    let fake = Fake::before(&harness, &scene);
+    let server = installed(&harness).await;
+    let app = scene.name("app");
+    let made = harness
+        .call(
+            Who::A1,
+            "hosting.database.user.create",
+            json!({ "name": app, "server": server, "password": PASSWORD }),
+        )
+        .await;
+    let login = data(&made)["id"].as_str().expect("an id").to_owned();
+    state_of(&harness, LOGINS, &login, "active").await;
+
+    switch(&harness, "off", "hosting.database").await;
+    assert_eq!(fake.calls("host.service.stop"), 1);
+    turn(&harness, "suspend").await;
+    run_job(&harness, SIZES).await;
+    let owed = format!("SELECT state || ' ' || behind::text FROM {LOGINS} WHERE id = '{login}'");
+    assert_eq!(rows(&harness, &owed).await, ["suspended true"]);
+    assert_eq!(can_log_in(&harness, &app).await, "true");
+    let account = json!({ "id": harness.fixtures().accounts.a1 });
+    let deleted = harness
+        .call(Who::Reseller, "keel.account.delete", account)
+        .await;
+    assert_eq!(
+        refused(&deleted).1,
+        "hosting.database.error.account_turned_off"
+    );
+
+    switch(&harness, "on", "hosting.database").await;
+    assert_eq!(fake.calls("host.service.start"), 1);
+    assert_eq!(rows(&harness, &owed).await, ["suspended false"]);
+    opens(&harness, &app, "false").await;
+
+    turn(&harness, "resume").await;
+    delete_login(&harness, &login).await;
+    gone_from(&harness, LOGINS, &login).await;
     scene.clean(&harness).await;
     harness.finish().await;
 }

@@ -6,8 +6,7 @@ use keel::sdk::serde_json;
 use keel::sdk::system::Texts;
 
 use crate::component::{ID, TITLE};
-use crate::server::LOCAL;
-use crate::{DATABASE_LIMIT, LOGIN_LIMIT, database, login};
+use crate::{DATABASE_LIMIT, LOGIN_LIMIT, database, login, server};
 
 const SERIALISE: &str =
     "SELECT pg_advisory_xact_lock(hashtextextended('hosting_database:' || $1, 0))";
@@ -120,13 +119,14 @@ pub(crate) async fn refuse_stranding<P>(call: &Call<P>, account: &str) -> Result
         return Ok(());
     }
     let tx = call.tx()?;
+    let here = server::ids_on_this_host(tx).await?;
     let databases = database::Entity::find()
-        .filter(database::Column::ServerId.eq(LOCAL))
+        .filter(database::Column::ServerId.is_in(here.clone()))
         .filter(database::Column::AccountId.eq(account))
         .all(tx)
         .await?;
     let logins = login::Entity::find()
-        .filter(login::Column::ServerId.eq(LOCAL))
+        .filter(login::Column::ServerId.is_in(here))
         .filter(login::Column::AccountId.eq(account))
         .all(tx)
         .await?;
