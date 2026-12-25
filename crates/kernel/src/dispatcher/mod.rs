@@ -186,12 +186,14 @@ struct Origin {
     tz: Tz,
     task: Option<TaskHandle>,
     handled: Arc<AtomicBool>,
+    signed_in: SignedIn,
 }
 
 struct Recorded {
     params: Value,
     client: Option<Client>,
     handled: Arc<AtomicBool>,
+    signed_in: SignedIn,
 }
 
 impl Recorded {
@@ -209,6 +211,7 @@ impl Recorded {
             mut params,
             client,
             handled,
+            signed_in,
         } = self;
         let refused = outcome.is_err() && !handled.load(Ordering::SeqCst);
         target.prepared.drop_undeclared(def.key(), &mut params);
@@ -227,12 +230,21 @@ impl Recorded {
             }
             _ => None,
         };
+        let mut principal = principal.clone();
+        if principal.level == Level::Guest
+            && let Some(login) = signed_in
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+        {
+            principal.login = login;
+        }
         AuditEvent {
             request_id: request_id.to_owned(),
             function: def.name().to_owned(),
             module: def.module().to_owned(),
             mode: def.mode(),
-            principal: principal.clone(),
+            principal,
             client,
             params,
             subject,
@@ -271,15 +283,18 @@ struct CallShared {
     outbox: AtomicU64,
     function: String,
     handled: Arc<AtomicBool>,
+    signed_in: SignedIn,
 }
 
 type Shared = Arc<CallShared>;
+type SignedIn = Arc<Mutex<Option<String>>>;
 
 impl CallShared {
-    fn of(function: &str, handled: Arc<AtomicBool>) -> Self {
+    fn of(function: &str, handled: Arc<AtomicBool>, signed_in: SignedIn) -> Self {
         Self {
             function: function.to_owned(),
             handled,
+            signed_in,
             ..Self::default()
         }
     }
@@ -417,11 +432,13 @@ impl Dispatcher {
             );
         };
         let handled = Arc::new(AtomicBool::new(false));
+        let signed_in = SignedIn::default();
         let recorded =
             (audited(target.function.def()) && self.inner.audit.is_some()).then(|| Recorded {
                 params: params.clone(),
                 client: options.client.clone(),
                 handled: handled.clone(),
+                signed_in: signed_in.clone(),
             });
         let outcome = self
             .inner
@@ -436,6 +453,7 @@ impl Dispatcher {
                     tz: options.tz.unwrap_or(Tz::UTC),
                     task: options.task,
                     handled,
+                    signed_in,
                 },
             )
             .await;
@@ -552,11 +570,16 @@ impl Inner {
         origin: Origin,
     ) -> Result<Executed, KeelError> {
         let def = target.function.def();
-        let after = Arc::new(CallShared::of(def.name(), origin.handled.clone()));
+        let after = Arc::new(CallShared::of(
+            def.name(),
+            origin.handled.clone(),
+            origin.signed_in.clone(),
+        ));
         let pool = CallBuilder::new(principal.clone(), request_id)
             .services(self.registry.services().clone())
             .invoker(self.invoker(after.clone()))
             .client(origin.client.clone())
+            .signed_in(origin.signed_in.clone())
             .tz(origin.tz)
             .task(origin.task.clone())
             .read(self.db.clone());
@@ -671,6 +694,7 @@ impl Inner {
                         .services(self.registry.services().clone())
                         .invoker(self.invoker(after.clone()))
                         .client(origin.client)
+                        .signed_in(origin.signed_in)
                         .tz(origin.tz)
                         .task(origin.task)
                         .extra(extra)
@@ -1118,6 +1142,7 @@ impl Inner {
             .scope(*outer.account_scope())
             .services(self.registry.services().clone())
             .client(outer.client().cloned())
+            .signed_in(after.signed_in.clone())
             .tz(outer.tz())
             .task(outer.task().cloned())
             .invoker(Arc::new(LocalInvoker {

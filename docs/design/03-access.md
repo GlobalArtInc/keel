@@ -242,7 +242,9 @@ the caller itself unless a peer token raised its level above its stored one. It
 - A guest has no principal, so `audit_call.principal_id` is `NULL` and `principal_login` is
   `guest`, except for `auth.login`: its row carries the text of `params.login` cut to 64
   characters as `principal_login`, so the list of sign-ins shows who tried. The name is a claim,
-  never a known principal: `principal_id` stays `NULL`. A call without a string `login` keeps
+  never a known principal: `principal_id` stays `NULL`. A guest function whose parameters carry no
+  login names it with `CallExt::signs_in`, from the handler or a hook, and its row carries that name
+  the same way; for a caller who is signed in the name is ignored. Any other guest call keeps
   `guest`, and rows written earlier stay as they are.
 - Metadata is keyed by the effective principal, so entering a user in the same browser shows that
   user's menu, not the admin's (see `acl_gen` below).

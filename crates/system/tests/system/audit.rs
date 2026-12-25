@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
-use keel_sdk::system::{AuditEvent, AuditOutcome, AuditSink, Client};
+use keel_sdk::system::{AuditEvent, AuditOutcome, AuditSink, CallExt, Client};
 use keel_system::audit::api::Flush;
 use keel_system::audit::{
     BATCH_ROWS, FUNCTIONS, MENU_PATH, MODULE, STATUS_COMMITTED, STATUS_FAILED,
@@ -532,6 +532,150 @@ async fn a_guest_signing_in_with_a_nul_is_refused_at_the_field_and_audited() {
         ["nul\u{fffd}probe failed validation nul\u{fffd}probe"]
     );
     http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel_sdk::serde")]
+#[schemars(crate = "keel_sdk::schemars")]
+struct Enter {
+    #[serde(default)]
+    names: Vec<String>,
+    #[serde(default)]
+    hooked: Option<String>,
+    #[serde(default)]
+    fail: bool,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel_sdk::serde")]
+#[schemars(crate = "keel_sdk::schemars")]
+struct Entered {}
+
+static DOOR: ModuleDef = ModuleDef {
+    id: "door",
+    version: "0.1.0",
+    sdk: VERSION,
+    requires: &[],
+    migrations: None,
+    init: door_init,
+};
+
+fn door_init(r: &mut Registrar) -> Result<()> {
+    r.function(
+        function::<Enter, Entered>("door.enter")
+            .kind(Kind::Action)
+            .mode(Mode::Write)
+            .level(Level::Guest)
+            .unowned()
+            .handler(|call: Call<Enter>| async move {
+                for name in &call.params().names {
+                    call.signs_in(name);
+                }
+                if call.params().fail {
+                    return Err(KeelError::conflict("door.error.shut"));
+                }
+                Ok(Entered {})
+            }),
+    )
+    .function(
+        function::<Enter, Entered>("door.porch")
+            .kind(Kind::Action)
+            .mode(Mode::Write)
+            .level(Level::Guest)
+            .unowned()
+            .handler(|call: Call<Enter>| async move {
+                call.invoke("door.enter", json!(call.params())).await?;
+                Ok(Entered {})
+            }),
+    )
+    .before("door.enter", |call: Call<Value>| async move {
+        if let Some(name) = call.params()["hooked"].as_str() {
+            call.signs_in(name);
+        }
+        Ok(Before::Proceed)
+    });
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_guest_call_is_recorded_under_the_name_it_signs_in_and_a_known_caller_keeps_its_own() {
+    let harness = Harness::new().module(&MODULE).module(&DOOR).boot().await;
+    let cut = "é".repeat(64);
+    for (n, (who, func, params, expected)) in [
+        (
+            Who::Guest,
+            "door.enter",
+            json!({ "names": ["a1"] }),
+            "a1 - committed",
+        ),
+        (
+            Who::Guest,
+            "door.enter",
+            json!({ "names": ["a1"], "fail": true }),
+            "a1 - failed",
+        ),
+        (
+            Who::Guest,
+            "door.enter",
+            json!({ "hooked": "a1" }),
+            "a1 - committed",
+        ),
+        (
+            Who::Guest,
+            "door.porch",
+            json!({ "names": ["a1"] }),
+            "a1 - committed",
+        ),
+        (
+            Who::Guest,
+            "door.enter",
+            json!({ "names": ["a1", "a2", ""] }),
+            "a2 - committed",
+        ),
+        (
+            Who::Guest,
+            "door.enter",
+            json!({ "names": ["é".repeat(100)] }),
+            &format!("{cut} - committed"),
+        ),
+        (Who::Guest, "door.enter", json!({}), "guest - committed"),
+        (
+            Who::A1,
+            "door.enter",
+            json!({ "names": ["admin"] }),
+            "a1 a1 committed",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let principal = harness.principal(who).clone();
+        let request_id = format!("req-door-{n}");
+        let reply = harness
+            .call_with(
+                &principal,
+                func,
+                params.clone(),
+                CallOptions {
+                    request_id: Some(request_id.clone()),
+                    ..CallOptions::default()
+                },
+            )
+            .await;
+        assert_eq!(
+            reply.error().map(|error| error.key.as_str()),
+            expected.ends_with("failed").then_some("door.error.shut"),
+            "{params}"
+        );
+        flush(&harness).await;
+        let written = rows(
+            &harness,
+            &format!("SELECT principal_login || ' ' || CASE WHEN principal_id IS NULL THEN '-' WHEN principal_id = '{}' THEN 'a1' ELSE principal_id END || ' ' || status FROM audit_call WHERE request_id = '{request_id}' AND account_id = '{}'", harness.principal(Who::A1).id, principal.account_id),
+        )
+        .await;
+        assert_eq!(written, [expected], "{func} {params}");
+    }
     harness.finish().await;
 }
 

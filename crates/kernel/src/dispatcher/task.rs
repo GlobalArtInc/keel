@@ -9,7 +9,9 @@ use sea_orm::TransactionTrait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::{Executed, Inner, Origin, Target, enrich, idempotency, replay, spawn_after_commit};
+use super::{
+    Executed, Inner, Origin, SignedIn, Target, enrich, idempotency, replay, spawn_after_commit,
+};
 
 pub const BATCH_LOG_PREFIX: &str = "chunk";
 
@@ -171,6 +173,7 @@ impl Inner {
                     tz: pool.tz(),
                     task: Some(task.clone()),
                     handled: handled.clone(),
+                    signed_in: SignedIn::default(),
                 },
             ))
             .await?;

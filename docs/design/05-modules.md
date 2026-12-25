@@ -839,8 +839,8 @@ function attribute ([06-host.md](06-host.md)).
   day-boundary rule ([10-contracts.md](10-contracts.md)), and `audit.get`; the menu node
   `monitor/logs/audit`. A guest's failed login lands in the root account and is therefore visible to
   admins alone.
-- Home card "Sign-ins": `audit.list` filtered on `function = auth.login`, for admins only, for the
-  same reason: a login is recorded under the guest and the root account, so no user or reseller
+- Home card "Sign-ins": `audit.list` filtered on `function` being `auth.login`,
+  `auth.provider.finish` or `auth.passkey.verify`, for admins only, for the same reason: a login is recorded under the guest and the root account, so no user or reseller
   would ever see a row.
 
 ### tasks and cron

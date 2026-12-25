@@ -350,6 +350,7 @@ pub trait SignInReach: Send + Sync {
 pub trait CallExt {
     fn client(&self) -> Option<&Client>;
     fn session(&self, change: SessionChange);
+    fn signs_in(&self, login: &str);
 }
 
 pub trait ContextExt {
@@ -374,6 +375,10 @@ impl<P> CallExt for Call<P> {
 
     fn session(&self, change: SessionChange) {
         self.record_session(change);
+    }
+
+    fn signs_in(&self, login: &str) {
+        self.sign_in_as(login);
     }
 }
 

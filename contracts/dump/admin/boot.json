@@ -687,7 +687,11 @@
         "filters": [
           {
             "key": "function",
-            "value": "auth.login"
+            "value": [
+              "auth.login",
+              "auth.provider.finish",
+              "auth.passkey.verify"
+            ]
           }
         ]
       },
