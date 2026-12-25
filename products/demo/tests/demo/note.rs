@@ -752,7 +752,7 @@ async fn note_list_answers_over_http_with_the_envelope_and_boot_carries_the_demo
     assert_eq!(
         boot["products"],
         json!([{ "id": "demo", "name": "product.demo.brand", "edition": null,
-                 "brand": { "name": "product.demo.brand", "logo": "/brand/demo/logo.svg", "hue": 264, "chroma": 0.18 } }])
+                 "brand": { "name": "product.demo.brand", "logo": "/brand/demo/logo.svg", "mark": "/brand/demo/mark.svg", "hue": 264, "chroma": 0.18 } }])
     );
     assert_eq!(boot["keel"]["api"], json!(1));
     assert_eq!(boot["brand"]["name"], json!("product.demo.brand"));

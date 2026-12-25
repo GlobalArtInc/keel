@@ -214,6 +214,15 @@
         "icon": "plus"
       },
       {
+        "id": "move",
+        "role": "button",
+        "screen": "dns.zone.move",
+        "icon": "move",
+        "params": {
+          "ids": "$selected"
+        }
+      },
+      {
         "id": "edit",
         "role": "edit",
         "screen": "dns.zone.edit"
