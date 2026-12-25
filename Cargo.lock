@@ -2660,21 +2660,44 @@ dependencies = [
 name = "keel-kube"
 version = "0.8.0-rc.4"
 dependencies = [
+ "base64 0.22.1",
  "keel",
  "keel-kube-clusters",
  "keel-kube-releases",
  "keel-testkit",
+ "rcgen",
+ "rustls",
 ]
 
 [[package]]
 name = "keel-kube-client"
 version = "0.8.0-rc.4"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "chrono",
+ "futures",
+ "insta",
+ "proptest",
+ "rcgen",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "thiserror",
+ "tokio",
+ "x509-parser",
+ "zeroize",
+]
 
 [[package]]
 name = "keel-kube-clusters"
 version = "0.8.0-rc.4"
 dependencies = [
  "keel",
+ "keel-kube-client",
+ "tracing",
 ]
 
 [[package]]

@@ -1,0 +1,249 @@
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use keel::prelude::*;
+use keel::sdk::serde_json;
+use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
+use rustls::crypto::ring::default_provider;
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::server::WebPkiClientVerifier;
+use rustls::{RootCertStore, ServerConfig, ServerConnection, StreamOwned};
+
+pub(crate) const TOKEN: &str = "eyJhbGciOiJSUzI1NiJ9.c2VjcmV0LWtleQ.signature_of-the.key";
+const HOLD: Duration = Duration::from_secs(60);
+
+pub(crate) struct Authority(CertifiedIssuer<'static, KeyPair>);
+
+pub(crate) struct Pair {
+    pub cert: String,
+    pub key: String,
+}
+
+impl Authority {
+    pub(crate) fn new() -> Self {
+        let mut params = CertificateParams::new(Vec::new()).expect("parameters");
+        params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        let key = KeyPair::generate().expect("a key");
+        Self(CertifiedIssuer::self_signed(params, key).expect("an authority"))
+    }
+
+    pub(crate) fn issue(&self, name: &str) -> Pair {
+        let key = KeyPair::generate().expect("a key");
+        let certificate = CertificateParams::new(vec![name.to_owned()])
+            .expect("parameters")
+            .signed_by(&key, &self.0)
+            .expect("a certificate");
+        Pair {
+            cert: certificate.pem(),
+            key: key.serialize_pem(),
+        }
+    }
+
+    pub(crate) fn pasted(&self) -> String {
+        json!({
+            "apiVersion": "v1",
+            "kind": "Secret",
+            "type": "kubernetes.io/service-account-token",
+            "metadata": {
+                "name": "keel",
+                "namespace": "keel-access",
+                "labels": { "app.kubernetes.io/managed-by": "keelkube" },
+            },
+            "data": { "ca.crt": packed(&self.0.pem()), "token": packed(TOKEN) },
+        })
+        .to_string()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Seen {
+    pub path: String,
+    pub bearer: bool,
+    pub certified: bool,
+    pub body: Value,
+}
+
+pub(crate) enum Answer {
+    Json(u16, Value),
+    Hold,
+}
+
+type Handler = dyn Fn(&Seen) -> Answer + Send + Sync;
+
+pub(crate) struct Fake {
+    pub address: String,
+    pub authority: Authority,
+    seen: Arc<Mutex<Vec<Seen>>>,
+}
+
+impl Fake {
+    pub(crate) fn start(handler: impl Fn(&Seen) -> Answer + Send + Sync + 'static) -> Self {
+        let authority = Authority::new();
+        let pair = authority.issue("127.0.0.1");
+        let provider = Arc::new(default_provider());
+        let mut roots = RootCertStore::empty();
+        roots.add(authority.0.der().clone()).expect("a root");
+        let clients =
+            WebPkiClientVerifier::builder_with_provider(Arc::new(roots), Arc::clone(&provider))
+                .allow_unauthenticated()
+                .build()
+                .expect("a verifier");
+        let config = Arc::new(
+            ServerConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .expect("the versions")
+                .with_client_cert_verifier(clients)
+                .with_single_cert(
+                    vec![
+                        CertificateDer::from_pem_slice(pair.cert.as_bytes())
+                            .expect("the certificate"),
+                    ],
+                    PrivateKeyDer::from_pem_slice(pair.key.as_bytes()).expect("the key"),
+                )
+                .expect("a server"),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let address = format!("https://{}", listener.local_addr().expect("an address"));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        let handler: Arc<Handler> = Arc::new(handler);
+        thread::spawn(move || {
+            for socket in listener.incoming().flatten() {
+                let (config, log, handler) = (config.clone(), log.clone(), handler.clone());
+                thread::spawn(move || serve(socket, config, &log, &*handler));
+            }
+        });
+        Self {
+            address,
+            authority,
+            seen,
+        }
+    }
+
+    pub(crate) fn seen(&self) -> Vec<Seen> {
+        self.seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn kubeconfig(&self, users: &[(&str, Value)]) -> String {
+        let contexts: Vec<Value> = users
+            .iter()
+            .map(|(name, _)| json!({ "name": name, "context": { "cluster": "office", "user": name } }))
+            .collect();
+        let users: Vec<Value> = users
+            .iter()
+            .map(|(name, user)| json!({ "name": name, "user": user }))
+            .collect();
+        json!({
+            "apiVersion": "v1",
+            "kind": "Config",
+            "clusters": [{ "name": "office", "cluster": {
+                "server": self.address,
+                "certificate-authority-data": packed(&self.authority.0.pem()),
+            } }],
+            "contexts": contexts,
+            "users": users,
+        })
+        .to_string()
+    }
+}
+
+pub(crate) fn packed(text: &str) -> String {
+    STANDARD.encode(text)
+}
+
+pub(crate) fn well(seen: &Seen) -> Answer {
+    let asked = &seen.body["spec"]["resourceAttributes"];
+    let list = |items: Value| Answer::Json(200, json!({ "items": items }));
+    match seen.path.as_str() {
+        "/version" => Answer::Json(200, json!({ "gitVersion": "v1.33.6" })),
+        "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews" => {
+            let allowed = asked["resource"] == "deployments" && asked["namespace"] == "shop";
+            Answer::Json(201, json!({ "status": { "allowed": allowed } }))
+        }
+        "/api/v1/nodes" => list(json!([{ "metadata": { "name": "one" }, "status": {} }])),
+        "/apis/apps/v1/deployments" => list(json!([
+            deployment(
+                "checkout",
+                json!({ "kustomize.toolkit.fluxcd.io/name": "shop" })
+            ),
+            deployment("collector", json!({})),
+        ])),
+        "/apis/apps/v1/statefulsets"
+        | "/apis/apps/v1/daemonsets"
+        | "/apis/batch/v1/jobs"
+        | "/apis/batch/v1/cronjobs" => list(json!([])),
+        _ => Answer::Json(404, json!({ "message": "not found" })),
+    }
+}
+
+fn deployment(name: &str, labels: Value) -> Value {
+    json!({
+        "metadata": { "name": name, "namespace": "shop", "uid": name, "generation": 1, "labels": labels },
+        "spec": { "replicas": 1, "template": { "spec": { "containers": [{ "image": "shop/app:1" }] } } },
+        "status": { "observedGeneration": 1, "replicas": 1, "readyReplicas": 1, "updatedReplicas": 1 },
+    })
+}
+
+fn serve(socket: TcpStream, config: Arc<ServerConfig>, log: &Mutex<Vec<Seen>>, handler: &Handler) {
+    socket.set_read_timeout(Some(HOLD)).expect("a timeout");
+    let connection = ServerConnection::new(config).expect("a connection");
+    let mut stream = StreamOwned::new(connection, socket);
+    let Some(seen) = request(&mut stream) else {
+        return;
+    };
+    log.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(seen.clone());
+    match handler(&seen) {
+        Answer::Json(status, body) => {
+            let body = body.to_string();
+            let head = format!(
+                "HTTP/1.1 {status} Answer\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            if stream.write_all(format!("{head}{body}").as_bytes()).is_ok() {
+                stream.conn.send_close_notify();
+                let _ = stream.flush();
+            }
+        }
+        Answer::Hold => {
+            let _ = stream.read(&mut [0; 1]);
+        }
+    }
+}
+
+fn request(stream: &mut StreamOwned<ServerConnection, TcpStream>) -> Option<Seen> {
+    let mut raw = Vec::new();
+    let mut byte = [0; 1];
+    while !raw.ends_with(b"\r\n\r\n") {
+        if stream.read(&mut byte).ok()? == 0 {
+            return None;
+        }
+        raw.push(byte[0]);
+    }
+    let head = String::from_utf8(raw).ok()?;
+    let header = |name: &str| {
+        head.lines()
+            .filter_map(|line| line.split_once(':'))
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.trim())
+    };
+    let length = header("content-length").map_or(Some(0), |length| length.parse().ok())?;
+    let mut body = vec![0; length];
+    stream.read_exact(&mut body).ok()?;
+    Some(Seen {
+        path: head.split(' ').nth(1)?.split('?').next()?.to_owned(),
+        bearer: header("authorization").is_some_and(|value| value == format!("Bearer {TOKEN}")),
+        certified: stream.conn.peer_certificates().is_some(),
+        body: serde_json::from_slice(&body).unwrap_or(Value::Null),
+    })
+}

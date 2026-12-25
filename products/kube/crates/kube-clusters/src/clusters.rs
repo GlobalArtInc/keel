@@ -6,6 +6,7 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Quer
 use keel::sdk::system::Texts;
 
 use crate::cluster;
+use crate::connect::{CREATE, DELETE};
 
 const READ: &str = "kube.cluster.read";
 const NODES: &str = "kube.cluster.nodes";
@@ -104,7 +105,24 @@ pub(crate) fn list() -> FunctionDef {
             .column(Column::new("nodes", ColumnType::Text).sortable())
             .column(Column::new("cpu", ColumnType::Text))
             .column(Column::new("memory", ColumnType::Text))
-            .empty("kube.cluster.empty", None)
+            .action(
+                Action::new("connect", ActionRole::New)
+                    .screen(CREATE)
+                    .icon("plus"),
+            )
+            .action(
+                Action::new("disconnect", ActionRole::Button)
+                    .function(DELETE)
+                    .params([("id", "$id")])
+                    .icon("unlink")
+                    .confirm_with(ConfirmDetails {
+                        destructive: true,
+                        input: Some(ConfirmInput::Name),
+                        ..ConfirmDetails::default()
+                    }),
+            )
+            .row_actions(["disconnect"])
+            .empty("kube.cluster.empty", Some("connect"))
             .invalidate_on(["kube.cluster.*"]))
         .default_sort("name", SortDir::Asc)
         .source(Clusters)

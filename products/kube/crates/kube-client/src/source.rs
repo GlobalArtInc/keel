@@ -1,0 +1,417 @@
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+
+use crate::address::{Name, Namespace, Path, Resource, Scope};
+use crate::client::Client;
+use crate::error::Error;
+use crate::metrics::served;
+use crate::model::{Condition, holds};
+use crate::ownership::{self, Owner, RawApplication, Tool};
+
+const KUSTOMIZATIONS: Resource =
+    Resource::new("kustomize.toolkit.fluxcd.io", "v1", "kustomizations");
+const HELM_RELEASES: Resource = Resource::new("helm.toolkit.fluxcd.io", "v2", "helmreleases");
+const APPLICATIONS: Resource = Resource::new("argoproj.io", "v1alpha1", "applications");
+const FLUX_SOURCES: &str = "source.toolkit.fluxcd.io";
+const ARGO_NAMESPACE: &str = "argocd";
+const SCHEMES: [&str; 5] = ["https", "http", "ssh", "git", "oci"];
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Source {
+    pub address: Option<String>,
+    pub path: Option<String>,
+    pub reference: Option<String>,
+    pub revision: Option<String>,
+    pub interval: Option<Duration>,
+    pub checked_at: Option<DateTime<Utc>>,
+    pub ready: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct Flux {
+    spec: Option<FluxSpec>,
+    status: Option<FluxStatus>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FluxSpec {
+    interval: Option<String>,
+    path: Option<String>,
+    source_ref: Option<Link>,
+    chart_ref: Option<Link>,
+    chart: Option<Chart>,
+}
+
+#[derive(Deserialize)]
+struct Chart {
+    spec: Option<ChartSpec>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChartSpec {
+    chart: Option<String>,
+    version: Option<String>,
+    source_ref: Option<Link>,
+}
+
+#[derive(Deserialize)]
+struct Link {
+    kind: Option<String>,
+    name: Option<String>,
+    namespace: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FluxStatus {
+    conditions: Option<Vec<Condition>>,
+    last_applied_revision: Option<String>,
+    last_attempted_revision: Option<String>,
+    history: Option<Vec<Applied>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Applied {
+    last_reconciled: Option<DateTime<Utc>>,
+    chart_version: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Repository {
+    spec: Option<RepositorySpec>,
+}
+
+#[derive(Deserialize)]
+struct RepositorySpec {
+    url: Option<String>,
+    r#ref: Option<Reference>,
+}
+
+#[derive(Deserialize)]
+struct Reference {
+    commit: Option<String>,
+    digest: Option<String>,
+    name: Option<String>,
+    semver: Option<String>,
+    tag: Option<String>,
+    branch: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Application {
+    spec: Option<ApplicationSpec>,
+    status: Option<ApplicationStatus>,
+}
+
+#[derive(Deserialize)]
+struct ApplicationSpec {
+    source: Option<ApplicationSource>,
+    sources: Option<Vec<ApplicationSource>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApplicationSource {
+    #[serde(rename = "repoURL")]
+    repository: Option<String>,
+    path: Option<String>,
+    chart: Option<String>,
+    target_revision: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApplicationStatus {
+    sync: Option<Sync>,
+    reconciled_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Deserialize)]
+struct Sync {
+    status: Option<String>,
+    revision: Option<String>,
+    revisions: Option<Vec<String>>,
+}
+
+impl Client {
+    pub async fn applications(
+        &self,
+        scope: &Scope,
+    ) -> Result<Option<Vec<ownership::Application>>, Error> {
+        let raw = self
+            .wire
+            .list_heavy::<RawApplication>(scope, |namespace| Path::of(APPLICATIONS, namespace))
+            .await;
+        let raw = match raw {
+            Err(Error::Forbidden { .. }) => None,
+            raw => served(raw)?,
+        };
+        Ok(raw.map(|raw| raw.into_iter().map(RawApplication::read).collect()))
+    }
+
+    pub async fn managed_by(&self, owner: &Owner) -> Result<Option<Source>, Error> {
+        let namespace = match (&owner.namespace, owner.tool) {
+            (Some(namespace), _) => namespace.as_str(),
+            (None, Tool::ArgoApplication) => ARGO_NAMESPACE,
+            (None, _) => return Ok(None),
+        };
+        let (Ok(namespace), Ok(name)) = (Namespace::parse(namespace), Name::parse(&owner.name))
+        else {
+            return Ok(None);
+        };
+        let resource = match owner.tool {
+            Tool::FluxKustomization => KUSTOMIZATIONS,
+            Tool::FluxRelease => HELM_RELEASES,
+            Tool::ArgoApplication => APPLICATIONS,
+        };
+        let path = Path::of(resource, Some(&namespace)).name(&name);
+        if owner.tool == Tool::ArgoApplication {
+            let found: Option<Application> = self.wire.read_if_allowed(path).await?;
+            return Ok(found.map(Source::from));
+        }
+        match self.wire.read_if_allowed::<Flux>(path).await? {
+            Some(found) => self.flux(found, &namespace).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    async fn flux(&self, found: Flux, home: &Namespace) -> Result<Source, Error> {
+        let spec = found.spec.unwrap_or_default();
+        let status = found.status.unwrap_or_default();
+        let chart = spec.chart.and_then(|chart| chart.spec);
+        let (chart, version, chart_source) = chart
+            .map(|chart| (chart.chart, chart.version, chart.source_ref))
+            .unwrap_or_default();
+        let link = spec.source_ref.or(spec.chart_ref).or(chart_source);
+        let repository = match link {
+            Some(link) => self.repository(link, home).await?,
+            None => None,
+        };
+        let (url, reference) = repository
+            .map(|repository| (repository.url, repository.r#ref))
+            .unwrap_or_default();
+        let ready = status
+            .conditions
+            .as_deref()
+            .map(|conditions| holds(Some(conditions), "Ready"));
+        let history = status.history.unwrap_or_default();
+        Ok(Source {
+            address: url.as_deref().and_then(address),
+            path: spec.path.or(chart),
+            reference: version.or_else(|| reference?.text()),
+            revision: status
+                .last_applied_revision
+                .or_else(|| history.first()?.chart_version.clone())
+                .or(status.last_attempted_revision),
+            interval: spec.interval.as_deref().and_then(interval),
+            checked_at: history.iter().filter_map(|seen| seen.last_reconciled).max(),
+            ready,
+        })
+    }
+
+    async fn repository(
+        &self,
+        link: Link,
+        home: &Namespace,
+    ) -> Result<Option<RepositorySpec>, Error> {
+        let (plural, versions): (_, &[&'static str]) = match link.kind.as_deref() {
+            Some("GitRepository") => ("gitrepositories", &["v1"]),
+            Some("HelmRepository") => ("helmrepositories", &["v1"]),
+            Some("OCIRepository") => ("ocirepositories", &["v1", "v1beta2"]),
+            _ => return Ok(None),
+        };
+        let Ok(name) = Name::parse(link.name.as_deref().unwrap_or_default()) else {
+            return Ok(None);
+        };
+        let namespace = match link.namespace.as_deref().filter(|text| !text.is_empty()) {
+            None => home.clone(),
+            Some(text) => match Namespace::parse(text) {
+                Ok(namespace) => namespace,
+                Err(_) => return Ok(None),
+            },
+        };
+        for version in versions {
+            let resource = Resource::new(FLUX_SOURCES, version, plural);
+            let path = Path::of(resource, Some(&namespace)).name(&name);
+            if let Some(found) = self.wire.read_if_allowed::<Repository>(path).await? {
+                return Ok(found.spec);
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl Reference {
+    fn text(self) -> Option<String> {
+        self.commit
+            .or(self.digest)
+            .or(self.name)
+            .or(self.semver)
+            .or(self.tag)
+            .or(self.branch)
+    }
+}
+
+impl From<Application> for Source {
+    fn from(found: Application) -> Self {
+        let source = found
+            .spec
+            .and_then(|spec| spec.source.or_else(|| spec.sources?.into_iter().next()));
+        let (sync, checked_at) = found
+            .status
+            .map(|status| (status.sync, status.reconciled_at))
+            .unwrap_or_default();
+        let (state, revision) = sync
+            .map(|sync| {
+                let revision = sync
+                    .revision
+                    .filter(|revision| !revision.is_empty())
+                    .or_else(|| sync.revisions?.into_iter().next());
+                (sync.status, revision)
+            })
+            .unwrap_or_default();
+        let ready = state.map(|state| state == "Synced");
+        let Some(source) = source else {
+            return Self {
+                revision,
+                checked_at,
+                ready,
+                ..Self::default()
+            };
+        };
+        Self {
+            address: source.repository.as_deref().and_then(address),
+            path: source.path.or(source.chart),
+            reference: source.target_revision,
+            revision,
+            interval: None,
+            checked_at,
+            ready,
+        }
+    }
+}
+
+fn address(text: &str) -> Option<String> {
+    let text = text.trim();
+    let (text, tail) = text.split_at(text.find(['?', '#']).unwrap_or(text.len()));
+    if tail.contains('@') {
+        return None;
+    }
+    let (scheme, rest) = match text.split_once("://") {
+        Some((scheme, rest)) if SCHEMES.contains(&scheme) => (Some(scheme), rest),
+        Some(_) => return None,
+        None => (None, text),
+    };
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let foreign = |sign: char| sign.is_control() || sign.is_whitespace() || sign == '\\';
+    if path.contains('@') || rest.contains(foreign) {
+        return None;
+    }
+    let (login, host) = match authority.rsplit_once('@') {
+        Some((_, host)) => (true, host),
+        None => (false, authority),
+    };
+    let (scheme, host, path) = match scheme {
+        Some(scheme) => (scheme, host, path.to_owned()),
+        None if login => {
+            let (host, first) = host.split_once(':')?;
+            ("ssh", host, format!("/{first}{path}"))
+        }
+        None => ("oci", host, path.to_owned()),
+    };
+    (!host.is_empty()).then(|| format!("{scheme}://{host}{path}"))
+}
+
+fn interval(text: &str) -> Option<Duration> {
+    let mut rest = text;
+    let mut total = 0.0;
+    while !rest.is_empty() {
+        let digits = rest.find(|sign: char| !sign.is_ascii_digit() && sign != '.')?;
+        let amount: f64 = rest[..digits].parse().ok()?;
+        let unit_end = rest[digits..]
+            .find(|sign: char| sign.is_ascii_digit())
+            .map_or(rest.len(), |end| digits + end);
+        total += amount
+            * match &rest[digits..unit_end] {
+                "h" => 3600.0,
+                "m" => 60.0,
+                "s" => 1.0,
+                "ms" => 1e-3,
+                "us" | "\u{b5}s" => 1e-6,
+                "ns" => 1e-9,
+                _ => return None,
+            };
+        rest = &rest[unit_end..];
+    }
+    Duration::try_from_secs_f64(total)
+        .ok()
+        .filter(|interval| !interval.is_zero())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_never_carries_a_login_or_a_password() {
+        for (text, expected) in [
+            (
+                "https://git.example.com/platform/clusters",
+                Some("https://git.example.com/platform/clusters"),
+            ),
+            (
+                "https://robot:hunter2@git.example.com/platform/clusters.git",
+                Some("https://git.example.com/platform/clusters.git"),
+            ),
+            (
+                "https://robot:hun@ter2@git.example.com:8443/a?token=hunter2#hunter2",
+                Some("https://git.example.com:8443/a"),
+            ),
+            (
+                "ssh://git@github.com/org/repo",
+                Some("ssh://github.com/org/repo"),
+            ),
+            (
+                "git@github.com:org/repo.git",
+                Some("ssh://github.com/org/repo.git"),
+            ),
+            (
+                "registry.example.com/charts",
+                Some("oci://registry.example.com/charts"),
+            ),
+            ("https://robot:hun#ter2@git.example.com/a", None),
+            ("https://robot:hun?ter2@git.example.com/a", None),
+            ("robot:hunter2@git.example.com/org/repo", None),
+            ("x@javascript:alert(1)", Some("ssh://javascript/alert(1)")),
+            ("https://robot:hun/ter2@git.example.com/a", None),
+            ("https://robot:hunter2@", None),
+            ("javascript://git.example.com/%0aalert(1)", None),
+            ("https://git.example.com/a b", None),
+            ("", None),
+        ] {
+            assert_eq!(address(text).as_deref(), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn intervals_read_the_durations_of_go() {
+        for (text, expected) in [
+            ("10m0s", Some(600)),
+            ("1h", Some(3600)),
+            ("1h30m", Some(5400)),
+            ("1.5h", Some(5400)),
+            ("0s", None),
+            ("", None),
+            ("10", None),
+            ("10x", None),
+            ("-5m", None),
+        ] {
+            assert_eq!(interval(text), expected.map(Duration::from_secs), "{text}");
+        }
+    }
+}

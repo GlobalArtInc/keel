@@ -11,3 +11,5 @@ repository.workspace = true
 
 [dependencies]
 keel = { workspace = true }
+keel-kube-client = { workspace = true }
+tracing = { workspace = true }

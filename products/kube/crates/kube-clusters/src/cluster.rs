@@ -13,9 +13,11 @@ pub struct Model {
     pub authority: String,
     #[serde(skip)]
     pub credential_sealed: Option<String>,
+    pub own_account: bool,
     pub access: String,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub namespaces: Option<Json>,
+    pub secrets: bool,
     pub state: String,
     pub error: Option<String>,
     pub version: Option<String>,

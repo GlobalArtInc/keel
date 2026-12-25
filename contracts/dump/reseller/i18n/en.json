@@ -1454,6 +1454,17 @@
     },
     "kube": {
       "cluster": {
+        "access": "Rights",
+        "access.full": "Everything",
+        "access.submit": "Save",
+        "access.title": "Change the access",
+        "access.view": "Only look",
+        "access.work": "Change workloads",
+        "action": {
+          "connect": "Connect a cluster",
+          "disconnect": "Disconnect"
+        },
+        "answer": "Paste the answer",
         "column": {
           "cpu": "CPU",
           "memory": "Memory",
@@ -1467,18 +1478,135 @@
           "clusters_zero": "no clusters",
           "title": "Kubernetes"
         },
+        "confirm": {
+          "disconnect": "The cluster, its workloads and its releases leave the panel, and the stored key is erased. Nothing changes in the cluster itself: if it holds an account made for Keel, the command that removes it is shown next."
+        },
+        "context": "Context",
+        "create": {
+          "submit": "Connect",
+          "title": "Connect a cluster"
+        },
         "empty": "No clusters yet",
+        "error": {
+          "answer": "The answer of the cluster is not understood",
+          "certificate": {
+            "authority": "The certificate of the authority is not readable",
+            "client_certificate": "The client certificate in the file is not readable",
+            "client_key": "The key of the client certificate is not readable or belongs to another certificate",
+            "client_refused": "The cluster does not accept the client certificate",
+            "expired": "The certificate of the cluster has expired",
+            "not_yet_valid": "The certificate of the cluster is not valid yet",
+            "unacceptable": "The certificate of the cluster is not acceptable",
+            "unknown_issuer": "The certificate of the cluster is not signed by the given authority",
+            "wrong_name": "The certificate of the cluster is issued for another address"
+          },
+          "changed": "The cluster was changed meanwhile. Check it again",
+          "choice": "The file names several contexts: choose one",
+          "context": "The file has no such context",
+          "context.auth_provider": "The context signs in through auth-provider, which Keel does not run",
+          "context.certificate_authority": "The context names a file with the certificate of the authority instead of holding it",
+          "context.certificate_authority_data": "The certificate of the authority is missing or not readable",
+          "context.client_certificate": "The context names a file with a client certificate instead of holding it",
+          "context.client_certificate_data": "The client certificate or its key is not readable",
+          "context.client_key": "The context names a file with a key instead of holding it",
+          "context.cluster": "The cluster of the context is missing in the file",
+          "context.exec": "The context starts a program to sign in (exec), and Keel starts no programs",
+          "context.impersonation": "The context acts as another user, which is not supported",
+          "context.insecure_skip_tls_verify": "The context turns the certificate check off",
+          "context.name": "The name of the context is empty, repeated or holds foreign signs",
+          "context.no_credential": "The user of the context has neither a token nor a client certificate",
+          "context.proxy_url": "The context goes through a proxy, which is not supported",
+          "context.server": "The address of the cluster is not valid",
+          "context.tls_server_name": "The context checks the certificate for another name, which is not supported",
+          "context.token": "The token of the context is not readable",
+          "context.token_file": "The context names a file with a token instead of holding it",
+          "context.two_credentials": "The user of the context has both a token and a client certificate",
+          "context.unknown_field": "The context holds a field Keel does not know",
+          "context.user": "The user of the context is missing in the file",
+          "context.username_password": "The context signs in with a user name and a password, which clusters no longer accept",
+          "credential": "The stored key of the cluster cannot be used",
+          "exists": "There is already a cluster named {name}",
+          "field": "There is no such parameter",
+          "file": {
+            "anchors": "The anchors of the file unfold into too much",
+            "empty": "The file names no context",
+            "too_large": "The file is larger than 256 KiB",
+            "too_many": "The file names too many contexts",
+            "unreadable": "This is not a kubeconfig file"
+          },
+          "forbidden": "The key has no right to ask the cluster",
+          "key": "The address changes only together with a new key",
+          "metrics": "The cluster has no metrics.k8s.io",
+          "missing": "This is needed",
+          "name": "The name is empty or holds foreign signs",
+          "namespace": "This is not a name of a namespace: small letters, digits and hyphens, at most 63",
+          "pasted": {
+            "anchors": "The anchors of the answer unfold into too much",
+            "authority": "The answer has no readable certificate of the cluster (ca.crt)",
+            "kind": "The answer is not a Secret. Paste the whole output of the command",
+            "no_token": "The Secret holds no token yet. Run the command again in a few seconds",
+            "token": "The token in the answer is not readable",
+            "too_large": "The answer is larger than 256 KiB",
+            "type": "The Secret does not hold the token of a service account",
+            "unreadable": "The answer cannot be read. Paste the whole output of the command"
+          },
+          "right": "The key has no such right. Apply the file again",
+          "server": "The address looks like https://10.0.0.7:6443: https only, without a path, a login or parameters",
+          "server_differs": "The file holds another address: {server}",
+          "server_forbidden": "The panel never connects to this address",
+          "server_panel": "This is the address of the panel itself",
+          "server_unresolved": "The name of the cluster is not found",
+          "slow": "The cluster did not answer within {seconds} seconds. The check waits longer than saving does, so a slow cluster passes the one and not the other: try once more",
+          "timeout": "The cluster did not answer in time",
+          "unauthorized": "The cluster does not accept the key",
+          "unchecked": "The cluster was not checked before saving",
+          "unreachable": "The cluster cannot be reached",
+          "whole": "Namespaces are listed, but the whole cluster is chosen"
+        },
+        "help": {
+          "answer": "The whole output of the command. Stored encrypted",
+          "kubeconfig": "The keys must be inside the file. Stored encrypted",
+          "named": "Elsewhere Keel can only look",
+          "namespaces": "Elsewhere Keel can only look. Empty means the whole cluster",
+          "secrets": "Off: Keel sees nothing of them, and Helm releases stay hidden",
+          "server": "The panel must be able to reach it",
+          "way": "A service account has only the rights you choose here"
+        },
+        "hint": {
+          "key": "Only for a new key; leave it empty to keep the stored one"
+        },
+        "kubeconfig": "kubeconfig file",
         "list": {
           "title": "Clusters"
         },
+        "name": "Name",
+        "namespaces": "In namespaces",
         "nodes": "{ready} of {total}",
+        "note": {
+          "account": "The account of Keel is still in the cluster {server}, and its key still works. Run the command there to remove it: every other connection of that cluster through the same account stops working.",
+          "pods": "Whoever can change workloads can also reach the Secrets of the same namespaces through a pod.",
+          "rights": "The account of Keel in the cluster {server} still holds its former rights. Run the command to take them back, then apply the manifest with the new ones: until then every connection through the same account stops working."
+        },
+        "page": {
+          "cluster": "Cluster",
+          "key": "New key",
+          "rights": "What Keel may do"
+        },
+        "scope": "Where",
+        "scope.all": "In the whole cluster",
+        "scope.named": "Only in some namespaces",
+        "secrets": "Let Keel show values of Secrets",
+        "server": "Address",
         "state": {
           "connected": "Connected",
           "error": "Error",
           "new": "New",
           "refused": "Refused",
           "silent": "No answer"
-        }
+        },
+        "way": "How to connect",
+        "way.account": "Service account",
+        "way.kubeconfig": "kubeconfig file"
       },
       "menu": {
         "title": "Kubernetes"

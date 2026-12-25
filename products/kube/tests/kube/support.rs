@@ -1,13 +1,68 @@
+use std::sync::{LazyLock, Mutex, PoisonError};
+
 use keel::prelude::*;
 use keel::sdk::sea_orm::ConnectionTrait;
+use keel::sdk::system::{AuditEvent, AuditSink, SecretCipher};
 use keel_testkit::{Harness, Reply, Who};
 
 pub(crate) const PRODUCTION: &str = "00000000000000000000000001";
 pub(crate) const STAGING: &str = "00000000000000000000000002";
 pub(crate) const CREDENTIAL: &str = "sealed-credential-of-production";
 
+static JOURNAL: LazyLock<Arc<Journal>> = LazyLock::new(Arc::default);
+
+static JOURNALIST: ModuleDef = ModuleDef {
+    id: "journalist",
+    version: "0.1.0",
+    sdk: VERSION,
+    requires: &[],
+    migrations: None,
+    init: |r| {
+        r.provide::<dyn AuditSink>(JOURNAL.clone());
+        Ok(())
+    },
+};
+
+#[derive(Default)]
+struct Journal(Mutex<Vec<AuditEvent>>);
+
+impl AuditSink for Journal {
+    fn record(&self, event: AuditEvent) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(event);
+    }
+}
+
+pub(crate) fn journal() -> Vec<AuditEvent> {
+    JOURNAL
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
 pub(crate) async fn boot() -> Harness {
-    Harness::new().product(&keel_kube::MANIFEST).boot().await
+    Harness::new()
+        .product(&keel_kube::MANIFEST)
+        .module(&JOURNALIST)
+        .boot()
+        .await
+}
+
+pub(crate) fn sealed_token(harness: &Harness, token: &str) -> String {
+    harness
+        .registry()
+        .services()
+        .get::<dyn SecretCipher>()
+        .expect("the kernel provides the cipher")
+        .seal(
+            json!({ "kind": "token", "token": token })
+                .to_string()
+                .as_bytes(),
+        )
+        .expect("a seal")
 }
 
 pub(crate) async fn execute(harness: &Harness, sql: &str) {
