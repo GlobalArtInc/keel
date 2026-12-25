@@ -1,0 +1,178 @@
+{
+  "keel": 1,
+  "name": "hosting.database.unassigned.list",
+  "module": "hosting_database",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "feature": "panel.databases"
+  },
+  "key": "id",
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_HostingDatabaseUnassigned",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/HostingDatabaseUnassigned"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "HostingDatabaseUnassigned": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "serverId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sizeBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "encoding": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "takeOver": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "serverId",
+          "name",
+          "takeOver"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "hosting.database.unassigned.list.title",
+    "search": [
+      "name",
+      "owner"
+    ],
+    "columns": [
+      {
+        "key": "name",
+        "type": "text",
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "owner",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "sizeBytes",
+        "type": "bytes",
+        "sortable": true,
+        "total": "sum"
+      },
+      {
+        "key": "encoding",
+        "type": "text"
+      },
+      {
+        "key": "serverId",
+        "type": "text",
+        "sortable": true,
+        "filter": {
+          "remote": "hosting.database.server.options"
+        }
+      },
+      {
+        "key": "reason",
+        "type": "text"
+      }
+    ],
+    "actions": [
+      {
+        "id": "adopt",
+        "role": "button",
+        "screen": "hosting.database.adopt",
+        "icon": "inbox",
+        "params": {
+          "names": "$selected",
+          "logins": "true"
+        }
+      }
+    ],
+    "empty": {
+      "title": "hosting.database.unassigned.empty"
+    },
+    "invalidate_on": [
+      "hosting.database.*"
+    ],
+    "fixed_if": {
+      "eq": [
+        "takeOver",
+        false
+      ]
+    }
+  }
+}

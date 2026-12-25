@@ -22,9 +22,6 @@
           "maxLength": 64,
           "x-keel": {
             "options": "hosting.database.server.options"
-          },
-          "x-ui": {
-            "help": "hosting.database.adopt.hint.server"
           }
         },
         "names": {
@@ -33,7 +30,13 @@
             "type": "string"
           },
           "minItems": 1,
-          "maxItems": 200
+          "maxItems": 200,
+          "x-keel": {
+            "options": "hosting.database.unassigned.options"
+          },
+          "x-ui": {
+            "control": "select"
+          }
         },
         "owner": {
           "type": "string",
@@ -152,7 +155,6 @@
         {
           "id": "main",
           "fields": [
-            "server",
             "names",
             "owner",
             "logins"
@@ -299,7 +301,8 @@
           "default": true,
           "x-ui": {
             "control": "checkbox",
-            "caption": "hosting.database.caption.write"
+            "caption": "hosting.database.caption.write",
+            "beside": "read"
           }
         },
         "change": {
@@ -307,7 +310,8 @@
           "default": true,
           "x-ui": {
             "control": "checkbox",
-            "caption": "hosting.database.caption.change"
+            "caption": "hosting.database.caption.change",
+            "beside": "read"
           }
         }
       },
@@ -710,7 +714,13 @@
       "columns": [
         {
           "key": "name",
-          "type": "text",
+          "type": "link",
+          "to": {
+            "screen": "hosting.database.user.list",
+            "params": {
+              "database": "$id"
+            }
+          },
           "sortable": true,
           "primary": true
         },
@@ -735,7 +745,7 @@
         },
         {
           "key": "sizeBytes",
-          "type": "number",
+          "type": "bytes",
           "sortable": true,
           "total": "sum"
         },
@@ -789,6 +799,15 @@
           }
         },
         {
+          "id": "users",
+          "role": "button",
+          "screen": "hosting.database.user.list",
+          "icon": "key",
+          "params": {
+            "database": "$id"
+          }
+        },
+        {
           "id": "repair",
           "role": "button",
           "function": "hosting.database.repair",
@@ -823,7 +842,7 @@
         },
         {
           "id": "release",
-          "role": "button",
+          "role": "group",
           "function": "hosting.database.release",
           "icon": "unlink",
           "confirm": {
@@ -869,6 +888,7 @@
         }
       ],
       "row_actions": [
+        "users",
         "repair",
         "release",
         "delete"
@@ -1020,7 +1040,8 @@
           "minimum": 1,
           "maximum": 65535,
           "x-ui": {
-            "help": "hosting.database.server.help.port"
+            "help": "hosting.database.server.help.port",
+            "unlimited": false
           }
         },
         "login": {
@@ -1361,7 +1382,8 @@
           "minimum": 1,
           "maximum": 65535,
           "x-ui": {
-            "help": "hosting.database.server.help.port"
+            "help": "hosting.database.server.help.port",
+            "unlimited": false
           }
         },
         "login": {
@@ -2093,7 +2115,7 @@
         },
         {
           "key": "sizeBytes",
-          "type": "number",
+          "type": "bytes",
           "sortable": true,
           "total": "sum"
         },
@@ -2121,7 +2143,8 @@
           "screen": "hosting.database.adopt",
           "icon": "inbox",
           "params": {
-            "names": "$selected"
+            "names": "$selected",
+            "logins": "true"
           }
         }
       ],
@@ -2136,6 +2159,109 @@
           "takeOver",
           false
         ]
+      }
+    }
+  },
+  "hosting.database.unassigned.options": {
+    "keel": 1,
+    "name": "hosting.database.unassigned.options",
+    "module": "hosting_database",
+    "kind": "options",
+    "mode": "read",
+    "access": {
+      "level": "admin",
+      "feature": "panel.databases"
+    },
+    "params": {
+      "title": "OptionsQuery",
+      "type": "object",
+      "properties": {
+        "search": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "limit": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 20
+        },
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 100
+        }
+      }
+    },
+    "result": {
+      "title": "Choices",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Choice"
+          }
+        },
+        "more": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "data",
+        "more"
+      ],
+      "$defs": {
+        "Choice": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "hint": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "icon": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "group": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "locked": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "value",
+            "label"
+          ]
+        }
       }
     }
   },
@@ -2914,7 +3040,10 @@
               ]
             },
             "databases": {
-              "type": "string"
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             },
             "count": {
               "type": "integer",
@@ -2982,7 +3111,7 @@
         },
         {
           "key": "databases",
-          "type": "text"
+          "type": "tags"
         },
         {
           "key": "count",
@@ -3088,7 +3217,7 @@
         },
         {
           "id": "release",
-          "role": "button",
+          "role": "group",
           "function": "hosting.database.user.release",
           "icon": "unlink",
           "confirm": {

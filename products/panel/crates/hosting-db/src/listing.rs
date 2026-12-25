@@ -79,16 +79,18 @@ impl ListSource for Listing {
         };
         let owners =
             choices::owner_names(call, page.data.iter().map(|row| row.user_id.as_str())).await?;
-        let mut notes = page.notes;
-        if let Some(oldest) = page.data.iter().filter_map(|row| row.size_at).min() {
-            let at = moment(oldest, call.require::<dyn Clock>()?.now(), call.tz());
-            notes.push(servers::say(
-                call.require::<dyn Texts>()?.as_ref(),
-                call.principal().lang.as_str(),
-                SIZES_AS_OF,
-                json!({ "at": at }),
-            ));
-        }
+        let footer = match page.data.iter().filter_map(|row| row.size_at).min() {
+            Some(oldest) => {
+                let at = moment(oldest, call.require::<dyn Clock>()?.now(), call.tz());
+                Some(servers::say(
+                    call.require::<dyn Texts>()?.as_ref(),
+                    call.principal().lang.as_str(),
+                    SIZES_AS_OF,
+                    json!({ "at": at }),
+                ))
+            }
+            None => page.footer,
+        };
         let admin = call.principal().level == Level::Admin;
         let data = page
             .data
@@ -107,8 +109,8 @@ impl ListSource for Listing {
             total: page.total,
             totals: page.totals,
             heading: page.heading,
-            notes,
-            footer: page.footer,
+            notes: page.notes,
+            footer,
         })
     }
 }

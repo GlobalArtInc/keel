@@ -1114,6 +1114,33 @@
         }
       }
     },
+    "dbclient": {
+      "error": {
+        "auth": "The database server refused the login and password: {detail}",
+        "busy": "The object on the database server is in use: {detail}",
+        "client_host": "The client address of the login is not acceptable: {detail}",
+        "connect": "The database server cannot be reached: {detail}",
+        "denied": "The login of the panel on the database server lacks the rights for this: {detail}",
+        "environment": "The environment of the panel would change connections to database servers: {detail}",
+        "exists": "This already exists on the database server: {detail}",
+        "host": "The address of the database server is not acceptable: {detail}",
+        "internal": "The database client failed: {detail}",
+        "lost": "The connection to the database server broke while a statement was on its way, so the server may have carried it out: {detail}",
+        "mixed": "The addresses of the login differ, so they cannot be copied: {detail}",
+        "name": "The name is not acceptable: {detail}",
+        "not_found": "The database server has no such object: {detail}",
+        "owner": "The owner of the database does not allow this: {detail}",
+        "owns": "The login still owns objects on the database server: {detail}",
+        "password": "The password is not acceptable: {detail}",
+        "public_address": "Without TLS the panel connects only to private and loopback addresses: {detail}",
+        "reserved": "The panel never changes this object on the database server: {detail}",
+        "rights_left": "The login still holds rights the panel did not give: {detail}",
+        "server": "The database server refused the request: {detail}",
+        "timeout": "The database server did not answer in time: {detail}",
+        "tls": "The TLS connection to the database server failed: {detail}",
+        "unsupported": "This database server or connection setting is not supported: {detail}"
+      }
+    },
     "host": {
       "error": {
         "args": "The host operation does not accept these arguments: {detail}",
@@ -2164,51 +2191,269 @@
         }
       },
       "database": {
+        "access": "User",
+        "access.existing": "Existing user",
+        "access.new": "New user",
+        "access.none": "None",
         "action": {
           "create": "New database",
-          "delete": "Delete"
+          "delete": "Delete",
+          "release": "Release from the panel",
+          "repair": "Retry",
+          "unassigned": "Unassigned databases",
+          "users": "Users of the database"
+        },
+        "adopt": {
+          "error": {
+            "local": "Databases of this server are not taken over in the panel; they are only shown"
+          },
+          "note": "Taking a database over only records it in the panel: owners, grants and data on the server stay as they are. A suspension of the account locks its taken-over logins on their server too; the sessions already open stay open.",
+          "reason": {
+            "foreign": "A database user of that name belongs to another account or is not ready",
+            "gone": "Not on the server any more",
+            "hidden": "Reserved on the server, a template, closed to connections or a login the panel does not take",
+            "local": "Made on this server outside the panel; shown, not taken over",
+            "member": "It is a member of another role on the server and could act as that role",
+            "name": "The name holds more than a-z, 0-9, _ and - or is longer than 63 characters",
+            "other_database": "It also owns the database {database}, which does not belong to this account, and could read it",
+            "own": "The database or the role of the panel itself",
+            "owner_foreign": "Its owner on the server, {owner}, also gives access to databases of another account",
+            "taken": "The name is already taken in the panel",
+            "unalterable": "The login of the panel may not lock it, so a suspension would leave it open. The login of the panel needs CREATEROLE and, from PostgreSQL 16 on, GRANT \"{owner}\" TO \"{login}\" WITH ADMIN OPTION. Give that right, release its database and take it over again with its login"
+          },
+          "title": "Take over databases",
+          "hint": {
+            "owner": "The databases are given to this user"
+          },
+          "submit": "Take over"
         },
         "column": {
           "accountId": "Account",
+          "detail": "Detail",
           "error": "Error",
           "name": "Name",
-          "state": "State"
+          "origin": "Origin",
+          "serverId": "Server",
+          "sizeBytes": "Size",
+          "state": "State",
+          "users": "Users",
+          "version": "Version",
+          "owner": "Owner"
         },
         "create": {
-          "title": "New database"
+          "title": "New database",
+          "submit": "Create"
         },
         "empty": "No databases yet",
         "error": {
           "account": "The stored account {account} of a database user is not an identifier",
+          "adopted": "The database {name} was taken over from its server; release it instead of deleting it",
+          "after_database": "The database was not created, so this step did not run; retry the database first",
           "backup": "The dump {file} could not be copied into the backup",
+          "change_owned": "The database {database} belongs to {owner}; changing its structure is left to its owner",
+          "choose_user": "Choose one of your database users on the same server",
+          "database_unusable": "The database is not ready on its server, so this right was not sent; retry the database, then apply the rights again",
           "detached": "The database module is not attached to its host or configuration",
-          "exists": "The database {name} already exists",
+          "dropping": "Being deleted on its server; the row goes once the server answers",
+          "exists": "The database already exists: {name}",
           "foreign": "Only databases of the same account can be granted",
+          "host": "An address is %, localhost, an IP address, an IPv4 subnet or a host name, {max} of them at most",
+          "hostless": "A PostgreSQL database user takes no addresses",
+          "hosts_alone": "Addresses of a database user of this server take effect only through a right; grant it a database first",
           "interrupted": "The panel restarted before the server answered; delete it and create it again",
+          "lanes": "The panel is stopping and no longer calls database servers",
+          "lock_unreached": "A database user of this server was not locked or unlocked after several tries; sessions already open stay open until it is",
+          "made": "{name} was created by the panel; delete it instead, only a database taken over is released",
           "name": "A name starts with a lowercase letter, holds only lowercase letters, digits, _ and - and is {max} characters at most",
+          "needed": "Fill this in",
+          "no_hosts": "Give at least one address the database user may connect from",
+          "not_failed": "{name} has not failed, so there is nothing to retry",
+          "one_server": "Choose databases of one server",
           "owner": "Choose one of your hosting users",
           "owner_name": "{name} names another hosting user than {owner}",
+          "owner_rights": "{name} owns the database {database} on its server; the rights of an owner are not changed or sent",
+          "owner_role": "{name} clashes with the role {role} that owns a database of the panel on this server",
           "owner_unready": "The hosting user {owner} is not created on the host",
+          "owns": "The database user {name} still owns {left} on its server; hand it over or drop it first",
           "password": "A password carries no control characters",
+          "password_again": "The database user was never created on its server and the panel keeps no password; type one to retry",
           "prefix": "{name} does not start with the name of one of your hosting users and an underscore",
+          "release_locked": "{name} is locked, waits for its lock or unlock, or its account is not in service; release it once the account is in service and the server has unlocked it",
+          "release_rights": "Database users of the panel still have rights on {name}: {logins}. Take those rights away first, then release the database",
+          "remote": "A database of another server is never handled through the host agent: {server}",
+          "repair_first": "{name} failed; retry it before sending its rights again",
+          "reserved": "{name} is kept by the database server or by the panel itself",
+          "server": "Choose one of the database servers",
+          "server_gone": "The database server of this row is gone: {server}",
           "unready": "Only databases created on the server can be granted; {name} is not",
+          "user_adopted": "The database user {name} was taken over from its server; release it instead of deleting it",
           "user_busy": "The user still owns {databases} database(s) and {users} database user(s); delete them first",
-          "user_exists": "The database user {name} already exists",
-          "user_pending": "The database user {name} is still being created; change its password and databases once it is ready"
+          "user_exists": "The database user already exists: {name}",
+          "user_made": "The database user {name} was created by the panel; delete it instead, only a user taken over is released",
+          "user_pending": "The database user {name} is still being created; change its password and databases once it is ready",
+          "user_release_rights": "{name} still has rights on {databases}, which it does not own. Take those rights away first, then release the database user"
         },
+        "existing": "Existing user",
         "hint": {
-          "name": "Lowercase letters, digits, _ and -; a server with strict names wants the hosting user and an underscore first, as in hp_alice_wp"
+          "name": "Lowercase letters, digits, _ and -, up to 63 characters; a server with strict names wants the owner and an underscore first, as in hp_alice_wp",
+          "hosts": "Empty takes the default of the server; a PostgreSQL server takes none",
+          "login": "Unique on the server",
+          "owned_by": "owned by {role}",
+          "owned_here": "owned by this login",
+          "owned_panel": "created by the panel, owner role {role}",
+          "owner": "The user the database belongs to",
+          "password": "A generated password is shown once; the panel does not store it",
+          "server": "Every server the administrator connected; This server is the local MariaDB"
         },
+        "hosts": "Allowed hosts",
         "list": {
           "title": "Databases"
         },
+        "login": "Login",
+        "logins": "Also take over owner logins as database users",
         "menu": {
           "db": "Databases"
         },
         "name": "Name",
-        "owner": "Hosting user",
+        "names": "Databases",
+        "note": {
+          "sizes": "Sizes as of {at}",
+          "addresses": "Which addresses may connect to a PostgreSQL server is set on the server itself, in pg_hba.conf. Allowed hosts is for MariaDB and MySQL."
+        },
+        "origin": {
+          "adopted": "Taken over",
+          "created": "Created by the panel"
+        },
+        "owner": "Owner",
         "page": {
-          "main": "Database"
+          "main": "Database",
+          "user": "Database user"
+        },
+        "password": "Password",
+        "read": "Access",
+        "server": {
+          "action": {
+            "check": "Check",
+            "create": "Add a server",
+            "delete": "Delete",
+            "edit": "Edit",
+            "forget": "Forget a lost server",
+            "unassigned": "Unassigned databases"
+          },
+          "caPem": "CA certificate",
+          "column": {
+            "address": "Address",
+            "checkedAt": "Checked",
+            "databases": "Databases",
+            "encryption": "TLS",
+            "error": "Error",
+            "kind": "Type",
+            "name": "Name",
+            "notice": "Notes",
+            "state": "State",
+            "version": "Version"
+          },
+          "confirm": {
+            "delete": "Databases, database users and rights taken over on a server that does not answer, or whose address now belongs to another server, are forgotten together with it, those that wait for a lock or an unlock as well; the audit names them. Nothing changes on that server: a login locked there stays locked. A server that answers is not deleted while it holds rows of the panel, and rows the panel made always keep it.",
+            "forget": "Every database, database user and right of this server leaves the panel together with it, those the panel created as well; the audit names them. The panel asks the server first and does this only when it does not answer, another server answers at its address or it refuses the sign-in. Nothing changes on the server: what is still there keeps running, and its logins keep their passwords."
+          },
+          "create": {
+            "title": "Add a database server"
+          },
+          "down": "The database server {name} failed its last check",
+          "edit": {
+            "title": "Database server"
+          },
+          "encryption": {
+            "agent": "not needed",
+            "ca": "own CA",
+            "off": "off, private network",
+            "verify": "verified"
+          },
+          "error": {
+            "agent": "This MariaDB holds the journal of a host agent: its databases are kept by the agent of that host, not over the network",
+            "ca": "Paste the certificate of the authority that signed the certificate of the server",
+            "changed": "The server {name} changed while it was being checked; check it again",
+            "exists": "A database server named {name} already exists",
+            "forged": "The result of a check comes from the panel, not from the caller",
+            "gone": "The panel cannot get into the server {name}: it does not answer or refuses the sign-in, and the panel created {databases} database(s) and {logins} login(s) on it. If it is gone for good, use \"Forget a lost server\", which takes them out of the panel together with it",
+            "in_use": "The server {name} still holds {databases} database(s) and {logins} login(s) of the panel; delete them first",
+            "kind": "The type of a database server does not change; add another server instead",
+            "local": "This server is reached through the host agent; it cannot be changed, checked or deleted here",
+            "login": "A login holds no control characters",
+            "moved": "Another server answers at this address: {detail}",
+            "name": "A name holds no control characters",
+            "own_login": "{role} is the role of the panel itself on its own PostgreSQL; give the panel another login there",
+            "powerless": "The login of the panel may create neither databases nor logins on this server: {detail}",
+            "replaced": "Another server answers at this address while the panel keeps {databases} database(s) and {logins} login(s) on {name}: add the new server, take the databases over there and release them here",
+            "retype": "Type the password again: the address, port, login or encryption changed",
+            "same": "This is the server {existing}, added before under another address",
+            "sealed": "The stored password of the server cannot be opened",
+            "slow": "The database server did not answer in time: {detail}",
+            "stored": "The stored row of a database server is incomplete",
+            "twin": "This address leads to the server {detail}, added before",
+            "unchecked": "The server was not checked before it was saved",
+            "unfinished": "An operation on {name} has not finished yet; try again when it has",
+            "unsupported": "This database server is not supported: {detail}"
+          },
+          "help": {
+            "host": "Host name or IP address",
+            "kept": "Leave empty to keep the stored password; type it again when the address, port, login or encryption changes",
+            "login": "A login for the panel, not a superuser",
+            "maintenanceDb": "The panel connects here to create and list databases",
+            "name": "Shown in the lists",
+            "password": "Stored encrypted, never shown again",
+            "tls": "Off is accepted only for private and loopback addresses",
+            "port": "Empty takes the default port of the type"
+          },
+          "host": "Address",
+          "kind": "Type",
+          "kind.mariadb": "MariaDB",
+          "kind.postgresql": "PostgreSQL",
+          "list": {
+            "title": "Database servers"
+          },
+          "local_address": "local socket, through the host agent",
+          "local_name": "This server",
+          "login": "Login",
+          "maintenanceDb": "Maintenance database",
+          "menu": "Servers",
+          "name": "Name",
+          "note": {
+            "create_databases": "{name}: the login of the panel may not create databases there",
+            "create_logins": "{name}: the login of the panel may not create logins there",
+            "mariadb": "Create the login of the panel on the server once, as an administrator of the server. Replace % with the address the panel connects from.",
+            "own": "{name} keeps the data of the panel itself: the database {database} and the role {role} are never offered or changed",
+            "plain": "{name}: TLS is off, so the password of the panel and the data cross the network in the clear",
+            "postgresql": "Create the login of the panel on the server once, as a superuser. To take over a login that already owns databases, first run GRANT <owner> TO <login of the panel> WITH ADMIN OPTION: from PostgreSQL 16 on the panel cannot lock that login without it. The panel changes nothing on the server when it takes a database over.",
+            "public_schema": "{name}: every login may create objects in the public schema there, as PostgreSQL before 15 allows",
+            "superuser": "{name}: the login of the panel is a superuser; it needs only the rights shown in the form",
+            "unidentified": "{name}: the server does not report its identity, so the panel cannot notice it added again under another address",
+            "tls_off": "Without TLS the password of the login and the data cross the network in the clear. The panel marks such a server."
+          },
+          "notice": {
+            "public_schema": "public schema open",
+            "rights": "rights missing",
+            "superuser": "superuser",
+            "unidentified": "not identified"
+          },
+          "page": {
+            "connection": "Connection",
+            "mariadb": "On the server",
+            "postgresql": "On the server",
+            "encryption": "Encryption"
+          },
+          "password": "Password",
+          "port": "Port",
+          "state": {
+            "connected": "Connected",
+            "error": "Error"
+          },
+          "tls": "TLS",
+          "tls.ca": "Own CA",
+          "tls.off": "Off",
+          "tls.verify": "Verify",
+          "submit": "Check and save"
         },
         "shortcut": {
           "create": "New database"
@@ -2218,17 +2463,48 @@
           "error": "Error",
           "pending": "Pending"
         },
+        "unassigned": {
+          "action": {
+            "adopt": "Take over"
+          },
+          "column": {
+            "encoding": "Encoding",
+            "name": "Name",
+            "owner": "Owner on the server",
+            "reason": "Not taken over because",
+            "serverId": "Server",
+            "sizeBytes": "Size"
+          },
+          "empty": "Every database of the servers is in the panel",
+          "list": {
+            "title": "Unassigned databases",
+            "heading": "Unassigned databases on {server}"
+          },
+          "note": {
+            "failed": "{name}: its databases could not be listed: {detail}",
+            "about": "Databases on the server that no user of the panel owns. Taking one over only records it in the panel: owners, grants and data on the server stay as they are. System databases, templates and the panel's own database are never listed."
+          }
+        },
         "user": {
           "action": {
+            "apply": "Apply again",
             "create": "New database user",
             "delete": "Delete",
-            "edit": "Edit"
+            "edit": "Edit",
+            "release": "Release from the panel",
+            "repair": "Retry"
           },
           "column": {
             "accountId": "Account",
+            "detail": "Detail",
             "error": "Error",
-            "name": "Name",
-            "state": "State"
+            "name": "Login",
+            "serverId": "Server",
+            "state": "State",
+            "addresses": "Allowed hosts",
+            "count": "Count",
+            "databases": "Databases",
+            "owner": "Owner"
           },
           "create": {
             "title": "New database user"
@@ -2239,29 +2515,62 @@
           },
           "empty": "No database users yet",
           "hint": {
-            "name": "Lowercase letters, digits, _ and -; a server with strict names wants the hosting user and an underscore first, as in hp_alice_app"
+            "name": "Lowercase letters, digits, _ and -; a server with strict names wants the owner and an underscore first, as in hp_alice_app",
+            "hosts": "Addresses it connects from; MariaDB and MySQL only",
+            "newPassword": "Changes the password on the server",
+            "owner": "The user the login belongs to",
+            "rights": "R reads tables, W also inserts, updates and deletes rows, Ch also creates and changes tables. On a PostgreSQL server Ch makes the login a member of the database's owner role, so it is offered where the panel created that role or the login is that role."
           },
+          "hosts": "Allowed hosts",
           "list": {
-            "title": "Database users"
+            "title": "Database users",
+            "heading": "Database users of {name}"
           },
-          "name": "Name",
-          "owner": "Hosting user",
+          "name": "Login",
+          "owner": "Owner",
           "page": {
-            "grants": "Access",
+            "grants": "Databases",
             "main": "User"
           },
           "password": "Password",
+          "repair": {
+            "title": "Retry the database user"
+          },
+          "rights": "Access",
+          "rights.change": "Ch",
+          "rights.change.full": "Change the structure",
+          "rights.read": "R",
+          "rights.read.full": "Read",
+          "rights.title": "Database",
+          "rights.write": "W",
+          "rights.write.full": "Write",
+          "server": "Server",
           "state": {
             "active": "Active",
             "error": "Error",
             "pending": "Pending",
             "suspended": "Suspended"
-          }
+          },
+          "identity": "Login {name} on {server}, owner {owner}. These do not change.",
+          "placeholder": {
+            "keep": "Leave empty to keep the password"
+          },
+          "reach": "Databases of {owner} on {server}.",
+          "menu": "Users"
         },
         "widget": {
           "title": "Databases"
+        },
+        "caption": {
+          "change": "Ch Change structure",
+          "read": "R Read",
+          "write": "W Write"
+        },
+        "placeholder": {
+          "password": "At least 8 characters"
         }
       },
+      "database.server": "Server",
       "site": {
         "action": {
           "create": "New site",
@@ -2356,7 +2665,7 @@
           "tls": "Certificate"
         },
         "php": "PHP version",
-        "root": "Document root, inside the user's home directory",
+        "root": "Document root",
         "service": {
           "title": "Sites"
         },
@@ -2454,7 +2763,7 @@
         "create": {
           "title": "New FTP account"
         },
-        "directory": "Directory under the document root of the site, empty for the root itself",
+        "directory": "Directory",
         "edit": {
           "title": "FTP account"
         },

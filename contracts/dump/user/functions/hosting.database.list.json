@@ -14,13 +14,13 @@
     "$ref": "keel://ListQuery"
   },
   "result": {
-    "title": "Page_HostingDatabase",
+    "title": "Page_HostingDatabaseRow",
     "type": "object",
     "properties": {
       "data": {
         "type": "array",
         "items": {
-          "$ref": "#/$defs/HostingDatabase"
+          "$ref": "#/$defs/HostingDatabaseRow"
         }
       },
       "total": {
@@ -59,7 +59,7 @@
       "total"
     ],
     "$defs": {
-      "HostingDatabase": {
+      "HostingDatabaseRow": {
         "type": "object",
         "properties": {
           "id": {
@@ -71,7 +71,39 @@
           "userId": {
             "type": "string"
           },
+          "serverId": {
+            "type": "string"
+          },
           "name": {
+            "type": "string"
+          },
+          "ownerRole": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "encoding": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sizeBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "sizeAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "origin": {
             "type": "string"
           },
           "state": {
@@ -90,16 +122,46 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "local": {
+            "type": "boolean"
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "users": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "id",
           "accountId",
           "userId",
+          "serverId",
           "name",
+          "origin",
           "state",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "local",
+          "users"
         ]
       }
     }
@@ -112,9 +174,40 @@
     "columns": [
       {
         "key": "name",
-        "type": "text",
+        "type": "link",
+        "to": {
+          "screen": "hosting.database.user.list",
+          "params": {
+            "database": "$id"
+          }
+        },
         "sortable": true,
         "primary": true
+      },
+      {
+        "key": "owner",
+        "type": "text"
+      },
+      {
+        "key": "serverId",
+        "type": "text",
+        "filter": {
+          "remote": "hosting.database.server.options"
+        }
+      },
+      {
+        "key": "version",
+        "type": "text"
+      },
+      {
+        "key": "users",
+        "type": "number"
+      },
+      {
+        "key": "sizeBytes",
+        "type": "bytes",
+        "sortable": true,
+        "total": "sum"
       },
       {
         "key": "state",
@@ -134,7 +227,8 @@
       },
       {
         "key": "error",
-        "type": "text"
+        "type": "text",
+        "message": true
       }
     ],
     "actions": [
@@ -142,7 +236,34 @@
         "id": "create",
         "role": "new",
         "screen": "hosting.database.create",
-        "icon": "plus"
+        "icon": "plus",
+        "params": {
+          "access": "new"
+        }
+      },
+      {
+        "id": "users",
+        "role": "button",
+        "screen": "hosting.database.user.list",
+        "icon": "key",
+        "params": {
+          "database": "$id"
+        }
+      },
+      {
+        "id": "repair",
+        "role": "button",
+        "function": "hosting.database.repair",
+        "icon": "refresh-cw",
+        "params": {
+          "id": "$id"
+        },
+        "hidden_if": {
+          "ne": [
+            "state",
+            "error"
+          ]
+        }
       },
       {
         "id": "delete",
@@ -152,10 +273,18 @@
           "destructive": true,
           "items": "name",
           "input": "count"
+        },
+        "hidden_if": {
+          "eq": [
+            "origin",
+            "adopted"
+          ]
         }
       }
     ],
     "row_actions": [
+      "users",
+      "repair",
       "delete"
     ],
     "empty": {

@@ -1,0 +1,47 @@
+{
+  "keel": 1,
+  "name": "hosting.database.server.delete",
+  "module": "hosting_database",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "feature": "panel.databases"
+  },
+  "key": "ids",
+  "params": {
+    "title": "ServerBatch",
+    "type": "object",
+    "properties": {
+      "ids": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "maxItems": 100
+      },
+      "forget": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "required": [
+      "ids"
+    ]
+  },
+  "result": {
+    "title": "Deleted",
+    "type": "object",
+    "properties": {
+      "deleted": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "deleted"
+    ]
+  }
+}

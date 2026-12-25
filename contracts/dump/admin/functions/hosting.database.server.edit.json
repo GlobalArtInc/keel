@@ -1,0 +1,356 @@
+{
+  "keel": 1,
+  "name": "hosting.database.server.edit",
+  "module": "hosting_database",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "feature": "panel.databases"
+  },
+  "key": "id",
+  "params": {
+    "title": "ServerEdit",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "x-ui": {
+          "help": "hosting.database.server.help.name"
+        }
+      },
+      "kind": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/DatabaseServerKind"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-ui": {
+          "control": "switcher"
+        }
+      },
+      "host": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 253,
+        "x-ui": {
+          "help": "hosting.database.server.help.host"
+        }
+      },
+      "port": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint16",
+        "minimum": 1,
+        "maximum": 65535,
+        "x-ui": {
+          "help": "hosting.database.server.help.port",
+          "unlimited": false
+        }
+      },
+      "login": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80,
+        "x-ui": {
+          "help": "hosting.database.server.help.login"
+        }
+      },
+      "password": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "password",
+          "help": "hosting.database.server.help.kept"
+        },
+        "maxLength": 1024
+      },
+      "maintenanceDb": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 63,
+        "x-ui": {
+          "help": "hosting.database.server.help.maintenanceDb"
+        }
+      },
+      "tls": {
+        "$ref": "#/$defs/DatabaseServerTls",
+        "default": "verify",
+        "x-ui": {
+          "control": "switcher",
+          "help": "hosting.database.server.help.tls"
+        }
+      },
+      "caPem": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 65536,
+        "x-ui": {
+          "control": "code"
+        }
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "name",
+      "host",
+      "login"
+    ],
+    "$defs": {
+      "DatabaseServerKind": {
+        "type": "string",
+        "enum": [
+          "postgresql",
+          "mariadb"
+        ]
+      },
+      "Secret": {
+        "type": "string",
+        "writeOnly": true
+      },
+      "DatabaseServerTls": {
+        "type": "string",
+        "enum": [
+          "verify",
+          "ca",
+          "off"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "DatabaseServer",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "via": {
+        "type": "string"
+      },
+      "host": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "port": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint16",
+        "minimum": 0,
+        "maximum": 65535
+      },
+      "login": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "maintenanceDb": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "tls": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "caPem": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "superuser": {
+        "type": "boolean"
+      },
+      "rightsMissing": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "publicSchemaOpen": {
+        "type": "boolean"
+      },
+      "identified": {
+        "type": "boolean"
+      },
+      "state": {
+        "type": "string"
+      },
+      "error": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "detail": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "checkedAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "kind",
+      "via",
+      "superuser",
+      "rightsMissing",
+      "publicSchemaOpen",
+      "identified",
+      "state"
+    ]
+  },
+  "ui": {
+    "title": "hosting.database.server.edit.title",
+    "read": "hosting.database.server.get",
+    "pages": [
+      {
+        "id": "connection",
+        "fields": [
+          "name",
+          "kind",
+          "host",
+          "port",
+          "login",
+          "password",
+          "maintenanceDb"
+        ]
+      },
+      {
+        "id": "encryption",
+        "fields": [
+          "tls",
+          "caPem"
+        ],
+        "note_after": [
+          {
+            "text": "hosting.database.server.note.tls_off",
+            "tone": "warning",
+            "show_if": {
+              "eq": [
+                "tls",
+                "off"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "postgresql",
+        "show_if": {
+          "eq": [
+            "kind",
+            "postgresql"
+          ]
+        },
+        "note": {
+          "text": "hosting.database.server.note.postgresql",
+          "command": "CREATE ROLE keel_panel LOGIN CREATEDB CREATEROLE PASSWORD '…';\nGRANT pg_read_all_stats TO keel_panel;"
+        }
+      },
+      {
+        "id": "mariadb",
+        "show_if": {
+          "eq": [
+            "kind",
+            "mariadb"
+          ]
+        },
+        "note": {
+          "text": "hosting.database.server.note.mariadb",
+          "command": "CREATE USER 'keel_panel'@'%' IDENTIFIED BY '…';\nGRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER, REFERENCES, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, CREATE VIEW, SHOW VIEW, CREATE ROUTINE, ALTER ROUTINE, EVENT, TRIGGER, DELETE HISTORY ON *.* TO 'keel_panel'@'%' WITH GRANT OPTION;\nGRANT CREATE USER ON *.* TO 'keel_panel'@'%';"
+        }
+      }
+    ],
+    "fields": {
+      "caPem": {
+        "show_if": {
+          "eq": [
+            "tls",
+            "ca"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "tls",
+            "ca"
+          ]
+        }
+      },
+      "kind": {
+        "readonly_if": {
+          "eq": [
+            "$mode",
+            "edit"
+          ]
+        }
+      },
+      "maintenanceDb": {
+        "show_if": {
+          "eq": [
+            "kind",
+            "postgresql"
+          ]
+        }
+      }
+    },
+    "submit": "hosting.database.server.submit",
+    "submit_icon": "plug"
+  }
+}

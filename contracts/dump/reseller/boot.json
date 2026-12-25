@@ -211,7 +211,7 @@
             },
             {
               "path": "panel/db/database-users",
-              "label": "hosting.database.user.list.title",
+              "label": "hosting.database.user.menu",
               "func": "hosting.database.user.list",
               "kind": "list",
               "icon": "key",

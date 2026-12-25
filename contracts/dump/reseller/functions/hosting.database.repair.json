@@ -1,0 +1,111 @@
+{
+  "keel": 1,
+  "name": "hosting.database.repair",
+  "module": "hosting_database",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "user",
+    "permission": "hosting.database.manage",
+    "feature": "panel.databases"
+  },
+  "key": "id",
+  "params": {
+    "title": "Repair",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "HostingDatabase",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "accountId": {
+        "type": "string"
+      },
+      "userId": {
+        "type": "string"
+      },
+      "serverId": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "ownerRole": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "encoding": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "sizeBytes": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int64"
+      },
+      "sizeAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "origin": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      },
+      "error": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "accountId",
+      "userId",
+      "serverId",
+      "name",
+      "origin",
+      "state",
+      "createdAt",
+      "updatedAt"
+    ]
+  }
+}

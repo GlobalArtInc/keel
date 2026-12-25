@@ -1,0 +1,304 @@
+{
+  "keel": 1,
+  "name": "hosting.database.server.list",
+  "module": "hosting_database",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "feature": "panel.databases"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_DatabaseServerRow",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/DatabaseServerRow"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "DatabaseServerRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "via": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "encryption": {
+            "type": "string"
+          },
+          "notice": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "databases": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "state": {
+            "type": "string"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checkedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "via",
+          "address",
+          "encryption",
+          "databases",
+          "state"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "hosting.database.server.list.title",
+    "search": [
+      "name",
+      "host"
+    ],
+    "columns": [
+      {
+        "key": "name",
+        "type": "link",
+        "to": {
+          "screen": "hosting.database.server.edit",
+          "params": {
+            "id": "$id"
+          }
+        },
+        "sortable": true,
+        "primary": true,
+        "links": [
+          {
+            "when": {
+              "eq": [
+                "via",
+                "agent"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "key": "kind",
+        "type": "text",
+        "filter": {
+          "options": [
+            "postgresql",
+            "mariadb"
+          ]
+        }
+      },
+      {
+        "key": "address",
+        "type": "text"
+      },
+      {
+        "key": "version",
+        "type": "text"
+      },
+      {
+        "key": "encryption",
+        "type": "status",
+        "map": {
+          "agent": "neutral",
+          "ca": "success",
+          "off": "warning",
+          "verify": "success"
+        }
+      },
+      {
+        "key": "databases",
+        "type": "number"
+      },
+      {
+        "key": "state",
+        "type": "status",
+        "map": {
+          "connected": "success",
+          "error": "danger"
+        },
+        "filter": {
+          "options": [
+            "connected",
+            "error"
+          ]
+        }
+      },
+      {
+        "key": "checkedAt",
+        "type": "datetime",
+        "sortable": true
+      },
+      {
+        "key": "error",
+        "type": "text",
+        "message": true
+      }
+    ],
+    "actions": [
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "hosting.database.server.create",
+        "icon": "plus",
+        "params": {
+          "kind": "postgresql"
+        }
+      },
+      {
+        "id": "edit",
+        "role": "edit",
+        "screen": "hosting.database.server.edit",
+        "default": true,
+        "hidden_if": {
+          "eq": [
+            "via",
+            "agent"
+          ]
+        }
+      },
+      {
+        "id": "check",
+        "role": "button",
+        "function": "hosting.database.server.check",
+        "icon": "plug",
+        "params": {
+          "id": "$id"
+        },
+        "hidden_if": {
+          "eq": [
+            "via",
+            "agent"
+          ]
+        }
+      },
+      {
+        "id": "delete",
+        "role": "delete",
+        "function": "hosting.database.server.delete",
+        "confirm": {
+          "destructive": true,
+          "items": "name",
+          "input": "count"
+        },
+        "hidden_if": {
+          "eq": [
+            "via",
+            "agent"
+          ]
+        }
+      },
+      {
+        "id": "forget",
+        "role": "button",
+        "function": "hosting.database.server.forget",
+        "icon": "eraser",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": {
+          "destructive": true,
+          "input": "name"
+        },
+        "hidden_if": {
+          "eq": [
+            "via",
+            "agent"
+          ]
+        }
+      },
+      {
+        "id": "unassigned",
+        "role": "button",
+        "screen": "hosting.database.unassigned.list",
+        "icon": "inbox",
+        "count_from": "hosting.database.unassigned.count"
+      }
+    ],
+    "row_actions": [
+      "edit",
+      "check",
+      "delete",
+      "forget"
+    ],
+    "invalidate_on": [
+      "hosting.database.server.*"
+    ]
+  }
+}

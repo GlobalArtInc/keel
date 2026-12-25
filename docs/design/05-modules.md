@@ -1407,6 +1407,11 @@ The databases of `local` are shown without "Take over": a request of the panel n
 the journal of the agent. `hosting.database.adopt { server, names, owner, logins }` takes as `names`
 bare names or the keys of that list, `<server>/<name>`; `server` may be left out and is then the one
 of the keys, and keys of two servers are refused at `names` with `hosting.database.error.one_server`.
+The form picks `names` from `hosting.database.unassigned.options`, for administrators: the databases
+that can be taken over, each with its key as the value and its server as the hint; a key given as
+the search or in `values` is labelled without asking the server. The form has no field for the
+server, as the keys name it, and opens from the list with `logins` on, which a call that leaves it
+out does not get.
 It reads the server
 in a `before` hook within four seconds (probe, databases and, for `logins`, logins), the handler
 refuses to run without that finding, when the server row changed meanwhile or when another identity
@@ -1458,12 +1463,16 @@ that changes or removes them, and "Apply again" on a login that has no other rig
 `.owner_rights`, "Apply again" passes over them otherwise, and the options of the matrix name all
 three as `locked` once the login holds them. "Delete" is not offered on adopted rows.
 `hosting.database.list` shows the owner, the server with its version, the number of users and the
-size, filters by server and sums the sizes of the page, and its note "Sizes as of 11:00" names the
+size, filters by server and sums the sizes of the page, and its footer "Sizes as of 11:00" names the
 oldest measurement of the page in the time zone of the reader, with the day when that is not today;
 administrators get the button "Unassigned databases" with the number of them. In the list of them
 the rows that can be taken over are selected and "Take over N" opens the form with their keys. An
 adopted login is suspended as any other: the suspension of its account locks it on its server, its
 open sessions stay, and the form that takes databases over says so.
+The name of a database and the row action "Users of the database" lead to
+`hosting.database.user.list` with `database` in its scope, which shows the database users that hold
+a right on it and names it in the heading; a database outside the accounts of the caller is not
+found. "Release from the panel" is a batch action of both lists.
 
 **The hourly job.** `hosting_database.sizes` takes one server at a time, and a server that fails
 does not keep the next one waiting for more than its own limits. A network server is asked by the

@@ -86,10 +86,10 @@ struct DatabaseCreate {
     #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "hosting.database.caption.read" })))]
     read: bool,
     #[serde(default = "yes")]
-    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "hosting.database.caption.write" })))]
+    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "hosting.database.caption.write", "beside": "read" })))]
     write: bool,
     #[serde(default = "yes")]
-    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "hosting.database.caption.change" })))]
+    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "hosting.database.caption.change", "beside": "read" })))]
     change: bool,
 }
 
@@ -123,13 +123,18 @@ pub(crate) fn list() -> FunctionDef {
         .owned::<database::Entity>()
         .ui(List::new("hosting.database.list.title")
             .search(["name"])
-            .column(Column::new("name", ColumnType::Text).sortable().primary())
+            .column(
+                Column::new("name", ColumnType::Link)
+                    .to(logins::LIST, [("database", "$id")])
+                    .sortable()
+                    .primary(),
+            )
             .column(Column::new("owner", ColumnType::Text))
             .column(Column::new("serverId", ColumnType::Text).filter_remote(SERVERS))
             .column(Column::new("version", ColumnType::Text))
             .column(Column::new("users", ColumnType::Number))
             .column(
-                Column::new("sizeBytes", ColumnType::Number)
+                Column::new("sizeBytes", ColumnType::Bytes)
                     .sortable()
                     .total(Total::Sum),
             )
@@ -160,6 +165,12 @@ pub(crate) fn list() -> FunctionDef {
                     .icon("plus"),
             )
             .action(
+                Action::new("users", ActionRole::Button)
+                    .screen(logins::LIST)
+                    .params([("database", "$id")])
+                    .icon("key"),
+            )
+            .action(
                 Action::new("repair", ActionRole::Button)
                     .function(REPAIR)
                     .params([("id", "$id")])
@@ -174,7 +185,7 @@ pub(crate) fn list() -> FunctionDef {
                     .hidden_if(NOT_ADMIN),
             )
             .action(
-                Action::new("release", ActionRole::Button)
+                Action::new("release", ActionRole::Group)
                     .function(RELEASE)
                     .icon("unlink")
                     .hidden_if(&format!(
@@ -197,7 +208,7 @@ pub(crate) fn list() -> FunctionDef {
                         input: Some(ConfirmInput::Count),
                     }),
             )
-            .row_actions(["repair", "release", "delete"])
+            .row_actions(["users", "repair", "release", "delete"])
             .empty("hosting.database.empty", Some("create"))
             .invalidate_on(["hosting.database.*"]))
         .default_sort("name", SortDir::Asc)

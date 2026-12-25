@@ -14,13 +14,13 @@
     "$ref": "keel://ListQuery"
   },
   "result": {
-    "title": "Page_HostingDatabaseUser",
+    "title": "Page_LoginRow",
     "type": "object",
     "properties": {
       "data": {
         "type": "array",
         "items": {
-          "$ref": "#/$defs/HostingDatabaseUser"
+          "$ref": "#/$defs/LoginRow"
         }
       },
       "total": {
@@ -59,7 +59,7 @@
       "total"
     ],
     "$defs": {
-      "HostingDatabaseUser": {
+      "LoginRow": {
         "type": "object",
         "properties": {
           "id": {
@@ -71,7 +71,19 @@
           "userId": {
             "type": "string"
           },
+          "serverId": {
+            "type": "string"
+          },
           "name": {
+            "type": "string"
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "origin": {
             "type": "string"
           },
           "state": {
@@ -90,16 +102,50 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "databases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "count": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "addresses": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "id",
           "accountId",
           "userId",
+          "serverId",
           "name",
+          "hosts",
+          "origin",
           "state",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "databases",
+          "count"
         ]
       }
     }
@@ -123,6 +169,29 @@
         "primary": true
       },
       {
+        "key": "owner",
+        "type": "text"
+      },
+      {
+        "key": "serverId",
+        "type": "text",
+        "filter": {
+          "remote": "hosting.database.server.options"
+        }
+      },
+      {
+        "key": "databases",
+        "type": "tags"
+      },
+      {
+        "key": "count",
+        "type": "number"
+      },
+      {
+        "key": "addresses",
+        "type": "text"
+      },
+      {
         "key": "state",
         "type": "status",
         "map": {
@@ -142,7 +211,8 @@
       },
       {
         "key": "error",
-        "type": "text"
+        "type": "text",
+        "message": true
       }
     ],
     "actions": [
@@ -159,6 +229,46 @@
         "default": true
       },
       {
+        "id": "apply",
+        "role": "button",
+        "function": "hosting.database.user.apply",
+        "icon": "refresh-cw",
+        "params": {
+          "id": "$id"
+        },
+        "hidden_if": {
+          "or": [
+            {
+              "eq": [
+                "state",
+                "pending"
+              ]
+            },
+            {
+              "eq": [
+                "state",
+                "error"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "repair",
+        "role": "button",
+        "screen": "hosting.database.user.repair",
+        "icon": "refresh-cw",
+        "params": {
+          "id": "$id"
+        },
+        "hidden_if": {
+          "ne": [
+            "state",
+            "error"
+          ]
+        }
+      },
+      {
         "id": "delete",
         "role": "delete",
         "function": "hosting.database.user.delete",
@@ -166,11 +276,19 @@
           "destructive": true,
           "items": "name",
           "input": "count"
+        },
+        "hidden_if": {
+          "eq": [
+            "origin",
+            "adopted"
+          ]
         }
       }
     ],
     "row_actions": [
       "edit",
+      "apply",
+      "repair",
       "delete"
     ],
     "empty": {

@@ -1,0 +1,169 @@
+{
+  "keel": 1,
+  "name": "hosting.database.adopt",
+  "module": "hosting_database",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "feature": "panel.databases"
+  },
+  "params": {
+    "title": "Adopt",
+    "type": "object",
+    "properties": {
+      "server": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 64,
+        "x-keel": {
+          "options": "hosting.database.server.options"
+        }
+      },
+      "names": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "maxItems": 200,
+        "x-keel": {
+          "options": "hosting.database.unassigned.options"
+        },
+        "x-ui": {
+          "control": "select"
+        }
+      },
+      "owner": {
+        "type": "string",
+        "pattern": "^[0-9A-Za-z_-]{1,32}$",
+        "x-keel": {
+          "options": "hosting.user.options"
+        },
+        "x-ui": {
+          "help": "hosting.database.adopt.hint.owner"
+        }
+      },
+      "logins": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "names",
+      "owner"
+    ]
+  },
+  "result": {
+    "title": "HostingDatabaseAdopted",
+    "type": "object",
+    "properties": {
+      "adopted": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "refused": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/HostingDatabaseRefusal"
+        }
+      },
+      "logins": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "refusedLogins": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/HostingDatabaseRefusal"
+        }
+      },
+      "overLimit": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/HostingDatabaseOverLimit"
+        }
+      }
+    },
+    "required": [
+      "adopted",
+      "refused",
+      "logins",
+      "refusedLogins",
+      "overLimit"
+    ],
+    "$defs": {
+      "HostingDatabaseRefusal": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "reason",
+          "params"
+        ]
+      },
+      "HostingDatabaseOverLimit": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "string"
+          },
+          "max": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "kept": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "limit",
+          "max",
+          "kept"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "hosting.database.adopt.title",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "names",
+          "owner",
+          "logins"
+        ],
+        "note": {
+          "text": "hosting.database.adopt.note"
+        }
+      }
+    ],
+    "submit": "hosting.database.adopt.submit",
+    "submit_icon": "inbox"
+  }
+}

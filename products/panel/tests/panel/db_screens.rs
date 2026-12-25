@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -19,7 +20,8 @@ const USER_GET: &str = "hosting.database.user.get";
 const UNASSIGNED: &str = "hosting.database.unassigned.list";
 const COUNT: &str = "hosting.database.unassigned.count";
 const ADOPT: &str = "hosting.database.adopt";
-const SCREENS: [&str; 13] = [
+const NAME_OPTIONS: &str = "hosting.database.unassigned.options";
+const SCREENS: [&str; 14] = [
     "hosting.database.adopt",
     "hosting.database.create",
     "hosting.database.list",
@@ -28,6 +30,7 @@ const SCREENS: [&str; 13] = [
     "hosting.database.server.edit",
     "hosting.database.server.list",
     "hosting.database.unassigned.list",
+    "hosting.database.unassigned.options",
     "hosting.database.user.create",
     "hosting.database.user.edit",
     "hosting.database.user.get",
@@ -250,8 +253,14 @@ async fn the_forms_offer_the_logins_and_databases_of_the_chosen_owner_and_server
     assert_eq!(
         shown,
         [
-            json!(["hp_alice_app", "hp_alice", "hp_alice_shop", 1, "localhost"]),
-            json!(["hp_alice_idle", "hp_alice", "none", 0, "localhost"])
+            json!([
+                "hp_alice_app",
+                "hp_alice",
+                ["hp_alice_shop"],
+                1,
+                "localhost"
+            ]),
+            json!(["hp_alice_idle", "hp_alice", [], 0, "localhost"])
         ]
     );
     let got = harness.call(Who::A1, USER_GET, json!({ "id": mine })).await;
@@ -363,5 +372,135 @@ async fn unassigned_databases_of_one_server_are_selected_by_name_and_taken_over(
     assert_eq!(data(&empty).get("notes"), None);
     assert_eq!(data(&empty).get("heading"), None);
     scene.clean(&harness).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_users_of_a_database_are_listed_within_the_accounts_of_the_caller_only() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    for (who, name) in [(Who::A1, "alice"), (Who::A2, "bob")] {
+        let user = create(&harness, who, name).await;
+        state_becomes(&harness, &user, "active").await;
+    }
+    let shop = database(&harness, Who::A1, "hp_alice_shop").await;
+    let theirs = database(&harness, Who::A2, "hp_bob_crm").await;
+    login(&harness, Who::A1, "hp_alice_app", &[&shop]).await;
+    login(&harness, Who::A1, "hp_alice_idle", &[]).await;
+    login(&harness, Who::A2, "hp_bob_app", &[&theirs]).await;
+    let of = async |who: Who, database: Value| {
+        let query = json!({ "scope": { "database": database } });
+        harness.call(who, USER_LIST, query).await
+    };
+    let names = |page: &Value| -> Vec<Value> {
+        page["data"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .map(|row| row["name"].clone())
+            .collect()
+    };
+
+    let mine = of(Who::A1, json!(shop)).await;
+    assert_eq!(names(data(&mine)), [json!("hp_alice_app")]);
+    assert_eq!(data(&mine)["total"], 1);
+    assert_eq!(data(&mine)["heading"], "Database users of hp_alice_shop");
+    let seen = of(Who::Admin, json!(theirs)).await;
+    assert_eq!(names(data(&seen)), [json!("hp_bob_app")]);
+    for refused in [
+        json!(theirs),
+        json!(Id::generate().to_string()),
+        json!(""),
+        json!([shop]),
+    ] {
+        let reply = of(Who::A1, refused.clone()).await;
+        let error = reply.error().expect("a refusal");
+        assert_eq!(error.code, ErrorCode::NotFound, "{refused}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_databases_to_take_over_are_offered_to_an_administrator_only() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let scene = Scene::new(&harness).await;
+    let a = scene.database(&harness, "a", "").await;
+    scene
+        .database(&harness, "closed", "ALLOW_CONNECTIONS false")
+        .await;
+    let server = server_of(&harness, scene.server("prod1-postgres", postgres().port)).await;
+    let key = format!("{server}/{a}");
+    let choice = json!([{ "value": key, "label": a, "hint": "prod1-postgres" }]);
+    for query in [
+        json!({ "search": scene.prefix }),
+        json!({ "search": key }),
+        json!({ "values": [key] }),
+    ] {
+        let offered = harness.call(Who::Admin, NAME_OPTIONS, query.clone()).await;
+        assert_eq!(data(&offered)["data"], choice, "{query}");
+        for who in [Who::Reseller, Who::A1] {
+            let reply = harness.call(who, NAME_OPTIONS, query.clone()).await;
+            let error = reply.error().expect("a refusal");
+            assert_eq!(error.code, ErrorCode::Forbidden, "{query}");
+        }
+    }
+    scene.clean(&harness).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn every_action_of_the_database_screens_sends_what_its_function_needs() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let projection = Projection::new(harness.registry(), harness.principal(Who::Admin));
+    let projected: BTreeMap<&str, Value> = harness
+        .registry()
+        .functions()
+        .filter(|function| function.name().starts_with("hosting.database."))
+        .filter(|function| projection.admit(function).is_ok())
+        .map(|function| {
+            let shown = serde_json::to_value(projection.project(function)).expect("a descriptor");
+            (function.name(), shown)
+        })
+        .collect();
+    let mut checked = Vec::new();
+    for (name, shown) in &projected {
+        let actions = shown["ui"]["actions"].as_array().into_iter().flatten();
+        for action in actions {
+            let Some(function) = action["function"].as_str() else {
+                continue;
+            };
+            let batch = ["delete", "group"].contains(&action["role"].as_str().expect("a role"));
+            let sent: Vec<&str> = if batch {
+                vec!["ids"]
+            } else {
+                action["params"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|params| params.keys().map(String::as_str))
+                    .collect()
+            };
+            let schema = &projected[function]["params"];
+            for needed in schema["required"].as_array().into_iter().flatten() {
+                let needed = needed.as_str().expect("a name");
+                assert!(sent.contains(&needed), "{name} {function}: {needed}");
+            }
+            for given in &sent {
+                assert!(
+                    schema["properties"].get(given).is_some(),
+                    "{name} {function}: {given}"
+                );
+            }
+            checked.push(function.to_owned());
+        }
+    }
+    for function in [
+        "hosting.database.release",
+        "hosting.database.user.release",
+        "hosting.database.server.forget",
+    ] {
+        assert!(checked.iter().any(|seen| seen == function), "{function}");
+    }
     harness.finish().await;
 }

@@ -670,11 +670,14 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
       white-space: nowrap;
     }
     .total {
-      padding: 4px 10px;
+      display: inline-flex;
+      align-items: center;
+      height: var(--phx-control-height-compact);
+      padding: 4px 6px;
       font: var(--phx-text-14-single);
-      color: var(--phx-ink-muted);
-      background-color: var(--phx-tonal);
-      border-radius: var(--phx-radius-full);
+      color: var(--phx-ink);
+      background-color: var(--phx-tonal-hover);
+      border-radius: var(--phx-radius-small);
     }
   `,
   host: {

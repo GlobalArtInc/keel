@@ -205,7 +205,7 @@ struct ServerCreate {
     #[schemars(length(min = 1, max = HOST_MAX), extend("x-ui" = json!({ "help": "hosting.database.server.help.host" })))]
     host: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(range(min = 1), extend("x-ui" = json!({ "help": "hosting.database.server.help.port" })))]
+    #[schemars(range(min = 1), extend("x-ui" = json!({ "help": "hosting.database.server.help.port", "unlimited": false })))]
     port: Option<u16>,
     #[schemars(length(min = 1, max = LOGIN_MAX), extend("x-ui" = json!({ "help": "hosting.database.server.help.login" })))]
     login: String,
@@ -243,7 +243,7 @@ struct ServerEdit {
     #[schemars(length(min = 1, max = HOST_MAX), extend("x-ui" = json!({ "help": "hosting.database.server.help.host" })))]
     host: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(range(min = 1), extend("x-ui" = json!({ "help": "hosting.database.server.help.port" })))]
+    #[schemars(range(min = 1), extend("x-ui" = json!({ "help": "hosting.database.server.help.port", "unlimited": false })))]
     port: Option<u16>,
     #[schemars(length(min = 1, max = LOGIN_MAX), extend("x-ui" = json!({ "help": "hosting.database.server.help.login" })))]
     login: String,

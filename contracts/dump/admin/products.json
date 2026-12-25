@@ -35,6 +35,7 @@
     "enabledBy": "install",
     "modules": [
       "host",
+      "dbclient",
       "hosting",
       "hosting_site",
       "hosting_certificate",

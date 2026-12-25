@@ -1,0 +1,93 @@
+{
+  "keel": 1,
+  "name": "hosting.database.recompute",
+  "module": "hosting_database",
+  "kind": "action",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "hosting.database.manage",
+    "feature": "panel.databases"
+  },
+  "params": {
+    "title": "Changed",
+    "type": "object",
+    "properties": {
+      "values": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "changed": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "values",
+      "changed"
+    ]
+  },
+  "result": {
+    "title": "Narrowed",
+    "type": "object",
+    "properties": {
+      "values": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "options": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Choice"
+          }
+        }
+      }
+    },
+    "required": [
+      "values",
+      "options"
+    ],
+    "$defs": {
+      "Choice": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "hint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "locked": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ]
+      }
+    }
+  }
+}

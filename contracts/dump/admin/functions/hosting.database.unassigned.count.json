@@ -1,0 +1,28 @@
+{
+  "keel": 1,
+  "name": "hosting.database.unassigned.count",
+  "module": "hosting_database",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "feature": "panel.databases"
+  },
+  "params": {
+    "title": "Nothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "HostingDatabaseUnassignedCount",
+    "type": "object",
+    "properties": {
+      "count": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int64"
+      }
+    }
+  }
+}

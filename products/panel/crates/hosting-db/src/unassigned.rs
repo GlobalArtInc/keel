@@ -24,11 +24,15 @@ use crate::road::Ways;
 use crate::server::{self, LOCAL, VIA_AGENT};
 use crate::servers::{self, Own};
 use crate::survey::{self, bounded, detail_of, valid_name};
-use crate::{DATABASE_LIMIT, FEATURE, LOGIN_LIMIT, PRODUCT, database, grant, limit, login};
+use crate::{
+    DATABASE_LIMIT, FEATURE, LOGIN_LIMIT, PRODUCT, choices, database, grant, limit, login,
+};
 
 pub(crate) const LIST: &str = "hosting.database.unassigned.list";
 pub(crate) const COUNT: &str = "hosting.database.unassigned.count";
 pub(crate) const ADOPT: &str = "hosting.database.adopt";
+const NAME_OPTIONS: &str = "hosting.database.unassigned.options";
+const MAX_OPTIONS: u32 = 100;
 const SERVER_OPTIONS: &str = "hosting.database.server.options";
 const REASON_TAKEN: &str = "hosting.database.adopt.reason.taken";
 const REASON_OWN: &str = "hosting.database.adopt.reason.own";
@@ -92,9 +96,9 @@ struct Unassigned {
 #[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
 struct Adopt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = ID_MAX), extend("x-keel" = json!({ "options": SERVER_OPTIONS }), "x-ui" = json!({ "help": "hosting.database.adopt.hint.server" })))]
+    #[schemars(length(min = 1, max = ID_MAX), extend("x-keel" = json!({ "options": SERVER_OPTIONS })))]
     server: Option<String>,
-    #[schemars(length(min = 1, max = MAX_NAMES))]
+    #[schemars(length(min = 1, max = MAX_NAMES), extend("x-keel" = json!({ "options": NAME_OPTIONS }), "x-ui" = json!({ "control": "select" })))]
     names: Vec<String>,
     #[schemars(pattern(OWNER), extend("x-keel" = json!({ "options": USERS }), "x-ui" = json!({ "help": "hosting.database.adopt.hint.owner" })))]
     owner: String,
@@ -193,85 +197,14 @@ impl ListSource for Listing {
     async fn fetch(&self, call: &Call<ListQuery>, _spec: &ListSpec) -> Result<Page<Unassigned>> {
         let query = call.params();
         let wanted = wanted_servers(query)?;
-        let db = call.db();
-        let servers = server::Entity::find()
-            .order_by_asc(server::Column::Name)
-            .all(db)
-            .await?;
-        let own = servers::own(db).await?;
-        let kept: Vec<(String, String)> = database::Entity::find()
-            .select_only()
-            .column(database::Column::ServerId)
-            .column(database::Column::Name)
-            .into_tuple()
-            .all(db)
-            .await?;
-        let taken: HashSet<&str> = kept.iter().map(|(_, name)| name.as_str()).collect();
-        let ways = Ways::of(call)?;
-        let origin = Origin::new(PRODUCT, call.principal(), call.request_id());
+        let Gathered {
+            servers,
+            rows,
+            mut notes,
+        } = gathered(call, wanted.as_ref()).await?;
         let texts = call.require::<dyn Texts>()?;
         let lang = call.principal().lang.as_str();
         let reason = |key: &str| servers::say(texts.as_ref(), lang, key, json!({}));
-        let mut rows = Vec::new();
-        let mut notes = Vec::new();
-        let asked: Vec<_> = servers
-            .iter()
-            .filter(|row| {
-                wanted
-                    .as_ref()
-                    .is_none_or(|wanted| wanted.contains(&row.id))
-            })
-            .map(|row| {
-                let answer = found_on(&ways, row, origin.clone());
-                async move { (row, answer.await) }
-            })
-            .collect();
-        let answers: Vec<_> = stream::iter(asked).buffered(LIST_AT_ONCE).collect().await;
-        for (row, answer) in answers {
-            let found = match answer {
-                Ok(found) => found,
-                Err(failure) => {
-                    notes.push(servers::say(
-                        texts.as_ref(),
-                        lang,
-                        NOTE_FAILED,
-                        json!({
-                            "name": servers::shown_name(texts.as_ref(), lang, row),
-                            "detail": detail_of(&failure),
-                        }),
-                    ));
-                    continue;
-                }
-            };
-            let here: HashSet<&str> = kept
-                .iter()
-                .filter(|(server, _)| *server == row.id)
-                .map(|(_, name)| name.as_str())
-                .collect();
-            for database in loose(&Place::of(row.clone())?, &own, &here, found) {
-                let refusal = if row.via == VIA_AGENT {
-                    Some(REASON_LOCAL)
-                } else if !valid_name(&database.name) {
-                    Some(REASON_NAME)
-                } else if !database.accepts_connections {
-                    Some(REASON_HIDDEN)
-                } else if taken.contains(database.name.as_str()) {
-                    Some(REASON_TAKEN)
-                } else {
-                    None
-                };
-                rows.push(Unassigned {
-                    id: format!("{}/{}", row.id, database.name),
-                    server_id: row.id.clone(),
-                    owner: database.owner,
-                    size_bytes: database.size_bytes,
-                    encoding: database.encoding,
-                    take_over: refusal.is_none(),
-                    reason: refusal.map(reason),
-                    name: database.name,
-                });
-            }
-        }
         let mut rows = filtered(rows, query)?;
         sort(&mut rows, query);
         let total = rows.len() as u64;
@@ -297,6 +230,160 @@ impl ListSource for Listing {
     }
 }
 
+struct Gathered {
+    servers: Vec<server::Model>,
+    rows: Vec<Unassigned>,
+    notes: Vec<String>,
+}
+
+async fn gathered<P>(call: &Call<P>, wanted: Option<&BTreeSet<String>>) -> Result<Gathered> {
+    let db = call.db();
+    let servers = server::Entity::find()
+        .order_by_asc(server::Column::Name)
+        .all(db)
+        .await?;
+    let own = servers::own(db).await?;
+    let kept: Vec<(String, String)> = database::Entity::find()
+        .select_only()
+        .column(database::Column::ServerId)
+        .column(database::Column::Name)
+        .into_tuple()
+        .all(db)
+        .await?;
+    let taken: HashSet<&str> = kept.iter().map(|(_, name)| name.as_str()).collect();
+    let ways = Ways::of(call)?;
+    let origin = Origin::new(PRODUCT, call.principal(), call.request_id());
+    let texts = call.require::<dyn Texts>()?;
+    let lang = call.principal().lang.as_str();
+    let reason = |key: &str| servers::say(texts.as_ref(), lang, key, json!({}));
+    let mut rows = Vec::new();
+    let mut notes = Vec::new();
+    let asked: Vec<_> = servers
+        .iter()
+        .filter(|row| wanted.is_none_or(|wanted| wanted.contains(&row.id)))
+        .map(|row| {
+            let answer = found_on(&ways, row, origin.clone());
+            async move { (row, answer.await) }
+        })
+        .collect();
+    let answers: Vec<_> = stream::iter(asked).buffered(LIST_AT_ONCE).collect().await;
+    for (row, answer) in answers {
+        let found = match answer {
+            Ok(found) => found,
+            Err(failure) => {
+                notes.push(servers::say(
+                    texts.as_ref(),
+                    lang,
+                    NOTE_FAILED,
+                    json!({
+                        "name": servers::shown_name(texts.as_ref(), lang, row),
+                        "detail": detail_of(&failure),
+                    }),
+                ));
+                continue;
+            }
+        };
+        let here: HashSet<&str> = kept
+            .iter()
+            .filter(|(server, _)| *server == row.id)
+            .map(|(_, name)| name.as_str())
+            .collect();
+        for database in loose(&Place::of(row.clone())?, &own, &here, found) {
+            let refusal = if row.via == VIA_AGENT {
+                Some(REASON_LOCAL)
+            } else if !valid_name(&database.name) {
+                Some(REASON_NAME)
+            } else if !database.accepts_connections {
+                Some(REASON_HIDDEN)
+            } else if taken.contains(database.name.as_str()) {
+                Some(REASON_TAKEN)
+            } else {
+                None
+            };
+            rows.push(Unassigned {
+                id: format!("{}/{}", row.id, database.name),
+                server_id: row.id.clone(),
+                owner: database.owner,
+                size_bytes: database.size_bytes,
+                encoding: database.encoding,
+                take_over: refusal.is_none(),
+                reason: refusal.map(reason),
+                name: database.name,
+            });
+        }
+    }
+    Ok(Gathered {
+        servers,
+        rows,
+        notes,
+    })
+}
+
+async fn offered(call: &Call<OptionsQuery>) -> Result<Choices> {
+    let query = call.params();
+    if !query.values.is_empty() {
+        let data = named(call, &query.values).await?;
+        return Ok(Choices { data, more: false });
+    }
+    if split_server(&query.search).0.is_some() {
+        let data = named(call, std::slice::from_ref(&query.search)).await?;
+        return Ok(Choices { data, more: false });
+    }
+    let Gathered {
+        servers,
+        mut rows,
+        notes,
+    } = gathered(call, None).await?;
+    for note in notes {
+        tracing::warn!(note, "a database server offered no databases to take over");
+    }
+    let needle = query.search.to_lowercase();
+    rows.retain(|row| {
+        row.take_over
+            && row.name.to_lowercase().contains(&needle)
+            && query.cursor.as_ref().is_none_or(|cursor| row.id > *cursor)
+    });
+    rows.sort_by(|left, right| left.id.cmp(&right.id));
+    let limit = query.limit.clamp(1, MAX_OPTIONS) as usize;
+    let more = rows.len() > limit;
+    rows.truncate(limit);
+    let texts = call.require::<dyn Texts>()?;
+    let lang = call.principal().lang.as_str();
+    let data = rows
+        .into_iter()
+        .map(|row| {
+            let choice = Choice::new(row.id, row.name);
+            match servers.iter().find(|server| server.id == row.server_id) {
+                Some(server) => choice.hint(servers::shown_name(texts.as_ref(), lang, server)),
+                None => choice,
+            }
+        })
+        .collect();
+    Ok(Choices { data, more })
+}
+
+async fn named<P>(call: &Call<P>, keys: &[String]) -> Result<Vec<Choice>> {
+    let parts: Vec<(&str, &str, &str)> = keys
+        .iter()
+        .filter_map(|key| match split_server(key) {
+            (Some(server), name) if valid_name(name) => Some((key.as_str(), server, name)),
+            _ => None,
+        })
+        .collect();
+    let ids = parts.iter().map(|(_, server, _)| (*server).to_owned());
+    let servers = choices::servers_of(call.db(), ids).await?;
+    let texts = call.require::<dyn Texts>()?;
+    let lang = call.principal().lang.as_str();
+    Ok(parts
+        .into_iter()
+        .filter_map(|(key, server, name)| {
+            let server = servers.get(server).filter(|row| row.via != VIA_AGENT)?;
+            let hint = servers::shown_name(texts.as_ref(), lang, server);
+            Some(Choice::new(key, name).hint(hint))
+        })
+        .collect())
+}
+
 fn sole_server(rows: &[Unassigned]) -> Option<String> {
     let first = rows.first()?.server_id.as_str();
     rows.iter()
@@ -316,7 +403,7 @@ pub(crate) fn list() -> FunctionDef {
             .column(Column::new(NAME, ColumnType::Text).sortable().primary())
             .column(Column::new(OWNER_KEY, ColumnType::Text).sortable())
             .column(
-                Column::new(SIZE, ColumnType::Number)
+                Column::new(SIZE, ColumnType::Bytes)
                     .sortable()
                     .total(Total::Sum),
             )
@@ -330,7 +417,7 @@ pub(crate) fn list() -> FunctionDef {
             .action(
                 Action::new("adopt", ActionRole::Button)
                     .screen(ADOPT)
-                    .params([("names", "$selected")])
+                    .params([("names", "$selected"), ("logins", "true")])
                     .icon("inbox"),
             )
             .fixed_if("takeOver == false")
@@ -349,9 +436,18 @@ pub(crate) fn adopt() -> FunctionDef {
         .ui(Form::new("hosting.database.adopt.title")
             .submit("hosting.database.adopt.submit")
             .submit_icon("inbox")
-            .page("main", ["server", "names", "owner", "logins"])
+            .page("main", ["names", "owner", "logins"])
             .note("hosting.database.adopt.note"))
         .handler(|call: Call<Adopt>| async move { adopted(&call).await })
+}
+
+pub(crate) fn options() -> FunctionDef {
+    function::<OptionsQuery, Choices>(NAME_OPTIONS)
+        .kind(Kind::Options)
+        .level(Level::Admin)
+        .feature(FEATURE)
+        .unowned()
+        .handler(|call: Call<OptionsQuery>| async move { offered(&call).await })
 }
 
 fn split_server(key: &str) -> (Option<&str>, &str) {

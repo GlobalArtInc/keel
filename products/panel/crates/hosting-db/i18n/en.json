@@ -10,7 +10,8 @@
         "delete": "Delete",
         "release": "Release from the panel",
         "repair": "Retry",
-        "unassigned": "Unassigned databases"
+        "unassigned": "Unassigned databases",
+        "users": "Users of the database"
       },
       "adopt": {
         "error": {
@@ -32,12 +33,10 @@
         },
         "title": "Take over databases",
         "hint": {
-          "owner": "The databases are given to this user",
-          "server": "Left empty, it is the server of the selected databases"
+          "owner": "The databases are given to this user"
         },
         "submit": "Take over"
       },
-      "change": " ",
       "column": {
         "accountId": "Account",
         "detail": "Detail",
@@ -66,7 +65,7 @@
         "database_unusable": "The database is not ready on its server, so this right was not sent; retry the database, then apply the rights again",
         "detached": "The database module is not attached to its host or configuration",
         "dropping": "Being deleted on its server; the row goes once the server answers",
-        "exists": "The database {name} already exists",
+        "exists": "The database already exists: {name}",
         "foreign": "Only databases of the same account can be granted",
         "host": "An address is %, localhost, an IP address, an IPv4 subnet or a host name, {max} of them at most",
         "hostless": "A PostgreSQL database user takes no addresses",
@@ -95,11 +94,11 @@
         "repair_first": "{name} failed; retry it before sending its rights again",
         "reserved": "{name} is kept by the database server or by the panel itself",
         "server": "Choose one of the database servers",
-        "server_gone": "The database server {server} of this row is gone",
+        "server_gone": "The database server of this row is gone: {server}",
         "unready": "Only databases created on the server can be granted; {name} is not",
         "user_adopted": "The database user {name} was taken over from its server; release it instead of deleting it",
         "user_busy": "The user still owns {databases} database(s) and {users} database user(s); delete them first",
-        "user_exists": "The database user {name} already exists",
+        "user_exists": "The database user already exists: {name}",
         "user_made": "The database user {name} was created by the panel; delete it instead, only a user taken over is released",
         "user_pending": "The database user {name} is still being created; change its password and databases once it is ready",
         "user_release_rights": "{name} still has rights on {databases}, which it does not own. Take those rights away first, then release the database user"
@@ -334,7 +333,8 @@
         },
         "hosts": "Allowed hosts",
         "list": {
-          "title": "Database users"
+          "title": "Database users",
+          "heading": "Database users of {name}"
         },
         "name": "Login",
         "owner": "Owner",
@@ -362,16 +362,15 @@
           "suspended": "Suspended"
         },
         "identity": "Login {name} on {server}, owner {owner}. These do not change.",
-        "none": "none",
         "placeholder": {
           "keep": "Leave empty to keep the password"
         },
-        "reach": "Databases of {owner} on {server}."
+        "reach": "Databases of {owner} on {server}.",
+        "menu": "Users"
       },
       "widget": {
         "title": "Databases"
       },
-      "write": " ",
       "caption": {
         "change": "Ch Change structure",
         "read": "R Read",

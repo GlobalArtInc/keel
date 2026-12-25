@@ -29,7 +29,7 @@ use crate::road::{Engine, Ways, gone};
 use crate::server::{self, LOCAL, VIA_NETWORK};
 use crate::{FEATURE, PRODUCT, database, grant, limit, login, servers};
 
-const LIST: &str = "hosting.database.user.list";
+pub(crate) const LIST: &str = "hosting.database.user.list";
 const GET: &str = "hosting.database.user.get";
 pub(crate) const CREATE: &str = "hosting.database.user.create";
 const EDIT: &str = "hosting.database.user.edit";
@@ -54,10 +54,10 @@ const HOSTS_ALONE: &str = "hosting.database.error.hosts_alone";
 pub(crate) const PASSWORD_MIN: u32 = 8;
 pub(crate) const PASSWORD_MAX: u32 = 128;
 const MAX_OPTIONS: u32 = 100;
-const NO_DATABASES: &str = "hosting.database.user.none";
 const IDENTITY: &str = "hosting.database.user.identity";
 const REACH: &str = "hosting.database.user.reach";
-const NAMES_SHOWN: usize = 4;
+const SCOPE_DATABASE: &str = "database";
+const HEADING: &str = "hosting.database.user.list.heading";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -170,7 +170,7 @@ struct LoginRow {
     #[serde(flatten)]
     row: login::Model,
     owner: Option<String>,
-    databases: String,
+    databases: Vec<String>,
     count: u64,
     addresses: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -236,22 +236,32 @@ impl ListSource for Listing {
     type Row = LoginRow;
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<LoginRow>> {
-        let page = fetch_page(
-            call.account_scope().apply(login::Entity::find()),
-            call,
-            spec,
-        )
-        .await?;
+        let reached = scoped_database(call).await?;
+        let mut select = call.account_scope().apply(login::Entity::find());
+        if let Some(base) = &reached {
+            let users: Vec<String> = grant::Entity::find()
+                .select_only()
+                .column(grant::Column::DatabaseUserId)
+                .filter(grant::Column::DatabaseId.eq(base.id.as_str()))
+                .into_tuple()
+                .all(call.db())
+                .await?;
+            select = select.filter(login::Column::Id.is_in(users));
+        }
+        let page = fetch_page(select, call, spec).await?;
         let admin = admin(call);
         let owners =
             choices::owner_names(call, page.data.iter().map(|row| row.user_id.as_str())).await?;
         let mut granted = granted_names(call.db(), &page.data).await?;
-        let none = servers::say(
-            call.require::<dyn Texts>()?.as_ref(),
-            call.principal().lang.as_str(),
-            NO_DATABASES,
-            json!({}),
-        );
+        let heading = match &reached {
+            Some(base) => Some(servers::say(
+                call.require::<dyn Texts>()?.as_ref(),
+                call.principal().lang.as_str(),
+                HEADING,
+                json!({ "name": base.name }),
+            )),
+            None => page.heading,
+        };
         Ok(Page {
             data: page
                 .data
@@ -261,7 +271,7 @@ impl ListSource for Listing {
                     LoginRow {
                         owner: owners.get(&row.user_id).cloned(),
                         count: names.len() as u64,
-                        databases: preview(names).unwrap_or_else(|| none.clone()),
+                        databases: names,
                         addresses: (!row.hosts.is_empty()).then(|| row.hosts.join(", ")),
                         detail: row.detail.clone().filter(|_| admin),
                         row,
@@ -270,7 +280,7 @@ impl ListSource for Listing {
                 .collect(),
             total: page.total,
             totals: page.totals,
-            heading: page.heading,
+            heading,
             notes: page.notes,
             footer: page.footer,
         })
@@ -304,22 +314,29 @@ async fn granted_names(db: &Db, logins: &[login::Model]) -> Result<HashMap<Strin
                 .push(name.clone());
         }
     }
+    for held in names.values_mut() {
+        held.sort();
+    }
     Ok(names)
 }
 
-fn preview(mut names: Vec<String>) -> Option<String> {
-    if names.is_empty() {
-        return None;
-    }
-    names.sort();
-    let more = names.len().saturating_sub(NAMES_SHOWN);
-    names.truncate(NAMES_SHOWN);
-    let shown = names.join(", ");
-    Some(if more > 0 {
-        format!("{shown} +{more}")
-    } else {
-        shown
-    })
+async fn scoped_database(call: &Call<ListQuery>) -> Result<Option<database::Model>> {
+    let Some(given) = call.params().scope.get(SCOPE_DATABASE) else {
+        return Ok(None);
+    };
+    let found = match given.as_str() {
+        Some(id) => {
+            call.account_scope()
+                .apply(database::Entity::find())
+                .filter(database::Column::Id.eq(id))
+                .one(call.db())
+                .await?
+        }
+        None => None,
+    };
+    found
+        .map(Some)
+        .ok_or_else(|| KeelError::not_found("keel.error.not_found"))
 }
 
 pub(crate) fn list() -> FunctionDef {
@@ -338,7 +355,7 @@ pub(crate) fn list() -> FunctionDef {
             )
             .column(Column::new("owner", ColumnType::Text))
             .column(Column::new("serverId", ColumnType::Text).filter_remote(SERVERS))
-            .column(Column::new("databases", ColumnType::Text))
+            .column(Column::new("databases", ColumnType::Tags))
             .column(Column::new("count", ColumnType::Number))
             .column(Column::new("addresses", ColumnType::Text))
             .column(
@@ -384,7 +401,7 @@ pub(crate) fn list() -> FunctionDef {
                     .hidden_if("state != 'error'"),
             )
             .action(
-                Action::new("release", ActionRole::Button)
+                Action::new("release", ActionRole::Group)
                     .function(USER_RELEASE)
                     .icon("unlink")
                     .hidden_if(&format!(
@@ -1317,14 +1334,6 @@ async fn load<C: ConnectionTrait>(db: &C, id: &Id) -> Result<login::Model> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_long_list_of_databases_is_cut_to_the_first_names_in_order() {
-        let names = |count: usize| (0..count).rev().map(|i| format!("db{i}")).collect();
-        assert_eq!(preview(names(0)), None);
-        assert_eq!(preview(names(4)).as_deref(), Some("db0, db1, db2, db3"));
-        assert_eq!(preview(names(6)).as_deref(), Some("db0, db1, db2, db3 +2"));
-    }
 
     #[test]
     fn the_old_list_of_databases_means_every_right_and_rows_complete_their_flags() {

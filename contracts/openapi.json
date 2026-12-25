@@ -11710,6 +11710,150 @@
         }
       }
     },
+    "/api/v1/call/hosting.database.adopt": {
+      "post": {
+        "operationId": "hosting.database.adopt",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "feature": "panel.databases"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Adopt",
+                "type": "object",
+                "properties": {
+                  "server": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "x-keel": {
+                      "options": "hosting.database.server.options"
+                    }
+                  },
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "maxItems": 200,
+                    "x-keel": {
+                      "options": "hosting.database.unassigned.options"
+                    },
+                    "x-ui": {
+                      "control": "select"
+                    }
+                  },
+                  "owner": {
+                    "type": "string",
+                    "pattern": "^[0-9A-Za-z_-]{1,32}$",
+                    "x-keel": {
+                      "options": "hosting.user.options"
+                    },
+                    "x-ui": {
+                      "help": "hosting.database.adopt.hint.owner"
+                    }
+                  },
+                  "logins": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "names",
+                  "owner"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingDatabaseAdopted",
+                      "type": "object",
+                      "properties": {
+                        "adopted": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "refused": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HostingDatabaseRefusal"
+                          }
+                        },
+                        "logins": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "refusedLogins": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HostingDatabaseRefusal"
+                          }
+                        },
+                        "overLimit": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HostingDatabaseOverLimit"
+                          }
+                        }
+                      },
+                      "required": [
+                        "adopted",
+                        "refused",
+                        "logins",
+                        "refusedLogins",
+                        "overLimit"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/hosting.database.create": {
       "post": {
         "operationId": "hosting.database.create",
@@ -11751,6 +11895,116 @@
                     "default": null,
                     "x-keel": {
                       "options": "hosting.user.options"
+                    },
+                    "x-ui": {
+                      "help": "hosting.database.hint.owner"
+                    }
+                  },
+                  "server": {
+                    "type": "string",
+                    "default": "local",
+                    "x-keel": {
+                      "options": "hosting.database.server.options"
+                    },
+                    "x-ui": {
+                      "help": "hosting.database.hint.server"
+                    }
+                  },
+                  "access": {
+                    "$ref": "#/components/schemas/WithUser",
+                    "default": "none",
+                    "x-ui": {
+                      "control": "switcher"
+                    }
+                  },
+                  "existing": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Id"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "x-keel": {
+                      "options": "hosting.database.user.options"
+                    }
+                  },
+                  "login": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                    "default": null,
+                    "x-ui": {
+                      "help": "hosting.database.hint.login"
+                    }
+                  },
+                  "password": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "password",
+                      "generate": true,
+                      "placeholder": "hosting.database.placeholder.password",
+                      "help": "hosting.database.hint.password"
+                    },
+                    "minLength": 8,
+                    "maxLength": 128
+                  },
+                  "hosts": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 32,
+                    "default": null,
+                    "x-ui": {
+                      "control": "tags",
+                      "help": "hosting.database.hint.hosts"
+                    }
+                  },
+                  "read": {
+                    "type": "boolean",
+                    "default": true,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "caption": "hosting.database.caption.read"
+                    }
+                  },
+                  "write": {
+                    "type": "boolean",
+                    "default": true,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "caption": "hosting.database.caption.write",
+                      "beside": "read"
+                    }
+                  },
+                  "change": {
+                    "type": "boolean",
+                    "default": true,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "caption": "hosting.database.caption.change",
+                      "beside": "read"
                     }
                   }
                 },
@@ -11785,7 +12039,39 @@
                         "userId": {
                           "type": "string"
                         },
+                        "serverId": {
+                          "type": "string"
+                        },
                         "name": {
+                          "type": "string"
+                        },
+                        "ownerRole": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "encoding": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "sizeBytes": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int64"
+                        },
+                        "sizeAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "origin": {
                           "type": "string"
                         },
                         "state": {
@@ -11810,7 +12096,9 @@
                         "id",
                         "accountId",
                         "userId",
+                        "serverId",
                         "name",
+                        "origin",
                         "state",
                         "createdAt",
                         "updatedAt"
@@ -11954,13 +12242,13 @@
                       "const": true
                     },
                     "data": {
-                      "title": "Page_HostingDatabase",
+                      "title": "Page_HostingDatabaseRow",
                       "type": "object",
                       "properties": {
                         "data": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/HostingDatabase"
+                            "$ref": "#/components/schemas/HostingDatabaseRow"
                           }
                         },
                         "total": {
@@ -12121,6 +12409,1974 @@
         }
       }
     },
+    "/api/v1/call/hosting.database.recompute": {
+      "post": {
+        "operationId": "hosting.database.recompute",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "hosting.database.manage",
+            "feature": "panel.databases"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Changed",
+                "type": "object",
+                "properties": {
+                  "values": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "changed": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "values",
+                  "changed"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Narrowed",
+                      "type": "object",
+                      "properties": {
+                        "values": {
+                          "type": "object",
+                          "additionalProperties": true
+                        },
+                        "options": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/Choice"
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "values",
+                        "options"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.release": {
+      "post": {
+        "operationId": "hosting.database.release",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "feature": "panel.databases"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Release",
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Id"
+                    },
+                    "minItems": 1,
+                    "maxItems": 200
+                  }
+                },
+                "required": [
+                  "ids"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingDatabaseReleased",
+                      "type": "object",
+                      "properties": {
+                        "released": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "released"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.repair": {
+      "post": {
+        "operationId": "hosting.database.repair",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "user",
+            "permission": "hosting.database.manage",
+            "feature": "panel.databases"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Repair",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingDatabase",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "accountId": {
+                          "type": "string"
+                        },
+                        "userId": {
+                          "type": "string"
+                        },
+                        "serverId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "ownerRole": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "encoding": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "sizeBytes": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int64"
+                        },
+                        "sizeAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "origin": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "updatedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "accountId",
+                        "userId",
+                        "serverId",
+                        "name",
+                        "origin",
+                        "state",
+                        "createdAt",
+                        "updatedAt"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.server.check": {
+      "post": {
+        "operationId": "hosting.database.server.check",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "feature": "panel.databases"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ServerCheck",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "DatabaseServer",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "via": {
+                          "type": "string"
+                        },
+                        "host": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "port": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint16",
+                          "minimum": 0,
+                          "maximum": 65535
+                        },
+                        "login": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "maintenanceDb": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "tls": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "caPem": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "version": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "superuser": {
+                          "type": "boolean"
+                        },
+                        "rightsMissing": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "publicSchemaOpen": {
+                          "type": "boolean"
+                        },
+                        "identified": {
+                          "type": "boolean"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "detail": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "checkedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "kind",
+                        "via",
+                        "superuser",
+                        "rightsMissing",
+                        "publicSchemaOpen",
+                        "identified",
+                        "state"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.server.create": {
+      "post": {
+        "operationId": "hosting.database.server.create",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "feature": "panel.databases"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ServerCreate",
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "x-ui": {
+                      "help": "hosting.database.server.help.name"
+                    }
+                  },
+                  "kind": {
+                    "$ref": "#/components/schemas/DatabaseServerKind",
+                    "x-ui": {
+                      "control": "switcher"
+                    }
+                  },
+                  "host": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 253,
+                    "x-ui": {
+                      "help": "hosting.database.server.help.host"
+                    }
+                  },
+                  "port": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint16",
+                    "minimum": 1,
+                    "maximum": 65535,
+                    "x-ui": {
+                      "help": "hosting.database.server.help.port",
+                      "unlimited": false
+                    }
+                  },
+                  "login": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "x-ui": {
+                      "help": "hosting.database.server.help.login"
+                    }
+                  },
+                  "password": {
+                    "$ref": "#/components/schemas/Secret",
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "password",
+                      "help": "hosting.database.server.help.password"
+                    },
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "maintenanceDb": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 63,
+                    "x-ui": {
+                      "help": "hosting.database.server.help.maintenanceDb"
+                    }
+                  },
+                  "tls": {
+                    "$ref": "#/components/schemas/DatabaseServerTls",
+                    "default": "verify",
+                    "x-ui": {
+                      "control": "switcher",
+                      "help": "hosting.database.server.help.tls"
+                    }
+                  },
+                  "caPem": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 65536,
+                    "x-ui": {
+                      "control": "code"
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "kind",
+                  "host",
+                  "login",
+                  "password"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "DatabaseServer",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "via": {
+                          "type": "string"
+                        },
+                        "host": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "port": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint16",
+                          "minimum": 0,
+                          "maximum": 65535
+                        },
+                        "login": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "maintenanceDb": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "tls": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "caPem": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "version": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "superuser": {
+                          "type": "boolean"
+                        },
+                        "rightsMissing": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "publicSchemaOpen": {
+                          "type": "boolean"
+                        },
+                        "identified": {
+                          "type": "boolean"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "detail": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "checkedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "kind",
+                        "via",
+                        "superuser",
+                        "rightsMissing",
+                        "publicSchemaOpen",
+                        "identified",
+                        "state"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.server.delete": {
+      "post": {
+        "operationId": "hosting.database.server.delete",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "feature": "panel.databases"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ServerBatch",
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  },
+                  "forget": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                },
+                "required": [
+                  "ids"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Deleted",
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.server.edit": {
+      "post": {
+        "operationId": "hosting.database.server.edit",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "feature": "panel.databases"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ServerEdit",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "x-ui": {
+                      "help": "hosting.database.server.help.name"
+                    }
+                  },
+                  "kind": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/DatabaseServerKind"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-ui": {
+                      "control": "switcher"
+                    }
+                  },
+                  "host": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 253,
+                    "x-ui": {
+                      "help": "hosting.database.server.help.host"
+                    }
+                  },
+                  "port": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint16",
+                    "minimum": 1,
+                    "maximum": 65535,
+                    "x-ui": {
+                      "help": "hosting.database.server.help.port",
+                      "unlimited": false
+                    }
+                  },
+                  "login": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "x-ui": {
+                      "help": "hosting.database.server.help.login"
+                    }
+                  },
+                  "password": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "password",
+                      "help": "hosting.database.server.help.kept"
+                    },
+                    "maxLength": 1024
+                  },
+                  "maintenanceDb": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 63,
+                    "x-ui": {
+                      "help": "hosting.database.server.help.maintenanceDb"
+                    }
+                  },
+                  "tls": {
+                    "$ref": "#/components/schemas/DatabaseServerTls",
+                    "default": "verify",
+                    "x-ui": {
+                      "control": "switcher",
+                      "help": "hosting.database.server.help.tls"
+                    }
+                  },
+                  "caPem": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 65536,
+                    "x-ui": {
+                      "control": "code"
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "name",
+                  "host",
+                  "login"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "DatabaseServer",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "via": {
+                          "type": "string"
+                        },
+                        "host": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "port": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint16",
+                          "minimum": 0,
+                          "maximum": 65535
+                        },
+                        "login": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "maintenanceDb": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "tls": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "caPem": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "version": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "superuser": {
+                          "type": "boolean"
+                        },
+                        "rightsMissing": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "publicSchemaOpen": {
+                          "type": "boolean"
+                        },
+                        "identified": {
+                          "type": "boolean"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "detail": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "checkedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "kind",
+                        "via",
+                        "superuser",
+                        "rightsMissing",
+                        "publicSchemaOpen",
+                        "identified",
+                        "state"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.server.forget": {
+      "post": {
+        "operationId": "hosting.database.server.forget",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "feature": "panel.databases"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ServerForget",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Deleted",
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.server.get": {
+      "post": {
+        "operationId": "hosting.database.server.get",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "feature": "panel.databases"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Pick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "DatabaseServer",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "via": {
+                          "type": "string"
+                        },
+                        "host": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "port": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint16",
+                          "minimum": 0,
+                          "maximum": 65535
+                        },
+                        "login": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "maintenanceDb": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "tls": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "caPem": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "version": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "superuser": {
+                          "type": "boolean"
+                        },
+                        "rightsMissing": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "publicSchemaOpen": {
+                          "type": "boolean"
+                        },
+                        "identified": {
+                          "type": "boolean"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "detail": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "checkedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "kind",
+                        "via",
+                        "superuser",
+                        "rightsMissing",
+                        "publicSchemaOpen",
+                        "identified",
+                        "state"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.server.list": {
+      "post": {
+        "operationId": "hosting.database.server.list",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "list",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "feature": "panel.databases"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Page_DatabaseServerRow",
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/DatabaseServerRow"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        },
+                        "totals": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "total"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.server.options": {
+      "post": {
+        "operationId": "hosting.database.server.options",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "options",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "hosting.database.manage",
+            "feature": "panel.databases"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "OptionsQuery",
+                "type": "object",
+                "properties": {
+                  "search": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "default": 20
+                  },
+                  "cursor": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Choices",
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Choice"
+                          }
+                        },
+                        "more": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "more"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.unassigned.count": {
+      "post": {
+        "operationId": "hosting.database.unassigned.count",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "feature": "panel.databases"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Nothing",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingDatabaseUnassignedCount",
+                      "type": "object",
+                      "properties": {
+                        "count": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int64"
+                        }
+                      }
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.unassigned.list": {
+      "post": {
+        "operationId": "hosting.database.unassigned.list",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "list",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "feature": "panel.databases"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Page_HostingDatabaseUnassigned",
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HostingDatabaseUnassigned"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        },
+                        "totals": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "additionalProperties": true
+                        },
+                        "heading": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "notes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "footer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "total"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.unassigned.options": {
+      "post": {
+        "operationId": "hosting.database.unassigned.options",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "options",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "feature": "panel.databases"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "OptionsQuery",
+                "type": "object",
+                "properties": {
+                  "search": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "default": 20
+                  },
+                  "cursor": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Choices",
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Choice"
+                          }
+                        },
+                        "more": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "more"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.user.apply": {
+      "post": {
+        "operationId": "hosting.database.user.apply",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "user",
+            "permission": "hosting.database.manage",
+            "feature": "panel.databases"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Pick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingDatabaseUser",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "accountId": {
+                          "type": "string"
+                        },
+                        "userId": {
+                          "type": "string"
+                        },
+                        "serverId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "hosts": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "origin": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "updatedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "accountId",
+                        "userId",
+                        "serverId",
+                        "name",
+                        "hosts",
+                        "origin",
+                        "state",
+                        "createdAt",
+                        "updatedAt"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/hosting.database.user.create": {
       "post": {
         "operationId": "hosting.database.user.create",
@@ -12162,6 +14418,16 @@
                     "default": null,
                     "x-keel": {
                       "options": "hosting.user.options"
+                    },
+                    "x-ui": {
+                      "help": "hosting.database.user.hint.owner"
+                    }
+                  },
+                  "server": {
+                    "type": "string",
+                    "default": "local",
+                    "x-keel": {
+                      "options": "hosting.database.server.options"
                     }
                   },
                   "password": {
@@ -12170,10 +14436,28 @@
                       "secret": true
                     },
                     "x-ui": {
-                      "control": "password"
+                      "control": "password",
+                      "generate": true,
+                      "placeholder": "hosting.database.placeholder.password",
+                      "help": "hosting.database.hint.password"
                     },
                     "minLength": 8,
                     "maxLength": 128
+                  },
+                  "hosts": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 32,
+                    "default": null,
+                    "x-ui": {
+                      "control": "tags",
+                      "help": "hosting.database.user.hint.hosts"
+                    }
                   },
                   "databases": {
                     "type": "array",
@@ -12186,6 +14470,21 @@
                     },
                     "x-ui": {
                       "control": "transfer"
+                    }
+                  },
+                  "rights": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/RightRow"
+                    },
+                    "maxItems": 200,
+                    "default": [],
+                    "x-keel": {
+                      "options": "hosting.database.options"
+                    },
+                    "x-ui": {
+                      "control": "matrix",
+                      "help": "hosting.database.user.hint.rights"
                     }
                   }
                 },
@@ -12221,7 +14520,19 @@
                         "userId": {
                           "type": "string"
                         },
+                        "serverId": {
+                          "type": "string"
+                        },
                         "name": {
+                          "type": "string"
+                        },
+                        "hosts": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "origin": {
                           "type": "string"
                         },
                         "state": {
@@ -12246,7 +14557,10 @@
                         "id",
                         "accountId",
                         "userId",
+                        "serverId",
                         "name",
+                        "hosts",
+                        "origin",
                         "state",
                         "createdAt",
                         "updatedAt"
@@ -12393,22 +14707,55 @@
                       "secret": true
                     },
                     "x-ui": {
-                      "control": "password"
+                      "control": "password",
+                      "generate": true,
+                      "placeholder": "hosting.database.user.placeholder.keep",
+                      "help": "hosting.database.user.hint.newPassword"
                     },
                     "minLength": 8,
                     "maxLength": 128
+                  },
+                  "hosts": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 32,
+                    "default": null,
+                    "x-ui": {
+                      "control": "tags",
+                      "help": "hosting.database.user.hint.hosts"
+                    }
                   },
                   "databases": {
                     "type": "array",
                     "items": {
                       "$ref": "#/components/schemas/Id"
                     },
-                    "default": [],
+                    "default": null,
                     "x-keel": {
                       "options": "hosting.database.options"
                     },
                     "x-ui": {
                       "control": "transfer"
+                    }
+                  },
+                  "rights": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/RightRow"
+                    },
+                    "maxItems": 200,
+                    "default": null,
+                    "x-keel": {
+                      "options": "hosting.database.options"
+                    },
+                    "x-ui": {
+                      "control": "matrix",
+                      "help": "hosting.database.user.hint.rights"
                     }
                   }
                 },
@@ -12443,7 +14790,19 @@
                         "userId": {
                           "type": "string"
                         },
+                        "serverId": {
+                          "type": "string"
+                        },
                         "name": {
+                          "type": "string"
+                        },
+                        "hosts": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "origin": {
                           "type": "string"
                         },
                         "state": {
@@ -12468,7 +14827,10 @@
                         "id",
                         "accountId",
                         "userId",
+                        "serverId",
                         "name",
+                        "hosts",
+                        "origin",
                         "state",
                         "createdAt",
                         "updatedAt"
@@ -12551,7 +14913,19 @@
                         "userId": {
                           "type": "string"
                         },
+                        "serverId": {
+                          "type": "string"
+                        },
                         "name": {
+                          "type": "string"
+                        },
+                        "hosts": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "origin": {
                           "type": "string"
                         },
                         "state": {
@@ -12571,22 +14945,53 @@
                           "type": "string",
                           "format": "date-time"
                         },
+                        "detail": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "databases": {
                           "type": "array",
                           "items": {
                             "$ref": "#/components/schemas/Id"
                           }
+                        },
+                        "rights": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/RightRow"
+                          }
+                        },
+                        "grants": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/GrantView"
+                          }
+                        },
+                        "identity": {
+                          "type": "string"
+                        },
+                        "reach": {
+                          "type": "string"
                         }
                       },
                       "required": [
                         "id",
                         "accountId",
                         "userId",
+                        "serverId",
                         "name",
+                        "hosts",
+                        "origin",
                         "state",
                         "createdAt",
                         "updatedAt",
-                        "databases"
+                        "databases",
+                        "rights",
+                        "grants",
+                        "identity",
+                        "reach"
                       ]
                     },
                     "meta": {
@@ -12645,13 +15050,13 @@
                       "const": true
                     },
                     "data": {
-                      "title": "Page_HostingDatabaseUser",
+                      "title": "Page_LoginRow",
                       "type": "object",
                       "properties": {
                         "data": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/HostingDatabaseUser"
+                            "$ref": "#/components/schemas/LoginRow"
                           }
                         },
                         "total": {
@@ -12688,6 +15093,333 @@
                       "required": [
                         "data",
                         "total"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.user.options": {
+      "post": {
+        "operationId": "hosting.database.user.options",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "options",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "hosting.database.read",
+            "feature": "panel.databases"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "OptionsQuery",
+                "type": "object",
+                "properties": {
+                  "search": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "default": 20
+                  },
+                  "cursor": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Choices",
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Choice"
+                          }
+                        },
+                        "more": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "more"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.user.release": {
+      "post": {
+        "operationId": "hosting.database.user.release",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "feature": "panel.databases"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Release",
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Id"
+                    },
+                    "minItems": 1,
+                    "maxItems": 200
+                  }
+                },
+                "required": [
+                  "ids"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingDatabaseReleased",
+                      "type": "object",
+                      "properties": {
+                        "released": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "released"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.database.user.repair": {
+      "post": {
+        "operationId": "hosting.database.user.repair",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "user",
+            "permission": "hosting.database.manage",
+            "feature": "panel.databases"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Repair",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/Id"
+                  },
+                  "password": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "x-keel": {
+                      "secret": true
+                    },
+                    "x-ui": {
+                      "control": "password"
+                    },
+                    "minLength": 8,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingDatabaseUser",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "accountId": {
+                          "type": "string"
+                        },
+                        "userId": {
+                          "type": "string"
+                        },
+                        "serverId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "hosts": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "origin": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "updatedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "accountId",
+                        "userId",
+                        "serverId",
+                        "name",
+                        "hosts",
+                        "origin",
+                        "state",
+                        "createdAt",
+                        "updatedAt"
                       ]
                     },
                     "meta": {
@@ -32481,6 +35213,87 @@
           }
         }
       },
+      "DatabaseServerKind": {
+        "type": "string",
+        "enum": [
+          "postgresql",
+          "mariadb"
+        ]
+      },
+      "DatabaseServerRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "via": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "encryption": {
+            "type": "string"
+          },
+          "notice": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "databases": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "state": {
+            "type": "string"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checkedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "via",
+          "address",
+          "encryption",
+          "databases",
+          "state"
+        ]
+      },
+      "DatabaseServerTls": {
+        "type": "string",
+        "enum": [
+          "verify",
+          "ca",
+          "off"
+        ]
+      },
       "Deleted": {
         "type": "object",
         "properties": {
@@ -32847,6 +35660,33 @@
           "createdBy"
         ]
       },
+      "GrantView": {
+        "type": "object",
+        "properties": {
+          "database": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "state": {
+            "type": "string"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "database",
+          "state"
+        ]
+      },
       "HostingBackup": {
         "type": "object",
         "properties": {
@@ -33016,50 +35856,52 @@
           "updatedAt"
         ]
       },
-      "HostingDatabase": {
+      "HostingDatabaseOverLimit": {
         "type": "object",
         "properties": {
-          "id": {
+          "limit": {
             "type": "string"
           },
-          "accountId": {
-            "type": "string"
+          "max": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
           },
-          "userId": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "state": {
-            "type": "string"
-          },
-          "error": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updatedAt": {
-            "type": "string",
-            "format": "date-time"
+          "kept": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
           }
         },
         "required": [
-          "id",
-          "accountId",
-          "userId",
-          "name",
-          "state",
-          "createdAt",
-          "updatedAt"
+          "limit",
+          "max",
+          "kept"
         ]
       },
-      "HostingDatabaseUser": {
+      "HostingDatabaseRefusal": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "reason",
+          "params"
+        ]
+      },
+      "HostingDatabaseRow": {
         "type": "object",
         "properties": {
           "id": {
@@ -33071,7 +35913,39 @@
           "userId": {
             "type": "string"
           },
+          "serverId": {
+            "type": "string"
+          },
           "name": {
+            "type": "string"
+          },
+          "ownerRole": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "encoding": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sizeBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "sizeAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "origin": {
             "type": "string"
           },
           "state": {
@@ -33090,16 +35964,95 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "local": {
+            "type": "boolean"
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "users": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "id",
           "accountId",
           "userId",
+          "serverId",
           "name",
+          "origin",
           "state",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "local",
+          "users"
+        ]
+      },
+      "HostingDatabaseUnassigned": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "serverId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sizeBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "encoding": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "takeOver": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "serverId",
+          "name",
+          "takeOver"
         ]
       },
       "HostingFileEntry": {
@@ -34165,6 +37118,95 @@
           "error"
         ]
       },
+      "LoginRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "accountId": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          },
+          "serverId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "origin": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "databases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "count": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "addresses": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "accountId",
+          "userId",
+          "serverId",
+          "name",
+          "hosts",
+          "origin",
+          "state",
+          "createdAt",
+          "updatedAt",
+          "databases",
+          "count"
+        ]
+      },
       "LoginState": {
         "type": "string",
         "enum": [
@@ -35014,6 +38056,42 @@
           "raw",
           "hour",
           "day"
+        ]
+      },
+      "RightRow": {
+        "type": "object",
+        "properties": {
+          "database": {
+            "$ref": "#/components/schemas/Id",
+            "x-ui": {
+              "key": true
+            }
+          },
+          "read": {
+            "type": "boolean",
+            "default": false
+          },
+          "write": {
+            "type": "boolean",
+            "default": false,
+            "x-ui": {
+              "implies": [
+                "read"
+              ]
+            }
+          },
+          "change": {
+            "type": "boolean",
+            "default": false,
+            "x-ui": {
+              "implies": [
+                "write"
+              ]
+            }
+          }
+        },
+        "required": [
+          "database"
         ]
       },
       "RuleAction": {
@@ -35956,6 +39034,14 @@
           "scope",
           "ipAllow",
           "createdAt"
+        ]
+      },
+      "WithUser": {
+        "type": "string",
+        "enum": [
+          "new",
+          "existing",
+          "none"
         ]
       },
       "Zone": {

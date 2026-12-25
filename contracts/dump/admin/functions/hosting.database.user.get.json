@@ -43,7 +43,19 @@
       "userId": {
         "type": "string"
       },
+      "serverId": {
+        "type": "string"
+      },
       "name": {
+        "type": "string"
+      },
+      "hosts": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "origin": {
         "type": "string"
       },
       "state": {
@@ -63,22 +75,53 @@
         "type": "string",
         "format": "date-time"
       },
+      "detail": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "databases": {
         "type": "array",
         "items": {
           "$ref": "#/$defs/Id"
         }
+      },
+      "rights": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/RightRow"
+        }
+      },
+      "grants": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/GrantView"
+        }
+      },
+      "identity": {
+        "type": "string"
+      },
+      "reach": {
+        "type": "string"
       }
     },
     "required": [
       "id",
       "accountId",
       "userId",
+      "serverId",
       "name",
+      "hosts",
+      "origin",
       "state",
       "createdAt",
       "updatedAt",
-      "databases"
+      "databases",
+      "rights",
+      "grants",
+      "identity",
+      "reach"
     ],
     "$defs": {
       "Id": {
@@ -86,6 +129,69 @@
         "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
         "minLength": 26,
         "maxLength": 26
+      },
+      "RightRow": {
+        "type": "object",
+        "properties": {
+          "database": {
+            "$ref": "#/$defs/Id",
+            "x-ui": {
+              "key": true
+            }
+          },
+          "read": {
+            "type": "boolean",
+            "default": false
+          },
+          "write": {
+            "type": "boolean",
+            "default": false,
+            "x-ui": {
+              "implies": [
+                "read"
+              ]
+            }
+          },
+          "change": {
+            "type": "boolean",
+            "default": false,
+            "x-ui": {
+              "implies": [
+                "write"
+              ]
+            }
+          }
+        },
+        "required": [
+          "database"
+        ]
+      },
+      "GrantView": {
+        "type": "object",
+        "properties": {
+          "database": {
+            "$ref": "#/$defs/Id"
+          },
+          "state": {
+            "type": "string"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "database",
+          "state"
+        ]
       }
     }
   }

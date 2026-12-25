@@ -214,8 +214,8 @@ async fn taking_over_writes_nothing_on_the_server_and_refuses_name_by_name() {
     }
     let version = page["data"][0]["version"].as_str().expect("the version");
     assert!(version.starts_with("PostgreSQL "), "{version}");
-    let note = page["notes"][0].as_str().expect("the note of the sizes");
-    assert!(note.starts_with("Sizes as of "), "{note}");
+    let footer = page["footer"].as_str().expect("the footer of the sizes");
+    assert!(footer.starts_with("Sizes as of "), "{footer}");
     let sizes: i64 = page["data"]
         .as_array()
         .expect("rows")

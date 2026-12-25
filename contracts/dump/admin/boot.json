@@ -211,11 +211,22 @@
             },
             {
               "path": "panel/db/database-users",
-              "label": "hosting.database.user.list.title",
+              "label": "hosting.database.user.menu",
               "func": "hosting.database.user.list",
               "kind": "list",
               "icon": "key",
               "order": 20
+            },
+            {
+              "path": "panel/db/servers",
+              "label": "hosting.database.server.menu",
+              "func": "hosting.database.server.list",
+              "kind": "list",
+              "icon": "server",
+              "badge": {
+                "problem": "hosting.database.server.down"
+              },
+              "order": 30
             }
           ]
         },

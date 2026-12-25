@@ -1,0 +1,136 @@
+{
+  "keel": 1,
+  "name": "hosting.database.server.get",
+  "module": "hosting_database",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "feature": "panel.databases"
+  },
+  "params": {
+    "title": "Pick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "DatabaseServer",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "via": {
+        "type": "string"
+      },
+      "host": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "port": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint16",
+        "minimum": 0,
+        "maximum": 65535
+      },
+      "login": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "maintenanceDb": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "tls": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "caPem": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "superuser": {
+        "type": "boolean"
+      },
+      "rightsMissing": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "publicSchemaOpen": {
+        "type": "boolean"
+      },
+      "identified": {
+        "type": "boolean"
+      },
+      "state": {
+        "type": "string"
+      },
+      "error": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "detail": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "checkedAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "kind",
+      "via",
+      "superuser",
+      "rightsMissing",
+      "publicSchemaOpen",
+      "identified",
+      "state"
+    ]
+  }
+}

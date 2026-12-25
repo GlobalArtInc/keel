@@ -32,12 +32,142 @@
         "default": null,
         "x-keel": {
           "options": "hosting.user.options"
+        },
+        "x-ui": {
+          "help": "hosting.database.hint.owner"
+        }
+      },
+      "server": {
+        "type": "string",
+        "default": "local",
+        "x-keel": {
+          "options": "hosting.database.server.options"
+        },
+        "x-ui": {
+          "help": "hosting.database.hint.server"
+        }
+      },
+      "access": {
+        "$ref": "#/$defs/WithUser",
+        "default": "none",
+        "x-ui": {
+          "control": "switcher"
+        }
+      },
+      "existing": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Id"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "x-keel": {
+          "options": "hosting.database.user.options"
+        }
+      },
+      "login": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+        "default": null,
+        "x-ui": {
+          "help": "hosting.database.hint.login"
+        }
+      },
+      "password": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "password",
+          "generate": true,
+          "placeholder": "hosting.database.placeholder.password",
+          "help": "hosting.database.hint.password"
+        },
+        "minLength": 8,
+        "maxLength": 128
+      },
+      "hosts": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 32,
+        "default": null,
+        "x-ui": {
+          "control": "tags",
+          "help": "hosting.database.hint.hosts"
+        }
+      },
+      "read": {
+        "type": "boolean",
+        "default": true,
+        "x-ui": {
+          "control": "checkbox",
+          "caption": "hosting.database.caption.read"
+        }
+      },
+      "write": {
+        "type": "boolean",
+        "default": true,
+        "x-ui": {
+          "control": "checkbox",
+          "caption": "hosting.database.caption.write",
+          "beside": "read"
+        }
+      },
+      "change": {
+        "type": "boolean",
+        "default": true,
+        "x-ui": {
+          "control": "checkbox",
+          "caption": "hosting.database.caption.change",
+          "beside": "read"
         }
       }
     },
     "required": [
       "name"
-    ]
+    ],
+    "$defs": {
+      "WithUser": {
+        "type": "string",
+        "enum": [
+          "new",
+          "existing",
+          "none"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      },
+      "Secret": {
+        "type": "string",
+        "writeOnly": true
+      }
+    }
   },
   "result": {
     "title": "HostingDatabase",
@@ -52,7 +182,39 @@
       "userId": {
         "type": "string"
       },
+      "serverId": {
+        "type": "string"
+      },
       "name": {
+        "type": "string"
+      },
+      "ownerRole": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "encoding": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "sizeBytes": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int64"
+      },
+      "sizeAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "origin": {
         "type": "string"
       },
       "state": {
@@ -77,7 +239,9 @@
       "id",
       "accountId",
       "userId",
+      "serverId",
       "name",
+      "origin",
       "state",
       "createdAt",
       "updatedAt"
@@ -90,9 +254,117 @@
         "id": "main",
         "fields": [
           "name",
-          "owner"
+          "owner",
+          "server"
+        ]
+      },
+      {
+        "id": "user",
+        "fields": [
+          "access",
+          "existing",
+          "login",
+          "password",
+          "hosts",
+          "read",
+          "write",
+          "change"
+        ],
+        "note_after": [
+          {
+            "text": "hosting.database.note.addresses",
+            "show_if": {
+              "ne": [
+                "access",
+                "none"
+              ]
+            }
+          }
         ]
       }
-    ]
+    ],
+    "fields": {
+      "change": {
+        "show_if": {
+          "ne": [
+            "access",
+            "none"
+          ]
+        }
+      },
+      "existing": {
+        "show_if": {
+          "eq": [
+            "access",
+            "existing"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "access",
+            "existing"
+          ]
+        }
+      },
+      "hosts": {
+        "show_if": {
+          "eq": [
+            "access",
+            "new"
+          ]
+        }
+      },
+      "login": {
+        "show_if": {
+          "eq": [
+            "access",
+            "new"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "access",
+            "new"
+          ]
+        }
+      },
+      "owner": {
+        "recompute": "hosting.database.recompute"
+      },
+      "password": {
+        "show_if": {
+          "eq": [
+            "access",
+            "new"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "access",
+            "new"
+          ]
+        }
+      },
+      "read": {
+        "show_if": {
+          "ne": [
+            "access",
+            "none"
+          ]
+        }
+      },
+      "server": {
+        "recompute": "hosting.database.recompute"
+      },
+      "write": {
+        "show_if": {
+          "ne": [
+            "access",
+            "none"
+          ]
+        }
+      }
+    },
+    "submit": "hosting.database.create.submit"
   }
 }

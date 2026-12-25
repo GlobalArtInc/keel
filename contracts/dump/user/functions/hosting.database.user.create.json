@@ -32,6 +32,16 @@
         "default": null,
         "x-keel": {
           "options": "hosting.user.options"
+        },
+        "x-ui": {
+          "help": "hosting.database.user.hint.owner"
+        }
+      },
+      "server": {
+        "type": "string",
+        "default": "local",
+        "x-keel": {
+          "options": "hosting.database.server.options"
         }
       },
       "password": {
@@ -40,10 +50,28 @@
           "secret": true
         },
         "x-ui": {
-          "control": "password"
+          "control": "password",
+          "generate": true,
+          "placeholder": "hosting.database.placeholder.password",
+          "help": "hosting.database.hint.password"
         },
         "minLength": 8,
         "maxLength": 128
+      },
+      "hosts": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 32,
+        "default": null,
+        "x-ui": {
+          "control": "tags",
+          "help": "hosting.database.user.hint.hosts"
+        }
       },
       "databases": {
         "type": "array",
@@ -56,6 +84,21 @@
         },
         "x-ui": {
           "control": "transfer"
+        }
+      },
+      "rights": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/RightRow"
+        },
+        "maxItems": 200,
+        "default": [],
+        "x-keel": {
+          "options": "hosting.database.options"
+        },
+        "x-ui": {
+          "control": "matrix",
+          "help": "hosting.database.user.hint.rights"
         }
       }
     },
@@ -73,6 +116,42 @@
         "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
         "minLength": 26,
         "maxLength": 26
+      },
+      "RightRow": {
+        "type": "object",
+        "properties": {
+          "database": {
+            "$ref": "#/$defs/Id",
+            "x-ui": {
+              "key": true
+            }
+          },
+          "read": {
+            "type": "boolean",
+            "default": false
+          },
+          "write": {
+            "type": "boolean",
+            "default": false,
+            "x-ui": {
+              "implies": [
+                "read"
+              ]
+            }
+          },
+          "change": {
+            "type": "boolean",
+            "default": false,
+            "x-ui": {
+              "implies": [
+                "write"
+              ]
+            }
+          }
+        },
+        "required": [
+          "database"
+        ]
       }
     }
   },
@@ -89,7 +168,19 @@
       "userId": {
         "type": "string"
       },
+      "serverId": {
+        "type": "string"
+      },
       "name": {
+        "type": "string"
+      },
+      "hosts": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "origin": {
         "type": "string"
       },
       "state": {
@@ -114,7 +205,10 @@
       "id",
       "accountId",
       "userId",
+      "serverId",
       "name",
+      "hosts",
+      "origin",
       "state",
       "createdAt",
       "updatedAt"
@@ -126,17 +220,28 @@
       {
         "id": "main",
         "fields": [
+          "server",
           "name",
           "owner",
-          "password"
+          "password",
+          "hosts"
         ]
       },
       {
         "id": "grants",
         "fields": [
-          "databases"
+          "rights"
         ]
       }
-    ]
+    ],
+    "fields": {
+      "owner": {
+        "recompute": "hosting.database.recompute"
+      },
+      "server": {
+        "recompute": "hosting.database.recompute"
+      }
+    },
+    "submit": "hosting.database.create.submit"
   }
 }

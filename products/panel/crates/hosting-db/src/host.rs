@@ -1228,6 +1228,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_error_kept_in_a_row_still_reads_when_its_values_are_missing() {
+        for words in [
+            include_str!("../i18n/en.json"),
+            include_str!("../i18n/ru.json"),
+        ] {
+            let words: keel::sdk::serde_json::Value =
+                keel::sdk::serde_json::from_str(words).expect("a dictionary");
+            for key in ["exists", "user_exists", "server_gone"] {
+                let template = words["hosting"]["database"]["error"][key]
+                    .as_str()
+                    .expect("a message");
+                let (head, _) = template.split_once(": {").expect("a value after a colon");
+                assert!(!head.contains('{'), "{template}");
+            }
+        }
+    }
+
+    #[test]
     fn a_failed_retry_says_nothing_about_the_first_attempt_and_only_a_first_refusal_gives_false() {
         let first = None;
         assert_eq!(transition(first, None), Some(true));

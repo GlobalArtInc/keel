@@ -1,0 +1,104 @@
+{
+  "keel": 1,
+  "name": "hosting.database.server.options",
+  "module": "hosting_database",
+  "kind": "options",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "hosting.database.manage",
+    "feature": "panel.databases"
+  },
+  "params": {
+    "title": "OptionsQuery",
+    "type": "object",
+    "properties": {
+      "search": {
+        "type": "string"
+      },
+      "scope": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "limit": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 0,
+        "default": 20
+      },
+      "cursor": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "values": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 100
+      }
+    }
+  },
+  "result": {
+    "title": "Choices",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Choice"
+        }
+      },
+      "more": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "data",
+      "more"
+    ],
+    "$defs": {
+      "Choice": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "hint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "locked": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ]
+      }
+    }
+  }
+}

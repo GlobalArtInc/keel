@@ -95,6 +95,7 @@ keelTest.describe('databases on a server of your own', { tag: TAG }, () => {
     sql(`CREATE ROLE "${service}" LOGIN CREATEDB CREATEROLE PASSWORD '${servicePassword}'`);
     sql(`GRANT pg_read_all_stats TO "${service}"`);
     sql(`CREATE ROLE "${service}_own" LOGIN PASSWORD '${servicePassword}'`);
+    sql(`GRANT "${service}_own" TO "${service}" WITH ADMIN OPTION`);
     for (const name of legacy) {
       sql(`CREATE DATABASE "${name}" OWNER "${service}_own"`);
     }
@@ -120,6 +121,8 @@ keelTest.describe('databases on a server of your own', { tag: TAG }, () => {
     const form = screen(page, 'hosting.database.server.create');
     await text(form, 'Name', serverName);
     await text(form, 'Address', address.hostname);
+    await expect(field(form, 'Port').locator('input')).toHaveValue('');
+    await expect(field(form, 'Port').getByRole('switch')).toHaveCount(0);
     await text(form, 'Port', address.port);
     await text(form, 'Login', service);
     await text(form, 'Password', servicePassword);
@@ -155,11 +158,19 @@ keelTest.describe('databases on a server of your own', { tag: TAG }, () => {
     await submit(page, form, 'Create', 'hosting.database.create');
     await expect(async () => {
       await page.goto(LOGINS);
-      await expect(rows(page, 'hosting.database.user.list', `${service}_app`)).toContainText(
-        `${service}_blog, ${service}_shop`,
-        { timeout: 1000 },
-      );
+      const row = rows(page, 'hosting.database.user.list', `${service}_app`);
+      await expect(row).toContainText(`${service}_blog`, { timeout: 1000 });
+      await expect(row).toContainText(`${service}_shop`, { timeout: 1000 });
     }).toPass();
+  });
+
+  keelTest('the name of a database leads to its users', async ({ page, keel }) => {
+    const name = `${service}_blog`;
+    await keel.asAdmin();
+    await page.goto(DATABASES);
+    await rows(page, 'hosting.database.list', name).getByRole('link', { name }).click();
+    await expect(page.getByText(`Database users of ${name}`)).toBeVisible();
+    await expect(rows(page, 'hosting.database.user.list', `${service}_app`)).toHaveCount(1);
   });
 
   keelTest('the matrix takes the write right away', async ({ page, keel }) => {
@@ -204,6 +215,14 @@ keelTest.describe('databases on a server of your own', { tag: TAG }, () => {
       }
       await page.getByRole('button', { name: 'Take over 2' }).click();
       const form = screen(page, 'hosting.database.adopt');
+      for (const name of legacy) {
+        await expect(field(form, 'Databases')).toContainText(name);
+      }
+      await expect(field(form, 'Databases')).not.toContainText('/');
+      await expect(field(form, 'Server')).toHaveCount(0);
+      await expect(
+        form.getByRole('switch', { name: 'Also take over owner logins as database users' }),
+      ).toBeChecked();
       await choose(page, form, 'Owner', variable(HOSTING_USER_VARIABLE));
       await submit(page, form, 'Take over', 'hosting.database.adopt');
       await expect(async () => {
@@ -215,6 +234,32 @@ keelTest.describe('databases on a server of your own', { tag: TAG }, () => {
           );
         }
       }).toPass();
+    },
+  );
+
+  keelTest(
+    'a database and a database user that were taken over are released from their lists',
+    async ({ page, keel }) => {
+      const confirm = page.getByRole('alertdialog');
+      await keel.asAdmin();
+      await page.goto(DATABASES);
+      const database = rows(page, 'hosting.database.list', legacy[0]!);
+      await database.locator('.cell_actions button').click();
+      await page.getByRole('menuitem', { name: 'Release from the panel', exact: true }).click();
+      await expect(confirm).toContainText(legacy[0]!);
+      await submit(page, confirm, 'Release from the panel', 'hosting.database.release');
+      await expect(database).toHaveCount(0);
+
+      await page.goto(LOGINS);
+      const login = rows(page, 'hosting.database.user.list', `${service}_own`);
+      await login.locator('.cell_check label').click();
+      await page
+        .locator('keel-list[data-list="hosting.database.user.list"]')
+        .locator('phx-toolbar button[data-action="release"]')
+        .click();
+      await expect(confirm).toContainText(`${service}_own`);
+      await submit(page, confirm, 'Release from the panel', 'hosting.database.user.release');
+      await expect(login).toHaveCount(0);
     },
   );
 });

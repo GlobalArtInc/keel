@@ -78,6 +78,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(databases::delete())
         .function(databases::options())
         .function(choices::recompute())
+        .function(unassigned::options())
         .function(logins::list())
         .function(logins::get())
         .function(logins::create())
@@ -117,7 +118,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .menu(
             MenuNode::new("panel/db/database-users", "hosting.database.user.list")
                 .icon("key")
-                .order(20),
+                .order(20)
+                .label("hosting.database.user.menu"),
         )
         .menu(
             MenuNode::new("panel/db/servers", servers::LIST)

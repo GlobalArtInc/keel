@@ -132,7 +132,8 @@
           "default": true,
           "x-ui": {
             "control": "checkbox",
-            "caption": "hosting.database.caption.write"
+            "caption": "hosting.database.caption.write",
+            "beside": "read"
           }
         },
         "change": {
@@ -140,7 +141,8 @@
           "default": true,
           "x-ui": {
             "control": "checkbox",
-            "caption": "hosting.database.caption.change"
+            "caption": "hosting.database.caption.change",
+            "beside": "read"
           }
         }
       },
@@ -543,7 +545,13 @@
       "columns": [
         {
           "key": "name",
-          "type": "text",
+          "type": "link",
+          "to": {
+            "screen": "hosting.database.user.list",
+            "params": {
+              "database": "$id"
+            }
+          },
           "sortable": true,
           "primary": true
         },
@@ -568,7 +576,7 @@
         },
         {
           "key": "sizeBytes",
-          "type": "number",
+          "type": "bytes",
           "sortable": true,
           "total": "sum"
         },
@@ -605,6 +613,15 @@
           }
         },
         {
+          "id": "users",
+          "role": "button",
+          "screen": "hosting.database.user.list",
+          "icon": "key",
+          "params": {
+            "database": "$id"
+          }
+        },
+        {
           "id": "repair",
           "role": "button",
           "function": "hosting.database.repair",
@@ -637,6 +654,7 @@
         }
       ],
       "row_actions": [
+        "users",
         "repair",
         "delete"
       ],
@@ -1517,7 +1535,10 @@
               ]
             },
             "databases": {
-              "type": "string"
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             },
             "count": {
               "type": "integer",
@@ -1585,7 +1606,7 @@
         },
         {
           "key": "databases",
-          "type": "text"
+          "type": "tags"
         },
         {
           "key": "count",
