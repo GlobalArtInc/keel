@@ -53,7 +53,7 @@ const MESSAGES = {
   auth: {
     error: {
       credentials: 'The login or the password is wrong',
-      locked: 'Signing in is locked for this login from your address; try again later',
+      locked: 'Too many failed attempts. Try again later or ask an administrator to unlock the login.',
       code: 'The code is wrong',
       key: 'The login key is not valid; it may have been used or expired',
     },
@@ -273,7 +273,7 @@ describe('the login page', () => {
     submit(element, 'password');
     await settle(harness.fixture);
     expect(banner(element).text).toBe(
-      'Signing in is locked for this login from your address; try again later',
+      'Too many failed attempts. Try again later or ask an administrator to unlock the login.',
     );
     submit(element, 'password');
     await settle(harness.fixture);

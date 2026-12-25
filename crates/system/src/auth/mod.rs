@@ -202,6 +202,10 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(address::functions::get())
         .function(address::functions::set(passwords.clone(), lockout))
         .function(address::functions::verify())
+        .function(external::method::list())
+        .function(external::method::get())
+        .function(external::method::new())
+        .function(external::method::offered())
         .permission(reach::PASSWORD_MANAGE, &[Level::User, Level::Reseller])
         .permission(TOKEN_READ, &[Level::User, Level::Reseller])
         .permission(TOKEN_MANAGE, &[Level::User, Level::Reseller])
@@ -223,6 +227,12 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .icon("key")
                 .order(30)
                 .label("auth.token.list.title"),
+        )
+        .menu(
+            MenuNode::new("access/users/methods", "auth.method.list")
+                .icon("log-in")
+                .order(45)
+                .label("auth.method.list.title"),
         )
         .menu(
             MenuNode::new("access/users/ip-rules", "auth.ip_rule.list")
@@ -270,7 +280,7 @@ mod tests {
 
     use super::*;
 
-    const FUNCTIONS: [&str; 31] = [
+    const FUNCTIONS: [&str; 35] = [
         "auth.password.set",
         "auth.login",
         "auth.logout",
@@ -302,6 +312,10 @@ mod tests {
         address::functions::GET,
         ADDRESS_SET,
         address::functions::VERIFY,
+        "auth.method.list",
+        "auth.method.get",
+        "auth.method.new",
+        "auth.method.offered",
     ];
 
     #[test]
@@ -370,6 +384,10 @@ mod tests {
                     Mode::Write,
                     Level::Guest
                 ),
+                ("auth.method.list", Kind::List, Mode::Read, Level::Admin),
+                ("auth.method.get", Kind::Get, Mode::Read, Level::Admin),
+                ("auth.method.new", Kind::Get, Mode::Read, Level::Admin),
+                ("auth.method.offered", Kind::Get, Mode::Read, Level::Guest),
             ]
         );
         let names: Vec<&str> = functions.iter().map(|(name, ..)| *name).collect();
@@ -416,6 +434,12 @@ mod tests {
                     "auth.token.list",
                     Some("key"),
                     Some("auth.token.list.title")
+                ),
+                (
+                    "access/users/methods",
+                    "auth.method.list",
+                    Some("log-in"),
+                    Some("auth.method.list.title")
                 ),
                 (
                     "access/users/ip-rules",

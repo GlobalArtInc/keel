@@ -371,6 +371,14 @@
               "order": 40
             },
             {
+              "path": "access/users/methods",
+              "label": "auth.method.list.title",
+              "func": "auth.method.list",
+              "kind": "list",
+              "icon": "log-in",
+              "order": 45
+            },
+            {
               "path": "access/users/ip-rules",
               "label": "auth.ip_rule.list.title",
               "func": "auth.ip_rule.list",

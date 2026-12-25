@@ -1,5 +1,5 @@
 ---
-source: crates/system/tests/auth_grants.rs
+source: crates/system/tests/system/auth_grants.rs
 ---
 [
   {
@@ -17,6 +17,14 @@ source: crates/system/tests/auth_grants.rs
     "kind": "list",
     "icon": "monitor",
     "order": 40
+  },
+  {
+    "path": "access/users/methods",
+    "label": "auth.method.list.title",
+    "func": "auth.method.list",
+    "kind": "list",
+    "icon": "log-in",
+    "order": 45
   },
   {
     "path": "access/users/ip-rules",

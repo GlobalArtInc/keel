@@ -235,6 +235,14 @@ export const BOOT_ONE: Boot = {
               order: 40,
             },
             {
+              path: 'access/users/methods',
+              label: 'auth.method.list.title',
+              func: 'auth.method.list',
+              kind: 'list',
+              icon: 'log-in',
+              order: 45,
+            },
+            {
               path: 'access/users/ip-rules',
               label: 'auth.ip_rule.list.title',
               func: 'auth.ip_rule.list',
@@ -487,7 +495,11 @@ export const BOOT_ONE: Boot = {
       func: 'audit.list',
       title: 'audit.widget.signins',
       limit: 5,
-      query: { filters: [{ key: 'function', value: 'auth.login' }] },
+      query: {
+        filters: [
+          { key: 'function', value: ['auth.login', 'auth.provider.finish', 'auth.passkey.verify'] },
+        ],
+      },
       aside: true,
       columns: ['at', 'principalLogin', 'ip', 'status'],
     },

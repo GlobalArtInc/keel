@@ -9,9 +9,10 @@ const SECRET_READ: &str = "probe.secret.read";
 const NOBODY: &str = "probe.nobody";
 const PRINCIPAL_READ: &str = "keel.principal.read";
 const PRINCIPALS_NODE: &str = "access/users/principals";
-const AUTH_NODES: [&str; 4] = [
+const AUTH_NODES: [&str; 5] = [
     "access/users/tokens",
     "access/users/sessions",
+    "access/users/methods",
     "access/users/ip-rules",
     "access/users/grants",
 ];
@@ -439,6 +440,10 @@ async fn the_grant_descriptors_and_the_auth_menu_nodes_match_their_snapshots() {
     assert!(user.contains(&"access/users/tokens".to_owned()), "{user:?}");
     assert!(
         user.contains(&"access/users/sessions".to_owned()),
+        "{user:?}"
+    );
+    assert!(
+        !user.contains(&"access/users/methods".to_owned()),
         "{user:?}"
     );
     assert!(

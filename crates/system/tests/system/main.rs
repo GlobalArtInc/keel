@@ -16,6 +16,8 @@ mod auth_grants;
 mod auth_guards;
 #[cfg(feature = "auth")]
 mod auth_keys;
+#[cfg(all(feature = "auth", feature = "settings"))]
+mod auth_methods;
 #[cfg(feature = "auth")]
 mod auth_origin;
 #[cfg(feature = "auth")]

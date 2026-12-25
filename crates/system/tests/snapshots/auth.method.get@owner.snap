@@ -1,0 +1,130 @@
+---
+source: crates/testkit/src/snapshots.rs
+info:
+  function: auth.method.get
+  level: owner
+---
+{
+  "keel": 1,
+  "name": "auth.method.get",
+  "module": "auth",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Pick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "MethodView",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "name": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "enabled": {
+        "type": "boolean"
+      },
+      "state": {
+        "type": "string"
+      },
+      "issuer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "tenant": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "clientId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "teamId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "keyId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "audience": {
+        "type": "string"
+      },
+      "group": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "createLogin": {
+        "type": "boolean"
+      },
+      "account": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "level": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "factor": {
+        "type": "string"
+      },
+      "redirect": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "hasSecret": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "id",
+      "kind",
+      "enabled",
+      "state",
+      "audience",
+      "createLogin",
+      "factor",
+      "hasSecret"
+    ]
+  }
+}

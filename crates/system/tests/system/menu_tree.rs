@@ -93,6 +93,7 @@ async fn the_platform_menu_is_three_groups_of_sections_cut_by_level_and_a_sectio
                         "access/users/accounts",
                         "access/users/tokens",
                         "access/users/sessions",
+                        "access/users/methods",
                         "access/users/ip-rules",
                         "access/users/grants",
                     ]

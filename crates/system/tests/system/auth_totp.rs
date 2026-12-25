@@ -882,6 +882,7 @@ async fn the_code_and_the_challenge_are_masked_in_the_audit_event_and_the_descri
             "auth.address.verify",
             "auth.key.redeem",
             "auth.login",
+            "auth.method.offered",
             "auth.password.reset.confirm",
             "auth.password.reset.request",
             "auth.totp.verify"

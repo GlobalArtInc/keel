@@ -9,6 +9,7 @@ mod http;
 #[path = "../../../tests/system/idp.rs"]
 mod idp;
 mod jwt;
+pub mod method;
 mod oidc;
 mod passkey;
 mod places;

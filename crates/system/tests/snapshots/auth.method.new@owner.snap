@@ -1,0 +1,53 @@
+---
+source: crates/testkit/src/snapshots.rs
+info:
+  function: auth.method.new
+  level: owner
+---
+{
+  "keel": 1,
+  "name": "auth.method.new",
+  "module": "auth",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "NewMethod",
+    "type": "object",
+    "properties": {
+      "kind": {
+        "type": "string",
+        "enum": [
+          "google",
+          "microsoft",
+          "apple",
+          "facebook",
+          "github",
+          "gitlab",
+          "oidc"
+        ]
+      }
+    },
+    "required": [
+      "kind"
+    ]
+  },
+  "result": {
+    "title": "Fresh",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "redirect": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "redirect"
+    ]
+  }
+}

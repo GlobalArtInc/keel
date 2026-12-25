@@ -4,6 +4,7 @@ use keel_sdk::types::ErrorCode;
 use keel_sdk::{KeelError, Result, Secret};
 
 use super::super::entity::method;
+use super::{Address, passkey_host};
 
 const METHOD_MEMBER: &str = "m";
 const SECRET_MEMBER: &str = "s";
@@ -95,6 +96,14 @@ pub fn read(row: &method::Model, cipher: &dyn SecretCipher) -> Result<Settings> 
         key_id: row.key_id.clone(),
         group: row.group_name.clone(),
     })
+}
+
+pub fn usable(row: &method::Model, address: Option<&Address>, cipher: &dyn SecretCipher) -> bool {
+    match row.kind.as_str() {
+        "password" => true,
+        "passkey" => address.is_some_and(|address| passkey_host(address).is_ok()),
+        _ => address.is_some() && opened(row, cipher).is_ok(),
+    }
 }
 
 fn opened(row: &method::Model, cipher: &dyn SecretCipher) -> Result<Secret> {
@@ -203,6 +212,26 @@ mod tests {
         ] {
             assert_eq!(refusal(&row("google", sealed)), "auth.error.method_secret");
         }
+    }
+
+    #[test]
+    fn a_method_is_usable_only_with_what_its_kind_needs() {
+        let shell = |url: &str| super::super::address(url).expect("an address");
+        let (named, numbered) = (shell("https://panel.example"), shell("https://192.0.2.7"));
+        let usable = |row: &method::Model, address| usable(row, address, &Plain);
+        let password = row("password", None);
+        assert!(usable(&password, None));
+        let passkey = row("passkey", None);
+        assert!(usable(&passkey, Some(&named)));
+        assert!(!usable(&passkey, Some(&numbered)) && !usable(&passkey, None));
+        let google = row("google", seal(&Plain, "google", &Secret::new("hush")).ok());
+        assert!(usable(&google, Some(&numbered)));
+        assert!(!usable(&google, None));
+        assert!(!usable(
+            &row("google", Some("hush".to_owned())),
+            Some(&named)
+        ));
+        assert!(!usable(&row("google", None), Some(&named)));
     }
 
     #[test]
