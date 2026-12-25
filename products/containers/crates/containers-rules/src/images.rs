@@ -8,6 +8,7 @@ use crate::policy::{CLOSED_LABELS, Policy, Registries};
 use crate::refusal::Refusal;
 
 const FIELD: &str = "image.reference";
+const REGISTRY_LOCAL: &str = "containers.refusal.registry_local";
 const LOCAL_NAMES: [&str; 5] = [
     "localhost",
     "localhost.localdomain",
@@ -19,9 +20,16 @@ const OPEN_LABELS: [&str; 2] = ["com.docker.compose.project", "com.docker.compos
 const OPEN_LABEL_PREFIX: &str = "org.opencontainers.image.";
 
 pub fn refusal(reference: &ImageRef, policy: &Policy, resolved: &[IpAddr]) -> Option<Refusal> {
+    if resolved.iter().any(|address| is_closed(*address)) {
+        return Some(refused(REGISTRY_LOCAL, &reference.registry()));
+    }
+    refusal_by_name(reference, policy)
+}
+
+pub(crate) fn refusal_by_name(reference: &ImageRef, policy: &Policy) -> Option<Refusal> {
     let registry = reference.registry();
-    if is_local(&registry) || resolved.iter().any(|address| is_closed(*address)) {
-        return Some(refused("containers.refusal.registry_local", &registry));
+    if is_local(&registry) {
+        return Some(refused(REGISTRY_LOCAL, &registry));
     }
     match policy.registries() {
         Registries::Listed(names) if !names.contains(&registry) => {

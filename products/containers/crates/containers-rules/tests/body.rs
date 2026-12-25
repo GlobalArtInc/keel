@@ -141,8 +141,12 @@ fn has_none(body: &Value, fields: &[&str]) {
 
 #[test]
 fn docker_never_gets_less_than_the_least_protection() {
-    for (description, policy) in [(small(), policy(json!({}))), (full(), full_policy())] {
+    for (description, policy, network) in [
+        (small(), policy(json!({})), "none".to_owned()),
+        (full(), full_policy(), "3a".repeat(32)),
+    ] {
         let host = &body::docker(&prepared(description, &policy))["HostConfig"];
+        assert_eq!(host["NetworkMode"], json!(network));
         has(
             host,
             json!({
@@ -157,6 +161,10 @@ fn docker_never_gets_less_than_the_least_protection() {
                 "CgroupParent": "keel-containers.slice",
                 "RestartPolicy": { "Name": "no" },
                 "PublishAllPorts": false,
+                "LogConfig": {
+                    "Type": "json-file",
+                    "Config": { "max-size": "10m", "max-file": "3" },
+                },
             }),
         );
         has_none(
@@ -187,7 +195,10 @@ fn docker_never_gets_less_than_the_least_protection() {
 
 #[test]
 fn podman_never_gets_less_than_the_least_protection() {
-    for (description, policy) in [(small(), policy(json!({}))), (full(), full_policy())] {
+    for (description, policy, network) in [
+        (small(), policy(json!({})), "none"),
+        (full(), full_policy(), "bridge"),
+    ] {
         let body = body::podman(&prepared(description, &policy)).unwrap();
         let private = json!({ "nsmode": "private" });
         let own = json!([{ "container_id": 0, "host_id": 700_458_752, "size": 65_536 }]);
@@ -214,9 +225,11 @@ fn podman_never_gets_less_than_the_least_protection() {
                 "restart_policy": "no",
                 "publish_image_ports": false,
                 "env_host": false,
+                "httpproxy": false,
+                "netns": { "nsmode": network },
+                "log_configuration": { "driver": "k8s-file", "size": 31_457_280 },
             }),
         );
-        assert_ne!(body["netns"]["nsmode"], json!("host"));
         has_none(
             &body,
             &[
@@ -247,6 +260,91 @@ fn podman_never_gets_less_than_the_least_protection() {
             ],
         );
     }
+}
+
+#[test]
+fn every_mount_of_docker_is_closed() {
+    let body = body::docker(&prepared(full(), &full_policy()));
+    let volume = |source: &str, target: &str, read_only: bool| {
+        json!({
+            "Type": "volume",
+            "Source": source,
+            "Target": target,
+            "ReadOnly": read_only,
+            "VolumeOptions": { "DriverConfig": { "Name": "local" } },
+        })
+    };
+    let bind = |source: &str, target: &str, read_only: bool| {
+        json!({
+            "Type": "bind",
+            "Source": source,
+            "Target": target,
+            "ReadOnly": read_only,
+            "BindOptions": {
+                "Propagation": "rprivate",
+                "NonRecursive": true,
+                "CreateMountpoint": false,
+            },
+        })
+    };
+    let (config, password) = (stored("config.json"), stored("db-password"));
+    assert_eq!(
+        body["HostConfig"]["Mounts"],
+        json!([
+            volume("magazine-content", "/var/lib/ghost/content", false),
+            volume("Shared_Media", "/media", true),
+            bind("/srv/containers/shop/data", "/data", false),
+            bind("/opt/app/data", "/app-data", true),
+            bind(config.path(), "/var/lib/ghost/config.production.json", true),
+            bind(password.path(), "/run/secrets/db-password", true),
+            { "Type": "tmpfs", "Target": "/tmp", "TmpfsOptions": { "SizeBytes": 67_108_864 } },
+            { "Type": "tmpfs", "Target": "/run" },
+        ])
+    );
+}
+
+#[test]
+fn every_mount_of_podman_is_closed() {
+    let body = body::podman(&prepared(full(), &full_policy())).unwrap();
+    let mapped = |access: &str| json!([access, "bind", "rprivate", "nosuid", "nodev", "idmap"]);
+    let file = json!(["ro", "bind", "rprivate", "nosuid", "nodev"]);
+    let bind = |source: &str, target: &str, options: &Value| json!({ "type": "bind", "source": source, "destination": target, "options": options });
+    let tmpfs = |target: &str, options: Value| json!({ "type": "tmpfs", "source": "tmpfs", "destination": target, "options": options });
+    let (config, password) = (stored("config.json"), stored("db-password"));
+    assert_eq!(body["image_volume_mode"], json!("anonymous"));
+    assert_eq!(
+        body["volumes"],
+        json!([
+            {
+                "Name": "magazine-content",
+                "Dest": "/var/lib/ghost/content",
+                "Options": mapped("rw"),
+            },
+            { "Name": "Shared_Media", "Dest": "/media", "Options": mapped("ro") },
+        ])
+    );
+    let size = "size=67108864";
+    assert_eq!(
+        body["mounts"],
+        json!([
+            bind("/srv/containers/shop/data", "/data", &mapped("rw")),
+            bind("/opt/app/data", "/app-data", &mapped("ro")),
+            bind(
+                config.path(),
+                "/var/lib/ghost/config.production.json",
+                &file
+            ),
+            bind(password.path(), "/run/secrets/db-password", &file),
+            tmpfs(
+                "/tmp",
+                json!(["rw", "rprivate", "nosuid", "nodev", "noexec", size])
+            ),
+            tmpfs(
+                "/run",
+                json!(["rw", "rprivate", "nosuid", "nodev", "noexec"])
+            ),
+        ])
+    );
 }
 
 #[test]

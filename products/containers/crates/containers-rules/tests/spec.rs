@@ -7,7 +7,7 @@ use support::{DIGEST, full, full_policy, keys, policy, small, spec, with};
 
 #[track_caller]
 fn refused(field: &str, value: Value, expected: &[(&str, &str)]) {
-    let refusals = spec(with(field, value)).check(&policy(json!({})));
+    let refusals = spec(with(field, value)).check_before_resolving(&policy(json!({})));
     assert_eq!(keys(&refusals), expected);
 }
 
@@ -31,9 +31,9 @@ fn places(value: &Value, path: &str, found: &mut Vec<String>) {
 #[test]
 fn a_whole_description_passes_and_is_written_as_it_was_read() {
     let read = spec(full());
-    assert_eq!(read.check(&full_policy()), []);
+    assert_eq!(read.check_before_resolving(&full_policy()), []);
     assert_eq!(spec(serde_json::to_value(&read).unwrap()), read);
-    assert_eq!(spec(small()).check(&policy(json!({}))), []);
+    assert_eq!(spec(small()).check_before_resolving(&policy(json!({}))), []);
 }
 
 #[test]
@@ -114,7 +114,17 @@ fn a_secret_stays_out_of_the_record() {
         serde_json::from_value::<RecordedSpec>(written.clone()).unwrap(),
         record
     );
-    assert!(serde_json::from_value::<Spec>(written).is_err());
+    assert!(serde_json::from_value::<Spec>(written.clone()).is_err());
+    let whole = json!({ "name": "A", "value": "hunter2", "secret": true });
+    let nothing = json!({ "name": "A", "secret": false });
+    for wrong in [whole, nothing] {
+        let mut record = written.clone();
+        record["variables"][1] = wrong;
+        let error = serde_json::from_value::<RecordedSpec>(record)
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with("expected a value of a plain"), "{error}");
+    }
     assert!(!spec(with("variables", json!([{ "name": "A", "value": "" }]))).variables[0].secret);
 }
 
@@ -123,7 +133,7 @@ fn everything_wrong_is_said_at_once() {
     let mut description = with("memory", json!(1024));
     description["networks"] = json!([{ "name": "host" }]);
     description["capabilities"] = json!(["SYS_ADMIN"]);
-    let refusals = spec(description).check(&policy(json!({})));
+    let refusals = spec(description).check_before_resolving(&policy(json!({})));
     assert_eq!(
         keys(&refusals),
         [
@@ -178,12 +188,12 @@ fn nothing_is_named_twice() {
 
     let mut description = with("files", json!([{ "name": "a", "target": "/a" }]));
     description["secrets"] = json!([{ "name": "a", "target": "/b" }]);
-    let refusals = spec(description).check(&policy(json!({})));
+    let refusals = spec(description).check_before_resolving(&policy(json!({})));
     assert_eq!(keys(&refusals), [("repeated", "secrets[0].name")]);
 
     let mut description = with("volumes", json!([{ "name": "a", "target": "/a" }]));
     description["tmpfs"] = json!([{ "target": "/a" }]);
-    let refusals = spec(description).check(&policy(json!({})));
+    let refusals = spec(description).check_before_resolving(&policy(json!({})));
     assert_eq!(keys(&refusals), [("target_twice", "tmpfs[0].target")]);
 }
 
@@ -230,9 +240,12 @@ fn shared_memory_fits_into_the_memory() {
     }
     let mut description = with("memory", json!(64 << 20));
     description["shm_size"] = json!(64 << 20);
-    assert_eq!(spec(description.clone()).check(&policy(json!({}))), []);
+    assert_eq!(
+        spec(description.clone()).check_before_resolving(&policy(json!({}))),
+        []
+    );
     description["shm_size"] = json!((64 << 20) + 1);
-    let refusals = spec(description).check(&policy(json!({})));
+    let refusals = spec(description).check_before_resolving(&policy(json!({})));
     assert_eq!(keys(&refusals), [("out_of_range", "shm_size")]);
 }
 
@@ -291,7 +304,7 @@ fn only_one_of_the_ten_can_be_dropped() {
     }
     let mut description = with("capabilities", json!(["CAP_CHOWN"]));
     description["cap_drop"] = json!(["CHOWN"]);
-    let refusals = spec(description).check(&policy(json!({})));
+    let refusals = spec(description).check_before_resolving(&policy(json!({})));
     assert_eq!(keys(&refusals), [("capability_both", "cap_drop[0]")]);
 }
 
@@ -328,7 +341,10 @@ fn a_folder_has_to_be_named_by_the_policy() {
         folder.clone(),
         &[("folder_unknown", "folders[0].source")],
     );
-    assert_eq!(spec(with("folders", folder)).check(&full_policy()), []);
+    assert_eq!(
+        spec(with("folders", folder)).check_before_resolving(&full_policy()),
+        []
+    );
 }
 
 #[test]
@@ -341,7 +357,7 @@ fn capabilities_and_labels_come_from_the_policy() {
     );
     let asked = spec(with("capabilities", json!(["CAP_SETFCAP", "SYS_NICE"])));
     assert_eq!(
-        keys(&asked.check(&full_policy())),
+        keys(&asked.check_before_resolving(&full_policy())),
         [("capability_closed", "capabilities[1]")]
     );
 
@@ -359,7 +375,7 @@ fn capabilities_and_labels_come_from_the_policy() {
         );
     }
     assert_eq!(
-        spec(with("labels", label("com.example.a"))).check(&full_policy()),
+        spec(with("labels", label("com.example.a"))).check_before_resolving(&full_policy()),
         []
     );
 }
@@ -380,7 +396,7 @@ fn a_registry_on_this_server_is_refused_whatever_is_listed() {
         );
     }
     let listed = policy(json!({ "registries": ["ghcr.io", "docker.io:443"] }));
-    let check = |reference| spec(with("image", image(reference))).check(&listed);
+    let check = |reference| spec(with("image", image(reference))).check_before_resolving(&listed);
     assert_eq!(check("ghcr.io/a/b:1"), []);
     for other in [
         "docker.io/a:1",
@@ -426,7 +442,7 @@ proptest! {
         let field = description.as_object().unwrap().keys().nth(place).unwrap().clone();
         description[&field] = value;
         if let Ok(read) = serde_json::from_value::<Spec>(description) {
-            let _ = read.check(&full_policy());
+            let _ = read.check_before_resolving(&full_policy());
             prop_assert_eq!(spec(serde_json::to_value(&read).unwrap()), read);
         }
     }

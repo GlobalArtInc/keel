@@ -23,7 +23,7 @@ fn on(address: Option<&str>, number: u16) -> Port {
 fn refusals(ports: &[Port], policy: &Policy) -> Vec<(String, String)> {
     let mut description = with("networks", json!([{ "name": "shop" }]));
     description["ports"] = json!(ports);
-    keys(&spec(description).check(policy))
+    keys(&spec(description).check_before_resolving(policy))
         .into_iter()
         .map(|(key, field)| (key.to_owned(), field.to_owned()))
         .collect()

@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::images;
 use crate::names::{
-    AdoptedName, CapabilityName, ContainerPath, Digest, Folder, Hostname, ImageRef, LabelName,
-    Name, RunAs, Text, VariableName, is_root,
+    AdoptedName, CapabilityName, ContainerPath, Digest, Folder, FormatError, Hostname, ImageRef,
+    LabelName, Name, RunAs, Text, VariableName, is_root,
 };
 use crate::policy::{ExtraCapability, Policy, RESERVED_NETWORKS, bare_capability};
 use crate::ports::{self, Port};
@@ -127,12 +127,37 @@ pub struct Variable {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "WrittenVariable")]
 pub struct RecordedVariable {
     name: VariableName,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     value: Option<Text>,
     secret: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WrittenVariable {
+    name: VariableName,
+    value: Option<Text>,
+    secret: bool,
+}
+
+impl TryFrom<WrittenVariable> for RecordedVariable {
+    type Error = FormatError;
+
+    fn try_from(written: WrittenVariable) -> Result<Self, Self::Error> {
+        if written.secret == written.value.is_some() {
+            return Err(FormatError(
+                "a value of a plain variable and none of a secret one",
+            ));
+        }
+        Ok(Self {
+            name: written.name,
+            value: written.value,
+            secret: written.secret,
+        })
+    }
 }
 
 impl RecordedVariable {
@@ -303,9 +328,9 @@ impl Health {
 }
 
 impl Spec {
-    pub fn check(&self, policy: &Policy) -> Vec<Refusal> {
+    pub fn check_before_resolving(&self, policy: &Policy) -> Vec<Refusal> {
         let mut found = Findings::default();
-        found.extend(images::refusal(&self.image.reference, policy, &[]));
+        found.extend(images::refusal_by_name(&self.image.reference, policy));
         if let (Some(named), Some(asked)) = (self.image.reference.digest(), &self.image.digest)
             && named != *asked
         {

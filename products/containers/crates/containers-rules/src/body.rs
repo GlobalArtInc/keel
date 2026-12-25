@@ -110,7 +110,7 @@ enum Source {
 
 impl Prepared {
     pub fn new(spec: Spec, policy: &Policy, assigned: Assigned) -> Result<Self, Vec<Refusal>> {
-        let mut refusals = spec.check(policy);
+        let mut refusals = spec.check_before_resolving(policy);
         let asked = spec.image.digest.clone().or(spec.image.reference.digest());
         if asked.is_some_and(|asked| asked != assigned.image) {
             refusals.push(Refusal::new(
