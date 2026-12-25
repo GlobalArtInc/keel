@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, signal } f
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { KeelAuth, KeelBoot, KeelI18n } from '@globalart/keel/client';
-import type { CallError, Envelope } from '@globalart/keel/meta';
+import type { Envelope } from '@globalart/keel/meta';
 import {
   PhxBannerComponent,
   PhxButtonComponent,
@@ -15,6 +15,7 @@ import {
 import { LOGIN_PATH } from '../guard';
 import { KeelBrandComponent } from '../layout/brand.component';
 import { logonBrand } from './login.component';
+import { refusal } from './refusal';
 
 export const RESET_TITLE_KEY = 'keel.shell.reset.title';
 export const RESET_INTRO_KEY = 'keel.shell.reset.intro';
@@ -35,13 +36,6 @@ export interface ResetNotice {
 
 function required(): FormControl<string> {
   return new FormControl('', { nonNullable: true, validators: [Validators.required] });
-}
-
-export function refusal(i18n: KeelI18n, error: CallError): string {
-  const field = error.fields?.find((entry) => typeof entry.key === 'string');
-  return typeof field?.key === 'string'
-    ? i18n.t(field.key, field.params)
-    : i18n.t(error.key, error.params);
 }
 
 @Component({

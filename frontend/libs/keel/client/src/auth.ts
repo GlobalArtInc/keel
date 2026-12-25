@@ -120,6 +120,7 @@ export interface VerifyPasskeyParams {
 
 export interface IdentityConfirmed {
   method: string;
+  name: string;
   label?: string | null;
 }
 

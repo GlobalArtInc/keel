@@ -18,7 +18,7 @@ import {
 import { HOME_URL } from '../guard';
 import { KeelBrandComponent } from '../layout/brand.component';
 import { logonBrand } from './login.component';
-import { refusal } from './reset.component';
+import { refusal } from './refusal';
 
 export const VERIFY_TITLE_KEY = 'keel.shell.verify.title';
 export const VERIFY_PENDING_KEY = 'keel.shell.verify.pending';

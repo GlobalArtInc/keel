@@ -216,7 +216,7 @@ describe('the return from an outside service', () => {
   it('a linked service is confirmed and told to the security page', async () => {
     remember({ purpose: 'link' });
     const client = configure({
-      [AUTH_IDENTITY_CONFIRM]: ok({ method: 'Google', label: 'a@example.com' }),
+      [AUTH_IDENTITY_CONFIRM]: ok({ method: 'm-google', name: 'Google', label: 'a@example.com' }),
     });
     watchRouter();
     await arrive(RETURNED);

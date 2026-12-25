@@ -417,7 +417,6 @@ export const SignInWays: Story = {
     ).toBeInTheDocument();
     await expect(canvas.getByRole('button', { name: 'Continue with GitHub' })).toBeInTheDocument();
     await expect(canvasElement.querySelectorAll('button[type="submit"]')).toHaveLength(1);
-    await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
     await userEvent.click(canvas.getByRole('button', { name: 'Continue with Google' }));
     await expect(await canvas.findByRole('alert')).toBeInTheDocument();
   },

@@ -1,8 +1,10 @@
-import { NgTemplateOutlet } from '@angular/common';
+import { DOCUMENT, NgTemplateOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  Injector,
+  afterNextRender,
   computed,
   inject,
   input,
@@ -21,12 +23,14 @@ import { KEEL_OPEN_EXTERNAL, KeelMethodIconComponent } from '@globalart/keel/ren
 import { PhxLoaderComponent } from '@globalart/phoenix-ui';
 import { HOME_URL, LOGIN_PATH, RETURN_TO } from '../guard';
 import { KEEL_PAGE_ADDRESS, trustedAddress, type PageAddress } from './address';
-import { KeelSignInAttempts } from './attempts';
+import { ATTEMPT_LIFETIME_MS, KeelSignInAttempts } from './attempts';
 import { available, get } from './webauthn';
 
 export const LOGIN_OR_KEY = 'keel.shell.login.or';
 export const LOGIN_CONTINUE_KEY = 'keel.shell.login.continue';
 export const LOGIN_PASSKEY_KEY = 'keel.shell.login.passkey';
+
+export const LEAVE_PATIENCE_MS = 10_000;
 
 const OPENID = 'oidc';
 const PASSKEY = 'passkey';
@@ -107,7 +111,7 @@ export function offerOf(offered: OfferedMethods, page: PageAddress): SignInOffer
           [attr.data-way]="way.kind"
           [attr.aria-label]="way.square ? way.label : null"
           [attr.aria-busy]="working() === way.id ? 'true' : null"
-          (click)="start(way)"
+          (click)="start(way, $event)"
         >
           <ng-container [ngTemplateOutlet]="face" [ngTemplateOutletContext]="{ $implicit: way }" />
         </button>
@@ -220,7 +224,10 @@ export class KeelSignInWaysComponent {
   private readonly leave = inject(KEEL_OPEN_EXTERNAL);
   private readonly offer = signal<SignInOffer | null>(null);
   private readonly held = signal<string | null>(null);
-  private gone = false;
+  private readonly injector = inject(Injector);
+  private readonly document = inject(DOCUMENT);
+  private readonly closing = new AbortController();
+  private patience: ReturnType<typeof setTimeout> | undefined;
 
   readonly returnTo = input(HOME_URL);
   readonly disabled = input(false);
@@ -260,14 +267,18 @@ export class KeelSignInWaysComponent {
   );
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => (this.gone = true));
+    inject(DestroyRef).onDestroy(() => {
+      clearTimeout(this.patience);
+      this.closing.abort();
+    });
     void this.load();
   }
 
-  async start(way: SignInWay): Promise<void> {
+  async start(way: SignInWay, event: Event): Promise<void> {
     if (this.disabled() || this.busy()) {
       return;
     }
+    const button = event.currentTarget;
     this.held.set(way.id);
     this.started.emit();
     let leaving = false;
@@ -276,15 +287,42 @@ export class KeelSignInWaysComponent {
     } catch {
       this.fail(null);
     }
-    if (!leaving) {
-      this.held.set(null);
+    if (this.gone) {
+      return;
     }
+    if (leaving) {
+      this.patience = setTimeout(() => this.release(), LEAVE_PATIENCE_MS);
+      return;
+    }
+    this.release();
+    this.refocus(button);
   }
 
   protected resume(event: PageTransitionEvent): void {
     if (event.persisted) {
-      this.held.set(null);
+      this.release();
     }
+  }
+
+  private get gone(): boolean {
+    return this.closing.signal.aborted;
+  }
+
+  private release(): void {
+    clearTimeout(this.patience);
+    this.held.set(null);
+  }
+
+  private refocus(button: EventTarget | null): void {
+    afterNextRender(
+      () => {
+        const focused = this.document.activeElement;
+        if (button instanceof HTMLElement && (focused === null || focused === this.document.body)) {
+          button.focus();
+        }
+      },
+      { injector: this.injector },
+    );
   }
 
   private async load(): Promise<void> {
@@ -305,18 +343,16 @@ export class KeelSignInWaysComponent {
       this.fail(envelope.error);
       return false;
     }
-    const { url, state, binder, expiresAt } = envelope.data;
+    const { url, state, binder } = envelope.data;
     const target = trustedAddress(url, this.page);
-    const until = Date.parse(expiresAt);
     const saved =
       target !== null &&
-      !Number.isNaN(until) &&
       this.attempts.save(state, {
         binder,
         purpose: 'sign-in',
         method,
         returnTo: this.returnTo(),
-        until,
+        until: Date.now() + ATTEMPT_LIFETIME_MS,
       });
     if (!saved) {
       this.fail(null);
@@ -335,7 +371,7 @@ export class KeelSignInWaysComponent {
     if (this.gone) {
       return false;
     }
-    const proof = await get(envelope.data);
+    const proof = await get(envelope.data, this.closing.signal);
     if (proof === null || this.gone) {
       return false;
     }

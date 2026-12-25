@@ -8,6 +8,7 @@ import {
   AUTH_LOGOUT,
   AUTH_METHOD_OFFERED,
   AUTH_PASSKEY_VERIFY,
+  AUTH_PROVIDER_FINISH,
   AUTH_PROVIDER_START,
   KEEL_EVENT_SOURCE,
   KeelBoot,
@@ -21,6 +22,7 @@ import {
   ATTEMPT_PREFIX,
   KEEL_PAGE_ADDRESS,
   KeelShellComponent,
+  LEAVE_PATIENCE_MS,
   keelProviders,
   type KeelProduct,
   type PageAddress,
@@ -69,9 +71,11 @@ const MESSAGES = {
   auth: {
     error: {
       credentials: 'The login or the password is wrong',
-      locked: 'Too many failed attempts. Try again later or ask an administrator to unlock the login.',
+      locked:
+        'Too many failed attempts. Try again later or ask an administrator to unlock the login.',
       code: 'The code is wrong',
       key: 'The login key is not valid; it may have been used or expired',
+      method_unknown: 'The method {method} is not offered',
     },
   },
 };
@@ -425,6 +429,18 @@ describe('the ways to sign in', () => {
     return TestBed.inject(KeelClient) as KeelMockClient;
   }
 
+  function wayOf(harness: RouterTestingHarness, way: string): HTMLButtonElement | null {
+    const element: HTMLElement = harness.fixture.nativeElement;
+    return element.querySelector<HTMLButtonElement>(`button[data-way="${way}"]`);
+  }
+
+  function idle(harness: RouterTestingHarness): boolean[] {
+    const element: HTMLElement = harness.fixture.nativeElement;
+    return [
+      ...element.querySelectorAll<HTMLButtonElement>('button[data-way], button[type="submit"]'),
+    ].map((button) => !button.disabled);
+  }
+
   beforeEach(() => {
     localStorage.clear();
     leave.mockReset();
@@ -434,6 +450,8 @@ describe('the ways to sign in', () => {
   });
 
   afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
     TestBed.resetTestingModule();
     Reflect.deleteProperty(window, 'PublicKeyCredential');
     Reflect.deleteProperty(navigator, 'credentials');
@@ -476,6 +494,7 @@ describe('the ways to sign in', () => {
     ['no methods', offered([])],
     ['a script address', offered([GOOGLE], 'javascript:alert(1)')],
     ['a plain http address', offered([GOOGLE], 'http://panel.example.com')],
+    ['an address with a name', offered([GOOGLE], 'https://panel@evil.example')],
   ])('%s leaves the password form alone', async (_case, answer) => {
     const harness = await open({ [AUTH_METHOD_OFFERED]: answer });
     await settle(harness.fixture);
@@ -525,6 +544,8 @@ describe('the ways to sign in', () => {
   it.each([
     ['a script url', 'javascript:alert(1)'],
     ['a plain http url', 'http://accounts.example.com/authorize'],
+    ['a url with a name', 'https://accounts.example.com@evil.example/authorize'],
+    ['a url with a password', 'https://:pw@evil.example/authorize'],
   ])('%s from the start of a sign-in is not followed', async (_case, url) => {
     const harness = await open({
       [AUTH_METHOD_OFFERED]: offered([GOOGLE]),
@@ -549,6 +570,74 @@ describe('the ways to sign in', () => {
     await settle(harness.fixture);
     await press(harness, 'google');
     expect(leave).toHaveBeenCalledWith('http://127.0.0.1:9090/authorize');
+  });
+
+  it('a sign-in finishes in a browser whose clock is an hour ahead of the server', async () => {
+    const start = started();
+    const now = Date.now.bind(Date);
+    jest.spyOn(Date, 'now').mockImplementation(() => now() + 3_600_000);
+    const harness = await open({
+      [AUTH_METHOD_OFFERED]: offered([GOOGLE]),
+      [AUTH_PROVIDER_START]: start,
+      [AUTH_PROVIDER_FINISH]: ok({ state: 'authenticated', principal: PRINCIPAL }),
+    });
+    await settle(harness.fixture);
+    await press(harness, 'google');
+    await harness.navigateByUrl('/auth/callback/m-google?code=co_1&state=st_1');
+    await settle(harness.fixture);
+    expect(client().callsOf(AUTH_PROVIDER_FINISH)).toHaveLength(1);
+    expect(TestBed.inject(Router).url).toBe(SCREEN);
+  });
+
+  it('a page brought back from the cache of the browser offers its buttons again', async () => {
+    const harness = await open({
+      [AUTH_METHOD_OFFERED]: offered([GOOGLE], PANEL.origin, true),
+      [AUTH_PROVIDER_START]: started(),
+    });
+    await settle(harness.fixture);
+    await press(harness, 'google');
+    expect(idle(harness)).toEqual([false, false, false]);
+    window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+    await settle(harness.fixture);
+    expect(idle(harness)).toEqual([true, true, true]);
+  });
+
+  it('a departure that did not happen frees the buttons after ten seconds', async () => {
+    const harness = await open({
+      [AUTH_METHOD_OFFERED]: offered([GOOGLE], PANEL.origin, true),
+      [AUTH_PROVIDER_START]: started(),
+    });
+    await settle(harness.fixture);
+    jest.useFakeTimers();
+    wayOf(harness, 'google')?.click();
+    await jest.advanceTimersByTimeAsync(LEAVE_PATIENCE_MS - 1);
+    harness.detectChanges();
+    expect(idle(harness)).toEqual([false, false, false]);
+    await jest.advanceTimersByTimeAsync(1);
+    harness.detectChanges();
+    expect(idle(harness)).toEqual([true, true, true]);
+  });
+
+  it('a method switched off while the page was open tells why and gets the focus back', async () => {
+    const harness = await open({
+      [AUTH_METHOD_OFFERED]: offered([GOOGLE]),
+      [AUTH_PROVIDER_START]: {
+        ok: false,
+        error: {
+          code: 'validation',
+          key: 'keel.error.validation',
+          requestId: 'req-refused',
+          fields: [
+            { path: 'method', key: 'auth.error.method_unknown', params: { method: 'm-google' } },
+          ],
+        },
+      },
+    });
+    document.body.append(harness.fixture.nativeElement);
+    await settle(harness.fixture);
+    await press(harness, 'google');
+    expect(banner(harness.fixture.nativeElement).text).toBe('The method m-google is not offered');
+    expect(document.activeElement).toBe(wayOf(harness, 'google'));
   });
 
   it('a browser that keeps nothing does not start a sign-in', async () => {
@@ -604,6 +693,7 @@ describe('the ways to sign in', () => {
     await press(harness, 'passkey');
     await settle(harness.fixture);
     expect(ask).toHaveBeenCalledWith({
+      signal: expect.any(AbortSignal),
       publicKey: {
         challenge: Uint8Array.of(251, 255),
         rpId: PANEL.hostname,
@@ -624,6 +714,7 @@ describe('the ways to sign in', () => {
 
   it.each([
     ['closing the passkey window says nothing', 'NotAllowedError', null],
+    ['an interrupted passkey says nothing', 'AbortError', null],
     ['any other passkey failure is shown', 'SecurityError', 'Sign-in failed'],
   ])('%s', async (_case, name, text) => {
     ask.mockRejectedValue(new DOMException('refused', name));
@@ -634,8 +725,24 @@ describe('the ways to sign in', () => {
     await settle(harness.fixture);
     await press(harness, 'passkey');
     const element: HTMLElement = harness.fixture.nativeElement;
+    expect(ask).toHaveBeenCalledTimes(1);
     expect(banner(element).text).toBe(text);
     expect(client().callsOf(AUTH_PASSKEY_VERIFY)).toHaveLength(0);
-    expect(element.querySelector<HTMLButtonElement>('[data-way="passkey"]')?.disabled).toBe(false);
+    expect(wayOf(harness, 'passkey')?.disabled).toBe(false);
+    expect(document.activeElement).toBe(wayOf(harness, 'passkey'));
+  });
+
+  it('leaving the login page interrupts the passkey', async () => {
+    ask.mockReturnValue(new Promise(() => undefined));
+    const harness = await open({
+      [AUTH_METHOD_OFFERED]: offered([], PANEL.origin, true),
+      'auth.passkey.challenge': ok({ challenge: 'AQ', rpId: PANEL.hostname, timeout: 1000 }),
+    });
+    await settle(harness.fixture);
+    await press(harness, 'passkey');
+    const { signal } = ask.mock.calls[0][0] as CredentialRequestOptions;
+    expect(signal?.aborted).toBe(false);
+    await harness.navigateByUrl('/reset');
+    expect(signal?.aborted).toBe(true);
   });
 });

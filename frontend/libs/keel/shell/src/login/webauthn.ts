@@ -1,6 +1,6 @@
 import type { PasskeyChallenge, VerifyPasskeyParams } from '@globalart/keel/client';
 
-const CLOSED_BY_PERSON = 'NotAllowedError';
+const SILENT = ['NotAllowedError', 'AbortError'];
 
 export function toBase64Url(buffer: ArrayBuffer): string {
   const binary = Array.from(new Uint8Array(buffer), (byte) => String.fromCharCode(byte)).join('');
@@ -16,10 +16,14 @@ export function available(): boolean {
   return typeof PublicKeyCredential === 'function' && 'credentials' in navigator;
 }
 
-export async function get(challenge: PasskeyChallenge): Promise<VerifyPasskeyParams | null> {
+export async function get(
+  challenge: PasskeyChallenge,
+  signal?: AbortSignal,
+): Promise<VerifyPasskeyParams | null> {
   let credential: Credential | null;
   try {
     credential = await navigator.credentials.get({
+      signal,
       publicKey: {
         challenge: fromBase64Url(challenge.challenge),
         rpId: challenge.rpId,
@@ -29,7 +33,7 @@ export async function get(challenge: PasskeyChallenge): Promise<VerifyPasskeyPar
       },
     });
   } catch (error: unknown) {
-    if (error instanceof DOMException && error.name === CLOSED_BY_PERSON) {
+    if (error instanceof DOMException && SILENT.includes(error.name)) {
       return null;
     }
     throw error;

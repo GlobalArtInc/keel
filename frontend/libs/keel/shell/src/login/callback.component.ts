@@ -27,7 +27,7 @@ import { KeelBrandComponent } from '../layout/brand.component';
 import { SECURITY_TITLE_KEY, TOTP_ENROLL } from '../security/totp';
 import { KeelSignInAttempts, type SignInAttempt } from './attempts';
 import { LOGIN_FAILED_KEY, logonBrand } from './login.component';
-import { refusal } from './reset.component';
+import { refusal } from './refusal';
 import { KeelSignInState, type ProviderArrival } from './sign-in-state';
 
 export const CALLBACK_TITLE_KEY = 'keel.shell.callback.title';
@@ -42,6 +42,8 @@ export const BUSY_DELAY_MS = 1000;
 const CANCELLED = ['access_denied', 'user_cancelled_authorize'];
 
 export type CallbackState = { phase: 'pending' } | { phase: 'failed'; message: string };
+
+export type CallbackOrigin = Pick<SignInAttempt, 'purpose' | 'returnTo'>;
 
 export interface CallbackExit {
   label: string;
@@ -109,7 +111,7 @@ export class KeelCallbackComponent {
   private readonly signIn = inject(KeelSignInState);
   private readonly method = inject(ActivatedRoute).snapshot.paramMap.get(CALLBACK_METHOD);
   private readonly held = signal<CallbackState>({ phase: 'pending' });
-  private readonly attempt = signal<Pick<SignInAttempt, 'purpose' | 'returnTo'> | null>(null);
+  private readonly attempt = signal<CallbackOrigin | null>(null);
   private proof: FinishProviderParams | null = null;
   private gone = false;
 
@@ -206,7 +208,7 @@ export class KeelCallbackComponent {
     if (data === null) {
       return;
     }
-    this.signIn.leaveLinked({ name: data.method, label: data.label ?? null });
+    this.signIn.leaveLinked({ name: data.name, label: data.label ?? null });
     await this.router.navigateByUrl(screenUrl(this.router, TOTP_ENROLL), { replaceUrl: true });
   }
 

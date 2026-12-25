@@ -3,6 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { isObject } from '@globalart/keel/forms';
 
 export const ATTEMPT_PREFIX = 'keel.signin.';
+export const ATTEMPT_LIFETIME_MS = 10 * 60 * 1000;
 
 export type AttemptPurpose = 'sign-in' | 'link';
 

@@ -23,7 +23,7 @@ function parsed(text: string): URL | null {
 
 export function trustedAddress(text: string, page: PageAddress): URL | null {
   const url = parsed(text);
-  if (url === null) {
+  if (url === null || url.username !== '' || url.password !== '') {
     return null;
   }
   const local = url.protocol === 'http:' && LOCAL_HOSTS.includes(page.hostname);

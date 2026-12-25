@@ -49,6 +49,7 @@ export {
 export type { LoginNotice, LoginStep } from './login/login.component';
 export {
   KeelSignInWaysComponent,
+  LEAVE_PATIENCE_MS,
   LOGIN_CONTINUE_KEY,
   LOGIN_OR_KEY,
   LOGIN_PASSKEY_KEY,
@@ -57,7 +58,7 @@ export {
 export type { SignInFailure, SignInOffer, SignInWay } from './login/ways.component';
 export { KEEL_PAGE_ADDRESS, trustedAddress } from './login/address';
 export type { PageAddress } from './login/address';
-export { ATTEMPT_PREFIX, KeelSignInAttempts } from './login/attempts';
+export { ATTEMPT_LIFETIME_MS, ATTEMPT_PREFIX, KeelSignInAttempts } from './login/attempts';
 export type { AttemptPurpose, SignInAttempt, TakenAttempt } from './login/attempts';
 export { KeelSignInState } from './login/sign-in-state';
 export type { LinkedIdentity, ProviderArrival } from './login/sign-in-state';
@@ -72,7 +73,7 @@ export {
   CALLBACK_TITLE_KEY,
   KeelCallbackComponent,
 } from './login/callback.component';
-export type { CallbackExit, CallbackState } from './login/callback.component';
+export type { CallbackExit, CallbackOrigin, CallbackState } from './login/callback.component';
 export {
   KeelSetupComponent,
   SETUP_DONE_KEY,

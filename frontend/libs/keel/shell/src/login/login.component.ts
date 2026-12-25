@@ -24,6 +24,7 @@ import { RESET_PATH, RETURN_TO, returnTarget } from '../guard';
 import { KeelBrandComponent } from '../layout/brand.component';
 import { brandOf, type BrandView } from '../layout/sidebar';
 import { KeelSignInAttempts } from './attempts';
+import { refusal } from './refusal';
 import { KeelSignInState } from './sign-in-state';
 import { KeelSignInWaysComponent, type SignInFailure } from './ways.component';
 
@@ -353,7 +354,7 @@ export class KeelLoginComponent {
   private refuse(error: CallError, titleKey?: string): void {
     this.shown.set({
       title: titleKey === undefined ? null : this.i18n.t(titleKey),
-      message: this.i18n.t(error.key, error.params),
+      message: refusal(this.i18n, error),
     });
   }
 }
