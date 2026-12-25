@@ -1,0 +1,207 @@
+{
+  "keel": 1,
+  "name": "kube.release.list",
+  "module": "kube_release",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.release.read"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_Release",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Release"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "Release": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "clusterId": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "chart": {
+            "type": "string"
+          },
+          "chartVersion": {
+            "type": "string"
+          },
+          "appVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "status": {
+            "type": "string"
+          },
+          "changedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "seenAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "clusterId",
+          "namespace",
+          "name",
+          "chart",
+          "chartVersion",
+          "revision",
+          "status",
+          "seenAt"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "kube.release.list.title",
+    "search": [
+      "name",
+      "chart",
+      "namespace"
+    ],
+    "columns": [
+      {
+        "key": "name",
+        "type": "text",
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "status",
+        "type": "status",
+        "sortable": true,
+        "map": {
+          "deployed": "success",
+          "failed": "danger",
+          "pending-install": "warning",
+          "pending-rollback": "warning",
+          "pending-upgrade": "warning",
+          "superseded": "neutral",
+          "uninstalled": "neutral",
+          "uninstalling": "warning",
+          "unknown": "neutral"
+        },
+        "filter": {
+          "options": [
+            "deployed",
+            "failed",
+            "pending-install",
+            "pending-upgrade",
+            "pending-rollback",
+            "uninstalling",
+            "uninstalled",
+            "superseded",
+            "unknown"
+          ]
+        },
+        "beside": true
+      },
+      {
+        "key": "clusterId",
+        "type": "text",
+        "filter": {
+          "remote": "kube.cluster.options"
+        }
+      },
+      {
+        "key": "namespace",
+        "type": "text",
+        "sortable": true,
+        "filter": {
+          "remote": "kube.release.namespaces"
+        }
+      },
+      {
+        "key": "chart",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "chartVersion",
+        "type": "text"
+      },
+      {
+        "key": "revision",
+        "type": "number",
+        "sortable": true
+      },
+      {
+        "key": "changedAt",
+        "type": "datetime",
+        "sortable": true
+      }
+    ],
+    "empty": {
+      "title": "kube.release.empty"
+    },
+    "invalidate_on": [
+      "kube.release.*",
+      "kube.cluster.*"
+    ]
+  }
+}

@@ -1,0 +1,68 @@
+{
+  "kube": {
+    "cluster": {
+      "column": {
+        "cpu": "CPU",
+        "memory": "Память",
+        "nodes": "Узлы",
+        "server": "Адрес",
+        "version": "Версия"
+      },
+      "component": {
+        "clusters": "Кластеров: {count}",
+        "clusters_one": "1 кластер",
+        "clusters_zero": "кластеров нет",
+        "title": "Kubernetes"
+      },
+      "empty": "Кластеров пока нет",
+      "list": {
+        "title": "Кластеры"
+      },
+      "nodes": "{ready} из {total}",
+      "state": {
+        "connected": "Подключён",
+        "error": "Ошибка",
+        "new": "Новый",
+        "refused": "Отказано",
+        "silent": "Нет ответа"
+      }
+    },
+    "menu": {
+      "title": "Kubernetes"
+    },
+    "workload": {
+      "column": {
+        "changedAt": "Изменён",
+        "clusterId": "Кластер",
+        "image": "Образ",
+        "kind": "Тип",
+        "manager": "Управляет",
+        "namespace": "Namespace",
+        "status": "Готовность"
+      },
+      "empty": "Нагрузок пока нет",
+      "kind": {
+        "CronJob": "CronJob",
+        "DaemonSet": "DaemonSet",
+        "Deployment": "Deployment",
+        "Job": "Job",
+        "StatefulSet": "StatefulSet"
+      },
+      "list": {
+        "title": "Нагрузки"
+      },
+      "manager": {
+        "argo": "Argo CD",
+        "flux": "Flux"
+      },
+      "readiness": "{ready} из {wanted}",
+      "status": {
+        "failed": "Сбой",
+        "progress": "Обновляется",
+        "ready": "Готово",
+        "stopped": "Выключено",
+        "unknown": "Неизвестно"
+      }
+    }
+  }
+}

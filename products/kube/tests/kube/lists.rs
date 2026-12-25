@@ -1,0 +1,126 @@
+use keel::prelude::*;
+use keel_testkit::{Who, tokio};
+
+use crate::support::{CREDENTIAL, PRODUCTION, data, names, rows, seeded};
+
+const EXPORT: &str = "/api/v1/x/keel/export";
+
+#[tokio::test]
+async fn the_lists_answer_the_stored_rows_in_the_words_of_the_screens() {
+    let harness = seeded().await;
+
+    let clusters = rows(&harness, "kube.cluster.list", json!({})).await;
+    assert_eq!(names(&clusters), ["production", "staging"]);
+    assert_eq!(clusters[0]["nodes"], json!("3 of 4"));
+    assert_eq!(clusters[0]["cpu"], json!("25 %"));
+    assert_eq!(clusters[0]["memory"], json!("57 %"));
+    assert_eq!(clusters[1]["nodes"], Value::Null);
+    assert_eq!(clusters[1]["cpu"], Value::Null);
+
+    let workloads = rows(&harness, "kube.workload.list", json!({})).await;
+    assert_eq!(names(&workloads), ["checkout", "collector"]);
+    assert_eq!(workloads[0]["readiness"], json!("2 of 3"));
+    assert_eq!(workloads[0]["image"], json!("…/shop/checkout:3.8.1"));
+    assert_eq!(workloads[0]["manager"], json!("Flux"));
+    assert_eq!(workloads[1]["readiness"], Value::Null);
+    assert_eq!(workloads[1]["image"], json!("otel/collector:1"));
+
+    let releases = rows(&harness, "kube.release.list", json!({})).await;
+    assert_eq!(names(&releases), ["traefik"]);
+    assert_eq!(releases[0]["chartVersion"], json!("37.1.0"));
+
+    let options = harness
+        .call(
+            Who::Admin,
+            "kube.cluster.options",
+            json!({ "values": [PRODUCTION] }),
+        )
+        .await;
+    assert_eq!(data(&options)["data"][0]["label"], json!("production"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn workloads_of_system_namespaces_stay_out_until_a_namespace_is_asked_for() {
+    let harness = seeded().await;
+
+    let found = rows(&harness, "kube.workload.list", json!({ "search": "kube" })).await;
+    assert!(found.is_empty(), "{found:?}");
+    let asked = rows(
+        &harness,
+        "kube.workload.list",
+        json!({ "filters": [{ "key": "namespace", "value": "kube-system" }] }),
+    )
+    .await;
+    assert_eq!(names(&asked), ["kube-proxy"]);
+    let narrowed = rows(
+        &harness,
+        "kube.workload.list",
+        json!({ "filters": [{ "key": "manager", "value": "flux" }] }),
+    )
+    .await;
+    assert_eq!(names(&narrowed), ["checkout"]);
+
+    let namespaces = harness
+        .call(Who::Admin, "kube.workload.namespaces", json!({}))
+        .await;
+    let values: Vec<&Value> = data(&namespaces)["data"]
+        .as_array()
+        .expect("the choices")
+        .iter()
+        .map(|choice| &choice["value"])
+        .collect();
+    assert_eq!(values, ["default", "kube-system", "shop"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_credential_of_a_cluster_leaves_through_neither_the_list_nor_the_export() {
+    let harness = seeded().await;
+
+    let listed = harness
+        .call(Who::Admin, "kube.cluster.list", json!({}))
+        .await;
+    let listed = data(&listed).to_string();
+    assert!(!listed.contains(CREDENTIAL), "{listed}");
+    assert!(!listed.contains("credential"), "{listed}");
+
+    let http = harness.http().await;
+    for format in ["csv", "json"] {
+        let answer = http
+            .post(
+                Who::Admin,
+                EXPORT,
+                &json!({ "func": "kube.cluster.list", "format": format }),
+            )
+            .await;
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        assert!(answer.body.contains("production"), "{}", answer.body);
+        assert!(!answer.body.contains(CREDENTIAL), "{}", answer.body);
+        assert!(!answer.body.contains("credential"), "{}", answer.body);
+    }
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_reseller_and_a_user_are_refused_every_function() {
+    let harness = seeded().await;
+    for who in [Who::Reseller, Who::A1] {
+        for function in [
+            "kube.cluster.list",
+            "kube.cluster.options",
+            "kube.workload.list",
+            "kube.workload.namespaces",
+            "kube.release.list",
+            "kube.release.namespaces",
+        ] {
+            let reply = harness.call(who, function, json!({})).await;
+            let error = reply
+                .error()
+                .unwrap_or_else(|| panic!("{function} answered {who:?}"));
+            assert_eq!(error.key, "keel.error.level", "{function} {who:?}");
+        }
+    }
+    harness.finish().await;
+}

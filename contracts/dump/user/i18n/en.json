@@ -770,6 +770,7 @@
       "system": "System",
       "demo": "Demo",
       "dns": "DNS",
+      "kube": "Kubernetes",
       "panel": "Hosting"
     },
     "phx": {
@@ -1415,6 +1416,104 @@
           "tib": "TiB"
         },
         "uptime": "Up"
+      }
+    },
+    "kube": {
+      "cluster": {
+        "column": {
+          "cpu": "CPU",
+          "memory": "Memory",
+          "nodes": "Nodes",
+          "server": "Address",
+          "version": "Version"
+        },
+        "component": {
+          "clusters": "{count} clusters",
+          "clusters_one": "1 cluster",
+          "clusters_zero": "no clusters",
+          "title": "Kubernetes"
+        },
+        "empty": "No clusters yet",
+        "list": {
+          "title": "Clusters"
+        },
+        "nodes": "{ready} of {total}",
+        "state": {
+          "connected": "Connected",
+          "error": "Error",
+          "new": "New",
+          "refused": "Refused",
+          "silent": "No answer"
+        }
+      },
+      "menu": {
+        "title": "Kubernetes"
+      },
+      "workload": {
+        "column": {
+          "changedAt": "Changed",
+          "clusterId": "Cluster",
+          "image": "Image",
+          "kind": "Type",
+          "manager": "Managed by",
+          "namespace": "Namespace",
+          "status": "Ready"
+        },
+        "empty": "No workloads yet",
+        "kind": {
+          "CronJob": "CronJob",
+          "DaemonSet": "DaemonSet",
+          "Deployment": "Deployment",
+          "Job": "Job",
+          "StatefulSet": "StatefulSet"
+        },
+        "list": {
+          "title": "Workloads"
+        },
+        "manager": {
+          "argo": "Argo CD",
+          "flux": "Flux"
+        },
+        "readiness": "{ready} of {wanted}",
+        "status": {
+          "failed": "Failed",
+          "progress": "In progress",
+          "ready": "Ready",
+          "stopped": "Turned off",
+          "unknown": "Unknown"
+        }
+      },
+      "release": {
+        "column": {
+          "changedAt": "Changed",
+          "chart": "Chart",
+          "chartVersion": "Version",
+          "clusterId": "Cluster",
+          "namespace": "Namespace",
+          "revision": "Revision",
+          "status": "State"
+        },
+        "component": {
+          "releases": "{count} releases",
+          "releases_one": "1 release",
+          "releases_zero": "no releases",
+          "title": "Releases"
+        },
+        "empty": "No releases yet",
+        "list": {
+          "title": "Releases"
+        },
+        "status": {
+          "deployed": "Deployed",
+          "failed": "Failed",
+          "pending-install": "Installing",
+          "pending-rollback": "Rolling back",
+          "pending-upgrade": "Upgrading",
+          "superseded": "Replaced",
+          "uninstalled": "Uninstalled",
+          "uninstalling": "Uninstalling",
+          "unknown": "Unknown"
+        }
       }
     },
     "notify": {
@@ -4085,6 +4184,9 @@
       },
       "dns": {
         "brand": "KeelDNS"
+      },
+      "kube": {
+        "brand": "KeelKube"
       },
       "panel": {
         "brand": "KeelPanel"
