@@ -188,9 +188,7 @@ export class KubeLogsComponent {
     const phase = this.phase();
     return phase === 'refused' ? 'broken' : phase;
   });
-  private readonly pod = computed(() =>
-    this.pods().find((pod) => pod.name === this.choice()?.pod),
-  );
+  private readonly pod = computed(() => this.pods().find((pod) => pod.name === this.choice()?.pod));
   private readonly container = computed(() =>
     this.pod()?.containers.find((container) => container.name === this.choice()?.container),
   );

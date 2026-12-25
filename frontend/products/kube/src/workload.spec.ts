@@ -88,9 +88,7 @@ function setUp(page: WorkloadPage, { answers = {}, descriptors = [] }: Setup = {
       { provide: KEEL_VIEW_CONTEXT, useValue: { params: { id: page.id } } },
     ],
   });
-  const confirm = jest
-    .spyOn(TestBed.inject(PhxConfirmService), 'confirm')
-    .mockResolvedValue(true);
+  const confirm = jest.spyOn(TestBed.inject(PhxConfirmService), 'confirm').mockResolvedValue(true);
   return { client, events, confirm };
 }
 

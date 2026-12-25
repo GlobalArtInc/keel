@@ -230,7 +230,10 @@ function troubledLogs(page: WorkloadPage, trouble: TroubleView): LogChoice | nul
   };
 }
 
-function limitOf(resources: readonly ResourcesView[], container: string | undefined): string | null {
+function limitOf(
+  resources: readonly ResourcesView[],
+  container: string | undefined,
+): string | null {
   const found =
     resources.find((entry) => entry.container === container) ??
     (resources.length === 1 ? resources[0] : undefined);
@@ -279,12 +282,7 @@ export function wrongOf(page: WorkloadPage, dates: KeelDates, t: Translate): Wro
     case 'image_pull':
       return say(KEYS.imagePull, {}, KEYS.imagePullHint);
     case 'container_config':
-      return say(
-        KEYS.containerConfig,
-        { container: trouble.container ?? '' },
-        null,
-        trouble.text,
-      );
+      return say(KEYS.containerConfig, { container: trouble.container ?? '' }, null, trouble.text);
     case 'crash_loop':
       return say(
         trouble.restarts > 1 ? KEYS.crashLoopCount : KEYS.crashLoop,
@@ -368,9 +366,7 @@ export function specRows(page: WorkloadPage, dates: KeelDates, t: Translate): Sp
   add(
     'cpu',
     KEYS.cpuForPod,
-    each((entry) =>
-      amounts(entry.cpuRequest, entry.cpuLimit, (value) => cpu(value, locale, t), t),
-    ),
+    each((entry) => amounts(entry.cpuRequest, entry.cpuLimit, (value) => cpu(value, locale, t), t)),
   );
   add('replaced', KEYS.replaced, page.strategy === null ? [] : [replaced(page.strategy, t)]);
   return rows;

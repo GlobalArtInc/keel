@@ -450,9 +450,7 @@ export class KubeWorkloadComponent {
   });
   protected readonly blocked = computed(() => {
     const page = this.page();
-    return [page?.reason, page?.podsReason].some(
-      (reason) => !!reason && REFUSALS.includes(reason),
-    );
+    return [page?.reason, page?.podsReason].some((reason) => !!reason && REFUSALS.includes(reason));
   });
   protected readonly silentText = computed(() => {
     const page = this.page();
