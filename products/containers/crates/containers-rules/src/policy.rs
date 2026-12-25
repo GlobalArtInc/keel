@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use crate::names::{CapabilityName, Folder, LabelName, Name, Registry, is_plain_path, within};
 
 pub const IDS_PER_CONTAINER: u32 = 65_536;
-pub const RESERVED_NETWORKS: [&str; 3] = ["default", "host", "none"];
+pub const RESERVED_NETWORKS: [&str; 5] = ["bridge", "default", "host", "none", "podman"];
 
 pub(crate) const CLOSED_LABELS: [&str; 2] = ["io.containers.", "PODMAN_SYSTEMD_UNIT"];
 
@@ -68,6 +68,13 @@ pub enum PolicyError {
         field: String,
         path: String,
         stacks: String,
+    },
+    #[error("folders.{inner} is {inner_path}, which is folders.{outer} {outer_path} or inside it")]
+    NestedFolders {
+        outer: Name,
+        outer_path: String,
+        inner: Name,
+        inner_path: String,
     },
 }
 
@@ -341,6 +348,18 @@ impl Policy {
                     path: path.clone(),
                     stacks: self.stacks.clone(),
                 });
+            }
+        }
+        for (outer, outer_path) in &self.folders {
+            for (inner, inner_path) in &self.folders {
+                if inner != outer && within(inner_path, outer_path) {
+                    return Err(PolicyError::NestedFolders {
+                        outer: outer.clone(),
+                        outer_path: outer_path.clone(),
+                        inner: inner.clone(),
+                        inner_path: inner_path.clone(),
+                    });
+                }
             }
         }
         Ok(())

@@ -174,6 +174,30 @@ fn a_folder_of_a_stack_is_not_given_out_by_name() {
 }
 
 #[test]
+fn a_folder_is_not_given_out_inside_another() {
+    for (outer, inner) in [
+        ("/opt/app/x", "/opt/app/x/data"),
+        ("/opt/app/x", "/opt/app/x/a/b"),
+        ("/opt/app/x", "/opt/app/x"),
+    ] {
+        for (first, second) in [(outer, inner), (inner, outer)] {
+            let folders = json!({ "folders": { "a": first, "b": second } });
+            let error = Policy::parse(&folders).unwrap_err();
+            assert!(
+                matches!(error, PolicyError::NestedFolders { .. }),
+                "{error}"
+            );
+            let error = error.to_string();
+            for told in ["folders.a", "folders.b", outer, inner] {
+                assert!(error.contains(told), "{error}");
+            }
+        }
+    }
+    let beside = json!({ "folders": { "a": "/opt/app/x", "b": "/opt/app/x-data" } });
+    assert!(Policy::parse(&beside).is_ok());
+}
+
+#[test]
 fn only_private_addresses_carry_what_the_panel_forwards() {
     let public = [
         "0.0.0.0",
