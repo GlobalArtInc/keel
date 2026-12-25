@@ -47,6 +47,14 @@ impl Watched {
     pub(crate) fn is_running(&self) -> bool {
         self.inspect.typed.state.running
     }
+
+    pub(crate) fn is_paused(&self) -> bool {
+        self.inspect.typed.state.paused
+    }
+
+    pub(crate) fn is_alive(&self) -> bool {
+        self.is_running() || self.is_paused()
+    }
 }
 
 impl Look {
@@ -126,17 +134,10 @@ impl Server {
         let engine = rules_name(info.kind);
         let mut containers = Vec::new();
         for inspect in inspected {
-            facts.oci = self.runtime_config(engine, &inspect.raw);
-            let record = recorded(&records, &inspect.typed.id)
-                .and_then(|(_, made)| Some(&made.bound.as_ref()?.record));
-            let seen = Seen::look(engine, &inspect.raw, record, &facts);
-            containers.push(Watched { seen, inspect });
+            containers.push(self.watched(engine, inspect, &records, &mut facts));
         }
-        facts.oci = None;
-        let seen: Vec<Seen> = containers.iter().map(|one| one.seen.clone()).collect();
-        let touched = self.store.touched().get()?;
         Ok(Look {
-            taint: Taint::of(&seen, &facts.networks, &touched, &facts.bounds),
+            taint: self.taint(&containers, &facts)?,
             client,
             info,
             facts,
@@ -147,6 +148,45 @@ impl Server {
             records,
             broken,
         })
+    }
+
+    pub(crate) fn look_again(&self, look: &mut Look, id: &str) -> Result<(), Refused> {
+        let found = look.client.containers(READING).inspect(id);
+        look.containers.retain(|one| one.seen.id != id);
+        match found {
+            Ok(inspect) => {
+                let paths = self.paths_of(&BTreeMap::new(), std::slice::from_ref(&inspect));
+                look.facts.real_paths.extend(paths);
+                let engine = look.engine();
+                let seen = self.watched(engine, inspect, &look.records, &mut look.facts);
+                look.containers.push(seen);
+            }
+            Err(EngineError::NotFound { .. }) => {}
+            Err(error) => return Err(error.into()),
+        }
+        look.taint = self.taint(&look.containers, &look.facts)?;
+        Ok(())
+    }
+
+    fn watched(
+        &self,
+        engine: Engine,
+        inspect: Inspect<Container>,
+        records: &[Numbered],
+        facts: &mut Facts,
+    ) -> Watched {
+        facts.oci = self.runtime_config(engine, &inspect.raw);
+        let record = recorded(records, &inspect.typed.id)
+            .and_then(|(_, made)| Some(&made.bound.as_ref()?.record));
+        let seen = Seen::look(engine, &inspect.raw, record, facts);
+        facts.oci = None;
+        Watched { seen, inspect }
+    }
+
+    fn taint(&self, containers: &[Watched], facts: &Facts) -> Result<Taint, Refused> {
+        let seen: Vec<Seen> = containers.iter().map(|one| one.seen.clone()).collect();
+        let touched = self.store.touched().get()?;
+        Ok(Taint::of(&seen, &facts.networks, &touched, &facts.bounds))
     }
 
     pub(crate) fn runtime_config(&self, engine: Engine, inspect: &Value) -> Option<Value> {

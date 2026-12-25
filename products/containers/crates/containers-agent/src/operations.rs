@@ -27,6 +27,8 @@ pub struct Operation {
     pub container: Option<Number>,
     pub step: Option<Name>,
     pub cause: Option<Failure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stuck: Option<Failure>,
     pub outcome: Option<Outcome>,
     pub started: u64,
     pub changed: u64,
@@ -80,6 +82,10 @@ impl Failure {
     pub(crate) fn add(&mut self, name: &str, value: &str) {
         let value = value.chars().take(PARAM_CHARS).collect();
         self.params.insert(name.to_owned(), value);
+    }
+
+    pub(crate) fn forget(&mut self, name: &str) {
+        self.params.remove(name);
     }
 
     pub(crate) fn hide(&mut self, secrets: &Secrets) {
@@ -182,6 +188,7 @@ impl<'a> Operations<'a> {
             container: None,
             step: None,
             cause: None,
+            stuck: None,
             outcome: None,
             started: now,
             changed: now,
@@ -199,6 +206,7 @@ impl<'a> Operations<'a> {
     ) -> Result<(), Error> {
         let mut operation = self.unfinished(guard, id)?;
         operation.step = Some(step.clone());
+        operation.stuck = None;
         operation.container = container.or(operation.container);
         operation.changed = seconds(now);
         self.save(&operation)
@@ -214,8 +222,23 @@ impl<'a> Operations<'a> {
     ) -> Result<(), Error> {
         let mut operation = self.unfinished(guard, id)?;
         operation.step = Some(step.clone());
+        operation.stuck = None;
         operation.cause = operation.cause.or(Some(cause));
         operation.changed = seconds(now);
+        self.save(&operation)
+    }
+
+    pub(crate) fn mark_stuck(
+        &self,
+        guard: &Guard<'_>,
+        id: &OperationId,
+        why: Failure,
+    ) -> Result<(), Error> {
+        let mut operation = self.unfinished(guard, id)?;
+        if operation.stuck.as_ref() == Some(&why) {
+            return Ok(());
+        }
+        operation.stuck = Some(why);
         self.save(&operation)
     }
 
@@ -227,6 +250,7 @@ impl<'a> Operations<'a> {
         now: SystemTime,
     ) -> Result<(), Error> {
         let mut operation = self.unfinished(guard, id)?;
+        operation.stuck = None;
         operation.outcome = Some(outcome);
         operation.changed = seconds(now);
         self.save(&operation)
@@ -313,7 +337,7 @@ fn file_of(id: &OperationId) -> String {
     format!("{id}{SUFFIX}")
 }
 
-fn seconds(time: SystemTime) -> u64 {
+pub(crate) fn seconds(time: SystemTime) -> u64 {
     time.duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()

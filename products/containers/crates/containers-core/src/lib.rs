@@ -19,12 +19,14 @@ mod wire;
 mod words;
 
 use keel::prelude::*;
-use keel::sdk::system::{Caller, TaskRunner, Texts};
+use keel::sdk::system::{Caller, SecretCipher, TaskRunner, Texts};
 use keel_containers_servers::api::Servers;
 use keel_host::api::HostExecutor;
 
 use container::Lookup;
 use poll::Poller;
+use registry::change;
+use registry::keep::Kept;
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations").table("keel_migration_containers");
@@ -48,12 +50,17 @@ fn init(r: &mut Registrar) -> Result<()> {
     for action in actions::all() {
         r.function(action);
     }
+    let kept = Arc::new(Kept::default());
+    let opening = Arc::clone(&kept);
     r.require::<dyn Texts>()
         .require::<dyn Caller>()
         .require::<dyn HostExecutor>()
+        .require::<dyn SecretCipher>()
         .require::<dyn Servers>()
         .require::<dyn TaskRunner>()
         .provide::<dyn api::Projects>(Arc::new(Lookup))
+        .provide::<dyn api::Registries>(kept)
+        .attach(move |ctx| async move { opening.attach(&ctx) })
         .function(container::list())
         .function(image::list())
         .function(volume::list())
@@ -62,6 +69,14 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(operation::run(&poller))
         .function(operation::closed())
         .function(poll::polled())
+        .function(registry::get())
+        .function(change::create())
+        .function(change::update())
+        .function(change::delete())
+        .function(change::check())
+        .before(change::CREATE, change::probe_create)
+        .before(change::UPDATE, change::probe_update)
+        .before(change::CHECK, change::probe_check)
         .permission("containers.container.read", &[])
         .permission("containers.container.operate", &[])
         .permission("containers.container.manage", &[])

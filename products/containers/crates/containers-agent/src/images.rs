@@ -32,6 +32,9 @@ pub(crate) struct Found {
 
 impl Server {
     pub fn image_remove(&self, request: &ImageRemove) -> Result<Done, Refused> {
+        if Digest::new(&request.id).is_err() {
+            return Err(Refused::new("containers.failed.image_id").with("id", &request.id));
+        }
         self.once("image.remove", &request.op, request, |held, is_repeated| {
             let look = &held.look;
             let images = look.client.images(CHANGING);

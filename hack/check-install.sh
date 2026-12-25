@@ -203,6 +203,8 @@ check "keel.service is watched every 60 s" test "$(unit_value keel.service Watch
 check "keel.service takes notifications from the main process" test "$(unit_value keel.service NotifyAccess)" = "main"
 check "keel-containers.service alone of the other units is Type=notify" test "$(grep -l '^Type=notify$' deploy/systemd/keel-*.service | tr '\n' ' ')" = "deploy/systemd/keel-containers.service "
 check "keel-containers.service sets the port rules before an engine and the agent start" test "$(unit_value keel-containers.service Before)" = "docker.service keel-podman.service keel-privileged.service"
+check "uninstall.sh removes the units of the containers" grep -qxF 'CONTAINER_UNITS=(keel-containers.service keel-podman.service keel-containers.slice)' deploy/uninstall.sh
+check "uninstall.sh stops the containers before it removes their port rules" test "$(grep -n 'stop_containers_of "\$engine"' deploy/uninstall.sh | cut -d: -f1)" -lt "$(grep -n 'nft delete table inet "\$CONTAINER_TABLE"' deploy/uninstall.sh | cut -d: -f1)"
 check "keel-podman.service leaves the containers running when it stops" test "$(unit_value keel-podman.service KillMode)" = "process"
 check "keel-podman.service reads no registry password of root" test "$(unit_value keel-podman.service Environment)" = "REGISTRY_AUTH_FILE=/run/keel-containers/empty-auth.json"
 check "keel.service restarts on the kernel's restart exit status" test "$(unit_value keel.service RestartForceExitStatus)" = "75"

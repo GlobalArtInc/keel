@@ -1,7 +1,11 @@
 use crate::refusal::{Place, Refusal, Refusals, Why};
 use crate::stack::Service;
 
-pub(crate) fn start_order(services: &[Service], refusals: &mut Refusals) -> Vec<String> {
+pub(crate) fn start_order(
+    services: &[Service],
+    refusals: &mut Refusals,
+    clear: &mut [bool],
+) -> Vec<String> {
     let position = |name: &str| services.iter().position(|service| service.name == name);
     let edges: Vec<Vec<(usize, usize)>> = services
         .iter()
@@ -45,6 +49,7 @@ pub(crate) fn start_order(services: &[Service], refusals: &mut Refusals) -> Vec<
                 .with("lines", lines.join(", ")),
         );
         for (index, _) in circle {
+            clear[index] = false;
             placed[index] = true;
             order.push(services[index].name.clone());
         }

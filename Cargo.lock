@@ -2390,6 +2390,7 @@ dependencies = [
  "keel",
  "keel-containers-agent",
  "keel-containers-engine",
+ "keel-containers-registry",
  "keel-containers-rules",
  "keel-containers-servers",
  "keel-host",
@@ -2408,6 +2409,25 @@ dependencies = [
  "socket2",
  "tempfile",
  "thiserror",
+]
+
+[[package]]
+name = "keel-containers-registry"
+version = "0.8.0-rc.4"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "futures",
+ "rcgen",
+ "reqwest",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "thiserror",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -2436,7 +2456,11 @@ name = "keel-containers-stacks"
 version = "0.8.0-rc.4"
 dependencies = [
  "keel",
+ "keel-containers-compose",
  "keel-containers-core",
+ "keel-containers-rules",
+ "keel-containers-servers",
+ "tracing",
 ]
 
 [[package]]

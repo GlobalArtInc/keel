@@ -2,12 +2,31 @@ use std::fs;
 use std::time::SystemTime;
 
 use keel_containers_agent::{Create, Store};
+use keel_containers_rules::kind::Kind;
 use keel_containers_rules::names::Digest;
 use keel_containers_rules::ports::{Protocol, Taken};
 use serde_json::{Value, json};
 
 use super::fake::Cut;
-use super::{SECRET, asked, create, key, op, plain, shop, spec};
+use super::{
+    Room, SECRET, asked, create, hold_the_socket_and_the_volume, key, op, plain, shop,
+    shop_on_podman, spec,
+};
+
+const NEW: &str = "magazine-01jfz3qk5v8n2m4r6t7w9xy001";
+
+fn create_with_a_file() -> Create {
+    let mut spec = spec();
+    spec["secrets"] = json!([{ "name": "key.pem", "target": "/etc/magazine/key.pem" }]);
+    let files = json!([{ "name": "key.pem", "content": "a key", "secret": true }]);
+    asked(json!({
+        "op": op(1), "stack": "shop", "spec": spec, "files": files, "start": true,
+    }))
+}
+
+fn owners_of_files(room: &Room) -> usize {
+    fs::read_dir(room.state().join("files")).unwrap().count()
+}
 
 #[test]
 fn a_container_is_made_and_started_and_the_same_call_gives_the_same_answer() {
@@ -51,8 +70,9 @@ fn the_state_and_the_answers_name_a_secret_and_never_hold_it() {
 
 #[test]
 fn a_lost_answer_makes_neither_a_second_container_nor_a_lost_one() {
-    for lost in ["containers/create", "start"] {
+    for lost in ["volumes/create", "containers/create", "start"] {
         let room = shop();
+        room.fake.world().image_volumes = vec!["/cache"];
         room.fake.world().lost = Some(lost);
         let server = room.server();
         let mut answer = server.create(&create(1));
@@ -60,6 +80,9 @@ fn a_lost_answer_makes_neither_a_second_container_nor_a_lost_one() {
             answer = server.create(&create(1));
         }
         let made = answer.unwrap().id.unwrap();
+        let volumes = server.volume_list().unwrap();
+        let ours = volumes.iter().filter(|volume| volume.is_ours);
+        assert_eq!((volumes.len(), ours.count()), (2, 1), "{lost}");
         let world = room.fake.world();
         assert_eq!(world.containers.len(), 1, "{lost}");
         assert!(world.is_running(made.as_str()), "{lost}");
@@ -78,7 +101,7 @@ fn a_creation_cut_at_any_call_of_the_engine_goes_on_or_is_cleaned_up() {
                     performed,
                     has_come: false,
                 });
-                let answer = room.server().create(&create(1));
+                let answer = room.server().create(&create_with_a_file());
                 let cut = room.fake.world().cut.take().unwrap();
                 (room, answer, cut.has_come)
             };
@@ -88,7 +111,9 @@ fn a_creation_cut_at_any_call_of_the_engine_goes_on_or_is_cleaned_up() {
                 break;
             }
             let place = format!("cut after {after}, performed: {performed}");
-            let made = room.server().create(&create(1)).unwrap().id.unwrap();
+            let made = room.server().create(&create_with_a_file());
+            let made = made.unwrap().id.unwrap();
+            assert_eq!(owners_of_files(&room), 1, "{place}");
             {
                 let world = room.fake.world();
                 assert_eq!(world.containers.len(), 1, "{place}");
@@ -110,8 +135,9 @@ fn a_creation_cut_at_any_call_of_the_engine_goes_on_or_is_cleaned_up() {
                 listed.containers.iter().all(|one| one.record.is_some()),
                 "{place}"
             );
+            assert_eq!(owners_of_files(&room), listed.containers.len(), "{place}");
             if answer.is_err() {
-                let again = key(server.create(&create(1)));
+                let again = key(server.create(&create_with_a_file()));
                 assert!(["yes", "failed.interrupted"].contains(&&*again), "{place}");
             }
         }
@@ -139,6 +165,76 @@ fn a_container_that_is_not_as_described_never_starts() {
         assert!(room.fake.world().containers.is_empty());
         assert!(server.list().unwrap().missing.is_empty());
     }
+}
+
+#[test]
+fn a_refused_container_the_engine_keeps_stays_in_the_state_until_it_is_gone() {
+    let room = shop();
+    let server = room.server();
+    {
+        let mut world = room.fake.world();
+        world.spoil = Some(("/HostConfig/Privileged", json!(true)));
+        world.refusing = Some(("remove", NEW.to_owned()));
+    }
+    let refused = key(server.create(&create(1)));
+    assert_eq!(refused, "failed.not_as_described");
+    let calls = room.fake.calls();
+    assert!(
+        calls.iter().all(|call| !call.ends_with("/stop")),
+        "{calls:?}"
+    );
+    server.settle().unwrap();
+    assert_eq!(room.fake.world().names(), [NEW]);
+    room.fake.world().refusing = None;
+    server.settle().unwrap();
+    assert!(room.fake.world().containers.is_empty());
+    assert!(server.list().unwrap().missing.is_empty());
+}
+
+#[test]
+fn a_remove_ends_the_cleanup_a_refused_creation_left() {
+    let room = shop();
+    let server = room.server();
+    {
+        let mut world = room.fake.world();
+        world.spoil = Some(("/HostConfig/Privileged", json!(true)));
+        world.refusing = Some(("remove", NEW.to_owned()));
+    }
+    let refused = key(server.create(&create(1)));
+    assert_eq!(refused, "failed.not_as_described");
+    let remove = |number| {
+        let request = json!({ "op": op(number), "container": { "number": 1 } });
+        key(server.remove(&asked(request)))
+    };
+    assert_eq!(remove(2), "failed.engine_refused");
+    room.fake.world().refusing = None;
+    assert_eq!(remove(3), "yes");
+    assert!(room.fake.world().containers.is_empty());
+    assert!(server.list().unwrap().missing.is_empty());
+}
+
+#[test]
+fn what_a_cut_creation_left_does_not_refuse_the_next_try() {
+    let room = (0..).find_map(|after| {
+        let room = shop();
+        room.fake.world().cut = Some(Cut {
+            after,
+            performed: false,
+            has_come: false,
+        });
+        assert_ne!(key(room.server().create(&create(1))), "yes");
+        let calls = room.fake.calls();
+        let last = calls.last().map(String::as_str);
+        (last == Some("POST containers/create")).then_some(room)
+    });
+    let room = room.unwrap();
+    {
+        let mut world = room.fake.world();
+        world.cut = None;
+        world.put(NEW, hold_the_socket_and_the_volume);
+    }
+    assert_eq!(key(room.server().create(&create(1))), "yes");
+    assert_eq!(room.fake.world().running(), [NEW]);
 }
 
 #[test]
@@ -197,16 +293,61 @@ fn user_numbers_of_an_account_refuse_every_creation_on_podman() {
 }
 
 #[test]
-fn a_container_of_podman_that_somebody_started_is_removed() {
-    let room = shop();
-    room.make("/var/lib/containers/storage", 0o700);
-    {
-        let mut world = room.fake.world();
-        (world.is_podman, world.started_early) = (true, true);
+fn a_container_of_podman_is_checked_prepared_started_and_stopped() {
+    let room = shop_on_podman();
+    let server = room.server();
+    let made = server.create(&create_with_a_file()).unwrap().id.unwrap();
+    let calls = room.fake.calls();
+    let calls: Vec<&str> = calls
+        .iter()
+        .filter_map(|call| call.rsplit('/').next())
+        .collect();
+    assert_eq!(calls, ["create", "init", "start"]);
+    let listed = server.list().unwrap().containers;
+    assert_eq!((listed[0].kind, listed[0].running), (Kind::Own, true));
+    let change = |number| json!({ "op": op(number), "id": made });
+    assert_eq!(key(server.stop(&asked(change(2)))), "yes");
+    assert!(room.fake.world().running().is_empty());
+    assert_eq!(key(server.start(&asked(change(3)))), "yes");
+    assert_eq!(room.fake.world().running(), [NEW]);
+}
+
+#[test]
+fn an_annotation_nobody_asked_for_is_refused_before_podman_prepares_the_container() {
+    let room = shop_on_podman();
+    let annotations = json!({ "run.oci.handler": "wasm" });
+    room.fake.world().spoil = Some(("/Config/Annotations", annotations));
+    let refused = room.server().create(&create(1)).unwrap_err();
+    assert_eq!(refused.key(), "containers.failed.not_as_described");
+    assert_eq!(refused.params()["why"], "containers.violation.annotation");
+    let calls = room.fake.calls();
+    assert!(
+        calls.iter().all(|call| !call.ends_with("/init")),
+        "{calls:?}"
+    );
+    assert!(room.fake.world().containers.is_empty());
+}
+
+#[test]
+fn numbers_shared_with_the_server_need_the_word_of_the_policy() {
+    let room = Room::new();
+    room.make("/var/lib/docker", 0o700);
+    room.fake.world().shares_ids = true;
+    for (number, policy, said) in [(1, "refuse", "denied.shared_ids"), (2, "accept", "yes")] {
+        let server = room.server_with(json!({ "engine": "docker", "shared_ids": policy }));
+        let request = json!({ "op": op(number), "spec": plain("magazine"), "start": true });
+        assert_eq!(key(server.create(&asked(request))), said);
+        assert_eq!(room.fake.world().running().len(), number - 1);
     }
-    let server = room.server_with(json!({ "engine": "podman" }));
+}
+
+#[test]
+fn a_container_of_podman_that_somebody_started_is_removed() {
+    let room = shop_on_podman();
+    room.fake.world().started_early = true;
     let request: Create = asked(json!({ "op": op(1), "spec": plain("magazine"), "start": true }));
-    assert_eq!(key(server.create(&request)), "failed.started_elsewhere");
+    let refused = key(room.server().create(&request));
+    assert_eq!(refused, "failed.started_elsewhere");
     let calls = room.fake.calls();
     assert!(
         calls.iter().any(|call| call.ends_with("/init")),

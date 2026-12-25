@@ -1,21 +1,22 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use keel_containers_engine::{Container, Inspect};
 use keel_containers_rules::body::{self, Assigned, Prepared, StoredFile, docker, podman};
 use keel_containers_rules::gate::{self, Operation};
 use keel_containers_rules::inspect::Engine;
-use keel_containers_rules::kind::{self, Facts};
+use keel_containers_rules::kind::{self, Facts, Reason};
 use keel_containers_rules::names::{
     AdoptedName, ContainerId, ContainerPath, Digest, FileName, Name, NetworkId, OperationId,
 };
 use keel_containers_rules::policy::ContainerIds;
+use keel_containers_rules::ports::Published;
 use keel_containers_rules::spec::{RecordedSpec, Spec, VolumeMount};
 use keel_containers_rules::taint::{HostPath, Seen, Uses};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::changes::{done, exists, kind as kind_of, remove, stop};
+use crate::changes::{clear, done, exists, kind as kind_of};
 use crate::containers::{Bound, ContainerRecord, Made, Number, Numbered, Pending, Want};
 use crate::describe::Asked;
 use crate::files::{Content, FileText, HeldFile, Owner};
@@ -50,6 +51,7 @@ pub struct Create {
 }
 
 pub(crate) struct Ready {
+    op: OperationId,
     pub(crate) target: Seen,
     pub(crate) digest: Digest,
     prepared: Prepared,
@@ -62,6 +64,10 @@ pub(crate) struct Ready {
 impl Ready {
     pub(crate) fn engine_name(&self) -> &str {
         self.prepared.engine_name()
+    }
+
+    pub(crate) fn published(&self) -> Vec<Published> {
+        self.prepared.ports().to_vec()
     }
 
     pub(crate) fn recorded_spec(&self) -> RecordedSpec {
@@ -87,8 +93,16 @@ impl Server {
         let held = self.held(guard)?;
         let operations = self.store.operations();
         operations.begin(&held.guard, op, &kind, &args, SystemTime::now())?;
+        let name = body::engine_name(&request.spec.name, op);
+        let held = match self.clear_remains(&held, &name) {
+            Ok(true) => self.held(held.guard)?,
+            Ok(false) => held,
+            Err(refused) => {
+                return self.finish(&held.guard, op, Err(refused.hiding(secrets)));
+            }
+        };
         let created = self
-            .create_or_find(&held, request)
+            .create_or_find(&held, request, &name)
             .map_err(|refused| refused.hiding(secrets));
         let (number, id) = match created {
             Ok(created) => created,
@@ -115,29 +129,33 @@ impl Server {
         }
     }
 
+    fn clear_remains(&self, held: &Held<'_>, name: &str) -> Result<bool, Refused> {
+        let left =
+            made_as(&held.look, name).filter(|entry| entry.container.current.bound.is_none());
+        let Some(Numbered { number, .. }) = left else {
+            return Ok(false);
+        };
+        if let Some(id) = self.id_of(&held.look, name)? {
+            clear(&held.look, &id)?;
+        }
+        self.store.containers().remove(&held.guard, *number)?;
+        Ok(true)
+    }
+
     fn create_or_find(
         &self,
         held: &Held<'_>,
         request: &Create,
+        name: &str,
     ) -> Result<(Number, ContainerId), Refused> {
-        let name = body::engine_name(&request.spec.name, &request.op);
-        let earlier = held
-            .look
-            .records
-            .iter()
-            .find(|entry| entry.container.current.engine_name.as_str() == name);
-        let Some(Numbered { number, container }) = earlier else {
-            name_is_free(&held.look, &name)?;
-            return self.create_new(held, request, &name);
-        };
-        if let Some(bound) = &container.current.bound {
+        let earlier = made_as(&held.look, name);
+        if let Some(Numbered { number, container }) = earlier
+            && let Some(bound) = &container.current.bound
+        {
             return Ok((*number, bound.id.clone()));
         }
-        if let Some(id) = self.id_of(&held.look, &name)? {
-            remove(&held.look, &id)?;
-        }
-        self.store.containers().remove(&held.guard, *number)?;
-        self.create_new(held, request, &name)
+        name_is_free(&held.look, name)?;
+        self.create_new(held, request, name)
     }
 
     fn create_new(
@@ -151,8 +169,9 @@ impl Server {
         if !refusals.is_empty() {
             return Err(refusals.into());
         }
+        let published = self.published(&request.spec.ports);
         if request.start {
-            self.ports_are_free(&self.published(&request.spec.ports), &[])?;
+            self.ports_are_free(&published, &[])?;
         }
         let image = self.image(look, &request.spec.image)?;
         let ids = self.new_ids(held)?;
@@ -166,6 +185,7 @@ impl Server {
                 image: image.digest.clone(),
                 spec: request.spec.without_secrets(),
                 files: Vec::new(),
+                published,
                 bound: None,
             },
             previous: None,
@@ -190,6 +210,7 @@ impl Server {
                 )?;
                 record.current.files = files;
                 record.current.spec = ready.recorded_spec();
+                record.current.published = ready.published();
                 containers.save(&held.guard, number, &record)?;
                 self.make(held, &ready)
             });
@@ -202,12 +223,23 @@ impl Server {
                 Ok((number, id))
             }
             Err(refused) => {
-                if !refused.is_passing() {
-                    containers.remove(&held.guard, number)?;
+                if !refused.is_passing()
+                    && let Err(left) = self.forget_unmade(held, number, name)
+                {
+                    let number = number.get();
+                    tracing::warn!(number, %left, "a container that is not made is not cleaned up");
                 }
                 Err(refused)
             }
         }
+    }
+
+    fn forget_unmade(&self, held: &Held<'_>, number: Number, name: &str) -> Result<(), Refused> {
+        if self.id_of(&held.look, name)?.is_some() {
+            return Err(exists(name));
+        }
+        self.store.containers().remove(&held.guard, number)?;
+        Ok(())
     }
 
     pub(crate) fn new_ids(&self, held: &Held<'_>) -> Result<Option<ContainerIds>, Refused> {
@@ -261,12 +293,13 @@ impl Server {
         let mut spec = spec.clone();
         let nameless = name_volumes(&mut spec, image, op)?;
         for volume in &spec.volumes {
-            let is_there = look.facts.volumes.contains_key(volume.name.as_str());
-            if !is_there && !nameless.contains(&volume.name) {
-                return Err(
-                    Refused::new("containers.failed.no_volume").with("volume", &volume.name)
-                );
-            }
+            let key = match look.facts.volumes.get(volume.name.as_str()) {
+                Some(there) if there.driver == "local" && !there.has_options => continue,
+                Some(_) => "containers.failed.volume_not_local",
+                None if nameless.contains(&volume.name) => continue,
+                None => "containers.failed.no_volume",
+            };
+            return Err(Refused::new(key).with("volume", &volume.name));
         }
         for folder in &spec.folders {
             self.folders().resolve(&folder.source)?;
@@ -309,6 +342,7 @@ impl Server {
         .described();
         self.engine_is_closed(look)?;
         Ok(Ready {
+            op: op.clone(),
             target: Seen::planned(
                 look.engine(),
                 prepared.engine_name(),
@@ -331,9 +365,7 @@ impl Server {
             self.ranges()?;
         }
         for name in &ready.nameless {
-            if !look.facts.volumes.contains_key(name.as_str()) {
-                self.make_volume(held, name.as_str())?;
-            }
+            self.make_volume(held, name.as_str(), &ready.op)?;
         }
         self.store.touched().add(&held.guard, &ready.target.uses)?;
         self.guard_ports(look, ready.prepared.ports())?;
@@ -345,40 +377,45 @@ impl Server {
                 .ok_or_else(|| Refused::from(error))?,
             Err(error) => return Err(error.into()),
         };
-        self.confirm(look, &id, ready).or_else(|refused| {
-            if refused.is_passing() {
-                return Err(refused);
+        self.confirm(look, &id, ready).inspect_err(|refused| {
+            if !refused.is_passing()
+                && let Err(left) = clear(look, &id)
+            {
+                tracing::warn!(id, %left, "a container that is refused is left in the engine");
             }
-            stop(look, &id, Duration::ZERO)?;
-            remove(look, &id)?;
-            Err(refused)
         })
     }
 
-    pub(crate) fn confirm(&self, look: &Look, id: &str, ready: &Ready) -> Result<Bound, Refused> {
-        let containers = look.client.containers(CHANGING);
-        if look.engine() == Engine::PodmanLibpod {
-            containers.init(id)?;
+    fn confirm(&self, look: &Look, id: &str, ready: &Ready) -> Result<Bound, Refused> {
+        let (engine, described) = (look.engine(), &ready.described);
+        let files = || ready.files.clone();
+        let differs = |reasons: Vec<Reason>| {
+            Refused::new("containers.failed.not_as_described").because(&reasons)
+        };
+        if engine == Engine::PodmanLibpod {
+            let (inspect, facts) = self.not_started(look, id)?;
+            kind::confirm_before_init(engine, &inspect.raw, files(), described, &facts)
+                .map_err(differs)?;
+            look.client.containers(CHANGING).init(id)?;
         }
-        let inspect = containers.inspect(id)?;
-        if inspect.typed.state.running {
-            return Err(Refused::new("containers.failed.started_elsewhere"));
-        }
-        let facts = self.facts_with(look, &inspect)?;
-        let record = kind::confirm(
-            look.engine(),
-            &inspect.raw,
-            ready.files.clone(),
-            &ready.described,
-            &facts,
-        )
-        .map_err(|reasons| Refused::new("containers.failed.not_as_described").because(&reasons))?;
+        let (inspect, facts) = self.not_started(look, id)?;
+        let record =
+            kind::confirm(engine, &inspect.raw, files(), described, &facts).map_err(differs)?;
         Ok(Bound {
             id: ContainerId::new(&record.id).map_err(|error| {
                 Refused::new("containers.failed.engine_broken").with("message", error)
             })?,
             record,
         })
+    }
+
+    fn not_started(&self, look: &Look, id: &str) -> Result<(Inspect<Container>, Facts), Refused> {
+        let inspect = look.client.containers(READING).inspect(id)?;
+        if inspect.typed.state.running {
+            return Err(Refused::new("containers.failed.started_elsewhere"));
+        }
+        let facts = self.facts_with(look, &inspect)?;
+        Ok((inspect, facts))
     }
 
     pub(crate) fn id_of(&self, look: &Look, name: &str) -> Result<Option<String>, Refused> {
@@ -435,6 +472,11 @@ pub(crate) fn secrets_of(spec: &Spec, files: &[NewFile]) -> Secrets {
         .fold(Secrets::of(spec), |secrets, file| {
             secrets.and(file.content.as_str())
         })
+}
+
+fn made_as<'a>(look: &'a Look, name: &str) -> Option<&'a Numbered> {
+    let mut records = look.records.iter();
+    records.find(|entry| entry.container.current.engine_name.as_str() == name)
 }
 
 pub(crate) fn name_is_free(look: &Look, name: &str) -> Result<(), Refused> {
@@ -497,20 +539,29 @@ fn name_volumes(
         .map(ContainerPath::as_str)
         .collect();
     let refused = |path: &str| Refused::new("containers.failed.image_volume").with("path", path);
+    let name_at = |path: &str| {
+        let hash = Digest::of(format!("{op} {path}").as_bytes());
+        AdoptedName::new(hash.hex()).map_err(|_| refused(path))
+    };
+    let mut names = Vec::new();
+    for volume in &spec.volumes {
+        if name_at(volume.target.as_str())? == volume.name {
+            names.push(volume.name.clone());
+        }
+    }
     let mut nameless = Vec::new();
     for path in image
         .volumes
         .iter()
         .filter(|path| !taken.contains(path.as_str()))
     {
-        let hash = Digest::of(format!("{op} {path}").as_bytes());
         nameless.push(VolumeMount {
-            name: AdoptedName::new(hash.hex()).map_err(|_| refused(path))?,
+            name: name_at(path)?,
             target: ContainerPath::new(path).map_err(|_| refused(path))?,
             read_only: false,
         });
     }
-    let names = nameless.iter().map(|volume| volume.name.clone()).collect();
+    names.extend(nameless.iter().map(|volume| volume.name.clone()));
     spec.volumes.extend(nameless);
     Ok(names)
 }

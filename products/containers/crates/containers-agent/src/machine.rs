@@ -99,6 +99,12 @@ impl System for Machine {
         Ok(true)
     }
 
+    fn is_engine_on(&self, engine: Kind) -> Result<bool, String> {
+        let args = ["is-active", unit_of(engine)];
+        let answer = self.programs.run(Program::Systemctl, &args, None)?;
+        Ok(matches!(answer.out.trim(), "active" | "reloading"))
+    }
+
     fn is_going_down(&self, engine: Kind) -> Result<bool, String> {
         let state = |args: &[&str]| self.programs.run(Program::Systemctl, args, None);
         if state(&["is-system-running"])?.out.trim() == "stopping" {

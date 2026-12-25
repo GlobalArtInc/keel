@@ -94,6 +94,14 @@ const SAFE_ANNOTATIONS: &[&str] = &[
     "org.systemd.property.TimeoutStopUSec",
 ];
 
+const PODMAN_OWN_ANNOTATIONS: &[&str] = &[
+    "io.container.manager",
+    "io.podman.annotations.init",
+    "org.opencontainers.image.stopSignal",
+    "org.systemd.property.KillSignal",
+    "org.systemd.property.TimeoutStopUSec",
+];
+
 const UNSEEN_OPTIONS: &[&str] = &[
     "--device",
     "--device-cgroup-rule",
@@ -337,27 +345,28 @@ pub fn confirm(
     facts: &Facts,
 ) -> Result<Record, Vec<Reason>> {
     let answer = Answer { engine, inspect };
-    let record = Record {
-        id: answer.text("/Id").unwrap_or_default().to_owned(),
-        version: facts.version.clone(),
-        files,
-        described: described.clone(),
-        networks: answer.joined_networks(facts),
-        expected: Fingerprint::of(engine, inspect),
-    };
-    let mut reasons = answer.settings(facts);
+    let record = answer.record(files, described, facts);
+    let mut reasons = answer.beyond(&record, facts);
     reasons.extend(answer.unseen_config(facts));
-    reasons.extend(answer.surroundings(Some(&record), true, facts));
-    reasons.extend(answer.beyond_own(facts));
-    if answer.shares_ids(facts) && !facts.bounds.accept_shared_ids {
-        reasons.push(Reason::new("containers.violation.shared_ids"));
-    }
-    if !answer.is_left_stopped() {
-        reasons.push(changed(RESTART_POLICY));
-    }
-    reasons.extend(answer.differences(described, facts));
     if reasons.is_empty() {
         Ok(record)
+    } else {
+        Err(arranged(reasons))
+    }
+}
+
+pub fn confirm_before_init(
+    engine: Engine,
+    inspect: &Value,
+    files: BTreeSet<String>,
+    described: &BTreeMap<String, Value>,
+    facts: &Facts,
+) -> Result<(), Vec<Reason>> {
+    let answer = Answer { engine, inspect };
+    let record = answer.record(files, described, facts);
+    let reasons = answer.beyond(&record, facts);
+    if reasons.is_empty() {
+        Ok(())
     } else {
         Err(arranged(reasons))
     }
@@ -406,6 +415,8 @@ const fn space(
 }
 
 const NETWORKS: &str = "/NetworkSettings/Networks";
+
+const ANNOTATIONS: [&str; 2] = ["/Config/Annotations", "/HostConfig/Annotations"];
 
 const RESTART_POLICY: &str = "/HostConfig/RestartPolicy/Name";
 
@@ -555,6 +566,37 @@ impl<'a> Answer<'a> {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    fn record(
+        &self,
+        files: BTreeSet<String>,
+        described: &BTreeMap<String, Value>,
+        facts: &Facts,
+    ) -> Record {
+        Record {
+            id: self.text("/Id").unwrap_or_default().to_owned(),
+            version: facts.version.clone(),
+            files,
+            described: described.clone(),
+            networks: self.joined_networks(facts),
+            expected: Fingerprint::of(self.engine, self.inspect),
+        }
+    }
+
+    fn beyond(&self, record: &Record, facts: &Facts) -> Vec<Reason> {
+        let mut reasons = self.settings(facts);
+        reasons.extend(self.surroundings(Some(record), true, facts));
+        reasons.extend(self.beyond_own(facts));
+        reasons.extend(self.unasked_annotations());
+        if self.shares_ids(facts) && !facts.bounds.accept_shared_ids {
+            reasons.push(Reason::new("containers.violation.shared_ids"));
+        }
+        if !self.is_left_stopped() {
+            reasons.push(changed(RESTART_POLICY));
+        }
+        reasons.extend(self.differences(&record.described, facts));
+        reasons
     }
 
     fn unseen_config(&self, facts: &Facts) -> Option<Reason> {
@@ -731,8 +773,21 @@ impl<'a> Answer<'a> {
         }
     }
 
+    fn unasked_annotations(&self) -> Vec<Reason> {
+        let set_by_engine: &[&str] = match self.engine {
+            Engine::Docker => &[],
+            Engine::PodmanLibpod => PODMAN_OWN_ANNOTATIONS,
+        };
+        ANNOTATIONS
+            .iter()
+            .flat_map(|pointer| self.pairs(pointer))
+            .filter(|(name, _)| !set_by_engine.contains(name))
+            .map(|(name, _)| Reason::new("containers.violation.annotation").with("name", name))
+            .collect()
+    }
+
     fn annotations(&self, reasons: &mut Vec<Reason>) {
-        for pointer in ["/Config/Annotations", "/HostConfig/Annotations"] {
+        for pointer in ANNOTATIONS {
             for (name, value) in self.pairs(pointer) {
                 let Some(value) = value.as_str() else {
                     reasons.push(unknown(format!("{}.{name}", dotted(pointer))));

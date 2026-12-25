@@ -11,4 +11,8 @@ repository.workspace = true
 
 [dependencies]
 keel = { workspace = true }
+keel-containers-compose = { workspace = true }
 keel-containers-core = { workspace = true }
+keel-containers-rules = { workspace = true }
+keel-containers-servers = { workspace = true }
+tracing = { workspace = true }

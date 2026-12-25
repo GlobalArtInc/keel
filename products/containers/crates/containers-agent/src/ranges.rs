@@ -69,7 +69,11 @@ mod tests {
     #[test]
     fn a_range_is_free_when_no_number_of_another_reaches_it() {
         let to = FROM + 3 * IDS_PER_CONTAINER - 1;
-        let policy = Policy::parse(&json!({ "id_range": { "from": FROM, "to": to } })).unwrap();
+        let policy = Policy::parse(&json!({
+            "id_range": { "from": FROM, "to": to },
+            "site_users": { "from": 100_000, "to": 165_535 },
+        }))
+        .unwrap();
         let free = |from: u32, to: u32| -> Vec<u32> {
             let taken = [Span::new(from, to).unwrap()];
             (0..4)

@@ -1145,7 +1145,8 @@ pub(crate) fn is_as_described(
 
 fn agrees(node: &Node, wanted: &Value, found: &Value) -> bool {
     if is_empty(wanted) || is_empty(found) {
-        return is_empty(wanted) && is_empty(found);
+        let may_have_more = matches!(node.leaf, Some((_, Kept::Names)));
+        return is_empty(wanted) && (may_have_more || is_empty(found));
     }
     if let Some((_, kept)) = node.leaf {
         return match kept {

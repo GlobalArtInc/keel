@@ -2,6 +2,7 @@ mod creation;
 mod fake;
 mod keeper;
 mod operations;
+mod podman;
 mod steps;
 
 use std::fs::{self, Permissions};
@@ -15,7 +16,7 @@ use fake::{DIGESTS, Fake, REMAP, REPOSITORY};
 use keel_containers_agent::{BusyPorts, Create, Paths, Refused, Server, System};
 use keel_containers_engine::Kind;
 use keel_containers_rules::names::{ContainerId, OperationId};
-use keel_containers_rules::policy::Policy;
+use keel_containers_rules::policy::{Policy, Span};
 use keel_containers_rules::ports::{Published, Taken};
 use nix::unistd::geteuid;
 use serde::de::DeserializeOwned;
@@ -30,6 +31,8 @@ struct Ports {
     guarded: Arc<Mutex<Vec<Published>>>,
     is_broken: Arc<AtomicBool>,
     is_ending: Arc<AtomicBool>,
+    is_off: Arc<AtomicBool>,
+    restarted: Arc<Mutex<Vec<Kind>>>,
 }
 
 impl System for Ports {
@@ -52,12 +55,17 @@ impl System for Ports {
         Ok(())
     }
 
-    fn restart_engine(&self, _: Kind) -> Result<(), String> {
+    fn restart_engine(&self, engine: Kind) -> Result<(), String> {
+        self.restarted.lock().unwrap().push(engine);
         Ok(())
     }
 
     fn has_guards(&self) -> Result<bool, String> {
         Ok(!self.guarded.lock().unwrap().is_empty())
+    }
+
+    fn is_engine_on(&self, _: Kind) -> Result<bool, String> {
+        Ok(!self.is_off.load(Ordering::SeqCst))
     }
 
     fn is_going_down(&self, _: Kind) -> Result<bool, String> {
@@ -80,6 +88,7 @@ impl Room {
             ports: Ports::default(),
             temporary,
         };
+        room.fake.world().base = room.base();
         room.make(STACKS, 0o700);
         room.make("/etc", 0o755);
         room.make(&format!("/var/lib/docker/{REMAP}.{REMAP}"), 0o700);
@@ -93,6 +102,12 @@ impl Room {
             fs::write(room.base().join("etc").join(file), text).unwrap();
         }
         room
+    }
+
+    fn furnish(&self) {
+        let mut world = self.fake.world();
+        world.put_volume("content");
+        world.networks.insert("shop".to_owned(), "a".repeat(64));
     }
 
     fn top(&self) -> PathBuf {
@@ -120,10 +135,19 @@ impl Room {
     }
 
     fn server(&self) -> Server {
-        self.server_with(json!({ "engine": "docker" }))
+        let engine = match self.fake.world().is_podman {
+            true => "podman",
+            false => "docker",
+        };
+        self.server_with(json!({ "engine": engine }))
     }
 
-    fn server_with(&self, policy: Value) -> Server {
+    fn server_with(&self, mut policy: Value) -> Server {
+        policy["site_users"] = json!({ "from": REMAP, "to": REMAP + 65_535 });
+        self.server_on(policy, Span::new(REMAP, REMAP + 65_535))
+    }
+
+    fn server_on(&self, policy: Value, uid_range: Option<Span>) -> Server {
         let paths = Paths {
             state: self.state(),
             base: self.base(),
@@ -132,7 +156,7 @@ impl Room {
             owner: geteuid().as_raw(),
         };
         let policy = Policy::parse(&policy).unwrap();
-        Server::open(policy, None, paths, Box::new(self.ports.clone())).unwrap()
+        Server::open(policy, uid_range, paths, Box::new(self.ports.clone())).unwrap()
     }
 
     fn kept(&self) -> String {
@@ -207,11 +231,15 @@ fn create(number: usize) -> Create {
 
 fn shop() -> Room {
     let room = Room::new();
-    {
-        let mut world = room.fake.world();
-        world.put_volume("content");
-        world.networks.insert("shop".to_owned(), "a".repeat(64));
-    }
+    room.furnish();
+    room
+}
+
+fn shop_on_podman() -> Room {
+    let room = Room::new();
+    room.make(podman::STORAGE, 0o700);
+    room.fake.world().is_podman = true;
+    room.furnish();
     room
 }
 
@@ -234,6 +262,13 @@ fn hold_the_socket(inspect: &mut Value) {
         "Type": "bind", "Source": "/run/docker.sock", "Target": "/run/docker.sock",
     });
     inspect["Mounts"] = json!([fake::mounted(&socket)]);
+}
+
+fn hold_the_socket_and_the_volume(inspect: &mut Value) {
+    hold_the_socket(inspect);
+    let volume = json!({ "Type": "volume", "Source": "content", "Target": "/x" });
+    let mounts = inspect["Mounts"].as_array_mut().unwrap();
+    mounts.push(fake::mounted(&volume));
 }
 
 #[test]

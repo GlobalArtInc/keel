@@ -5,7 +5,7 @@ use keel_containers_rules::policy::{
 };
 use proptest::prelude::*;
 use serde_json::{Value, json};
-use support::policy;
+use support::{parsed, policy};
 
 const SHIPPED: &str = "
 policy:
@@ -23,6 +23,7 @@ policy:
           memory_max: 8GiB
           min_free: 10GiB
           id_range: { from: 700000000, to: 968435455 }
+          site_users: { from: 100000, to: 165535 }   # the uid_range of the policy
           registries: any
           labels: []
           trusted_networks: []
@@ -37,7 +38,7 @@ fn shipped() -> Value {
 #[track_caller]
 fn refused(field: &str, values: &[Value]) {
     for value in values {
-        let outcome = Policy::parse(&json!({ field: value }));
+        let outcome = parsed(json!({ field: value }));
         assert!(outcome.is_err(), "{field}: {value} is accepted");
         let error = outcome.unwrap_err().to_string();
         assert!(error.starts_with(field), "{error:?} does not name {field}");
@@ -47,7 +48,7 @@ fn refused(field: &str, values: &[Value]) {
 #[test]
 fn the_section_as_shipped_is_what_an_empty_one_means() {
     let policy = Policy::parse(&shipped()).unwrap();
-    assert_eq!(policy, Policy::parse(&json!({})).unwrap());
+    assert_eq!(policy, parsed(json!({})).unwrap());
     assert_eq!(policy.engine(), EngineChoice::Auto);
     assert_eq!(policy.shared_ids(), SharedIds::Refuse);
     assert_eq!(policy.stacks(), "/srv/containers");
@@ -93,13 +94,35 @@ fn every_field_is_read() {
 }
 
 #[test]
+fn the_user_numbers_of_the_sites_have_to_be_named() {
+    let policy = Policy::parse(&shipped()).unwrap();
+    assert_eq!(policy.site_users(), Span::new(100_000, 165_535).unwrap());
+    assert_eq!(
+        Policy::parse(&json!({ "engine": "podman" })),
+        Err(PolicyError::Missing("site_users"))
+    );
+    let whole = |from: u32, to: u32| json!({ "from": from, "to": to });
+    refused(
+        "site_users",
+        &[
+            json!(null),
+            json!({ "from": 100_000 }),
+            whole(0, 10),
+            whole(20, 10),
+            whole(20, u32::MAX),
+        ],
+    );
+    assert!(parsed(json!({ "site_users": whole(1, 1) })).is_ok());
+}
+
+#[test]
 fn an_unknown_field_is_refused_by_its_name() {
     assert_eq!(
-        Policy::parse(&json!({ "share_ids": "accept" })),
+        parsed(json!({ "share_ids": "accept" })),
         Err(PolicyError::UnknownField("share_ids".to_owned()))
     );
     assert_eq!(
-        Policy::parse(&json!({ "id_range": { "from": 700000000, "till": 968435455 } })),
+        parsed(json!({ "id_range": { "from": 700000000, "till": 968435455 } })),
         Err(PolicyError::UnknownField("id_range.till".to_owned()))
     );
     for section in [json!(null), json!([]), json!("any")] {
@@ -156,7 +179,7 @@ fn a_folder_of_the_system_is_never_given_out() {
     ];
     for path in open {
         assert!(
-            Policy::parse(&json!({ "folders": { "x": path } })).is_ok(),
+            parsed(json!({ "folders": { "x": path } })).is_ok(),
             "{path}"
         );
     }
@@ -166,11 +189,11 @@ fn a_folder_of_the_system_is_never_given_out() {
 fn a_folder_of_a_stack_is_not_given_out_by_name() {
     for path in ["/srv", "/srv/containers", "/srv/containers/shop"] {
         assert!(matches!(
-            Policy::parse(&json!({ "folders": { "x": path } })),
+            parsed(json!({ "folders": { "x": path } })),
             Err(PolicyError::FolderOfStacks { .. })
         ));
     }
-    assert!(Policy::parse(&json!({ "folders": { "x": "/srv/containers-old" } })).is_ok());
+    assert!(parsed(json!({ "folders": { "x": "/srv/containers-old" } })).is_ok());
 }
 
 #[test]
@@ -182,7 +205,7 @@ fn a_folder_is_not_given_out_inside_another() {
     ] {
         for (first, second) in [(outer, inner), (inner, outer)] {
             let folders = json!({ "folders": { "a": first, "b": second } });
-            let error = Policy::parse(&folders).unwrap_err();
+            let error = parsed(folders).unwrap_err();
             assert!(
                 matches!(error, PolicyError::NestedFolders { .. }),
                 "{error}"
@@ -194,7 +217,7 @@ fn a_folder_is_not_given_out_inside_another() {
         }
     }
     let beside = json!({ "folders": { "a": "/opt/app/x", "b": "/opt/app/x-data" } });
-    assert!(Policy::parse(&beside).is_ok());
+    assert!(parsed(beside).is_ok());
 }
 
 #[test]
@@ -230,7 +253,7 @@ fn only_private_addresses_carry_what_the_panel_forwards() {
         "fd00::1",
     ] {
         assert!(
-            Policy::parse(&json!({ "site_address": address })).is_ok(),
+            parsed(json!({ "site_address": address })).is_ok(),
             "{address}"
         );
     }
@@ -398,7 +421,7 @@ fn json_value() -> impl Strategy<Value = Value> {
 
 proptest! {
     #[test]
-    fn no_section_breaks_the_reader(value in json_value(), place in 0_usize..13) {
+    fn no_section_breaks_the_reader(value in json_value(), place in 0_usize..14) {
         let _ = Policy::parse(&value);
         let mut section = shipped();
         let field = section.as_object().unwrap().keys().nth(place).unwrap().clone();

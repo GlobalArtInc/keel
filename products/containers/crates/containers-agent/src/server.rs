@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use keel_containers_engine::{Engine, Kind, Timeouts};
+use keel_containers_rules::names::OperationId;
 use keel_containers_rules::policy::{EngineChoice, Policy, Span};
 
 use crate::error::Error;
@@ -92,15 +93,28 @@ impl Server {
     pub fn recover(&self, now: SystemTime) -> Result<(), Refused> {
         let guard = self.lock()?;
         let operations = self.store.operations();
-        operations.interrupt(&guard, now, goes_on)?;
+        operations.interrupt(&guard, now, |operation| {
+            goes_on(operation) || self.is_led(&operation.id)
+        })?;
         self.store.clean(&guard, now)?;
         let touched = self.store.touched();
         match touched.forget_gone_folders(&guard, &self.folders()) {
             Err(error @ Error::BrokenRecord { .. }) => {
                 tracing::warn!(%error, "no folder is forgotten");
-                Ok(())
             }
-            other => Ok(other.map(drop)?),
+            Err(error) => return Err(error.into()),
+            Ok(_) => {}
+        }
+        self.check_anew(&guard, now)
+    }
+
+    pub(crate) fn is_led(&self, op: &OperationId) -> bool {
+        match self.store.lead(op) {
+            Ok(lead) => lead.is_none(),
+            Err(error) => {
+                tracing::warn!(%op, %error, "an operation is taken for one that goes on");
+                true
+            }
         }
     }
 
@@ -139,7 +153,38 @@ impl Server {
         Ok(engine)
     }
 
-    fn wanted(&self) -> Result<Kind, Refused> {
+    pub(crate) fn engine_is_on(&self) -> Result<(), Refused> {
+        let engine = self.wanted()?;
+        let stopped = Refused::new("containers.failed.engine_stopped");
+        let stopped = stopped.with("engine", name_of(engine));
+        match self.system.is_engine_on(engine) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(stopped),
+            Err(message) => Err(stopped.with("message", message)),
+        }
+    }
+
+    pub(crate) fn site_users_moved(&self) -> Option<Refused> {
+        let users = self.policy.site_users();
+        if self.uid_range == Some(users) {
+            return None;
+        }
+        let refused = Refused::new("containers.failed.site_users")
+            .with("from", users.from())
+            .with("to", users.to())
+            .with("command", "keel containers setup");
+        Some(refused)
+    }
+
+    pub(crate) fn is_going_down(&self, engine: Kind) -> Result<bool, Refused> {
+        self.system.is_going_down(engine).map_err(|message| {
+            Refused::new("containers.failed.server_state")
+                .with("message", message)
+                .passing()
+        })
+    }
+
+    pub(crate) fn wanted(&self) -> Result<Kind, Refused> {
         let docker = || self.is_installed(&self.paths.docker, &DOCKER_PROGRAMS);
         let podman = || self.is_installed(&self.paths.podman, &PODMAN_PROGRAMS);
         match self.policy.engine() {

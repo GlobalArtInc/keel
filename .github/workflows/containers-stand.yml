@@ -7,8 +7,13 @@ on:
       - '.github/workflows/containers-stand.yml'
       - 'deploy/systemd/keel-containers.service'
       - 'deploy/systemd/keel-podman.service'
+      - 'deploy/agent.yaml'
+      - 'deploy/uninstall.sh'
+      - 'crates/keel/**'
       - 'products/containers/src/**'
       - 'products/containers/crates/containers-agent/**'
+      - 'products/containers/crates/containers-engine/**'
+      - 'products/containers/crates/containers-rules/**'
   workflow_dispatch:
 
 permissions:
@@ -108,7 +113,7 @@ jobs:
           echo '<!doctype html>' >frontend/dist/shell/index.html
           cargo build -p keel-bin --no-default-features --features containers
           target="${CARGO_TARGET_DIR:-target}"
-          cp "$target/debug/keel" deploy/agent.yaml "$STAND_KEEL/"
+          cp "$target/debug/keel" deploy/agent.yaml deploy/uninstall.sh "$STAND_KEEL/"
           reboot=$(cargo test -p keel-containers-agent --test reboot --no-run --message-format json \
             | jq -r 'select(.target.name == "reboot" and .executable != null) | .executable')
           cp "$reboot" "$STAND_KEEL/reboot"

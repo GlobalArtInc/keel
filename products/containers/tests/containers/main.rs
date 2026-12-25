@@ -1,5 +1,7 @@
 mod panel;
 mod poll;
+mod registries;
+mod stacks;
 mod support;
 
 use keel::prelude::*;

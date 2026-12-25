@@ -1,12 +1,15 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 
 use serde_json::{Map, Value, json};
 
+use super::podman;
+
+pub const PATH: &str = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 pub const REMAP: u32 = 100_000;
 pub const DIGESTS: [&str; 2] = [
     "sha256:1111111111111111111111111111111111111111111111111111111111111111",
@@ -19,21 +22,26 @@ const TEMPLATE: &str =
 
 #[derive(Default)]
 pub struct World {
+    pub base: PathBuf,
     pub containers: BTreeMap<String, Value>,
     pub volumes: BTreeMap<String, Value>,
     pub networks: BTreeMap<String, String>,
+    pub network_labels: BTreeMap<String, Value>,
     pub calls: Vec<String>,
     pub lost: Option<&'static str>,
     pub cut: Option<Cut>,
     pub spoil: Option<(&'static str, Value)>,
     pub crashing: Option<String>,
+    pub refusing: Option<(&'static str, String)>,
+    pub silent: Option<String>,
+    pub shares_ids: bool,
     pub is_podman: bool,
     pub started_early: bool,
     pub registries: Option<Value>,
     pub pull: Vec<Value>,
     pub image_volumes: Vec<&'static str>,
     pub image_labels: BTreeMap<&'static str, &'static str>,
-    pub on_start: Option<Box<dyn FnMut() + Send>>,
+    pub on_call: Option<OnCall>,
     made: u64,
 }
 
@@ -44,6 +52,7 @@ pub struct Cut {
 }
 
 type Answer = (u16, Value);
+type OnCall = (&'static str, Box<dyn FnOnce() + Send>);
 
 #[derive(Clone)]
 pub struct Fake(Arc<Mutex<World>>);
@@ -75,6 +84,15 @@ impl Fake {
         std::mem::take(&mut self.world().calls)
     }
 
+    fn act_on(&self, path: &str) {
+        let mut world = self.world();
+        let act = world.on_call.take_if(|(call, _)| path.ends_with(*call));
+        drop(world);
+        if let Some((_, act)) = act {
+            act();
+        }
+    }
+
     fn converse(&self, mut stream: UnixStream) {
         let Some((method, path, body)) = request(&mut stream) else {
             return;
@@ -85,15 +103,15 @@ impl Fake {
             Some((version, rest)) if version.starts_with('v') => rest,
             _ => path,
         };
-        if method == "POST"
-            && path.ends_with("/start")
-            && let Some(mut act) = self.world().on_start.take()
-        {
-            act();
+        if method == "POST" {
+            self.act_on(path);
         }
         let mut world = self.world();
         if method != "GET" {
             world.calls.push(format!("{method} {path}"));
+        }
+        if world.silent.as_ref().is_some_and(|silent| path == silent) {
+            return;
         }
         let is_cut = world.is_cut();
         if is_cut == Some(false) {
@@ -124,7 +142,7 @@ impl Fake {
 
 impl World {
     pub fn id_of(&self, name: &str) -> String {
-        let named = |inspect: &Value| inspect["Name"] == format!("/{name}");
+        let named = |inspect: &Value| bare_name(inspect) == name;
         let found = self.containers.iter().find(|(_, inspect)| named(inspect));
         found
             .unwrap_or_else(|| panic!("no container {name}"))
@@ -136,7 +154,7 @@ impl World {
         let mut names: Vec<String> = self
             .containers
             .values()
-            .map(|inspect| inspect["Name"].as_str().unwrap()[1..].to_owned())
+            .map(|inspect| bare_name(inspect).to_owned())
             .collect();
         names.sort();
         names
@@ -163,8 +181,7 @@ impl World {
     }
 
     pub fn put(&mut self, name: &str, change: impl FnOnce(&mut Value)) -> String {
-        self.made += 1;
-        let id = format!("{:064x}", 0xc000 + self.made);
+        let id = self.new_id();
         let mut inspect: Value = serde_json::from_str(TEMPLATE).unwrap();
         inspect["Id"] = json!(id);
         inspect["Name"] = json!(format!("/{name}"));
@@ -175,8 +192,21 @@ impl World {
         id
     }
 
+    fn new_id(&mut self) -> String {
+        self.made += 1;
+        format!("{:064x}", 0xc000 + self.made)
+    }
+
+    fn root(&self) -> String {
+        match (self.is_podman, self.shares_ids) {
+            (true, _) => podman::STORAGE.to_owned(),
+            (false, true) => "/var/lib/docker".to_owned(),
+            (false, false) => format!("/var/lib/docker/{REMAP}.{REMAP}"),
+        }
+    }
+
     pub fn put_volume(&mut self, name: &str) {
-        let place = format!("/var/lib/docker/{REMAP}.{REMAP}/volumes/{name}/_data");
+        let place = format!("{}/volumes/{name}/_data", self.root());
         self.made += 1;
         let volume = json!({
             "Name": name, "Driver": "local", "Mountpoint": place, "Scope": "local",
@@ -208,15 +238,14 @@ impl World {
                     }),
                 )
             }
-            ("GET", ["libpod", "info"]) => (
-                200,
-                json!({ "store": { "graphRoot": "/var/lib/containers/storage" } }),
-            ),
+            ("GET", ["libpod", "info"]) => {
+                (200, json!({ "store": { "graphRoot": podman::STORAGE } }))
+            }
             ("GET", ["libpod", "networks", "json"]) => {
-                let networks = self
-                    .networks
-                    .iter()
-                    .map(|(name, id)| json!({ "id": id, "name": name, "driver": "bridge" }));
+                let networks = self.networks.iter().map(|(name, id)| {
+                    let labels = self.network_labels.get(id);
+                    json!({ "id": id, "name": name, "driver": "bridge", "labels": labels })
+                });
                 (200, networks.collect())
             }
             ("GET", ["libpod", "containers", id, "json"]) => match self.containers.get(*id) {
@@ -224,13 +253,22 @@ impl World {
                 None => missing(id),
             },
             ("POST", ["libpod", "containers", "create"]) => {
-                let id = self.put(body["name"].as_str().unwrap(), |_| {});
+                let id = self.new_id();
+                let mut inspect = podman::created(&id, body, &self.networks, &self.image_labels);
+                if let Some((place, value)) = self.spoil.clone() {
+                    *inspect.pointer_mut(place).unwrap() = value;
+                }
+                self.containers.insert(id.clone(), inspect);
                 (201, json!({ "Id": id, "Warnings": [] }))
             }
             ("POST", ["libpod", "containers", id, "init"]) => {
-                let started_early = self.started_early;
-                set_running(self.containers.get_mut(*id).unwrap(), started_early, 0);
-                (if started_early { 304 } else { 204 }, Value::Null)
+                let inspect = self.containers.get_mut(*id).unwrap();
+                podman::prepare(&self.base, inspect);
+                if self.started_early {
+                    set_running(inspect, true, 0);
+                    return (304, Value::Null);
+                }
+                (204, Value::Null)
             }
             ("POST", ["images", "create"]) => {
                 let lines = self.pull.iter().map(|line| format!("{line}\n"));
@@ -240,8 +278,11 @@ impl World {
                 200,
                 json!({
                     "Driver": "overlay2",
-                    "DockerRootDir": format!("/var/lib/docker/{REMAP}.{REMAP}"),
-                    "SecurityOptions": ["name=seccomp,profile=builtin", "name=userns"],
+                    "DockerRootDir": self.root(),
+                    "SecurityOptions": match self.is_podman || self.shares_ids {
+                        true => json!(["name=seccomp,profile=builtin"]),
+                        false => json!(["name=seccomp,profile=builtin", "name=userns"]),
+                    },
                     "CgroupVersion": "2", "CgroupDriver": "systemd", "MemTotal": 8_000_000_000_i64,
                     "RegistryConfig": self.registries,
                 }),
@@ -249,7 +290,7 @@ impl World {
             ("GET", ["containers", "json"]) => {
                 let listed = self.containers.iter().map(|(id, inspect)| {
                     json!({
-                        "Id": id, "Names": [inspect["Name"]], "Created": 1,
+                        "Id": id, "Names": [format!("/{}", bare_name(inspect))], "Created": 1,
                         "State": inspect["State"]["Status"],
                     })
                 });
@@ -263,18 +304,33 @@ impl World {
             }
             ("POST", ["volumes", "create"]) => {
                 let name = body["Name"].as_str().unwrap().to_owned();
-                if !self.volumes.contains_key(&name) {
-                    self.put_volume(&name);
+                if let Some(there) = self.volumes.get(&name) {
+                    let mut there = there.clone();
+                    if !self.is_podman {
+                        there["Labels"] = Value::Null;
+                    }
+                    return (201, there);
                 }
-                (201, self.volumes[&name].clone())
+                self.put_volume(&name);
+                let made = self.volumes.get_mut(&name).unwrap();
+                made["Labels"] = body["Labels"].clone();
+                (201, made.clone())
             }
+            ("GET", ["volumes", name]) => match self.volumes.get(*name) {
+                Some(volume) => (200, volume.clone()),
+                None => missing(name),
+            },
             ("DELETE", ["volumes", name]) => match self.volumes.remove(*name) {
                 Some(_) => (204, Value::Null),
                 None => missing(name),
             },
             ("GET", ["networks"]) => {
                 let networks = self.networks.iter().map(|(name, id)| {
-                    json!({ "Id": id, "Name": name, "Driver": "bridge", "Internal": false })
+                    let labels = self.network_labels.get(id);
+                    json!({
+                        "Id": id, "Name": name, "Driver": "bridge", "Internal": false,
+                        "Labels": labels,
+                    })
                 });
                 (200, networks.collect())
             }
@@ -282,7 +338,12 @@ impl World {
                 self.made += 1;
                 let id = format!("{:064x}", 0xe000 + self.made);
                 let name = body["Name"].as_str().unwrap().to_owned();
+                if self.networks.contains_key(&name) {
+                    return (409, json!({ "message": "the network is there" }));
+                }
                 self.networks.insert(name, id.clone());
+                self.network_labels
+                    .insert(id.clone(), body["Labels"].clone());
                 (201, json!({ "Id": id, "Warning": "" }))
             }
             ("DELETE", ["networks", id]) => {
@@ -328,17 +389,33 @@ impl World {
         let Some(inspect) = self.containers.get_mut(id) else {
             return missing(id);
         };
+        let call = rest.first().copied().unwrap_or("remove");
+        let refused = (call, bare_name(inspect).to_owned());
+        if method != "GET" && self.refusing.as_ref() == Some(&refused) {
+            return (500, json!({ "message": format!("{call} is not done") }));
+        }
         let running = inspect["State"]["Running"] == true;
+        let is_paused = inspect["State"]["Paused"] == true;
+        let is_prepared = inspect["State"]["Status"] == "initialized";
         match (method, rest) {
             ("GET", ["json"]) => return (200, inspect.clone()),
+            ("GET", ["logs"]) => return (200, json!("")),
+            ("POST", ["unpause"]) if is_paused => set_running(inspect, true, 0),
+            ("POST" | "DELETE", ["start" | "stop"] | []) if is_paused && self.is_podman => {
+                return (500, json!({ "message": "the container is paused" }));
+            }
             ("POST", ["start"]) if running => return (304, Value::Null),
-            ("POST", ["stop"]) if !running => return (304, Value::Null),
+            ("POST", ["stop"]) if inspect["State"]["Status"] == "created" => {}
+            ("POST", ["stop"]) if !running && !is_prepared => return (304, Value::Null),
             ("POST", ["start" | "restart"]) => {
                 let fails = crashing.is_some_and(|image| inspect["Image"] == image);
                 set_running(inspect, !fails, i64::from(fails));
             }
             ("POST", ["stop"]) => set_running(inspect, false, 0),
-            ("POST", ["rename"]) => inspect["Name"] = json!(format!("/{}", query["name"])),
+            ("POST", ["rename"]) => {
+                let slash = if self.is_podman { "" } else { "/" };
+                inspect["Name"] = json!(format!("{slash}{}", query["name"]));
+            }
             ("DELETE", []) if running => {
                 return (409, json!({ "message": "the container is running" }));
             }
@@ -383,7 +460,9 @@ impl World {
                 every[label] = value.clone();
             }
             inspect["Config"]["Labels"] = every;
-            inspect["Config"]["Env"] = body["Env"].clone();
+            let mut variables = vec![json!(PATH)];
+            variables.extend(body["Env"].as_array().unwrap().iter().cloned());
+            inspect["Config"]["Env"] = json!(variables);
             let mounts = host["Mounts"].as_array().unwrap().iter();
             inspect["Mounts"] = mounts.map(mounted).collect();
             let wanted = body["NetworkingConfig"]["EndpointsConfig"].as_object();
@@ -431,8 +510,13 @@ pub fn mounted(asked: &Value) -> Value {
 
 pub fn set_running(inspect: &mut Value, running: bool, code: i64) {
     inspect["State"]["Running"] = json!(running);
+    inspect["State"]["Paused"] = json!(false);
     inspect["State"]["Status"] = json!(if running { "running" } else { "exited" });
     inspect["State"]["ExitCode"] = json!(code);
+}
+
+fn bare_name(inspect: &Value) -> &str {
+    inspect["Name"].as_str().unwrap().trim_start_matches('/')
 }
 
 fn missing(what: &str) -> Answer {

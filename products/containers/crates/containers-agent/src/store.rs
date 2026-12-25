@@ -22,6 +22,7 @@ pub const ROOT: &str = "/var/lib/keel-containers";
 pub(crate) const CONTAINERS: &str = "containers";
 pub(crate) const OPERATIONS: &str = "ops";
 pub(crate) const FILES: &str = "files";
+pub(crate) const LEADS: &str = "leads";
 
 const OPEN_WAIT: Duration = Duration::from_secs(10);
 
@@ -105,6 +106,7 @@ impl Store {
         guard.holds(self)?;
         self.root.clear_staged()?;
         self.dir(CONTAINERS)?.clear_staged()?;
+        self.drop_left_leads()?;
         Ok(Cleaned {
             operations: self.operations().clean(guard, now)?,
             files: self.files().clean(guard)?,
@@ -125,7 +127,7 @@ impl Store {
 
     fn prepare(&self) -> Result<(), Error> {
         let mut is_ready = true;
-        for name in [CONTAINERS, OPERATIONS, FILES] {
+        for name in [CONTAINERS, OPERATIONS, FILES, LEADS] {
             match self.root.child(name)? {
                 Some(dir) => drop(dir.private()?),
                 None => is_ready = false,
@@ -149,7 +151,7 @@ impl Store {
                 stored::save(&self.root, containers::NEXT, &containers::Next::default())?;
             }
         }
-        for name in [OPERATIONS, FILES, CONTAINERS] {
+        for name in [OPERATIONS, FILES, LEADS, CONTAINERS] {
             self.root.ensure_private(name)?;
         }
         Ok(())

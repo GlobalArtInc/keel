@@ -22,6 +22,10 @@ pub trait System: Send + Sync {
         Ok(false)
     }
 
+    fn is_engine_on(&self, _engine: Kind) -> Result<bool, String> {
+        Err("nobody asks systemd about the engine".to_owned())
+    }
+
     fn is_going_down(&self, _engine: Kind) -> Result<bool, String> {
         Ok(false)
     }

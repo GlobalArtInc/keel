@@ -188,6 +188,7 @@ fn a_status_becomes_its_error_and_a_repeated_start_is_no_error() {
         raw("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 900\r\n\r\nhalf"),
         raw("HTTP/1.1 304 Not Modified\r\n\r\n"),
         raw("HTTP/1.1 204 No Content\r\n\r\n"),
+        raw("HTTP/1.1 204 No Content\r\n\r\n"),
     ]);
     let containers = engine.containers(QUICK);
     let said = |text: &str| text.to_owned();
@@ -221,6 +222,7 @@ fn a_status_becomes_its_error_and_a_repeated_start_is_no_error() {
         containers.stop(ID, Duration::from_millis(1500)),
         Ok(Change::Done)
     );
+    assert_eq!(containers.unpause(ID), Ok(()));
     for _ in 0..5 {
         fake.request();
     }
@@ -229,6 +231,8 @@ fn a_status_becomes_its_error_and_a_repeated_start_is_no_error() {
         "POST /v1.51/containers/{ID}/stop?t=2 HTTP/1.1\r\n"
     )));
     assert!(stop.ends_with("Content-Length: 0\r\n\r\n"));
+    let unpause = format!("POST /v1.51/containers/{ID}/unpause HTTP/1.1\r\n");
+    assert!(fake.request().starts_with(&unpause));
 }
 
 #[test]

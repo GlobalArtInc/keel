@@ -265,7 +265,7 @@ print(" ".join(siblings))
 }
 shared_modules="keel-import"
 shared_bundles="keel-bin keel-dns keel-panel"
-keel_free="keel-containers-agent keel-containers-compose keel-containers-engine keel-containers-rules"
+keel_free="keel-containers-agent keel-containers-compose keel-containers-engine keel-containers-registry keel-containers-rules"
 for product in $products; do
   if grep -qx "$product" <<<"${shared_modules// /$'\n'}"; then
     direct=$(cargo tree -p "$product" --all-features -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | sort -u | tr '\n' ' ')

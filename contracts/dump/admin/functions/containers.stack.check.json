@@ -1,0 +1,413 @@
+{
+  "keel": 1,
+  "name": "containers.stack.check",
+  "module": "containers_stack",
+  "kind": "action",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "containers.stack.manage"
+  },
+  "key": "stack",
+  "params": {
+    "title": "ContainersStackDraft",
+    "type": "object",
+    "properties": {
+      "server": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 63
+      },
+      "file": {
+        "type": "string",
+        "x-keel": {
+          "secret": true
+        }
+      },
+      "variables": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersStackVariableGiven"
+        },
+        "maxItems": 512,
+        "x-keel": {
+          "secret": true
+        }
+      },
+      "files": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersStackFileGiven"
+        },
+        "maxItems": 64,
+        "x-keel": {
+          "secret": true
+        }
+      },
+      "stack": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "server",
+      "name",
+      "file",
+      "variables",
+      "files"
+    ],
+    "$defs": {
+      "ContainersStackVariableGiven": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Secret"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "secret": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "secret"
+        ]
+      },
+      "Secret": {
+        "type": "string",
+        "writeOnly": true
+      },
+      "ContainersStackFileGiven": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "content": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Secret"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "secret": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "secret"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "ContainersStackChecked",
+    "type": "object",
+    "properties": {
+      "applicable": {
+        "type": "boolean"
+      },
+      "refusals": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersStackRefusal"
+        }
+      },
+      "services": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersStackService"
+        }
+      },
+      "missingVariables": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "missingFiles": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersStackNote"
+        }
+      },
+      "changes": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "$ref": "#/$defs/ContainersStackChange"
+        }
+      },
+      "changesUnknown": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "applicable",
+      "refusals",
+      "services",
+      "missingVariables",
+      "missingFiles",
+      "notes",
+      "changesUnknown"
+    ],
+    "$defs": {
+      "ContainersStackRefusal": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "line": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "column": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "key": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "line",
+          "column",
+          "key",
+          "params"
+        ]
+      },
+      "ContainersStackService": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "container": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ContainersStackPort"
+            }
+          },
+          "volumes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ContainersStackMount"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "container",
+          "image",
+          "ports",
+          "volumes"
+        ]
+      },
+      "ContainersStackPort": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "published": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "target": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "protocol": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "protocol"
+        ]
+      },
+      "ContainersStackMount": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "readOnly": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "source",
+          "target",
+          "readOnly"
+        ]
+      },
+      "ContainersStackNote": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "column": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "key",
+          "line",
+          "column"
+        ]
+      },
+      "ContainersStackChange": {
+        "type": "object",
+        "properties": {
+          "thing": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ContainersStackChangeReason"
+            }
+          }
+        },
+        "required": [
+          "thing",
+          "action",
+          "name",
+          "reasons"
+        ]
+      },
+      "ContainersStackChangeReason": {
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "was": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "now": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "field",
+          "hidden"
+        ]
+      }
+    }
+  }
+}

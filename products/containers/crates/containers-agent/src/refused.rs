@@ -11,6 +11,8 @@ use crate::error::Error;
 use crate::operations::Failure;
 use crate::secrets::Secrets;
 
+const BUSY: &str = "containers.failed.busy";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Refused {
     #[serde(flatten)]
@@ -55,6 +57,22 @@ impl Refused {
 
     pub fn is_passing(&self) -> bool {
         self.is_passing
+    }
+
+    pub(crate) fn is_busy(&self) -> bool {
+        self.key() == BUSY
+    }
+
+    pub(crate) fn passing(self) -> Self {
+        Self {
+            is_passing: true,
+            ..self
+        }
+    }
+
+    pub(crate) fn without_message(mut self) -> Self {
+        self.failure.forget("message");
+        self
     }
 
     pub(crate) fn failure(&self) -> Failure {
@@ -157,7 +175,7 @@ impl From<EngineError> for Refused {
 impl From<Error> for Refused {
     fn from(error: Error) -> Self {
         let key = match &error {
-            Error::Busy => "containers.failed.busy",
+            Error::Busy => BUSY,
             Error::BrokenRecord { .. } => "containers.failed.broken_record",
             Error::NoRoom { .. } => "containers.failed.no_room",
             Error::Open { .. } => "containers.failed.open_folder",

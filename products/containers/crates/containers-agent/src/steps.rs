@@ -13,7 +13,9 @@ use keel_containers_rules::taint::Seen;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::changes::{in_progress, kind as kind_of, remove, stop};
+use crate::changes::{
+    clear, in_progress, is_gone_when_stopped, kind as kind_of, remove, stop, unpause,
+};
 use crate::containers::{ContainerRecord, Former, Made, Number, Numbered, Pending, Want};
 use crate::create::{NewFile, engine_name, name_is_free, secrets_of};
 use crate::error::Error;
@@ -21,7 +23,8 @@ use crate::files::{HeldFile, Owner};
 use crate::keys::Mark;
 use crate::lock::Guard;
 use crate::look::{Look, Watched, ids_of};
-use crate::operations::{Done, Failure, Operation, Outcome};
+use crate::mounts::volumes_of;
+use crate::operations::{Done, Failure, Operation, Outcome, seconds};
 use crate::refused::Refused;
 use crate::secrets::Secrets;
 use crate::server::{CHANGING, Held, READING, Server};
@@ -29,6 +32,8 @@ use crate::store::Entry;
 
 const HEALTHY_FOR: Duration = Duration::from_secs(60);
 const MOST_PATIENCE: Duration = Duration::from_secs(15 * 60);
+const DESCRIBED_WITHIN: Duration = Duration::from_secs(60);
+const LOOK_AGAIN: Duration = Duration::from_secs(5);
 const USUAL_GRACE: u64 = 10;
 const MOST_GRACE: u64 = 600;
 const NANO: u64 = 1_000_000_000;
@@ -182,6 +187,12 @@ impl Change {
     }
 }
 
+#[derive(Default)]
+struct Given<'a> {
+    spec: Option<&'a Spec>,
+    secrets: Secrets,
+}
+
 struct Underway {
     change: Change,
     number: Number,
@@ -237,6 +248,14 @@ impl Underway {
         Ok(bound.map(|bound| bound.id.as_str()))
     }
 
+    fn successor_in<'a>(&self, look: &'a Look) -> Result<Option<&'a Watched>, Refused> {
+        let made = self.successor()?;
+        let bound = made.bound.as_ref().map(|bound| bound.id.as_str());
+        Ok(look.containers.iter().find(|one| {
+            bound == Some(one.seen.id.as_str()) || one.seen.name == made.engine_name.as_str()
+        }))
+    }
+
     fn bind(&mut self, made: Made) {
         match self.change {
             Change::Update | Change::Recreate => self.pending.next = Some(made),
@@ -251,64 +270,57 @@ pub(crate) fn goes_on(operation: &Operation) -> bool {
     Change::of(operation).is_some() && operation.step.is_some()
 }
 
-pub(crate) fn is_driven(operation: &Operation) -> bool {
-    matches!(
-        Step::of(operation),
-        Ok(Step::Stop | Step::Rename | Step::Create | Step::Start)
-    )
-}
-
 fn broken() -> Refused {
     Refused::new("containers.failed.state").with("message", "the change has lost its containers")
 }
 
 impl Server {
     pub fn update_start(&self, request: &UpdateStart) -> Result<Progress, Refused> {
-        self.change(Change::Update, &request.op, request, |held| {
-            let look = &held.look;
-            let old = self.own(look, &request.id, Change::Update)?;
+        let (op, given) = (&request.op, Given::default());
+        self.change(Change::Update, op, request, &given, |held| {
+            let old = self.own(&held.look, &request.id, Change::Update)?;
             let mut spec = known_spec(&old.made.spec, &old.container.inspect.raw)?;
             spec.image = Image {
                 reference: request.reference.clone().unwrap_or(spec.image.reference),
                 digest: Some(request.digest.clone()),
             };
-            self.replace(
-                held,
-                &old,
-                spec,
-                &old.made.files,
-                &request.op,
-                Change::Update,
-            )
+            let secrets = Secrets::of(&spec);
+            self.replace(held, &old, &spec, &old.made.files, op, Change::Update)
+                .map_err(|refused| refused.hiding(&secrets))
         })
     }
 
     pub fn recreate(&self, request: &Recreate) -> Result<Progress, Refused> {
-        let secrets = secrets_of(&request.spec, &request.files);
-        let changed = self.change(Change::Recreate, &request.op, request, |held| {
+        let (op, spec) = (&request.op, &request.spec);
+        let given = Given {
+            spec: Some(spec),
+            secrets: secrets_of(spec, &request.files),
+        };
+        self.change(Change::Recreate, op, request, &given, |held| {
             let look = &held.look;
             let old = self.own(look, &request.id, Change::Recreate)?;
             let (number, record) = (old.entry.number, &old.entry.container);
             if !request.files.is_empty() {
                 self.may_change(look, &Owner::Container(number), Wanted::FilePut)?;
             }
-            let files = self.put_files(held, number, record, &request.spec, &request.files)?;
-            let (spec, op) = (request.spec.clone(), &request.op);
+            let files = self.put_files(held, number, record, spec, &request.files)?;
             self.replace(held, &old, spec, &files, op, Change::Recreate)
-        });
-        changed.map_err(|refused| refused.hiding(&secrets))
+        })
     }
 
     pub fn adopt(&self, request: &Adopt) -> Result<Progress, Refused> {
-        let secrets = secrets_of(&request.spec, &request.files);
-        let changed = self.change(Change::Adopt, &request.op, request, |held| {
+        let given = Given {
+            spec: Some(&request.spec),
+            secrets: secrets_of(&request.spec, &request.files),
+        };
+        self.change(Change::Adopt, &request.op, request, &given, |held| {
             self.take(held, request)
-        });
-        changed.map_err(|refused| refused.hiding(&secrets))
+        })
     }
 
     pub fn update_revert(&self, request: &UpdateRevert) -> Result<Progress, Refused> {
-        self.change(Change::Revert, &request.op, request, |held| {
+        let (op, given) = (&request.op, Given::default());
+        self.change(Change::Revert, op, request, &given, |held| {
             let look = &held.look;
             let Old {
                 container, entry, ..
@@ -330,19 +342,45 @@ impl Server {
             )?;
             let mut record = entry.container.clone();
             record.pending = Some(Pending {
-                operation: request.op.clone(),
+                operation: op.clone(),
                 next: None,
                 former: None,
                 was_running: container.is_running(),
             });
             let containers = self.store.containers();
             containers.save(&held.guard, entry.number, &record)?;
-            Ok((entry.number, None))
+            Ok(entry.number)
         })
     }
 
     pub fn advance(&self, op: &OperationId, now: SystemTime) -> Result<Progress, Refused> {
-        self.advance_with(op, now, None)
+        match self.advance_unled(op, now)? {
+            Some(progress) => Ok(progress),
+            None => self.standing(op),
+        }
+    }
+
+    pub(crate) fn advance_unled(
+        &self,
+        op: &OperationId,
+        now: SystemTime,
+    ) -> Result<Option<Progress>, Refused> {
+        match self.store.lead(op)? {
+            Some(_lead) => self.advance_with(op, now, &Given::default()).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) fn check_anew(&self, guard: &Guard<'_>, now: SystemTime) -> Result<(), Refused> {
+        let operations = self.store.operations();
+        for op in self.unfinished_changes()? {
+            let operation = operations.get(&op)?;
+            let is_checked = |one: &Operation| matches!(Step::of(one), Ok(Step::Check));
+            if operation.as_ref().is_some_and(is_checked) && !self.is_led(&op) {
+                self.go(guard, &op, Step::Start, now)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn unfinished_changes(&self) -> Result<Vec<OperationId>, Refused> {
@@ -365,21 +403,9 @@ impl Server {
     pub fn settle(&self) -> Result<(), Refused> {
         let held = self.hold()?;
         for entry in &held.look.records {
-            let Some(pending) = &entry.container.pending else {
-                continue;
-            };
-            let operation = self.store.operations().get(&pending.operation)?;
-            if operation.is_some_and(|operation| operation.outcome.is_none()) {
-                continue;
-            }
-            let made = &entry.container.current;
-            if made.bound.is_none() && pending.former.is_none() {
-                if let Some(id) = self.id_of(&held.look, made.engine_name.as_str())? {
-                    remove(&held.look, &id)?;
-                }
-                self.store.containers().remove(&held.guard, entry.number)?;
-            } else {
-                self.forget_change(&held, entry)?;
+            if let Err(refused) = self.settle_one(&held, entry) {
+                let number = entry.number.get();
+                tracing::warn!(number, %refused, "a change is not cleaned up yet");
             }
         }
         let (volumes, networks) = (&held.look.volumes, &held.look.networks);
@@ -389,26 +415,61 @@ impl Server {
         Ok(())
     }
 
+    pub(crate) fn settle_one(&self, held: &Held<'_>, entry: &Numbered) -> Result<(), Refused> {
+        let Some(pending) = &entry.container.pending else {
+            return Ok(());
+        };
+        let operation = self.store.operations().get(&pending.operation)?;
+        if operation.is_some_and(|operation| operation.outcome.is_none()) {
+            return Ok(());
+        }
+        let made = &entry.container.current;
+        if made.bound.is_some() || pending.former.is_some() {
+            return self.forget_change(held, entry);
+        }
+        if let Some(id) = self.id_of(&held.look, made.engine_name.as_str())? {
+            clear(&held.look, &id)?;
+        }
+        self.store.containers().remove(&held.guard, entry.number)?;
+        Ok(())
+    }
+
     fn change<R: Serialize>(
         &self,
         change: Change,
         op: &OperationId,
         request: &R,
-        prepare: impl FnOnce(&Held<'_>) -> Result<(Number, Option<Spec>), Refused>,
+        given: &Given<'_>,
+        prepare: impl FnOnce(&Held<'_>) -> Result<Number, Refused>,
     ) -> Result<Progress, Refused> {
         let args = self.args(request)?;
         let kind = kind_of(change.text())?;
-        let spec = match self.begin_change(op, &kind, &args, prepare)? {
-            Some(spec) => spec,
-            None => return self.advance(op, SystemTime::now()),
+        let Some(_lead) = self.store.lead(op)? else {
+            self.store.operations().earlier(op, &kind, &args)?;
+            return self.standing(op);
         };
+        self.begin_change(op, &kind, &args, &given.secrets, prepare)
+            .map_err(|refused| refused.hiding(&given.secrets))?;
         loop {
-            let progress = self.advance_with(op, SystemTime::now(), spec.as_ref())?;
-            match progress {
+            match self.advance_with(op, SystemTime::now(), given)? {
                 Progress::Going { step } if !step.is_undoing() && step != Step::Check => {}
                 other => return Ok(other),
             }
         }
+    }
+
+    fn standing(&self, op: &OperationId) -> Result<Progress, Refused> {
+        let Some(operation) = self.store.operations().get(op)? else {
+            return Ok(Progress::Going { step: Step::Stop });
+        };
+        if let Some(outcome) = operation.outcome {
+            return Ok(Progress::Finished(outcome));
+        }
+        let step = match (Change::of(&operation), &operation.step) {
+            (Some(_), None) => Step::Stop,
+            _ => Step::of(&operation)?,
+        };
+        Ok(Progress::Going { step })
     }
 
     fn begin_change(
@@ -416,14 +477,15 @@ impl Server {
         op: &OperationId,
         kind: &Name,
         args: &Mark,
-        prepare: impl FnOnce(&Held<'_>) -> Result<(Number, Option<Spec>), Refused>,
-    ) -> Result<Option<Option<Spec>>, Refused> {
+        secrets: &Secrets,
+        prepare: impl FnOnce(&Held<'_>) -> Result<Number, Refused>,
+    ) -> Result<(), Refused> {
         let guard = self.lock()?;
         let operations = self.store.operations();
         if let Some(earlier) = operations.earlier(op, kind, args)?
             && (earlier.outcome.is_some() || earlier.step.is_some())
         {
-            return Ok(None);
+            return Ok(());
         }
         let held = self.held(guard)?;
         operations.begin(&held.guard, op, kind, args, SystemTime::now())?;
@@ -434,11 +496,11 @@ impl Server {
             self.forget_change(&held, entry)?;
         }
         let held = self.held(held.guard)?;
-        match prepare(&held) {
-            Ok((number, spec)) => {
+        match prepare(&held).map_err(|refused| refused.hiding(secrets)) {
+            Ok(number) => {
                 let (step, now) = (Step::Stop.name()?, SystemTime::now());
                 operations.step(&held.guard, op, &step, Some(number), now)?;
-                Ok(Some(spec))
+                Ok(())
             }
             Err(refused) => {
                 self.finish(&held.guard, op, Err(refused.clone()))?;
@@ -492,18 +554,18 @@ impl Server {
         &self,
         held: &Held<'_>,
         old: &Old<'_>,
-        spec: Spec,
+        spec: &Spec,
         files: &[HeldFile],
         op: &OperationId,
         change: Change,
-    ) -> Result<(Number, Option<Spec>), Refused> {
+    ) -> Result<Number, Refused> {
         let look = &held.look;
         let Old {
             container, entry, ..
         } = old;
         let image = self.image(look, &spec.image)?;
         let ids = self.recorded_ids(&entry.container)?;
-        let ready = self.ready(look, &spec, op, &image, ids, files)?;
+        let ready = self.ready(look, spec, op, &image, ids, files)?;
         name_is_free(look, ready.engine_name())?;
         gate::allowed(
             change.wanted(&ready.target),
@@ -519,6 +581,7 @@ impl Server {
                 image: ready.digest.clone(),
                 spec: ready.recorded_spec(),
                 files: files.to_vec(),
+                published: ready.published(),
                 bound: None,
             }),
             former: None,
@@ -526,10 +589,10 @@ impl Server {
         });
         let containers = self.store.containers();
         containers.save(&held.guard, entry.number, &record)?;
-        Ok((entry.number, Some(spec)))
+        Ok(entry.number)
     }
 
-    fn take(&self, held: &Held<'_>, request: &Adopt) -> Result<(Number, Option<Spec>), Refused> {
+    fn take(&self, held: &Held<'_>, request: &Adopt) -> Result<Number, Refused> {
         let look = &held.look;
         let container = look.expect(request.id.as_str())?;
         self.is_at_rest(look, container)?;
@@ -543,8 +606,14 @@ impl Server {
                 &look.facts.bounds,
             )?;
         }
+        if is_gone_when_stopped(container) {
+            return Err(Refused::new("containers.failed.auto_remove")
+                .with("container", &container.seen.name));
+        }
+        let inspect = &container.inspect.raw;
+        self.nothing_is_left_behind(inspect, &request.spec)?;
         let keeps_data = !request.spec.volumes.is_empty() || !request.spec.folders.is_empty();
-        if keeps_data && !ids_of(&container.inspect.raw).is_empty() {
+        if keeps_data && !ids_of(inspect).is_empty() {
             return Err(Refused::new("containers.failed.other_user_numbers"));
         }
         let refusals = request.spec.check_before_resolving(&self.policy);
@@ -565,6 +634,7 @@ impl Server {
                 image: image.digest.clone(),
                 spec: request.spec.without_secrets(),
                 files: Vec::new(),
+                published: self.published(&request.spec.ports),
                 bound: None,
             },
             previous: None,
@@ -574,6 +644,7 @@ impl Server {
                 former: Some(Former {
                     id: request.id.clone(),
                     name: engine_name(&container.seen.name)?,
+                    volumes: volumes_of(&self.mounts(inspect)),
                 }),
                 was_running: container.is_running(),
             }),
@@ -594,13 +665,16 @@ impl Server {
                 )?;
                 record.current.files = files;
                 record.current.spec = ready.recorded_spec();
+                record.current.published = ready.published();
                 Ok(containers.save(&held.guard, number, &record)?)
             });
         if let Err(refused) = taken {
-            containers.remove(&held.guard, number)?;
+            if let Err(error) = containers.remove(&held.guard, number) {
+                tracing::warn!(number = number.get(), %error, "a record is left");
+            }
             return Err(refused);
         }
-        Ok((number, Some(request.spec.clone())))
+        Ok(number)
     }
 
     fn recorded_ids(&self, record: &ContainerRecord) -> Result<Option<ContainerIds>, Refused> {
@@ -634,7 +708,7 @@ impl Server {
         &self,
         op: &OperationId,
         now: SystemTime,
-        spec: Option<&Spec>,
+        given: &Given<'_>,
     ) -> Result<Progress, Refused> {
         let operation = self
             .store
@@ -645,23 +719,66 @@ impl Server {
             return Ok(Progress::Finished(outcome));
         }
         let step = Step::of(&operation)?;
-        match self.act(&operation, step, now, spec) {
-            Err(refused) if refused.is_passing() => Err(refused),
-            Err(refused) => {
-                let guard = self.lock()?;
-                if self.has_moved(op, step)? {
-                    return Ok(Progress::Going { step });
-                }
-                self.turn_back(&guard, &operation, step, &refused, now)
-            }
-            done => done,
+        let refused = match self.act(&operation, step, now, given.spec) {
+            Ok(progress) => return Ok(progress),
+            Err(refused) => self.hide(&operation, refused.hiding(&given.secrets)),
+        };
+        if refused.is_passing() {
+            return Err(refused);
+        }
+        if step.is_undoing() {
+            tracing::error!(%op, step = step.text(), %refused, "a step back is not made");
+        }
+        if matches!(step, Step::Commit | Step::UndoStop | Step::UndoRemove) {
+            self.show_stuck(op, &refused);
+            return Err(refused);
+        }
+        self.turn_back(&self.lock()?, &operation, step, &refused, now)
+    }
+
+    fn show_stuck(&self, op: &OperationId, refused: &Refused) {
+        let shown = self.lock().and_then(|guard| {
+            let operations = self.store.operations();
+            Ok(operations.mark_stuck(&guard, op, refused.failure())?)
+        });
+        if let Err(error) = shown {
+            tracing::warn!(%op, %error, "the reason an operation is stuck is only in the log");
         }
     }
 
-    fn has_moved(&self, op: &OperationId, step: Step) -> Result<bool, Refused> {
-        let operation = self.store.operations().get(op)?;
-        let operation = operation.ok_or_else(|| Error::UnknownOperation(op.clone()))?;
-        Ok(operation.outcome.is_some() || Step::of(&operation)? != step)
+    fn hide(&self, operation: &Operation, refused: Refused) -> Refused {
+        if !refused.params().contains_key("message") {
+            return refused;
+        }
+        match self.secrets_in(operation) {
+            Ok(secrets) => refused.hiding(&secrets),
+            Err(error) => {
+                tracing::warn!(op = %operation.id, why = error.key(), "the words of the engine are not kept");
+                refused.without_message()
+            }
+        }
+    }
+
+    fn secrets_in(&self, operation: &Operation) -> Result<Secrets, Refused> {
+        let record = self.underway(operation)?.record;
+        let mut secrets = Secrets::default();
+        for made in record.all_made() {
+            let variables = made.spec.variables.iter();
+            let secret: Vec<&str> = variables
+                .filter(|variable| variable.is_secret())
+                .map(|variable| variable.name().as_str())
+                .collect();
+            let Some(bound) = made.bound.as_ref().filter(|_| !secret.is_empty()) else {
+                continue;
+            };
+            let client = self.connect()?;
+            let inspect = client.containers(READING).inspect(bound.id.as_str())?;
+            secrets = secret
+                .into_iter()
+                .filter_map(|name| value_in(&inspect.raw, name))
+                .fold(secrets, Secrets::and);
+        }
+        Ok(secrets)
     }
 
     fn act(
@@ -676,13 +793,13 @@ impl Server {
             Step::Check => self.check_new(operation, now),
             Step::UndoStop => self.stop_new(operation, now),
             _ => {
-                let held = self.hold()?;
-                if self.has_moved(&operation.id, step)? {
-                    return Ok(Progress::Going { step });
-                }
+                let held = self.hold().map_err(|refused| match step.is_undoing() {
+                    true => refused.passing(),
+                    false => refused,
+                })?;
                 match step {
                     Step::Rename => self.park(&held, operation, now),
-                    Step::Create => self.create_next(&held, operation, now, spec),
+                    Step::Create => self.create_next(held, operation, now, spec),
                     Step::Start => self.start_new(&held, operation, now),
                     Step::Commit => self.commit(&held, operation, now),
                     Step::UndoRemove => self.remove_new(&held, operation, now),
@@ -718,16 +835,9 @@ impl Server {
         let next = match step {
             Step::Stop | Step::Rename | Step::Create => Step::UndoRemove,
             Step::Start | Step::Check => Step::UndoStop,
-            Step::Commit => return Err(refused.clone()),
-            Step::UndoStop | Step::UndoRemove | Step::UndoRename | Step::UndoStart => {
-                tracing::error!(op = %operation.id, step = step.text(), %refused, "a step back is not made");
-                match step {
-                    Step::UndoStop => Step::UndoRemove,
-                    Step::UndoRemove => Step::UndoRename,
-                    Step::UndoRename => Step::UndoStart,
-                    _ => return self.give_up(guard, operation, refused, now),
-                }
-            }
+            Step::UndoRename => Step::UndoStart,
+            Step::UndoStart => return self.give_up(guard, operation, refused, now),
+            Step::Commit | Step::UndoStop | Step::UndoRemove => return Err(refused.clone()),
         };
         let cause = refused.failure();
         operations.turn_back(guard, &operation.id, &next.name()?, cause, now)?;
@@ -789,21 +899,16 @@ impl Server {
         if container.is_running() {
             stop(&look, &replaced.id, grace_of(&container.inspect.raw))?;
         }
-        self.move_on(operation, Step::Stop, Step::Rename, now)
+        self.move_on(operation, Step::Rename, now)
     }
 
     fn move_on(
         &self,
         operation: &Operation,
-        from: Step,
         to: Step,
         now: SystemTime,
     ) -> Result<Progress, Refused> {
-        let guard = self.lock()?;
-        if self.has_moved(&operation.id, from)? {
-            return Ok(Progress::Going { step: to });
-        }
-        self.go(&guard, &operation.id, to, now)
+        self.go(&self.lock()?, &operation.id, to, now)
     }
 
     fn park(
@@ -826,17 +931,24 @@ impl Server {
 
     fn create_next(
         &self,
-        held: &Held<'_>,
+        held: Held<'_>,
         operation: &Operation,
         now: SystemTime,
         spec: Option<&Spec>,
     ) -> Result<Progress, Refused> {
-        let look = &held.look;
         let mut underway = self.underway(operation)?;
         let mut made = underway.successor()?.clone();
         if made.bound.is_some() {
             return self.go(&held.guard, &operation.id, Step::Start, now);
         }
+        let held = match self.id_of(&held.look, made.engine_name.as_str())? {
+            Some(id) => {
+                clear(&held.look, &id)?;
+                self.held(held.guard)?
+            }
+            None => held,
+        };
+        let look = &held.look;
         let replaced = underway.replaced()?;
         let old = look.expect(&replaced.id)?;
         let spec = match spec {
@@ -846,7 +958,13 @@ impl Server {
                     Change::Update => &old.inspect.raw,
                     Change::Recreate | Change::Adopt | Change::Revert => &Value::Null,
                 };
-                known_spec(&made.spec, values)?
+                let until = operation.changed + DESCRIBED_WITHIN.as_secs();
+                match known_spec(&made.spec, values) {
+                    Err(_) if now < SystemTime::UNIX_EPOCH + Duration::from_secs(until) => {
+                        return Ok(Progress::Waiting { until });
+                    }
+                    known => known?,
+                }
             }
         };
         let secrets = Secrets::of(&spec);
@@ -860,10 +978,7 @@ impl Server {
                 let target = &ready.target;
                 let wanted = underway.change.wanted(target);
                 gate::allowed(wanted, &old.seen, &look.taint, &look.facts.bounds)?;
-                if let Some(id) = self.id_of(look, made.engine_name.as_str())? {
-                    remove(look, &id)?;
-                }
-                self.make(held, &ready)
+                self.make(&held, &ready)
             })
             .map_err(|refused| refused.hiding(&secrets))?;
         made.bound = Some(bound);
@@ -891,11 +1006,19 @@ impl Server {
         let client = self.connect()?;
         let id = underway.successor_id()?.ok_or_else(broken)?;
         let inspect = client.containers(READING).inspect(id)?;
+        if !inspect.typed.state.running && self.is_going_down(client.kind())? {
+            let until = seconds(now) + LOOK_AGAIN.as_secs();
+            return Ok(Progress::Waiting { until });
+        }
         let since = SystemTime::UNIX_EPOCH + Duration::from_secs(operation.changed);
-        let may_end = underway.successor()?.spec.restart != Restart::Always;
+        let must_stay = underway.change == Change::Adopt && underway.pending.was_running;
+        let may_end = !must_stay && underway.successor()?.spec.restart != Restart::Always;
         let until = since + patience(&inspect.raw);
         match health(&inspect.typed.state, may_end, now, since)? {
-            Health::Good => self.move_on(operation, Step::Check, Step::Commit, now),
+            Health::Good if must_stay && now < since + HEALTHY_FOR => Ok(Progress::Waiting {
+                until: operation.changed + HEALTHY_FOR.as_secs(),
+            }),
+            Health::Good => self.move_on(operation, Step::Commit, now),
             Health::Unknown if now >= until => Err(Refused::new("containers.failed.not_healthy")),
             Health::Unknown => Ok(Progress::Waiting {
                 until: operation.changed + patience(&inspect.raw).as_secs(),
@@ -926,9 +1049,9 @@ impl Server {
         };
         let previous = match underway.change {
             Change::Adopt => {
-                let volumes = new.spec.volumes.iter().map(|volume| volume.name.as_str());
-                for name in volumes {
-                    if let Some(volume) = look.volumes.iter().find(|one| one.name == name) {
+                let former = underway.pending.former.as_ref().ok_or_else(broken)?;
+                for volume in &look.volumes {
+                    if former.volumes.contains(&volume.name) {
                         self.store.ours().add_volume(&held.guard, volume)?;
                     }
                 }
@@ -958,13 +1081,17 @@ impl Server {
 
     fn stop_new(&self, operation: &Operation, now: SystemTime) -> Result<Progress, Refused> {
         let underway = self.underway(operation)?;
-        if let Some(id) = underway.successor_id()? {
-            let look = self.look()?;
-            if let Some(container) = look.find(id) {
-                stop(&look, id, grace_of(&container.inspect.raw))?;
+        let look = self.look()?;
+        if let Some(container) = underway.successor_in(&look)?
+            && container.is_alive()
+        {
+            let (id, grace) = (&container.seen.id, grace_of(&container.inspect.raw));
+            if container.is_paused() {
+                unpause(&look, id)?;
             }
+            stop(&look, id, grace)?;
         }
-        self.move_on(operation, Step::UndoStop, Step::UndoRemove, now)
+        self.move_on(operation, Step::UndoRemove, now)
     }
 
     fn remove_new(
@@ -974,11 +1101,15 @@ impl Server {
         now: SystemTime,
     ) -> Result<Progress, Refused> {
         let mut underway = self.underway(operation)?;
+        let left = underway.successor_in(&held.look)?;
+        if left.is_some_and(Watched::is_alive) {
+            return self.go(&held.guard, &operation.id, Step::UndoStop, now);
+        }
         if underway.change != Change::Revert {
-            let mut made = underway.successor()?.clone();
-            if let Some(id) = self.id_of(&held.look, made.engine_name.as_str())? {
-                remove(&held.look, &id)?;
+            if let Some(container) = left {
+                remove(&held.look, &container.seen.id)?;
             }
+            let mut made = underway.successor()?.clone();
             made.bound = None;
             underway.bind(made);
             let containers = self.store.containers();
@@ -1008,6 +1139,10 @@ impl Server {
         now: SystemTime,
     ) -> Result<Progress, Refused> {
         let underway = self.underway(operation)?;
+        let is_left = |new: &Watched| underway.change != Change::Revert || new.is_alive();
+        if underway.successor_in(&held.look)?.is_some_and(is_left) {
+            return self.go(&held.guard, &operation.id, Step::UndoStop, now);
+        }
         if underway.pending.was_running {
             let replaced = underway.replaced()?;
             self.start_checked(held, held.look.expect(&replaced.id)?)?;
@@ -1102,20 +1237,21 @@ fn rename(look: &Look, id: &str, name: &str) -> Result<(), Refused> {
     }
 }
 
-fn known_spec(recorded: &RecordedSpec, inspect: &Value) -> Result<Spec, Refused> {
+fn value_in<'a>(inspect: &'a Value, name: &str) -> Option<&'a str> {
     let entries = inspect.pointer("/Config/Env").and_then(Value::as_array);
-    let given = |name: &str| {
-        entries
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .find_map(|entry| entry.strip_prefix(name)?.strip_prefix('='))
-    };
+    entries
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .find_map(|entry| entry.strip_prefix(name)?.strip_prefix('='))
+}
+
+fn known_spec(recorded: &RecordedSpec, inspect: &Value) -> Result<Spec, Refused> {
     let variables = recorded.variables.iter().map(|variable| {
         let name = variable.name().as_str();
         let value = match variable.value() {
             Some(value) => Some(value.clone()),
-            None => given(name).and_then(|value| Text::new(value).ok()),
+            None => value_in(inspect, name).and_then(|value| Text::new(value).ok()),
         };
         Ok(Variable {
             name: variable.name().clone(),

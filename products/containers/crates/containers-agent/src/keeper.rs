@@ -1,33 +1,33 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::fs;
+use std::io;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use keel_containers_engine::{ContainerAction, EngineEvent, Timeouts};
-use keel_containers_rules::names::{Name, OperationId};
 use keel_containers_rules::ports::Published;
 use keel_containers_rules::spec::Restart;
 use serde::{Deserialize, Serialize};
 
 use crate::containers::{ContainerRecord, Number, Numbered, Want};
+use crate::driver::{Driver, Told};
 use crate::error::Error;
 use crate::look::{Look, Watched};
 use crate::operations::Failure;
 use crate::refused::Refused;
-use crate::server::Server;
-use crate::steps::{Progress, is_driven};
+use crate::server::{Held, Server};
 use crate::store::Entry;
 use crate::stored;
 
 const FILE: &str = "watch.json";
 const BOOT: &str = "proc/sys/kernel/random/boot_id";
 
-const PASS: Duration = Duration::from_secs(30);
-const AGAIN: Duration = Duration::from_secs(5);
+pub(crate) const PASS: Duration = Duration::from_secs(30);
+pub(crate) const AGAIN: Duration = Duration::from_secs(5);
 const GAP: Duration = Duration::from_secs(1);
 const PAUSES: [Duration; 5] = [
     Duration::from_secs(1),
@@ -37,9 +37,7 @@ const PAUSES: [Duration; 5] = [
     PASS,
 ];
 const REMEMBERED: Duration = Duration::from_secs(10 * 60);
-const MANY_FALLS: usize = 5;
-const ABANDONED: Duration = Duration::from_secs(60);
-const STEPS_AT_ONCE: usize = 20;
+pub(crate) const MANY_FALLS: usize = 5;
 const LISTENING: Timeouts = Timeouts::new(Duration::from_secs(10), Duration::from_secs(10 * 60));
 
 #[derive(Clone, Copy, Debug)]
@@ -48,7 +46,7 @@ pub struct Moment {
     pub passed: Duration,
 }
 
-pub type Clock = Box<dyn Fn() -> Moment + Send>;
+pub type Clock = Arc<dyn Fn() -> Moment + Send + Sync>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -78,9 +76,9 @@ pub struct Keeper {
     clock: Clock,
     watch: Watch,
     saved: Option<Watch>,
+    rebooted: Option<String>,
+    told: Arc<Told>,
     lives: BTreeMap<Number, Life>,
-    left: BTreeSet<OperationId>,
-    quiet: BTreeMap<OperationId, (Option<Name>, Duration)>,
     rules_set: Duration,
     rules_failure: Option<Failure>,
 }
@@ -107,8 +105,7 @@ impl Life {
         self.is_up = false;
         self.falls.push_back(now);
         self.why = Some(why);
-        let place = self.falls.len().min(PAUSES.len()) - 1;
-        self.after = now + PAUSES[place];
+        self.after = now + pause_after(self.falls.len());
     }
 
     fn problem(&self) -> Option<Failure> {
@@ -125,14 +122,10 @@ impl Keeper {
             tracing::error!(%refused, "what the service knew is lost");
             Watch::default()
         });
-        let mut left = BTreeSet::new();
-        if boot.is_empty() || watch.boot != boot {
-            if let Err(refused) = server.recover(now.wall) {
-                tracing::error!(%refused, "the operations cut by the reboot are not closed");
-            }
-            left.extend(server.unfinished_changes()?);
+        let rebooted = (boot.is_empty() || watch.boot != boot).then_some(boot);
+        if rebooted.is_some() {
             watch = Watch {
-                boot,
+                boot: String::new(),
                 waiting: server.wanted_running()?,
                 problems: Vec::new(),
             };
@@ -142,26 +135,42 @@ impl Keeper {
             clock,
             watch,
             saved: None,
+            rebooted,
+            told: Arc::default(),
             lives: BTreeMap::new(),
-            left,
-            quiet: BTreeMap::new(),
             rules_set: now.passed,
             rules_failure,
         };
+        if let Some(failure) = keeper.recover() {
+            keeper.watch.problems.push(of_the_server(failure));
+        }
         keeper.save();
         Ok(keeper)
+    }
+
+    pub fn driver(&self) -> Driver {
+        let (server, clock) = (Arc::clone(&self.server), Arc::clone(&self.clock));
+        Driver::new(server, clock, Arc::clone(&self.told))
     }
 
     pub fn run(mut self) -> Refused {
         let (wake, woken) = mpsc::sync_channel(1);
         let server = Arc::clone(&self.server);
-        let ears = thread::Builder::new()
-            .name("engine-events".to_owned())
-            .spawn(move || listen(&server, &wake));
-        if let Err(error) = ears {
-            return lost(&error.to_string());
-        }
+        let mut driver = self.driver();
+        let ears = beside("engine-events", move || listen(&server, &wake));
+        let hands = beside("engine-changes", move || {
+            loop {
+                thread::sleep(driver.round().max(GAP));
+            }
+        });
+        let hands = match ears.and(hands) {
+            Ok(hands) => hands,
+            Err(error) => return lost(&error.to_string()),
+        };
         loop {
+            if hands.is_finished() {
+                return lost("the changes are no longer carried on");
+            }
             let next = self.pass().max(GAP);
             match woken.recv_timeout(next) {
                 Ok(()) => thread::sleep(GAP),
@@ -174,9 +183,16 @@ impl Keeper {
     }
 
     pub fn pass(&mut self) -> Duration {
+        let unrecovered = self.recover();
         let mut next = self.put_rules_back();
-        next = next.min(self.go_on_with_changes());
-        let refused = match self.raise_the_fallen() {
+        let raised = match self.server.engine_is_on() {
+            Ok(()) => self.raise_the_fallen(),
+            Err(refused) => {
+                self.lives.values_mut().for_each(|life| life.is_up = false);
+                Err(refused)
+            }
+        };
+        let refused = match raised {
             Ok(soon) => {
                 next = next.min(soon);
                 None
@@ -186,16 +202,13 @@ impl Keeper {
                 (!refused.is_passing()).then(|| refused.failure())
             }
         };
-        self.watch.problems = self
-            .rules_failure
-            .iter()
-            .cloned()
-            .chain(refused)
-            .map(|failure| Problem {
-                container: None,
-                failure,
-            })
-            .collect();
+        let rules_failure = self.rules_failure.clone();
+        let moved = self.server.site_users_moved();
+        let moved = moved.map(|refused| refused.failure());
+        let failures = unrecovered.into_iter().chain(rules_failure);
+        let failures = failures.chain(refused).chain(moved);
+        self.watch.problems = failures.map(of_the_server).collect();
+        self.watch.problems.extend(self.told.stuck());
         self.watch
             .problems
             .extend(self.lives.iter().filter_map(|(number, life)| {
@@ -209,6 +222,20 @@ impl Keeper {
         next
     }
 
+    fn recover(&mut self) -> Option<Failure> {
+        let boot = self.rebooted.clone();
+        if let Some(boot) = boot {
+            if let Err(refused) = self.server.recover((self.clock)().wall) {
+                tracing::error!(%refused, "the operations cut by the reboot are not closed");
+                return Some(refused.failure());
+            }
+            self.watch.boot = boot;
+            self.rebooted = None;
+        }
+        self.told.may_drive();
+        None
+    }
+
     fn put_rules_back(&mut self) -> Duration {
         let now = self.passed();
         let age = now.saturating_sub(self.rules_set);
@@ -220,114 +247,66 @@ impl Keeper {
         PASS
     }
 
-    fn go_on_with_changes(&mut self) -> Duration {
-        let unfinished = match self.server.unfinished_changes() {
-            Ok(unfinished) => unfinished,
-            Err(refused) => {
-                tracing::error!(%refused, "the unfinished changes are not read");
-                return PASS;
-            }
-        };
-        self.quiet.retain(|op, _| unfinished.contains(op));
-        self.left.retain(|op| unfinished.contains(op));
-        unfinished
-            .iter()
-            .map(|op| self.go_on_with(op))
-            .min()
-            .unwrap_or(PASS)
-    }
-
-    fn go_on_with(&mut self, op: &OperationId) -> Duration {
-        let operation = match self.server.store.operations().get(op) {
-            Ok(Some(operation)) => operation,
-            Ok(None) => return PASS,
-            Err(error) => {
-                tracing::error!(%op, %error, "a change is not read");
-                return PASS;
-            }
-        };
-        if is_driven(&operation) && !self.left.contains(op) {
-            let now = self.passed();
-            let seen = self
-                .quiet
-                .entry(op.clone())
-                .or_insert_with(|| (operation.step.clone(), now));
-            if seen.0 != operation.step {
-                *seen = (operation.step, now);
-            }
-            let quiet = now.saturating_sub(seen.1);
-            if quiet < ABANDONED {
-                return AGAIN.min(ABANDONED - quiet);
-            }
-        }
-        for _ in 0..STEPS_AT_ONCE {
-            match self.server.advance(op, (self.clock)().wall) {
-                Ok(Progress::Going { .. }) => {}
-                Ok(Progress::Waiting { .. }) => return AGAIN,
-                Ok(Progress::Finished(outcome)) => {
-                    tracing::info!(%op, ?outcome, "a change is brought to its end");
-                    return PASS;
-                }
-                Err(refused) if refused.is_passing() => {
-                    tracing::warn!(%op, %refused, "a change waits");
-                    return AGAIN;
-                }
-                Err(refused) => {
-                    tracing::error!(%op, %refused, "a change does not go on");
-                    return PASS;
-                }
-            }
-        }
-        AGAIN
-    }
-
     fn raise_the_fallen(&mut self) -> Result<Duration, Refused> {
-        let mut look = self.server.look()?;
-        if let Some(broken) = look.broken.pop() {
-            return Err(Error::from(broken).into());
+        let mut look = self.whole_look()?;
+        if self.has_leftovers(&look)? {
+            self.server.settle()?;
+            look = self.whole_look()?;
         }
-        self.settle(&look)?;
-        let (due, mut next) = self.due(&look);
+        let engine = look.client.kind();
+        let is_closed = self.server.engine_is_closed(&look);
+        let (due, ended, mut next) = self.due(&look);
+        let mut kept = Some(look);
+        for number in ended {
+            self.lay_down(&mut kept, number);
+        }
+        is_closed?;
         if due.is_empty() {
             return Ok(next);
         }
-        match self.server.system.is_going_down(look.client.kind()) {
+        match self.server.is_going_down(engine) {
             Ok(false) => {}
             Ok(true) => return Ok(next),
-            Err(message) => {
-                tracing::warn!(
-                    reason = message,
-                    "it is not known whether the server is going down"
-                );
+            Err(refused) => {
+                tracing::warn!(%refused, "it is not known whether the server is going down");
             }
         }
-        drop(look);
         for number in due {
-            let (pause, is_passing) = self.raise(number);
+            let (pause, is_over) = self.raise(&mut kept, number);
             next = next.min(pause);
-            if is_passing {
+            if is_over {
                 break;
             }
         }
         Ok(next)
     }
 
-    fn settle(&self, look: &Look) -> Result<(), Refused> {
-        let unfinished = self.server.unfinished_changes()?;
-        let is_over = |entry: &Numbered| {
-            let pending = entry.container.pending.as_ref();
-            pending.is_some_and(|pending| !unfinished.contains(&pending.operation))
-        };
-        if look.records.iter().any(is_over) {
-            self.server.settle()?;
+    fn whole_look(&self) -> Result<Look, Refused> {
+        let mut look = self.server.look()?;
+        match look.broken.pop() {
+            Some(broken) => Err(Error::from(broken).into()),
+            None => Ok(look),
         }
-        Ok(())
     }
 
-    fn due(&mut self, look: &Look) -> (Vec<Number>, Duration) {
+    fn has_leftovers(&self, look: &Look) -> Result<bool, Refused> {
+        let operations = self.server.store.operations();
+        for entry in &look.records {
+            if let Some(pending) = &entry.container.pending
+                && operations
+                    .get(&pending.operation)?
+                    .is_none_or(|operation| operation.outcome.is_some())
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn due(&mut self, look: &Look) -> (Vec<Number>, Vec<Number>, Duration) {
         let now = self.passed();
         let mut next = PASS;
-        let mut due = Vec::new();
+        let (mut due, mut ended) = (Vec::new(), Vec::new());
         let mut kept = BTreeSet::new();
         for Numbered { number, container } in &look.records {
             if container.want != Want::Running {
@@ -350,14 +329,20 @@ impl Keeper {
                 self.watch.waiting.remove(number);
                 continue;
             }
-            if life.is_up {
+            let restart = container.current.spec.restart;
+            let is_waited_for = self.watch.waiting.contains(number);
+            if restart == Restart::No && is_waited_for {
+                ended.push(*number);
+                continue;
+            }
+            let has_stopped = std::mem::take(&mut life.is_up);
+            if !is_waited_for && !is_brought_back(restart, state.exit_code) {
+                continue;
+            }
+            if has_stopped {
                 tracing::warn!(container = %number, code = state.exit_code, "a container has stopped by itself");
                 let failure = Refused::new("containers.failed.falls").with("code", state.exit_code);
                 life.fell(now, failure.failure());
-            }
-            let restart = container.current.spec.restart;
-            if !self.watch.waiting.contains(number) && !is_brought_back(restart, state.exit_code) {
-                continue;
             }
             match life.after.checked_sub(now) {
                 Some(left) if !left.is_zero() => next = next.min(left),
@@ -366,11 +351,11 @@ impl Keeper {
         }
         self.lives.retain(|number, _| kept.contains(number));
         self.watch.waiting.retain(|number| kept.contains(number));
-        (due, next)
+        (due, ended, next)
     }
 
-    fn raise(&mut self, number: Number) -> (Duration, bool) {
-        let raised = self.server.raise(number);
+    fn raise(&mut self, kept: &mut Option<Look>, number: Number) -> (Duration, bool) {
+        let raised = self.server.raise(kept, number);
         let now = self.passed();
         let life = self.lives.entry(number).or_default();
         match raised {
@@ -381,14 +366,26 @@ impl Keeper {
                 (PASS, false)
             }
             Ok(false) => (PASS, false),
-            Err(refused) if refused.is_passing() => {
-                tracing::warn!(container = %number, %refused, "a container waits");
+            Err(refused) if refused.is_passing() && self.server.is_out_of_reach(&refused) => {
+                tracing::warn!(container = %number, %refused, "every container waits");
                 (AGAIN, true)
             }
             Err(refused) => {
                 tracing::error!(container = %number, %refused, "a container is not started");
                 life.fell(now, refused.failure());
                 (life.after.saturating_sub(now), false)
+            }
+        }
+    }
+
+    fn lay_down(&mut self, kept: &mut Option<Look>, number: Number) {
+        match self.server.lay_down(kept, number) {
+            Ok(()) => {
+                tracing::info!(container = %number, "a container that is never restarted stays down after the reboot");
+                self.watch.waiting.remove(&number);
+            }
+            Err(refused) => {
+                tracing::error!(container = %number, %refused, "a container is not recorded as stopped");
             }
         }
     }
@@ -411,7 +408,7 @@ impl Keeper {
 impl Moment {
     pub fn clock() -> Clock {
         let started = Instant::now();
-        Box::new(move || Self {
+        Arc::new(move || Self {
             wall: SystemTime::now(),
             passed: started.elapsed(),
         })
@@ -430,7 +427,7 @@ impl Server {
             match entry {
                 Entry::Whole(numbered) => {
                     for made in numbered.container.all_made() {
-                        every.extend(self.published(&made.spec.ports));
+                        every.extend(&made.published);
                     }
                 }
                 Entry::Broken(broken) => unread = Some(Refused::from(Error::from(broken))),
@@ -458,19 +455,57 @@ impl Server {
             .collect())
     }
 
-    fn raise(&self, number: Number) -> Result<bool, Refused> {
-        let held = self.hold()?;
-        let mut records = held.look.records.iter();
-        let entry = records.find(|entry| entry.number == number);
-        let Some(container) = entry
+    fn hold_one(&self, kept: &mut Option<Look>, number: Number) -> Result<Held<'_>, Refused> {
+        let guard = self.lock()?;
+        let records = self.store.containers().whole()?;
+        let Some(mut look) = kept.take().filter(|look| look.records == records) else {
+            return self.held(guard);
+        };
+        let entry = records.iter().find(|entry| entry.number == number);
+        if let Some(bound) = entry.and_then(|entry| entry.container.current.bound.as_ref()) {
+            self.look_again(&mut look, bound.id.as_str())?;
+        }
+        Ok(Held { guard, look })
+    }
+
+    fn lay_down(&self, kept: &mut Option<Look>, number: Number) -> Result<(), Refused> {
+        let Held { guard, mut look } = self.hold_one(kept, number)?;
+        let is_down = |container: &ContainerRecord| {
+            container.want == Want::Running
+                && container.pending.is_none()
+                && current_of(&look, container).is_some_and(|found| !found.is_running())
+        };
+        let place = look
+            .records
+            .iter()
+            .position(|entry| entry.number == number && is_down(&entry.container));
+        if let Some(entry) = place.and_then(|place| look.records.get_mut(place)) {
+            entry.container.want = Want::Stopped;
+            let containers = self.store.containers();
+            containers.save(&guard, number, &entry.container)?;
+        }
+        *kept = Some(look);
+        Ok(())
+    }
+
+    fn raise(&self, kept: &mut Option<Look>, number: Number) -> Result<bool, Refused> {
+        let held = self.hold_one(kept, number)?;
+        let entry = held
+            .look
+            .records
+            .iter()
+            .find(|entry| entry.number == number);
+        let raised = entry
             .map(|entry| &entry.container)
             .filter(|container| container.want == Want::Running && container.pending.is_none())
             .and_then(|container| current_of(&held.look, container))
-        else {
-            return Ok(false);
-        };
-        self.start_checked(&held, container)?;
-        Ok(true)
+            .map(|container| self.start_checked(&held, container));
+        *kept = Some(held.look);
+        raised.transpose().map(|started| started.is_some())
+    }
+
+    fn is_out_of_reach(&self, refused: &Refused) -> bool {
+        refused.is_busy() || self.engine_is_on().and_then(|()| self.connect()).is_err()
     }
 
     fn boot(&self) -> String {
@@ -498,6 +533,22 @@ fn current_of<'a>(look: &'a Look, container: &ContainerRecord) -> Option<&'a Wat
     look.find(container.current.bound.as_ref()?.id.as_str())
 }
 
+pub(crate) fn pause_after(failures: usize) -> Duration {
+    let place = failures.clamp(1, PAUSES.len()) - 1;
+    PAUSES[place]
+}
+
+fn of_the_server(failure: Failure) -> Problem {
+    Problem {
+        container: None,
+        failure,
+    }
+}
+
+fn beside(name: &str, work: impl FnOnce() + Send + 'static) -> io::Result<JoinHandle<()>> {
+    thread::Builder::new().name(name.to_owned()).spawn(work)
+}
+
 fn is_brought_back(restart: Restart, code: i64) -> bool {
     match restart {
         Restart::Always => true,
@@ -521,7 +572,8 @@ fn listen(server: &Server, wake: &SyncSender<()>) {
     loop {
         let mut is_needed = true;
         let heard = server
-            .connect()
+            .engine_is_on()
+            .and_then(|()| server.connect())
             .and_then(|engine| {
                 let mut hear = |event| {
                     is_needed = !matters(&event)

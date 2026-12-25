@@ -13,6 +13,7 @@ use crate::containers::{ContainerRecord, Number, Want};
 use crate::error::Error;
 use crate::files::{HeldFile, Owner};
 use crate::look::{Look, Watched};
+use crate::mounts::MountView;
 use crate::operations::{Failure, Operation, Outcome};
 use crate::refused::Refused;
 use crate::server::{READING, Server, name_of};
@@ -106,6 +107,7 @@ pub struct Detail {
     pub spec: Option<RecordedSpec>,
     pub previous: Option<RecordedSpec>,
     pub files: Vec<FileView>,
+    pub mounts: Vec<MountView>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -229,6 +231,7 @@ pub struct OperationView {
     pub container: Option<Number>,
     pub step: Option<String>,
     pub cause: Option<Failure>,
+    pub stuck: Option<Failure>,
     pub outcome: Option<Outcome>,
     pub started: u64,
     pub changed: u64,
@@ -314,6 +317,10 @@ impl Server {
         self.may_read(&look, container, Wanted::Get)?;
         let recorded = look.recorded(&container.seen.id);
         let files = recorded.map(|(_, made)| made.files.as_slice());
+        let mounts = match container.seen.verdict.kind {
+            Kind::Violator => Vec::new(),
+            Kind::Own | Kind::Foreign => self.mounts(&container.inspect.raw),
+        };
         Ok(Detail {
             view: self.view(&look, container),
             spec: recorded.map(|(_, made)| made.spec.clone()),
@@ -321,6 +328,7 @@ impl Server {
                 .and_then(|(entry, _)| entry.container.previous.as_ref())
                 .map(|made| made.spec.clone()),
             files: files.unwrap_or_default().iter().map(file_view).collect(),
+            mounts,
         })
     }
 
@@ -441,6 +449,7 @@ impl Server {
             container: operation.container,
             step: operation.step.map(|step| step.to_string()),
             cause: operation.cause,
+            stuck: operation.stuck,
             outcome: operation.outcome,
             started: operation.started,
             changed: operation.changed,
