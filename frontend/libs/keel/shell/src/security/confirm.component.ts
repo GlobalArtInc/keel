@@ -51,7 +51,12 @@ export interface ConfirmAnswer {
   name: string;
 }
 
-export type ConfirmRun = (answer: ConfirmAnswer, isOpen: () => boolean) => Promise<ConfirmOutcome>;
+export interface ConfirmStep {
+  signal: AbortSignal;
+  accepted(): void;
+}
+
+export type ConfirmRun = (answer: ConfirmAnswer, step: ConfirmStep) => Promise<ConfirmOutcome>;
 
 export interface ConfirmRequest {
   label: string;
@@ -157,6 +162,7 @@ function control(value: string, rules: ValidatorFn[]): FormControl<string> {
       display: flex;
       flex-direction: column;
       gap: 16px;
+      padding-top: 8px;
     }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -166,6 +172,7 @@ export class KeelOwnerConfirmComponent {
   private readonly ref = inject(PhxModalRef);
   private readonly working = signal(false);
   private readonly refusal = signal<ConfirmRefusal | null>(null);
+  private readonly closing = new AbortController();
 
   protected readonly request = requestOf(this.ref.data);
   protected readonly named = this.request.suggested !== null;
@@ -184,7 +191,10 @@ export class KeelOwnerConfirmComponent {
   protected readonly codeLabel = computed(() => this.i18n.t(CODE_LABEL_KEY));
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => this.form.reset());
+    inject(DestroyRef).onDestroy(() => {
+      this.closing.abort();
+      this.form.reset();
+    });
   }
 
   async submit(): Promise<void> {
@@ -195,7 +205,10 @@ export class KeelOwnerConfirmComponent {
     this.working.set(true);
     this.refusal.set(null);
     try {
-      const outcome = await this.request.run(this.answer(), () => this.ref.isOpen);
+      const outcome = await this.request.run(this.answer(), {
+        signal: this.closing.signal,
+        accepted: () => this.form.controls.code.reset(),
+      });
       if (outcome.state === 'refused') {
         this.refuse(outcome.error);
       } else {

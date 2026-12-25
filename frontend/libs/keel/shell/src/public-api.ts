@@ -310,7 +310,6 @@ export {
 } from './security/address.component';
 export type { AddressState, AddressView } from './security/address.component';
 export {
-  ATTEMPT_LIFE_MS,
   KeelSecurityComponent,
   MODAL_WIDTH,
   PASSWORD_MODAL_WIDTH,
@@ -325,6 +324,7 @@ export type {
   ConfirmOutcome,
   ConfirmRequest,
   ConfirmRun,
+  ConfirmStep,
 } from './security/confirm.component';
 export { deviceName } from './security/ways';
 export type { OverviewState } from './security/ways';

@@ -7,6 +7,7 @@ import type {
 
 const SILENT = ['NotAllowedError', 'AbortError'];
 const ALREADY_THERE = 'InvalidStateError';
+const NOT_ABLE = ['ConstraintError', 'NotSupportedError'];
 
 export type PasskeyMade =
   | { state: 'created'; passkey: CreatedPasskey }
@@ -68,10 +69,24 @@ export async function get(
   };
 }
 
-export async function create(creation: PasskeyCreation): Promise<PasskeyMade> {
+function readable(): boolean {
+  return (
+    typeof AuthenticatorAttestationResponse === 'function' &&
+    'getAuthenticatorData' in AuthenticatorAttestationResponse.prototype
+  );
+}
+
+export async function create(
+  creation: PasskeyCreation,
+  signal?: AbortSignal,
+): Promise<PasskeyMade> {
+  if (!readable()) {
+    return { state: 'unsupported' };
+  }
   let credential: Credential | null;
   try {
     credential = await navigator.credentials.create({
+      signal,
       publicKey: {
         challenge: fromBase64Url(creation.challenge),
         rp: { id: creation.rpId, name: creation.rpName },
@@ -101,6 +116,9 @@ export async function create(creation: PasskeyCreation): Promise<PasskeyMade> {
     if (error instanceof DOMException && error.name === ALREADY_THERE) {
       return { state: 'exists' };
     }
+    if (error instanceof DOMException && NOT_ABLE.includes(error.name)) {
+      return { state: 'unsupported' };
+    }
     throw error;
   }
   if (credential === null) {
@@ -108,9 +126,6 @@ export async function create(creation: PasskeyCreation): Promise<PasskeyMade> {
   }
   const { rawId, response } = credential as PublicKeyCredential;
   const attestation = response as AuthenticatorAttestationResponse;
-  if (typeof attestation.getAuthenticatorData !== 'function') {
-    return { state: 'unsupported' };
-  }
   return {
     state: 'created',
     passkey: {

@@ -1,6 +1,8 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { KeelMethodIconComponent } from '@globalart/keel/renderer';
 
+let sequence = 0;
+
 @Component({
   selector: 'keel-security-row',
   imports: [KeelMethodIconComponent],
@@ -8,7 +10,7 @@ import { KeelMethodIconComponent } from '@globalart/keel/renderer';
     <div class="row">
       <span class="tile"><keel-method-icon [kind]="kind()" /></span>
       <div class="about">
-        <div class="name">{{ name() }}</div>
+        <div class="name" [id]="nameId">{{ name() }}</div>
         @if (note(); as text) {
           <div class="note">{{ text }}</div>
         }
@@ -60,7 +62,7 @@ import { KeelMethodIconComponent } from '@globalart/keel/renderer';
         flex-wrap: wrap;
       }
       .about {
-        min-width: 96px;
+        flex-basis: calc(100% - 54px);
       }
       .action {
         margin-left: 54px;
@@ -73,6 +75,7 @@ import { KeelMethodIconComponent } from '@globalart/keel/renderer';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class KeelSecurityRowComponent {
+  readonly nameId = `keel-security-row-${++sequence}`;
   readonly kind = input.required<string>();
   readonly name = input.required<string>();
   readonly note = input<string | null>(null);

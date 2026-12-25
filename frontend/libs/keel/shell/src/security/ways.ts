@@ -52,6 +52,7 @@ export type WayAction = 'link' | 'unlink' | null;
 
 export interface PasskeyLine {
   passkey: OwnPasskey;
+  added: string;
   text: string;
   removeLabel: string;
 }
@@ -97,16 +98,18 @@ export function passkeyLines(
   i18n: KeelI18n,
   dates: KeelDates,
 ): PasskeyLine[] {
-  return overview.passkeys.items.map((passkey) => ({
-    passkey,
-    text: passkey.usable
-      ? i18n.t(SECURITY_PASSKEY_ADDED_KEY, {
-          name: passkey.name,
-          date: dates.format(passkey.createdAt, DAY_FORMAT),
-        })
-      : `${passkey.name}, ${i18n.t(SECURITY_PASSKEY_ELSEWHERE_KEY)}`,
-    removeLabel: `${i18n.t(SECURITY_REMOVE_KEY)} ${passkey.name}`,
-  }));
+  return overview.passkeys.items.map((passkey) => {
+    const added = i18n.t(SECURITY_PASSKEY_ADDED_KEY, {
+      name: passkey.name,
+      date: dates.format(passkey.createdAt, DAY_FORMAT),
+    });
+    return {
+      passkey,
+      added,
+      text: passkey.usable ? added : `${passkey.name}, ${i18n.t(SECURITY_PASSKEY_ELSEWHERE_KEY)}`,
+      removeLabel: `${i18n.t(SECURITY_REMOVE_KEY)} ${added}`,
+    };
+  });
 }
 
 export function serviceLines(

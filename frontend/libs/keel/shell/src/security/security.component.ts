@@ -1,7 +1,11 @@
+import { DOCUMENT } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
+  Injector,
+  afterNextRender,
   computed,
   inject,
   signal,
@@ -31,6 +35,7 @@ import {
   PhxErrorComponent,
   PhxIconButtonComponent,
   PhxLoaderComponent,
+  PhxModalRef,
   PhxModalService,
   PhxPageHeaderComponent,
   PhxPanelComponent,
@@ -39,9 +44,10 @@ import {
 import { firstValueFrom } from 'rxjs';
 import { screenUrl } from '../guard';
 import { KEEL_PAGE_ADDRESS, trustedAddress } from '../login/address';
-import { KeelSignInAttempts } from '../login/attempts';
+import { ATTEMPT_LIFETIME_MS, KeelSignInAttempts } from '../login/attempts';
 import { RESET_FAILED_KEY } from '../login/reset.component';
 import { KeelSignInState } from '../login/sign-in-state';
+import { LEAVE_PATIENCE_MS } from '../login/ways.component';
 import { available, create } from '../login/webauthn';
 import { KeelSecurityAddressComponent } from './address.component';
 import {
@@ -50,6 +56,7 @@ import {
   type ConfirmAnswer,
   type ConfirmOutcome,
   type ConfirmRequest,
+  type ConfirmStep,
 } from './confirm.component';
 import { KeelTotpDisableComponent } from './disable.component';
 import { KeelTotpEnrollComponent } from './enroll.component';
@@ -98,7 +105,8 @@ import {
 
 export const MODAL_WIDTH = 400;
 export const PASSWORD_MODAL_WIDTH = 560;
-export const ATTEMPT_LIFE_MS = 600_000;
+
+const PASSKEY_KIND = 'passkey';
 
 @Component({
   selector: 'keel-security',
@@ -141,7 +149,7 @@ export const ATTEMPT_LIFE_MS = 600_000;
             }
           </keel-security-row>
           @if (withPasskeys()) {
-            <keel-security-row kind="passkey" [name]="passkeysLabel()">
+            <keel-security-row [kind]="passkeyKind" [name]="passkeysLabel()">
               @for (line of passkeys(); track line.passkey.id) {
                 <div class="key" [attr.data-passkey]="line.passkey.id">
                   <span class="key__text">{{ line.text }}</span>
@@ -176,6 +184,7 @@ export const ATTEMPT_LIFE_MS = 600_000;
           }
           @for (line of services(); track line.method.id) {
             <keel-security-row
+              #about
               [kind]="line.method.kind"
               [name]="line.method.name"
               [note]="line.note"
@@ -187,6 +196,7 @@ export const ATTEMPT_LIFE_MS = 600_000;
                   phxButton
                   type="button"
                   [class]="'act ' + line.action"
+                  [attr.aria-describedby]="about.nameId"
                   [loading]="busy() === line.method.id"
                   [disabled]="busy() !== null"
                   (click)="line.action === 'link' ? link(line.method) : unlink(line.method)"
@@ -296,6 +306,9 @@ export class KeelSecurityComponent {
   private readonly signIn = inject(KeelSignInState);
   private readonly page = inject(KEEL_PAGE_ADDRESS);
   private readonly leave = inject(KEEL_OPEN_EXTERNAL);
+  private readonly document = inject(DOCUMENT);
+  private readonly injector = inject(Injector);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly held = signal<OverviewState>({ phase: 'loading' });
   private readonly working = signal(false);
   private readonly acting = signal<string | null>(null);
@@ -305,7 +318,10 @@ export class KeelSecurityComponent {
   });
   private sequence = 0;
   private gone = false;
+  private dialog: PhxModalRef | null = null;
+  private patience: ReturnType<typeof setTimeout> | undefined;
 
+  protected readonly passkeyKind = PASSKEY_KIND;
   readonly ways = this.held.asReadonly();
   readonly busy = this.acting.asReadonly();
   readonly enrolling = this.working.asReadonly();
@@ -367,7 +383,11 @@ export class KeelSecurityComponent {
   protected readonly disableLabel = computed(() => this.i18n.t(SECURITY_DISABLE_KEY));
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => (this.gone = true));
+    inject(DestroyRef).onDestroy(() => {
+      this.gone = true;
+      clearTimeout(this.patience);
+      this.dialog?.close();
+    });
     this.announceLinked();
     void this.load();
   }
@@ -396,6 +416,7 @@ export class KeelSecurityComponent {
       title: this.i18n.t(PASSWORD_TITLE_KEY),
       width: PASSWORD_MODAL_WIDTH,
     });
+    this.dialog = ref;
     ref.afterClosed.subscribe(() => void this.load());
   }
 
@@ -407,14 +428,15 @@ export class KeelSecurityComponent {
     const request: ConfirmRequest = {
       label: this.linkLabel(),
       suggested: null,
-      run: async ({ proof }, isOpen) => {
+      run: async ({ proof }, step) => {
         const envelope = await answered(this.auth.linkIdentity({ method: method.id, ...proof }));
-        if (!isOpen()) {
+        if (step.signal.aborted) {
           return { state: 'cancelled' };
         }
         if (!envelope.ok) {
           return { state: 'refused', error: envelope.error };
         }
+        step.accepted();
         const { url, state, binder } = envelope.data;
         const address = trustedAddress(url, this.page);
         const saved =
@@ -424,7 +446,7 @@ export class KeelSecurityComponent {
             purpose: 'link',
             method: method.id,
             returnTo: this.router.serializeUrl(screenUrl(this.router, TOTP_ENROLL)),
-            until: Date.now() + ATTEMPT_LIFE_MS,
+            until: Date.now() + ATTEMPT_LIFETIME_MS,
           });
         if (!saved) {
           return refusedWith(RESET_FAILED_KEY);
@@ -436,6 +458,7 @@ export class KeelSecurityComponent {
     this.confirm(`${this.linkLabel()} ${method.name}`, request, () => {
       if (target !== null) {
         this.acting.set(method.id);
+        this.patience = setTimeout(() => this.release(), LEAVE_PATIENCE_MS);
         this.leave(target.href);
       }
     });
@@ -444,7 +467,7 @@ export class KeelSecurityComponent {
   async unlink(method: OwnMethod): Promise<void> {
     const identity = method.identity;
     if (identity) {
-      await this.revoke(method.id, SECURITY_UNLINK_KEY, method.name, () =>
+      await this.revoke(method.id, method.kind, SECURITY_UNLINK_KEY, method.name, () =>
         this.auth.unlinkIdentity({ id: identity.id }),
       );
     }
@@ -454,14 +477,16 @@ export class KeelSecurityComponent {
     const request: ConfirmRequest = {
       label: this.i18n.t(SECURITY_ADD_KEY),
       suggested: deviceName(navigator.userAgent),
-      run: (answer, isOpen) => this.enrolPasskey(answer, isOpen),
+      run: (answer, step) => this.enrolPasskey(answer, step),
     };
     this.confirm(this.passkeysLabel(), request, () => void this.load());
   }
 
   async removePasskey(line: PasskeyLine): Promise<void> {
-    const { id, name } = line.passkey;
-    await this.revoke(id, SECURITY_REMOVE_KEY, name, () => this.auth.deletePasskey({ id }));
+    const { id } = line.passkey;
+    await this.revoke(id, PASSKEY_KIND, SECURITY_REMOVE_KEY, line.added, () =>
+      this.auth.deletePasskey({ id }),
+    );
   }
 
   async enroll(): Promise<void> {
@@ -510,8 +535,13 @@ export class KeelSecurityComponent {
 
   protected resume(event: PageTransitionEvent): void {
     if (event.persisted) {
-      this.acting.set(null);
+      this.release();
     }
+  }
+
+  private release(): void {
+    clearTimeout(this.patience);
+    this.acting.set(null);
   }
 
   private announceLinked(): void {
@@ -532,6 +562,7 @@ export class KeelSecurityComponent {
       width: MODAL_WIDTH,
       data: request,
     });
+    this.dialog = ref;
     ref.afterClosed.subscribe((confirmed) => {
       if (confirmed === true && !this.gone) {
         done();
@@ -541,24 +572,25 @@ export class KeelSecurityComponent {
 
   private async enrolPasskey(
     { proof, name }: ConfirmAnswer,
-    isOpen: () => boolean,
+    step: ConfirmStep,
   ): Promise<ConfirmOutcome> {
     const begun = await answered(this.auth.beginPasskey(proof));
-    if (!isOpen()) {
+    if (step.signal.aborted) {
       return { state: 'cancelled' };
     }
     if (!begun.ok) {
       return { state: 'refused', error: begun.error };
     }
-    const made = await create(begun.data);
-    if (!isOpen() || made.state === 'cancelled') {
+    step.accepted();
+    const made = await create(begun.data, step.signal);
+    if (step.signal.aborted || made.state === 'cancelled') {
       return { state: 'cancelled' };
     }
     if (made.state !== 'created') {
       return refusedWith(made.state === 'exists' ? PASSKEY_EXISTS_KEY : PASSKEY_UNSUPPORTED_KEY);
     }
     const added = await answered(this.auth.addPasskey({ name, ...made.passkey }));
-    if (added.ok && !isOpen()) {
+    if (added.ok && step.signal.aborted) {
       void this.load();
     }
     return added.ok ? { state: 'done' } : { state: 'refused', error: added.error };
@@ -566,6 +598,7 @@ export class KeelSecurityComponent {
 
   private async revoke(
     id: string,
+    kind: string,
     action: string,
     item: string,
     send: () => Promise<Envelope>,
@@ -593,7 +626,35 @@ export class KeelSecurityComponent {
       await this.load();
     } finally {
       this.acting.set(null);
+      this.refocus(id, kind);
     }
+  }
+
+  private refocus(id: string, kind: string): void {
+    if (this.gone) {
+      return;
+    }
+    afterNextRender(
+      () => {
+        const focused = this.document.activeElement;
+        if (focused === null || focused === this.document.body) {
+          this.buttonNear(id, kind)?.focus();
+        }
+      },
+      { injector: this.injector },
+    );
+  }
+
+  private buttonNear(id: string, kind: string): HTMLElement | null {
+    const root = this.host.nativeElement;
+    const lines = [...root.querySelectorAll<HTMLElement>('[data-method], [data-passkey]')];
+    const rows = [...root.querySelectorAll<HTMLElement>('[data-row]')];
+    const own = lines.find(({ dataset }) => [dataset['method'], dataset['passkey']].includes(id));
+    return (
+      own?.querySelector<HTMLElement>('button') ??
+      rows.find((row) => row.dataset['row'] === kind)?.querySelector<HTMLElement>('.act') ??
+      root.querySelector<HTMLElement>('[data-section="ways"] button')
+    );
   }
 
   private described<T>(read: (overview: IdentityOverview) => T, otherwise: T): T {

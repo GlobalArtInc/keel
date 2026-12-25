@@ -798,7 +798,9 @@ export const Security: Story = {
     await canvas.findByText('admin@example.com, linked Dec 24, 2026');
     await expect(canvas.getByRole('button', { name: 'Unlink' })).toBeInTheDocument();
     await expect(canvas.getAllByRole('button', { name: 'Link' })).toHaveLength(2);
-    await expect(canvas.getByRole('button', { name: 'Remove MacBook Pro' })).toBeInTheDocument();
+    await expect(
+      canvas.getByRole('button', { name: 'Remove MacBook Pro, added Dec 25, 2026' }),
+    ).toBeInTheDocument();
     await expect(canvas.getByRole('button', { name: 'Disable' })).toBeInTheDocument();
   },
 };
@@ -818,7 +820,14 @@ export const SecurityNarrow: Story = {
     const rows = [...canvasElement.querySelectorAll<HTMLElement>('keel-security-row')];
     await expect(rows).toHaveLength(6);
     for (const row of rows) {
-      await expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth);
+      const about = row.querySelector('.about')?.getBoundingClientRect();
+      const action = row.querySelector('.action')?.getBoundingClientRect();
+      if (about === undefined || action === undefined) {
+        throw new Error('a row without its text or its action');
+      }
+      await expect(action.top).toBeGreaterThanOrEqual(about.bottom);
+      await expect(action.left).toBeCloseTo(about.left, 0);
+      await expect(action.right).toBeLessThanOrEqual(row.getBoundingClientRect().right);
     }
   },
 };
