@@ -260,7 +260,7 @@ Everything a module adds to the installation goes through `Registrar` inside `in
 | `CronJob` | A periodic job: id, schedule, handler | `cron` |
 | `DashboardWidget` | A widget for the `dashboard` block of `GET /api/v1/boot`: `stat`, `list`, `props` or `chart` over a function, with an optional title key, an optional screen its link opens, an optional `headerless` that hides the column header of a `list`, fixed equality filters for a `list` and `series` for a `chart` over `StatCollector` keys, an `order` (default 0, a stable sort by it comes before the layout the user saved), `aside` for the right column of the page, `stacked` for a `props` card that puts each label above its value, and for a `list` `columns` (names of columns of the list function in the order shown) and `row_action` (the one row action the card shows as a button); the freeze checks the function, the screen, the filter keys, the series keys, the column names and the row action | the shell ([08-frontend.md](08-frontend.md)) |
 | `DashboardShortcut` | A tile of the home screen: the screen (a function or a view), the label key and a phoenix icon, and an `order` (default 0, a stable sort); shown to a principal who may open the screen, and the freeze refuses an unknown screen, a duplicate or an unknown icon | the shell ([08-frontend.md](08-frontend.md)) |
-| `ComponentDef` | A part of a product a person can turn off: an id, a title key, an icon, an order, what it needs and the names it covers ([Components](#components)) | the kernel |
+| `ComponentDef` | A part of a product a person can turn off: an id, a title key, an icon, an order, what it needs, the names it covers and the services it stops ([Components](#components)) | the kernel |
 | `ProblemSource` | A source of problems for the problem registry | `notify` |
 | `MailTemplate` | A minijinja template for outgoing mail; the type lives in `keel-sdk` since M5 and `notify::api` re-exports it, so `auth` contributes the templates of its letters without depending on `notify` | `notify` |
 | `ConfigTemplate` | A configuration file template with its validate command, overridable in `/etc/keel/templates/`; ids are unique across the loaded set | `keel-host` ([06-host.md](06-host.md)) |
@@ -318,6 +318,52 @@ r.contribute(
   tokens no longer see or call its functions, while its data, its cron jobs, its tasks and the calls
   of other modules go on. A module asks `call.require::<dyn Components>()?.shown(key)` to leave
   something out of its own answer.
+- `switch(keeps, services)` names the services that stop when the component is turned off and the
+  sentence of the dialog that says what is kept. A component without it only hides its sections.
+  `services` is a `ComponentServices`: `names` lists the declared services in the order they stop
+  and `look` and `bring` answer the ones found on the server at that moment. A name is the exact name
+  of one service; a pattern for a name that carries a version is not supported yet. The kernel knows
+  nothing about a host. The implementation for units of the operating system is
+  `keel_host::api::component_services`:
+
+  ```rust
+  .switch(
+      "hosting.ftp.component.keeps",
+      component_services("panel", ["vsftpd"]),
+  )
+  ```
+
+  It goes through `host.service.stop` and `host.service.start` with `boot`
+  ([06-host.md](06-host.md)), the operations of the Services screen, skips a service that is not
+  installed, leaves alone one that is already where it should be, starts in the reverse order, goes on
+  after a failure and answers what each service does afterwards.
+- Off has two modes. `stopped` hides the sections, stops the services and keeps them from starting
+  with the server; `hidden` only hides the sections. `keel.component.off` stops a component that has
+  services and hides one that has none or that is called with `hide: true`. A component that is off
+  only through a need takes the mode of the need, so one that needs a hidden component is hidden with
+  it and its services run on; a choice of its own comes before that. An off without `hide` over a
+  hidden component stops it.
+- The call changes the record and queues the internal task `keel.component.settle` in the same
+  transaction, since a transaction never waits for the agent. The task takes the one lock of this
+  work, reads the record again and brings the services of the components it names to what the record
+  says, so of several quick presses the last one wins whatever order their tasks run in. The services
+  of a hidden component are left alone, except by a task that Turn on queued (`raise: true`): when the
+  component was hidden before that task ran, it still starts what an earlier Turn off had stopped,
+  unless a later Turn off stopped it again. The task is resumable, so a restart in between runs it
+  again. Its principal is the caller with a scope of that
+  one function, because a token limited to `keel.component.off` does not name it. A composition
+  without `tasks` runs the same function after the commit of the call and logs its failure.
+- A service that does not follow fails the task with `keel.component.error.not_stopped` or
+  `not_started`, the reason of each service being in its log. The record keeps the choice, the list
+  says "Off, vsftpd is still running" or "On, vsftpd is stopped" from what the services answer at
+  that moment, and the same press tries again. A difference only in the start with the server reads
+  "Off, vsftpd starts again with the server" or "On, vsftpd does not start with the server", and
+  services that do not answer within 3 s read "Off, the state of vsftpd is unknown". Between the
+  press and the end of its task the list says "Stopping vsftpd" or "Starting vsftpd": a mark in the
+  memory of the process, set when the press commits, removed when its task ends and ignored after
+  15 s when the task has not started. When the task ends it emits
+  `keel.component.settled` with `{ ids, stopped, started }`. Nothing watches a service afterwards:
+  one that root starts by hand runs on.
 - `x-keel.component` on a property and `Column::component(key)` name the component a field or a
   column of another module belongs to; a key no loaded component covers is always shown.
 - The state changes between the commit of the call and its reply, so the metadata version of that
@@ -328,8 +374,8 @@ r.contribute(
 The freeze refuses an id declared twice, prefixes of two components that overlap, a component that
 covers no registered function or view, a prefix of a module outside the product bundles, so the
 platform cannot be turned off, a need no module declares, a cycle of needs, an icon outside the set
-and a title key without `en`. A prefix of a module that is not loaded is allowed, because of the two
-sides of a bridge only one exists.
+and a title key or a `keeps` key without `en`. A prefix of a module that is not loaded is allowed,
+because of the two sides of a bridge only one exists.
 
 ## Isolation rules
 
@@ -965,7 +1011,8 @@ function attribute ([06-host.md](06-host.md)).
 - Masking follows the `secret` attribute in the schema; the same flag drives logs and the
   support bundle. Failed calls are recorded too, with the password masked.
 - The dispatcher fills `subject` with the key parameter of a keyed function and `after` with
-  the masked result of a committed form function that has a key, `once` fields masked as well,
+  the masked result of a committed form function that has a key, or of a function that asks for it
+  ([02-functions.md](02-functions.md)), `once` fields masked as well,
   so an object edit records what it left behind while the results of key-less forms — the
   plaintext of a token, recovery codes, a login key — never reach the trail; the `before`
   snapshot stays `NULL` at M1, since it costs a read before the handler and nothing reads it

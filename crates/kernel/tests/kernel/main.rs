@@ -4,6 +4,7 @@ mod boot;
 mod brand;
 mod cipher;
 mod component_functions;
+mod component_services;
 mod components;
 mod descriptors;
 mod dispatcher;

@@ -100,7 +100,7 @@ What the `ui` block carries, as seen in the two examples in this document set:
 
 | Screen kind | Members                                                                                               |
 |-------------|-------------------------------------------------------------------------------------------------------|
-| list        | `title`, `search` (fields), `columns[]` (`key`, `type`, `to`, `links`, `hues`, `sortable`, `primary`, `total`, `map`, `filter` with `options` or `remote`, inline `edit` naming a function, per-column `access`), `fixed_if`, `actions[]` (`id`, `role`, `screen` or `function`, `icon`, `default`, `params`, `confirm` incl. `destructive` / `items` / `input`, `hidden_if`, `formats`, `count_from`), `row_actions`, `empty` (`title`, `action`), `invalidate_on` (event patterns) |
+| list        | `title`, `search` (fields), `columns[]` (`key`, `type`, `to`, `links`, `hues`, `sortable`, `primary`, `nested_from`, `total`, `map`, `filter` with `options` or `remote`, inline `edit` naming a function, per-column `access`), `fixed_if`, `actions[]` (`id`, `role`, `screen` or `function`, `icon`, `default`, `params`, `confirm` incl. `destructive` / `items` / `input`, `hidden_if`, `formats`, `count_from`), `row_actions`, `empty` (`title`, `action`), `invalidate_on` (event patterns) |
 | form        | `title`, `read` (the `get` function that supplies current values), `pages[]` with field lists and `show_if`, drawn as sections of one page when there is more than one, each with an optional `hint` (an i18n key) or `hint_from` (a string member of the answer of `read`) shown beside its title and with notes: `note` before the fields and `note_after` under them, each `{ text, tone?, show_if?, command?, download?, download_label? }` with the tone `info` (default) or `warning`; per-field `readonly_if` / `required_if` / `recompute`, `multi` (fields allowed in group editing); `submit` and `submit_icon`, the text (an i18n key) and the icon of the button that sends the form |
 | wizard      | `pages[]`, each with `validate` naming the function that checks the step on the server and an optional `note` (`text` an i18n key, `command` literal text that is not translated and is shown with a copy button, `download` a `kind: download` function without parameters with `download_label` its i18n key, required with it), shown above the fields of the page; `result` after the final step: `redirect`, `task` or `download` |
 | action      | `title`; `result` when the call does not answer inline: `task` opens the progress modal on the `TaskRef` the dispatcher answers ([10-contracts.md](10-contracts.md)) |
@@ -448,7 +448,8 @@ The guard stage runs the checks a function's `access` and its registrations impl
   what people see and is not a protection: it refuses only a call that enters from outside, the
   control socket included. A nested `invoke`, a call through `Caller` (cron and the kernel,
   `Via::Internal`), a call inside a task and a call under `Scope::Peer` pass, so what already exists
-  keeps working and work that was queued ends.
+  keeps working and work that was queued ends. Whether the services behind the component stop is
+  not the guard's question: a task does that after the change ([05-modules.md](05-modules.md)).
 - **Token scope.** An API token or a peer token may be limited to a mask of functions, a level
   ceiling and on-behalf rights; a token scoped to one function receives `403` on another,
   `keel.error.token_scope` with the function in `params`, and a read-only token receives
@@ -660,8 +661,10 @@ audit write. For read functions the event is off by default. The event also carr
 `Client` of the request, the `subject` — the key parameter of a keyed function as text — and the
 `result` of a committed form function that has a key, masked like the parameters with `once`
 fields as well, so an object edit records what it left behind while the results of key-less
-forms never reach the trail; the `before` snapshot of the object-history screen stays `NULL` at
-M1, and both snapshots are described with the module in [05-modules.md](05-modules.md).
+forms never reach the trail. Another function carries its masked result only when it asks for it
+with `.audit_result()`, as `keel.component.on` and `off` do to name the services they concern. The
+`before` snapshot of the object-history screen stays `NULL` at M1, and both snapshots are described
+with the module in [05-modules.md](05-modules.md).
 
 ### Fields of a component that is turned off
 

@@ -123,8 +123,11 @@
         "empty": "No module of this installation declares a component",
         "error": {
           "needs": "{name} needs {needs}, which is turned off. Turn {needs} on first or together with it",
+          "not_started": "{services} did not start. The log of the task says why",
+          "not_stopped": "{services} did not stop. The log of the task says why",
           "stored": "The state of the components cannot be written: {reason}",
-          "unknown": "No component {id} in this installation"
+          "unknown": "No component {id} in this installation",
+          "unreadable": "The state of the components cannot be read: {reason}"
         },
         "facts": {
           "missing": "{name} is not installed",
@@ -134,22 +137,49 @@
           "title": "Components"
         },
         "note": {
-          "missing": "{package} is not installed on this server, so {sections} cannot work. Turn {name} off to take it out of the menu."
+          "missing": "{package} is not installed on this server, so {sections} cannot work. Turn {name} off to take it out of the menu.",
+          "running": "{name} is hidden, but {services} is still running. Turn it off to stop it, or leave it as it is.",
+          "running_many": "{name} is hidden, but {services} are still running. Turn it off to stop them, or leave it as it is."
         },
         "preview": {
           "again": "Turn it on again here at any time.",
           "again_many": "Turn them on again here at any time.",
           "and": "{first} and {last}",
+          "changes": "What this changes",
           "goes": "{sections}, they need {needs}",
+          "leaves": "The {sections} section leaves the menu for everyone",
+          "leaves_many": "{sections} leave the menu for everyone",
           "safe": "Nothing is stopped or deleted.",
+          "silent": "Problems about it are no longer reported",
+          "silent_many": "Problems about them are no longer reported",
+          "stops": "{services} stops now and stays stopped after a restart of the server.",
+          "stops_many": "{services} stop now and stay stopped after a restart of the server.",
           "text": "Hidden from everyone in the menu, on the home page and in forms. Problems about them are no longer reported.",
           "title": "Turn off {name}",
-          "title_many": "Turn off {count} components"
+          "title_many": "Turn off {count} components",
+          "undeleted": "Nothing is deleted."
+        },
+        "settle": {
+          "title": "Stop or start the services of components"
         },
         "state": {
+          "hidden": "Hidden",
+          "hiddenWith": "Hidden with {name}",
           "off": "Off",
+          "offBoot": "Off, {services} starts again with the server",
+          "offBoot_many": "Off, {services} start again with the server",
+          "offRunning": "Off, {services} is still running",
+          "offRunning_many": "Off, {services} are still running",
+          "offUnknown": "Off, the state of {services} is unknown",
           "offWith": "Off with {name}",
-          "on": "On"
+          "on": "On",
+          "onNoBoot": "On, {services} does not start with the server",
+          "onNoBoot_many": "On, {services} do not start with the server",
+          "onStopped": "On, {services} is stopped",
+          "onStopped_many": "On, {services} are stopped",
+          "onUnknown": "On, the state of {services} is unknown",
+          "starting": "Starting {services}",
+          "stopping": "Stopping {services}"
         }
       },
       "confirm": {
@@ -555,7 +585,7 @@
       "screen": {
         "component_off": "{name} is turned off",
         "component_off_open": "Open Components",
-        "component_off_text": "Its sections are hidden. What is already on this server keeps working.",
+        "component_off_text": "Its sections are hidden. The data and settings on this server are kept.",
         "forbidden": "No access",
         "nothingSelected": "Nothing is selected. This screen works on rows selected in a list: select them there and open it from that list.",
         "unsupported": "Screens of kind {kind} are not rendered yet"
@@ -3118,8 +3148,11 @@
           "accounts": "{count} accounts",
           "accounts_kept": "{count} FTP accounts keep working",
           "accounts_kept_one": "1 FTP account keeps working",
+          "accounts_lost": "{count} FTP accounts can no longer sign in",
+          "accounts_lost_one": "1 FTP account can no longer sign in",
           "accounts_one": "1 account",
           "accounts_zero": "no accounts",
+          "keeps": "Accounts, passwords and files are kept.",
           "title": "FTP server"
         },
         "create": {
