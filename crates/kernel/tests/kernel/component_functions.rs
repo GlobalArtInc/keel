@@ -181,6 +181,8 @@ async fn the_list_tells_what_each_component_hides_needs_and_holds_even_when_one_
             "facts": "nginx 1.26.3, 2 sites",
             "needs": null,
             "blocked": false,
+            "startable": false,
+            "stoppable": true,
         })
     );
     for (id, facts) in [
@@ -250,11 +252,16 @@ async fn an_admin_turns_components_off_and_on_again_and_nobody_below_may() {
     let turned = row(&page, "yard.site");
     assert_eq!(
         (&turned["state"], &turned["stateText"]),
-        (&json!("off"), &Value::Null)
+        (&json!("hidden"), &Value::Null)
+    );
+    assert_eq!(
+        (&turned["startable"], &turned["stoppable"]),
+        (&json!(true), &json!(false))
     );
     let taken = row(&page, "yard.ftp");
-    assert_eq!(taken["state"], "off");
-    assert_eq!(taken["stateText"], "Off with Web server");
+    assert_eq!(taken["state"], "hidden");
+    assert_eq!(taken["stateText"], "Hidden with Web server");
+    assert_eq!(taken["startable"], false);
     assert_eq!(taken["blocked"], true);
     assert_eq!(page["notes"], Value::Null);
 

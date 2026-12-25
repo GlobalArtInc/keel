@@ -1,0 +1,132 @@
+use std::error::Error;
+use std::io;
+use std::path::Path;
+
+use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::sea_orm::sea_query::Expr;
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use keel::sdk::{serde_json, tokio};
+use keel_host::api::{HostExecutor, Origin};
+
+use crate::database;
+use crate::server::LOCAL;
+use crate::sizes::SIZES_WAIT;
+use crate::survey::{self, AgentList, bounded};
+
+pub(crate) const SOURCE: &str = "hosting_database.undumped";
+const FILE: &str = "databases.json";
+const REASON: &str = "turned_off";
+const NO_DUMP: &str = "hosting.database.error.no_dump";
+const LIST: &str = "hosting.database.error.undumped_list";
+const BATCH: usize = 1000;
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct Undumped {
+    databases: Vec<Named>,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct Named {
+    id: String,
+}
+
+pub(crate) async fn record(dumps: &Path, left: &[database::Model]) -> Result<()> {
+    let databases: Vec<Value> = left
+        .iter()
+        .map(|row| json!({ "id": row.id, "name": row.name }))
+        .collect();
+    let list = serde_json::to_vec_pretty(&json!({ "reason": REASON, "databases": databases }))?;
+    let file = dumps.with_file_name(SOURCE).join(FILE);
+    tokio::fs::write(&file, list)
+        .await
+        .map_err(|error| unusable(&file, error))
+}
+
+pub(crate) async fn mark(dir: &BackupDir) -> Result<()> {
+    let file = dir.path().join(FILE);
+    let text = match tokio::fs::read(&file).await {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(unusable(&file, error)),
+    };
+    let left: Undumped = serde_json::from_slice(&text).map_err(|error| unusable(&file, error))?;
+    let ids: Vec<String> = left.databases.into_iter().map(|row| row.id).collect();
+    let mut marked = 0;
+    for batch in ids.chunks(BATCH) {
+        marked += database::Entity::update_many()
+            .col_expr(database::Column::Undumped, Expr::value(true))
+            .filter(database::Column::ServerId.eq(LOCAL))
+            .filter(database::Column::Id.is_in(batch.iter().cloned()))
+            .exec(dir.db())
+            .await?
+            .rows_affected;
+    }
+    tracing::warn!(
+        databases = marked,
+        "the backup carries no dumps of these databases, because MariaDB was turned off when it was taken; those that MariaDB of this server does not have get an error once it runs"
+    );
+    Ok(())
+}
+
+pub(crate) async fn check(
+    host: &dyn HostExecutor,
+    db: &Db,
+    origin: Origin,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    if marked(db).await?.is_empty() {
+        return Ok(());
+    }
+    let listed = bounded(SIZES_WAIT, survey::agent_list(host, origin)).await?;
+    settle(db, &listed, now).await
+}
+
+pub(crate) async fn settle(db: &Db, listed: &AgentList, now: DateTime<Utc>) -> Result<()> {
+    for row in marked(db).await? {
+        let settled = database::Entity::update_many()
+            .col_expr(database::Column::Undumped, Expr::value(false))
+            .filter(database::Column::Id.eq(row.id.as_str()))
+            .filter(database::Column::State.eq(row.state.as_str()));
+        if row.state != database::STATE_ACTIVE || listed.holds(&row.name) {
+            settled.exec(db).await?;
+            continue;
+        }
+        let lost = settled
+            .col_expr(database::Column::State, Expr::value(database::STATE_ERROR))
+            .col_expr(database::Column::Error, Expr::value(NO_DUMP))
+            .col_expr(
+                database::Column::Detail,
+                Expr::value(Option::<String>::None),
+            )
+            .col_expr(database::Column::OnHost, Expr::value(Some(false)))
+            .col_expr(database::Column::UpdatedAt, Expr::value(now))
+            .exec(db)
+            .await?
+            .rows_affected;
+        if lost > 0 {
+            tracing::warn!(
+                database = row.name.as_str(),
+                "the restored backup has no dump of a database and MariaDB does not have it"
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn marked(db: &Db) -> Result<Vec<database::Model>> {
+    Ok(database::Entity::find()
+        .filter(database::Column::ServerId.eq(LOCAL))
+        .filter(database::Column::Undumped.eq(true))
+        .order_by_asc(database::Column::Name)
+        .all(db)
+        .await?)
+}
+
+fn unusable(file: &Path, error: impl Error + Send + Sync + 'static) -> KeelError {
+    KeelError::internal(LIST)
+        .param("file", file.display().to_string())
+        .source(error)
+}

@@ -79,6 +79,7 @@ struct Definition {
     class: String,
     resumable: bool,
     internal: bool,
+    audits_result: bool,
     post_only: bool,
     idempotency: Idempotency,
 }
@@ -105,6 +106,7 @@ pub fn function<P, R>(name: &str) -> FunctionBuilder<P, R> {
             class: DEFAULT_CLASS.to_owned(),
             resumable: false,
             internal: false,
+            audits_result: false,
             post_only: false,
             idempotency: Idempotency::Optional,
         },
@@ -209,6 +211,11 @@ where
         self
     }
 
+    pub fn audit_result(mut self) -> Self {
+        self.def.audits_result = true;
+        self
+    }
+
     pub fn idempotent(mut self, idempotency: Idempotency) -> Self {
         self.def.idempotency = idempotency;
         self
@@ -265,6 +272,7 @@ where
             class: def.class,
             resumable: def.resumable,
             internal: def.internal,
+            audits_result: def.audits_result,
             post_only: def.post_only,
             idempotency: def.idempotency,
             list,
@@ -395,6 +403,7 @@ pub struct FunctionDef {
     class: String,
     resumable: bool,
     internal: bool,
+    audits_result: bool,
     post_only: bool,
     idempotency: Idempotency,
     list: Option<Arc<ListSpec>>,
@@ -419,6 +428,7 @@ impl FunctionDef {
             class: DEFAULT_CLASS.to_owned(),
             resumable: false,
             internal: false,
+            audits_result: false,
             post_only,
             idempotency: descriptor.idempotency,
             list: None,
@@ -503,6 +513,10 @@ impl FunctionDef {
 
     pub fn is_internal(&self) -> bool {
         self.internal
+    }
+
+    pub fn audits_result(&self) -> bool {
+        self.audits_result
     }
 
     pub fn is_post_only(&self) -> bool {
@@ -625,6 +639,7 @@ impl fmt::Debug for FunctionDef {
             .field("class", &self.class)
             .field("resumable", &self.resumable)
             .field("internal", &self.internal)
+            .field("audits_result", &self.audits_result)
             .field("post_only", &self.post_only)
             .field("idempotency", &self.idempotency)
             .finish()
@@ -822,6 +837,7 @@ mod tests {
         let descriptor = serde_json::to_value(hidden.descriptor().unwrap()).unwrap();
         assert!(descriptor.get("internal").is_none());
         assert!(format!("{hidden:?}").contains("internal: true"));
+        assert!(!hidden.audits_result());
     }
 
     #[test]

@@ -10,9 +10,18 @@ use keel_system::cron::api::CronJob;
 use keel_testkit::{Harness, Who, tokio};
 
 use crate::bridge::with_dns;
-use crate::support::{Site, create, data, eventually, panel, rows, run_job, state_becomes};
+use crate::support::{
+    Site, composed_ftp, create, data, eventually, panel, rows, run_job, state_becomes,
+};
 
 const OFF: &str = "keel.component.off";
+const ON: &str = "keel.component.on";
+const RENEW: &str = "hosting.certificate.renew";
+const BACKUPS: &str = "hosting.backup.scheduled";
+const SETTLED: &str =
+    "SELECT count(*)::text FROM keel_outbox WHERE type = 'keel.component.settled'";
+const ORDERED: &str =
+    "SELECT count(*)::text FROM task_job WHERE function = 'hosting.certificate.issue'";
 const SITE_CREATE: &str = "hosting.site.create";
 const SOFTWARE: &str = "hosting.service.software";
 const PROVISION: &str = "hosting.user.provision";
@@ -155,7 +164,8 @@ async fn the_panel_declares_seven_components_and_each_says_what_it_runs_on_and_h
             ComponentFacts::new()
                 .package("nginx", found("1.26.3"))
                 .package("PHP", found("8.4"))
-                .holds("hosting.site.component.sites", 0),
+                .holds("hosting.site.component.sites", 0)
+                .affects("hosting.site.component.certificates", 0),
         ),
         (
             "hosting.file",
@@ -172,7 +182,11 @@ async fn the_panel_declares_seven_components_and_each_says_what_it_runs_on_and_h
             ComponentFacts::new()
                 .package("MariaDB", found("11.8.3"))
                 .holds("hosting.database.component.servers", 1)
-                .holds("hosting.database.component.databases", 0),
+                .holds("hosting.database.component.databases", 0)
+                .affects("hosting.database.component.here", 0)
+                .affects("hosting.database.component.outside", 1)
+                .affects("hosting.database.component.copies", 0)
+                .affects("hosting.database.component.dumps", 0),
         ),
         (
             "dns",
@@ -185,7 +199,8 @@ async fn the_panel_declares_seven_components_and_each_says_what_it_runs_on_and_h
             ComponentFacts::new()
                 .package("Postfix", found("3.10.5"))
                 .package("Dovecot", found("2.4.1"))
-                .holds("hosting.mail.component.mailboxes", 0),
+                .holds("hosting.mail.component.mailboxes", 0)
+                .affects("hosting.mail.component.queue", 1),
         ),
         (
             "hosting.backup",
@@ -241,7 +256,7 @@ async fn every_job_service_kind_limit_and_setting_has_a_component_or_is_always_s
 }
 
 #[tokio::test]
-async fn the_components_screen_and_its_dialog_say_what_keeps_working() {
+async fn the_components_screen_says_what_the_web_server_runs_on_and_holds() {
     let site = Site::new();
     let harness = panel(&site).await;
     let alice = active_user(&harness, "alice").await;
@@ -268,18 +283,6 @@ async fn the_components_screen_and_its_dialog_say_what_keeps_working() {
         .find(|row| row["id"] == "hosting.site")
         .expect("the web server");
     assert_eq!(web["facts"], json!("nginx 1.26.3, PHP 8.4, 1 site"));
-    let preview = harness
-        .call(
-            Who::Admin,
-            "keel.component.preview",
-            json!({ "ids": ["hosting.site"] }),
-        )
-        .await;
-    let banner = data(&preview)["banner"].as_str().expect("a banner");
-    assert!(
-        banner.contains("1 site keeps working, its certificate is renewed."),
-        "{banner}"
-    );
     harness.finish().await;
 }
 
@@ -300,7 +303,11 @@ async fn what_a_component_holds_is_still_said_when_the_server_cannot_name_its_pa
     site.silence("dpkg-query", true);
     let database = ComponentFacts::new()
         .holds("hosting.database.component.servers", 1)
-        .holds("hosting.database.component.databases", 0);
+        .holds("hosting.database.component.databases", 0)
+        .affects("hosting.database.component.here", 0)
+        .affects("hosting.database.component.outside", 1)
+        .affects("hosting.database.component.copies", 0)
+        .affects("hosting.database.component.dumps", 0);
     assert_eq!(gathered(&harness, "hosting.database").await, database);
     let listed = harness
         .call(
@@ -354,13 +361,21 @@ async fn a_remote_database_server_counts_as_holding_when_the_local_one_is_not_in
     let nothing = ComponentFacts::new()
         .package("MariaDB", None)
         .holds("hosting.database.component.servers", 0)
-        .holds("hosting.database.component.databases", 0);
+        .holds("hosting.database.component.databases", 0)
+        .affects("hosting.database.component.here", 0)
+        .affects("hosting.database.component.outside", 0)
+        .affects("hosting.database.component.copies", 0)
+        .affects("hosting.database.component.dumps", 0);
     assert_eq!(gathered(&harness, "hosting.database").await, nothing);
     rows(&harness, REMOTE).await;
     let remote = ComponentFacts::new()
         .package("MariaDB", None)
         .holds("hosting.database.component.servers", 1)
-        .holds("hosting.database.component.databases", 0);
+        .holds("hosting.database.component.databases", 0)
+        .affects("hosting.database.component.here", 0)
+        .affects("hosting.database.component.outside", 0)
+        .affects("hosting.database.component.copies", 0)
+        .affects("hosting.database.component.dumps", 0);
     assert_eq!(gathered(&harness, "hosting.database").await, remote);
     harness.finish().await;
 }
@@ -521,12 +536,275 @@ async fn a_user_with_a_site_is_not_deleted_and_the_refusal_says_where_the_hidden
     harness.finish().await;
 }
 
+async fn made(harness: &Harness, function: &str, params: Value) -> String {
+    let reply = harness.call(Who::A1, function, params).await;
+    data(&reply)["id"].as_str().expect("an id").to_owned()
+}
+
+async fn certified(harness: &Harness, site: &str, days: i64) -> String {
+    let sql = format!(
+        "INSERT INTO hosting_certificate (id, account_id, site_id, domain, kind, state, installed, not_after, created_at, updated_at) SELECT s.id, s.account_id, s.id, s.domain, 'acme', 'active', 'keel-panel-old', timestamptz '{}' + interval '{days} days', now(), now() FROM hosting_site s WHERE s.id = '{site}' RETURNING id",
+        harness.clock().now().to_rfc3339()
+    );
+    rows(harness, &sql).await.remove(0)
+}
+
+async fn settled(harness: &Harness, times: usize) {
+    eventually(&format!("{times} settled"), async || {
+        rows(harness, SETTLED).await == [times.to_string()]
+    })
+    .await;
+}
+
+async fn states_of(harness: &Harness) -> Vec<(String, Value)> {
+    let page = harness
+        .call(Who::Admin, "keel.component.list", json!({}))
+        .await;
+    let rows = data(&page)["data"].as_array().expect("rows").clone();
+    rows.iter()
+        .filter(|row| row["state"] != "on")
+        .map(|row| {
+            let id = row["id"].as_str().expect("an id").to_owned();
+            (id, json!([row["state"], row["stateText"]]))
+        })
+        .collect()
+}
+
 #[tokio::test]
-async fn certificates_are_still_renewed_on_schedule_while_the_web_server_is_off() {
+async fn the_web_server_stops_with_ftp_and_php_and_its_dialog_counts_what_that_changes() {
     let site = Site::new();
-    let harness = switched(&site).await;
+    let harness = composed_ftp(&site).boot().await;
+    let alice = active_user(&harness, "alice").await;
+    let first = json!({ "user": alice, "domain": "a.example", "root": "public" });
+    let first = made(&harness, SITE_CREATE, first).await;
+    let second = json!({ "user": alice, "domain": "b.example" });
+    made(&harness, SITE_CREATE, second).await;
+    certified(&harness, &first, 60).await;
+    for name in ["one", "two"] {
+        let account =
+            json!({ "site": first, "name": name, "directory": "uploads", "password": PASSWORD });
+        made(&harness, "hosting.ftp.create", account).await;
+    }
+    let nightly = json!({ "site": first, "schedule": "0 3 * * *" });
+    made(&harness, "hosting.backup.schedule.create", nightly).await;
+    let preview = async |id: &str| {
+        let ids = json!({ "ids": [id] });
+        let reply = harness
+            .call(Who::Admin, "keel.component.preview", ids)
+            .await;
+        data(&reply).clone()
+    };
+    assert_eq!(
+        preview("hosting.site").await,
+        json!({
+            "title": "Turn off Web server",
+            "banner": "nginx, PHP 8.3, PHP 8.4 and vsftpd stop now and stay stopped after a restart of the server. Sites, files and settings are kept.",
+            "text": "What this changes",
+            "items": [
+                "2 sites no longer open",
+                "Certificates are not renewed until it is on again",
+                "2 FTP accounts can no longer sign in, they need Web server",
+                "1 backup schedule is paused, it needs Web server",
+                "Sites, FTP accounts, Backups and Site configuration leave the menu for everyone",
+                "Problems about them are no longer reported",
+            ],
+        })
+    );
+    let backups = preview("hosting.backup").await;
+    assert_eq!(backups["banner"], "Backups and schedules are kept.");
+    assert_eq!(backups["items"][0], "1 backup schedule is paused");
+
+    let ids = json!({ "ids": ["hosting.site"] });
+    let stopped = ["vsftpd", "nginx", "php8.3-fpm", "php8.4-fpm"];
+    let pressed = json!({ "ids": ["hosting.site"], "changed": true, "services": stopped });
+    let commands = || -> Vec<String> {
+        let mut calls = site.calls();
+        calls.retain(|call| call.contains("--now"));
+        calls
+    };
+    let off = harness.call(Who::Admin, OFF, ids.clone()).await;
+    assert_eq!(data(&off), &pressed);
+    settled(&harness, 1).await;
+    assert_eq!(
+        commands(),
+        stopped.map(|unit| format!("systemctl disable --now {unit}"))
+    );
+    let with = json!(["off", "Off with Web server"]);
+    assert_eq!(
+        states_of(&harness).await,
+        [
+            ("hosting.site".to_owned(), json!(["off", null])),
+            ("hosting.ftp".to_owned(), with.clone()),
+            ("hosting.backup".to_owned(), with),
+        ]
+    );
+    let record =
+        "SELECT (value->'hosting.site'->'stopped')::text FROM keel_kv WHERE key = 'components'";
+    assert_eq!(
+        rows(&harness, record).await,
+        [json!(stopped).to_string().replace(',', ", ")]
+    );
+
+    let on = harness.call(Who::Admin, ON, ids).await;
+    assert_eq!(data(&on), &pressed);
+    settled(&harness, 2).await;
+    let mut started = stopped;
+    started.reverse();
+    assert_eq!(
+        commands()[4..],
+        started.map(|unit| format!("systemctl enable --now {unit}"))
+    );
+    assert!(states_of(&harness).await.is_empty());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn certificates_and_scheduled_backups_wait_while_the_web_server_is_off_and_not_while_it_is_hidden()
+ {
+    let site = Site::new();
+    let start = "2026-09-26T02:30:00Z".parse().expect("an instant");
+    let harness = composed_ftp(&site).clock(start).boot().await;
+    let nowhere =
+        json!({ "key": "hosting.certificate.directory", "value": "https://127.0.0.1:9/directory" });
+    data(&harness.call(Who::Admin, "settings.set", nowhere).await);
+    let alice = active_user(&harness, "alice").await;
+    let mut sites = Vec::new();
+    for domain in ["a.example", "b.example"] {
+        let params = json!({ "user": alice, "domain": domain });
+        sites.push(made(&harness, SITE_CREATE, params).await);
+    }
+    certified(&harness, &sites[0], 10).await;
+    let far = certified(&harness, &sites[1], 60).await;
+    let nightly = json!({ "site": sites[0], "schedule": "0 3 * * *" });
+    made(&harness, "hosting.backup.schedule.create", nightly).await;
+    let ordered = async || -> u64 {
+        let count = rows(&harness, ORDERED).await.remove(0);
+        count.parse().expect("a count")
+    };
+
+    let hide = json!({ "ids": ["hosting.site"], "hide": true });
+    data(&harness.call(Who::Admin, OFF, hide).await);
+    run_job(&harness, RENEW).await;
+    eventually("the certificate that is due is ordered", async || {
+        ordered().await == 1
+    })
+    .await;
+
     turn_off(&harness, &["hosting.site"]).await;
-    run_job(&harness, "hosting.certificate.renew").await;
+    settled(&harness, 1).await;
+    run_job(&harness, RENEW).await;
+    assert_eq!(ordered().await, 1);
+    let mut internal = harness.principal(Who::Admin).clone();
+    internal.via = Via::Internal;
+    let order = harness
+        .call_as_principal(&internal, "hosting.certificate.issue", json!({ "id": far }))
+        .await;
+    let paused = "hosting.certificate.error.paused";
+    assert_eq!(order.error().expect("a refusal").key, paused);
+    let kept = format!(
+        "SELECT state || ' ' || error || ' ' || installed FROM hosting_certificate WHERE id = '{far}'"
+    );
+    assert_eq!(
+        rows(&harness, &kept).await,
+        [format!("error {paused} keel-panel-old")]
+    );
+    harness
+        .clock()
+        .set("2026-09-28T03:00:00Z".parse().expect("an instant"));
+    run_job(&harness, BACKUPS).await;
+    let next =
+        "SELECT to_char(next_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI') FROM hosting_backup_schedule";
+    assert_eq!(rows(&harness, next).await, ["09-29 03:00"]);
+
+    let on = json!({ "ids": ["hosting.site"] });
+    data(&harness.call(Who::Admin, ON, on).await);
+    eventually("both certificates are ordered at once", async || {
+        ordered().await >= 3
+    })
+    .await;
+    run_job(&harness, BACKUPS).await;
+    let taken = "SELECT count(*)::text FROM task_job WHERE function = 'hosting.backup.run'";
+    assert_eq!(rows(&harness, taken).await, ["0"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn accounts_and_users_are_managed_while_the_web_server_is_off_and_it_starts_with_what_was_written()
+ {
+    let site = Site::new();
+    let harness = composed_ftp(&site).boot().await;
+    let alice = active_user(&harness, "alice").await;
+    let bob = active_user(&harness, "bob").await;
+    let params = json!({ "user": alice, "domain": "a.example" });
+    made(&harness, SITE_CREATE, params).await;
+    eventually("the site is served", async || {
+        rows(&harness, "SELECT state FROM hosting_site").await == ["active"]
+    })
+    .await;
+    turn_off(&harness, &["hosting.site"]).await;
+    settled(&harness, 1).await;
+    let gone = json!({ "ids": [bob] });
+    data(&harness.call(Who::A1, "hosting.user.delete", gone).await);
+    eventually("bob is removed", async || {
+        site.passwd_line("hp_bob").is_none()
+    })
+    .await;
+    let account = json!({ "id": harness.fixtures().accounts.a1 });
+    for (verb, refused) in [("suspend", true), ("resume", false), ("suspend", true)] {
+        let function = format!("keel.account.{verb}");
+        data(
+            &harness
+                .call(Who::Reseller, &function, account.clone())
+                .await,
+        );
+        eventually(&format!("the site after {verb}"), async || {
+            fs::read_to_string(site.vhost("a.example"))
+                .is_ok_and(|text| text.contains("return 403;") == refused)
+                && site.locked("hp_alice") == refused
+        })
+        .await;
+    }
+    let sites = "SELECT state || coalesce(error, '') FROM hosting_site";
+    eventually("the site has no error", async || {
+        rows(&harness, sites).await == ["active"]
+    })
+    .await;
+    let before = site.calls().len();
+    let on = json!({ "ids": ["hosting.site"] });
+    data(&harness.call(Who::Admin, ON, on).await);
+    settled(&harness, 2).await;
+    assert!(states_of(&harness).await.is_empty());
+    let started = site.calls()[before..].to_vec();
+    assert!(
+        started.contains(&"systemctl enable --now nginx".to_owned()),
+        "{started:?}"
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_web_server_in_front_of_the_panel_is_hidden_but_not_stopped() {
+    let site = Site::new();
+    let harness = composed_ftp(&site)
+        .trusted_proxies(&["127.0.0.1/32"])
+        .boot()
+        .await;
+    let ids = json!({ "ids": ["hosting.site"] });
+    for function in ["keel.component.preview", OFF] {
+        let reply = harness.call(Who::Admin, function, ids.clone()).await;
+        let error = reply.error().expect("a refusal");
+        assert_eq!(error.key, "keel.component.error.carries_panel");
+        assert_eq!(
+            json!(error.params),
+            json!({ "name": "Web server", "id": "hosting.site", "proxy": "127.0.0.1/32" })
+        );
+    }
+    let hide = json!({ "ids": ["hosting.site"], "hide": true });
+    data(&harness.call(Who::Admin, OFF, hide).await);
+    turn_off(&harness, &["hosting.ftp"]).await;
+    settled(&harness, 1).await;
+    let calls = site.calls();
+    assert!(!calls.iter().any(|call| call.ends_with("--now nginx")));
     harness.finish().await;
 }
 

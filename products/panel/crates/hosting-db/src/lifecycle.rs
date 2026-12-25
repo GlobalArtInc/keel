@@ -5,6 +5,7 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Quer
 use keel::sdk::system::ContextExt;
 
 use crate::host::{Effects, Errand, begin, commit};
+use crate::server::LOCAL;
 use crate::{database, databases, grant, limit, login, logins};
 
 const INTERRUPTED: &str = "hosting.database.error.interrupted";
@@ -29,34 +30,45 @@ async fn switch(call: &Call<Id>, from: &str, to: &str) -> Result<()> {
     let tx = call.tx()?;
     let now = call.require::<dyn Clock>()?.now();
     limit::serialise(tx, &account).await?;
-    let ids: Vec<String> = login::Entity::find()
+    let rows = login::Entity::find()
         .filter(login::Column::AccountId.eq(account.as_str()))
         .filter(login::within_reach())
         .order_by_asc(login::Column::Name)
         .lock_exclusive()
         .all(tx)
-        .await?
-        .into_iter()
-        .map(|row| row.id)
-        .collect();
-    if ids.is_empty() {
+        .await?;
+    if rows.is_empty() {
         return Ok(());
     }
+    let here = rows.iter().filter(|row| row.server_id == LOCAL).count();
+    let ids: Vec<String> = rows.into_iter().map(|row| row.id).collect();
     login::Entity::update_many()
         .col_expr(login::Column::Behind, Expr::value(true))
         .filter(login::Column::Id.is_in(ids.clone()))
         .exec(tx)
         .await?;
     let turned = turn(tx, &account, from, to, now).await?;
-    if let Some(task) = call.task() {
-        task.log(&format!(
-            "{turned} database user(s) of account {account} turn {to} and {} get the {} on their servers; on a database server the lock refuses new sessions and the sessions already open stay open",
-            ids.len(),
-            if to == login::STATE_SUSPENDED { "lock" } else { "unlock" }
-        ))
-        .await?;
-    }
     let effects = Effects::of(call)?;
+    if let Some(task) = call.task() {
+        let (sent, later) = if to == login::STATE_SUSPENDED {
+            (
+                "lock",
+                "locked now only when MariaDB still runs, and otherwise once it is on again",
+            )
+        } else {
+            ("unlock", "unlocked once it is on again")
+        };
+        let mut line = format!(
+            "{turned} database user(s) of account {account} turn {to}, and the {sent} goes out to the servers of {} next; on a database server the lock refuses new sessions and the sessions already open stay open",
+            ids.len()
+        );
+        if here > 0 && effects.paused() {
+            line.push_str(&format!(
+                "; Databases is turned off, so {here} on this server are {later}"
+            ));
+        }
+        task.log(&line).await?;
+    }
     call.after_commit(move |ctx| async move { effects.align(&Errand::of(&ctx)?, &ids).await });
     Ok(())
 }
@@ -137,6 +149,7 @@ async fn caught_up(
 async fn remove(call: Call<Id>) -> Result<()> {
     let account = call.params().to_string();
     let tx = call.tx()?;
+    limit::refuse_stranding(&call, &account).await?;
     databases::hold_rows(tx, database::Column::AccountId.eq(account.as_str())).await?;
     let users = logins::drop_rows(tx, login::Column::AccountId.eq(account.as_str()), None).await?;
     let gone =

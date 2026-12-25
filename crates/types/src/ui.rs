@@ -90,6 +90,8 @@ pub struct Column {
     pub beside: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nested_from: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -228,6 +230,30 @@ pub struct ConfirmPreview {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub banner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner_status: Option<NoteTone>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    pub items: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option: Option<ConfirmOption>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ConfirmOption {
+    pub param: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    pub content: ConfirmContent,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ConfirmContent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner_status: Option<NoteTone>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     pub items: Vec<String>,
@@ -435,6 +461,7 @@ mod tests {
             component: None,
             beside: false,
             text_from: None,
+            nested_from: None,
         };
         assert_eq!(
             serde_json::to_value(&plain).unwrap(),
@@ -510,6 +537,7 @@ mod tests {
             component: None,
             beside: false,
             text_from: None,
+            nested_from: None,
         };
         assert_eq!(
             serde_json::to_value(moment(false)).unwrap(),
@@ -568,6 +596,32 @@ mod tests {
         let preview = serde_json::from_value::<ConfirmPreview>(answer.clone()).unwrap();
         assert!(preview.banner.is_none() && preview.text.is_none());
         assert_eq!(serde_json::to_value(&preview).unwrap(), answer);
+    }
+
+    #[test]
+    fn a_nesting_column_a_banner_tone_and_an_option_of_a_confirmation_travel_by_their_names() {
+        let wire = json!({ "key": "name", "type": "text", "nested_from": "program" });
+        let column = serde_json::from_value::<Column>(wire.clone()).unwrap();
+        assert_eq!(column.nested_from.as_deref(), Some("program"));
+        assert_eq!(serde_json::to_value(&column).unwrap(), wire);
+        let wire = json!({
+            "banner": "vsftpd stops now.",
+            "banner_status": "warning",
+            "items": ["4 FTP accounts can no longer sign in"],
+            "option": {
+                "param": "keep",
+                "label": "Only hide it",
+                "hint": "FTP accounts keep signing in",
+                "content": { "items": [] }
+            }
+        });
+        let preview = serde_json::from_value::<ConfirmPreview>(wire.clone()).unwrap();
+        assert_eq!(preview.banner_status, Some(NoteTone::Warning));
+        assert_eq!(
+            preview.option.as_ref().map(|option| &option.content),
+            Some(&ConfirmContent::default())
+        );
+        assert_eq!(serde_json::to_value(&preview).unwrap(), wire);
     }
 
     #[test]
@@ -637,6 +691,7 @@ mod tests {
                     component: None,
                     beside: false,
                     text_from: None,
+                    nested_from: None,
                 }],
                 formats: vec![ExportFormat::Csv],
             }],

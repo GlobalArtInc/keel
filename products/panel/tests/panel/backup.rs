@@ -13,9 +13,10 @@ use keel_testkit::{Harness, Reply, Who, tokio};
 use tar::{Archive, EntryType};
 
 use crate::mail::{domain_of_a1, mail};
+use crate::stops::switch;
 use crate::support::{
-    FIRST_UID, Site, composed, composed_bare, create, data, eventually, rows, seed_user,
-    state_becomes,
+    FIRST_UID, Site, composed, composed_bare, composed_data, create, data, eventually, rows,
+    seed_user, state_becomes,
 };
 
 const DOMAIN: &str = "shop.example.org";
@@ -118,6 +119,59 @@ fn entries(archive: &Path) -> BTreeMap<String, (EntryType, Vec<u8>)> {
             (path.trim_end_matches('/').to_owned(), (kind, content))
         })
         .collect()
+}
+
+async fn panel_archive(harness: &Harness, site: &Site) -> BTreeMap<String, (EntryType, Vec<u8>)> {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let mut config = harness.database().config();
+    config.listen = "127.0.0.1:0".parse().expect("an address");
+    config.socket = dir.path().join("run").join("core.sock");
+    config.data_dir = dir.path().join("lib");
+    let etc = dir.path().join("etc");
+    fs::create_dir_all(&etc).expect("the config directory");
+    let config_path = etc.join("config.yaml");
+    let text = json!({
+        "listen": config.listen.to_string(),
+        "socket": config.socket.display().to_string(),
+        "data_dir": config.data_dir.display().to_string(),
+        "database": config.database.expose(),
+        "log": { "level": "warn", "format": "text" },
+        "host": { "socket": harness.agent_socket().expect("the agent socket").display().to_string() },
+        "hosting_database": { "dumps_dir": site.path("dumps").display().to_string() },
+        "hosting_mail": {
+            "maildirs_dir": site.path("maildirs").display().to_string(),
+            "dumps_dir": site.path("dumps").display().to_string(),
+        },
+    });
+    fs::write(&config_path, text.to_string()).expect("the config file is written");
+    config.file = config_path.clone();
+
+    let runtime = Runtime::new()
+        .module(&keel_system::auth::MODULE)
+        .module(&keel_system::tasks::MODULE)
+        .module(&keel_system::cron::MODULE)
+        .module(&keel_system::notify::MODULE)
+        .module(&keel_system::settings::MODULE)
+        .module(&keel_system::stats::MODULE)
+        .product(&keel_panel::MANIFEST);
+    runtime
+        .enable_product(&config, "panel")
+        .await
+        .expect("the product is enabled");
+    let archive = dir.path().join("panel.tar.zst");
+    let args = [
+        "keel".to_owned(),
+        "--config".to_owned(),
+        config_path.display().to_string(),
+        "backup".to_owned(),
+        "--out".to_owned(),
+        archive.display().to_string(),
+    ];
+    let code = tokio::task::spawn_blocking(move || runtime.run_from(args))
+        .await
+        .expect("the command finishes");
+    assert_eq!(code, ExitCode::SUCCESS);
+    entries(&archive)
 }
 
 fn archive(site: &Site, id: &str) -> PathBuf {
@@ -491,56 +545,7 @@ async fn a_panel_backup_taken_without_the_service_started_carries_the_database_d
     .await;
     state_is(&harness, "hosting_mailbox", &mailbox, "active").await;
 
-    let dir = tempfile::tempdir().expect("a temporary directory");
-    let mut config = harness.database().config();
-    config.listen = "127.0.0.1:0".parse().expect("an address");
-    config.socket = dir.path().join("run").join("core.sock");
-    config.data_dir = dir.path().join("lib");
-    let etc = dir.path().join("etc");
-    fs::create_dir_all(&etc).expect("the config directory");
-    let config_path = etc.join("config.yaml");
-    let text = json!({
-        "listen": config.listen.to_string(),
-        "socket": config.socket.display().to_string(),
-        "data_dir": config.data_dir.display().to_string(),
-        "database": config.database.expose(),
-        "log": { "level": "warn", "format": "text" },
-        "host": { "socket": harness.agent_socket().expect("the agent socket").display().to_string() },
-        "hosting_database": { "dumps_dir": site.path("dumps").display().to_string() },
-        "hosting_mail": {
-            "maildirs_dir": site.path("maildirs").display().to_string(),
-            "dumps_dir": site.path("dumps").display().to_string(),
-        },
-    });
-    fs::write(&config_path, text.to_string()).expect("the config file is written");
-    config.file = config_path.clone();
-
-    let runtime = Runtime::new()
-        .module(&keel_system::auth::MODULE)
-        .module(&keel_system::tasks::MODULE)
-        .module(&keel_system::cron::MODULE)
-        .module(&keel_system::notify::MODULE)
-        .module(&keel_system::settings::MODULE)
-        .module(&keel_system::stats::MODULE)
-        .product(&keel_panel::MANIFEST);
-    runtime
-        .enable_product(&config, "panel")
-        .await
-        .expect("the product is enabled");
-    let archive = dir.path().join("panel.tar.zst");
-    let args = [
-        "keel".to_owned(),
-        "--config".to_owned(),
-        config_path.display().to_string(),
-        "backup".to_owned(),
-        "--out".to_owned(),
-        archive.display().to_string(),
-    ];
-    let code = tokio::task::spawn_blocking(move || runtime.run_from(args))
-        .await
-        .expect("the command finishes");
-    assert_eq!(code, ExitCode::SUCCESS);
-    let packed = entries(&archive);
+    let packed = panel_archive(&harness, &site).await;
     let content = |path: &str| {
         packed
             .get(path)
@@ -555,7 +560,34 @@ async fn a_panel_backup_taken_without_the_service_started_carries_the_database_d
         content("sources/hosting_mail.maildirs/maildirs.tar"),
         "the maildirs of the test\n"
     );
-    drop(dir);
+    harness.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panel_backup_taken_while_the_databases_are_off_names_them_and_carries_the_rest() {
+    let site = Site::new();
+    let harness = mail(&site, composed_data(&site)).boot().await;
+    let user = create(&harness, Who::A1, "shop").await;
+    state_becomes(&harness, &user, "active").await;
+    let database = json!({ "name": DATABASE });
+    let database = created(&harness, "hosting.database.create", database).await;
+    state_is(&harness, "hosting_database", &database, "active").await;
+    switch(&harness, "off", "hosting.database").await;
+
+    let packed = panel_archive(&harness, &site).await;
+    let (_, list) = packed
+        .get("sources/hosting_database.undumped/databases.json")
+        .unwrap_or_else(|| panic!("no list of databases in {:?}", packed.keys()));
+    let list: Value = serde_json::from_slice(list).expect("a list of databases");
+    assert_eq!(
+        list,
+        json!({ "reason": "turned_off", "databases": [{ "id": database, "name": DATABASE }] })
+    );
+    assert!(!packed.contains_key(&format!("sources/hosting_database.dumps/{DATABASE}.sql")));
+    assert!(packed.contains_key("db/hosting_database.copy"));
+    let calls = site.calls();
+    let dumped = |call: &String| call.starts_with("mariadb-dump");
+    assert!(!calls.iter().any(dumped), "{calls:?}");
     harness.finish().await;
 }
 
@@ -602,5 +634,71 @@ async fn under_bare_names_a_bare_home_and_an_old_prefixed_home_are_packed_and_re
             name
         );
     }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn while_the_databases_are_off_only_sites_without_databases_here_are_backed_up() {
+    let site = Site::new();
+    let start: DateTime<Utc> = "2026-09-26T02:30:00Z".parse().expect("an instant");
+    let harness = mail(&site, composed_data(&site))
+        .section(
+            "hosting_backup",
+            json!({ "archives_dir": site.path("backups").display().to_string() }),
+        )
+        .clock(start)
+        .boot()
+        .await;
+    let (held, _) = hosted(&harness, &site).await;
+    let database = json!({ "name": DATABASE });
+    let database = created(&harness, "hosting.database.create", database).await;
+    state_is(&harness, "hosting_database", &database, "active").await;
+    let taken = backed_up(&harness, &held).await;
+    let user = create(&harness, Who::A1, "plain").await;
+    state_becomes(&harness, &user, "active").await;
+    let free = json!({ "user": user, "domain": "plain.example.org" });
+    let free = created(&harness, "hosting.site.create", free).await;
+    state_is(&harness, "hosting_site", &free, "active").await;
+    for id in [&held, &free] {
+        let nightly = json!({ "site": id, "schedule": "0 3 * * *" });
+        created(&harness, "hosting.backup.schedule.create", nightly).await;
+    }
+
+    switch(&harness, "off", "hosting.database").await;
+    harness
+        .clock()
+        .set("2026-09-26T03:00:00Z".parse().expect("an instant"));
+    nudge(&harness, SCHEDULED_JOB).await;
+    let scheduled = "SELECT site_id || ' ' || state FROM hosting_backup WHERE scheduled";
+    eventually("the site without databases is backed up", async || {
+        rows(&harness, scheduled).await == [format!("{free} active")]
+    })
+    .await;
+    let off = "hosting.backup.error.databases_off";
+    let manual = harness
+        .call(Who::A1, "hosting.backup.create", json!({ "site": held }))
+        .await;
+    let error = manual.error().expect("a backup without its databases");
+    assert_eq!(error.key, off);
+    assert_eq!(error.params["databases"], json!(DATABASE));
+    let restore = harness
+        .call(
+            Who::A1,
+            "hosting.backup.restore",
+            json!({ "id": taken["id"] }),
+        )
+        .await;
+    let task = data(&restore)["task"]["id"].as_str().expect("a task");
+    let ended = format!(
+        "SELECT state || ' ' || coalesce(error_json::text, '') FROM task_job WHERE id = '{task}'"
+    );
+    eventually("the restore is refused", async || {
+        let seen = rows(&harness, &ended).await.join("");
+        seen.starts_with("failed ") && seen.contains(off)
+    })
+    .await;
+
+    switch(&harness, "on", "hosting.database").await;
+    assert_eq!(backed_up(&harness, &held).await["state"], "active");
     harness.finish().await;
 }
