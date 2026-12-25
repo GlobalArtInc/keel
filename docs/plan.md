@@ -7382,9 +7382,9 @@ without incremental compilation and with line tables only, and keep the dependen
 `rust-cache`; the Rust toolchain comes from `rust-toolchain.toml`. The frontend reads
 `@globalart/phoenix-ui` from Astrum with the secrets `ASTRUM_NPM_USERNAME` and `ASTRUM_NPM_PASSWORD`
 through the composite action `.github/actions/astrum-npm-auth`, which masks the derived value
-before it writes it, and the Docker Hub images of the service containers are pulled with the
-`DOCKERHUB_*` secrets. A pull request from a fork has no secrets and fails the jobs that need
-them; CI does not serve outside contributors yet.
+before it writes it, and the images of the service containers come from public mirrors that need no
+account: the pull limit of one Docker Hub account does not cover a run. A pull request from a fork
+has no secrets and fails the jobs that need them; CI does not serve outside contributors yet.
 
 **Touches.** `.github/workflows/`, `.github/actions/`, `frontend/.npmrc`, `README.md`.
 
