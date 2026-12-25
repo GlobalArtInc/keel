@@ -55,7 +55,8 @@ pub use backup::{BackupDir, BackupSource};
 pub use call::{AfterContext, Call};
 pub use clock::Clock;
 pub use component::{
-    ComponentDef, ComponentFacts, ComponentServices, ServiceNow, ServiceOutcome, ServiceTarget,
+    ComponentDef, ComponentFacts, ComponentPrograms, ComponentServices, ProgramNow, ProgramOpen,
+    ProgramRemoval, ProgramState, ProgramTarget, ServiceNow, ServiceOutcome, ServiceTarget,
 };
 pub use config::ConfigSection;
 pub use context::Context;

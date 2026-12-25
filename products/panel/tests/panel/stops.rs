@@ -234,6 +234,17 @@ async fn while_mariadb_outlives_its_component_a_lock_goes_out_and_an_unlock_wait
     assert_eq!(rows(&harness, &state).await, ["suspended true"]);
     run_job(&harness, SIZES).await;
     assert_eq!(rows(&harness, &state).await, ["suspended false"]);
+    let locks = || site.calls().iter().filter(|call| *call == LOCK).count();
+    let sent = locks();
+    for (from, to) in [("suspended", "error"), ("error", "suspended")] {
+        let turned = format!(
+            "UPDATE {LOGINS} SET state = '{to}' WHERE id = '{login}' AND state = '{from}' RETURNING id"
+        );
+        assert_eq!(rows(&harness, &turned).await, [login.as_str()]);
+        run_job(&harness, SIZES).await;
+        assert_eq!(rows(&harness, &state).await, [format!("{to} false")]);
+        assert_eq!(locks(), sent + 1, "{to}");
+    }
     turn(&harness, "resume").await;
     run_job(&harness, SIZES).await;
     assert_eq!(rows(&harness, &state).await, ["active true"]);
@@ -273,7 +284,6 @@ async fn a_backup_leaves_out_what_follows_the_stop_of_mariadb_and_fails_when_mar
         let id = database(&harness, name).await;
         left.push(json!({ "id": id, "name": name }));
     }
-    left.remove(0);
     let root = tempfile::tempdir().expect("the sources of an archive");
     let list = root.path().join(UNDUMPED).join("databases.json");
     let write = async || {
@@ -296,6 +306,23 @@ async fn a_backup_leaves_out_what_follows_the_stop_of_mariadb_and_fails_when_mar
         fs::remove_file(flag).expect("mariadb runs again");
     }
 
+    let stopping = ["stopping-mariadb", "disabled-mariadb"].map(|name| site.path(name));
+    for flag in &stopping {
+        fs::write(flag, "").expect("mariadb is stopping");
+    }
+    let before = site.calls().len();
+    write().await.expect("every database is left out");
+    let dumped = |call: &String| call.starts_with("mariadb-dump");
+    let calls = site.calls()[before..].to_vec();
+    assert!(!calls.iter().any(dumped), "{calls:?}");
+    let named = fs::read(&list).expect("the list of databases");
+    let named: Value = serde_json::from_slice(&named).expect("a list of databases");
+    assert_eq!(named, json!({ "reason": "turned_off", "databases": left }));
+    for flag in &stopping {
+        fs::remove_file(flag).expect("mariadb runs again");
+    }
+
+    left.remove(0);
     fs::write(site.path("stops-at-hp_alice_b"), "").expect("mariadb stops at the second dump");
     write().await.expect("the rest is left out");
     let names: Vec<String> = fs::read_dir(root.path().join(DUMPS))

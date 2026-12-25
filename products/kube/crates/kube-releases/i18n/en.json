@@ -17,8 +17,15 @@
         "title": "Releases"
       },
       "empty": "No releases yet",
+      "error": {
+        "detached": "The poll of the releases has not started"
+      },
       "list": {
         "title": "Releases"
+      },
+      "note": {
+        "secrets": "Keel may not see Secrets on {clusters}, so it does not read the releases there",
+        "unread": "The releases on {clusters} could not be read, so their state is unknown"
       },
       "status": {
         "deployed": "Deployed",
@@ -30,13 +37,6 @@
         "uninstalled": "Uninstalled",
         "uninstalling": "Uninstalling",
         "unknown": "Unknown"
-      },
-      "error": {
-        "detached": "The poll of the releases has not started"
-      },
-      "note": {
-        "secrets": "Keel may not see Secrets on {clusters}, so it does not read the releases there",
-        "unread": "The releases on {clusters} could not be read, so their state is unknown"
       }
     }
   }

@@ -2,9 +2,14 @@
   "host": {
     "error": {
       "args": "The host operation does not accept these arguments: {detail}",
+      "busy": "The host is still busy with another change of its software: {detail}",
+      "config_broken": "The configuration of a service does not pass its check: {detail}",
+      "conflict": "The change would touch packages of other programs: {detail}",
       "exec_failed": "The program allowed on the host failed: {detail}",
       "frame": "The host agent and the kernel did not understand each other: {detail}",
+      "interrupted": "The change of the software was interrupted, repeat it to finish: {detail}",
       "io": "The host could not read or write a file: {detail}",
+      "no_space": "The host has too little free disk space: {detail}",
       "not_found": "The host has no such resource: {detail}",
       "not_started": "The host module has not started yet",
       "policy": "The host policy does not allow this operation: {detail}",
@@ -14,7 +19,17 @@
       "unavailable": "The host lacks the tool this operation needs: {detail}",
       "unknown_op": "The host agent does not know this operation: {detail}",
       "unreachable": "The host agent cannot be reached: {detail}",
+      "unsupported": "The host agent does not support this yet: {detail}",
       "validate_failed": "The configuration check failed and the previous file was restored: {detail}"
+    },
+    "software": {
+      "step": {
+        "check": "Checking the server",
+        "configure": "Configuring",
+        "packages": "Installing the packages",
+        "remove": "Removing the packages",
+        "start": "Starting the services"
+      }
     },
     "system": {
       "cpu": "CPU",

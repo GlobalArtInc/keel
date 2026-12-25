@@ -9,6 +9,7 @@ pub mod http;
 pub mod invariants;
 pub mod snapshots;
 pub mod socket;
+pub mod software;
 
 pub use keel_kernel::http::SESSION_COOKIE;
 pub use keel_kernel::secret::Key;
@@ -25,5 +26,6 @@ pub use harness::{AttachedDatabase, Builder, Error, Harness};
 pub use http::{Answer, EVENTS_PATH, TestHttp, UPLOAD_BOUNDARY, UploadPart, multipart_body};
 pub use invariants::Fixture;
 pub use socket::{CtlOutput, SocketTestError, TestSocket};
+pub use software::{SoftwareError, SoftwareHost};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

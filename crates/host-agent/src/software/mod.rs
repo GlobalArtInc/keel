@@ -1,0 +1,645 @@
+mod apt;
+pub(crate) mod catalogue;
+mod grant;
+mod store;
+mod worker;
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+use std::thread;
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::journal::{self, SoftwareEnd};
+use crate::ops::parse;
+use crate::policy::{DEFAULT_KEEL, Policy, tool};
+use crate::process;
+use crate::protocol::{
+    ERROR_BUSY, ERROR_EXEC_FAILED, ERROR_INTERRUPTED, ERROR_IO, ERROR_NOT_FOUND, ERROR_UNAVAILABLE,
+    ERROR_UNSUPPORTED, Failure, Request,
+};
+use apt::Action;
+use catalogue::{Inventory, Module, PROGRAMS, Presence, Program};
+use grant::Grant;
+use store::{Job, Phase, State, Store, now};
+
+pub use worker::serve;
+
+const OP_LIST: &str = "host.software.list";
+const OP_INSTALL: &str = "host.software.install";
+const OP_REMOVE: &str = "host.software.remove";
+const OP_PROGRESS: &str = "host.software.progress";
+
+pub(crate) const SUBCOMMAND: &str = "agent-software";
+const UNIT: &str = "keel-software";
+const UNIT_FILE: &str = "keel-software.service";
+const ACTIVE_STATE: &str = "ActiveState=";
+const UNIT_FILE_STATE: &str = "UnitFileState=";
+const ACTIVE: &str = "active";
+const INACTIVE: &str = "inactive";
+const DEACTIVATING: &str = "deactivating";
+const FAILED: &str = "failed";
+const LOCK_PATIENCE: Duration = Duration::from_secs(5 * 60);
+const UPDATE_LIMIT: Duration = Duration::from_secs(5 * 60);
+const APT_FLOOR: Duration = Duration::from_secs(30 * 60);
+const REST_LIMIT: Duration = Duration::from_secs(10 * 60);
+const LEAVE_ROUNDS: u32 = 10;
+const LEAVE_PAUSE: Duration = Duration::from_millis(200);
+const PAGE_LIMIT: u64 = 64 * 1024;
+
+#[derive(Default)]
+pub(crate) struct Desk {
+    turn: Mutex<()>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Empty {}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Change {
+    program: String,
+    #[serde(default)]
+    modules: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Progress {
+    job: String,
+    #[serde(default)]
+    from: u64,
+}
+
+pub(crate) fn execute(
+    policy: &Policy,
+    desk: &Desk,
+    request: &Request,
+) -> Option<Result<Value, Failure>> {
+    let args = &request.args;
+    match request.op.as_str() {
+        OP_LIST => Some(parse::<Empty>(args).and_then(|Empty {}| list(policy, desk))),
+        OP_INSTALL => {
+            Some(parse(args).and_then(|args| change(policy, desk, request, Action::Install, args)))
+        }
+        OP_REMOVE => {
+            Some(parse(args).and_then(|args| change(policy, desk, request, Action::Remove, args)))
+        }
+        OP_PROGRESS => Some(parse(args).and_then(|args| progress(policy, desk, args))),
+        _ => None,
+    }
+}
+
+pub(crate) fn idle(policy: &Policy, desk: &Desk) -> Result<(), Failure> {
+    match running(policy, desk)? {
+        Some(running) => Err(busy(&running)),
+        None => Ok(()),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Subject {
+    pub(crate) program: &'static str,
+    pub(crate) modules: String,
+}
+
+pub(crate) fn subject(request: &Request) -> Option<Subject> {
+    if ![OP_INSTALL, OP_REMOVE].contains(&request.op.as_str()) {
+        return None;
+    }
+    let (program, modules) = parse::<Change>(&request.args)
+        .and_then(|args| chosen(&args))
+        .ok()?;
+    Some(Subject {
+        program: program.id,
+        modules: ids(&modules).join(","),
+    })
+}
+
+fn list(policy: &Policy, desk: &Desk) -> Result<Value, Failure> {
+    let inventory = inventory(policy)?;
+    let grant = Grant::of(policy);
+    let programs: Vec<Value> = PROGRAMS
+        .iter()
+        .map(|program| described(program, &inventory, &grant))
+        .collect();
+    let job = running(policy, desk)?.map(|running| running.id);
+    Ok(json!({ "job": job, "programs": programs }))
+}
+
+fn described(program: &Program, inventory: &Inventory, grant: &Grant<'_>) -> Value {
+    let version = inventory
+        .php_version()
+        .unwrap_or_else(|| program.release.to_owned());
+    let missing = grant.program(program);
+    let presence = program.presence(inventory);
+    let packages: Vec<Value> = program
+        .listed_packages(inventory)
+        .iter()
+        .map(|name| json!({ "name": name, "version": inventory.version(name) }))
+        .collect();
+    let modules: Vec<Value> = program
+        .modules
+        .iter()
+        .map(|module| {
+            let missing = grant.module(program, module, &version);
+            let held = module.held_by(&version);
+            json!({
+                "id": module.id,
+                "installed": inventory.version(&held).is_some(),
+                "version": inventory.version(&held),
+                "installable": presence != Presence::Absent,
+                "removable": module.removable,
+                "allowed": missing.is_none(),
+                "missing": missing,
+            })
+        })
+        .collect();
+    json!({
+        "id": program.id,
+        "title": program.title,
+        "release": program.release,
+        "state": presence,
+        "version": program.version(inventory),
+        "packages": packages,
+        "services": program.services(inventory),
+        "installable": program.installable,
+        "removable": program.removable,
+        "allowed": missing.is_none(),
+        "missing": missing,
+        "modules": modules,
+    })
+}
+
+fn chosen(args: &Change) -> Result<(&'static Program, Vec<&'static Module>), Failure> {
+    let program = catalogue::program(&args.program)
+        .ok_or_else(|| Failure::args("program is not an id of the software catalogue"))?;
+    if args.modules.len() > program.modules.len() {
+        return Err(Failure::args(format!(
+            "{} has {} module(s) in the catalogue",
+            program.id,
+            program.modules.len()
+        )));
+    }
+    for id in &args.modules {
+        if program.module(id).is_none() {
+            return Err(Failure::args(format!(
+                "modules names something the catalogue does not list for {}",
+                program.id
+            )));
+        }
+    }
+    let modules = program
+        .modules
+        .iter()
+        .filter(|module| args.modules.iter().any(|id| id == module.id))
+        .collect();
+    Ok((program, modules))
+}
+
+fn ids(modules: &[&Module]) -> Vec<&'static str> {
+    modules.iter().map(|module| module.id).collect()
+}
+
+fn supported(action: Action, program: &Program, modules: &[&Module]) -> Result<(), Failure> {
+    let unsupported = |detail: String| Err(Failure::new(ERROR_UNSUPPORTED, detail));
+    if modules.is_empty() {
+        let whole = match action {
+            Action::Install => program.installable,
+            Action::Remove => program.removable,
+        };
+        if whole {
+            return Ok(());
+        }
+        return unsupported(if program.modules.is_empty() {
+            format!(
+                "the agent does not {} {} yet",
+                action.as_str(),
+                program.title
+            )
+        } else {
+            format!(
+                "the agent does not {} {} itself yet, only its modules",
+                action.as_str(),
+                program.title
+            )
+        });
+    }
+    match modules
+        .iter()
+        .find(|module| action == Action::Remove && !module.removable)
+    {
+        Some(module) => unsupported(format!(
+            "{} is a part of {} and cannot be removed alone",
+            module.id, program.title
+        )),
+        None => Ok(()),
+    }
+}
+
+fn granted(
+    policy: &Policy,
+    program: &Program,
+    modules: &[&Module],
+    version: &str,
+) -> Result<(), Failure> {
+    let grant = Grant::of(policy);
+    let missing = if modules.is_empty() {
+        grant.program(program)
+    } else {
+        modules
+            .iter()
+            .find_map(|module| grant.module(program, module, version))
+    };
+    match missing {
+        Some(missing) => Err(Failure::policy(format!(
+            "the policy does not allow {}: {missing}",
+            program.title
+        ))),
+        None => Ok(()),
+    }
+}
+
+struct Order {
+    program: &'static Program,
+    modules: Vec<&'static Module>,
+    version: String,
+}
+
+fn ordered(
+    policy: &Policy,
+    inventory: &Inventory,
+    action: Action,
+    args: &Change,
+) -> Result<Order, Failure> {
+    let (program, modules) = chosen(args)?;
+    supported(action, program, &modules)?;
+    let version = inventory
+        .php_version()
+        .unwrap_or_else(|| program.release.to_owned());
+    granted(policy, program, &modules, &version)?;
+    if !modules.is_empty() && program.presence(inventory) == Presence::Absent {
+        return Err(Failure::new(
+            ERROR_NOT_FOUND,
+            format!("{} is not installed on this host", program.title),
+        ));
+    }
+    Ok(Order {
+        program,
+        modules,
+        version,
+    })
+}
+
+fn change(
+    policy: &Policy,
+    desk: &Desk,
+    request: &Request,
+    action: Action,
+    args: Change,
+) -> Result<Value, Failure> {
+    let order = ordered(policy, &inventory(policy)?, action, &args)?;
+    let keel = keel(policy)?;
+    let _turn = desk.turn();
+    let store = Store::create(&policy.tools().software_dir)?;
+    if let Some(running) = settled(policy, &store)? {
+        return Err(busy(&running));
+    }
+    left(policy)?;
+    store.prune()?;
+    let job = Job {
+        id: store.new_id()?,
+        action,
+        program: order.program.id.to_owned(),
+        modules: ids(&order.modules).into_iter().map(str::to_owned).collect(),
+        created: now(),
+        actor: request.actor.login.clone(),
+        level: request.actor.level.clone(),
+        request_id: request.request_id.clone(),
+        product: request.product.clone(),
+    };
+    store.save_job(&job)?;
+    if let Err(failure) = launch(policy, &keel, &job) {
+        let mut state = State::begun(job.created);
+        state.end(Phase::Failed, now(), Some(failure.clone()));
+        store.save_state(&job.id, &state)?;
+        return Err(failure);
+    }
+    Ok(json!({ "job": job.id }))
+}
+
+fn progress(policy: &Policy, desk: &Desk, args: Progress) -> Result<Value, Failure> {
+    if !store::valid_id(&args.job) {
+        return Err(Failure::args("the job is not an id the agent gives"));
+    }
+    let unknown = || {
+        Failure::new(
+            ERROR_NOT_FOUND,
+            format!("the agent keeps no software job {}", args.job),
+        )
+    };
+    let store = Store::open(&policy.tools().software_dir)?.ok_or_else(unknown)?;
+    let job = match store.job(&args.job) {
+        Ok(job) => job.ok_or_else(unknown)?,
+        Err(failure) => {
+            return Err(if unit_active(policy)? {
+                failure
+            } else {
+                Failure::new(
+                    ERROR_INTERRUPTED,
+                    format!(
+                        "the record of the job {} cannot be read: {}",
+                        args.job, failure.detail
+                    ),
+                )
+            });
+        }
+    };
+    let state = {
+        let _turn = desk.turn();
+        current(policy, &store, &job)?
+    };
+    let page = store.page(&job.id, args.from, PAGE_LIMIT)?;
+    let elapsed = state
+        .finished
+        .unwrap_or_else(now)
+        .saturating_sub(state.started);
+    Ok(json!({
+        "job": job.id,
+        "action": job.action,
+        "program": job.program,
+        "modules": job.modules,
+        "state": state.state,
+        "started": state.started,
+        "elapsed": elapsed,
+        "steps": state.steps,
+        "waiting": state.waiting,
+        "space": state.space,
+        "error": state.error,
+        "log": { "lines": page.lines, "next": page.next, "more": page.more },
+    }))
+}
+
+struct Running {
+    id: String,
+    job: Option<Job>,
+}
+
+fn running(policy: &Policy, desk: &Desk) -> Result<Option<Running>, Failure> {
+    let Some(store) = Store::open(&policy.tools().software_dir)? else {
+        return Ok(None);
+    };
+    let _turn = desk.turn();
+    settled(policy, &store)
+}
+
+fn settled(policy: &Policy, store: &Store) -> Result<Option<Running>, Failure> {
+    let Some(id) = store.ids()?.pop() else {
+        return Ok(None);
+    };
+    let Some(job) = heard(&id, store.job(&id)) else {
+        return Ok(unit_active(policy)?.then_some(Running { id, job: None }));
+    };
+    let state = current(policy, store, &job)?;
+    Ok((state.state == Phase::Running).then_some(Running { id, job: Some(job) }))
+}
+
+fn heard<T>(id: &str, record: Result<Option<T>, Failure>) -> Option<T> {
+    record.unwrap_or_else(|failure| {
+        tracing::warn!(
+            job = %id,
+            key = %failure.key,
+            detail = ?failure.detail,
+            "a record of a software job cannot be read and is taken as missing"
+        );
+        None
+    })
+}
+
+fn current(policy: &Policy, store: &Store, job: &Job) -> Result<State, Failure> {
+    let ended = |state: &State| state.state != Phase::Running;
+    if let Some(state) = heard(&job.id, store.state(&job.id)).filter(ended) {
+        return Ok(state);
+    }
+    let active = unit_active(policy)?;
+    let mut state =
+        heard(&job.id, store.state(&job.id)).unwrap_or_else(|| State::begun(job.created));
+    if active || ended(&state) {
+        return Ok(state);
+    }
+    let failure = Failure::new(
+        ERROR_INTERRUPTED,
+        format!(
+            "the unit {UNIT_FILE} ended without a result: the server restarted, or the unit was stopped or ran out of time"
+        ),
+    );
+    let finished = heard(&job.id, store.last_sign(&job.id)).unwrap_or(state.started);
+    state.end(
+        Phase::Interrupted,
+        finished.max(state.started),
+        Some(failure),
+    );
+    match store.save_state(&job.id, &state) {
+        Ok(()) => report(job, &state),
+        Err(failure) => tracing::error!(
+            job = %job.id,
+            detail = ?failure.detail,
+            "the end of an interrupted software job could not be written"
+        ),
+    }
+    Ok(state)
+}
+
+fn report(job: &Job, state: &State) {
+    journal::software_ended(&SoftwareEnd {
+        op: match job.action {
+            Action::Install => OP_INSTALL,
+            Action::Remove => OP_REMOVE,
+        },
+        actor: &job.actor,
+        level: &job.level,
+        request_id: &job.request_id,
+        product: &job.product,
+        program: &job.program,
+        modules: &job.modules.join(","),
+        job: &job.id,
+        error: state.error.as_ref(),
+        elapsed: Duration::from_secs(
+            state
+                .finished
+                .unwrap_or(state.started)
+                .saturating_sub(state.started),
+        ),
+    });
+}
+
+fn launch(policy: &Policy, keel: &Path, job: &Job) -> Result<(), Failure> {
+    let systemd_run = &policy.tools().systemd_run;
+    let limit = runtime_limit(policy).as_secs();
+    let mut argv = vec![
+        format!("--unit={UNIT}"),
+        format!(
+            "--description=keel software job {}: {} {}",
+            job.id,
+            job.action.as_str(),
+            job.program
+        ),
+        "--collect".to_owned(),
+        "--quiet".to_owned(),
+        "--property=Type=exec".to_owned(),
+        format!("--property=RuntimeMaxSec={limit}"),
+        "--".to_owned(),
+        text(keel)?,
+        SUBCOMMAND.to_owned(),
+    ];
+    if let Some(source) = policy.source() {
+        let source = source
+            .canonicalize()
+            .map_err(|error| Failure::io(source.display(), &error))?;
+        argv.extend(["--policy".to_owned(), text(&source)?]);
+    }
+    argv.extend(["--job".to_owned(), job.id.clone()]);
+    process::checked(
+        systemd_run,
+        process::tool(systemd_run, argv, &[], policy.timeout(tool::SYSTEMD_RUN))?,
+    )
+    .map(drop)
+}
+
+fn runtime_limit(policy: &Policy) -> Duration {
+    LOCK_PATIENCE + UPDATE_LIMIT + apt_limit(policy) * 2 + REST_LIMIT
+}
+
+fn apt_limit(policy: &Policy) -> Duration {
+    policy.timeout(tool::APT_GET).max(APT_FLOOR)
+}
+
+fn left(policy: &Policy) -> Result<(), Failure> {
+    for round in 0..LEAVE_ROUNDS {
+        if round > 0 {
+            thread::sleep(LEAVE_PAUSE);
+        }
+        if !unit_active(policy)? {
+            return Ok(());
+        }
+    }
+    Err(Failure::new(
+        ERROR_BUSY,
+        format!("the unit {UNIT_FILE} runs without a job the agent knows"),
+    ))
+}
+
+fn keel(policy: &Policy) -> Result<PathBuf, Failure> {
+    let named = &policy.tools().keel;
+    if named != Path::new(DEFAULT_KEEL) {
+        return Ok(named.clone());
+    }
+    let own = std::env::current_exe().map_err(|error| Failure::io(DEFAULT_KEEL, &error))?;
+    if own.is_file() {
+        Ok(own)
+    } else {
+        Err(Failure::new(
+            ERROR_UNAVAILABLE,
+            format!(
+                "the program of the running agent is gone from {}; restart the privileged unit",
+                own.display()
+            ),
+        ))
+    }
+}
+
+fn text(path: &Path) -> Result<String, Failure> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| Failure::new(ERROR_IO, format!("{} is not UTF-8", path.display())))
+}
+
+fn unit_active(policy: &Policy) -> Result<bool, Failure> {
+    Ok(![INACTIVE, FAILED].contains(&standing(policy, UNIT_FILE)?.state.as_str()))
+}
+
+struct Standing {
+    state: String,
+    starts: Option<bool>,
+}
+
+impl Standing {
+    fn rests(&self) -> bool {
+        self.state == INACTIVE && self.starts == Some(false)
+    }
+}
+
+fn standing(policy: &Policy, unit: &str) -> Result<Standing, Failure> {
+    let systemctl = &policy.tools().systemctl;
+    let output = process::checked(
+        systemctl,
+        process::tool(
+            systemctl,
+            ["show", "--property=ActiveState,UnitFileState", unit],
+            &[],
+            policy.timeout(tool::SYSTEMCTL),
+        )?,
+    )?;
+    let text = process::stdout(&output);
+    let property = |name: &str| {
+        text.lines()
+            .find_map(|line| line.trim().strip_prefix(name))
+            .filter(|value| !value.is_empty())
+    };
+    let state = property(ACTIVE_STATE).ok_or_else(|| {
+        Failure::new(
+            ERROR_EXEC_FAILED,
+            format!(
+                "{} did not say the state of {unit}: {}",
+                systemctl.display(),
+                process::detail(systemctl, &output)
+            ),
+        )
+    })?;
+    let starts = match property(UNIT_FILE_STATE) {
+        Some("enabled" | "enabled-runtime") => Some(true),
+        Some("disabled" | "masked" | "masked-runtime") => Some(false),
+        _ => None,
+    };
+    Ok(Standing {
+        state: state.to_owned(),
+        starts,
+    })
+}
+
+fn inventory(policy: &Policy) -> Result<Inventory, Failure> {
+    let dpkg_query = &policy.tools().dpkg_query;
+    let output = process::checked(
+        dpkg_query,
+        process::tool(dpkg_query, apt::SHOW, &[], policy.timeout(tool::DPKG_QUERY))?,
+    )?;
+    Ok(Inventory::parse(&process::stdout(&output)))
+}
+
+fn busy(running: &Running) -> Failure {
+    let about = running.job.as_ref().map_or_else(String::new, |job| {
+        format!(
+            ": {} {} {}",
+            job.action.as_str(),
+            job.program,
+            job.modules.join(",")
+        )
+    });
+    Failure::new(
+        ERROR_BUSY,
+        format!("the job {} is not finished{about}", running.id)
+            .trim_end()
+            .to_owned(),
+    )
+}
+
+impl Desk {
+    fn turn(&self) -> MutexGuard<'_, ()> {
+        self.turn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}

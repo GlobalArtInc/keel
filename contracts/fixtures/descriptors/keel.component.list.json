@@ -72,7 +72,14 @@
             ]
           },
           "state": {
-            "$ref": "#/$defs/Switch"
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Standing"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "stateText": {
             "type": [
@@ -106,23 +113,42 @@
           },
           "stoppable": {
             "type": "boolean"
+          },
+          "program": {
+            "type": "boolean"
+          },
+          "openScreen": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "removeId": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "id",
           "name",
-          "state",
           "blocked",
           "startable",
           "stoppable"
         ]
       },
-      "Switch": {
+      "Standing": {
         "type": "string",
         "enum": [
           "on",
           "off",
-          "hidden"
+          "hidden",
+          "running",
+          "stopped",
+          "installed",
+          "partial",
+          "absent"
         ]
       }
     }
@@ -134,29 +160,31 @@
         "key": "name",
         "type": "text",
         "primary": true,
-        "icon_from": "icon"
+        "icon_from": "icon",
+        "nested_from": "program"
       },
       {
         "key": "state",
         "type": "status",
         "map": {
+          "absent": "neutral",
           "hidden": "neutral",
+          "installed": "neutral",
           "off": "neutral",
-          "on": "success"
+          "on": "success",
+          "partial": "warning",
+          "running": "success",
+          "stopped": "neutral"
         },
         "beside": true,
         "text_from": "stateText"
-      },
-      {
-        "key": "sections",
-        "type": "text"
       },
       {
         "key": "facts",
         "type": "text"
       },
       {
-        "key": "needs",
+        "key": "sections",
         "type": "text"
       }
     ],
@@ -196,6 +224,9 @@
     },
     "invalidate_on": [
       "keel.component.*"
-    ]
+    ],
+    "fixed_if": {
+      "truthy": "program"
+    }
   }
 }

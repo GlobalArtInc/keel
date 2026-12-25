@@ -8,6 +8,8 @@ use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
+use crate::software::catalogue;
+
 const DEFAULT_SYSTEMCTL: &str = "systemctl";
 const DEFAULT_GETENT: &str = "getent";
 const DEFAULT_USERADD: &str = "useradd";
@@ -19,6 +21,9 @@ const DEFAULT_SHELLS: &str = "/etc/shells";
 const DEFAULT_APT_GET: &str = "apt-get";
 const DEFAULT_DPKG_QUERY: &str = "dpkg-query";
 const DEFAULT_APT_CACHE: &str = "apt-cache";
+const DEFAULT_DPKG: &str = "dpkg";
+const DEFAULT_SYSTEMD_RUN: &str = "systemd-run";
+const DEFAULT_SOFTWARE_DIR: &str = "/var/lib/keel-software";
 const DEFAULT_SETQUOTA: &str = "setquota";
 const DEFAULT_REPQUOTA: &str = "repquota";
 const DEFAULT_CRON_DIR: &str = "/etc/cron.d";
@@ -27,7 +32,7 @@ const BARE_FROM: u32 = 1000;
 const ACCOUNT_NAME_LIMIT: usize = 32;
 const OVERFLOW_IDS: [u32; 2] = [65534, 65535];
 const DEFAULT_KILL: &str = "kill";
-const DEFAULT_KEEL: &str = "/proc/self/exe";
+pub(crate) const DEFAULT_KEEL: &str = "/proc/self/exe";
 const VERSION_WILDCARD: char = '*';
 const DEFAULT_TIMEOUT_SECONDS: u64 = 120;
 const MAX_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
@@ -48,10 +53,24 @@ pub(crate) mod tool {
     pub(crate) const REPQUOTA: &str = "repquota";
     pub(crate) const KILL: &str = "kill";
     pub(crate) const KEEL: &str = "keel";
+    pub(crate) const SYSTEMD_RUN: &str = "systemd_run";
 
-    pub(super) const RUN: [&str; 14] = [
-        SYSTEMCTL, GETENT, USERADD, USERDEL, GROUPADD, GROUPDEL, USERMOD, APT_GET, DPKG_QUERY,
-        APT_CACHE, SETQUOTA, REPQUOTA, KILL, KEEL,
+    pub(super) const RUN: [&str; 15] = [
+        SYSTEMCTL,
+        GETENT,
+        USERADD,
+        USERDEL,
+        GROUPADD,
+        GROUPDEL,
+        USERMOD,
+        APT_GET,
+        DPKG_QUERY,
+        APT_CACHE,
+        SETQUOTA,
+        REPQUOTA,
+        KILL,
+        KEEL,
+        SYSTEMD_RUN,
     ];
 }
 
@@ -128,6 +147,10 @@ pub enum PolicyError {
     HomeGroup { product: String, group: String },
     #[error("reserved carries {0:?}, which is not a user or group name")]
     ReservedName(String),
+    #[error("software.allow carries {0:?}, which is not a program of the catalogue")]
+    SoftwareName(String),
+    #[error("the software directory is not an absolute path: {0}")]
+    SoftwareDir(PathBuf),
 }
 
 #[derive(Debug, Deserialize)]
@@ -159,6 +182,8 @@ pub struct Policy {
     timeouts: Timeouts,
     #[serde(default)]
     packages: Packages,
+    #[serde(default, deserialize_with = "stated_software")]
+    software: Option<Software>,
     #[serde(default)]
     reserved: Vec<String>,
     #[serde(skip)]
@@ -219,6 +244,19 @@ fn default_timeout_seconds() -> u64 {
 struct Packages {
     #[serde(default)]
     allow: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Software {
+    allow: Vec<String>,
+}
+
+fn stated_software<'de, D>(deserializer: D) -> Result<Option<Software>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Software::deserialize(deserializer).map(Some)
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -397,6 +435,12 @@ pub(crate) struct Tools {
     pub(crate) kill: PathBuf,
     #[serde(default = "default_keel")]
     pub(crate) keel: PathBuf,
+    #[serde(default = "default_dpkg")]
+    pub(crate) dpkg: PathBuf,
+    #[serde(default = "default_systemd_run")]
+    pub(crate) systemd_run: PathBuf,
+    #[serde(default = "default_software_dir")]
+    pub(crate) software_dir: PathBuf,
 }
 
 fn default_systemctl() -> PathBuf {
@@ -467,6 +511,18 @@ fn default_keel() -> PathBuf {
     PathBuf::from(DEFAULT_KEEL)
 }
 
+fn default_dpkg() -> PathBuf {
+    PathBuf::from(DEFAULT_DPKG)
+}
+
+fn default_systemd_run() -> PathBuf {
+    PathBuf::from(DEFAULT_SYSTEMD_RUN)
+}
+
+fn default_software_dir() -> PathBuf {
+    PathBuf::from(DEFAULT_SOFTWARE_DIR)
+}
+
 impl Default for Tools {
     fn default() -> Self {
         Self {
@@ -487,6 +543,9 @@ impl Default for Tools {
             cron_spool: default_cron_spool(),
             kill: default_kill(),
             keel: default_keel(),
+            dpkg: default_dpkg(),
+            systemd_run: default_systemd_run(),
+            software_dir: default_software_dir(),
         }
     }
 }
@@ -694,6 +753,14 @@ impl Policy {
         {
             return Err(PolicyError::PackageName(name.clone()));
         }
+        if let Some(name) = policy
+            .software
+            .iter()
+            .flat_map(|software| &software.allow)
+            .find(|name| catalogue::program(name).is_none())
+        {
+            return Err(PolicyError::SoftwareName(name.clone()));
+        }
         for (tool, path) in [
             ("systemctl", &policy.tools.systemctl),
             ("getent", &policy.tools.getent),
@@ -712,10 +779,16 @@ impl Policy {
             ("cron_spool", &policy.tools.cron_spool),
             ("kill", &policy.tools.kill),
             ("keel", &policy.tools.keel),
+            ("dpkg", &policy.tools.dpkg),
+            ("systemd_run", &policy.tools.systemd_run),
+            ("software_dir", &policy.tools.software_dir),
         ] {
             if path.as_os_str().is_empty() {
                 return Err(PolicyError::EmptyTool { tool });
             }
+        }
+        if !policy.tools.software_dir.is_absolute() {
+            return Err(PolicyError::SoftwareDir(policy.tools.software_dir.clone()));
         }
         Ok(policy)
     }
@@ -798,9 +871,14 @@ impl Policy {
         &self.reserved
     }
 
-    #[cfg(test)]
     pub(crate) fn allowed_packages(&self) -> &[String] {
         &self.packages.allow
+    }
+
+    pub(crate) fn allowed_software(&self) -> Option<&[String]> {
+        self.software
+            .as_ref()
+            .map(|software| software.allow.as_slice())
     }
 }
 

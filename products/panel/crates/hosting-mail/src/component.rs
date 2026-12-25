@@ -4,7 +4,7 @@ use std::time::Duration;
 use keel::prelude::*;
 use keel::sdk::sea_orm::{EntityTrait, PaginatorTrait};
 use keel::sdk::tokio;
-use keel_host::api::{HostExecutor, Origin, component_services, package_fact};
+use keel_host::api::{HostExecutor, Origin, component_programs, component_services, package_fact};
 use keel_system::notify::api::Channels;
 
 use crate::host::{DOVECOT, POSTFIX};
@@ -22,6 +22,7 @@ pub(crate) fn definition() -> ComponentDef {
             "hosting.mail.component.keeps",
             component_services(PRODUCT, [POSTFIX, DOVECOT]),
         )
+        .programs(component_programs(PRODUCT, ["postfix", "dovecot"]))
 }
 
 async fn facts(call: Call<()>) -> Result<ComponentFacts> {

@@ -18,6 +18,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::{MenuSection, ModuleDef, Registrar};
 
 pub use accounts::{RESELLER_KIND, SYSTEM_KIND};
+pub(crate) use components::{LIST as COMPONENT_LIST, ProgramLinks, link_programs};
 use health::DOCTOR_RUN;
 pub use health::LOGS_TAIL;
 pub use idempotency::PRUNE as IDEMPOTENCY_PRUNE;
@@ -37,7 +38,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     init,
 };
 
-pub const FUNCTIONS: [&str; 34] = [
+pub const FUNCTIONS: [&str; 35] = [
     "keel.export",
     DOCTOR_RUN,
     LOGS_TAIL,
@@ -70,6 +71,7 @@ pub const FUNCTIONS: [&str; 34] = [
     components::ON,
     components::OFF,
     components::PREVIEW,
+    components::REMOVAL,
     components::SETTLE,
     widgets::ACCOUNTS_WIDGET,
 ];
@@ -110,6 +112,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(components::on())
         .function(components::off())
         .function(components::preview())
+        .function(components::removal())
         .function(components::settle())
         .before(components::ON, components::learn)
         .before(components::OFF, components::learn)
