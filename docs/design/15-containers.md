@@ -173,7 +173,7 @@ stricter of the kind column and the last column applies.
 | `image.remove` | only an image that no container needs and that is not recorded as a previous one |
 | `volume.create`, `network.create` | only the `local` / `bridge` driver, without `Options` |
 | `volume.remove`, `network.remove` | only ones that Keel created or took over and that nobody uses. Foreign ones are removed on the server |
-| `engine.restart` | only when no violator is closed by the reverse rule of section 6: a restart of the engine would bring it up past the ban. The screen warns that all containers stop |
+| `engine.restart` | only when no violator is closed by the reverse rule of section 6: a restart of the engine would bring it up past the ban. The screen warns that all containers stop. The panel offers it also when the agent answers that the engine is stopped |
 | `ports.apply` | **there is no such operation**, section 9 |
 
 The own containers are run by Keel. Whoever stops one on the server with `docker stop` or `podman

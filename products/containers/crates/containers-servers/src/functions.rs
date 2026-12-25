@@ -2,7 +2,7 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{EntityTrait, QueryOrder};
 use keel::sdk::system::Texts;
 
-use crate::api::{Reader, STATE_CONNECTED};
+use crate::api::{Reader, is_agent_answering};
 use crate::server::{self, STATE_SILENT, STATES};
 use crate::words::{moment, note, problem, say, shown_name};
 
@@ -124,7 +124,7 @@ impl ListSource for Servers {
                     cpu,
                     memory_used,
                     disk_used,
-                    can_restart: row.state == STATE_CONNECTED,
+                    can_restart: is_agent_answering(&row.state),
                     id: row.id,
                     state: row.state,
                     address: row.address,

@@ -380,7 +380,7 @@ fn engine_restart() -> FunctionDef {
             operation::start(
                 &call,
                 Order {
-                    name: server.engine.clone().unwrap_or_default(),
+                    name: server.engine.clone().unwrap_or_else(|| server.name.clone()),
                     server,
                     function: ENGINE_RESTART,
                     objects: vec![ENGINE.to_owned()],

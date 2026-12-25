@@ -46,8 +46,9 @@
         "stopped": "Stopped at your request",
         "stalled": "{name}: nothing has moved for 16 minutes. The service keel-containers on the server may not be working. Run on the server as root: {command}. The action is not cancelled, the list will show how it ends.",
         "stuck": "{name}: the former version is not back yet. The reason: {cause}. The service keel-containers on the server keeps trying. To see how it goes, run on the server as root: {command}",
-        "not_reverted": "The previous version did not come up. {present} works again, the one that worked before. The reason: {cause}",
-        "none_runs": "No version works now. The previous one did not come up, and {present}, which worked before, could not be started again: {why}"
+        "not_reverted": "The previous version did not come up. The container is left on the one it had before: {present}. The reason: {cause}",
+        "none_runs": "No version works now. The previous one did not come up, and {present}, which worked before, could not be started again: {why}",
+        "unrecorded": "{name}: the chosen version is in place, but the outcome could not be written down. The reason: {cause}. The service keel-containers on the server keeps trying. To see how it goes, run on the server as root: {command}"
       },
       "foreign": "It was not created by Keel, so it cannot be updated from here",
       "list": {
@@ -63,7 +64,8 @@
         "start": "Starting the new container",
         "stop": "Stopping the present version",
         "undo": "Putting the former version back",
-        "stuck": "The former version is not back yet, it is being tried again. The reason: {cause}"
+        "stuck": "The former version is not back yet, it is being tried again. The reason: {cause}",
+        "unrecorded": "The chosen version is in place, but the outcome could not be written down yet, it is being tried again. The reason: {cause}"
       },
       "status": {
         "created": "Created",

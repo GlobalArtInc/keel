@@ -93,6 +93,7 @@ fn code(key: &str) -> ErrorCode {
         "containers.container.error.lost"
         | "containers.container.error.stalled"
         | "containers.container.error.stuck"
+        | "containers.container.error.unrecorded"
         | "containers.failed.busy"
         | "containers.failed.engine_off"
         | "containers.failed.engine_silent"
