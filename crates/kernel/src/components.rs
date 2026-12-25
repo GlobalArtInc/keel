@@ -4,7 +4,7 @@ use std::sync::{Arc, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use keel_sdk::system::Components;
+use keel_sdk::system::{Components, ServiceOwner};
 use keel_sdk::{Call, Clock, ComponentDef, KeelError, ServiceTarget};
 use sea_orm::{ConnectionTrait, DbErr};
 use serde::{Deserialize, Serialize};
@@ -82,6 +82,7 @@ pub enum ComponentsError {
 struct Snapshot {
     turn: u64,
     off: BTreeSet<String>,
+    stopped: BTreeSet<String>,
 }
 
 #[derive(Debug)]
@@ -497,16 +498,20 @@ impl Switches {
     }
 
     fn snapshot(&self, turn: u64, record: &Record) -> Snapshot {
-        Snapshot {
+        let mut snapshot = Snapshot {
             turn,
-            off: self
-                .defs
-                .iter()
-                .map(ComponentDef::id)
-                .filter(|id| self.state(record, id) != ComponentState::On)
-                .map(str::to_owned)
-                .collect(),
+            ..Snapshot::default()
+        };
+        for def in &self.defs {
+            let Some((mode, _)) = self.resting(record, def.id()) else {
+                continue;
+            };
+            snapshot.off.insert(def.id().to_owned());
+            if mode == OffMode::Stopped {
+                snapshot.stopped.insert(def.id().to_owned());
+            }
         }
+        snapshot
     }
 
     fn current(&self) -> Arc<Snapshot> {
@@ -530,6 +535,28 @@ impl Switches {
 impl Components for Switches {
     fn shown(&self, key: &str) -> bool {
         self.turned_off(key).is_none()
+    }
+
+    fn owner_of(&self, service: &str) -> Option<ServiceOwner> {
+        let def = self.defs.iter().find(|def| {
+            def.services()
+                .is_some_and(|services| services.names().iter().any(|name| name == service))
+        })?;
+        let current = self.current();
+        let (turn_on, turn_on_titles) = self
+            .falling()
+            .into_iter()
+            .rev()
+            .filter(|part| self.leans(def.id(), part.id()) && current.off.contains(part.id()))
+            .map(|part| (part.id().to_owned(), part.title_key().to_owned()))
+            .unzip();
+        Some(ServiceOwner {
+            component: def.id().to_owned(),
+            title_key: def.title_key().to_owned(),
+            stopped: current.stopped.contains(def.id()),
+            turn_on,
+            turn_on_titles,
+        })
     }
 }
 
@@ -710,6 +737,44 @@ mod tests {
             settling: owned(settling),
             services: owned(services),
             turn: 0,
+        }
+    }
+
+    #[test]
+    fn a_service_belongs_to_the_part_that_declares_its_exact_name_and_hiding_stops_nothing() {
+        let switches = served();
+        let owner = |component: &str, stopped, turn_on: &[&str]| {
+            Some(ServiceOwner {
+                component: component.to_owned(),
+                title_key: "part.title".to_owned(),
+                stopped,
+                turn_on: turn_on.iter().map(|id| (*id).to_owned()).collect(),
+                turn_on_titles: vec!["part.title".to_owned(); turn_on.len()],
+            })
+        };
+        assert_eq!(switches.owner_of("vsftpd"), owner("ftp", false, &[]));
+        for other in ["vsftp", "vsftpd2", "sshd"] {
+            assert_eq!(switches.owner_of(other), None, "{other}");
+        }
+        let mut record = Record::new();
+        press(&switches, &mut record, &["site"], &off(true)).unwrap();
+        press(&switches, &mut record, &["mail"], &off(false)).unwrap();
+        switches.replace(switches.snapshot(1, &record));
+        assert_eq!(
+            switches.owner_of("vsftpd"),
+            owner("ftp", false, &["site", "ftp"])
+        );
+        assert_eq!(switches.owner_of("postfix"), owner("mail", true, &["mail"]));
+        assert_eq!(
+            switches.owner_of("listd"),
+            owner("list", true, &["mail", "list"])
+        );
+        for ids in [["mail", "list"], ["list", "mail"]] {
+            let mut record = record.clone();
+            press(&switches, &mut record, &["list"], &off(false)).unwrap();
+            let turned = press(&switches, &mut record, &ids, &Press::On).unwrap();
+            assert_eq!(turned.settling, ["list", "mail"], "{ids:?}");
+            assert_eq!(record.keys().collect::<Vec<_>>(), ["site"], "{ids:?}");
         }
     }
 

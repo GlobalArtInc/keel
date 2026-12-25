@@ -199,8 +199,18 @@ pub trait PermissionCatalogue: Send + Sync {
     fn holds(&self, principal: &Principal, key: &str) -> bool;
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServiceOwner {
+    pub component: String,
+    pub title_key: String,
+    pub stopped: bool,
+    pub turn_on: Vec<String>,
+    pub turn_on_titles: Vec<String>,
+}
+
 pub trait Components: Send + Sync {
     fn shown(&self, key: &str) -> bool;
+    fn owner_of(&self, service: &str) -> Option<ServiceOwner>;
 }
 
 #[derive(Clone, Debug)]
