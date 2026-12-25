@@ -1,6 +1,6 @@
 {
   "name": "@globalart/keel-panel",
-  "version": "0.8.0-rc.5",
+  "version": "0.8.0-rc.6",
   "private": true,
   "description": "The KeelPanel product package: the panel product id, its brand, its menu group icon and the file manager and configuration editor views for the shell",
   "repository": {
