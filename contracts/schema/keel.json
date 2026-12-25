@@ -149,6 +149,9 @@
             "string",
             "null"
           ]
+        },
+        "row_only": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -911,6 +914,18 @@
         },
         "message": {
           "type": "boolean"
+        },
+        "icon_from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "empty_text": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

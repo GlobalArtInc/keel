@@ -72,7 +72,8 @@ pub fn of(descriptor: &Descriptor) -> Vec<DerivedKey> {
             &format!("action.{}", action.id),
         );
     }
-    for column in &ui.columns {
+    let band_columns = ui.bands.iter().flat_map(|band| &band.columns);
+    for column in ui.columns.iter().chain(band_columns) {
         keys.push(
             &format!("column {}", column.key),
             &format!("column.{}", column.key),
@@ -89,6 +90,9 @@ pub fn of(descriptor: &Descriptor) -> Vec<DerivedKey> {
                 &format!("column {} value {value}", column.key),
                 &format!("{}.{value}", column.key),
             );
+        }
+        if let Some(word) = &column.empty_text {
+            keys.explicit(&format!("column {} empty_text", column.key), word);
         }
     }
     if descriptor.kind == Kind::Form {
@@ -353,6 +357,48 @@ mod tests {
             .map(|derived| derived.key)
             .collect();
         assert_eq!(derived, ["cook.recipe.read", "cook.right.write"]);
+    }
+
+    #[test]
+    fn a_column_asks_for_its_word_for_an_empty_value_without_a_shared_fallback() {
+        let descriptor: Descriptor = serde_json::from_value(json!({
+            "keel": 1,
+            "name": "cook.recipe.list",
+            "module": "cook",
+            "kind": "list",
+            "mode": "read",
+            "access": { "level": "admin" },
+            "params": { "type": "object" },
+            "result": { "type": "object" },
+            "ui": {
+                "title": "cook.recipe.list.title",
+                "columns": [{ "key": "cooked", "type": "date", "empty_text": "cook.recipe.never" }],
+                "bands": [{
+                    "id": "totals",
+                    "columns": [{ "key": "sold", "type": "date", "empty_text": "cook.recipe.unsold" }]
+                }]
+            }
+        }))
+        .unwrap();
+        let derived: Vec<(String, Option<String>)> = of(&descriptor)
+            .into_iter()
+            .map(|derived| (derived.key, derived.shared))
+            .collect();
+        assert_eq!(
+            derived,
+            [
+                (
+                    "cook.recipe.column.cooked".to_owned(),
+                    Some("keel.column.cooked".to_owned())
+                ),
+                ("cook.recipe.never".to_owned(), None),
+                (
+                    "cook.recipe.column.sold".to_owned(),
+                    Some("keel.column.sold".to_owned())
+                ),
+                ("cook.recipe.unsold".to_owned(), None),
+            ]
+        );
     }
 
     #[test]

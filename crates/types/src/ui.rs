@@ -80,6 +80,10 @@ pub struct Column {
     pub relative: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub message: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empty_text: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -173,6 +177,8 @@ pub struct Action {
     pub disabled: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count_from: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub row_only: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -405,6 +411,8 @@ mod tests {
             links: Vec::new(),
             relative: false,
             message: false,
+            icon_from: None,
+            empty_text: None,
         };
         assert_eq!(
             serde_json::to_value(&plain).unwrap(),
@@ -475,6 +483,8 @@ mod tests {
             links: Vec::new(),
             relative,
             message: false,
+            icon_from: None,
+            empty_text: None,
         };
         assert_eq!(
             serde_json::to_value(moment(false)).unwrap(),
@@ -518,6 +528,21 @@ mod tests {
     }
 
     #[test]
+    fn a_screen_without_row_icons_empty_words_and_row_only_actions_stays_as_it_was_on_the_wire() {
+        let wire = json!({
+            "title": "t",
+            "columns": [{ "key": "name", "type": "text" }],
+            "actions": [{ "id": "on", "role": "button" }],
+            "row_actions": ["on"]
+        });
+        let screen: ScreenUi = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(screen.columns[0].icon_from, None);
+        assert_eq!(screen.columns[0].empty_text, None);
+        assert!(!screen.actions[0].row_only);
+        assert_eq!(serde_json::to_value(&screen).unwrap(), wire);
+    }
+
+    #[test]
     fn report_ui_round_trips() {
         let report = ScreenUi {
             title: "dns.report.zones.title".into(),
@@ -538,6 +563,8 @@ mod tests {
                     links: Vec::new(),
                     relative: false,
                     message: false,
+                    icon_from: None,
+                    empty_text: None,
                 }],
                 formats: vec![ExportFormat::Csv],
             }],

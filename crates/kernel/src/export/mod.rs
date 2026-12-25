@@ -234,6 +234,8 @@ mod tests {
                         links: Vec::new(),
                         relative: false,
                         message: false,
+                        icon_from: None,
+                        empty_text: None,
                     })
                     .collect(),
                 ..ScreenUi::default()

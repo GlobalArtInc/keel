@@ -479,6 +479,10 @@ pub enum FreezeProblem {
         action: String,
     },
     #[error(
+        "function {function}: the action {action} is offered only in a row but is not a row action"
+    )]
+    ActionRowOnly { function: String, action: String },
+    #[error(
         "function {function}: {member} names the permission {permission}, which no module registers"
     )]
     PermissionUnknown {
@@ -2731,6 +2735,15 @@ impl References<'_> {
             }
             if let Some(icon) = &action.icon {
                 self.icon(&format!("action {}", action.id), icon);
+            }
+            let on_empty = ui.empty.as_ref().and_then(|empty| empty.action.as_ref());
+            if action.row_only
+                && (!ui.row_actions.contains(&action.id) || on_empty == Some(&action.id))
+            {
+                self.problems.push(FreezeProblem::ActionRowOnly {
+                    function: self.function.to_owned(),
+                    action: action.id.clone(),
+                });
             }
         }
         for column in &ui.columns {
@@ -5606,6 +5619,51 @@ mod tests {
                 "function tally.item.inrow: action open shows a number, but it is not a button of the toolbar",
                 "function tally.item.listed: action open counts from tally.item.fine, which is not a get function",
                 "function tally.item.private: action open counts from tally.item.hidden, which is internal",
+            ]
+        );
+    }
+
+    fn row_only_init(r: &mut Registrar) -> Result<()> {
+        let only = || {
+            Action::new("open", ActionRole::Button)
+                .screen("rowed.item.total")
+                .row_only()
+        };
+        r.function(get("rowed.item.total"))
+            .function(picking_list(
+                "rowed.item.inrow",
+                true,
+                picking_screen().action(only()).row_actions(["open"]),
+            ))
+            .function(picking_list(
+                "rowed.item.loose",
+                true,
+                picking_screen().action(only()),
+            ))
+            .function(picking_list(
+                "rowed.item.blank",
+                true,
+                picking_screen()
+                    .action(only())
+                    .row_actions(["open"])
+                    .empty("rowed.item.empty", Some("open")),
+            ));
+        Ok(())
+    }
+
+    module!(ROWED, "rowed", [], row_only_init);
+
+    #[test]
+    fn an_action_offered_only_in_a_row_must_be_a_row_action() {
+        let listed: Vec<String> = problems(&[&ROWED], &[])
+            .into_iter()
+            .filter(|problem| problem.contains("offered only in a row"))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                "function rowed.item.blank: the action open is offered only in a row but is not a row action",
+                "function rowed.item.loose: the action open is offered only in a row but is not a row action",
             ]
         );
     }

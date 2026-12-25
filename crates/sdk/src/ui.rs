@@ -1086,6 +1086,8 @@ impl Column {
                 links: Vec::new(),
                 relative: false,
                 message: false,
+                icon_from: None,
+                empty_text: None,
             },
         }
     }
@@ -1167,6 +1169,31 @@ impl Column {
             ));
         }
         self.inner.message = true;
+        self
+    }
+
+    pub fn icon_from(mut self, field: &str) -> Self {
+        if !matches!(self.inner.kind, ColumnType::Text | ColumnType::Link) {
+            self.mistakes.push(format!(
+                "column {} takes an icon from the row but is not a text or link column",
+                self.inner.key
+            ));
+        }
+        self.inner.icon_from = Some(field.to_owned());
+        self
+    }
+
+    pub fn empty_text(mut self, key: &str) -> Self {
+        if !matches!(
+            self.inner.kind,
+            ColumnType::Text | ColumnType::Date | ColumnType::Datetime
+        ) {
+            self.mistakes.push(format!(
+                "column {} has a word for an empty value but is not a text, date or datetime column",
+                self.inner.key
+            ));
+        }
+        self.inner.empty_text = Some(key.to_owned());
         self
     }
 
@@ -1259,6 +1286,7 @@ impl Action {
                 formats: Vec::new(),
                 disabled: None,
                 count_from: None,
+                row_only: false,
             },
             hidden_if: None,
         }
@@ -1294,6 +1322,11 @@ impl Action {
 
     pub fn count_from(mut self, func: &str) -> Self {
         self.inner.count_from = Some(func.to_owned());
+        self
+    }
+
+    pub fn row_only(mut self) -> Self {
+        self.inner.row_only = true;
         self
     }
 
@@ -1727,6 +1760,69 @@ mod tests {
                 def.compile(&def.column_keys()),
                 Err(UiError::Misuse(message)) if message.contains("not a text or link column")
             ));
+        }
+    }
+
+    #[test]
+    fn the_row_icon_the_empty_word_and_the_row_only_action_reach_the_screen_and_come_back() {
+        let def: UiDef = List::new("t")
+            .column(Column::new("name", ColumnType::Text).icon_from("icon"))
+            .column(Column::new("seen", ColumnType::Datetime).empty_text("m.r.never"))
+            .action(
+                Action::new("on", ActionRole::Button)
+                    .function("m.r.on")
+                    .row_only(),
+            )
+            .row_actions(["on"])
+            .into();
+        let screen = def.compile(&def.column_keys()).expect("admitted");
+        let wire = serde_json::to_value(&screen).unwrap();
+        assert_eq!(
+            wire,
+            json!({
+                "title": "t",
+                "columns": [
+                    { "key": "name", "type": "text", "icon_from": "icon" },
+                    { "key": "seen", "type": "datetime", "empty_text": "m.r.never" }
+                ],
+                "actions": [{ "id": "on", "role": "button", "function": "m.r.on", "row_only": true }],
+                "row_actions": ["on"]
+            })
+        );
+        assert_eq!(serde_json::from_value::<ScreenUi>(wire).unwrap(), screen);
+    }
+
+    #[test]
+    fn a_row_icon_and_an_empty_word_are_refused_on_a_column_of_another_kind() {
+        let refusal = |column: Column| -> String {
+            let def: UiDef = List::new("t").column(column).into();
+            match def.compile(&def.column_keys()) {
+                Err(UiError::Misuse(message)) => message,
+                other => panic!("{other:?}"),
+            }
+        };
+        for kind in [ColumnType::Text, ColumnType::Link] {
+            let def: UiDef = List::new("t")
+                .column(Column::new("name", kind).icon_from("icon"))
+                .into();
+            assert!(def.compile(&def.column_keys()).is_ok(), "{kind:?}");
+        }
+        for kind in [ColumnType::Text, ColumnType::Date, ColumnType::Datetime] {
+            let def: UiDef = List::new("t")
+                .column(Column::new("seen", kind).empty_text("m.r.never"))
+                .into();
+            assert!(def.compile(&def.column_keys()).is_ok(), "{kind:?}");
+        }
+        for kind in [ColumnType::Status, ColumnType::Datetime] {
+            let message = refusal(Column::new("name", kind).icon_from("icon"));
+            assert!(message.contains("not a text or link column"), "{message}");
+        }
+        for kind in [ColumnType::Link, ColumnType::Number] {
+            let message = refusal(Column::new("seen", kind).empty_text("m.r.never"));
+            assert!(
+                message.contains("not a text, date or datetime column"),
+                "{message}"
+            );
         }
     }
 

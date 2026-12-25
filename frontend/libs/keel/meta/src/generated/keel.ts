@@ -234,6 +234,7 @@ export interface Action {
   formats?: ExportFormat[];
   disabled?: string | null;
   count_from?: string | null;
+  row_only?: boolean;
 }
 export interface ConfirmDetails {
   destructive?: boolean;
@@ -267,6 +268,8 @@ export interface Column {
   links?: ColumnLink[];
   relative?: boolean;
   message?: boolean;
+  icon_from?: string | null;
+  empty_text?: string | null;
 }
 export interface Link {
   screen: string;

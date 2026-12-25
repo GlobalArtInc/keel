@@ -389,7 +389,8 @@ selection needs a key a person can read. How the keys travel is in
 [10-contracts.md](10-contracts.md).
 Leaving for the form destroys the list, so the selection is empty when it is shown again. A button
 with `count_from` draws the number after its label in the style of a menu badge; the list reads it
-once when it opens and again whenever it refreshes.
+once when it opens and again whenever it refreshes. An action that is `row_only` stands in the menu
+of a row and nowhere else, the toolbar and the actions of a selection included.
 
 Active column filters show as chips under the actions (`chipsOf` in `list/chips.ts` maps the
 filters and the static options of a column onto chips; a removed option shows its stored value);
@@ -398,6 +399,9 @@ button with the count of active filters appears in front of the pill only while 
 active. The table renders as one sheet (`appearance="sheet"`) with the column menu: a column the
 user hides is written to the preference of the function, the primary column and the last visible
 column cannot be hidden, and the export still carries every column.
+
+A column with `icon_from` draws before its value the icon whose name the row holds in that field,
+and a column with `empty_text` shows the word of that key, muted, where a row has no value.
 
 A `message` column is left out while no row of the loaded page has a value in it and comes back with
 one, on a narrow screen and in the card of the home screen too; the decision is made on loaded rows
