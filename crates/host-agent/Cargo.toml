@@ -8,6 +8,8 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+base64 = { workspace = true }
+hmac = { workspace = true }
 keel-types = { workspace = true }
 minijinja = { workspace = true }
 nix = { workspace = true }

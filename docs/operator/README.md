@@ -301,6 +301,45 @@ runuser -u keel -- keel ctl keel.component.on ids='["hosting.site"]'
 The ids are `hosting.site`, `hosting.file`, `hosting.ftp`, `hosting.database`, `dns`,
 `hosting.mail` and `hosting.backup`; `keel ctl keel.component.list` shows the state of each.
 
+## PostgreSQL for clients
+
+Installing PostgreSQL in the panel makes a second server for the databases of clients. The database of
+the panel stays in the server that was there before, `17/main`, and the panel cannot stop or remove
+that one. The port is the first free one from 5433 unless you name another; both servers listen on
+this host only.
+
+| What | Where |
+|---|---|
+| Service | `postgresql@17-clients` |
+| Unix user, the superuser of this server | `keel-panel-pg`; it has no password and no shell |
+| Data and configuration | `/var/lib/postgresql/17/clients`, `/etc/postgresql/17/clients` |
+| Socket | `/run/keel-panel-pg` |
+| Log | `/var/log/postgresql/postgresql-17-clients.log` |
+| Files of the panel | `/etc/tmpfiles.d/keel-panel-pg.conf`, `/etc/systemd/system/postgresql@17-clients.service.d/keel-panel.conf`, `conf.d/keel-panel.conf` in the configuration |
+
+`pg_lsclusters` shows both servers and their ports. To get in as root, with the port it shows:
+
+```
+runuser -u keel-panel-pg -- psql -h /run/keel-panel-pg -p 5433 -d postgres
+```
+
+The panel signs in as the role `keel` with a password it sets itself. An installation that was cut
+short is finished by installing again.
+
+Remove in the panel works while the server runs and holds no databases and no roles of clients. It
+leaves the packages and the user `keel-panel-pg`. To take everything back by hand, **with every
+database of the clients**, run as root:
+
+```
+pg_dropcluster --stop 17 clients
+rm -f /etc/tmpfiles.d/keel-panel-pg.conf
+rm -rf /etc/systemd/system/postgresql@17-clients.service.d /run/keel-panel-pg
+systemctl daemon-reload
+userdel keel-panel-pg
+```
+
+`keel backup` holds the database of the panel, not this server.
+
 ## Run it
 
 | Task | How |
@@ -327,6 +366,7 @@ that is signed and has not expired.
 | A zone is in `error` | the problem `dns.zone.failed` and the tool's output on the zone; the previous zone file is still served |
 | A host operation fails with a timeout | the limits in `/etc/keel/agent.yaml`, section `timeouts`; "The host agent" of the manual |
 | A package operation is refused | the allowlist, section `packages` of `/etc/keel/agent.yaml` |
+| PostgreSQL for clients does not start | `pg_lsclusters`, `/var/log/postgresql/postgresql-17-clients.log`; `disabled` in its `start.conf` means it was turned off in the panel |
 | The update says the head expired | the channel's head is re-signed weekly; try again later, or read `keel update check` |
 | You need help | `keel support-bundle`, then send the archive |
 

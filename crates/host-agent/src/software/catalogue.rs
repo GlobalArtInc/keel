@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::postgres;
+
 const PHP: &str = "php";
 const FPM: &str = "-fpm";
 const PHP_COMMON: &str = "php-common";
@@ -115,15 +117,15 @@ pub(crate) static PROGRAMS: [Program; 8] = [
         modules: &[],
     },
     Program {
-        id: "postgresql",
+        id: postgres::PROGRAM,
         title: "PostgreSQL",
-        release: "17",
+        release: postgres::VERSION,
         packages: &["postgresql"],
         versioned_by: "postgresql-17",
-        services: &["postgresql@17-clients"],
+        services: &[postgres::SERVICE],
         kind: Kind::Cluster,
-        installable: false,
-        removable: false,
+        installable: true,
+        removable: true,
         modules: &[],
     },
     Program {
@@ -168,11 +170,12 @@ pub(crate) fn program(id: &str) -> Option<&'static Program> {
     PROGRAMS.iter().find(|program| program.id == id)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Presence {
     Installed,
     Partial,
+    #[default]
     Absent,
 }
 
@@ -183,7 +186,12 @@ impl Program {
 
     pub(crate) fn presence(&self, inventory: &Inventory) -> Presence {
         match self.kind {
-            Kind::Cluster => Presence::Absent,
+            Kind::Cluster => match inventory.cluster {
+                Presence::Installed if inventory.state(self.versioned_by) != Some(Held::Whole) => {
+                    Presence::Partial
+                }
+                presence => presence,
+            },
             Kind::Packages => presence_of(
                 &self
                     .packages
@@ -339,6 +347,7 @@ pub(crate) enum Held {
 #[derive(Debug, Default)]
 pub(crate) struct Inventory {
     packages: BTreeMap<String, (Held, String)>,
+    cluster: Presence,
 }
 
 impl Inventory {
@@ -365,7 +374,15 @@ impl Inventory {
                 })
                 .or_insert_with(|| (held, version.to_owned()));
         }
-        Self { packages }
+        Self {
+            packages,
+            cluster: Presence::Absent,
+        }
+    }
+
+    pub(crate) fn with_cluster(mut self, cluster: Presence) -> Self {
+        self.cluster = cluster;
+        self
     }
 
     pub(crate) fn state(&self, package: &str) -> Option<Held> {
@@ -450,6 +467,20 @@ mod tests {
             assert_eq!(program.version(&inventory), version, "{id}");
         }
         assert_eq!(program("apache2"), None);
+    }
+
+    #[test]
+    fn postgresql_is_there_with_the_server_for_clients_and_the_package_that_runs_it() {
+        let postgresql = program("postgresql").unwrap();
+        for (cluster, packages, presence) in [
+            (Presence::Installed, DEBIAN_13, Presence::Installed),
+            (Presence::Installed, "", Presence::Partial),
+            (Presence::Partial, DEBIAN_13, Presence::Partial),
+            (Presence::Absent, DEBIAN_13, Presence::Absent),
+        ] {
+            let inventory = Inventory::parse(packages).with_cluster(cluster);
+            assert_eq!(postgresql.presence(&inventory), presence);
+        }
     }
 
     #[test]

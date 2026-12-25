@@ -31,6 +31,8 @@ pub(crate) struct Job {
     pub(crate) action: Action,
     pub(crate) program: String,
     pub(crate) modules: Vec<String>,
+    #[serde(default)]
+    pub(crate) port: Option<u16>,
     pub(crate) created: u64,
     pub(crate) actor: String,
     pub(crate) level: String,
@@ -250,6 +252,22 @@ impl Store {
         self.write(&named(id, STATE)?, state)
     }
 
+    pub(crate) fn flag(&self, name: &str) -> Result<(), Failure> {
+        self.write(name, &true)
+    }
+
+    pub(crate) fn flagged(&self, name: &str) -> Result<bool, Failure> {
+        Ok(self.record::<bool>(name)?.is_some())
+    }
+
+    pub(crate) fn unflag(&self, name: &str) -> Result<(), Failure> {
+        match at::unlinkat(&self.dir, name, AtFlags::empty()) {
+            Ok(()) => at::fsync(&self.dir).map_err(|errno| self.failed(errno)),
+            Err(Errno::NOENT) => Ok(()),
+            Err(errno) => Err(self.failed_at(name, errno)),
+        }
+    }
+
     pub(crate) fn start_log(&self, id: &str) -> Result<File, Failure> {
         let name = named(id, LOG)?;
         at::openat(
@@ -431,6 +449,7 @@ mod tests {
             action: Action::Install,
             program: "php".to_owned(),
             modules: vec!["gd".to_owned()],
+            port: None,
             created: 1,
             actor: "alice".to_owned(),
             level: "admin".to_owned(),

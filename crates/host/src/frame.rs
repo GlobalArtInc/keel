@@ -19,6 +19,10 @@ const ERROR_BUSY: &str = "host.error.busy";
 const ERROR_CONFLICT: &str = "host.error.conflict";
 const ERROR_NO_SPACE: &str = "host.error.no_space";
 const ERROR_UNSUPPORTED: &str = "host.error.unsupported";
+const ERROR_PORT: &str = "host.error.port";
+const ERROR_HELD: &str = "host.error.held";
+const ERROR_FOREIGN: &str = "host.error.foreign";
+const ERROR_STOPPED: &str = "host.error.stopped";
 
 #[derive(Serialize)]
 #[serde(crate = "keel_sdk::serde")]
@@ -107,7 +111,9 @@ fn code(key: &str) -> ErrorCode {
             ErrorCode::Validation
         }
         ERROR_NOT_FOUND => ErrorCode::NotFound,
-        ERROR_BUSY | ERROR_CONFLICT => ErrorCode::Conflict,
+        ERROR_BUSY | ERROR_CONFLICT | ERROR_PORT | ERROR_HELD | ERROR_FOREIGN | ERROR_STOPPED => {
+            ErrorCode::Conflict
+        }
         ERROR_UNAVAILABLE | ERROR_UNREACHABLE | ERROR_TIMEOUT | ERROR_NO_SPACE => {
             ErrorCode::Unavailable
         }
@@ -195,6 +201,10 @@ mod tests {
             ("host.error.busy", ErrorCode::Conflict),
             ("host.error.conflict", ErrorCode::Conflict),
             ("host.error.no_space", ErrorCode::Unavailable),
+            ("host.error.port", ErrorCode::Conflict),
+            ("host.error.held", ErrorCode::Conflict),
+            ("host.error.foreign", ErrorCode::Conflict),
+            ("host.error.stopped", ErrorCode::Conflict),
             ("host.error.interrupted", ErrorCode::Internal),
             ("host.error.reload_failed", ErrorCode::Internal),
             ("host.error.exec_failed", ErrorCode::Internal),

@@ -2,6 +2,7 @@ mod accounts;
 mod component;
 mod files;
 mod info;
+mod postgres;
 mod software;
 mod system;
 
@@ -21,11 +22,12 @@ pub use accounts::{
 pub use component::component_services;
 pub use files::{Attributes, Dest, Entry, FileContent, Files, Template};
 pub use info::{Capacity, Cpu, Disk, Load, SystemInfo, Ticks};
+pub use postgres::{Postgres, PostgresCluster, PostgresLogin};
 pub use software::{
     Software, SoftwareAction, SoftwareFailure, SoftwareHolder, SoftwareList, SoftwareLog,
-    SoftwareMissing, SoftwareModule, SoftwarePackage, SoftwarePhase, SoftwarePresence,
-    SoftwareProgram, SoftwareProgress, SoftwareSpace, SoftwareStage, SoftwareStep,
-    SoftwareStepPhase,
+    SoftwareMissing, SoftwareModule, SoftwareOptions, SoftwarePackage, SoftwarePhase,
+    SoftwarePresence, SoftwareProgram, SoftwareProgress, SoftwareSpace, SoftwareStage,
+    SoftwareStep, SoftwareStepPhase,
 };
 pub use system::{
     Cron, CronJob, Limits, PackageChange, PackageChanges, Packages, Quota, QuotaReport,
@@ -114,6 +116,10 @@ impl Host<'_> {
 
     pub fn software(&self) -> Software<'_> {
         Software::new(self)
+    }
+
+    pub fn postgres(&self) -> Postgres<'_> {
+        Postgres::new(self)
     }
 
     pub fn cron(&self) -> Cron<'_> {

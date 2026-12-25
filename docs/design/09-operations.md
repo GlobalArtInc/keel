@@ -149,7 +149,9 @@ One installation per host; nothing is namespaced by product:
 | `/run/keel/core.sock`       | control socket of the kernel (`ctl`)                              |
 | `/run/keel/agent.sock`      | host agent socket                                                 |
 | `/run/keel-update/`         | `result.json`, how the last update request ended; owned by root   |
+| `/var/lib/keel-software/`   | jobs and logs of the software installer; owned by root            |
 | database `keel`             | all tables of every enabled product, in the host's Postgres       |
+| cluster `17/clients`        | databases of clients, only after PostgreSQL is installed in the panel |
 
 Products on one host share the unix user, the sockets, the listen port, the session cookie
 `__Host-keel_session` and the database. What remains per product is the drop-in prefix
@@ -169,7 +171,11 @@ installed on the customer's own server, Postgres becomes part of what is deliver
   — a managed service or a shared server — is the same `database` parameter with a TCP URL and
   the password taken from `${KEEL_DB_PASS}`. The pool holds 20 connections, connect and acquire
   timeouts are 10 s, and `search_path` is set to the installation's schema `keel`.
-- Keel never manages a server it does not own: it touches only its own role and database.
+- Keel never manages a server it does not own: it touches only its own role and database. The one
+  server it does own is the cluster `17/clients`, which an administrator installs from the panel for
+  the databases of clients. It runs beside the server above under its own user, port and unit, and
+  the agent refuses to stop, restart or remove any other PostgreSQL of the host
+  ([06-host.md](06-host.md), "PostgreSQL for clients"). `keel backup` does not hold it.
 - An update does not touch Postgres at all.
 - Leadership for cron and the single task worker are taken with `pg_advisory_lock`; migrations
   run under a session lock before the port opens.
@@ -179,7 +185,7 @@ installed on the customer's own server, Postgres becomes part of what is deliver
 This is a recognised risk: one more service on the customer's server, with a version chosen by the
 distribution, its own memory footprint, possibly a pre-existing server configured by someone else,
 and a major Postgres upgrade arriving together with an operating-system upgrade. The measures are
-the minimum version check in `doctor`, the rule that Keel manages only its own role and database,
+the minimum version check in `doctor`, the rule that Keel manages only its own role and database there,
 the logical dump before every update, and the dashboard problem when the database is unavailable.
 Whether to keep installing from distribution packages or to ship a private Postgres under
 `/opt/keel/pg` is an open question (see the end of this document).

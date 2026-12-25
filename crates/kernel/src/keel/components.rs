@@ -918,6 +918,7 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
             text: (!items.is_empty())
                 .then(|| words.say("keel.component.preview.changes", Value::Null)),
             items,
+            ..ConfirmPreview::default()
         });
     }
     let mut items: Vec<String> = chosen
