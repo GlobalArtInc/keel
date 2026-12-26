@@ -112,6 +112,7 @@ impl ListSource for TagSource {
             notes: Vec::new(),
             footer: None,
             notice: None,
+            columns: None,
         })
     }
 }

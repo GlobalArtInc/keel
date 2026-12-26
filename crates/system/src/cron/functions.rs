@@ -188,6 +188,7 @@ impl ListSource for JobSource {
             notes: Vec::new(),
             footer: None,
             notice: None,
+            columns: None,
         })
     }
 }
@@ -285,6 +286,7 @@ impl ListSource for RunSource {
             notes: page.notes,
             footer: page.footer,
             notice: page.notice,
+            columns: page.columns,
         })
     }
 }

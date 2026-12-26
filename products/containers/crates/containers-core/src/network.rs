@@ -65,6 +65,7 @@ impl ListSource for Networks {
             notes: notes(call, page.notes).await?,
             footer: page.footer,
             notice: page.notice,
+            columns: page.columns,
         })
     }
 }

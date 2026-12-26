@@ -68,6 +68,7 @@ impl ListSource for Images {
             notes: notes(call, page.notes).await?,
             footer: page.footer,
             notice: page.notice,
+            columns: page.columns,
         })
     }
 }

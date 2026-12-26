@@ -132,6 +132,7 @@ impl ListSource for SubscriptionSource {
             notes: page.notes,
             footer: page.footer,
             notice: page.notice,
+            columns: page.columns,
         })
     }
 }

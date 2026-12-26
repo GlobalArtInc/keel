@@ -359,6 +359,7 @@ impl ListSource for Plans {
             notes: Vec::new(),
             footer: None,
             notice: None,
+            columns: None,
         })
     }
 }

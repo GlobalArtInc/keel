@@ -90,6 +90,7 @@ impl ListSource for MessageSource {
             notes: page.notes,
             footer: page.footer,
             notice: page.notice,
+            columns: page.columns,
         })
     }
 }
@@ -211,6 +212,7 @@ impl ListSource for ProblemSource {
             notes: page.notes,
             footer: page.footer,
             notice: page.notice,
+            columns: page.columns,
         })
     }
 }
