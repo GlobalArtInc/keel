@@ -744,3 +744,9 @@ parallel change is a conflict, a lower level takes the earlier rights away, an o
 label can be edited, logs are read and a rollback works. The table of every built-in kind
 has the columns the sections take from it (`tests/columns.txt`, which a test holds to `SECTIONS`).
 The columns of add-ons come from their published definitions and are not proven there.
+
+The functions of Secrets are proven there the whole way, on a cluster connected with the manifest
+and the token command the product gives: the list and the page hold no value, a shown value is only
+in its answer and in no table, event or log, a value that is not text or is over 256 KiB is not
+given, a deleted or replaced Secret and one of `keel-access` are refused, and with the switch off no
+connection to the cluster is opened although the account may still read.
