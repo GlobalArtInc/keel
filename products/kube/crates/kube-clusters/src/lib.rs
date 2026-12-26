@@ -1,6 +1,7 @@
 mod access;
 mod address;
 pub mod api;
+mod assigned;
 mod cluster;
 mod cluster_page;
 mod clusters;
@@ -13,10 +14,12 @@ mod lanes;
 mod load;
 mod log_tail;
 mod namespaces;
+mod object_actions;
 mod object_facts;
 mod object_list;
 mod object_page;
 mod object_place;
+mod object_yaml;
 mod pod_list;
 mod pod_log;
 mod poll;
@@ -60,7 +63,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let (polling, stopping) = (Arc::clone(&poller), Arc::clone(&poller));
     let opening = Arc::clone(&stored);
     let reader = object_list::Reader::new(Arc::clone(&stored), poller.sheets());
-    let lanes = Arc::new(workload_actions::Lanes::default());
+    let lanes = Arc::new(workload_actions::Lanes::new(poller.sheets()));
     r.require::<dyn SecretCipher>()
         .require::<dyn Components>()
         .require::<dyn SettingsSource>()
@@ -139,6 +142,8 @@ fn init(r: &mut Registrar) -> Result<()> {
     workload_log::register(r);
     object_page::register(r);
     pod_log::register(r);
+    object_yaml::register(r, &lanes);
+    object_actions::register(r, &lanes);
     kinds::register(r, &reader);
     rights::register(r);
     Ok(())

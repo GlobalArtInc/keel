@@ -319,6 +319,25 @@ writes a field that changes, from `managedFields`: an autoscaler that sets the n
 set it again. The four fields the version leaves out are neither shown nor taken from the text. New
 objects are created from YAML the same way.
 
+`kube.object.yaml*` does the same by the address of an object, with the same answers: a ConfigMap, a
+Service and an Ingress are edited, other kinds are only read, and a Secret has no address. The type,
+the namespace, the name and the `uid` of the text have to be those of the address, so a `List` or
+another object is turned away. What the cluster gave a Service (`clusterIP`, `clusterIPs`,
+`nodePort`) and the text no longer holds comes back the way the API server brings it back, and what
+a dry run gives out anew is not shown as a change.
+
+`kube.object.delete` takes up to 50 rows of a list: Pods, ConfigMaps, Services and Ingresses. Each
+object is read, its `uid` is compared, and the `DELETE` carries that `uid`, so an object made anew
+under the same name stays. Every object has an answer of its own: `deleted`, `gone`, `replaced`,
+`managed` (nobody agreed), `refused` (by the cluster), `unsent` or `lost`; `lost` means the answer
+did not come and the object may be deleted. A row of the wrong kind, a missing right or a silent
+cluster refuses the whole call before the first `DELETE`. `kube.object.delete.preview` fills the
+confirmation. Two calls of `kube.object.*` never write one object at once. The audit holds the
+address, the action and the paths of the changed fields, never the text or a value.
+
+After an action that reached the cluster or may have, the panel drops its snapshots of that kind,
+and of Pods after an action on a workload, so the next list is read anew.
+
 ## 7. Flux and Argo CD
 
 Objects that Flux or Argo CD manage are marked in the lists and on their pages. They are recognised
@@ -331,6 +350,11 @@ by:
 
 Argo CD before version 3 marks objects with the label `app.kubernetes.io/instance`, which Helm
 charts set as well. The label alone therefore says nothing.
+
+An object that is not a workload is matched by the labels and the annotation of the table, and by
+that label when it names an `Application` of the same cluster: `status.resources` is kept only for
+workloads. Such a match may ask for consent where none is needed. An object with a controller, such
+as a Pod, is not matched by the label.
 
 Such a manager puts its own state back, so a change made in Keel is undone at its next check.
 Editing a managed object takes **a separate confirmation** that says so, and the screen offers the
@@ -397,7 +421,8 @@ Permissions, all of level `admin`: `kube.cluster.read` and `.manage`, `kube.work
 turned off: `kube` and `kube.release`.
 
 Reading the YAML of a workload takes `kube.workload.edit`, not `.read`: the text holds the values of
-`env`, which the workload page does not show.
+`env`, which the workload page does not show. `kube.object.yaml` takes `kube.object.edit` for the
+same reason.
 
 The general menu has one item, Kubernetes, which opens a menu of its own
 ([05-modules.md](05-modules.md)). On top of it stands the choice of the cluster, with the links to all

@@ -401,11 +401,31 @@
         "unread": "The object has not been read"
       },
       "cut": "Only the first {limit} are read. Choose a namespace to see the rest",
+      "delete": {
+        "anyway": "Delete even what Flux or Argo CD will put back",
+        "kept": "Flux or Argo CD manages some of these objects. They stay unless you agree below",
+        "line": "{object}. {reason}",
+        "returns": "{object}. {manager} ({name}) will put it back",
+        "stays": "{object}. It stays: {manager} manages it ({name})",
+        "text": "The cluster does not keep a copy of what is deleted",
+        "text_pods": "A pod is stopped and deleted. Whether a new one starts is up to its workload",
+        "title": "Delete {name}?",
+        "title_many": "Delete {count} objects?",
+        "undone": "Flux or Argo CD will put back what it manages at its next check"
+      },
       "error": {
         "address": "There is no such object address",
+        "busy": "Another action on this object is still running",
         "cluster": "Choose a cluster",
         "gone": "The cluster has no such object any more",
-        "no_log": "Only a pod has a log"
+        "managed": "{manager} manages this object ({name}) and will put it back. Confirm to go on",
+        "no_log": "Only a pod has a log",
+        "replaced": "Another object has taken this name since the list was read. Nothing was deleted",
+        "source": "Keel cannot tell whether Flux or Argo CD manages this object. Nothing was sent",
+        "yaml_changed": "The object changed after you opened it. Nothing was overwritten; read it again and repeat the change",
+        "yaml_lossy": "This object is too intricate for YAML or loses something in it, so it is not edited here",
+        "yaml_other": "{path} is not the one of this object. The page changes only the object it shows",
+        "yaml_unread_again": "The object changed and could not be read again: {reason}. Nothing is written"
       },
       "fact": {
         "cluster_address": "Address in the cluster",
