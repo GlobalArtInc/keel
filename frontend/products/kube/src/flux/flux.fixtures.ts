@@ -83,6 +83,7 @@ export const FULL: FluxPage = {
       appliedAt: '2026-12-24T09:12:00Z',
     },
   ],
+  appliedUnknown: false,
   denied: [],
   unread: [],
 };

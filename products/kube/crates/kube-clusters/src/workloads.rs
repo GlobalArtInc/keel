@@ -6,6 +6,7 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Quer
 use keel::sdk::system::Texts;
 
 use crate::api::{CLUSTER_PARAM, scoped_cluster};
+use crate::object_list::SYSTEM;
 use crate::object_place::chosen_cluster;
 use crate::workload;
 use crate::workload_actions::{RESTART, SCALE};
@@ -101,14 +102,6 @@ impl ListSource for Workloads {
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
         let mut select = workload::Entity::find();
-        if !call
-            .params()
-            .filters
-            .iter()
-            .any(|filter| filter.key == NAMESPACE)
-        {
-            select = select.filter(workload::Column::System.eq(false));
-        }
         let scope = &call.params().scope;
         let cluster = match self.kind {
             Some(kind) => {
@@ -120,7 +113,18 @@ impl ListSource for Workloads {
         if let Some(cluster) = cluster {
             select = select.filter(workload::Column::ClusterId.eq(cluster));
         }
-        let page = fetch_page(select, call, spec).await?;
+        let filters = &call.params().filters;
+        let (page, hidden) = if filters.iter().any(|filter| filter.key == NAMESPACE) {
+            (fetch_page(select, call, spec).await?, 0)
+        } else {
+            let of_system = |is_system: bool| {
+                let select = select.clone();
+                select.filter(workload::Column::System.eq(is_system))
+            };
+            let page = fetch_page(of_system(false), call, spec).await?;
+            let hidden = fetch_page(of_system(true), call, spec).await?;
+            (page, hidden.total)
+        };
         let texts = call.require::<dyn Texts>()?;
         let lang = call.principal().lang.as_str();
         let data = page
@@ -154,13 +158,17 @@ impl ListSource for Workloads {
                 changed_at: row.changed_at,
             })
             .collect();
-        Ok(Page {
-            data,
-            total: page.total,
-            totals: page.totals,
-            heading: page.heading,
-            notes: page.notes,
-            footer: page.footer,
+        let shown = Page::new(data, page.total);
+        if hidden == 0 {
+            return Ok(shown);
+        }
+        let told = texts
+            .text(lang, SYSTEM, &json!({ "count": hidden }))
+            .unwrap_or_else(|| SYSTEM.to_owned());
+        Ok(if page.total == 0 {
+            shown.notes(vec![told])
+        } else {
+            shown.footer(told)
         })
     }
 }

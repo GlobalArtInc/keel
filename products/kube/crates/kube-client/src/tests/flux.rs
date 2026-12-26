@@ -126,7 +126,7 @@ async fn the_state_is_told_by_the_pause_the_conditions_and_the_generation() {
 }
 
 #[tokio::test]
-async fn what_was_applied_last_comes_from_the_history_or_from_a_ready_object() {
+async fn what_was_applied_last_comes_from_the_history_and_is_unknown_without_it() {
     let applied = |revision: &str, time: &str| {
         Some(FluxApplied {
             revision: revision.to_owned(),
@@ -148,13 +148,15 @@ async fn what_was_applied_last_comes_from_the_history_or_from_a_ready_object() {
         ],
     });
     let bare = |status: &str| json!({ "conditions": [condition("Ready", status)], "lastAppliedRevision": "one" });
-    let items = [kept, bare("True"), bare("False")];
+    let never = json!({ "conditions": [condition("Ready", "False")] });
+    let items = [kept, bare("True"), bare("False"), never];
     let items = items.map(|status| object("apps", &json!({}), &status));
     let found = read(&KUSTOMIZATIONS, items.into()).await;
     assert_eq!(found[0].revision.as_deref(), Some("two"));
     assert_eq!(found[0].applied, applied("one", early));
-    assert_eq!(found[1].applied, applied("one", "2026-12-26T10:00:00Z"));
-    assert_eq!(found[2].applied, None);
+    assert_eq!((&found[1].applied, &found[2].applied), (&None, &None));
+    let unknown: Vec<bool> = found.iter().map(|object| object.applied_unknown).collect();
+    assert_eq!(unknown, [false, true, true, false]);
 
     let release = |status: &str, version: &str, time: &str| json!({ "status": status, "chartVersion": version, "lastDeployed": time });
     let status = json!({ "history": [
@@ -164,6 +166,9 @@ async fn what_was_applied_last_comes_from_the_history_or_from_a_ready_object() {
     ] });
     let found = read(&RELEASES, vec![object("web", &json!({}), &status)]).await;
     assert_eq!(found[0].applied, applied("2.0.0", "2026-12-26T08:00:00Z"));
+    let found = read(&RELEASES, vec![object("web", &json!({}), &bare("True"))]).await;
+    assert_eq!(found[0].applied, applied("one", "2026-12-26T10:00:00Z"));
+    assert!(!found[0].applied_unknown);
 }
 
 #[tokio::test]

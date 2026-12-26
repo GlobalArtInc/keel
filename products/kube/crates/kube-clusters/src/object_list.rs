@@ -27,7 +27,7 @@ use crate::snapshots::{Key, Line, Missed, ROWS, Sheet, Sheets, unanswered};
 
 pub(crate) const READ: &str = "kube.object.read";
 const CUT: &str = "kube.object.cut";
-const SYSTEM: &str = "kube.object.system";
+pub(crate) const SYSTEM: &str = "kube.object.system";
 const MISSED: &str = "kube.object.missed";
 const NAME: &str = "name";
 const NAMESPACE: &str = "namespace";
