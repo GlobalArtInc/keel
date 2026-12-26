@@ -118,10 +118,12 @@ function click(element: HTMLElement, init: MouseEventInit = {}): boolean {
 class StubAside extends KeelAside {
   readonly row = signal<string | null>(null);
   readonly opened: [string, ScreenTarget][] = [];
+  readonly names: (string | undefined)[] = [];
   rows: KeelAsideRows | null = null;
 
-  open(row: string, target: ScreenTarget): Promise<boolean> {
+  open(row: string, target: ScreenTarget, label?: string): Promise<boolean> {
     this.opened.push([row, target]);
+    this.names.push(label);
     this.row.set(row);
     return Promise.resolve(true);
   }
@@ -179,6 +181,22 @@ describe('the links of a list', () => {
     expect(click(anchor(fixture, 0, 'name'))).toBe(true);
     expect(opened).toHaveBeenCalledWith({ screen: POD, params: { id: 'p1' } }, 'alpha');
   });
+
+  it('builds the address of a cell once and again after the params of the screen change', async () => {
+    const fixture = await render();
+    const list = fixture.componentInstance;
+    const built = jest.spyOn(TestBed.inject(KeelNavigation), 'url');
+    const row: Row = { id: 'p9', name: 'iota', node: 'n9' };
+
+    expect(list['linkHref']('name', row)).toBe('/f/demo.pod.get?id=p9');
+    expect(list['linkHref']('name', row)).toBe('/f/demo.pod.get?id=p9');
+    expect(built).toHaveBeenCalledTimes(1);
+
+    fixture.componentRef.setInput('params', { cluster: 'c1' });
+    built.mockClear();
+    list['linkHref']('name', row);
+    expect(built).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('a list with a panel beside it', () => {
@@ -209,6 +227,17 @@ describe('a list with a panel beside it', () => {
     Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
     fixture.destroy();
     expect(aside.rows).toBeNull();
+  });
+
+  it('names a row for the panel by its main column and by its key without one', async () => {
+    const aside = new StubAside();
+    const rows = page([ROWS[0], { id: 'p2', name: '', node: 'n2' }]);
+    const fixture = await beside(aside, detailed({ id: '$id' }), rows);
+
+    rowsOf(fixture)[0].click();
+    rowsOf(fixture)[1].click();
+
+    expect(aside.names).toEqual(['alpha', 'p2']);
   });
 
   it('opens a browser tab for a row clicked with a modifier or the middle button', async () => {

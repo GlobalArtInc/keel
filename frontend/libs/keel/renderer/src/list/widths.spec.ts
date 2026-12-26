@@ -3,6 +3,8 @@ import type { PhxColumn } from '@globalart/phoenix-ui';
 import type { Row } from '../action/runner';
 import { grownTexts, sizedColumns, textsOf } from './widths';
 
+const WORDS = { messages: {}, locale: 'en' };
+
 function column(key: string, extra: Partial<PhxColumn<Row>> = {}): PhxColumn<Row> {
   return { key, label: key, type: 'text', width: 'minmax(120px, 120fr)', minWidth: 120, ...extra };
 }
@@ -25,16 +27,45 @@ describe('the width of a column by its text', () => {
   });
 
   it('keeps the header whole beside its sort and its filter', () => {
-    expect(sized(2, { label: 'Address', sortable: true, filterable: true }).minWidth).toBe(138);
+    expect(sized(2, { label: 'Address', sortable: true, filterable: true }).minWidth).toBe(133);
   });
 
-  it('leaves a column of a set width, a toggle and a chips column as they are', () => {
-    for (const extra of [{ width: 90 }, { type: 'toggle' }, { type: 'chips' }] as const) {
-      expect(sized(40, extra)).toEqual(column('ip', extra));
-    }
+  it('keeps a long text no narrower than its header', () => {
+    expect(sized(40, { label: 'The address of the primary server' })).toMatchObject({
+      width: 'minmax(264px, 2fr)',
+      minWidth: 264,
+    });
   });
 
-  it('measures the header, the longest value, the icon and the indent, not an id without a name', () => {
+  it('leaves a column of a set width as it is', () => {
+    expect(sized(40, { width: 90 })).toEqual(column('ip', { width: 90 }));
+  });
+
+  it('gives tags beside a text a share on the same scale', () => {
+    const wire: Column[] = [
+      { key: 'email', type: 'text' },
+      { key: 'databases', type: 'tags' },
+    ];
+    const columns = [
+      column('email'),
+      column('databases', { type: 'chips', width: 'minmax(120px, 480fr)' }),
+    ];
+    const rows: Row[] = [
+      { email: 'a@b.io', databases: ['billing', 'accounting', 'analytics', 'warehouse'] },
+    ];
+    expect(
+      sizedColumns(columns, textsOf(columns, wire, rows, WORDS)).map((sized) => sized.width),
+    ).toEqual(['minmax(120px, 1fr)', 'minmax(160px, 2fr)']);
+  });
+
+  it('counts the fields of a tag pill and its least width', () => {
+    const wire: Column[] = [{ key: 'kind', type: 'tag', primary: true }];
+    const lengthOf = (kind: string): number =>
+      textsOf([column('kind')], wire, [{ kind }], WORDS)['kind'].length;
+    expect([lengthOf('A'), lengthOf('replica-set')]).toEqual([8, 14]);
+  });
+
+  it('measures the longest value, the icon and the indent, not an id without a name', () => {
     const wire: Column[] = [
       { key: 'name', type: 'text', primary: true, icon_from: 'icon', nested_from: 'child' },
       { key: 'owner', type: 'text', filter: { remote: 'demo.account.options' } },
@@ -47,7 +78,7 @@ describe('the width of a column by its text', () => {
       column('name'),
       column('owner', { value: (row) => (row['owner'] === 'a1' ? 'Acme Ltd' : row['owner']) }),
     ];
-    expect(textsOf(columns, wire, rows, {})).toEqual({
+    expect(textsOf(columns, wire, rows, WORDS)).toEqual({
       name: { length: 11, beside: 48 },
       owner: { length: 8, beside: 0 },
     });
