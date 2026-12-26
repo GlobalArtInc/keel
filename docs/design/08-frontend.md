@@ -1143,9 +1143,9 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   controls, a name that shrinks, a search that fills the row), after which the styles go. The
   menu says one thing once: the section of `access/users` is "Access" (`keel.menu.access`, icon
   `key`) with the tab Users inside, the system backups are "Panel backups" (`backup.menu.title`,
-  icon `save`) beside the hosting "Backups", `panel/server` has the icon `server` and `activity`
-  stays with Health, and the DNS section `dns/zones` is the single item "DNS" (icon `network`,
-  order 45, between Databases and Mail), a section with a menu of its own where Zones, the zone
+  icon `save`) beside the hosting "Backups", the group `monitor` is Server (icon `server`) and
+  `activity` belongs to Services while Health has `gauge`, and the DNS section `dns/zones` is the
+  single item "DNS" (icon `network`, order 45, between Databases and Mail), a section with a menu of its own where Zones, the zone
   report and Templates (`dns/zones/templates`) are entries.
 - The rail carries notifications, tasks, help and the user menu: the login and level, the language
   switch between the languages the catalogue serves, writing `settings.pref.set { key: "lang" }`
@@ -1227,14 +1227,14 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   support. Every installation has them, without writing any UI: every screen of a system module
   that exists as a descriptor is rendered generically, reached from the menu nodes the modules
   register — the kernel's `access/users/principals`, `access/users/accounts`,
-  `system/install/components`, `system/install/products`, `monitor/health` and `monitor/logs/server`, the `auth` tabs `access/users/sessions`,
+  `system/install/components`, `system/install/products`, `monitor/health` and `monitor/server-log`, the `auth` tabs `access/users/sessions`,
   `access/users/tokens`, `access/users/ip-rules` and `access/users/grants`,
-  `system/settings/general` and `system/settings/brand` of `settings`, `monitor/logs/audit` of
-  `audit`, `monitor/tasks/queue` of `tasks`, `monitor/tasks/cron` of `cron`, `monitor/problems`
+  `system/settings/general` and `system/settings/brand` of `settings`, `monitor/audit` of
+  `audit`, `monitor/tasks` of `tasks`, `monitor/schedule` of `cron`, `monitor/problems`
   and `system/settings/channels` of `notify`, `system/settings/webhooks` of `webhooks`,
   `system/settings/peers` of `peers`, `system/backups` of `backup`, `system/install/updates` and
   `system/install/plugins` of `update` and `plugins`. The
-  five sections `access/users`, `monitor/tasks`, `monitor/logs`, `system/settings` and
+  three sections `access/users`, `system/settings` and
   `system/install` are declared by the kernel. The shell adds a
   screen of its own only where a descriptor cannot say it, and registers it through
   `provideKeelViews` like a product's view, listed in `frontend/apps/shell/views.json` and counted
@@ -1471,7 +1471,7 @@ exactly those two for `panel` within that share. M5 closed with two views over 6
   internal read-mode task `hosting.file.apply`, since the transaction never waits for the agent,
   and the view follows it through `task.get`. An upload is one part of at most 32 MiB, marked
   secret; a mode is three octal digits; a listing stops at 5000 entries and says so.
-- `hosting.site.config-editor` (module `hosting_site`, menu node `panel/server/config`, a tab of the section `panel/server`, `Level::Admin`) edits the overrides of a site's server block and php-fpm pool in
+- `hosting.site.config-editor` (module `hosting_site`, menu node `monitor/config`, "Config files" under Server, `Level::Admin`) edits the overrides of a site's server block and php-fpm pool in
   `phx-code-editor` beside the installed files, read-only, through `hosting.site.config.get` and
   `hosting.site.config.set`. The plan's names `hosting.config.set` and `hosting.config-editor`
   would not carry the prefix of `hosting_site`, the module of `hosting-web`, and a second module

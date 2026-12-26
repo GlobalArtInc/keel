@@ -17,7 +17,7 @@ pub use sink::{
 };
 
 pub const FUNCTIONS: [&str; 2] = ["audit.list", "audit.get"];
-pub const MENU_PATH: &str = "monitor/logs/audit";
+pub const MENU_PATH: &str = "monitor/audit";
 const SIGN_IN: &str = "auth.login";
 const SIGN_INS: [&str; 3] = ["auth.login", "auth.provider.finish", "auth.passkey.verify"];
 
@@ -54,7 +54,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .menu(
             MenuNode::new(MENU_PATH, "audit.list")
                 .icon("history")
-                .order(10),
+                .order(60)
+                .divided(),
         )
         .i18n("en", include_str!("../../i18n/audit/en.json"))
         .i18n("ru", include_str!("../../i18n/audit/ru.json"))

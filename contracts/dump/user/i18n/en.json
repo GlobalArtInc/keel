@@ -477,11 +477,9 @@
       "menu": {
         "access": "Access",
         "install": "Installation",
-        "logs": "Logs",
         "principals": "Users",
         "server_log": "Server log",
         "settings": "Settings",
-        "tasks": "Tasks",
         "users": "Users"
       },
       "name": "Name",
@@ -968,8 +966,8 @@
     },
     "menu": {
       "access": "Access",
-      "monitor": "Monitoring",
-      "system": "System",
+      "monitor": "Server",
+      "system": "Settings",
       "demo": "Demo",
       "dns": "DNS",
       "kube": "Kubernetes",
@@ -1119,7 +1117,7 @@
         "not_running": "The audit worker is not running"
       },
       "list": {
-        "title": "Audit trail"
+        "title": "Audit log"
       },
       "status": {
         "committed": "Done",
@@ -5947,9 +5945,6 @@
         "list": {
           "title": "Services"
         },
-        "menu": {
-          "server": "Server"
-        },
         "software": {
           "title": "Server software"
         },
@@ -6734,7 +6729,7 @@
           "server": "Server block",
           "serverHint": "Directives placed inside the server block of {domain}; nginx -t checks them before they are kept",
           "site": "Site",
-          "title": "Site configuration"
+          "title": "Config files"
         },
         "config": {
           "error": {
@@ -7270,9 +7265,6 @@
       "id": "Task",
       "list": {
         "title": "Tasks"
-      },
-      "menu": {
-        "queue": "Queue"
       },
       "state": {
         "cancelled": "Cancelled",

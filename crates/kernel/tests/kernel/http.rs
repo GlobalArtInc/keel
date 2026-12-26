@@ -1325,7 +1325,7 @@ async fn i18n_serves_the_merged_catalogue_with_english_fallback() {
         messages["keel"]["error"]["validation"],
         json!("The request is not valid")
     );
-    assert_eq!(messages["menu"]["system"], json!("System"));
+    assert_eq!(messages["menu"]["system"], json!("Settings"));
     assert_eq!(en.header(CACHE_CONTROL), Some("private, no-store"));
     let etag = en.header(ETAG).expect("an ETag").to_owned();
     let ru = bench.get("/api/v1/i18n?lang=ru", None).await;

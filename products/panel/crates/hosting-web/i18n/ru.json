@@ -52,7 +52,7 @@
         "server": "Блок server",
         "serverHint": "Директивы внутри блока server сайта {domain}; nginx -t проверяет их до сохранения",
         "site": "Сайт",
-        "title": "Конфигурация сайтов"
+        "title": "Файлы конфигурации"
       },
       "config": {
         "error": {
