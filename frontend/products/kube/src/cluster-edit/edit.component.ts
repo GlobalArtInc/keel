@@ -549,7 +549,7 @@ function watched<T>(control: FormControl<T>): Signal<T> {
     .actions {
       margin-top: 4px;
     }
-    .loading {
+    div.loading {
       display: flex;
       justify-content: center;
       padding: 24px 0;

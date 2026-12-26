@@ -44,8 +44,6 @@ import {
   PhxTabGroupComponent,
   type PhxIconName,
 } from '@globalart/phoenix-ui';
-import { KubeCommandComponent } from '../cluster-connect/command.component';
-import { KEYS as CONNECT_KEYS } from '../cluster-connect/connect';
 import { CLUSTER_EDIT, KEYS as CLUSTER_KEYS, type Missing } from '../cluster/cluster';
 import { KubeUnavailableComponent } from '../cluster/unavailable.component';
 import { CLUSTER_RIGHTS } from '../rights/rights';
@@ -111,7 +109,6 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
   selector: 'keel-kube-object',
   imports: [
     NgTemplateOutlet,
-    KubeCommandComponent,
     KubeEventTableComponent,
     KubeLogsComponent,
     KubeObjectOverviewComponent,
@@ -153,14 +150,6 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
             [text]="refusal.text"
             [headingLevel]="2"
           >
-            @if (refusal.command; as command) {
-              <keel-kube-command
-                class="apply-command"
-                [text]="command"
-                [label]="t(connect.apply)"
-                [copyLabel]="t(connect.copyCommand)"
-              />
-            }
             @if (refusal.reason === 'outdated' && screens().has(rightsScreen)) {
               <button phxButton="primary" type="button" class="update-rights" (click)="rights()">
                 {{ t(keys.updateRights) }}
@@ -275,8 +264,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
                   type="button"
                   icon="trash-2"
                   class="delete"
-                  [loading]="deleting()"
-                  [disabled]="deleting()"
+                  [loading]="sending()"
                   (click)="remove()"
                 >
                   {{ t(deleteLabel) }}
@@ -470,11 +458,13 @@ export class KubeObjectComponent {
   readonly deleting = signal(false);
   readonly kept = signal<string | null>(null);
   private gone = false;
-  private asked = false;
+  private readonly asked = signal(false);
+  protected readonly sending = computed(
+    () => this.deleting() && this.asked() && this.confirms.confirms().length === 0,
+  );
 
   protected readonly keys = OBJECT_KEYS;
   protected readonly yamlKeys = YAML_KEYS;
-  protected readonly connect = CONNECT_KEYS;
   protected readonly retry = RETRY_KEY;
   protected readonly deleteLabel = 'kube.object.action.delete';
   protected readonly noEvents = KEYS.noEvents;
@@ -605,7 +595,7 @@ export class KubeObjectComponent {
     }
     effect(() => {
       if (this.deleting() && this.confirms.confirms().length > 0) {
-        this.asked = true;
+        this.asked.set(true);
       }
     });
     this.load();
@@ -664,7 +654,7 @@ export class KubeObjectComponent {
     if (page === null || descriptor === undefined || this.deleting()) {
       return;
     }
-    this.asked = false;
+    this.asked.set(false);
     this.deleting.set(true);
     this.kept.set(null);
     try {
@@ -683,7 +673,7 @@ export class KubeObjectComponent {
       }
       const broken = outcome.ok
         ? result?.outcome === 'lost'
-        : this.asked && BROKEN_KEYS.includes(outcome.error.key);
+        : this.asked() && BROKEN_KEYS.includes(outcome.error.key);
       this.kept.set(broken ? this.t(LOST_ERROR) : (result?.reason ?? null));
       this.load();
     } finally {

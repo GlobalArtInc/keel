@@ -82,7 +82,6 @@ export interface Refusal {
   reason: 'outdated' | 'foreign' | 'outside' | 'secrets_off' | 'absent' | 'silent';
   title: string;
   text: string;
-  command: string | null;
 }
 
 export interface ObjectStatus {

@@ -220,16 +220,11 @@ export const CLOSED_YAML: ObjectPage = {
   },
 };
 
-function refused(
-  reason: Refusal['reason'],
-  title: string,
-  text: string,
-  command: string | null = null,
-): ObjectPage {
+function refused(reason: Refusal['reason'], title: string, text: string): ObjectPage {
   const unread = closed('kube.object.action.unread');
   return objectPage('config_map', 'ConfigMap', 'checkout-settings', {
     createdAt: null,
-    refusal: { reason, title, text, command },
+    refusal: { reason, title, text },
     actions: { yaml: unread, edit: unread, delete: unread, logs: unread },
   });
 }
@@ -238,7 +233,6 @@ export const OUTDATED = refused(
   'outdated',
   'Keel may not look here',
   'The account of Keel in this cluster was created before this section and lacks the right to read it. Its rights need an update',
-  'kubectl apply -f keel-access.yaml',
 );
 
 export const FOREIGN = refused(

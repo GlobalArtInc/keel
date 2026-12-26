@@ -225,7 +225,6 @@ describe('the page of an object', () => {
     for (const other of ['button.update-rights', 'button.edit-cluster', 'button.retry']) {
       expect(find(other) !== null).toBe(other === action);
     }
-    expect(find('.apply-command') !== null).toBe(page.refusal?.command !== null);
   });
 
   it('leads from a refusal to the rights and to the cluster', async () => {
@@ -490,6 +489,51 @@ describe('the page of an object', () => {
       ids: [CONFIG_MAP.id],
       managed: true,
     });
+  });
+
+  it('loads the delete button only while the agreed request runs', async () => {
+    const answers = { [OBJECT_DELETE_PREVIEW]: ok(PREVIEW) };
+    const { client, screen, fixture, find } = await render(CONFIG_MAP, answers);
+    const confirms = TestBed.inject(PhxConfirmService);
+    const dialogs = signal<unknown[]>([]);
+    Object.defineProperty(confirms, 'confirms', { value: dialogs });
+    let agree = (): void => undefined;
+    const open = jest.spyOn(confirms, 'open').mockImplementation(() => {
+      dialogs.set([{}]);
+      const afterClosed = new Promise((resolve) => {
+        agree = () => {
+          dialogs.set([]);
+          resolve({ confirmed: true });
+        };
+      });
+      return { afterClosed } as unknown as PhxConfirmRef;
+    });
+    const sent = new Subject<Envelope>();
+    const call = client.call.bind(client);
+    jest
+      .spyOn(client, 'call')
+      .mockImplementation((func, params, options) =>
+        func === OBJECT_DELETE ? sent : call(func, params, options),
+      );
+    const button = () => find<HTMLButtonElement>('button.delete');
+
+    const done = screen.remove();
+    await settle(fixture);
+    expect(button()?.classList).not.toContain('loading');
+
+    button()?.click();
+    await settle(fixture);
+    expect(open).toHaveBeenCalledTimes(1);
+
+    agree();
+    await settle(fixture);
+    expect(button()?.classList).toContain('loading');
+
+    sent.next(ended('refused', 'It was not done'));
+    sent.complete();
+    await done;
+    await settle(fixture);
+    expect(button()?.classList).not.toContain('loading');
   });
 
   it('deletes nothing when the question is refused', async () => {
