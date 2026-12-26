@@ -7,15 +7,17 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use keel::sdk::system::{PermissionCatalogue, Texts};
 use keel::sdk::tokio;
 use keel::sdk::tokio::time::Instant;
+use keel_kube_client::account::CustomKind;
 use keel_kube_client::catalog::{self, Entry};
 use keel_kube_client::ownership::Parent;
 use keel_kube_client::{
-    Client, Discovery, Error, Event, Kind as WorkloadKind, Namespace, Object, ObjectKind, Pod,
-    Scope, ServicePod,
+    Client, Error, Event, Kind as WorkloadKind, Namespace, Object, ObjectKind, Pod, Scope,
+    ServicePod,
 };
 
 use crate::access::{Granted, withheld};
 use crate::api::Clusters;
+use crate::custom_kinds::{Declared, Unfound};
 use crate::managers::{Doubt, Managers};
 use crate::namespace_facts::{self, NAMESPACE};
 use crate::node_facts;
@@ -295,7 +297,7 @@ async fn live(client: Client, address: &ObjectAddress) -> Result<Read, Error> {
 pub(crate) async fn object(client: &Client, address: &ObjectAddress) -> Result<Object, Error> {
     let kinds = match &address.kind {
         AddressKind::Known(entry) => kinds(entry),
-        AddressKind::Custom { group, plural } => served(client, address, group, plural).await?,
+        AddressKind::Custom(own) => served(client, address, own).await?,
     };
     let mut read = Err(Error::NotFound {
         text: address.kind.to_string(),
@@ -330,27 +332,18 @@ fn kinds(entry: &Entry) -> Vec<ObjectKind> {
 async fn served(
     client: &Client,
     address: &ObjectAddress,
-    group: &str,
-    plural: &str,
+    own: &CustomKind,
 ) -> Result<Vec<ObjectKind>, Error> {
-    let unknown = || Error::Broken {
-        status: None,
-        text: "the cluster did not name its own kinds".to_owned(),
-    };
-    let Discovery::Known(found) = client.discovery().await? else {
-        return Err(unknown());
-    };
-    let own = found.resources.iter().find(|own| {
-        own.group == group && own.plural == plural && own.namespaced == address.namespace.is_some()
-    });
-    match own {
-        Some(own) => own
-            .versions
-            .iter()
-            .map(|version| ObjectKind::parse(group, version, plural, &own.kind, own.namespaced))
-            .collect(),
-        None if found.silent.iter().any(|silent| silent == group) => Err(unknown()),
-        None => Ok(Vec::new()),
+    match Declared::find(&client.discovery().await?, own) {
+        Ok(found) if found.is_namespaced() == address.namespace.is_some() => {
+            Ok(found.served().to_vec())
+        }
+        Ok(_) | Err(Unfound::Absent) => Ok(Vec::new()),
+        Err(Unfound::Unnamed) => Err(Error::Broken {
+            status: None,
+            text: "the cluster did not name its own kinds".to_owned(),
+        }),
+        Err(Unfound::Closed) => Err(Error::Closed),
     }
 }
 
@@ -373,7 +366,7 @@ async fn opening(db: &Db, address: &ObjectAddress, owner: &Parent) -> Result<Opt
 pub(crate) fn known(address: &ObjectAddress) -> &'static str {
     match &address.kind {
         AddressKind::Known(entry) => entry.id,
-        AddressKind::Custom { .. } => "",
+        AddressKind::Custom(_) => "",
     }
 }
 
@@ -499,7 +492,7 @@ impl Shown {
             cluster: ClusterView::of(gate.row()),
             kind: match &address.kind {
                 AddressKind::Known(entry) => entry.kind.to_owned(),
-                AddressKind::Custom { plural, .. } => plural.clone(),
+                AddressKind::Custom(own) => own.plural().to_owned(),
             },
             name: label(address.name.as_str()),
             namespace: address.namespace.as_ref().map(ToString::to_string),

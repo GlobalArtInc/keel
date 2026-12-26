@@ -179,6 +179,7 @@ impl ListSource for Browse {
             notes,
             footer: None,
             notice: None,
+            columns: None,
         })
     }
 }

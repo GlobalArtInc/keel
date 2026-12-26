@@ -172,6 +172,7 @@ impl ListSource for SettingSource {
             notes: Vec::new(),
             footer: None,
             notice: None,
+            columns: None,
         })
     }
 }

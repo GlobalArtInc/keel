@@ -599,6 +599,7 @@ fn words(texts: &dyn Texts, lang: &str, key: &str) -> String {
 fn missed(error: &Error, because: impl Fn(&str) -> KeelError) -> KeelError {
     match error.cause() {
         Error::NotFound { .. } => KeelError::not_found(ERROR_GONE),
+        Error::Closed => KeelError::forbidden(fault(error)),
         _ => because(&fault(error)),
     }
 }

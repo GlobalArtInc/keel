@@ -98,6 +98,7 @@ impl ListSource for BrandSource {
             notes: page.notes,
             footer: page.footer,
             notice: page.notice,
+            columns: page.columns,
         })
     }
 }

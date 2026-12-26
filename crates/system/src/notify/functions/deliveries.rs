@@ -57,6 +57,7 @@ impl ListSource for DeliverySource {
             notes: page.notes,
             footer: page.footer,
             notice: page.notice,
+            columns: page.columns,
         })
     }
 }

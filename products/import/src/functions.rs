@@ -710,6 +710,7 @@ impl ListSource for Sources {
             notes: page.notes,
             footer: page.footer,
             notice: page.notice,
+            columns: page.columns,
         })
     }
 }

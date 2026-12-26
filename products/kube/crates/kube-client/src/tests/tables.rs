@@ -404,6 +404,37 @@ async fn columns_of_one_name_keep_their_order() {
 }
 
 #[tokio::test]
+async fn a_column_of_passwords_is_left_out_with_its_cells() {
+    let rows = [row("web", &json!(["web", "hunter2", "ready"]))];
+    let first = json!({
+        "kind": "Table", "metadata": { "continue": "more" },
+        "columnDefinitions": [
+            { "name": "Name" },
+            { "name": "Key", "type": "string", "format": "password" },
+            { "name": "State" },
+        ],
+        "rows": rows,
+    });
+    let second = json!({ "kind": "Table", "rows": rows });
+    let cluster = Cluster::start(move |seen| {
+        let page = if seen.target.contains("continue=") {
+            &second
+        } else {
+            &first
+        };
+        Reply::Json(200, page.clone())
+    });
+    let found = read(&cluster.client(), &PODS, 20).await.unwrap();
+    let columns: Vec<&str> = found.columns.iter().map(|own| own.name.as_str()).collect();
+    assert_eq!(columns, ["Name", "State"]);
+    let expected = ["web", "ready"].map(|text| Some(Cell::Text(text.to_owned())));
+    for row in &found.rows {
+        assert_eq!(row.cells, expected);
+    }
+    assert_eq!(found.rows.len(), 2);
+}
+
+#[tokio::test]
 async fn a_name_that_cannot_be_addressed_leaves_a_row_without_an_address() {
     let role = |name: &str, namespace: Value| json!({ "cells": [name], "object": { "metadata": { "name": name, "namespace": namespace } } });
     let rows = [

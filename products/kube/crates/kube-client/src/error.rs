@@ -36,6 +36,8 @@ pub enum Error {
     },
     #[error("the answer of the cluster is too large")]
     TooLarge,
+    #[error("objects of this kind are not read")]
+    Closed,
     #[error("the answer of the cluster is not understood: {text}")]
     Broken { status: Option<u16>, text: String },
     #[error(transparent)]
@@ -62,6 +64,7 @@ impl Error {
             | Self::Timeout { sent: false }
             | Self::Invalid { status: None, .. }
             | Self::Certificate(_)
+            | Self::Closed
             | Self::Unsent(_) => Outcome::NotSent,
             Self::Unauthorized { .. }
             | Self::Forbidden { .. }
@@ -99,7 +102,8 @@ impl Error {
             Self::Unreachable { .. }
             | Self::Timeout { .. }
             | Self::Certificate(_)
-            | Self::TooLarge => None,
+            | Self::TooLarge
+            | Self::Closed => None,
         }
     }
 
@@ -148,6 +152,7 @@ impl Error {
             | Self::Certificate(_)
             | Self::Invalid { status: None, .. }
             | Self::TooLarge
+            | Self::Closed
             | Self::Broken { status: None, .. }) => own,
         }
     }

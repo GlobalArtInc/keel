@@ -193,6 +193,7 @@ impl ListSource for Workloads {
             notes: page.notes,
             footer: page.footer,
             notice: page.notice,
+            columns: page.columns,
         };
         let is_plain = call.params().search.trim().is_empty() && filters.is_empty();
         let told = if hidden > 0 {

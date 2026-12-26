@@ -299,6 +299,7 @@ impl ListSource for Listing {
             notes: page.notes,
             footer: page.footer,
             notice: page.notice,
+            columns: page.columns,
         })
     }
 }

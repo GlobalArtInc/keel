@@ -13,7 +13,8 @@ export interface PageChoice {
 }
 
 export function declaredPlacements(page: PageColumns): Placement[] {
-  return page.items.map(({ key }) => ({ key, before: page.before }));
+  const before = page.before ?? null;
+  return page.items.map(({ key }) => ({ key, before }));
 }
 
 export function woven(keys: readonly string[], placements: readonly Placement[]): string[] {

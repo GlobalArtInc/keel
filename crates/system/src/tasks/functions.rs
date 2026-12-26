@@ -115,6 +115,7 @@ impl ListSource for TaskSource {
             notes: page.notes,
             footer: page.footer,
             notice: page.notice,
+            columns: page.columns,
         })
     }
 }

@@ -195,6 +195,7 @@ impl ListSource for Rows {
             notes: found.notes,
             footer: found.footer,
             notice: found.notice,
+            columns: found.columns,
         })
     }
 }

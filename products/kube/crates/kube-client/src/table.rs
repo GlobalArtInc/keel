@@ -18,6 +18,7 @@ use crate::text::{Room, clean};
 const TABLE: &str = "application/json;as=Table;g=meta.k8s.io;v=v1, application/json";
 const ONLY_TABLE: &str = "application/json;as=Table;g=meta.k8s.io;v=v1";
 const TABLE_KIND: &str = "Table";
+const PASSWORD: &str = "password";
 const COLUMNS_CAP: usize = 32;
 const COLUMN_NAME_CAP: usize = 64;
 const CELL_CAP: usize = 512;
@@ -96,6 +97,7 @@ struct RawTable {
 struct RawColumn {
     name: Option<String>,
     r#type: Option<String>,
+    format: Option<String>,
     priority: Option<i64>,
 }
 
@@ -137,6 +139,7 @@ struct TableReader<'q> {
     only_names: bool,
     labels: Vec<&'q str>,
     columns: Vec<Column>,
+    places: Vec<usize>,
 }
 
 impl Table {
@@ -289,20 +292,24 @@ impl<'q> TableReader<'q> {
             only_names: false,
             labels,
             columns: Vec::new(),
+            places: Vec::new(),
         }
     }
 
     fn places(&mut self, raw: Vec<RawColumn>) -> Vec<Option<usize>> {
-        let sent: Vec<Column> = raw
+        if raw.is_empty() {
+            return self.places.iter().copied().map(Some).collect();
+        }
+        let (places, sent): (Vec<usize>, Vec<Column>) = raw
             .into_iter()
             .take(COLUMNS_CAP)
-            .map(Column::from)
-            .collect();
+            .enumerate()
+            .filter(|(_, column)| !column.is_password())
+            .map(|(place, column)| (place, Column::from(column)))
+            .unzip();
         if self.columns.is_empty() {
             self.columns.clone_from(&sent);
-        }
-        if sent.is_empty() {
-            return (0..self.columns.len()).map(Some).collect();
+            self.places.clone_from(&places);
         }
         self.columns
             .iter()
@@ -310,8 +317,11 @@ impl<'q> TableReader<'q> {
             .map(|(place, own)| {
                 let same = |column: &&Column| column.name == own.name;
                 let earlier = self.columns.iter().take(place).filter(same).count();
-                (0..sent.len())
-                    .filter(|place| sent[*place].name == own.name)
+                places
+                    .iter()
+                    .zip(&sent)
+                    .filter(|(_, column)| column.name == own.name)
+                    .map(|(place, _)| *place)
                     .nth(earlier)
             })
             .collect()
@@ -387,6 +397,14 @@ impl RawHead {
             created_at: self.creation_timestamp,
             room,
         }
+    }
+}
+
+impl RawColumn {
+    fn is_password(&self) -> bool {
+        self.format
+            .as_deref()
+            .is_some_and(|format| format.eq_ignore_ascii_case(PASSWORD))
     }
 }
 
