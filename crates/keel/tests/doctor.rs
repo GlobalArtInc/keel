@@ -2,6 +2,7 @@ use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
 use keel::sdk::prelude::*;
@@ -108,11 +109,18 @@ const MODULES: [&ModuleDef; 5] = [
     &keel_system::audit::MODULE,
 ];
 
+static NEXT_PORT: AtomicU16 = AtomicU16::new(21000);
+
 fn free_port() -> SocketAddr {
-    let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a free port");
-    let port = listener.local_addr().expect("the bound address").port();
-    drop(listener);
-    SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)
+    loop {
+        let port = NEXT_PORT.fetch_add(1, Ordering::Relaxed);
+        if port >= 24000 {
+            panic!("no free port left below 24000 for the doctor tests");
+        }
+        if std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok() {
+            return SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
+        }
+    }
 }
 
 struct Site {

@@ -13,6 +13,7 @@ use crate::descriptors::{LANGUAGES, kind_of};
 const URL_ENV: &str = "KEEL_OWNLATE_URL";
 const BUNDLES_PATH: &str = "/public/v1/ota";
 const TIMEOUT: Duration = Duration::from_secs(60);
+const PAUSES: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(5)];
 const BODY_EXCERPT: usize = 300;
 
 type Release = BTreeMap<String, BTreeMap<String, String>>;
@@ -20,6 +21,7 @@ type Release = BTreeMap<String, BTreeMap<String, String>>;
 #[derive(Debug)]
 pub struct Pull {
     url: String,
+    pauses: [Duration; 2],
 }
 
 impl Pull {
@@ -33,6 +35,7 @@ impl Pull {
             .unwrap_or_else(|| projects.url.clone());
         Self {
             url: url.trim_end_matches('/').to_owned(),
+            pauses: PAUSES,
         }
     }
 
@@ -43,34 +46,91 @@ impl Pull {
         )
     }
 
-    async fn fetch(&self, project: &Project) -> Result<Release, Error> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let http = reqwest::Client::builder()
-            .no_proxy()
-            .timeout(TIMEOUT)
-            .build()?;
+    async fn fetch(&self, http: &reqwest::Client, project: &Project) -> Result<Release, Error> {
         let url = self.bundles_url(project);
-        let response = http
-            .get(&url)
-            .header(reqwest::header::ACCEPT, "application/json")
-            .send()
-            .await?;
-        let status = response.status();
-        let body = response.text().await?;
-        if status != StatusCode::OK {
-            return Err(Error::Answered {
-                url,
-                status: status.as_u16(),
-                body: body.chars().take(BODY_EXCERPT).collect(),
-            });
+        for pause in self.pauses {
+            let error = match ask(http, &url).await {
+                Ok(release) => return Ok(release),
+                Err(error) => error,
+            };
+            let Some(reason) = passing(&error) else {
+                return Err(error);
+            };
+            eprintln!(
+                "keel-dev: GET {url} failed: {reason}; trying again in {} s",
+                pause.as_secs()
+            );
+            tokio::time::sleep(pause).await;
         }
-        let value: Value = serde_json::from_str(&body).map_err(|_| Error::Payload {
-            url: url.clone(),
-            expected: "a JSON object",
-            found: "body that is not JSON",
-        })?;
-        release_of(&url, &value)
+        ask(http, &url).await
     }
+}
+
+fn client() -> Result<reqwest::Client, Error> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    Ok(reqwest::Client::builder()
+        .no_proxy()
+        .timeout(TIMEOUT)
+        .build()?)
+}
+
+async fn ask(http: &reqwest::Client, url: &str) -> Result<Release, Error> {
+    let response = http
+        .get(url)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .send()
+        .await?;
+    let status = response.status();
+    if status != StatusCode::OK {
+        let body = response
+            .text()
+            .await
+            .unwrap_or_else(|error| error.to_string());
+        return Err(Error::Answered {
+            url: url.to_owned(),
+            status: status.as_u16(),
+            body: body.chars().take(BODY_EXCERPT).collect(),
+        });
+    }
+    let body = response.text().await?;
+    let value: Value = serde_json::from_str(&body).map_err(|_| Error::Payload {
+        url: url.to_owned(),
+        expected: "a JSON object",
+        found: "body that is not JSON",
+    })?;
+    release_of(url, &value)
+}
+
+fn passing(error: &Error) -> Option<String> {
+    match error {
+        Error::Http(error)
+            if error.is_connect()
+                || error.is_timeout()
+                || error.is_request()
+                || error.is_body()
+                || error.is_decode() =>
+        {
+            Some(causes(error))
+        }
+        Error::Answered {
+            status: status @ (429 | 500..=599),
+            ..
+        } => Some(format!("the answer was {status}")),
+        _ => None,
+    }
+}
+
+fn causes(error: &reqwest::Error) -> String {
+    let mut causes = Vec::new();
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        causes.push(cause.to_string());
+        source = cause.source();
+    }
+    if causes.is_empty() {
+        return error.to_string();
+    }
+    causes.join(": ")
 }
 
 fn release_of(url: &str, value: &Value) -> Result<Release, Error> {
@@ -204,9 +264,10 @@ fn write(project: &Project, release: &Release, out: &Path) -> Result<Pulled, Err
 }
 
 pub async fn pull(projects: &Projects, pull: &Pull, out: &Path) -> Result<Pulled, Error> {
+    let http = client()?;
     let mut total = Pulled::default();
     for project in &projects.projects {
-        let release = pull.fetch(project).await?;
+        let release = pull.fetch(&http, project).await?;
         let pulled = write(project, &release, out)?;
         total.written.extend(pulled.written);
         total.unchanged += pulled.unchanged;
@@ -218,6 +279,7 @@ pub async fn pull(projects: &Projects, pull: &Pull, out: &Path) -> Result<Pulled
 mod tests {
     use std::net::SocketAddr;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use axum::extract::{Path as AxumPath, State};
     use axum::http::{HeaderMap, StatusCode, header};
@@ -225,6 +287,7 @@ mod tests {
     use axum::routing::get;
     use axum::{Json, Router};
     use serde_json::json;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::sync::Mutex;
 
     use super::super::extract::tests::repository;
@@ -652,10 +715,99 @@ mod tests {
         }
 
         let whole = projects();
-        let resolved = Pull::resolve(&whole, at("http://127.0.0.1:1"));
+        let resolved = without_pauses(Pull::resolve(&whole, at("http://127.0.0.1:1")));
         assert!(matches!(
             pull(&whole, &resolved, &out).await.unwrap_err(),
             Error::Http(_)
         ));
+    }
+
+    const GOOD: &str = r#"{"translations":{"en":{"menu.demo":"Demo"},"ru":{"menu.demo":"Demo"}}}"#;
+
+    fn without_pauses(pull: Pull) -> Pull {
+        Pull {
+            pauses: [Duration::ZERO; 2],
+            ..pull
+        }
+    }
+
+    fn answer(status: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    async fn fetch_from(answers: Vec<String>) -> (Result<Release, Error>, usize) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let asked = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&asked);
+        tokio::spawn(async move {
+            for answer in answers {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    assert_ne!(stream.read_buf(&mut request).await.unwrap(), 0);
+                }
+                counter.fetch_add(1, Ordering::SeqCst);
+                stream.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        let projects = projects();
+        let pull = without_pauses(Pull::resolve(&projects, |_| Some(url.clone())));
+        let fetched = pull.fetch(&client().unwrap(), &projects.projects[1]).await;
+        (fetched, asked.load(Ordering::SeqCst))
+    }
+
+    #[tokio::test]
+    async fn a_broken_connection_a_body_cut_short_and_a_busy_site_are_asked_again() {
+        let cut = answer("200 OK", GOOD).replace("}}}", "");
+        for broken in [
+            [String::new(), cut],
+            [
+                answer("429 Too Many Requests", ""),
+                answer("500 Internal Server Error", ""),
+            ],
+        ] {
+            let mut answers = broken.to_vec();
+            answers.push(answer("200 OK", GOOD));
+            let (fetched, asked) = fetch_from(answers).await;
+            assert_eq!(fetched.unwrap()["en"]["menu.demo"], "Demo");
+            assert_eq!(asked, 3);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_third_failure_is_the_error_and_a_lasting_one_is_asked_once() {
+        let (fetched, asked) = fetch_from(vec![
+            answer("503 Service Unavailable", "first"),
+            answer("503 Service Unavailable", "second"),
+            answer("503 Service Unavailable", "third"),
+            answer("200 OK", GOOD),
+        ])
+        .await;
+        match fetched.unwrap_err() {
+            Error::Answered { status, body, .. } => {
+                assert_eq!((status, body.as_str()), (503, "third"));
+            }
+            other => panic!("expected a refusal, got {other}"),
+        }
+        assert_eq!(asked, 3);
+
+        for lasting in [
+            answer("404 Not Found", "nobody"),
+            answer("200 OK", "not JSON"),
+            answer("200 OK", "{}"),
+        ] {
+            let (fetched, asked) = fetch_from(vec![lasting, answer("200 OK", GOOD)]).await;
+            assert!(matches!(
+                fetched.unwrap_err(),
+                Error::Answered { status: 404, .. }
+                    | Error::Payload { .. }
+                    | Error::Incomplete { .. }
+            ));
+            assert_eq!(asked, 1);
+        }
     }
 }

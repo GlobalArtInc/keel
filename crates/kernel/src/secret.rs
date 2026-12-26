@@ -236,7 +236,12 @@ mod tests {
         let other = Key::generate().unwrap();
         assert!(matches!(other.open(&sealed), Err(KeyError::Open)));
         let mut tampered = sealed.clone();
-        tampered.data.replace_range(0..2, "00");
+        let flipped = if sealed.data.starts_with('0') {
+            "1"
+        } else {
+            "0"
+        };
+        tampered.data.replace_range(0..1, flipped);
         assert!(matches!(key.open(&tampered), Err(KeyError::Open)));
         let mut foreign = sealed.clone();
         foreign.alg = "XCHACHA".to_owned();
