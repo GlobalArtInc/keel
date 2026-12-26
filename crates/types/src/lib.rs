@@ -12,6 +12,7 @@ pub mod level;
 pub mod list;
 pub mod log;
 pub mod options;
+pub mod pipe;
 pub mod principal;
 pub mod task;
 pub mod ui;
@@ -49,6 +50,7 @@ pub use list::{
 };
 pub use log::{LogLevel, LogLine};
 pub use options::{Choice, Choices, OptionsQuery};
+pub use pipe::PipeTicket;
 pub use principal::{
     Account, AccountState, ActorVia, EXTERNAL_MAX_LEN, EXTERNAL_PATTERN, NotDelegated, PeerScope,
     Principal, Scope, Via, is_mask,

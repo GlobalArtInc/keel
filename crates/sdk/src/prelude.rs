@@ -5,8 +5,8 @@ pub use keel_types::{
     Access, ActionRole, Choice, Choices, ColumnType, ConfirmContent, ConfirmDetails, ConfirmInput,
     ConfirmOption, ConfirmPreview, DownloadFile, DownloadRef, EventSubject, ExportFormat,
     FileAttrs, GroupResult, Id, Idempotency, Kind, Level, ListQuery, LogLevel, LogLine, Mode,
-    NoteTone, Notice, NoticeLink, NoticeTone, OptionsQuery, Page, Principal, ScreenResult, SortDir,
-    TaskRef, Tone, Total, WidgetKind,
+    NoteTone, Notice, NoticeLink, NoticeTone, OptionsQuery, Page, PipeTicket, Principal,
+    ScreenResult, SortDir, TaskRef, Tone, Total, WidgetKind,
 };
 pub use schemars::JsonSchema;
 pub use serde::{Deserialize, Serialize};
@@ -40,7 +40,7 @@ pub use crate::registrar::{
 };
 pub use crate::secret::Secret;
 pub use crate::settings::{SettingDef, SettingsSource};
-pub use crate::stream::Lines;
+pub use crate::stream::{ByteStream, Lines};
 pub use crate::system::Components;
 pub use crate::ui::{Action, ActionScreen, Column, Form, List, ObjectScreen, ViewSpec};
 pub use crate::{VERSION, chrono, migrator};

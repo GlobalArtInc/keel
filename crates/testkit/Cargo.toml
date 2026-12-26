@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 axum = { workspace = true }
 chrono = { workspace = true }
+futures = { workspace = true }
 insta = { workspace = true }
 keel-host-agent = { workspace = true }
 keel-kernel = { workspace = true }
@@ -23,4 +24,5 @@ testcontainers = { workspace = true }
 testcontainers-modules = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
+tokio-tungstenite = { workspace = true }
 tracing = { workspace = true }

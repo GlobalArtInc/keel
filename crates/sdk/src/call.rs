@@ -17,7 +17,7 @@ use crate::download::Download;
 use crate::error::{KeelError, Result};
 use crate::services::Services;
 use crate::settings::SettingsSource;
-use crate::stream::Lines;
+use crate::stream::{ByteStream, Lines};
 use crate::system::{AccountSource, Client, LimitSource, SessionChange, TaskRunner, TaskSpec};
 use crate::task::TaskHandle;
 
@@ -57,6 +57,7 @@ pub(crate) struct CallState {
     list: Mutex<Option<Arc<crate::list::ListSpec>>>,
     download: Mutex<Option<Download>>,
     lines: Mutex<Option<Lines>>,
+    pipe: Mutex<Option<ByteStream>>,
     invoked: Mutex<Option<Invoked>>,
 }
 
@@ -403,6 +404,14 @@ impl<P> Call<P> {
             .clone()
     }
 
+    pub(crate) fn attach_pipe(&self, stream: ByteStream) {
+        *self
+            .state
+            .pipe
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(stream);
+    }
+
     pub(crate) fn into_parts(self) -> (Arc<CallState>, P) {
         (self.state, self.params)
     }
@@ -530,6 +539,7 @@ impl CallBuilder {
             list: Mutex::new(None),
             download: Mutex::new(None),
             lines: Mutex::new(None),
+            pipe: Mutex::new(None),
             invoked: Mutex::new(None),
         }))
     }
@@ -629,6 +639,14 @@ impl CallHandle {
     pub fn take_lines(&self) -> Option<Lines> {
         self.0
             .lines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    pub fn take_pipe(&self) -> Option<ByteStream> {
+        self.0
+            .pipe
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()

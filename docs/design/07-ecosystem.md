@@ -339,7 +339,9 @@ header no contribution accepts, which is the case of any credential other than a
 declines a token without `onBehalf` before it parses the header or looks anything up, so such a
 token probes neither the grammar nor the external ids. The same resolution serves the call route,
 the raw routes, the event stream and the function streams, and a stream re-resolves the header at
-each keep-alive and closes on a refusal.
+each keep-alive and closes on a refusal. A byte stream wants the same header again in the handshake
+that presents its ticket and re-resolves it at every check of its access
+([10-contracts.md](10-contracts.md), "Byte streams").
 
 On-behalf is restricted by origin. An origin names the calling peer when its instance part equals
 the instance id pinned for the link; the name part is a label the peer chooses, by convention the

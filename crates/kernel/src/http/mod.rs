@@ -11,6 +11,7 @@ mod i18n;
 mod instance;
 mod lines;
 mod live;
+mod pipe;
 mod proxy;
 mod raw;
 mod reply;
@@ -26,16 +27,19 @@ use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::get;
+use axum::serve::ListenerExt;
 use axum::{Router, middleware};
-use axum_server::tls_rustls::RustlsConfig;
+use axum_server::accept::NoDelayAcceptor;
+use axum_server::tls_rustls::{RustlsAcceptor, RustlsConfig};
 use ipnet::IpNet;
 use keel_sdk::KeelError;
 use keel_types::Principal;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use serde_json::json;
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 use crate::dispatcher::Dispatcher;
 use crate::home::PATIENCE;
@@ -44,6 +48,7 @@ use crate::tls::TlsMaterial;
 
 use events::{SSE_KEEP_ALIVE, Streams};
 use live::Live;
+use pipe::Pipes;
 
 pub use assets::Frontend;
 pub use auth::{GUEST_LOGIN, ON_BEHALF_OF, ON_BEHALF_REFUSED, SESSION_COOKIE, guest};
@@ -53,6 +58,7 @@ pub use events::{
 };
 pub use i18n::Catalogue;
 pub use lines::{END_EVENT, LINE_EVENT};
+pub use pipe::{PIPE_PATH, PipeOptions};
 pub use raw::{BODY_NOT_MULTIPART_KEY, PART_REPEATED_KEY, PART_UNKNOWN_KEY};
 pub use reply::{IDEMPOTENCY_KEY, IDEMPOTENT_REPLAY, META_VERSION, REQUEST_ID};
 
@@ -62,6 +68,7 @@ pub(crate) use reply::acceptable_request_id;
 pub(crate) const API_PREFIX: &str = "/api/v1";
 pub const BODY_LIMIT: usize = 1024 * 1024;
 pub const TLS_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+pub const PIPE_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug)]
 pub struct HttpOptions {
@@ -71,6 +78,7 @@ pub struct HttpOptions {
     pub sse_keep_alive: Duration,
     pub trusted_proxies: Vec<IpNet>,
     pub home_patience: Duration,
+    pub pipes: PipeOptions,
 }
 
 impl Default for HttpOptions {
@@ -82,6 +90,7 @@ impl Default for HttpOptions {
             sse_keep_alive: SSE_KEEP_ALIVE,
             trusted_proxies: Vec::new(),
             home_patience: PATIENCE,
+            pipes: PipeOptions::default(),
         }
     }
 }
@@ -172,6 +181,7 @@ pub(crate) struct Shared {
     live: OnceLock<Live>,
     streams: Arc<Streams>,
     tails: Arc<Streams>,
+    pipes: Arc<Pipes>,
 }
 
 pub struct Served {
@@ -179,6 +189,7 @@ pub struct Served {
     scheme: Scheme,
     stop: Option<Stop>,
     task: JoinHandle<Result<(), HttpError>>,
+    pipes: Arc<Pipes>,
 }
 
 enum Stop {
@@ -190,6 +201,7 @@ impl Http {
     pub fn new(db: DatabaseConnection, readiness: Arc<Readiness>, options: HttpOptions) -> Self {
         let streams = Arc::new(Streams::new(readiness.clone()));
         let tails = Arc::new(Streams::new(readiness.clone()));
+        let pipes = Arc::new(Pipes::new(readiness.clone(), options.pipes.clone()));
         Self {
             state: Arc::new(Shared {
                 db,
@@ -198,6 +210,7 @@ impl Http {
                 live: OnceLock::new(),
                 streams,
                 tails,
+                pipes,
             }),
         }
     }
@@ -222,6 +235,7 @@ impl Http {
             .route("/call/{func}", get(call::get).post(call::post))
             .route("/i18n", get(i18n::serve))
             .route("/events", get(events::serve))
+            .route("/pipe", get(pipe::serve))
             .route(
                 "/x/{module}/{name}",
                 get(raw::get)
@@ -254,7 +268,7 @@ impl Http {
         let addr = listener.local_addr().map_err(HttpError::LocalAddr)?;
         tracing::info!(%addr, "http listening");
         axum::serve(
-            listener,
+            listener.tap_io(prompt),
             self.router()
                 .into_make_service_with_connect_info::<SocketAddr>(),
         )
@@ -268,6 +282,7 @@ impl Http {
             .await
             .map_err(|source| HttpError::Bind { addr, source })?;
         let addr = listener.local_addr().map_err(HttpError::LocalAddr)?;
+        let pipes = self.state.pipes.clone();
         let (stop, stopped) = oneshot::channel();
         let task = tokio::spawn(self.serve(listener, async move {
             let _ = stopped.await;
@@ -277,6 +292,7 @@ impl Http {
             scheme: Scheme::Http,
             stop: Some(Stop::Plain(stop)),
             task,
+            pipes,
         })
     }
 
@@ -295,6 +311,7 @@ impl Http {
         let handle = axum_server::Handle::new();
         let server = axum_server::from_tcp_rustls(listener, RustlsConfig::from_config(config))
             .map_err(HttpError::Serve)?
+            .map(prompt_tls)
             .handle(handle.clone());
         let service = self
             .router()
@@ -308,6 +325,7 @@ impl Http {
             scheme: Scheme::Https,
             stop: Some(Stop::Tls(handle)),
             task,
+            pipes: self.state.pipes.clone(),
         })
     }
 }
@@ -326,6 +344,8 @@ impl Served {
     }
 
     pub async fn stop(mut self) -> Result<(), HttpError> {
+        self.pipes.stopping();
+        let deadline = Instant::now() + PIPE_SHUTDOWN_GRACE;
         match self.stop.take() {
             Some(Stop::Plain(stop)) => {
                 let _ = stop.send(());
@@ -333,11 +353,23 @@ impl Served {
             Some(Stop::Tls(handle)) => handle.graceful_shutdown(Some(TLS_SHUTDOWN_GRACE)),
             None => {}
         }
-        match self.task.await {
+        let served = match self.task.await {
             Ok(outcome) => outcome,
             Err(error) => Err(HttpError::Serve(io::Error::other(error))),
-        }
+        };
+        self.pipes.emptied(deadline).await;
+        served
     }
+}
+
+fn prompt(stream: &mut TcpStream) {
+    if let Err(error) = stream.set_nodelay(true) {
+        tracing::debug!(error = %error, "an accepted connection refused TCP_NODELAY");
+    }
+}
+
+fn prompt_tls(acceptor: RustlsAcceptor) -> RustlsAcceptor<NoDelayAcceptor> {
+    acceptor.acceptor(NoDelayAcceptor::new())
 }
 
 impl Shared {
@@ -391,4 +423,46 @@ async fn fallback(State(state): State<Arc<Shared>>, request: Request) -> Respons
         KeelError::not_found("keel.error.route_not_found").param("path", request.uri().path()),
         &request_id,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::serve::Listener;
+    use axum_server::accept::Accept;
+
+    use super::*;
+    use crate::tls::{Names, install_provider};
+
+    #[tokio::test]
+    async fn an_accepted_connection_holds_no_small_write_back_with_tls_and_without() {
+        install_provider();
+        let bind = || TcpListener::bind((Ipv4Addr::LOCALHOST, 0));
+        let listener = bind().await.expect("a port");
+        let addr = listener.local_addr().expect("its address");
+        let mut listener = listener.tap_io(prompt);
+        let (client, (plain, _)) = tokio::join!(TcpStream::connect(addr), listener.accept());
+        client.expect("connected");
+        assert!(plain.nodelay().expect("the option"));
+
+        let listener = bind().await.expect("a port");
+        let addr = listener.local_addr().expect("its address");
+        let pair = TlsMaterial::generate(&Names::for_host(None, addr)).expect("a pair");
+        let config = RustlsConfig::from_config(pair.server_config().expect("a config"));
+        let acceptor = prompt_tls(RustlsAcceptor::new(config));
+        let trusted = reqwest::Certificate::from_pem(pair.certificate_pem().as_bytes());
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .tls_certs_only([trusted.expect("a certificate")])
+            .build()
+            .expect("a client");
+        let accepted = async {
+            let (stream, _) = listener.accept().await.expect("a connection");
+            acceptor.accept(stream, ()).await.expect("a handshake")
+        };
+        let secure = tokio::select! {
+            answer = client.get(format!("https://{addr}/")).send() => panic!("{answer:?}"),
+            (stream, ()) = accepted => stream,
+        };
+        assert!(secure.get_ref().0.nodelay().expect("the option"));
+    }
 }
