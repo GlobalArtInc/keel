@@ -53,10 +53,13 @@ export class KeelNavigation {
       this.workspace?.agree?.();
     }
     const url = this.url(target);
-    return this.router.navigateByUrl(this.workspace?.address?.(url) ?? url, {
-      replaceUrl: true,
-      state: target.state,
-    });
+    return (
+      this.workspace?.replace?.(url) ??
+      this.router.navigateByUrl(this.workspace?.address?.(url) ?? url, {
+        replaceUrl: true,
+        state: target.state,
+      })
+    );
   }
 
   back(): void {

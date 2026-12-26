@@ -23,6 +23,7 @@ use crate::workload_page::within;
 const OVERVIEW: &str = "kube.flux.overview";
 const PATH: &str = "kube/resources/flux/overview";
 const ABSENT: &str = "kube.flux.absent";
+const CLOSED: &str = "kube.cluster.error.forbidden";
 pub(crate) const TOOLKIT: &str = ".toolkit.fluxcd.io";
 const COUNTS: &str = "counts";
 const FAILURE: &str = "failure";
@@ -267,9 +268,12 @@ async fn gathered(
         let refusal = match read {
             Ok(found) => {
                 lines.extend(summed(entry, &found.objects));
-                found
-                    .cut
-                    .then(|| Refusal::Silent(probe::reason(&Error::TooLarge)))
+                if found.cut {
+                    Some(Refusal::Silent(probe::reason(&Error::TooLarge)))
+                } else {
+                    let is_closed = !found.closed.is_empty();
+                    is_closed.then(|| Refusal::Silent(CLOSED.to_owned()))
+                }
             }
             Err(refusal) => Some(refusal),
         };
@@ -290,12 +294,17 @@ async fn part(
     client: &Client,
     gate: &Gate,
     entry: &'static Entry,
-    scope: &Scope,
+    wanted: &Scope,
     served: &ServedKinds,
     until: Instant,
 ) -> Result<FluxObjects, Refusal> {
-    let error = match within(until, objects(client, entry, scope)).await {
-        Ok(found) => return Ok(found),
+    let scope = gate.way(entry, wanted)?;
+    let error = match within(until, objects(client, entry, &scope)).await {
+        Ok(mut found) => {
+            let objects = &mut found.objects;
+            objects.retain(|object| wanted.keeps(object.namespace.as_ref()));
+            return Ok(found);
+        }
         Err(error) => error,
     };
     let is_forbidden = matches!(error.cause(), Error::Forbidden { .. });
@@ -338,6 +347,7 @@ fn summed(entry: &'static Entry, objects: &[FluxObject]) -> Vec<Line> {
     let in_state = |state: FluxState| objects.iter().filter(move |object| object.state == state);
     let count = |state| Some(Cell::Number(in_state(state).count() as f64));
     let mut lines = vec![Line {
+        pause_unread: false,
         kind: entry,
         uid: String::new(),
         name: String::new(),
@@ -390,6 +400,7 @@ fn noted(
 ) -> Line {
     let said = said.iter().map(|text| (*text).clone().map(Cell::Text));
     Line {
+        pause_unread: false,
         kind,
         uid: String::new(),
         name: object.name.clone(),

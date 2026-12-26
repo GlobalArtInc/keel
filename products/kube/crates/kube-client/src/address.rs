@@ -11,6 +11,8 @@ const LABEL_CAP: usize = 63;
 const NAME_CAP: usize = 253;
 const UID_CAP: usize = 128;
 const WATCH: &str = "watch";
+const FIELD_SELECTOR: &str = "fieldSelector";
+const HIDDEN_CAP: usize = 50;
 const SERVER_CAP: usize = 2048;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -191,17 +193,72 @@ fn is_part(text: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Scope {
     All,
     Named(BTreeSet<Namespace>),
+    Except(BTreeSet<Namespace>),
 }
 
 impl Scope {
+    pub fn covers(&self, namespace: &Namespace) -> bool {
+        match self {
+            Self::All => true,
+            Self::Named(names) => names.contains(namespace),
+            Self::Except(names) => !names.contains(namespace),
+        }
+    }
+
+    pub fn keeps(&self, namespace: Option<&Namespace>) -> bool {
+        match self {
+            Self::All => true,
+            Self::Named(_) | Self::Except(_) => {
+                namespace.is_some_and(|namespace| self.covers(namespace))
+            }
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::All | Self::Except(_) => false,
+            Self::Named(names) => names.is_empty(),
+        }
+    }
+
+    pub fn common(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::All, scope) | (scope, Self::All) => scope,
+            (Self::Named(one), Self::Named(other)) => {
+                Self::Named(one.intersection(&other).cloned().collect())
+            }
+            (Self::Named(names), Self::Except(hidden))
+            | (Self::Except(hidden), Self::Named(names)) => {
+                Self::Named(names.difference(&hidden).cloned().collect())
+            }
+            (Self::Except(mut one), Self::Except(other)) => {
+                one.extend(other);
+                Self::Except(one)
+            }
+        }
+    }
+
     pub(crate) fn places(&self) -> Vec<Option<&Namespace>> {
         match self {
-            Self::All => vec![None],
+            Self::All | Self::Except(_) => vec![None],
             Self::Named(namespaces) => namespaces.iter().map(Some).collect(),
+        }
+    }
+
+    pub(crate) fn hiding(&self) -> Option<String> {
+        match self {
+            Self::All | Self::Named(_) => None,
+            Self::Except(names) => (1..=HIDDEN_CAP).contains(&names.len()).then(|| {
+                let hidden: Vec<String> = names
+                    .iter()
+                    .map(|name| format!("metadata.namespace!={name}"))
+                    .collect();
+                hidden.join(",")
+            }),
         }
     }
 }
@@ -414,6 +471,21 @@ impl Path {
     pub(crate) fn query(mut self, key: &'static str, value: impl Into<String>) -> Self {
         self.query.push((key, value.into()));
         self
+    }
+
+    pub(crate) fn fields(mut self, fields: &str) -> Self {
+        let own = self
+            .query
+            .iter_mut()
+            .find(|(key, _)| *key == FIELD_SELECTOR);
+        match own {
+            Some((_, chosen)) => {
+                chosen.push(',');
+                chosen.push_str(fields);
+                self
+            }
+            None => self.query(FIELD_SELECTOR, fields),
+        }
     }
 
     pub(crate) fn asked(&self, verb: &'static str) -> Asked {

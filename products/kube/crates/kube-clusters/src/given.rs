@@ -8,7 +8,7 @@ use keel_kube_client::{
     Authority, Client, Credential, Error, Names, Namespace, Pinned, Scope, Server, account,
 };
 
-use crate::access::{self, Granted, Rights};
+use crate::access::{self, Granted, READS_CAP, Rights};
 use crate::address::Address;
 use crate::cluster;
 
@@ -28,6 +28,9 @@ const ERROR_NEW_KEY: &str = "kube.cluster.error.new_key";
 const ERROR_BUNDLE: &str = "kube.cluster.error.bundle";
 const ERROR_ANOTHER: &str = "kube.cluster.error.another_authority";
 const ERROR_UNCHOSEN: &str = "kube.cluster.error.unchosen";
+const ERROR_REPEATED: &str = "kube.cluster.error.repeated";
+const ERROR_CROWD: &str = "kube.cluster.error.too_many";
+const ERROR_NOT_GIVEN: &str = "kube.cluster.error.not_given";
 pub(crate) const SERVER: &str = "server";
 const CERTIFICATE: &str = "certificate";
 const KEY: &str = "key";
@@ -35,6 +38,7 @@ const ANSWER: &str = "answer";
 const KUBECONFIG: &str = "kubeconfig";
 const CONTEXT: &str = "context";
 const NAMESPACES: &str = "namespaces";
+const READS: &str = "reads";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
@@ -73,6 +77,29 @@ pub(crate) struct Wanted {
 pub(crate) enum Reach {
     All,
     Named,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ClusterReadsMode",
+    rename_all = "lowercase"
+)]
+pub(crate) enum ReadsMode {
+    All,
+    Only,
+    Except,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
+#[schemars(crate = "keel::sdk::schemars", rename = "ClusterReads")]
+pub(crate) struct ReadsChoice {
+    mode: ReadsMode,
+    #[serde(default)]
+    #[schemars(length(max = READS_CAP))]
+    namespaces: Vec<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -141,6 +168,8 @@ pub(crate) struct Draft {
     given: Key,
     #[serde(flatten)]
     wanted: Rewanted,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reads: Option<ReadsChoice>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,6 +222,7 @@ impl Wanted {
                 Scope::Named(names)
             },
             secrets: self.secrets,
+            reads: Scope::All,
         })
     }
 }
@@ -210,7 +240,56 @@ impl Rewanted {
             rights: self.access,
             scope,
             secrets: self.secrets,
+            reads: Scope::All,
         })
+    }
+}
+
+impl ReadsChoice {
+    pub(crate) fn of(reads: &Scope) -> Self {
+        let (mode, names) = match reads {
+            Scope::All => {
+                return Self {
+                    mode: ReadsMode::All,
+                    namespaces: Vec::new(),
+                };
+            }
+            Scope::Named(names) => (ReadsMode::Only, names),
+            Scope::Except(names) => (ReadsMode::Except, names),
+        };
+        Self {
+            mode,
+            namespaces: names.iter().map(ToString::to_string).collect(),
+        }
+    }
+
+    pub(crate) fn scope(&self, permitted: &Scope) -> Result<Scope> {
+        let list = format!("{READS}.{NAMESPACES}");
+        if self.namespaces.len() > READS_CAP {
+            return Err(KeelError::validation(ERROR_CROWD)
+                .field(list)
+                .param("most", READS_CAP));
+        }
+        let mut names = BTreeSet::new();
+        for (index, name) in self.namespaces.iter().enumerate() {
+            let refused = |key: &str| KeelError::validation(key).field(format!("{list}[{index}]"));
+            let name = Namespace::parse(name).map_err(|_| refused(ERROR_NAMESPACE))?;
+            if !names.insert(name) {
+                return Err(refused(ERROR_REPEATED));
+            }
+        }
+        match self.mode {
+            ReadsMode::All if names.is_empty() => Ok(Scope::All),
+            ReadsMode::All => Err(KeelError::validation(ERROR_WHOLE).field(list)),
+            ReadsMode::Only | ReadsMode::Except if names.is_empty() => Err(missing(&list)),
+            ReadsMode::Except => Ok(Scope::Except(names)),
+            ReadsMode::Only => match names.iter().find(|name| !permitted.covers(name)) {
+                Some(outside) => Err(KeelError::validation(ERROR_NOT_GIVEN)
+                    .field(READS)
+                    .param("name", outside.as_str())),
+                None => Ok(Scope::Named(names)),
+            },
+        }
     }
 }
 
@@ -218,7 +297,7 @@ impl Reach {
     pub(crate) fn of(scope: &Scope) -> Self {
         match scope {
             Scope::All => Self::All,
-            Scope::Named(_) => Self::Named,
+            Scope::Named(_) | Scope::Except(_) => Self::Named,
         }
     }
 }
@@ -343,8 +422,13 @@ impl Key {
 }
 
 impl Draft {
-    pub(crate) fn granted(&self) -> Result<Granted> {
-        self.wanted.granted()
+    pub(crate) fn granted(&self, current: &cluster::Model) -> Result<Granted> {
+        let granted = self.wanted.granted()?;
+        let reads = match &self.reads {
+            Some(chosen) => chosen.scope(&granted.permitted())?,
+            None => access::chosen(current)?,
+        };
+        Ok(Granted { reads, ..granted })
     }
 
     pub(crate) fn fields(&self) -> Fields {
@@ -522,6 +606,57 @@ mod tests {
     use keel_kube_client::kubeconfig::Reason;
 
     use super::*;
+
+    #[test]
+    fn what_to_read_is_a_mode_with_names_that_the_account_is_given() {
+        let named = |names: &[&str]| -> BTreeSet<Namespace> {
+            let named = |name: &&str| Namespace::parse(name).expect("a namespace");
+            names.iter().map(named).collect()
+        };
+        let many: Vec<String> = (0..=READS_CAP).map(|place| format!("n{place}")).collect();
+        let refusal = |field: &str, key: &str| Err((field.to_owned(), key.to_owned()));
+        let list = "reads.namespaces";
+        for (mode, names, expected) in [
+            ("all", json!([]), Ok(Scope::All)),
+            ("all", json!(["shop"]), refusal(list, ERROR_WHOLE)),
+            ("only", json!(["shop"]), Ok(Scope::Named(named(&["shop"])))),
+            (
+                "only",
+                json!(["shop", "bank"]),
+                refusal("reads", ERROR_NOT_GIVEN),
+            ),
+            (
+                "except",
+                json!(["bank"]),
+                Ok(Scope::Except(named(&["bank"]))),
+            ),
+            ("only", json!([]), refusal(list, ERROR_MISSING)),
+            ("except", json!([]), refusal(list, ERROR_MISSING)),
+            (
+                "except",
+                json!(["shop", "Shop"]),
+                refusal("reads.namespaces[1]", ERROR_NAMESPACE),
+            ),
+            (
+                "except",
+                json!(["shop", "shop"]),
+                refusal("reads.namespaces[1]", ERROR_REPEATED),
+            ),
+            ("except", json!(many), refusal(list, ERROR_CROWD)),
+        ] {
+            let chosen = json!({ "mode": mode, "namespaces": names });
+            let choice: ReadsChoice = serde_json::from_value(chosen.clone()).expect("a choice");
+            let scope = choice.scope(&Scope::Named(named(&["shop"])));
+            if let Ok(scope) = &scope {
+                assert_eq!(ReadsChoice::of(scope), choice);
+            }
+            let scope = scope.map_err(|error| {
+                let field = error.field_path().unwrap_or_default();
+                (field.to_owned(), error.key().to_owned())
+            });
+            assert_eq!(scope, expected, "{chosen}");
+        }
+    }
 
     #[test]
     fn every_reason_of_the_client_has_its_words_in_both_dictionaries() {

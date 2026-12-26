@@ -8,11 +8,12 @@ use keel::sdk::system::SecretCipher;
 use crate::access::{self, Granted, Refused};
 use crate::address::{self, Address};
 use crate::cluster;
+use crate::object_place::is_wide;
 
 pub use crate::kinds::{OwnColumn, SECTIONS, Section};
 pub use crate::lanes::Lanes;
 pub use crate::object_place::{AddressKind, Gate, ObjectAddress, ObjectRow, Refusal};
-pub use crate::snapshot::{Snapshot, all as snapshots};
+pub use crate::snapshot::{Snapshot, all as snapshots, inside, outside};
 pub use crate::snapshots::Sheets;
 pub use keel_kube_client::{Client, Scope};
 
@@ -37,6 +38,7 @@ pub struct Connected {
     pub name: String,
     pub reachable: bool,
     pub secrets: Option<Scope>,
+    pub at_once: bool,
 }
 
 #[async_trait]
@@ -100,12 +102,18 @@ impl Clusters for Stored {
         Ok(rows
             .into_iter()
             .filter_map(|row| match Granted::stored(&row) {
-                Ok(granted) => Some(Connected {
-                    reachable: row.state == CONNECTED,
-                    secrets: granted.secrets(),
-                    id: row.id,
-                    name: row.name,
-                }),
+                Ok(granted) => {
+                    let secrets = granted.secrets();
+                    Some(Connected {
+                        reachable: row.state == CONNECTED,
+                        at_once: secrets
+                            .as_ref()
+                            .is_some_and(|wanted| is_wide(&granted.scope, wanted)),
+                        secrets,
+                        id: row.id,
+                        name: row.name,
+                    })
+                }
                 Err(refused) => {
                     tracing::error!(cluster = row.id, error = %refused, "a cluster is left out");
                     None

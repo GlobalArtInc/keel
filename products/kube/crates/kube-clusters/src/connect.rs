@@ -11,13 +11,13 @@ use keel::sdk::serde_json;
 use keel::sdk::system::{AuditEvent, AuditOutcome, AuditSink, CallExt, SecretCipher, Texts};
 use keel::sdk::tokio::time::timeout;
 use keel::types::NoteTone;
-use keel_kube_client::{Client, account};
+use keel_kube_client::{Client, Scope, account};
 use keel_system::audit::api::Flush;
 
 use crate::access::{self, Granted};
 use crate::address::{self, Address};
 use crate::cluster;
-use crate::given::{ContextRow, Fields, Key, Place, Reach, Read, Rewanted, Wanted};
+use crate::given::{ContextRow, Fields, Key, Place, Reach, Read, ReadsChoice, Rewanted, Wanted};
 use crate::probe::{self, CheckRow, Found, Proof};
 
 pub(crate) const MANIFEST: &str = "kube.cluster.manifest";
@@ -91,6 +91,8 @@ pub(crate) struct ClusterCreate {
     #[serde(flatten)]
     wanted: Wanted,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    reads: Option<ReadsChoice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
     checked: Option<Proof>,
 }
@@ -135,6 +137,9 @@ pub(crate) struct Connection {
     scope: Reach,
     namespaces: Vec<String>,
     secrets: bool,
+    reads: ReadsChoice,
+    namespaces_read: Option<i32>,
+    namespaces_total: Option<i32>,
     state: String,
     version: Option<String>,
 }
@@ -198,7 +203,7 @@ impl Left {
             Self::Nothing
         } else if !after.own_account || elsewhere {
             Self::Account
-        } else if Granted::stored(before).is_ok_and(|former| former == *granted) {
+        } else if Granted::stored(before).is_ok_and(|former| former.holds_the_rights_of(granted)) {
             Self::Nothing
         } else {
             Self::Rights
@@ -238,6 +243,17 @@ impl Left {
     }
 }
 
+impl ClusterCreate {
+    fn granted(&self) -> Result<Granted> {
+        let granted = self.wanted.granted()?;
+        let reads = match &self.reads {
+            Some(chosen) => chosen.scope(&granted.permitted())?,
+            None => Scope::All,
+        };
+        Ok(Granted { reads, ..granted })
+    }
+}
+
 impl Connection {
     pub(crate) fn of(row: cluster::Model, granted: &Granted) -> Self {
         Self {
@@ -252,6 +268,9 @@ impl Connection {
             scope: Reach::of(&granted.scope),
             namespaces: granted.namespaces(),
             secrets: row.secrets,
+            reads: ReadsChoice::of(&granted.reads),
+            namespaces_read: row.namespaces_read,
+            namespaces_total: row.namespaces_total,
             state: row.state,
             version: row.version,
         }
@@ -360,7 +379,7 @@ pub(crate) fn create() -> FunctionDef {
         .handler(|call: Call<ClusterCreate>| async move {
             let params = call.params();
             let name = named(&params.name)?;
-            let granted = params.wanted.granted()?;
+            let granted = params.granted()?;
             let place = params.key.place()?;
             let proof = proven(params.checked.as_ref(), &place)?;
             let sealed = seal(&call, &place)?;
@@ -377,6 +396,7 @@ pub(crate) fn create() -> FunctionDef {
                 access: Set(granted.rights.as_str().to_owned()),
                 namespaces: Set(listed(&granted)),
                 secrets: Set(granted.secrets),
+                reads: Set(access::kept(&granted.reads)),
                 state: Set(CONNECTED.to_owned()),
                 version: Set(Some(proof.version.clone())),
                 problems: Set(0),
@@ -423,11 +443,18 @@ pub(crate) fn access() -> FunctionDef {
                 .one(tx)
                 .await?
                 .ok_or_else(missing)?;
+            let granted = Granted {
+                reads: access::chosen(&current)?,
+                ..granted
+            };
             let now = call.require::<dyn Clock>()?.now();
             let mut row: cluster::ActiveModel = current.clone().into();
             row.access = Set(granted.rights.as_str().to_owned());
             row.namespaces = Set(listed(&granted));
             row.secrets = Set(granted.secrets);
+            if !granted.reads_as(&current) {
+                row.namespaces_read = Set(None);
+            }
             row.updated_at = Set(now);
             if params.key.is_empty() {
                 refuse_move(&params.key, &current)?;
@@ -443,6 +470,8 @@ pub(crate) fn access() -> FunctionDef {
                 row.version = Set(Some(proof.version.clone()));
                 row.kinds = Set(None);
                 row.workloads_read = Set(None);
+                row.namespaces_total = Set(None);
+                row.namespaces_read = Set(None);
                 row.seen_at = Set(Some(now));
             }
             let row = row.update(tx).await?;
@@ -482,7 +511,7 @@ pub(crate) fn delete() -> FunctionDef {
 pub(crate) async fn probe_create(call: Call<Value>) -> Result<Before> {
     let given: ClusterCreate = parsed(&call)?;
     let name = named(&given.name)?;
-    given.wanted.granted()?;
+    given.granted()?;
     refuse_name(call.db(), &name, None).await?;
     checked(&call, &given.key).await
 }
@@ -550,8 +579,10 @@ fn refuse_move(key: &Key, current: &cluster::Model) -> Result<()> {
 }
 
 pub(crate) fn listed(granted: &Granted) -> Option<Value> {
-    let names = granted.namespaces();
-    (!names.is_empty()).then(|| json!(names))
+    match &granted.scope {
+        Scope::All => None,
+        Scope::Named(_) | Scope::Except(_) => Some(json!(granted.namespaces())),
+    }
 }
 
 pub(crate) fn named(name: &str) -> Result<String> {

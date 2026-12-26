@@ -10,6 +10,7 @@ use crate::events::{ListedEvent, Origin};
 use crate::history::NUMBER;
 use crate::objects::Object;
 use crate::ownership::{self, Owner};
+use crate::pages::Placed;
 use crate::quantity;
 use crate::source::without_logins;
 use crate::status::Facts;
@@ -212,6 +213,48 @@ struct ManagedField {
     manager: Option<String>,
     subresource: Option<String>,
     time: Option<DateTime<Utc>>,
+}
+
+impl Placed for Meta {
+    fn home(&self) -> Option<&str> {
+        Some(&self.namespace)
+    }
+}
+
+impl Placed for Entry {
+    fn home(&self) -> Option<&str> {
+        self.metadata.home()
+    }
+}
+
+impl Placed for Named {
+    fn home(&self) -> Option<&str> {
+        self.metadata.home()
+    }
+}
+
+impl Placed for RawNode {
+    fn home(&self) -> Option<&str> {
+        self.metadata.home()
+    }
+}
+
+impl Placed for RawWorkload {
+    fn home(&self) -> Option<&str> {
+        self.metadata.home()
+    }
+}
+
+impl Placed for RawPod {
+    fn home(&self) -> Option<&str> {
+        self.metadata.home()
+    }
+}
+
+impl Placed for RawEvent {
+    fn home(&self) -> Option<&str> {
+        self.metadata.home()
+    }
 }
 
 impl Meta {

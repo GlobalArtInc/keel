@@ -1,13 +1,16 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::slice;
 use std::time::Duration;
 
 use keel::prelude::*;
+use keel::sdk::futures::future::{join_all, ready};
+use keel::sdk::futures::stream::{self, StreamExt};
 use keel::sdk::tokio;
 use keel::sdk::tokio::time::{Instant, timeout_at};
-use keel_kube_client::ownership;
+use keel_kube_client::ownership::{self, Application};
 use keel_kube_client::{
-    Access as Question, CertificateFault, Client, Error, Kind as WorkloadKind, Namespace, Scope,
+    Access as Question, CertificateFault, Client, Error, Kind as WorkloadKind, Namespace,
+    ObjectKind, Scope, TableQuery, Workload,
 };
 
 use crate::access::{Granted, Rights};
@@ -15,9 +18,13 @@ use crate::address::{self, Address, Fault};
 use crate::given::{Fields, Place, SERVER};
 use crate::kinds::{self, Resources};
 use crate::object_place::ObjectAddress;
+use crate::poll::{self, PLACES_AT_ONCE, Way, is_system};
+use crate::snapshots::ROWS;
 
 pub(crate) const PROOF: Duration = Duration::from_secs(4);
 const LIMIT: Duration = Duration::from_secs(20);
+const PODS_LIMIT: Duration = Duration::from_secs(5);
+const POD: ObjectKind = ObjectKind::new("", "v1", "pods", "Pod", true);
 const SUFFIX_MAX: usize = 32;
 const PLACES_CAP: usize = 20;
 const QUESTIONS_CAP: usize = 200;
@@ -112,6 +119,16 @@ pub(crate) struct Found {
     nodes: Option<usize>,
     workloads: Option<usize>,
     managers: Option<Vec<Managed>>,
+    namespaces: Option<Vec<FoundNamespace>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "ClusterFoundNamespace")]
+struct FoundNamespace {
+    name: String,
+    system: bool,
+    pods: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -304,12 +321,17 @@ pub(crate) async fn examine(
         Ok(version) => version,
         Err(error) => return Ok((refused(granted, &error), None)),
     };
-    let (changes, secrets, metrics, found) = tokio::join!(
+    let (changes, secrets, metrics, found, namespaces) = tokio::join!(
         changes(&client, granted, until),
         secrets(&client, granted, until),
         metrics(&client, until),
         found(&client, granted, until),
+        namespaces(&client, granted, until),
     );
+    let found = Found {
+        namespaces,
+        ..found
+    };
     let mut answers = CheckRow::new(Subject::Answers, Verdict::Yes);
     answers.version = Some(version);
     let mut rows = vec![answers, CheckRow::new(Subject::Certificate, Verdict::Yes)];
@@ -367,7 +389,7 @@ fn unasked(granted: &Granted, reason: &str) -> Vec<CheckRow> {
 
 fn places(scope: &Scope) -> Vec<Option<&Namespace>> {
     match scope {
-        Scope::All => vec![None],
+        Scope::All | Scope::Except(_) => vec![None],
         Scope::Named(names) => names.iter().map(Some).collect(),
     }
 }
@@ -513,7 +535,7 @@ fn rights(granted: &Granted, kinds: &Resources) -> [Right; 3] {
     [
         change,
         Right::new(granted.secrets, scope, &LOOK, &SECRETS, OPENS),
-        Right::new(true, &granted.reading(), &LIST, &kinds.placed, SEES).with_whole(&kinds.whole),
+        Right::new(true, &granted.permitted(), &LIST, &kinds.placed, SEES).with_whole(&kinds.whole),
     ]
 }
 
@@ -536,7 +558,7 @@ async fn judged(client: &Client, right: Option<Right>, until: Instant) -> Judged
 }
 
 pub(crate) async fn held(client: &Client, granted: &Granted, until: Instant) -> Held {
-    let [change, secrets, see] = fitting(rights(granted, &kinds::resources(&granted.reading())));
+    let [change, secrets, see] = fitting(rights(granted, &kinds::resources(&granted.permitted())));
     let (change, secrets, see) = tokio::join!(
         judged(client, change, until),
         judged(client, secrets, until),
@@ -619,42 +641,119 @@ async fn metrics(client: &Client, until: Instant) -> CheckRow {
 }
 
 async fn found(client: &Client, granted: &Granted, until: Instant) -> Found {
-    let scope = granted.reading();
-    let nodes = known("nodes", within(until, client.nodes()).await).map(|nodes| nodes.len());
-    let applications = within(until, client.applications(&scope)).await;
-    let applications = known("applications", applications).map(Option::unwrap_or_default);
-    let mut workloads = 0;
-    let mut managers: BTreeMap<&str, usize> = BTreeMap::new();
-    for kind in WorkloadKind::ALL {
-        let listed = within(until, client.workloads(kind, &scope)).await;
-        let Some(listed) = known("workloads", listed) else {
-            return Found {
-                nodes,
-                workloads: None,
-                managers: None,
-            };
+    let way = Way::of(granted);
+    let listed = WorkloadKind::ALL.map(|kind| poll::list(client, kind, &way, until));
+    let (nodes, applications, listed) = tokio::join!(
+        within(until, client.nodes()),
+        applications(client, granted, until),
+        join_all(listed),
+    );
+    let nodes = known("nodes", nodes).map(|nodes| nodes.len());
+    if listed.iter().any(|(_, read)| read.is_empty()) {
+        return Found {
+            nodes,
+            workloads: None,
+            managers: None,
+            namespaces: None,
         };
-        workloads += listed.len();
-        for owner in listed
+    }
+    let workloads: Vec<Workload> = listed.into_iter().flat_map(|(found, _)| found).collect();
+    let managers = applications.map(|applications| {
+        let mut managers: BTreeMap<&str, usize> = BTreeMap::new();
+        for owner in workloads
             .iter()
-            .filter_map(|workload| ownership::of(workload, applications.as_deref()?))
+            .filter_map(|workload| ownership::of(workload, &applications))
         {
             *managers.entry(owner.tool.manager()).or_default() += 1;
         }
-    }
+        managers
+            .into_iter()
+            .map(|(manager, workloads)| Managed {
+                manager: manager.to_owned(),
+                workloads,
+            })
+            .collect()
+    });
     Found {
         nodes,
-        workloads: Some(workloads),
-        managers: applications.map(|_| {
-            managers
-                .into_iter()
-                .map(|(manager, workloads)| Managed {
-                    manager: manager.to_owned(),
-                    workloads,
-                })
-                .collect()
-        }),
+        workloads: Some(workloads.len()),
+        managers,
+        namespaces: None,
     }
+}
+
+async fn applications(
+    client: &Client,
+    granted: &Granted,
+    until: Instant,
+) -> Option<Vec<Application>> {
+    let places: Vec<Scope> = match granted.permitted() {
+        Scope::Named(names) => names
+            .into_iter()
+            .map(|name| Scope::Named([name].into()))
+            .collect(),
+        whole @ (Scope::All | Scope::Except(_)) => vec![whole],
+    };
+    let asked: Vec<_> = places
+        .into_iter()
+        .map(|place| async move { within(until, client.applications(&place)).await })
+        .collect();
+    let answers: Vec<_> = stream::iter(asked)
+        .buffer_unordered(PLACES_AT_ONCE)
+        .filter_map(|read| ready(known("applications", read)))
+        .collect()
+        .await;
+    (!answers.is_empty()).then(|| answers.into_iter().flatten().flatten().collect())
+}
+
+async fn namespaces(
+    client: &Client,
+    granted: &Granted,
+    until: Instant,
+) -> Option<Vec<FoundNamespace>> {
+    let permitted = granted.permitted();
+    let (names, pods) = tokio::join!(
+        within(until, client.namespaces()),
+        pods(client, &permitted, until.min(Instant::now() + PODS_LIMIT)),
+    );
+    let names: BTreeSet<Namespace> = known("namespaces", names)?
+        .iter()
+        .filter_map(|entry| Namespace::parse(&entry.name).ok())
+        .collect();
+    let counted = |name: &Namespace| {
+        let (counts, closed) = pods.as_ref()?;
+        let is_counted = permitted.covers(name) && !closed.contains(name);
+        is_counted.then(|| counts.get(name).copied().unwrap_or_default())
+    };
+    let found = names.iter().map(|name| FoundNamespace {
+        name: name.to_string(),
+        system: is_system(name.as_str()),
+        pods: counted(name),
+    });
+    Some(found.collect())
+}
+
+async fn pods(
+    client: &Client,
+    permitted: &Scope,
+    until: Instant,
+) -> Option<(BTreeMap<Namespace, usize>, Vec<Namespace>)> {
+    let query = TableQuery {
+        rows: ROWS,
+        labels: &[],
+    };
+    let table = known(
+        "pods",
+        within(until, client.table(&POD, permitted, query)).await,
+    )?;
+    if table.cut {
+        return None;
+    }
+    let mut counts = BTreeMap::new();
+    for pod in table.rows {
+        *counts.entry(pod.namespace?).or_default() += 1;
+    }
+    Some((counts, table.closed))
 }
 
 fn known<T>(what: &str, read: Result<T, Error>) -> Option<T> {
@@ -678,6 +777,7 @@ mod tests {
             rights,
             scope: Scope::Named((0..namespaces).map(name).collect()),
             secrets: false,
+            reads: Scope::All,
         }
     }
 
@@ -706,7 +806,7 @@ mod tests {
     fn every_right_is_asked_at_the_limit_and_a_kind_without_a_namespace_once() {
         for rights in [Rights::View, Rights::Work, Rights::Full] {
             let granted = granted(rights, PLACES_CAP);
-            let asked = super::rights(&granted, &kinds::resources(&granted.reading()));
+            let asked = super::rights(&granted, &kinds::resources(&granted.permitted()));
             let [.., see] = &asked;
             let places = |plural: &str| -> Vec<Option<&Namespace>> {
                 let own = see

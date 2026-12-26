@@ -69,6 +69,16 @@ const MINUTE_MS = 60_000;
 const HOUR_MINUTES = 60;
 const DAY_MINUTES = 24 * HOUR_MINUTES;
 
+export function eventsLeftOut(
+  page: Pick<ObjectPage, 'kind' | 'leftOut'>,
+  t: Translate,
+): string | null {
+  if (!page.leftOut.includes('events')) {
+    return null;
+  }
+  return t(page.kind === 'Node' ? OBJECT_KEYS.nodeEventsLeftOut : OBJECT_KEYS.eventsLeftOut);
+}
+
 export function ageText(createdAt: string, now: number, t: Translate): string {
   const minutes = Math.max(0, Math.floor((now - Date.parse(createdAt)) / MINUTE_MS));
   if (minutes < HOUR_MINUTES) {
