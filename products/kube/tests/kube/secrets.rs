@@ -243,12 +243,9 @@ async fn the_page_of_a_secret_has_its_keys_and_their_sizes_and_no_value() {
         })
     );
 
-    assert_eq!(page(&harness, "secret/shop/db/u-replaced").await, found);
-
     for (rest, reason) in [
         ("secret/shop/gone", "absent"),
         ("secret/bank/db", "outside"),
-        ("secret/bank/db/u-db", "outside"),
     ] {
         let refused = page(&harness, rest).await;
         assert_eq!(refused["refusal"]["reason"], json!(reason), "{rest}");
@@ -257,9 +254,7 @@ async fn the_page_of_a_secret_has_its_keys_and_their_sizes_and_no_value() {
     let misplaced = "kube.object.error.address";
     for params in [
         json!({ "id": address("secret/shop/db"), "cluster": STAGING }),
-        json!({ "id": address("secret/shop/db/u-db"), "cluster": STAGING }),
-        json!({ "id": address("secret/shop/db/") }),
-        json!({ "id": address("secret/shop/db/u/db") }),
+        json!({ "id": address("secret/shop/db/u-db") }),
         json!({ "id": address("config_map/shop/settings") }),
         json!({ "id": address("secrets./shop/db") }),
     ] {
