@@ -155,6 +155,7 @@ async fn boot_gives_the_section_its_switcher_and_scoped_entries_in_branches() {
             ["kube/resources/config", "sliders-horizontal"],
             ["kube/resources/network", "network"],
             ["kube/resources/helm", "package"],
+            ["kube/resources/flux", "git-branch"],
         ])
     );
     assert!(entries.iter().all(|entry| entry["scoped"] == json!(true)));
@@ -176,6 +177,7 @@ async fn boot_gives_the_section_its_switcher_and_scoped_entries_in_branches() {
             ["kube/resources/network/services", "kube.service.list"],
             ["kube/resources/network/ingresses", "kube.ingress.list"],
             [RELEASES, "kube.release.list"],
+            ["kube/resources/flux/overview", "kube.flux.overview"],
         ])
     );
     http.stop().await.expect("the server stops");

@@ -7,7 +7,7 @@ use crate::pod_list::{self, Pods};
 use crate::service_list::{self, Services};
 use crate::{namespaces, workloads};
 
-const BRANCHES: [(&str, &str, &str, i32); 4] = [
+const BRANCHES: [(&str, &str, &str, i32); 5] = [
     (
         "kube/resources/workloads",
         "kube.menu.workloads",
@@ -22,6 +22,7 @@ const BRANCHES: [(&str, &str, &str, i32); 4] = [
     ),
     ("kube/resources/network", "kube.menu.network", "network", 70),
     ("kube/resources/helm", "kube.menu.helm", "package", 90),
+    ("kube/resources/flux", "kube.menu.flux", "git-branch", 95),
 ];
 
 pub struct OwnColumn {

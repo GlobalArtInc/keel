@@ -13,6 +13,7 @@ pub(crate) fn definition() -> ComponentDef {
             "kube.object",
             "kube.deployment",
             "kube.namespace",
+            "kube.flux",
         ])
         .covers(SECTIONS.iter().map(Section::entity))
         .facts(facts)

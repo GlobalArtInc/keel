@@ -3,6 +3,7 @@ mod components;
 mod connect;
 mod edit;
 mod fake;
+mod flux;
 mod lists;
 mod menu;
 mod migrations;

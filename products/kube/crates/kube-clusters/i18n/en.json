@@ -367,6 +367,12 @@
       "saved": "Saved. Finish the change in the cluster",
       "scopeNamed": "In chosen namespaces"
     },
+    "flux": {
+      "absent": {
+        "text": "This cluster has no objects of Flux: its kinds are not installed",
+        "title": "No Flux here"
+      }
+    },
     "ingress": {
       "action": {
         "delete": "Delete",
@@ -391,6 +397,7 @@
       "config": "Config",
       "connect_cluster": "Connect a cluster",
       "edit_cluster": "Edit {name}",
+      "flux": "Flux",
       "helm": "Helm",
       "network": "Network",
       "overview": "Overview",
