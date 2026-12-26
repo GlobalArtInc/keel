@@ -4059,6 +4059,7 @@
         "showing": {
           "count": "{count} namespaces",
           "elsewhere": "{count} more in other namespaces",
+          "none": "No problems in the chosen namespaces",
           "one": "1 namespace",
           "pods": "{running} in {count} namespaces",
           "podsInOne": "{running} in 1 namespace"

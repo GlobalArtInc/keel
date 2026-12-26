@@ -68,6 +68,11 @@
           "$ref": "#/$defs/KubeFluxFailure"
         }
       },
+      "failed": {
+        "type": "integer",
+        "format": "uint",
+        "minimum": 0
+      },
       "elsewhere": {
         "type": "integer",
         "format": "uint",
@@ -106,6 +111,7 @@
       "namespaces",
       "counts",
       "failures",
+      "failed",
       "elsewhere",
       "suspended",
       "latest",
