@@ -8,7 +8,7 @@ export {
   viewInjector,
   viewOf,
 } from './views';
-export type { KeelView, KeelViewContext } from './views';
+export type { KeelUnsaved, KeelView, KeelViewContext } from './views';
 export {
   BACK_KEY,
   CONFIRM_COUNT_KEY,

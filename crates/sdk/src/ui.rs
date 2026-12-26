@@ -226,7 +226,7 @@ impl UiDef {
                         &format!("column {} link param {key}", column.key),
                         value,
                         LINK_VARIABLES,
-                        |token| token == "$id",
+                        |token| link_token(token, row_fields),
                     )?;
                 }
             }
@@ -236,7 +236,7 @@ impl UiDef {
                         &format!("column {} link {index} param {key}", column.key),
                         value,
                         LINK_VARIABLES,
-                        |token| token == "$id",
+                        |token| link_token(token, row_fields),
                     )?;
                 }
             }
@@ -246,8 +246,8 @@ impl UiDef {
                 check_token(
                     &format!("detail param {key}"),
                     value,
-                    LINK_VARIABLES,
-                    |token| token == "$id",
+                    DETAIL_VARIABLES,
+                    |token| token == "$id" || screen_token(token),
                 )?;
             }
         }
@@ -498,7 +498,8 @@ const CONDITION_VARIABLES: &str = "$mode, $principal.level and $screen.params.<n
 pub const SELECTED_TOKEN: &str = "$selected";
 
 const ACTION_VARIABLES: &str = "$id, $selected, $<row field> and $screen.params.<name>";
-const LINK_VARIABLES: &str = "$id";
+const LINK_VARIABLES: &str = "$id, $<row field> and $screen.params.<name>";
+const DETAIL_VARIABLES: &str = "$id and $screen.params.<name>";
 
 fn check_token(
     target: &str,
@@ -525,6 +526,10 @@ fn row_token(token: &str, row_fields: &BTreeSet<String>) -> bool {
         || token
             .strip_prefix('$')
             .is_some_and(|name| row_fields.contains(name))
+}
+
+fn link_token(token: &str, row_fields: &BTreeSet<String>) -> bool {
+    token != SELECTED_TOKEN && (row_token(token, row_fields) || screen_token(token))
 }
 
 fn screen_token(token: &str) -> bool {
@@ -1769,7 +1774,7 @@ mod tests {
     }
 
     #[test]
-    fn link_alternatives_keep_their_order_and_take_only_the_row_id_as_a_token() {
+    fn link_alternatives_keep_their_order_and_a_refused_param_names_its_link() {
         let list = |value: &str| -> UiDef {
             List::new("t")
                 .column(
@@ -2124,10 +2129,19 @@ mod tests {
     }
 
     #[test]
-    fn a_column_link_and_a_detail_link_take_only_the_row_id() {
-        let column = |value: &str| -> UiDef {
+    fn a_link_takes_the_row_id_a_row_field_or_a_screen_param_and_a_detail_no_row_field() {
+        let to = |value: &str| -> UiDef {
             List::new("t")
                 .column(Column::new("name", ColumnType::Link).to("m.r.edit", [("id", value)]))
+                .into()
+        };
+        let to_if = |value: &str| -> UiDef {
+            List::new("t")
+                .column(Column::new("name", ColumnType::Link).to_if(
+                    "name == 'a'",
+                    "m.r.edit",
+                    [("id", value)],
+                ))
                 .into()
         };
         let detail = |value: &str| -> UiDef {
@@ -2136,22 +2150,29 @@ mod tests {
                 .master_detail("m.r.list", [("zone_id", value)])
                 .into()
         };
-        let makers: [&dyn Fn(&str) -> UiDef; 2] = [&column, &detail];
-        for make in makers {
-            for value in ["$id", "literal"] {
+        let row = known(["id", "name", "object", "selected"]);
+        let makers: [&dyn Fn(&str) -> UiDef; 3] = [&to, &to_if, &detail];
+        for (make, takes_fields) in makers.into_iter().zip([true, true, false]) {
+            for (value, admitted) in [
+                ("$id", true),
+                ("literal", true),
+                ("$screen.params.cluster", true),
+                ("$object", takes_fields),
+                ("$ghost", false),
+                ("$selected", false),
+                ("$screen.params.", false),
+            ] {
                 let def = make(value);
-                assert!(def.compile(&def.column_keys()).is_ok(), "{value}");
-            }
-            for value in ["$name", "$screen.params.zone_id"] {
-                let def = make(value);
-                match def.compile(&def.column_keys()) {
+                match def.compile_in(&def.column_keys(), &row) {
+                    Ok(_) => assert!(admitted, "{value}"),
                     Err(UiError::UnknownVariable {
                         variable, allowed, ..
                     }) => {
+                        assert!(!admitted, "{value}");
                         assert_eq!(variable, value);
-                        assert_eq!(allowed, "$id");
+                        assert_eq!(allowed.contains("$<row field>"), takes_fields);
                     }
-                    other => panic!("{value}: {other:?}"),
+                    Err(other) => panic!("{value}: {other}"),
                 }
             }
         }
