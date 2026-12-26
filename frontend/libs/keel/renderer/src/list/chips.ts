@@ -6,6 +6,25 @@ export interface ChipOptions {
   separator: string;
 }
 
+export type NameOf = (key: string, value: string) => string | null;
+
+export function namedColumns(
+  columns: readonly ChipColumn[],
+  filters: readonly PhxColumnFilter[],
+  nameOf: NameOf,
+): ChipColumn[] {
+  return columns.map((column) => {
+    const chosen = filters.find((filter) => filter.key === column.key)?.value ?? [];
+    const options = column.filterOptions ?? [];
+    const missing = [chosen].flat().flatMap((value) => {
+      const listed = options.some((option) => option.value === value);
+      const label = listed ? null : nameOf(column.key, value);
+      return label === null ? [] : [{ value, label }];
+    });
+    return { key: column.key, label: column.label, filterOptions: [...options, ...missing] };
+  });
+}
+
 export function chipsOf(
   columns: readonly ChipColumn[],
   filters: readonly PhxColumnFilter[],

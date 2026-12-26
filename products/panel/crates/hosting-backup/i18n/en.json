@@ -7,6 +7,9 @@
         "download": "Download",
         "restore": "Restore"
       },
+      "apply": {
+        "title": "Restore a site"
+      },
       "column": {
         "accountId": "Account",
         "bytes": "Size, bytes",
@@ -33,6 +36,7 @@
         "title": "Site backups"
       },
       "confirm": {
+        "postgres": "In PostgreSQL databases the rights given in the panel come back; rights granted or revoked with SQL inside a database do not.",
         "restore": "The files, databases and mailboxes of the site are put back as they were in this backup; changes made since are overwritten."
       },
       "create": {
@@ -41,8 +45,10 @@
       "empty": "No site backups yet",
       "error": {
         "databases_off": "{name} is turned off, so {databases} can be neither copied nor restored, and a backup without them would be incomplete. Turn it on in Installation → Components, then try again",
+        "dropped": "Backup {id} was deleted before it was complete",
         "gone": "The archive of backup {id} is missing from the host",
         "id": "There is no site backup {id}",
+        "interrupted": "The panel stopped while this backup was being made; make it again",
         "not_ready": "Backup {id} has not completed",
         "site": "The site is not one of yours",
         "site_gone": "The site {site} of the backup is gone",

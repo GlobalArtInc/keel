@@ -12,6 +12,7 @@ import {
   type Messages,
   type Tone,
 } from '@globalart/keel/meta';
+import type { RemoteOptions } from '@globalart/keel/forms';
 import type {
   PhxColumn,
   PhxColumnEdit,
@@ -22,9 +23,12 @@ import type {
   PhxTableStatus,
 } from '@globalart/phoenix-ui';
 import type { Row } from './action/runner';
+import { dateFormatter, numberFormatter, usableZone } from './intl';
 import { FALSE_KEY, TRUE_KEY } from './messages';
 import { bytesText, widestBytes } from './list/bytes';
 import { CELL_ICON_GAP, CELL_ICON_SIZE, CELL_NEST_INDENT, hasIcon, isNested } from './list/dressed';
+import { hasAlternatives } from './list/links';
+import { isRelative, relativeText } from './list/relative';
 import { TAG_MIN_WIDTH, TAG_PADDING } from './list/tag';
 
 export const COLUMN_TYPES: Readonly<Record<ColumnType, PhxColumnType>> = {
@@ -76,6 +80,9 @@ const CHIP_PADDING = 18;
 const CHIP_GAP = 4;
 const TOGGLE_WIDTH = 36;
 const SAMPLE_MONTHS = 12;
+const SAMPLE_AGES = [
+  0, 3540, 82_800, 86_400, 172_800, 2_505_600, 2_592_000, 28_512_000, 31_536_000, 315_360_000,
+];
 const CYRILLIC = /\p{Script=Cyrillic}/u;
 const MESSAGE_KEY = /^[^\s.]+(\.[^\s.]+)+$/;
 const PLACEHOLDERS = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
@@ -112,11 +119,14 @@ export const MOMENT_FORMAT: Intl.DateTimeFormatOptions = {
   timeStyle: 'short',
 };
 
+export type RemoteState = Pick<RemoteOptions, 'loading' | 'more'>;
+
 export interface ColumnScope {
   messages: Messages;
   zone: string;
   locale: string;
   choices(func: string): readonly Choice[] | null;
+  remote?(func: string): RemoteState | null;
   label?(func: string, value: string): string | null;
   needs?: Readonly<Record<string, number>>;
   dense?: boolean;
@@ -214,10 +224,19 @@ export function toColumn(
   const filter = column.filter ?? null;
   if (filter !== null) {
     mapped.filterable = true;
-    mapped.filterOptions =
-      'options' in filter
-        ? filter.options.map((value) => staticOption(prefix, column.key, value, scope.messages))
-        : (scope.choices(filter.remote) ?? []).map(remoteOption);
+    if ('options' in filter) {
+      mapped.filterOptions = filter.options.map((value) =>
+        staticOption(prefix, column.key, value, scope.messages),
+      );
+    } else {
+      mapped.filterOptions = (scope.choices(filter.remote) ?? []).map(remoteOption);
+      const state = scope.remote?.(filter.remote) ?? null;
+      if (state !== null) {
+        mapped.filterRemote = true;
+        mapped.filterLoading = state.loading();
+        mapped.filterMore = state.more();
+      }
+    }
   }
   const edit = cellEditOf(column, prefix, scope.messages);
   if (edit !== null) {
@@ -341,6 +360,9 @@ function contentWidthOf(descriptor: Descriptor, column: Column, scope: ColumnSco
     case 'date':
       return sampleWidthOf(scope.locale, DAY_FORMAT) + editing;
     case 'datetime':
+      if (isRelative(column) && !hasAlternatives(column)) {
+        return ageWidthOf(scope.locale) + editing;
+      }
       return (
         sampleWidthOf(scope.locale, scope.dense === true ? SHORT_MOMENT_FORMAT : MOMENT_FORMAT) +
         editing
@@ -393,12 +415,17 @@ function bytesWidthOf(scope: Pick<ColumnScope, 'messages' | 'locale'>): number {
 }
 
 function sampleWidthOf(locale: string, format: Intl.DateTimeFormatOptions): number {
-  const formatter = new Intl.DateTimeFormat(locale, { ...format, timeZone: UTC });
+  const formatter = dateFormatter(locale, { ...format, timeZone: UTC });
   let widest = 0;
   for (let month = 0; month < SAMPLE_MONTHS; month += 1) {
     widest = Math.max(widest, textWidthOf(formatter.format(Date.UTC(2026, month, 28, 23, 58))));
   }
   return widest + CELL_PADDING;
+}
+
+function ageWidthOf(locale: string): number {
+  const widths = SAMPLE_AGES.map((age) => textWidthOf(relativeText(age * 1000, 0, locale)));
+  return Math.max(...widths) + CELL_PADDING;
 }
 
 function textWidthOf(text: string): number {
@@ -723,15 +750,6 @@ export function flagOf(value: unknown, messages: Messages): PhxIconValue | null 
     : { icon: 'minus', color: 'muted', label: lookup(messages, FALSE_KEY) ?? FALSE_KEY };
 }
 
-export function usableZone(zone: string): string {
-  try {
-    new Intl.DateTimeFormat(undefined, { timeZone: zone });
-    return zone;
-  } catch {
-    return UTC;
-  }
-}
-
 function staticOption(
   prefix: string,
   key: string,
@@ -748,7 +766,7 @@ function remoteOption(choice: Choice): PhxColumnFilterOption {
 function formatTotal(value: unknown, locale: string): string {
   if (typeof value === 'number') {
     try {
-      return new Intl.NumberFormat(locale).format(value);
+      return numberFormatter(locale).format(value);
     } catch {
       return String(value);
     }

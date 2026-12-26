@@ -67,6 +67,20 @@ pub fn totals(spec: &ListSpec, visible: impl Fn(&str) -> bool, page: &mut Value)
     page["totals"] = Value::Object(totals);
 }
 
+pub fn notice(page: &mut Value, callable: impl Fn(&str) -> bool) {
+    let Some(notice) = page.get_mut("notice").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let opens = notice
+        .get("open")
+        .and_then(|open| open.get("screen"))
+        .and_then(Value::as_str)
+        .is_some_and(callable);
+    if !opens {
+        notice.remove("open");
+    }
+}
+
 fn aggregate(total: Total, values: &[&Number]) -> Value {
     let integers: Option<Vec<i64>> = values.iter().map(|number| number.as_i64()).collect();
     let floats: Vec<f64> = values.iter().filter_map(|number| number.as_f64()).collect();
@@ -147,6 +161,28 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_notice_keeps_its_link_only_for_a_screen_the_caller_may_open() {
+        let cut = |open: Value| {
+            let mut page = json!({ "data": [], "notice": { "title": "t", "open": open } });
+            notice(&mut page, |screen| screen == "t.item.edit");
+            page["notice"].clone()
+        };
+        let kept = json!({ "label": "l", "screen": "t.item.edit" });
+        assert_eq!(cut(kept.clone()), json!({ "title": "t", "open": kept }));
+        for open in [
+            json!({ "label": "l", "screen": "t.item.purge" }),
+            json!({ "label": "l", "screen": 7 }),
+            json!({ "label": "l" }),
+            Value::Null,
+        ] {
+            assert_eq!(cut(open), json!({ "title": "t" }));
+        }
+        let mut bare = json!({ "data": [] });
+        notice(&mut bare, |_| false);
+        assert_eq!(bare, json!({ "data": [] }));
     }
 
     #[test]
