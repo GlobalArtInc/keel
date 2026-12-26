@@ -631,3 +631,31 @@ async fn what_is_read_changes_at_once_without_the_cluster_and_without_a_command(
     assert_eq!(rows(state).await, ["office|1"]);
     harness.finish().await;
 }
+
+#[tokio::test]
+async fn a_check_lists_the_whole_cluster_once_for_more_than_twenty_chosen_namespaces() {
+    let fake = Fake::start(well);
+    let harness = attached(&fake).await;
+    let mut many: Vec<String> = (0..59).map(|place| format!("n{place}")).collect();
+    many.push("shop".to_owned());
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let params = with(
+        without(kept(&fake.address), "name"),
+        json!({ "reads": only(&many) }),
+    );
+
+    let checked = harness.call(Who::Admin, CHECK, params).await;
+
+    let found = &data(&checked)["found"];
+    assert_eq!(found["workloads"], json!(2), "{found}");
+    let managers = json!([{ "manager": "flux", "workloads": 1 }]);
+    assert_eq!(found["managers"], managers);
+    let seen = fake.seen();
+    let lists: Vec<&str> = seen
+        .iter()
+        .map(|seen| seen.path.as_str())
+        .filter(|path| path.ends_with("/deployments"))
+        .collect();
+    assert_eq!(lists, ["/apis/apps/v1/deployments"]);
+    harness.finish().await;
+}
