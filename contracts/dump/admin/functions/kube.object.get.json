@@ -93,6 +93,23 @@
           }
         ]
       },
+      "restarts": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int32"
+      },
+      "readiness": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/KubeObjectReadiness"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "managed": {
         "anyOf": [
           {
@@ -173,6 +190,11 @@
           "$ref": "#/$defs/KubeObjectEvent"
         }
       },
+      "eventsTotal": {
+        "type": "integer",
+        "format": "uint",
+        "minimum": 0
+      },
       "denied": {
         "type": "array",
         "items": {
@@ -211,6 +233,7 @@
       "conditions",
       "labels",
       "events",
+      "eventsTotal",
       "denied",
       "unread",
       "leftOut",
@@ -265,11 +288,29 @@
               "string",
               "null"
             ]
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "word": {
+            "type": "string"
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
           }
         },
         "required": [
           "key",
-          "tone"
+          "tone",
+          "word"
         ]
       },
       "Tone": {
@@ -280,6 +321,25 @@
           "danger",
           "info",
           "neutral"
+        ]
+      },
+      "KubeObjectReadiness": {
+        "type": "object",
+        "properties": {
+          "ready": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "ready",
+          "total"
         ]
       },
       "KubeObjectManager": {
@@ -400,6 +460,9 @@
               "null"
             ]
           },
+          "state": {
+            "$ref": "#/$defs/KubeObjectContainerState"
+          },
           "lastEnd": {
             "anyOf": [
               {
@@ -412,6 +475,27 @@
           },
           "init": {
             "type": "boolean"
+          },
+          "cpuRequest": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "memoryRequest": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "memoryLimit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           }
         },
         "required": [
@@ -420,7 +504,23 @@
           "ready",
           "restarts",
           "status",
+          "state",
           "init"
+        ]
+      },
+      "KubeObjectContainerState": {
+        "type": "object",
+        "properties": {
+          "word": {
+            "type": "string"
+          },
+          "tone": {
+            "$ref": "#/$defs/Tone"
+          }
+        },
+        "required": [
+          "word",
+          "tone"
         ]
       },
       "KubeObjectContainerEnd": {
@@ -431,6 +531,9 @@
               "string",
               "null"
             ]
+          },
+          "word": {
+            "type": "string"
           },
           "code": {
             "type": "integer",
@@ -445,6 +548,7 @@
           }
         },
         "required": [
+          "word",
           "code"
         ]
       },
@@ -504,6 +608,13 @@
               "string",
               "null"
             ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           },
           "object": {
             "type": [

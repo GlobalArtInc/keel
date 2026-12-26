@@ -3892,17 +3892,22 @@
             "minutes": "Возраст: {count} мин"
           },
           "allEvents": "Все {count}",
+          "allEventsLabel": "Все события: {count}",
           "anyHost": "Любое",
           "binary": "Не текст",
           "column": {
+            "age": "Возраст",
             "changed": "Изменено",
             "condition": "Условие",
             "host": "Доменное имя",
             "hosts": "Доменные имена",
             "key": "Ключ",
+            "name": "Имя",
             "nodePort": "Порт на узле",
             "path": "Путь",
+            "podPort": "Порт пода",
             "port": "Порт",
+            "protocol": "Протокол",
             "secret": "Сертификат в Secret",
             "service": "Сервис",
             "size": "Размер",
@@ -3912,10 +3917,15 @@
           },
           "conditions": "Условия",
           "container": {
+            "asks": "Просит",
             "code": "код {code}",
+            "cpu": "{count} m CPU",
             "ended": "Завершён",
             "lastEnd": "До этого завершался: {what}",
+            "lastEndTitle": "Прошлое завершение",
+            "memoryLimit": "Предел памяти",
             "running": "Работает",
+            "startsAgain": "Ждёт нового запуска",
             "waiting": "Ждёт"
           },
           "containers": "Контейнеры",
@@ -3929,11 +3939,21 @@
             "events": "События этого объекта лежат в пространстве имён default, а Keel его не читает",
             "nodeEvents": "События узлов лежат в пространстве имён default, а Keel его не читает"
           },
+          "noReadyPods": "Нет готовых подов",
           "notReady": "Не готов",
           "openCluster": "Открыть кластер",
           "ports": "Порты",
           "readOnly": "Текст только для чтения. {reason}",
           "ready": "Готов",
+          "readyOf": "Готовы {ready} из {total}",
+          "readyPods": {
+            "many": "Ведёт на готовые поды: {count}",
+            "one": "Ведёт на 1 готовый под"
+          },
+          "restarts": {
+            "many": "Перезапусков: {count}",
+            "one": "1 перезапуск"
+          },
           "rules": "Правила",
           "silent": "Кластер не отвечает. Показано прочитанное раньше",
           "stale": "Не удалось перечитать страницу: {reason}",
