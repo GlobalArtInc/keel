@@ -64,7 +64,7 @@ interface AreaRow {
           (click)="openArea.emit({ event: $event, area: row.area })"
           (keydown)="move($event, $index)"
         >
-          <phx-icon [name]="row.area.icon ?? 'component'" [size]="19" />
+          <phx-icon [name]="row.area.icon ?? 'component'" [size]="24" />
           <span class="label">{{ row.area.label }}</span>
           @if (row.count !== null) {
             <span class="count" aria-hidden="true">{{ row.count }}</span>
@@ -141,7 +141,7 @@ interface AreaRow {
       gap: 3px;
       align-items: center;
       justify-content: center;
-      height: 54px;
+      height: 60px;
       font: 500 14px / 18px var(--phx-font-sans);
       color: color-mix(in srgb, var(--phx-ink) 82%, var(--phx-ink-muted));
       text-decoration: none;
@@ -201,7 +201,7 @@ interface AreaRow {
       transition-delay: 0ms;
     }
     :host(.mobile) .area {
-      height: 58px;
+      height: 62px;
     }
   `,
   host: {

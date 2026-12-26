@@ -374,6 +374,11 @@ export function plainClick(event: MouseEvent): boolean {
       background-color: var(--phx-warning-soft-strong);
       border-radius: var(--phx-radius-full);
     }
+    phx-sidebar phx-sidebar-item ::ng-deep .icon-wrapper,
+    phx-sidebar phx-sidebar-item ::ng-deep .icon-wrapper svg {
+      width: 18px;
+      height: 18px;
+    }
     phx-layout.mobile ::ng-deep .phx-layout__content > .page {
       padding-top: 16px;
     }
@@ -389,7 +394,7 @@ export function plainClick(event: MouseEvent): boolean {
     }
     phx-sidebar-item.branch ::ng-deep .children {
       padding-left: 6px;
-      margin: 0 0 4px 17px;
+      margin: 0 0 4px 18px;
       border-left: 1px solid var(--phx-line);
     }
     phx-sidebar phx-sidebar-item.branch phx-sidebar-item.kid ::ng-deep .item {
