@@ -19,6 +19,13 @@ const RELEASES: ObjectKind = ObjectKind::new(
     "HelmRelease",
     true,
 );
+const REPOSITORIES: ObjectKind = ObjectKind::new(
+    "source.toolkit.fluxcd.io",
+    "v1",
+    "helmrepositories",
+    "HelmRepository",
+    true,
+);
 const KEY: &str = "T0-the-key-of-the-chat";
 
 fn at(text: &str) -> DateTime<Utc> {
@@ -267,4 +274,49 @@ async fn a_release_of_flux_is_named_as_helm_stores_it() {
     let bare = Cluster::start(|_| Reply::Json(404, json!({ "message": "not found" })));
     let found = bare.client().flux_releases(&Scope::All, 20).await.unwrap();
     assert!(found.releases.is_empty() && !found.cut);
+}
+
+#[tokio::test]
+async fn a_source_tells_its_address_and_nothing_of_its_login() {
+    let long = format!("https://charts.example.com/{}", "a".repeat(2048));
+    let cases = [
+        (
+            format!("https://ci:{KEY}@charts.example.com/stable?token={KEY}"),
+            Some("https://charts.example.com/stable"),
+        ),
+        (
+            "oci://registry.example.com/charts".to_owned(),
+            Some("oci://registry.example.com/charts"),
+        ),
+        ("https://charts.example.com/a\u{202e}b".to_owned(), None),
+        ("not an address".to_owned(), None),
+        (long, None),
+    ];
+    let expected: Vec<&str> = cases.iter().filter_map(|(_, shown)| *shown).collect();
+    let mut items: Vec<Value> = cases
+        .iter()
+        .map(|(url, _)| {
+            let spec = json!({ "url": url, "secretRef": { "name": KEY }, "type": "default" });
+            object("shop", &spec, &json!({}))
+        })
+        .collect();
+    items.push(object("bare", &json!({}), &json!({})));
+    let cluster = Cluster::start(move |_| Reply::Json(200, json!({ "items": items })));
+
+    let found = cluster
+        .client()
+        .flux_sources(&REPOSITORIES, &Scope::All, 20)
+        .await
+        .unwrap();
+
+    assert!(!found.cut);
+    assert!(!format!("{found:?}").contains(KEY), "{found:?}");
+    let shown: Vec<&str> = found
+        .sources
+        .iter()
+        .map(|source| source.address.as_str())
+        .collect();
+    assert_eq!(shown, expected);
+    assert_eq!(found.sources[0].name, "shop");
+    assert_eq!(found.sources[0].namespace, "shop");
 }

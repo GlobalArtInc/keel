@@ -8,9 +8,12 @@ use keel_kube_chart_store::api::{ChartFiles, Fetched, FileFault, Login, Reposito
 use keel_testkit::{Harness, Who, tokio};
 use tokio::sync::Semaphore;
 
+use crate::fake::{Answer, Fake};
+use crate::flux::discovered;
 use crate::poll::{eventually, run};
 use crate::support::{
-    JOURNALIST, PRODUCTION, STAGING, booted_with, data, execute, journal, names, planted, rows,
+    JOURNALIST, PRODUCTION, STAGING, attach, booted_with, data, execute, journal, names, planted,
+    rows,
 };
 
 const CREATE: &str = "kube.chart.repository.create";
@@ -21,6 +24,7 @@ const GET: &str = "kube.chart.repository.get";
 const REPOSITORIES: &str = "kube.chart.repository.list";
 const CHARTS: &str = "kube.chart.list";
 const CHART: &str = "kube.chart.get";
+const FLUX: &str = "kube.chart.flux";
 const RELEASES: &str = "kube.release.list";
 const JOB: &str = "kube.chart.refresh";
 const EXPORT: &str = "/api/v1/x/keel/export";
@@ -1061,5 +1065,101 @@ async fn a_release_names_its_newer_version_when_the_repositories_agree() {
     let off = json!({ "ids": ["kube.chart"] });
     data(&harness.call(Who::Admin, "keel.component.off", off).await);
     assert_eq!(newer().await, (Value::Null, false));
+    harness.finish().await;
+}
+
+fn flux_of(sources: Value, images: u16) -> Fake {
+    Fake::start(move |seen| match seen.path.as_str() {
+        "/apis" => discovered(
+            "source.toolkit.fluxcd.io",
+            "ocirepositories",
+            "OCIRepository",
+        ),
+        "/apis/source.toolkit.fluxcd.io/v1/helmrepositories" if sources.is_array() => {
+            Answer::Json(200, json!({ "items": sources }))
+        }
+        "/apis/source.toolkit.fluxcd.io/v1/ocirepositories" => {
+            Answer::Json(images, json!({ "items": [], "message": "not for you" }))
+        }
+        _ => Answer::Json(404, json!({ "message": "not found" })),
+    })
+}
+
+#[tokio::test]
+async fn the_repositories_flux_uses_are_shown_without_a_login_and_are_not_asked() {
+    let harness = planted(shelved().await).await;
+    let known = "https://flux.example.com/stable";
+    added(&harness, "known", known, index(&[])).await;
+    let source = |name: &str, url: &str| {
+        json!({ "metadata": { "name": name, "namespace": "flux-system" },
+                "spec": { "url": url, "secretRef": { "name": "the-login" } } })
+    };
+    let fresh = "https://fresh.example.com/stable";
+    let given = json!([
+        source("known", &format!("{known}/")),
+        source(
+            "fresh",
+            &format!("https://ci:{PASSWORD}@fresh.example.com/stable?a={PASSWORD}")
+        ),
+        source("images", "oci://flux.example.com/charts"),
+        source("odd", "ssh://git@flux.example.com/charts"),
+    ]);
+    let fake = flux_of(given, 403);
+    attach(&harness, &fake, "view", "null").await;
+    let params = json!({ "cluster": PRODUCTION });
+    let shown = harness.call(Who::Admin, FLUX, params.clone()).await;
+    let item = |name: &str, kind: &str, url: &str, added: bool| {
+        json!({ "name": name, "namespace": "flux-system", "kind": kind, "url": url,
+                "added": added })
+    };
+    let expected = json!({
+        "cluster": { "id": PRODUCTION, "name": "production" },
+        "refusal": null,
+        "items": [
+            item("fresh", "index", fresh, false),
+            item("images", "oci", "oci://flux.example.com/charts", false),
+            item("known", "index", &format!("{known}/"), true),
+        ],
+    });
+    assert_eq!(data(&shown), &expected);
+    assert_eq!(asked(fresh), Vec::<Asked>::new());
+    let paths: Vec<String> = fake.seen().into_iter().map(|seen| seen.path).collect();
+    assert!(
+        paths.iter().all(|path| !path.contains("secrets")),
+        "{paths:?}"
+    );
+
+    let mut reader = harness.principal(Who::Admin).clone();
+    reader.scope = Scope::Functions(vec!["kube.chart.*".to_owned()]);
+    let closed = harness.call_as_principal(&reader, FLUX, params).await;
+    assert_eq!(
+        closed.error().expect("a refusal").key,
+        "keel.error.token_scope"
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn no_repositories_of_flux_are_told_from_those_that_cannot_be_seen() {
+    let harness = planted(shelved().await).await;
+    for (sources, images, reason) in [
+        (json!([]), 200, Value::Null),
+        (json!([]), 404, Value::Null),
+        (json!([]), 403, json!("foreign")),
+        (Value::Null, 403, json!("foreign")),
+        (Value::Null, 404, json!("absent")),
+    ] {
+        let told = format!("{sources} {images}");
+        let fake = flux_of(sources, images);
+        attach(&harness, &fake, "view", "null").await;
+        let params = json!({ "cluster": PRODUCTION });
+        let shown = harness.call(Who::Admin, FLUX, params).await;
+        let shown = data(&shown);
+        assert_eq!(shown["refusal"]["reason"], reason, "{told}");
+        assert_eq!(shown["items"], json!([]), "{told}");
+    }
+    let gone = json!({ "cluster": "00000000000000000000000009" });
+    let gone = harness.call(Who::Admin, FLUX, gone).await;
+    assert_eq!(gone.error().expect("a refusal").key, "keel.error.not_found");
     harness.finish().await;
 }

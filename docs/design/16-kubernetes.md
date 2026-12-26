@@ -724,6 +724,17 @@ digit is left out: it would be read as an option. A chart of an index is named w
 in a registry by its `oci://` address alone. The release and the namespace take the name of the
 chart, made to fit Kubernetes. The login of the repository is not in the command.
 
+`kube.chart.flux` tells the form of a new repository what the Flux of a cluster reads: its
+`HelmRepository` and `OCIRepository` objects with the name, the namespace and the address, and
+whether Keel already has that address or, for a registry, a chart below it. Choosing one only fills
+in the form. The login and the query are cut out of the address, and the name of the Secret beside
+it is not even read. Keel never goes to such an address by itself: otherwise whoever may write
+objects in a cluster could send the panel anywhere. An object whose address is neither a site nor a
+registry, or is longer than 2048 signs, is passed over, and at most 500 of a kind are read. It takes
+`kube.chart.manage` and `kube.object.read`, and a token that reaches `kube.flux_source.list`. When
+one of the two kinds cannot be read, the objects of the other are shown; when nothing is known,
+`refusal` says why. The objects come through the trait `HelmSources` of `kube-clusters`.
+
 ## 9. Several clusters
 
 All clusters are in one list, and one that does not answer does not hinder the others. A cluster is
@@ -749,9 +760,8 @@ All clusters are in one list, and one that does not answer does not hinder the o
 | `kube_chart` | `repository_id`, `name` (unique together), the newest `version`, `app_version`, `description`, `home`, `kube_version`, `deprecated`, `versions` (`version`, `appVersion`, `createdAt`, the newest first), `versions_cut` (older versions were left out), `changed_at` |
 
 The read functions are `kube.cluster.list`, `kube.cluster.options`, `kube.cluster.overview`,
-`kube.cluster.load`, `kube.workload.list`, `kube.release.list`, `kube.chart.list`, `kube.chart.get`
-and `kube.chart.repository.list`. Lists can be searched, sorted and
-filtered by cluster, namespace, type, state and manager; system namespaces are left out by default,
+`kube.cluster.load`, `kube.workload.list`, `kube.release.list`, `kube.chart.list`, `kube.chart.get`,
+`kube.chart.flux` and `kube.chart.repository.list`. Lists can be searched, sorted and filtered by cluster, namespace, type, state and manager; system namespaces are left out by default,
 and the lists of workloads say how many rows are hidden so. The lists of the sections and
 `kube.namespace.options` read one cluster, the one in `scope.cluster`: a call without it is refused,
 and an id that names no cluster gives nothing. The sections of this sort are one table, `SECTIONS`
