@@ -21,6 +21,18 @@ pub trait Releases: Send + Sync {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HelmSource {
+    pub name: String,
+    pub namespace: String,
+    pub address: String,
+}
+
+#[async_trait]
+pub trait HelmSources: Send + Sync {
+    async fn used_by_flux(&self, db: &Db, gate: &Gate) -> Result<Result<Vec<HelmSource>, Refusal>>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChartUse {
     pub chart: String,
     pub version: String,

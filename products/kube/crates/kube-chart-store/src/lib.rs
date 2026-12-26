@@ -5,6 +5,7 @@ mod charts;
 mod command;
 mod component;
 mod entity;
+mod flux;
 mod keep;
 mod page;
 mod reader;
@@ -49,6 +50,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         })
         .function(charts::list())
         .function(page::get())
+        .function(flux::get())
         .function(repositories::list())
         .function(repositories::get())
         .function(repositories::options())

@@ -9,7 +9,9 @@ use crate::access::{self, Granted, Refused};
 use crate::address::{self, Address};
 use crate::cluster;
 
-pub use crate::helm::{ChartUse, ChartVerdict, Charts, InstalledRelease, Newest, Releases};
+pub use crate::helm::{
+    ChartUse, ChartVerdict, Charts, HelmSource, HelmSources, InstalledRelease, Newest, Releases,
+};
 pub use crate::kinds::{OwnColumn, SECTIONS, Section};
 pub use crate::lanes::Lanes;
 pub use crate::object_place::{AddressKind, Gate, ObjectAddress, ObjectRow, Refusal};

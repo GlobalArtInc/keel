@@ -369,6 +369,7 @@ async fn a_reseller_and_a_user_are_refused_every_function() {
             "kube.release.namespaces",
             "kube.chart.list",
             "kube.chart.get",
+            "kube.chart.flux",
             "kube.chart.repository.list",
             "kube.chart.repository.options",
             "kube.chart.repository.get",
