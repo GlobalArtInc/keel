@@ -281,7 +281,7 @@ async fn flux(client: &Client, cluster: &str, scope: &Scope, until: Instant) -> 
                 .into_iter()
                 .map(|release| (release.namespace, release.name))
                 .collect(),
-            is_complete: !found.cut,
+            is_complete: matches!(scope, Scope::All) && !found.cut,
         },
         Err(error) => {
             if !matches!(error.cause(), Error::Forbidden { .. }) {

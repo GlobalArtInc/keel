@@ -26,6 +26,7 @@ use crate::support::{PRODUCTION, boot, data, execute, kinds, sealed_token};
 const CLUSTERS: &str = "kube.cluster.poll";
 const RELEASES: &str = "kube.release.poll";
 const FLUX_RELEASES: &str = "/apis/helm.toolkit.fluxcd.io/v2/helmreleases";
+const INGRESS_SECRETS: &str = "/api/v1/namespaces/ingress/secrets";
 const RECHECK: &str = "kube.cluster.recheck";
 const TOKEN: &str = "eyJhbGciOiJSUzI1NiJ9.c2VjcmV0LWtleQ.signature_of-the.key";
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -302,7 +303,7 @@ fn answer(path: &str, mood: Mood) -> Answer {
                 { "name": "app", "state": { "waiting": { "reason": "ImagePullBackOff" } } },
             ] },
         }])),
-        "/api/v1/secrets" => names(json!([
+        "/api/v1/secrets" | INGRESS_SECRETS => names(json!([
             release("traefik", "1", "superseded"),
             release("traefik", "2", "deployed")
         ])),
@@ -893,6 +894,26 @@ async fn a_release_of_flux_is_marked_and_a_failed_reading_keeps_the_mark() {
         released(&harness).await;
         assert_eq!(rows(&harness, managed).await, [marked]);
     }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_mark_of_flux_stays_when_only_some_namespaces_are_read() {
+    let (harness, fake) = connected("connected").await;
+    let managed = "SELECT concat_ws('|', status, coalesce(managed_by, '-')) FROM kube_release";
+    fake.becomes(Mood::Flux);
+    released(&harness).await;
+    assert_eq!(rows(&harness, managed).await, ["deployed|flux"]);
+
+    fake.becomes(Mood::Well);
+    execute(
+        &harness,
+        r#"UPDATE kube_cluster SET namespaces = '["ingress"]'; UPDATE kube_release SET status = 'unknown'"#,
+    )
+    .await;
+    released(&harness).await;
+    assert_eq!(fake.asked(INGRESS_SECRETS), 1);
+    assert_eq!(rows(&harness, managed).await, ["deployed|flux"]);
     harness.finish().await;
 }
 
