@@ -3209,6 +3209,23 @@
           "unknown": "Unknown"
         }
       },
+      "custom": {
+        "action": {
+          "open": "Open"
+        },
+        "column": {
+          "namespace": "Namespace"
+        },
+        "empty": "Nothing to show",
+        "error": {
+          "kind": "Such objects are not shown this way. Choose one of the definitions of the cluster",
+          "unnamed": "The cluster did not name the kinds it defines"
+        },
+        "heading": "{kind} ({group})",
+        "list": {
+          "title": "Objects of a definition"
+        }
+      },
       "daemon_set": {
         "action": {
           "restart": "Restart"
@@ -3237,6 +3254,21 @@
           "ready": "Ready",
           "stopped": "Turned off",
           "unknown": "Unknown"
+        }
+      },
+      "definition": {
+        "column": {
+          "group": "API group",
+          "scope": "Scope",
+          "version": "Stored version"
+        },
+        "empty": "Nothing to show",
+        "list": {
+          "title": "Definitions"
+        },
+        "scope": {
+          "cluster": "Cluster",
+          "namespaced": "Namespaced"
         }
       },
       "deployment": {
@@ -3659,6 +3691,7 @@
         "cluster": "Cluster",
         "config": "Config",
         "connect_cluster": "Connect a cluster",
+        "custom": "Custom",
         "devices": "Device Resources",
         "edit_cluster": "Edit {name}",
         "flux": "Flux",
@@ -3867,6 +3900,10 @@
           "absent": {
             "text": "This cluster does not offer such objects. The program that adds them may not be installed",
             "title": "Nothing of this kind here"
+          },
+          "closed": {
+            "text": "The cluster calls this kind Secret or gives it a name Keel does not accept, so the object was not read",
+            "title": "Such objects are not shown"
           },
           "foreign": {
             "text": "The account from the kubeconfig file has no right to {verb} {resource} in the API group {group}. Grant it in the cluster and try again",
