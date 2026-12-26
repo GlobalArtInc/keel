@@ -62,6 +62,7 @@ import { KeelAside, type KeelAsideRows } from './aside';
 import { KEEL_ASIDE_CONTENT, type KeelAsideContent } from './content';
 import { KeelAsideEdgeComponent } from './edge.component';
 import { followFocus, isEscapeForPanel } from './focus';
+import { menuIconOf } from './menu-icon';
 import { ASIDE_STATE, entryOf, pageOf, reachOf, type AsideEntry } from './trail';
 import { KeelAsideWidth } from './width';
 
@@ -174,6 +175,13 @@ function isSettled(event: RouterEvent): boolean {
                 }
                 <span class="current">{{ name() }}</span>
               </nav>
+            } @else if (kind(); as shownKind) {
+              <span class="kind">
+                @if (icon(); as shownIcon) {
+                  <phx-icon [name]="shownIcon" [size]="16" />
+                }
+                <span>{{ shownKind }}</span>
+              </span>
             }
             <span class="spacer"></span>
             <button
@@ -270,7 +278,12 @@ function isSettled(event: RouterEvent): boolean {
     .veil {
       position: absolute;
       inset: 0;
-      background: color-mix(in srgb, var(--phx-ground) 50%, transparent);
+      background: color-mix(
+        in srgb,
+        color-mix(in srgb, var(--phx-c-secondary-10) 60%, black) 55%,
+        transparent
+      );
+      border-radius: var(--phx-radius-large);
       border: 0;
       padding: 0;
       cursor: default;
@@ -279,9 +292,13 @@ function isSettled(event: RouterEvent): boolean {
       position: relative;
       display: flex;
       flex-direction: column;
+      box-sizing: border-box;
       min-height: 0;
       width: min(100%, clamp(560px, 53%, 880px));
+      overflow: hidden;
       background: var(--phx-surface);
+      border: 1px solid var(--phx-line-strong);
+      border-radius: var(--phx-radius-large);
       box-shadow: var(--phx-shadow);
     }
     .panel:focus-visible {
@@ -290,6 +307,8 @@ function isSettled(event: RouterEvent): boolean {
     }
     .wide .panel {
       width: 100%;
+      border: 0;
+      border-radius: 0;
     }
     .head {
       display: flex;
@@ -308,8 +327,25 @@ function isSettled(event: RouterEvent): boolean {
       background: none;
       padding: 0;
       font: inherit;
-      color: var(--phx-accent);
+      color: var(--phx-accent-text);
       cursor: pointer;
+    }
+    .kind {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      min-width: 0;
+      font: var(--phx-text-14);
+      color: var(--phx-ink-muted);
+    }
+    .kind span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .to-list + .kind {
+      border-inline-start: 1px solid var(--phx-line-strong);
+      padding-inline-start: 0.75rem;
     }
     .crumbs {
       display: flex;
@@ -435,6 +471,8 @@ export class KeelAsideComponent implements KeelAside {
   });
   protected readonly name = computed(() => this.entry()?.label ?? this.title() ?? '');
   protected readonly full = computed(() => this.wide() || this.width.narrow());
+  protected readonly kind = computed(() => this.title());
+  protected readonly icon = computed(() => menuIconOf(this.boot.menu(), this.descriptor().name));
   protected readonly listName = computed(() =>
     this.i18n.t(this.descriptor().ui?.title ?? this.descriptor().name),
   );

@@ -542,6 +542,20 @@ describe('a panel beside a list', () => {
     expect(element('.said').textContent).toBe('');
   });
 
+  it('says in the header what is shown until there are steps', async () => {
+    await start();
+    await go(ZONES);
+    await open(ONE);
+    expect(element('.kind').textContent?.trim()).toBe(
+      element('.layer > .panel').getAttribute('aria-label'),
+    );
+
+    await current().navigation.screen(object('child'));
+    await settle();
+    expect(find('.kind')).toBeNull();
+    expect(find('.crumbs')).not.toBeNull();
+  });
+
   it('turns to another row after the pause and builds only the last one', async () => {
     await start();
     await go(ZONES);
