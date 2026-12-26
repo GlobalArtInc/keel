@@ -12,6 +12,8 @@ const CHECK: &str = "containers.stack.check";
 const SAVE: &str = "containers.stack.save";
 const GET: &str = "containers.stack.get";
 const DELETE: &str = "containers.stack.delete";
+const PLAN: &str = "containers.stack.plan";
+const WEB: &str = "INSERT INTO containers_container (id, server_id, engine_id, number, name, project, service, image, kind, shared_ids, status, running, want, created_at, updated_at) SELECT 'web', id, 'placed', 1, 'shop-web', 'shop', 'web', 'nginx:1.29.2', 'own', false, 'running', true, 'running', now(), now() FROM containers_server WHERE node IS NULL";
 const PASSWORD: &str = "hunter2-of-the-shop";
 const TOKEN: &str = "token-of-the-shop";
 const NEXT: &str = "hunter3-of-the-shop";
@@ -94,6 +96,7 @@ async fn apply(harness: &Harness, file: &str, extra: &[Value]) {
             { "name": "URL", "value": "https://shop.example.com", "secret": false },
         ],
         "files": files,
+        "services": { "web": { "mark": "former", "engine_id": "placed" } },
     });
     let sealed = harness
         .registry()
@@ -188,7 +191,22 @@ async fn a_draft_is_checked_saved_and_read_back_and_its_secrets_leave_nowhere() 
         json!([{ "address": "127.0.0.1", "published": 8080, "target": 80, "protocol": "tcp" }])
     );
     assert_eq!(service["volumes"][2]["kind"], json!("volume"));
-    assert_eq!(checked["changes"], Value::Null);
+    let changes = checked["changes"].as_array().expect("changes").iter();
+    let changes: Vec<Value> = changes
+        .map(|change| json!([change["thing"], change["action"], change["name"]]))
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            json!(["container", "create", "journaled-web"]),
+            json!(["volume", "create", "journaled_data"]),
+            json!(["network", "create", "journaled_default"]),
+        ]
+    );
+    assert_eq!(
+        checked["blocked"],
+        json!([{ "key": "containers.server.error.not_connected", "params": {} }])
+    );
     let listed = data(&harness, "containers.stack.list", json!({})).await;
     assert_eq!(listed["total"], json!(0));
 
@@ -212,6 +230,38 @@ async fn a_draft_is_checked_saved_and_read_back_and_its_secrets_leave_nowhere() 
     .await;
     let before = harness.database().rows(STORED).await;
     assert_eq!(before.len(), 4);
+
+    let guess = |variables: Value| {
+        let files = json!([
+            { "name": "nginx.conf", "secret": false },
+            { "name": "token", "secret": true },
+        ]);
+        let changes = json!({ "stack": id, "variables": variables, "files": files });
+        with(given.clone(), changes)
+    };
+    let guessed = guess(json!([
+        { "name": "DB_PASSWORD", "value": NEXT, "secret": true },
+        { "name": "URL", "value": "https://shop.example.org", "secret": false },
+    ]));
+    let quiet = guess(json!([
+        { "name": "DB_PASSWORD", "secret": true },
+        { "name": "URL", "value": "https://shop.example.org", "secret": false },
+    ]));
+    for params in [guessed, quiet] {
+        told.push(data(&harness, CHECK, params).await);
+    }
+    let tried: Vec<AuditEvent> = journal("journaled")
+        .into_iter()
+        .filter(|event| event.function == CHECK && event.params["variables"].is_array())
+        .collect();
+    assert_eq!(tried.len(), 1, "{tried:?}");
+    assert_eq!(tried[0].subject.as_deref(), id.as_str());
+    assert_eq!(
+        tried[0].params,
+        json!({
+            "name": "journaled", "server": server, "variables": ["DB_PASSWORD"], "files": [],
+        })
+    );
 
     let kept = with(
         given.clone(),
@@ -271,13 +321,13 @@ async fn a_draft_is_checked_saved_and_read_back_and_its_secrets_leave_nowhere() 
     refused(&harness, SAVE, misspelt).await;
     let mut events = journal("journaled");
     for _ in 0..200 {
-        if events.len() == 7 {
+        if events.len() == 8 {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         events = journal("journaled");
     }
-    assert_eq!(events.len(), 7);
+    assert_eq!(events.len(), 8);
     assert_eq!(
         changed_names(&events),
         [
@@ -499,6 +549,7 @@ async fn a_draft_with_refusals_is_saved_and_only_a_draft_is_deleted() {
     let given = draft(&server, "shop");
     let saved = data(&harness, SAVE, given.clone()).await;
     apply(&harness, FILE, &[]).await;
+    run(harness.db(), WEB).await;
     let edit = with(
         given,
         json!({
@@ -525,6 +576,7 @@ async fn a_draft_with_refusals_is_saved_and_only_a_draft_is_deleted() {
     let change = &checked["changes"][0];
     assert_eq!(change["name"], json!("shop-web"));
     assert_eq!(change["action"], json!("recreate"));
+    assert_eq!(change["why"], Value::Null);
     assert_eq!(
         change["reasons"],
         json!([
@@ -565,7 +617,8 @@ async fn a_draft_with_refusals_is_saved_and_only_a_draft_is_deleted() {
     unspoken(&checked.to_string());
     apply(&harness, &settings, &[placed]).await;
     let checked = data(&harness, CHECK, given.clone()).await;
-    assert_eq!(checked["changes"], Value::Null);
+    assert_eq!(checked["changes"][0]["action"], json!("recreate"));
+    assert_eq!(checked["changes"][0]["reasons"], json!([]));
     assert_eq!(checked["changesUnknown"], json!(true));
     apply(&harness, &"#".repeat(4 * 1024 * 1024), &[]).await;
     let error = refused(&harness, CHECK, given).await;
@@ -586,10 +639,17 @@ async fn other_levels_a_read_only_token_and_a_turned_off_part_are_refused() {
     let (harness, server) = boot().await;
     let given = draft(&server, "shop");
     let pick = json!({ "id": "absent" });
+    let apply = json!({ "id": "absent", "revision": 1, "plan": "0" });
     let calls = [
         (CHECK, given.clone()),
         (SAVE, given),
         (GET, pick.clone()),
+        (PLAN, pick.clone()),
+        ("containers.stack.apply", apply),
+        ("containers.stack.start", pick.clone()),
+        ("containers.stack.stop", pick.clone()),
+        ("containers.stack.restart", pick.clone()),
+        ("containers.stack.remove", pick.clone()),
         (DELETE, pick),
     ];
     for (function, params) in &calls {
@@ -601,7 +661,10 @@ async fn other_levels_a_read_only_token_and_a_turned_off_part_are_refused() {
     }
     let mut reader = harness.principal(Who::Admin).clone();
     reader.scope = Scope::ReadOnly;
-    let writing = || calls.iter().filter(|(function, _)| *function != GET);
+    let writing = || {
+        let calls = calls.iter();
+        calls.filter(|(function, _)| ![GET, PLAN].contains(function))
+    };
     for (function, params) in writing() {
         let reply = harness
             .call_as_principal(&reader, function, params.clone())

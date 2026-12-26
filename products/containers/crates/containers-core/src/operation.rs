@@ -71,7 +71,8 @@ const NOT_FOUND: &str = "containers.failed.not_found";
 const EXISTS: &str = "containers.failed.exists";
 const ENGINE_REFUSED: &str = "containers.failed.engine_refused";
 const FAILED: &str = "containers.failed.";
-const BEFORE_MADE: [&str; 7] = [
+const BEFORE_MADE: [&str; 8] = [
+    BUSY,
     EXISTS,
     SEVERAL,
     "containers.failed.image_volume",

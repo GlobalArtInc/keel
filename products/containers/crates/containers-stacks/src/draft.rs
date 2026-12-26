@@ -7,21 +7,20 @@ use keel::sdk::sea_orm::{
 };
 use keel::sdk::serde_json;
 use keel::sdk::system::{AuditEvent, AuditOutcome, AuditSink, CallExt, SecretCipher};
-use keel_containers_servers::api::Servers;
+use keel_containers_servers::api::{Server, Servers};
 
-use crate::check::{Checked, ERROR_READER, Text, check as run};
+use crate::check::{Checked, ERROR_READER, Text, look as looked};
 use crate::entity::stack;
 use crate::given::{Draft, Fate, Given};
-use crate::stored::{Stored, text, write_files, write_variables};
+use crate::sight::{IN_PROGRESS, Sight, underway};
+use crate::state::DRAFT;
+use crate::stored::{Stored, write_files, write_variables};
 
 const CHECK: &str = "containers.stack.check";
 pub(crate) const SAVE: &str = "containers.stack.save";
-const GET: &str = "containers.stack.get";
 const DELETE: &str = "containers.stack.delete";
-const READ: &str = "containers.stack.read";
-const MANAGE: &str = "containers.stack.manage";
-const DRAFT: &str = "draft";
-const ID_MAX: usize = 64;
+pub(crate) const MANAGE: &str = "containers.stack.manage";
+pub(crate) const ID_MAX: usize = 64;
 const ERROR_SERVER: &str = "containers.stack.error.server";
 const ERROR_MOVED: &str = "containers.stack.error.moved";
 const ERROR_RENAMED: &str = "containers.stack.error.renamed";
@@ -49,9 +48,14 @@ struct StackSave {
 #[derive(Deserialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars", rename = "ContainersStackPick")]
-struct Pick {
+pub(crate) struct Pick {
     #[schemars(length(min = 1, max = ID_MAX))]
-    id: String,
+    pub(crate) id: String,
+}
+
+struct Settled {
+    stored: Stored,
+    server: Server,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -66,55 +70,6 @@ struct Saved {
     revision: i64,
     #[schemars(with = "Checked")]
     checked: Value,
-}
-
-#[derive(Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
-#[schemars(
-    crate = "keel::sdk::schemars",
-    rename = "ContainersStack",
-    rename_all = "camelCase"
-)]
-struct Shown {
-    id: String,
-    server: String,
-    name: String,
-    state: String,
-    error: Option<String>,
-    revision: i64,
-    applied: bool,
-    file: String,
-    variables: Vec<VariableRow>,
-    files: Vec<FileRow>,
-}
-
-#[derive(Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
-#[schemars(
-    crate = "keel::sdk::schemars",
-    rename = "ContainersStackVariable",
-    rename_all = "camelCase"
-)]
-struct VariableRow {
-    name: String,
-    value: Option<String>,
-    secret: bool,
-    set: bool,
-}
-
-#[derive(Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
-#[schemars(
-    crate = "keel::sdk::schemars",
-    rename = "ContainersStackFile",
-    rename_all = "camelCase"
-)]
-struct FileRow {
-    name: String,
-    content: Option<String>,
-    size: i64,
-    secret: bool,
-    set: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -144,16 +99,20 @@ pub(crate) fn check() -> FunctionDef {
             let draft = call.params();
             draft.admit()?;
             let current = found(call.db(), draft).await?;
-            examine(&call, draft, current.as_ref()).await
+            let settled = settle(&call, draft, current.as_ref()).await?;
+            if let Some(current) = &current {
+                tell_tried(&call, current, &settled.stored)?;
+            }
+            examine(&call, draft, current.as_ref(), settled).await
         })
 }
 
 pub(crate) fn save() -> FunctionDef {
     function::<StackSave, Saved>(SAVE)
-        .kind(Kind::Action)
+        .kind(Kind::Form)
         .access(Level::Admin, MANAGE)
-        .key("stack")
         .unowned()
+        .ui(Form::new("containers.stack.save.title"))
         .handler(|call: Call<StackSave>| async move {
             let StackSave {
                 draft,
@@ -171,7 +130,7 @@ pub(crate) fn save() -> FunctionDef {
             if let Some(current) = &current {
                 refuse_revision(current, *revision)?;
             }
-            let stored = settle(&call, draft, current.as_ref()).await?;
+            let Settled { stored, .. } = settle(&call, draft, current.as_ref()).await?;
             let given = draft.given(&stored)?;
             let named = names_of(&given, &stored);
             let now = call.require::<dyn Clock>()?.now();
@@ -192,6 +151,8 @@ pub(crate) fn save() -> FunctionDef {
                         name: Set(draft.name.clone()),
                         file: Set(draft.file.clone()),
                         applied_sealed: Set(None),
+                        applying_sealed: Set(None),
+                        expected: Set(0),
                         state: Set(DRAFT.to_owned()),
                         error: Set(None),
                         revision: Set(1),
@@ -224,64 +185,10 @@ pub(crate) async fn look(call: Call<Value>) -> Result<Before> {
     if let Some(current) = &current {
         refuse_revision(current, given.revision)?;
     }
-    let checked = examine(&call, draft, current.as_ref()).await?;
+    let settled = settle(&call, draft, current.as_ref()).await?;
+    let checked = examine(&call, draft, current.as_ref(), settled).await?;
     checked.refuse_unsaved()?;
     Ok(Before::Enrich(json!({ "checked": checked })))
-}
-
-pub(crate) fn get() -> FunctionDef {
-    function::<Pick, Shown>(GET)
-        .kind(Kind::Get)
-        .access(Level::Admin, READ)
-        .key("id")
-        .unowned()
-        .handler(|call: Call<Pick>| async move {
-            let row = stack::Entity::find_by_id(call.params().id.as_str())
-                .one(call.db())
-                .await?
-                .ok_or_else(not_found)?;
-            let cipher = call.require::<dyn SecretCipher>()?;
-            let stored = Stored::load(call.db(), &row.id, cipher).await?;
-            let variables = stored
-                .variables
-                .into_iter()
-                .map(|variable| VariableRow {
-                    secret: variable.sealed.is_some(),
-                    set: true,
-                    name: variable.name,
-                    value: variable.value,
-                })
-                .collect();
-            let files = stored
-                .files
-                .into_iter()
-                .map(|file| {
-                    Ok(FileRow {
-                        name: file.name,
-                        size: file.size,
-                        secret: file.secret,
-                        set: true,
-                        content: if file.secret {
-                            None
-                        } else {
-                            Some(text(file.content)?)
-                        },
-                    })
-                })
-                .collect::<Result<_>>()?;
-            Ok(Shown {
-                id: row.id,
-                server: row.server_id,
-                name: row.name,
-                state: row.state,
-                error: row.error,
-                revision: row.revision,
-                applied: row.applied_sealed.is_some(),
-                file: row.file,
-                variables,
-                files,
-            })
-        })
 }
 
 pub(crate) fn delete() -> FunctionDef {
@@ -293,7 +200,10 @@ pub(crate) fn delete() -> FunctionDef {
         .handler(|call: Call<Pick>| async move {
             let db = call.tx()?;
             let row = locked(db, &call.params().id).await?;
-            if !is_only_draft(&row) {
+            if underway(&call, &row.id).await?.is_some() {
+                return Err(KeelError::conflict(IN_PROGRESS));
+            }
+            if !is_only_draft(&row) || has_containers(&call, &row).await? {
                 return Err(KeelError::conflict(ERROR_APPLIED).param("name", row.name));
             }
             Ok(Deleted {
@@ -306,21 +216,36 @@ async fn found(db: &Db, draft: &Draft) -> Result<Option<stack::Model>> {
     let Some(id) = &draft.stack else {
         return Ok(None);
     };
-    let row = stack::Entity::find_by_id(id.as_str()).one(db).await?;
-    row.map(Some).ok_or_else(not_found)
+    find(db, id).await.map(Some)
+}
+
+pub(crate) async fn find(db: &Db, id: &str) -> Result<stack::Model> {
+    let row = stack::Entity::find_by_id(id).one(db).await?;
+    row.ok_or_else(not_found)
+}
+
+pub(crate) async fn server_of<P>(call: &Call<P>, row: &stack::Model) -> Result<Server> {
+    let servers = call.require::<dyn Servers>()?;
+    let server = servers.get(call.db(), &row.server_id).await?;
+    server.ok_or_else(|| KeelError::not_found(ERROR_SERVER))
+}
+
+async fn has_containers<P>(call: &Call<P>, row: &stack::Model) -> Result<bool> {
+    let server = server_of(call, row).await?;
+    let sight = Sight::of(call, &server, None).await?;
+    Ok(!sight.members(&row.name).is_empty())
 }
 
 async fn examine<P>(
     call: &Call<P>,
     draft: &Draft,
     current: Option<&stack::Model>,
+    Settled { stored, server }: Settled,
 ) -> Result<Checked> {
-    let stored = settle(call, draft, current).await?;
     let given = draft.given(&stored)?;
-    let applied = current
-        .and_then(|current| current.applied_sealed.as_ref())
-        .map(|sealed| stored.snapshot(sealed))
-        .transpose()?;
+    let applied = current.map(|current| stored.applied(current));
+    let applied = applied.transpose()?.flatten();
+    let sight = Sight::of(call, &server, draft.stack.as_deref()).await?;
     let text = Text {
         name: draft.name.clone(),
         text: draft.file.clone(),
@@ -331,24 +256,23 @@ async fn examine<P>(
             .collect(),
         files: given.files.into_iter().map(|taken| taken.item).collect(),
     };
-    run(text, applied).await
+    Ok(looked(text, applied, sight).await?.checked)
 }
 
 async fn settle<P>(
     call: &Call<P>,
     draft: &Draft,
     current: Option<&stack::Model>,
-) -> Result<Stored> {
+) -> Result<Settled> {
     let db = call.db();
     let servers = call.require::<dyn Servers>()?;
-    if servers.get(db, &draft.server).await?.is_none() {
-        return Err(KeelError::validation(ERROR_SERVER).field("server"));
-    }
+    let server = servers.get(db, &draft.server).await?;
+    let server = server.ok_or_else(|| KeelError::validation(ERROR_SERVER).field("server"))?;
     if let Some(current) = current {
         if current.server_id != draft.server {
             return Err(KeelError::validation(ERROR_MOVED).field("server"));
         }
-        if current.name != draft.name && !is_only_draft(current) {
+        if current.name != draft.name && !may_be_renamed(call, current).await? {
             return Err(KeelError::validation(ERROR_RENAMED).field("name"));
         }
     }
@@ -362,10 +286,17 @@ async fn settle<P>(
         return Err(exists(&draft.name));
     }
     let cipher = call.require::<dyn SecretCipher>()?;
-    match current {
-        Some(current) => Stored::load(db, &current.id, cipher).await,
-        None => Ok(Stored::nothing(cipher)),
-    }
+    let stored = match current {
+        Some(current) => Stored::load(db, &current.id, cipher).await?,
+        None => Stored::nothing(cipher),
+    };
+    Ok(Settled { stored, server })
+}
+
+async fn may_be_renamed<P>(call: &Call<P>, row: &stack::Model) -> Result<bool> {
+    Ok(is_only_draft(row)
+        && underway(call, &row.id).await?.is_none()
+        && !has_containers(call, row).await?)
 }
 
 fn names_of(given: &Given, stored: &Stored) -> Value {
@@ -400,20 +331,53 @@ fn tell(call: &Call<StackSave>, row: &stack::Model, mut named: Value) -> Result<
     named["name"] = json!(row.name);
     named["server"] = json!(row.server_id);
     named["revision"] = json!(row.revision);
+    if let Some((sink, event)) = event(call, SAVE, row, named)? {
+        call.after_commit(move |_ctx| async move {
+            sink.record(event);
+            Ok(())
+        });
+    }
+    Ok(())
+}
+
+fn tell_tried(call: &Call<Draft>, row: &stack::Model, stored: &Stored) -> Result<()> {
+    let (variables, files) = call.params().secrets_given(stored);
+    if variables.is_empty() && files.is_empty() {
+        return Ok(());
+    }
+    let named = json!({
+        "name": row.name,
+        "server": row.server_id,
+        "variables": variables,
+        "files": files,
+    });
+    if let Some((sink, event)) = event(call, CHECK, row, named)? {
+        sink.record(event);
+    }
+    Ok(())
+}
+
+fn event<P>(
+    call: &Call<P>,
+    function: &str,
+    row: &stack::Model,
+    named: Value,
+) -> Result<Option<(Arc<dyn AuditSink>, AuditEvent)>> {
     let sink = match call.require::<dyn AuditSink>() {
         Ok(sink) => sink,
         Err(absent) => {
             tracing::warn!(
                 error = absent.key(),
-                saved = %named,
-                "a stack was saved and there is no audit to name what changed"
+                function,
+                %named,
+                "there is no audit to name what was given for a stack"
             );
-            return Ok(());
+            return Ok(None);
         }
     };
     let event = AuditEvent {
         request_id: call.request_id().to_owned(),
-        function: SAVE.to_owned(),
+        function: function.to_owned(),
         module: crate::MODULE.id.to_owned(),
         mode: call.mode(),
         principal: call.principal().clone(),
@@ -425,14 +389,10 @@ fn tell(call: &Call<StackSave>, row: &stack::Model, mut named: Value) -> Result<
         at: call.require::<dyn Clock>()?.now(),
         elapsed: Duration::ZERO,
     };
-    call.after_commit(move |_ctx| async move {
-        sink.record(event);
-        Ok(())
-    });
-    Ok(())
+    Ok(Some((sink, event)))
 }
 
-async fn locked(db: &Db, id: &str) -> Result<stack::Model> {
+pub(crate) async fn locked(db: &Db, id: &str) -> Result<stack::Model> {
     stack::Entity::find_by_id(id)
         .lock_exclusive()
         .one(db)
@@ -440,18 +400,22 @@ async fn locked(db: &Db, id: &str) -> Result<stack::Model> {
         .ok_or_else(not_found)
 }
 
-fn is_only_draft(row: &stack::Model) -> bool {
+pub(crate) fn is_only_draft(row: &stack::Model) -> bool {
     row.state == DRAFT && row.applied_sealed.is_none()
 }
 
 fn refuse_revision(current: &stack::Model, given: Option<i64>) -> Result<()> {
     match given {
         None => Err(KeelError::validation(ERROR_REVISION).field("revision")),
-        Some(given) if given != current.revision => Err(KeelError::conflict(ERROR_CHANGED)
-            .param("name", current.name.as_str())
-            .param("revision", current.revision)),
+        Some(given) if given != current.revision => Err(changed(current)),
         Some(_) => Ok(()),
     }
+}
+
+pub(crate) fn changed(row: &stack::Model) -> KeelError {
+    KeelError::conflict(ERROR_CHANGED)
+        .param("name", row.name.as_str())
+        .param("revision", row.revision)
 }
 
 fn taken_or(error: DbErr, name: &str) -> KeelError {
@@ -467,6 +431,6 @@ fn exists(name: &str) -> KeelError {
         .param("name", name)
 }
 
-fn not_found() -> KeelError {
+pub(crate) fn not_found() -> KeelError {
     KeelError::not_found("keel.error.not_found")
 }

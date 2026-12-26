@@ -640,6 +640,33 @@ fn waiting_for_another_service_recreates_nothing() {
     assert_eq!(found[0].reasons[0].field, "depends_on");
 }
 
+#[test]
+fn a_value_that_becomes_secret_or_open_is_a_change_without_the_value() {
+    let with = |secret: bool| {
+        let text = app("    environment:\n      KEY: ${KEY}\n");
+        read(&Input {
+            text: &text,
+            name: "shop",
+            variables: &[variable("KEY", PASSWORD, secret)],
+            files: &[],
+            adopting: false,
+        })
+        .unwrap()
+    };
+    for (old, new) in [(false, true), (true, false)] {
+        let found = changes(&with(old), &with(new));
+        assert_eq!(found[0].action, Action::Recreate);
+        let reason = &found[0].reasons[0];
+        assert_eq!(
+            (reason.field, reason.name.as_deref()),
+            ("environment", Some("KEY"))
+        );
+        assert!(reason.hidden && reason.was.is_none() && reason.now.is_none());
+        assert!(!format!("{found:?}").contains(PASSWORD));
+    }
+    assert_eq!(changes(&with(true), &with(true))[0].action, Action::Keep);
+}
+
 fn running_wiki() -> Vec<Running> {
     let given = |name: &str, value: &str| RunningVariable {
         name: name.into(),

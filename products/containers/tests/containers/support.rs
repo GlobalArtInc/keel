@@ -92,36 +92,32 @@ impl Agent {
     }
 
     pub(crate) async fn boot_with(&self, module: &'static ModuleDef) -> Harness {
-        self.composed().module(module).boot().await
+        self.boot_of(composed().module(module)).await
+    }
+
+    pub(crate) async fn boot_of(&self, builder: Builder) -> Harness {
+        self.asked_by(builder).boot().await
     }
 
     pub(crate) async fn boot(&self) -> Harness {
-        let harness = self.composed().boot().await;
+        let harness = self.boot_of(composed()).await;
         first_polled(&harness, "0").await;
         harness
     }
 
     pub(crate) async fn boot_on(&self, database: TestDatabase) -> Harness {
-        Self::booted_on(self.composed(), database).await
+        self.boot_on_of(database, composed()).await
     }
 
-    pub(crate) async fn boot_on_with(
-        &self,
-        database: TestDatabase,
-        module: &'static ModuleDef,
-    ) -> Harness {
-        Self::booted_on(self.composed().module(module), database).await
-    }
-
-    async fn booted_on(composed: Builder, database: TestDatabase) -> Harness {
+    pub(crate) async fn boot_on_of(&self, database: TestDatabase, builder: Builder) -> Harness {
         let before = database.rows(ENDED_POLLS).await.remove(0);
-        let harness = composed.database(database).boot().await;
+        let harness = self.boot_of(builder.database(database)).await;
         first_polled(&harness, &before).await;
         harness
     }
 
-    fn composed(&self) -> Builder {
-        composed()
+    fn asked_by(&self, builder: Builder) -> Builder {
+        builder
             .clock("2026-01-02T03:04:10Z".parse().expect("a moment"))
             .key(Key::from_slice(&[7; 32]).expect("a key"))
             .section("host", json!({ "socket": self.path }))

@@ -5,6 +5,7 @@ mod poll;
 mod registries;
 mod stack_steps;
 mod stacks;
+mod stacks_apply;
 mod support;
 
 use keel::prelude::*;
@@ -51,8 +52,12 @@ const ROWS: [&str; 6] = [
 ];
 
 fn composed() -> Builder {
+    composed_of(&MANIFEST)
+}
+
+fn composed_of(product: &'static ProductManifest) -> Builder {
     Harness::new()
-        .product(&MANIFEST)
+        .product(product)
         .module(&keel_system::audit::MODULE)
         .module(&keel_system::cron::MODULE)
         .module(&keel_system::tasks::MODULE)
@@ -211,6 +216,7 @@ async fn the_lists_show_what_is_recorded_and_narrow_to_a_server() {
     assert_eq!(images["data"][1]["containers"], json!(["web"]));
     let stacks = data(&harness, "containers.stack.list", json!({})).await;
     assert_eq!(stacks["data"][0]["containers"], json!(1));
+    assert_eq!(stacks["data"][0]["state"], json!("running"));
     let registries = data(&harness, "containers.registry.list", json!({})).await;
     assert_eq!(registries["data"][0]["host"], json!("registry.example.net"));
     assert!(!registries.to_string().contains("sealed"), "{registries}");

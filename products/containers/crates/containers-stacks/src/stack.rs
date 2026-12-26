@@ -1,13 +1,17 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::EntityTrait;
-use keel_containers_core::api::Projects;
+use keel::sdk::system::Texts;
+use keel_containers_core::api::{Known, Present, Projects, known, stacks_underway};
 
-use crate::entity::stack;
+use crate::draft::SAVE;
+use crate::entity::listing;
+use crate::page::READ;
+use crate::sight::is_member;
+use crate::state::{state_of, words};
 
 const LIST: &str = "containers.stack.list";
-const READ: &str = "containers.stack.read";
 const SERVERS: &str = "containers.server.options";
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -20,7 +24,8 @@ const SERVERS: &str = "containers.server.options";
 struct Listed {
     id: String,
     name: String,
-    state: String,
+    state: &'static str,
+    note: Option<String>,
     server_id: String,
     containers: u64,
 }
@@ -32,7 +37,7 @@ impl ListSource for Stacks {
     type Row = Listed;
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
-        let page = fetch_page(stack::Entity::find(), call, spec).await?;
+        let page = fetch_page(listing::Entity::find(), call, spec).await?;
         let servers: Vec<String> = page
             .data
             .iter()
@@ -44,17 +49,34 @@ impl ListSource for Stacks {
             .require::<dyn Projects>()?
             .containers(call.db(), &servers)
             .await?;
+        let mut views: BTreeMap<&str, Known> = BTreeMap::new();
+        for server in &servers {
+            views.insert(server, known(call, server).await?);
+        }
+        let ids: Vec<String> = page.data.iter().map(|row| row.id.clone()).collect();
+        let underway = stacks_underway(call, &ids).await?;
+        let texts = call.require::<dyn Texts>()?;
+        let lang = call.principal().lang.as_str();
         let data = page
             .data
             .into_iter()
             .map(|row| {
+                let view = views.get(row.server_id.as_str());
+                let present = view.into_iter().flat_map(|view| &view.containers);
+                let members: Vec<&Present> =
+                    present.filter(|one| is_member(one, &row.name)).collect();
+                let is_underway = underway.contains_key(&row.id);
+                let state = state_of(&row.state, row.expected, &members, is_underway);
+                let error = row.error.as_deref();
+                let note = error.map(|error| words(&row.id, error, texts.as_ref(), lang));
                 let key = (row.server_id, row.name);
                 let containers = counted.get(&key).copied().unwrap_or_default();
                 let (server_id, name) = key;
                 Listed {
                     id: row.id,
                     name,
-                    state: row.state,
+                    state,
+                    note,
                     server_id,
                     containers,
                 }
@@ -83,19 +105,24 @@ pub(crate) fn list() -> FunctionDef {
                 Column::new("state", ColumnType::Status)
                     .map([
                         ("draft", Tone::Neutral),
+                        ("working", Tone::Info),
                         ("running", Tone::Success),
                         ("partial", Tone::Warning),
                         ("stopped", Tone::Neutral),
                         ("error", Tone::Danger),
                     ])
-                    .filter_options(["draft", "running", "partial", "stopped", "error"])
-                    .beside()
-                    .sortable(),
+                    .beside(),
             )
+            .column(Column::new("note", ColumnType::Text).message())
             .column(Column::new("serverId", ColumnType::Text).filter_remote(SERVERS))
             .column(Column::new("containers", ColumnType::Number))
-            .empty("containers.stack.empty", None)
-            .invalidate_on(["containers.stack.*"]))
+            .action(
+                Action::new("create", ActionRole::New)
+                    .screen(SAVE)
+                    .icon("plus"),
+            )
+            .empty("containers.stack.empty", Some("create"))
+            .invalidate_on(["containers.stack.*", "containers.container.*"]))
         .default_sort("name", SortDir::Asc)
         .source(Stacks)
 }

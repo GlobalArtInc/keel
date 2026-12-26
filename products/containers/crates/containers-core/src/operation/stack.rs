@@ -915,19 +915,22 @@ mod tests {
             let one = json!({ "service": "web", "name": "web", "id": "a".repeat(64) });
             serde_json::from_value(json!({ step: one })).expect("a step")
         };
-        let recreate = json!({ "recreate": {
-            "service": "web", "id": "a".repeat(64),
-            "spec": {
-                "name": "web", "image": { "reference": "docker.io/library/nginx:1.29" },
-                "restart": "always",
-            },
-        } });
+        let spec = json!({
+            "name": "web", "image": { "reference": "docker.io/library/nginx:1.29" },
+            "restart": "always",
+        });
+        let create = json!({ "create": { "service": "web", "spec": spec } });
+        let create: StackStep = serde_json::from_value(create).expect("a step");
+        let recreate =
+            json!({ "recreate": { "service": "web", "id": "a".repeat(64), "spec": spec } });
         let recreate: StackStep = serde_json::from_value(recreate).expect("a step");
         let off = || Told::plain("containers.failed.engine_off");
         for (step, ending, is_changed) in [
             (on("stop"), Ending::Refused(off()), true),
             (on("start"), Ending::Refused(Told::plain(BUSY)), false),
             (on("restart"), Ending::Stopped, false),
+            (create.clone(), Ending::Refused(Told::plain(BUSY)), false),
+            (create, Ending::Refused(off()), true),
             (recreate.clone(), Ending::Refused(off()), false),
             (recreate, Ending::Doubtful(off()), true),
         ] {

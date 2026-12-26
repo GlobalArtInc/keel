@@ -1,17 +1,18 @@
 use std::collections::BTreeMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use keel::prelude::*;
 use keel::sdk::chrono::TimeDelta;
 use keel::sdk::sea_orm::ConnectionTrait;
 use keel::sdk::serde_json;
 use keel::types::ErrorCode;
+use keel_containers::MANIFEST;
 use keel_containers_core::api::{
     Accepted, StackEnd, StackLedger, StackOrder, StackOutcome, StackStep, StackValues, known,
     stacks_underway, start_stack,
 };
 use keel_containers_servers::api::{Server, Servers};
-use keel_testkit::{Harness, Who, tokio};
+use keel_testkit::{Builder, Harness, Who, tokio};
 
 use crate::create::{SEALED, ended, new_digest, nowhere, reason, stopped_halfway};
 use crate::support::{
@@ -60,6 +61,17 @@ static TRIAL: ModuleDef = ModuleDef {
         Ok(())
     },
 };
+
+static MODULES: [&ModuleDef; 3] = [
+    &keel_host::MODULE,
+    &keel_containers_servers::MODULE,
+    &keel_containers_core::MODULE,
+];
+
+static WITHOUT_STACKS: LazyLock<ProductManifest> = LazyLock::new(|| ProductManifest {
+    modules: &MODULES,
+    ..MANIFEST
+});
 
 struct Ledger;
 
@@ -229,13 +241,17 @@ fn services(named: &[(&str, char)]) -> BTreeMap<String, String> {
         .collect()
 }
 
+fn on_trial() -> Builder {
+    crate::composed_of(&WITHOUT_STACKS).module(&TRIAL)
+}
+
 async fn booted(agent: &Agent) -> Harness {
     agent.answers(PULL, done(json!({ "image": new_digest() })));
     for op in [VOLUME, NETWORK, FOLDER, NETWORK_REMOVE] {
         agent.answers(op, Answer::Gives(json!({ "container": null })));
     }
     agent.answers(MAKE, made('9'));
-    let harness = agent.boot_with(&TRIAL).await;
+    let harness = agent.boot_of(on_trial()).await;
     polled(&harness).await;
     harness
 }
@@ -360,7 +376,7 @@ async fn after_a_break_the_closed_steps_are_not_repeated_and_the_values_are_stil
     let unknown = Answer::Refuses("containers.failed.not_found", json!({}));
     agent.answers_next(WAIT, unknown);
     agent.answers(WAIT, made('9'));
-    let harness = agent.boot_on_with(database, &TRIAL).await;
+    let harness = agent.boot_on_of(database, on_trial()).await;
     ended(&harness, APPLY, "done").await;
     assert_eq!(agent.order(&OPS), [PULL, VOLUME, MAKE, MAKE, MAKE]);
     let made = agent.asked(MAKE);
@@ -642,7 +658,7 @@ async fn only_an_operation_that_moved_within_an_hour_goes_on() {
         let database = stopped_halfway(harness).await;
 
         let before = agent.asked(WAIT).len();
-        let harness = agent.boot_on_with(database, &TRIAL).await;
+        let harness = agent.boot_on_of(database, on_trial()).await;
         if state == "done" {
             asked_again(&agent, WAIT).await;
             harness.clock().advance(TimeDelta::minutes(20));

@@ -147,7 +147,7 @@ fn compare(old: &Facts, new: &Facts) -> Vec<Reason> {
     keys.into_iter()
         .filter_map(|key| {
             let (was, now) = (old.get(key), new.get(key));
-            if was.map(|fact| fact.value.expose()) == now.map(|fact| fact.value.expose()) {
+            if was.map(|fact| &fact.value) == now.map(|fact| &fact.value) {
                 return None;
             }
             if CONTENTS.contains(&key.0) && (was.is_none() || now.is_none()) {

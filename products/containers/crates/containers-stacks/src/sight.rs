@@ -1,0 +1,117 @@
+use std::collections::BTreeSet;
+
+use keel::prelude::*;
+use keel::sdk::serde_json::Map;
+use keel_containers_core::api::{Known, Present, Underway, known, stacks_underway};
+use keel_containers_servers::api::{STATE_CONNECTED, Server};
+
+use crate::spec::Whole;
+
+const NOT_CONNECTED: &str = "containers.server.error.not_connected";
+pub(crate) const IN_PROGRESS: &str = "containers.failed.in_progress";
+const FOREIGN: &str = "containers.stack.error.foreign";
+const TAKEN: &str = "containers.container.error.taken";
+const NETWORK_FOREIGN: &str = "containers.container.error.network_foreign";
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "ContainersStackMessage")]
+pub(crate) struct Message {
+    key: &'static str,
+    params: Map<String, Value>,
+}
+
+pub(crate) struct Sight {
+    is_connected: bool,
+    pub(crate) underway: Option<Underway>,
+    pub(crate) known: Known,
+}
+
+impl Message {
+    fn plain(key: &'static str) -> Self {
+        Self {
+            key,
+            params: Map::new(),
+        }
+    }
+
+    fn about(key: &'static str, name: &str) -> Self {
+        Self {
+            key,
+            params: Map::from_iter([("name".to_owned(), json!(name))]),
+        }
+    }
+}
+
+impl Sight {
+    pub(crate) async fn of<P>(
+        call: &Call<P>,
+        server: &Server,
+        stack: Option<&str>,
+    ) -> Result<Self> {
+        let underway = match stack {
+            Some(id) => underway(call, id).await?,
+            None => None,
+        };
+        Ok(Self {
+            is_connected: server.state == STATE_CONNECTED,
+            underway,
+            known: known(call, &server.id).await?,
+        })
+    }
+
+    pub(crate) fn members(&self, stack: &str) -> Vec<&Present> {
+        let containers = self.known.containers.iter();
+        containers.filter(|one| is_member(one, stack)).collect()
+    }
+
+    pub(crate) fn is_busy(&self, stack: &str) -> bool {
+        self.underway.is_some() || self.members(stack).iter().any(|one| one.is_busy)
+    }
+
+    pub(crate) fn blocked(&self, whole: &Whole<'_>) -> Vec<Message> {
+        let known = &self.known;
+        let volumes = whole.volumes.iter().map(|one| one.name.as_str());
+        let networks: BTreeSet<&str> = whole.networks.iter().map(|one| one.name.as_str()).collect();
+        let mut held = volumes.chain(networks.iter().copied());
+        let is_busy =
+            self.is_busy(whole.name) || held.any(|name| known.busy.iter().any(|busy| busy == name));
+        let services = whole.services.iter();
+        let names: BTreeSet<&str> = services.map(|one| one.container.as_str()).collect();
+        let mut taken = BTreeSet::new();
+        let mut is_foreign = false;
+        for one in &known.containers {
+            if one.project.as_deref() == Some(whole.name) {
+                is_foreign |= !one.is_own;
+            } else if names.contains(one.name.as_str()) {
+                taken.insert(one.name.as_str());
+            }
+        }
+        let others = known.networks.iter().filter(|(_, _, is_own)| !is_own);
+        let others = others.map(|(name, ..)| name.as_str());
+        let strange: BTreeSet<&str> = others.filter(|name| networks.contains(name)).collect();
+        let whole_set = [
+            (!self.is_connected).then(|| Message::plain(NOT_CONNECTED)),
+            is_busy.then(|| Message::plain(IN_PROGRESS)),
+            is_foreign.then(|| Message::about(FOREIGN, whole.name)),
+        ];
+        let taken = taken.into_iter().map(|name| Message::about(TAKEN, name));
+        let strange = strange.into_iter();
+        let strange = strange.map(|name| Message::about(NETWORK_FOREIGN, name));
+        whole_set
+            .into_iter()
+            .flatten()
+            .chain(taken)
+            .chain(strange)
+            .collect()
+    }
+}
+
+pub(crate) fn is_member(one: &Present, stack: &str) -> bool {
+    one.is_own && one.project.as_deref() == Some(stack)
+}
+
+pub(crate) async fn underway<P>(call: &Call<P>, stack: &str) -> Result<Option<Underway>> {
+    let mut underway = stacks_underway(call, &[stack.to_owned()]).await?;
+    Ok(underway.remove(stack))
+}
