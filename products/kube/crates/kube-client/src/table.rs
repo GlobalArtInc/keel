@@ -1,13 +1,15 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
+use reqwest::Method;
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::address::{Namespace, ObjectKind, ObjectName, Path, Scope, uid};
-use crate::client::{Client, Wire};
+use crate::client::{Call, Client, Wire};
 use crate::error::Error;
 use crate::model::{PageMeta, Texts};
+use crate::objects::Object;
 use crate::ownership::{POD_TEMPLATE_HASH, Parent, RawParent};
 use crate::pages::{METADATA, METADATA_KIND, Piece, Reader, next, present};
 use crate::text::{Room, clean};
@@ -142,6 +144,30 @@ impl Client {
         self.chosen(kind, scope, query, None).await
     }
 
+    pub async fn table_of(&self, object: &Object) -> Result<Table, Error> {
+        let kind = object.kind();
+        let mut reader = TableReader::of(kind, Vec::new());
+        let path = Path::of(kind, object.namespace())
+            .name(object.name())
+            .query("includeObject", "Metadata");
+        let call = Call::new(Method::GET, "get", path).accept(ONLY_TABLE);
+        let body = self.wire.answer(call).await?;
+        let mut rows = reader.read(&self.wire, &body)?.items;
+        rows.retain(|row| {
+            row.object.as_ref() == Some(object.name())
+                && row.namespace.as_ref() == object.namespace()
+                && row.uid == object.uid().unwrap_or_default()
+        });
+        if rows.len() != 1 {
+            return Err(Error::broken("the cluster answered with another object"));
+        }
+        Ok(Table {
+            columns: reader.columns,
+            rows,
+            cut: false,
+        })
+    }
+
     pub(crate) async fn chosen(
         &self,
         kind: &ObjectKind,
@@ -159,13 +185,7 @@ impl Client {
         if pods && !labels.contains(&POD_TEMPLATE_HASH) {
             labels.push(POD_TEMPLATE_HASH);
         }
-        let mut reader = TableReader {
-            namespaced: kind.is_namespaced(),
-            secret: kind.is_secret(),
-            only_names: false,
-            labels,
-            columns: Vec::new(),
-        };
+        let mut reader = TableReader::of(kind, labels);
         let found = self
             .wire
             .capped(
@@ -236,7 +256,17 @@ impl Reader for TableReader<'_> {
     }
 }
 
-impl TableReader<'_> {
+impl<'q> TableReader<'q> {
+    fn of(kind: &ObjectKind, labels: Vec<&'q str>) -> Self {
+        Self {
+            namespaced: kind.is_namespaced(),
+            secret: kind.is_secret(),
+            only_names: false,
+            labels,
+            columns: Vec::new(),
+        }
+    }
+
     fn places(&mut self, raw: Vec<RawColumn>) -> Vec<Option<usize>> {
         let sent: Vec<Column> = raw
             .into_iter()

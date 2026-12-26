@@ -307,6 +307,9 @@
       "way.kubeconfig": "Файл kubeconfig"
     },
     "config_map": {
+      "action": {
+        "open": "Открыть"
+      },
       "column": {
         "keys": "Ключи",
         "namespace": "Пространство имён"
@@ -314,6 +317,37 @@
       "empty": "Показывать нечего",
       "list": {
         "title": "Config Maps"
+      }
+    },
+    "deployment": {
+      "action": {
+        "restart": "Перезапустить",
+        "scale": "Изменить число подов"
+      },
+      "column": {
+        "changedAt": "Изменён",
+        "image": "Образ",
+        "manager": "Управляет",
+        "namespace": "Пространство имён",
+        "status": "Готовность"
+      },
+      "confirm": {
+        "restart": "Поды заменятся новыми в том порядке, который задан у нагрузки."
+      },
+      "empty": "Deployments пока нет",
+      "list": {
+        "title": "Deployments"
+      },
+      "manager": {
+        "argo": "Argo CD",
+        "flux": "Flux"
+      },
+      "status": {
+        "failed": "Сбой",
+        "progress": "Обновляется",
+        "ready": "Готово",
+        "stopped": "Выключено",
+        "unknown": "Неизвестно"
       }
     },
     "edit": {
@@ -327,6 +361,9 @@
       "scopeNamed": "В выбранных пространствах имён"
     },
     "ingress": {
+      "action": {
+        "open": "Открыть"
+      },
       "column": {
         "address": "Адрес",
         "class": "Класс",
@@ -341,19 +378,57 @@
     },
     "menu": {
       "all_clusters": "Все кластеры",
+      "all_workloads": "Все нагрузки",
       "cluster": "Кластер",
+      "config": "Настройки",
       "connect_cluster": "Подключить кластер",
       "edit_cluster": "Изменить {name}",
+      "helm": "Helm",
+      "network": "Сеть",
       "overview": "Обзор",
-      "title": "Kubernetes"
+      "title": "Kubernetes",
+      "workloads": "Нагрузки"
     },
     "object": {
+      "action": {
+        "kind": "С объектами этого вида Keel здесь этого не делает",
+        "read_only": "Этот токен может только читать",
+        "right": "У вашей учётной записи нет на это права",
+        "unread": "Объект не прочитан"
+      },
       "cut": "Прочитаны только первые {limit}. Чтобы увидеть остальные, выберите пространство имён",
       "error": {
         "address": "Такого адреса объекта нет",
-        "cluster": "Выберите кластер"
+        "cluster": "Выберите кластер",
+        "gone": "Такого объекта в кластере больше нет",
+        "no_log": "Журнал есть только у пода"
+      },
+      "fact": {
+        "cluster_address": "Адрес в кластере",
+        "external_name": "Ведёт на",
+        "ingress_class": "Класс",
+        "keys": "Ключей",
+        "node": "Узел",
+        "outside_address": "Адрес снаружи",
+        "pod_address": "Адрес пода",
+        "pods_ready": "Готовые поды",
+        "quality": "Класс обслуживания",
+        "restart_policy": "Перезапуск",
+        "selector": "Отбирает поды по",
+        "service_account": "Учётная запись службы",
+        "type": "Тип"
       },
       "missed": "Не показано: {kind}. {text}",
+      "page": {
+        "absent": {
+          "text": "Объекта с таким адресом в кластере нет. Возможно, его успели удалить",
+          "title": "Такого объекта нет"
+        },
+        "silent": {
+          "text": "{reason}. Чтобы повторить, откройте страницу снова",
+          "title": "Объект не прочитан"
+        }
+      },
       "refusal": {
         "absent": {
           "text": "В этом кластере таких объектов нет",
@@ -472,6 +547,63 @@
       "problemsOne": "Проблем: 1",
       "recheck": "Проверить снова",
       "title": "Обзор"
+    },
+    "pod": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "cpu": "CPU",
+        "memory": "Память",
+        "namespace": "Пространство имён",
+        "node": "Узел",
+        "owner": "Принадлежит",
+        "restarts": "Перезапуски",
+        "status": "Состояние"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Поды"
+      },
+      "not_ready": "Не готовы: {count}",
+      "status": {
+        "crashing": "Падает",
+        "failed": "Сбой",
+        "finished": "Завершён",
+        "image": "Образ не скачан",
+        "not_ready": "Не готов",
+        "out_of_memory": "Не хватило памяти",
+        "running": "Работает",
+        "starting": "Запускается",
+        "stopping": "Останавливается",
+        "unknown": "Неизвестно"
+      }
+    },
+    "service": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "address": "Адрес",
+        "namespace": "Пространство имён",
+        "pods": "Ведёт к",
+        "ports": "Порты",
+        "type": "Тип"
+      },
+      "count": {
+        "many": "Подов: {total}",
+        "one": "1 под",
+        "partial": "Готовы поды: {ready} из {total}"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Services"
+      },
+      "pods": {
+        "none": "Подов нет",
+        "partial": "Готовы не все",
+        "ready": "Готово"
+      }
     },
     "workload": {
       "action": {

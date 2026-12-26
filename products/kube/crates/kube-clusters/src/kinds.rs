@@ -1,8 +1,27 @@
 use keel::prelude::*;
 use keel_kube_client::Shape;
 
-use crate::namespaces;
-use crate::object_list::{self, Reader, Reads};
+use crate::object_list::{self, Own, Reader, Reads};
+use crate::pod_list::{self, Pods};
+use crate::service_list::{self, Services};
+use crate::{namespaces, workloads};
+
+const BRANCHES: [(&str, &str, &str, i32); 4] = [
+    (
+        "kube/resources/workloads",
+        "kube.menu.workloads",
+        "boxes",
+        50,
+    ),
+    (
+        "kube/resources/config",
+        "kube.menu.config",
+        "sliders-horizontal",
+        60,
+    ),
+    ("kube/resources/network", "kube.menu.network", "network", 70),
+    ("kube/resources/helm", "kube.menu.helm", "package", 90),
+];
 
 pub struct OwnColumn {
     pub key: &'static str,
@@ -16,15 +35,33 @@ pub struct Section {
     pub order: i32,
     pub kinds: &'static [&'static str],
     pub columns: &'static [OwnColumn],
+    pub(crate) own: Option<&'static dyn Own>,
 }
 
 pub static SECTIONS: &[Section] = &[
+    Section {
+        function: "kube.pod.list",
+        path: "kube/resources/workloads/pods",
+        order: 20,
+        kinds: &["pod"],
+        columns: pod_list::COLUMNS,
+        own: Some(&Pods),
+    },
     Section {
         function: "kube.config_map.list",
         path: "kube/resources/config/config-maps",
         order: 10,
         kinds: &["config_map"],
         columns: &[column("keys", "Data", Shape::Number)],
+        own: None,
+    },
+    Section {
+        function: "kube.service.list",
+        path: "kube/resources/network/services",
+        order: 10,
+        kinds: &["service"],
+        columns: service_list::COLUMNS,
+        own: Some(&Services),
     },
     Section {
         function: "kube.ingress.list",
@@ -37,11 +74,16 @@ pub static SECTIONS: &[Section] = &[
             column("address", "Address", Shape::Text),
             column("ports", "Ports", Shape::Text),
         ],
+        own: None,
     },
 ];
 
 const fn column(key: &'static str, from: &'static str, shape: Shape) -> OwnColumn {
     OwnColumn { key, from, shape }
+}
+
+pub(crate) const fn told(key: &'static str, shape: Shape) -> OwnColumn {
+    column(key, "", shape)
 }
 
 impl Section {
@@ -54,14 +96,31 @@ impl Section {
             section: self.function,
             kinds: self.kinds,
             columns: self.columns,
+            own: self.own,
         }
     }
 }
 
 pub(crate) fn register(r: &mut Registrar, reader: &Reader) {
-    for section in SECTIONS {
-        r.function(object_list::list(section, reader.clone()));
+    for (path, label, icon, order) in BRANCHES {
+        r.section(MenuSection::new(path, label, icon).order(order));
     }
+    for section in SECTIONS {
+        r.function(object_list::list(section, reader.clone()))
+            .menu(MenuNode::new(section.path, section.function).order(section.order));
+    }
+    r.menu(
+        MenuNode::new("kube/resources/workloads/all", workloads::LIST)
+            .label("kube.menu.all_workloads")
+            .order(10),
+    )
+    .menu(
+        MenuNode::new(
+            "kube/resources/workloads/deployments",
+            workloads::DEPLOYMENTS,
+        )
+        .order(30),
+    );
     r.function(namespaces::options(reader.clone()))
         .permission("kube.object.read", &[])
         .permission("kube.object.edit", &[])
@@ -83,7 +142,9 @@ mod tests {
             assert!(places.insert(section.function), "{}", section.function);
             assert!(places.insert(section.path), "{}", section.path);
             assert_eq!(section.function, format!("{}.list", section.entity()));
-            assert!(section.path.starts_with("kube/resources/") && section.order > 0);
+            let branch = section.path.rsplit_once('/').map(|(branch, _)| branch);
+            assert!(BRANCHES.iter().any(|(path, ..)| Some(*path) == branch));
+            assert!(section.order > 0);
             assert!(!section.kinds.is_empty());
             for kind in section.kinds {
                 let entry = catalog::by_id(kind).expect("a kind of the catalogue");

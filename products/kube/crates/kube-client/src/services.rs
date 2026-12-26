@@ -5,13 +5,15 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::Value;
 
-use crate::address::{Namespace, ObjectName, Path, Resource, Scope};
+use crate::address::{Name, Namespace, ObjectKind, ObjectName, Path, Resource, Scope};
 use crate::client::Client;
 use crate::error::Error;
+use crate::objects::Object;
 use crate::pages::Objects;
 use crate::table::{Head, RawHead};
 use crate::text::Room;
 
+const SERVICE: ObjectKind = ObjectKind::new("", "v1", "services", "Service", true);
 const SERVICES: Resource = Resource::new("", "v1", "services");
 const SLICES: Resource = Resource::new("discovery.k8s.io", "v1", "endpointslices");
 const SERVICE_NAME: &str = "kubernetes.io/service-name";
@@ -59,8 +61,24 @@ pub struct ServicePods {
     pub total: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServicePod {
+    pub name: String,
+    pub ready: bool,
+    pub node: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Endpoints(BTreeMap<(Namespace, ObjectName), ServicePods>);
+pub struct Endpoints(BTreeMap<Place, ServicePods>);
+
+type Place = (Namespace, ObjectName);
+type Behind = BTreeMap<Place, BTreeMap<String, Seat>>;
+
+#[derive(Default)]
+struct Seat {
+    ready: bool,
+    node: Option<String>,
+}
 
 #[derive(Deserialize)]
 struct RawService {
@@ -121,6 +139,7 @@ struct RawSlice {
 #[serde(rename_all = "camelCase")]
 struct RawEndpoint {
     conditions: Option<RawConditions>,
+    node_name: Option<String>,
     target_ref: Option<RawTarget>,
 }
 
@@ -136,8 +155,8 @@ struct RawTarget {
 }
 
 struct Slice {
-    service: Option<(Namespace, ObjectName)>,
-    pods: Vec<(String, bool)>,
+    service: Option<Place>,
+    pods: Vec<(String, Seat)>,
 }
 
 impl Client {
@@ -158,11 +177,38 @@ impl Client {
     }
 
     pub async fn endpoints(&self, scope: &Scope) -> Result<Endpoints, Error> {
+        Ok(Endpoints::of(self.behind(scope, SERVICE_NAME).await?))
+    }
+
+    pub async fn service_pods(&self, service: &Object) -> Result<Option<Vec<ServicePod>>, Error> {
+        let Some(namespace) = service.namespace().filter(|_| *service.kind() == SERVICE) else {
+            return Err(Error::invalid("kind", "the object is not a service"));
+        };
+        let spec = Option::<RawSpec>::deserialize(&service.value()["spec"])
+            .map_err(|_| Error::broken("the service cannot be read"))?;
+        if !spec.is_some_and(|spec| spec.selects()) {
+            return Ok(None);
+        }
+        let name = Name::parse(service.name().as_str())?;
+        let scope = Scope::Named([namespace.clone()].into());
+        let mut behind = self
+            .behind(&scope, &format!("{SERVICE_NAME}={name}"))
+            .await?;
+        let place = (namespace.clone(), service.name().clone());
+        let pods = behind.remove(&place).unwrap_or_default();
+        Ok(Some(
+            pods.into_iter()
+                .map(|(name, Seat { ready, node })| ServicePod { name, ready, node })
+                .collect(),
+        ))
+    }
+
+    async fn behind(&self, scope: &Scope, selector: &str) -> Result<Behind, Error> {
         let found = self
             .wire
             .capped(
                 &scope.places(),
-                |namespace| Path::of(SLICES, namespace).query("labelSelector", SERVICE_NAME),
+                |namespace| Path::of(SLICES, namespace).query("labelSelector", selector),
                 &mut Objects(RawSlice::read),
                 usize::MAX,
             )
@@ -170,27 +216,34 @@ impl Client {
         if found.cut {
             return Err(Error::TooLarge);
         }
-        Ok(Endpoints::of(found.items))
+        Ok(merged(found.items))
     }
 }
 
-impl Endpoints {
-    fn of(slices: Vec<Slice>) -> Self {
-        let mut seen: BTreeMap<_, BTreeMap<String, bool>> = BTreeMap::new();
-        for slice in slices {
-            let Some(service) = slice.service else {
-                continue;
-            };
-            let pods = seen.entry(service).or_default();
-            for (pod, ready) in slice.pods {
-                *pods.entry(pod).or_default() |= ready;
-            }
+fn merged(slices: Vec<Slice>) -> Behind {
+    let mut behind = Behind::new();
+    for slice in slices {
+        let Some(service) = slice.service else {
+            continue;
+        };
+        let pods = behind.entry(service).or_default();
+        for (pod, seat) in slice.pods {
+            let own = pods.entry(pod).or_default();
+            own.ready |= seat.ready;
+            own.node = own.node.take().or(seat.node);
         }
+    }
+    behind
+}
+
+impl Endpoints {
+    fn of(behind: Behind) -> Self {
         Self(
-            seen.into_iter()
+            behind
+                .into_iter()
                 .map(|(service, pods)| {
                     let count = ServicePods {
-                        ready: pods.values().filter(|ready| **ready).count(),
+                        ready: pods.values().filter(|pod| pod.ready).count(),
                         total: pods.len(),
                     };
                     (service, count)
@@ -223,8 +276,11 @@ impl RawSlice {
             .filter_map(|endpoint| {
                 let ready = endpoint.conditions.and_then(|conditions| conditions.ready);
                 let target = endpoint.target_ref?;
-                (target.kind.as_deref() == Some("Pod"))
-                    .then_some((target.name?, ready != Some(false)))
+                let seat = Seat {
+                    ready: ready != Some(false),
+                    node: endpoint.node_name,
+                };
+                (target.kind.as_deref() == Some("Pod")).then_some((target.name?, seat))
             })
             .collect();
         Slice {
@@ -234,9 +290,18 @@ impl RawSlice {
     }
 }
 
+impl RawSpec {
+    fn selects(&self) -> bool {
+        let chosen = self.selector.as_ref();
+        self.r#type.as_deref() != Some(EXTERNAL_NAME)
+            && chosen.is_some_and(|selector| !selector.is_empty())
+    }
+}
+
 impl RawService {
     fn read(self) -> Service {
         let spec = self.spec.unwrap_or_default();
+        let selects = spec.selects();
         let Head {
             uid,
             name,
@@ -289,7 +354,7 @@ impl RawService {
             .collect();
         Service {
             cut: cut || room.cut || ports.len() < sent,
-            selects: !external && spec.selector.is_some_and(|selector| !selector.is_empty()),
+            selects,
             uid,
             name,
             object,

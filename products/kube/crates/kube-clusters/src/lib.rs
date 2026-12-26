@@ -11,13 +11,19 @@ mod given;
 mod kinds;
 mod lanes;
 mod load;
+mod log_tail;
 mod namespaces;
+mod object_facts;
 mod object_list;
+mod object_page;
 mod object_place;
+mod pod_list;
+mod pod_log;
 mod poll;
 mod probe;
 mod recheck;
 mod rights;
+mod service_list;
 mod snapshot;
 mod snapshots;
 mod store;
@@ -92,6 +98,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(cluster_page::overview())
         .function(load::get())
         .function(workloads::list())
+        .function(workloads::deployments())
         .function(workloads::namespaces())
         .function(workload_page::get())
         .function(workload_actions::restart(&lanes))
@@ -126,15 +133,12 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .icon("layout-dashboard")
                 .order(10),
         )
-        .menu(
-            MenuNode::new("kube/resources/workloads", "kube.workload.list")
-                .icon("boxes")
-                .order(50),
-        )
         .contribute(component::definition())
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"));
     workload_log::register(r);
+    object_page::register(r);
+    pod_log::register(r);
     kinds::register(r, &reader);
     rights::register(r);
     Ok(())

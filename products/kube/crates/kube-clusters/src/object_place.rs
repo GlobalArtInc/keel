@@ -153,6 +153,10 @@ impl fmt::Display for ObjectRow {
     }
 }
 
+pub(crate) fn chosen_cluster(scope: &Map<String, Value>) -> Result<String> {
+    scoped_cluster(scope).ok_or_else(|| KeelError::validation(ERROR_CLUSTER).field("scope.cluster"))
+}
+
 fn misplaced(field: &str) -> KeelError {
     KeelError::validation(ERROR_ADDRESS).field(field)
 }
@@ -251,8 +255,7 @@ impl Gate {
     }
 
     pub(crate) async fn chosen(db: &Db, scope: &Map<String, Value>) -> Result<Option<(Id, Self)>> {
-        let given = scoped_cluster(scope)
-            .ok_or_else(|| KeelError::validation(ERROR_CLUSTER).field("scope.cluster"))?;
+        let given = chosen_cluster(scope)?;
         let Ok(cluster) = given.parse::<Id>() else {
             return Ok(None);
         };

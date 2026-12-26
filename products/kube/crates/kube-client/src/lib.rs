@@ -42,7 +42,7 @@ pub use model::{
 };
 pub use objects::{Manager, Object, owners};
 pub use secrets::{ReleaseEntry, Secret, SecretEntry};
-pub use services::{Endpoints, Service, ServicePods, ServicePort, Services};
+pub use services::{Endpoints, Service, ServicePod, ServicePods, ServicePort, Services};
 pub use source::Source;
 pub use table::{Cell, Column, Row, Shape, Table, TableQuery};
 pub use text::clean;

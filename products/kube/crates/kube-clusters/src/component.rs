@@ -8,7 +8,7 @@ pub(crate) fn definition() -> ComponentDef {
     ComponentDef::new("kube.cluster", "kube.cluster.component.title")
         .icon("cloud")
         .order(60)
-        .covers(["kube.workload", "kube.namespace"])
+        .covers(["kube.workload", "kube.deployment", "kube.namespace"])
         .covers(SECTIONS.iter().map(Section::entity))
         .facts(facts)
 }

@@ -16,10 +16,12 @@ use crate::support::{PRODUCTION, attach, data, execute, names, seeded};
 const CONFIG_MAPS: &str = "kube.config_map.list";
 const INGRESSES: &str = "kube.ingress.list";
 const NAMESPACES: &str = "kube.namespace.options";
+const PODS: &str = "kube.pod.list";
+const SERVICES: &str = "kube.service.list";
 const PATH: &str = "/api/v1/configmaps";
 const PLACES: [&str; 4] = ["shop", "front", "back", "kube-system"];
 
-fn table(columns: &[&str], rows: &[Value], next: &str) -> Answer {
+pub(crate) fn table(columns: &[&str], rows: &[Value], next: &str) -> Answer {
     let columns: Vec<Value> = columns.iter().map(|name| json!({ "name": name })).collect();
     Answer::Json(
         200,
@@ -32,7 +34,7 @@ fn table(columns: &[&str], rows: &[Value], next: &str) -> Answer {
     )
 }
 
-fn row(namespace: &str, name: &str, cells: Value) -> Value {
+pub(crate) fn row(namespace: &str, name: &str, cells: Value) -> Value {
     json!({
         "cells": cells,
         "object": { "metadata": {
@@ -81,21 +83,21 @@ async fn asked(harness: &Harness, function: &str, mut params: Value) -> Reply {
     harness.call(Who::Admin, function, params).await
 }
 
-async fn list(harness: &Harness, function: &str, params: Value) -> Value {
+pub(crate) async fn list(harness: &Harness, function: &str, params: Value) -> Value {
     data(&asked(harness, function, params).await).clone()
 }
 
-fn rows(page: &Value) -> &[Value] {
+pub(crate) fn rows(page: &Value) -> &[Value] {
     page["data"].as_array().expect("the rows")
 }
 
-fn paths(fake: &Fake) -> Vec<String> {
+pub(crate) fn paths(fake: &Fake) -> Vec<String> {
     let mut paths: Vec<String> = fake.seen().into_iter().map(|seen| seen.path).collect();
     paths.sort();
     paths
 }
 
-fn words(harness: &Harness, key: &str, params: &Value) -> String {
+pub(crate) fn words(harness: &Harness, key: &str, params: &Value) -> String {
     harness
         .registry()
         .services()
@@ -366,7 +368,7 @@ async fn a_list_needs_an_admin_and_a_cluster_and_closes_with_the_clusters() {
     attach(&harness, &fake, "view", "null").await;
     let code = |reply: &Reply| reply.error().map(|error| error.code);
 
-    for function in [CONFIG_MAPS, INGRESSES, NAMESPACES] {
+    for function in [CONFIG_MAPS, INGRESSES, PODS, SERVICES, NAMESPACES] {
         let bare = harness.call(Who::Admin, function, json!({})).await;
         assert_eq!(code(&bare), Some(ErrorCode::Validation), "{function}");
         for unknown in [json!("00000000000000000000000009"), json!("../1"), json!(7)] {
@@ -381,7 +383,7 @@ async fn a_list_needs_an_admin_and_a_cluster_and_closes_with_the_clusters() {
     }
     let off = json!({ "ids": ["kube.cluster"] });
     data(&harness.call(Who::Admin, "keel.component.off", off).await);
-    for function in [CONFIG_MAPS, INGRESSES, NAMESPACES] {
+    for function in [CONFIG_MAPS, INGRESSES, PODS, SERVICES, NAMESPACES] {
         let closed = asked(&harness, function, json!({})).await;
         let key = closed.error().map(|error| error.key.as_str());
         assert_eq!(key, Some("keel.error.component_off"), "{function}");

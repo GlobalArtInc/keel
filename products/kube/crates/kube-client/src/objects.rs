@@ -8,7 +8,8 @@ use serde_json::{Map, Value, json};
 use crate::address::{Name, Namespace, ObjectKind, ObjectName, Path};
 use crate::client::{Call, Client, FIELD_MANAGER, JSON};
 use crate::error::Error;
-use crate::model::Kind;
+use crate::model::{Kind, Texts};
+use crate::ownership::{self, Owner, Parent, RawParent};
 
 pub struct Object {
     kind: ObjectKind,
@@ -155,6 +156,26 @@ impl Object {
             .pointer("/metadata/resourceVersion")
             .and_then(Value::as_str)
             .filter(|version| !version.is_empty())
+    }
+
+    pub fn owner(&self) -> Result<Option<Parent>, Error> {
+        let raw = &self.value["metadata"]["ownerReferences"];
+        let raw = Option::<Vec<RawParent>>::deserialize(raw)
+            .map_err(|_| Error::broken("the owners of the object cannot be read"))?;
+        Ok(Parent::read(raw))
+    }
+
+    pub fn marked(&self) -> Option<Owner> {
+        ownership::marked(&self.texts("labels"), &self.texts("annotations"))
+    }
+
+    fn texts(&self, part: &str) -> Texts {
+        self.value["metadata"][part]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
+            .collect()
     }
 }
 
