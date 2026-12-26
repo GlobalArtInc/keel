@@ -608,9 +608,11 @@ Keel keeps a list of chart repositories for the whole installation: at most 20, 
 address and, if the repository is closed, a login. A repository is an `index.yaml` over https; the
 kind `oci` is reserved and refused for now. The password is sealed like the other secrets of the
 panel, never returned and not written to the audit. A change of the host or the port asks for it
-again, and a change of the address, the login or the password forgets the ETag.
+again, and a change of the address, the login or the password forgets the ETag. A change of the
+address deletes the charts read from the former one in the same transaction.
 
-The address is `https://`, without a login, a query or a fragment. Loopback, link-local and metadata
+The address is `https://`, without a login, a query or a fragment. A login typed into it is refused
+with a word about the fields it belongs to, and the audit keeps the address without it. Loopback, link-local and metadata
 addresses are closed, private networks are open. This is judged when the repository is saved and
 again on every download and redirect, by the addresses the name leads to at that moment. A
 repository that does not answer when it is saved is saved, and its state says why it was not read.
@@ -624,7 +626,7 @@ versions of each, 100,000 versions in all, and says when something was left out.
 
 The new charts replace the former ones in one transaction. An error writes a code into `error` and
 leaves the former charts, which the lists then say. What was read for a repository that has meanwhile
-been deleted, or whose address or login has changed, is thrown away. A process that stops in the
+been deleted, or whose address, login or ETag has changed, is thrown away. A process that stops in the
 middle leaves the repository in the queue, and the next start reads it.
 
 The text of an index is foreign: names, descriptions and versions are cleaned and cut, a home page is

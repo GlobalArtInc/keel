@@ -6,9 +6,9 @@ use keel::sdk::sea_orm::{
 use keel::sdk::system::SecretCipher;
 use keel_registry::{FileFault, Invalid, Login};
 
-use crate::address::{Address, URL_MAX};
+use crate::address::{Address, URL_MAX, Unfit};
 use crate::api::{ChartFiles, Network};
-use crate::entity::repository;
+use crate::entity::{chart, repository};
 use crate::keep::unsealed;
 use crate::reader::Reader;
 
@@ -24,6 +24,7 @@ const ERROR_NAME: &str = "kube.chart.repository.error.name";
 const ERROR_NAME_TAKEN: &str = "kube.chart.repository.error.name_taken";
 const ERROR_OCI: &str = "kube.chart.repository.error.oci";
 const ERROR_URL: &str = "kube.chart.repository.error.url";
+const ERROR_CREDENTIALS: &str = "kube.chart.repository.error.credentials";
 const ERROR_URL_TAKEN: &str = "kube.chart.repository.error.url_taken";
 const ERROR_FORBIDDEN: &str = "kube.chart.repository.error.forbidden";
 const ERROR_LOGIN: &str = "kube.chart.repository.error.login";
@@ -60,7 +61,7 @@ struct RepositoryCreate {
     #[schemars(length(min = 1, max = NAME_MAX))]
     name: String,
     kind: RepositoryKind,
-    #[schemars(length(min = 1, max = URL_MAX), extend("x-ui" = json!({ "placeholder": "kube.chart.repository.placeholder.url", "help": "kube.chart.repository.help.url" })))]
+    #[schemars(url, length(min = 1, max = URL_MAX), extend("x-ui" = json!({ "placeholder": "kube.chart.repository.placeholder.url", "help": "kube.chart.repository.help.url" })))]
     url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = LOGIN_MAX), extend("x-ui" = json!({ "help": "kube.chart.repository.help.login" })))]
@@ -78,7 +79,7 @@ struct RepositoryEdit {
     id: String,
     #[schemars(length(min = 1, max = NAME_MAX))]
     name: String,
-    #[schemars(length(min = 1, max = URL_MAX), extend("x-ui" = json!({ "placeholder": "kube.chart.repository.placeholder.url", "help": "kube.chart.repository.help.url" })))]
+    #[schemars(url, length(min = 1, max = URL_MAX), extend("x-ui" = json!({ "placeholder": "kube.chart.repository.placeholder.url", "help": "kube.chart.repository.help.url" })))]
     url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = LOGIN_MAX), extend("x-ui" = json!({ "help": "kube.chart.repository.help.login" })))]
@@ -177,7 +178,7 @@ impl<'a> Wanted<'a> {
         };
         let retype = || KeelError::validation(ERROR_RETYPE).field("password");
         let is_same_place =
-            Address::parse(&row.url).is_some_and(|former| former.origin() == self.address.origin());
+            Address::parse(&row.url).is_ok_and(|former| former.origin() == self.address.origin());
         if !is_same_place {
             return Err(retype());
         }
@@ -287,7 +288,8 @@ pub(crate) fn edit() -> FunctionDef {
             refuse_taken(tx, &wanted, Some(&current.id)).await?;
             let cipher = call.require::<dyn SecretCipher>()?;
             let sealed = wanted.sealed_or_kept(&current, cipher.as_ref())?;
-            let is_moved = current.url != wanted.address.as_str()
+            let is_elsewhere = current.url != wanted.address.as_str();
+            let is_moved = is_elsewhere
                 || current.login.as_deref() != wanted.login
                 || current.password_sealed != sealed;
             let now = call.require::<dyn Clock>()?.now();
@@ -304,6 +306,15 @@ pub(crate) fn edit() -> FunctionDef {
                 row.error = Set(None);
                 row.queued_at = Set(Some(now));
                 wake_after(&call)?;
+            }
+            if is_elsewhere {
+                chart::Entity::delete_many()
+                    .filter(chart::Column::RepositoryId.eq(id.as_str()))
+                    .exec(tx)
+                    .await?;
+                row.charts = Set(0);
+                row.is_cut = Set(false);
+                row.read_at = Set(None);
             }
             row.update(tx).await?;
             call.emit(EDIT, &json!({}))?;
@@ -357,7 +368,13 @@ fn wake_after<P>(call: &Call<P>) -> Result<()> {
 }
 
 fn address_in(url: &str) -> Result<Address> {
-    Address::parse(url).ok_or_else(|| KeelError::validation(ERROR_URL).field("url"))
+    Address::parse(url).map_err(|unfit| {
+        let key = match unfit {
+            Unfit::Shape => ERROR_URL,
+            Unfit::Login => ERROR_CREDENTIALS,
+        };
+        KeelError::validation(key).field("url")
+    })
 }
 
 fn not_yet() -> KeelError {
@@ -412,6 +429,7 @@ mod tests {
                 ERROR_NAME_TAKEN,
                 ERROR_OCI,
                 ERROR_URL,
+                ERROR_CREDENTIALS,
                 ERROR_URL_TAKEN,
                 ERROR_FORBIDDEN,
                 ERROR_LOGIN,

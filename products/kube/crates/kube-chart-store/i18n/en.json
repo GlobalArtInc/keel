@@ -68,6 +68,7 @@
         },
         "empty": "No repositories",
         "error": {
+          "credentials": "Take the login and the password out of the address: they have fields of their own",
           "forbidden": "Keel never connects to this address",
           "full": "There are already {limit} repositories, and Keel keeps no more. Delete one first",
           "login": "Enter the login, without a colon",

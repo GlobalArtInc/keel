@@ -44,6 +44,7 @@ static LIBRARIAN: ModuleDef = ModuleDef {
 enum Kept {
     Index(String),
     Held(String),
+    HeldSame,
     Same,
     Fault(FileFault),
 }
@@ -97,6 +98,10 @@ impl ChartFiles for Shelf {
             Some(Kept::Held(text)) => {
                 GATE.acquire().await.expect("the gate").forget();
                 text
+            }
+            Some(Kept::HeldSame) => {
+                GATE.acquire().await.expect("the gate").forget();
+                return Ok(Fetched::NotModified);
             }
             Some(Kept::Same) => return Ok(Fetched::NotModified),
             Some(Kept::Fault(fault)) => return Err(fault),
@@ -260,7 +265,7 @@ async fn a_repository_is_read_when_it_is_added_and_only_it_is_told_the_password(
 async fn what_a_repository_may_not_be_is_said_by_its_field() {
     let harness = shelved().await;
     let url = "https://refused.example.com";
-    added(&harness, "known", url, index(&[])).await;
+    let known = added(&harness, "known", url, index(&[])).await;
     let with = |changes: Value| {
         let mut params = opened("other", "https://other.example.com");
         for (name, value) in changes.as_object().expect("an object") {
@@ -279,10 +284,6 @@ async fn what_a_repository_may_not_be_is_said_by_its_field() {
             json!({ "url": "http://other.example.com" }),
             at("url", "url"),
         ),
-        (
-            json!({ "url": "https://ci:key@other.example.com" }),
-            at("url", "url"),
-        ),
         (json!({ "url": format!("{url}/") }), at("url", "url_taken")),
         (
             json!({ "url": "https://closed.example.com" }),
@@ -298,6 +299,25 @@ async fn what_a_repository_may_not_be_is_said_by_its_field() {
         let answer = refused(&harness, CREATE, with(changes.clone())).await;
         assert_eq!(answer, expected, "{changes}");
     }
+    for url in [
+        format!("https://ci:{PASSWORD}@other.example.com"),
+        format!("https://ci:{PASSWORD}/#@other.example.com"),
+        format!("ci:{PASSWORD}@other.example.com"),
+    ] {
+        let edited = json!({ "id": known, "name": "known", "url": url });
+        for (func, params) in [(CREATE, with(json!({ "url": url }))), (EDIT, edited)] {
+            assert_eq!(
+                refused(&harness, func, params).await,
+                at("url", "credentials")
+            );
+        }
+    }
+    let audited = format!("{:?}", journal());
+    assert!(
+        audited.contains("https://***@other.example.com"),
+        "{audited}"
+    );
+    assert!(!audited.contains(PASSWORD), "{audited}");
     saved(
         &harness,
         CREATE,
@@ -435,6 +455,42 @@ async fn what_comes_for_a_deleted_or_a_moved_repository_is_not_written() {
     settled(&harness).await;
     assert_eq!(standing(&harness).await, ["moved|ready|-|1"]);
     assert_eq!(stored(&harness).await, ["new|1.0.0|1"]);
+
+    keeps(&new, Kept::HeldSame);
+    saved(&harness, REFRESH, json!({ "id": id })).await;
+    eventually("the third one is asked", async || asked(&new).len() == 2).await;
+    for url in [&left, &new] {
+        let params = json!({ "id": id, "name": "moved", "url": url });
+        saved(&harness, EDIT, params).await;
+    }
+    keeps(&new, index(&[("new", &["1.0.0"])]));
+    GATE.add_permits(1);
+    settled(&harness).await;
+    assert_eq!(standing(&harness).await, ["moved|ready|-|1"]);
+    assert_eq!(stored(&harness).await, ["new|1.0.0|1"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn another_address_drops_the_former_charts_at_once_and_another_login_keeps_them() {
+    let harness = shelved().await;
+    let url = "https://dropped.example.com/a";
+    let id = added(&harness, "dropped", url, index(&[("shop", &["1.0.0"])])).await;
+    keeps(url, Kept::Fault(FileFault::LoginWrong));
+    let given =
+        json!({ "id": id, "name": "dropped", "url": url, "login": "ci", "password": PASSWORD });
+    saved(&harness, EDIT, given).await;
+    settled(&harness).await;
+    assert_eq!(standing(&harness).await, ["dropped|error|login_wrong|1"]);
+    assert_eq!(stored(&harness).await, ["shop|1.0.0|1"]);
+
+    let elsewhere = "https://dropped.example.com/b";
+    keeps(elsewhere, Kept::Fault(FileFault::NotFound));
+    let given = json!({ "id": id, "name": "dropped", "url": elsewhere });
+    saved(&harness, EDIT, given).await;
+    assert_eq!(stored(&harness).await, Vec::<String>::new());
+    settled(&harness).await;
+    assert_eq!(standing(&harness).await, ["dropped|error|not_found|0"]);
     harness.finish().await;
 }
 

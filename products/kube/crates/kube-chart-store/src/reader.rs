@@ -147,7 +147,7 @@ impl Attached {
         if row.kind != INDEX {
             return Outcome::Failed(reason::UNSUPPORTED);
         }
-        let Some(address) = Address::parse(&row.url) else {
+        let Ok(address) = Address::parse(&row.url) else {
             return Outcome::Failed(reason::ADDRESS);
         };
         let Some(login) = login_of(self.cipher.as_ref(), row) else {
@@ -251,6 +251,7 @@ fn is_as_asked(current: &repository::Model, asked: &repository::Model) -> bool {
     current.url == asked.url
         && current.login == asked.login
         && current.password_sealed == asked.password_sealed
+        && current.etag == asked.etag
 }
 
 async fn replace<C: ConnectionTrait>(tx: &C, repository: &str, index: Index) -> Result<()> {
