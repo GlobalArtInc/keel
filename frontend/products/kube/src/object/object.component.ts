@@ -24,8 +24,6 @@ import {
   KEEL_WORKSPACE,
   KeelActionRunner,
   KeelNavigation,
-  RETRY_KEY,
-  describeError,
   injectKeelViewContext,
   invalidations,
   keyOf,
@@ -33,10 +31,6 @@ import {
 import {
   PhxBannerComponent,
   PhxButtonComponent,
-  PhxEmptyComponent,
-  PhxErrorComponent,
-  PhxLoaderComponent,
-  PhxNotFoundComponent,
   PhxPageHeaderComponent,
   PhxConfirmService,
   PhxPanelComponent,
@@ -44,19 +38,21 @@ import {
   PhxTabGroupComponent,
   type PhxIconName,
 } from '@globalart/phoenix-ui';
-import { CLUSTER_EDIT, KEYS as CLUSTER_KEYS, type Missing } from '../cluster/cluster';
-import { KubeUnavailableComponent } from '../cluster/unavailable.component';
-import { CLUSTER_RIGHTS } from '../rights/rights';
 import { callErrorOf } from '../shared/call';
-import { KubeEventTableComponent } from '../shared/event-table.component';
+import { KubeEventsPanelComponent } from '../shared/events-panel.component';
+import { keptPage, lostRefusal } from '../shared/held';
+import { KubeNoticesComponent } from '../shared/notices.component';
+import { KubePendingComponent } from '../shared/pending.component';
 import { Reader } from '../shared/reader';
+import { KubeRefusalComponent } from '../shared/refusal.component';
+import { replaceScreen } from '../shared/replace';
 import { mainContainer } from '../workload/format';
 import { KubeLogsComponent } from '../workload/logs.component';
 import { KEYS, LOST_ERROR, type LogChoice, type LogPod } from '../workload/workload';
 import { YAML_KEYS, YAML_TARGET, type YamlManager } from '../workload/yaml';
 import { KubeYamlComponent } from '../workload/yaml.component';
 import { KubeYamlStore } from '../workload/yaml.store';
-import { ageText, eventRows, missingPart } from './format';
+import { ageText, eventRows, missingPart, missingText, placeText } from './format';
 import {
   DELETE_ACTION,
   KIND_REASON,
@@ -78,11 +74,6 @@ import { KubeObjectOverviewComponent } from './overview.component';
 export type ObjectTab = 'overview' | 'yaml' | 'events' | 'logs';
 
 const BROKEN_KEYS: readonly string[] = [LOST_ERROR, 'keel.error.unavailable'];
-const SHORT_PARTS: Readonly<Record<Missing, string>> = {
-  denied: CLUSTER_KEYS.deniedShort,
-  unread: CLUSTER_KEYS.unread,
-  silent: CLUSTER_KEYS.silentPart,
-};
 
 interface TabEntry {
   id: ObjectTab;
@@ -109,17 +100,15 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
   selector: 'keel-kube-object',
   imports: [
     NgTemplateOutlet,
-    KubeEventTableComponent,
+    KubeEventsPanelComponent,
     KubeLogsComponent,
+    KubeNoticesComponent,
     KubeObjectOverviewComponent,
-    KubeUnavailableComponent,
+    KubePendingComponent,
+    KubeRefusalComponent,
     KubeYamlComponent,
     PhxBannerComponent,
     PhxButtonComponent,
-    PhxEmptyComponent,
-    PhxErrorComponent,
-    PhxLoaderComponent,
-    PhxNotFoundComponent,
     PhxPageHeaderComponent,
     PhxPanelComponent,
     PhxTabComponent,
@@ -138,37 +127,13 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
       @if (page.refusal; as refusal) {
         <div class="page">
           <ng-container *ngTemplateOutlet="header" />
-          @if (failed(); as error) {
-            <phx-banner class="failed" status="danger" role="alert">{{
-              describe(error)
-            }}</phx-banner>
-          }
-          <phx-empty
-            class="refusal"
-            [attr.data-reason]="refusal.reason"
-            [title]="refusal.title"
-            [text]="refusal.text"
-            [headingLevel]="2"
-          >
-            @if (refusal.reason === 'outdated' && screens().has(rightsScreen)) {
-              <button phxButton="primary" type="button" class="update-rights" (click)="rights()">
-                {{ t(keys.updateRights) }}
-              </button>
-            }
-            @if (
-              (refusal.reason === 'secrets_off' || refusal.reason === 'outside') &&
-              screens().has(editScreen)
-            ) {
-              <button phxButton="primary" type="button" class="edit-cluster" (click)="edit()">
-                {{ t(keys.editCluster) }}
-              </button>
-            }
-            @if (refusal.reason === 'silent') {
-              <button phxButton="primary" type="button" class="retry" (click)="load()">
-                {{ t(retry) }}
-              </button>
-            }
-          </phx-empty>
+          <keel-kube-notices [failed]="failed()" />
+          <keel-kube-refusal
+            [refusal]="refusal"
+            [cluster]="page.cluster.id"
+            [screens]="screens()"
+            (retried)="load()"
+          />
         </div>
       } @else {
         <phx-tab-group [selectedIndex]="tabIndex()" (selectedIndexChange)="selectTab($event)">
@@ -182,19 +147,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
         </phx-tab-group>
       }
     } @else {
-      @if (reader.failure(); as error) {
-        @if (error.code === 'not_found') {
-          <phx-not-found [title]="describe(error)" [actionLabel]="null" />
-        } @else {
-          <phx-panel>
-            <phx-error [text]="describe(error)" [retryLabel]="t(retry)" (retry)="load()" />
-          </phx-panel>
-        }
-      } @else {
-        <phx-panel>
-          <div class="loading"><phx-loader [size]="24" /></div>
-        </phx-panel>
-      }
+      <keel-kube-pending [failure]="reader.failure()" (retried)="load()" />
     }
 
     <ng-template #header>
@@ -284,33 +237,12 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
         <div class="page">
           <ng-container *ngTemplateOutlet="header" />
 
-          @if (lost(); as refusal) {
-            @if (refusal.reason === 'silent') {
-              <phx-banner class="silent" status="warning" role="alert">
-                {{ t(keys.silent) }}
-                <button phxBannerActions phxButton type="button" class="retry" (click)="load()">
-                  {{ t(retry) }}
-                </button>
-              </phx-banner>
-            } @else {
-              <phx-banner class="lost-object" status="warning" role="alert">
-                <strong>{{ refusal.title }}</strong> {{ refusal.text }}
-              </phx-banner>
-            }
-          }
-          @if (reader.failure(); as error) {
-            <phx-banner class="stale" status="warning">
-              {{ t(keys.stale, { reason: describe(error) }) }}
-              <button phxBannerActions phxButton type="button" class="reload" (click)="load()">
-                {{ t(retry) }}
-              </button>
-            </phx-banner>
-          }
-          @if (failed(); as error) {
-            <phx-banner class="failed" status="danger" role="alert">{{
-              describe(error)
-            }}</phx-banner>
-          }
+          <keel-kube-notices
+            [lost]="lost()"
+            [stale]="reader.failure()"
+            [failed]="failed()"
+            (retried)="load()"
+          />
           @if (managedText(); as text) {
             @if (current() !== 'yaml' || !page.actions.edit.allowed) {
               <phx-banner class="managed" status="warning">{{ text }}</phx-banner>
@@ -349,18 +281,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
               }
             }
             @case ('events') {
-              <phx-panel>
-                @if (eventsMissing(); as why) {
-                  <keel-kube-unavailable [why]="why" />
-                }
-                @if (events().length) {
-                  <keel-kube-event-table [rows]="events()" />
-                } @else {
-                  @if (!eventsMissing()) {
-                    <p class="closed">{{ t(noEvents) }}</p>
-                  }
-                }
-              </phx-panel>
+              <keel-kube-events-panel [rows]="events()" [missing]="eventsMissing()" />
             }
             @case ('logs') {
               @if (page.actions.logs.allowed) {
@@ -384,24 +305,10 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
       }
     </ng-template>
   `,
-  styleUrl: '../shared/page.css',
+  styleUrls: ['../shared/page.css', '../shared/header.css'],
   styles: `
     phx-tab-group {
       flex: 0 0 auto;
-    }
-    phx-empty {
-      overflow-wrap: anywhere;
-    }
-    strong {
-      font-weight: 600;
-    }
-    .age {
-      display: inline-flex;
-      align-items: center;
-      min-height: var(--phx-control-height);
-      font: var(--phx-text-14);
-      color: var(--phx-ink-muted);
-      white-space: nowrap;
     }
     .ready {
       white-space: normal;
@@ -411,14 +318,6 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
       margin: 0;
       font: var(--phx-text-14);
       color: var(--phx-ink-muted);
-    }
-    @media (max-width: 640px) {
-      phx-page-header ::ng-deep .heading {
-        flex-wrap: wrap;
-      }
-      .place {
-        flex-basis: 100%;
-      }
     }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -441,16 +340,7 @@ export class KubeObjectComponent {
   protected readonly reader = new Reader<ObjectPage>(() =>
     this.client.call<ObjectPage>(OBJECT_GET, this.pick),
   );
-  readonly page = linkedSignal<ObjectPage | null, ObjectPage | null>({
-    source: () => this.reader.data(),
-    computation: (next, previous) => {
-      const held = previous?.value ?? null;
-      if (held === null || held.refusal !== null || (next !== null && next.refusal === null)) {
-        return next;
-      }
-      return next?.refusal?.reason === 'silent' || this.unsaved() ? held : next;
-    },
-  });
+  readonly page = keptPage(this.reader.data, () => this.unsaved());
   readonly tab = signal<string>(this.route.snapshot.fragment ?? 'overview');
   private readonly functions = signal<ReadonlyMap<string, Descriptor>>(new Map());
   readonly screens = computed<ReadonlySet<string>>(() => new Set(this.functions().keys()));
@@ -465,11 +355,7 @@ export class KubeObjectComponent {
 
   protected readonly keys = OBJECT_KEYS;
   protected readonly yamlKeys = YAML_KEYS;
-  protected readonly retry = RETRY_KEY;
   protected readonly deleteLabel = 'kube.object.action.delete';
-  protected readonly noEvents = KEYS.noEvents;
-  protected readonly rightsScreen = CLUSTER_RIGHTS;
-  protected readonly editScreen = CLUSTER_EDIT;
   protected readonly logSource = podLog(this.pick.id);
 
   private readonly translate = (key: string, params?: Record<string, unknown>): string =>
@@ -486,22 +372,17 @@ export class KubeObjectComponent {
   protected readonly tabIndex = computed(() =>
     this.tabs().findIndex((entry) => entry.id === this.current()),
   );
-  protected readonly lost = computed(() => {
-    const next = this.reader.data();
-    return this.page()?.refusal === null ? (next?.refusal ?? null) : null;
-  });
+  protected readonly lost = lostRefusal(this.page, this.reader.data);
   protected readonly place = computed(() => {
     const page = this.page();
-    return page === null
-      ? ''
-      : [page.cluster.name, page.namespace, page.kind].filter((part) => !!part).join(' · ');
+    return page === null ? '' : placeText(page);
   });
   protected readonly status = computed(() => {
     const page = this.page();
     const status = page?.status;
     const unread = page === null ? null : missingPart(page, 'status');
     if (unread !== null) {
-      return { tone: 'neutral', text: this.labelled(KEYS.state, unread) };
+      return { tone: 'neutral', text: missingText(KEYS.state, unread, this.translate) };
     }
     if (!status) {
       return page?.kind === 'Pod' && page.refusal === null ? { tone: 'neutral', text: '—' } : null;
@@ -512,7 +393,9 @@ export class KubeObjectComponent {
   protected readonly unmanaged = computed(() => {
     const page = this.page();
     const unread = page === null ? null : missingPart(page, 'managed');
-    return unread === null ? null : this.labelled('kube.workload.column.manager', unread);
+    return unread === null
+      ? null
+      : missingText('kube.workload.column.manager', unread, this.translate);
   });
   protected readonly age = computed(() => {
     const createdAt = this.page()?.createdAt;
@@ -590,7 +473,7 @@ export class KubeObjectComponent {
   constructor() {
     const moved = elsewhere(this.pick);
     if (moved !== null) {
-      this.move(moved);
+      replaceScreen(moved, this.navigation, this.router, this.workspace);
       return;
     }
     effect(() => {
@@ -685,16 +568,6 @@ export class KubeObjectComponent {
     void this.navigation.screen(target);
   }
 
-  rights(): void {
-    const cluster = this.page()?.cluster.id ?? '';
-    void this.navigation.screen({ screen: CLUSTER_RIGHTS, params: { cluster } });
-  }
-
-  edit(): void {
-    const id = this.page()?.cluster.id ?? '';
-    void this.navigation.screen({ screen: CLUSTER_EDIT, params: { id } });
-  }
-
   unsaved(): boolean {
     return this.yaml.dirty();
   }
@@ -715,10 +588,6 @@ export class KubeObjectComponent {
     return this.i18n.t(key, params);
   }
 
-  protected describe(error: CallError): string {
-    return describeError(this.i18n, error);
-  }
-
   private depart(page: ObjectPage): void {
     this.reader.close();
     this.yaml.forget();
@@ -728,15 +597,6 @@ export class KubeObjectComponent {
       const params = { cluster: page.cluster.id };
       void this.navigation.screen({ screen: listOf(page.object), params });
     }
-  }
-
-  private move(target: Opening): void {
-    const url = this.navigation.url(target);
-    void this.router.navigateByUrl(this.workspace?.address?.(url) ?? url, { replaceUrl: true });
-  }
-
-  private labelled(label: string, missing: Missing): string {
-    return `${this.i18n.t(label)}: ${this.i18n.t(SHORT_PARTS[missing])}`;
   }
 
   private async readFunctions(): Promise<void> {

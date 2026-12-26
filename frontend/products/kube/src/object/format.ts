@@ -1,5 +1,5 @@
 import type { KeelDates } from '@globalart/keel/client';
-import type { Missing } from '../cluster/cluster';
+import { KEYS as CLUSTER_KEYS, type Missing } from '../cluster/cluster';
 import type { EventRow } from '../shared/event-table.component';
 import { moment } from '../shared/time';
 import { bytes } from '../workload/format';
@@ -51,7 +51,20 @@ export interface FactLine {
 
 export type Linked = (screen: string) => boolean;
 
+export type Gaps = Pick<ObjectPage, 'denied' | 'unread'>;
+
+export type Described = Gaps & Pick<ObjectPage, 'status' | 'managed' | 'owner' | 'facts'>;
+
+export type Placed = Pick<ObjectPage, 'cluster' | 'namespace' | 'kind'>;
+
+export type Happened = Pick<ObjectPage, 'events'>;
+
 const NOTHING = '—';
+const SHORT_PARTS: Readonly<Record<Missing, string>> = {
+  denied: CLUSTER_KEYS.deniedShort,
+  unread: CLUSTER_KEYS.unread,
+  silent: CLUSTER_KEYS.silentPart,
+};
 const MINUTE_MS = 60_000;
 const HOUR_MINUTES = 60;
 const DAY_MINUTES = 24 * HOUR_MINUTES;
@@ -70,11 +83,19 @@ export function sizeText(size: number, locale: string): string {
   return size < 1024 ? `${size} B` : bytes(size, locale);
 }
 
-export function missingPart(page: ObjectPage, part: Part): Missing | null {
+export function missingPart(page: Gaps, part: Part): Missing | null {
   if (page.denied.includes(part)) {
     return 'denied';
   }
   return page.unread.includes(part) ? 'unread' : null;
+}
+
+export function missingText(label: string, missing: Missing, t: Translate): string {
+  return `${t(label)}: ${t(SHORT_PARTS[missing])}`;
+}
+
+export function placeText(page: Placed): string {
+  return [page.cluster.name, page.namespace, page.kind].filter((part) => !!part).join(' · ');
 }
 
 function linked(open: Opening | null, can: Linked): Opening | null {
@@ -256,14 +277,14 @@ export function sectionsOf(
   return sections.filter((section) => section.rows.length > 0 || section.missing !== null);
 }
 
-function unreadLine(page: ObjectPage, part: Part, label: string): FactLine[] {
+function unreadLine(page: Gaps, part: Part, label: string): FactLine[] {
   const missing = missingPart(page, part);
   return missing === null
     ? []
     : [{ id: part, label, text: NOTHING, mono: false, open: null, missing }];
 }
 
-export function factLines(page: ObjectPage, can: Linked, t: Translate): FactLine[] {
+export function factLines(page: Described, can: Linked, t: Translate): FactLine[] {
   const lines: FactLine[] = [
     ...unreadLine(page, 'status', t(KEYS.state)),
     ...unreadLine(page, 'managed', t('kube.workload.column.manager')),
@@ -304,7 +325,7 @@ export function factLines(page: ObjectPage, can: Linked, t: Translate): FactLine
   return lines;
 }
 
-export function eventRows(page: ObjectPage, dates: KeelDates, t: Translate): EventRow[] {
+export function eventRows(page: Happened, dates: KeelDates, t: Translate): EventRow[] {
   return page.events.map((event) => {
     const text = `${event.reason}: ${event.message}`;
     return {

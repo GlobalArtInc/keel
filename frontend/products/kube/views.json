@@ -4,5 +4,6 @@
   "kube.cluster.overview",
   "kube.workload.get",
   "kube.object.get",
-  "kube.cluster.rights"
+  "kube.cluster.rights",
+  "kube.secret.get"
 ]

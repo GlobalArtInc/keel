@@ -1,0 +1,222 @@
+import { Clipboard } from '@angular/cdk/clipboard';
+import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
+import { provideRouter, Router } from '@angular/router';
+import { KeelClient, KeelEvents } from '@globalart/keel/client';
+import type { Envelope, Event as KeelEvent } from '@globalart/keel/meta';
+import { KEEL_VIEW_CONTEXT, KeelNavigation } from '@globalart/keel/renderer';
+import { KeelMockClient, errorEnvelope, okEnvelope } from '@globalart/keel/testing';
+import { PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
+import { Subject } from 'rxjs';
+import { KubeSecretKeysComponent } from './secret/keys.component';
+import { KubeSecretPageComponent } from './secret/page.component';
+import { REVEAL_MS, SECRET_GET, SECRET_REVEAL, type SecretPage } from './secret/secret';
+import {
+  FLUX_SECRET,
+  NO_REVEAL_SECRET,
+  REVEALED,
+  SECRET,
+  SECRETS_OFF_SECRET,
+  SECRET_FUNCTIONS,
+} from './secret/secret.fixtures';
+
+async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
+  for (let round = 0; round < 4; round++) {
+    await new Promise((done) => setTimeout(done, 0));
+    fixture.detectChanges();
+  }
+}
+
+async function render(page: SecretPage, answer: Envelope = okEnvelope(REVEALED)) {
+  const client = new KeelMockClient({
+    answers: { [SECRET_GET]: okEnvelope(page), [SECRET_REVEAL]: answer },
+    descriptors: SECRET_FUNCTIONS,
+  });
+  const screens = jest.fn();
+  TestBed.configureTestingModule({
+    imports: [KubeSecretPageComponent],
+    providers: [
+      providePhoenixIcons(),
+      provideRouter([]),
+      { provide: KeelClient, useValue: client },
+      { provide: KeelEvents, useValue: { dataInvalidate$: new Subject<KeelEvent>() } },
+      { provide: KeelNavigation, useValue: { leave: jest.fn(), screen: screens } },
+      {
+        provide: KEEL_VIEW_CONTEXT,
+        useValue: { params: { id: page.object, cluster: page.cluster.id } },
+      },
+    ],
+  });
+  const fixture = TestBed.createComponent(KubeSecretPageComponent);
+  fixture.detectChanges();
+  await settle(fixture);
+  const element: HTMLElement = fixture.nativeElement;
+  const find = <T extends HTMLElement = HTMLElement>(selector: string) =>
+    element.querySelector<T>(selector);
+  const text = (selector: string) =>
+    find(selector)?.textContent?.replace(/\s+/g, ' ').trim() ?? null;
+  const keys = (): KubeSecretKeysComponent =>
+    fixture.debugElement.query(By.directive(KubeSecretKeysComponent)).componentInstance;
+  const show = (name: string) => {
+    find<HTMLButtonElement>(`[data-row="${name}"] button.show`)?.click();
+    fixture.detectChanges();
+  };
+  const values = () => [...element.querySelectorAll('textarea')].map((field) => field.value);
+  return { client, screens, fixture, element, find, text, keys, show, values };
+}
+
+function hideWindow(): void {
+  jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  document.dispatchEvent(new Event('visibilitychange'));
+}
+
+describe('the page of a secret', () => {
+  afterEach(() => {
+    TestBed.inject(PhxToastService).closeAll();
+    TestBed.resetTestingModule();
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it('lists the keys and the facts and asks for no value', async () => {
+    const { client, element, find, text } = await render(FLUX_SECRET);
+
+    expect(client.callsOf(SECRET_GET)[0].params).toEqual({
+      id: SECRET.object,
+      cluster: SECRET.cluster.id,
+    });
+    expect(text('.place')).toBe('production · shop · Secret');
+    expect(
+      [...element.querySelectorAll('[data-section]')].map((card) =>
+        card.getAttribute('data-section'),
+      ),
+    ).toEqual(['keys', 'facts', 'labels']);
+    expect(text('[data-row="managed"]')).toContain('flux-system/apps');
+    expect(text('[data-row="keystore.p12"] .binary')).toBe('kube.object.view.binary');
+    expect(find('[data-row="keystore.p12"] button')).toBeNull();
+    expect(find('textarea')).toBeNull();
+    expect(client.callsOf(SECRET_REVEAL)).toHaveLength(0);
+  });
+
+  it('shows one value on demand and drops it after a minute', async () => {
+    const { client, fixture, find, keys, show, values } = await render(SECRET);
+    jest.useFakeTimers();
+
+    show('DATABASE_URL');
+
+    expect(client.callsOf(SECRET_REVEAL)).toEqual([
+      { func: SECRET_REVEAL, params: { id: SECRET.id, key: 'DATABASE_URL' }, options: {} },
+    ]);
+    expect(values()).toEqual([REVEALED.value]);
+    expect(TestBed.inject(Router).url).toBe('/');
+    jest.advanceTimersByTime(REVEAL_MS - 1);
+    fixture.detectChanges();
+    expect(values()).toHaveLength(1);
+    jest.advanceTimersByTime(1);
+    fixture.detectChanges();
+    expect(find('textarea')).toBeNull();
+    expect(keys().shown()).toBeNull();
+  });
+
+  it('hides the first value when a second key is asked for', async () => {
+    const { element, show } = await render(SECRET);
+
+    show('DATABASE_URL');
+    show('app.yaml');
+
+    expect(element.querySelectorAll('textarea')).toHaveLength(1);
+    expect(element.querySelector('textarea')?.getAttribute('aria-label')).toBe(
+      'kube.secret.view.valueOf',
+    );
+    expect(element.querySelector('[data-row="app.yaml"] + tr.revealed')).not.toBeNull();
+  });
+
+  it('copies the value and hides it on the button', async () => {
+    const { fixture, find, keys, show } = await render(SECRET);
+    const copy = jest.spyOn(TestBed.inject(Clipboard), 'copy').mockReturnValue(true);
+
+    show('DATABASE_URL');
+    find<HTMLButtonElement>('button.copy')?.click();
+    expect(copy).toHaveBeenCalledWith(REVEALED.value);
+    find<HTMLButtonElement>('button.hide')?.click();
+    fixture.detectChanges();
+
+    expect(find('textarea')).toBeNull();
+    expect(keys().shown()).toBeNull();
+  });
+
+  it('drops the value when the window is hidden, the tab is changed and the page is left', async () => {
+    const { fixture, keys, show, find } = await render(SECRET);
+
+    show('DATABASE_URL');
+    hideWindow();
+    fixture.detectChanges();
+    expect(find('textarea')).toBeNull();
+    jest.restoreAllMocks();
+
+    show('DATABASE_URL');
+    const onTab = keys();
+    fixture.componentInstance.selectTab(1);
+    await settle(fixture);
+    expect(onTab.shown()).toBeNull();
+
+    fixture.componentInstance.selectTab(0);
+    await settle(fixture);
+    expect(find('textarea')).toBeNull();
+    show('DATABASE_URL');
+    const onScreen = keys();
+    fixture.destroy();
+    expect(onScreen.shown()).toBeNull();
+  });
+
+  it('takes no answer that comes after the window was hidden', async () => {
+    const { client, fixture, find, keys, show } = await render(SECRET);
+    const sent = new Subject<Envelope>();
+    jest.spyOn(client, 'call').mockImplementation(() => sent);
+
+    show('DATABASE_URL');
+    expect(find('[data-row="DATABASE_URL"] button')?.getAttribute('aria-busy')).toBe('true');
+    hideWindow();
+    sent.next(okEnvelope(REVEALED));
+    fixture.detectChanges();
+
+    expect(find('textarea')).toBeNull();
+    expect(keys().shown()).toBeNull();
+    expect(find('[data-row="DATABASE_URL"] button')?.getAttribute('aria-busy')).toBeNull();
+  });
+
+  it('tells a refusal to show in the words of the server', async () => {
+    const refused = errorEnvelope({
+      code: 'conflict',
+      key: 'kube.object.error.gone',
+      requestId: null,
+    });
+    const { find, text, show } = await render(SECRET, refused);
+
+    show('DATABASE_URL');
+
+    expect(text('.reveal-failed')).toContain('kube.object.error.gone');
+    expect(find('textarea')).toBeNull();
+  });
+
+  it('keeps the button closed with the reason where there is no right', async () => {
+    const { client, find, text, show } = await render(NO_REVEAL_SECRET);
+
+    expect(find<HTMLButtonElement>('button.show')?.disabled).toBe(true);
+    expect(text('.closed')).toBe('kube.object.action.right');
+    show('DATABASE_URL');
+    expect(client.callsOf(SECRET_REVEAL)).toHaveLength(0);
+  });
+
+  it('replaces the page with the refusal and leads to the cluster', async () => {
+    const { find, screens } = await render(SECRETS_OFF_SECRET);
+
+    expect(find('.refusal')?.getAttribute('data-reason')).toBe('secrets_off');
+    expect(find('phx-tab-group')).toBeNull();
+    find<HTMLButtonElement>('button.edit-cluster')?.click();
+    expect(screens).toHaveBeenCalledWith({
+      screen: 'kube.cluster.edit',
+      params: { id: SECRETS_OFF_SECRET.cluster.id },
+    });
+  });
+});

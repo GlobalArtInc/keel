@@ -10,6 +10,8 @@ import { OBJECT_GET, OBJECT_KEYS } from './object/object';
 import { KubeObjectComponent } from './object/object.component';
 import { CLUSTER_RIGHTS, RIGHTS_KEYS } from './rights/rights';
 import { KubeRightsComponent } from './rights/rights.component';
+import { KubeSecretPageComponent } from './secret/page.component';
+import { SECRET_GET, SECRET_KEYS } from './secret/secret';
 import { KEYS, WORKLOAD_GET } from './workload/workload';
 import { KubeWorkloadComponent } from './workload/workload.component';
 
@@ -26,6 +28,7 @@ export const KUBE_VIEWS: readonly KeelView[] = [
   { func: WORKLOAD_GET, component: KubeWorkloadComponent, title: KEYS.title },
   { func: OBJECT_GET, component: KubeObjectComponent, title: OBJECT_KEYS.title },
   { func: CLUSTER_RIGHTS, component: KubeRightsComponent, title: RIGHTS_KEYS.title },
+  { func: SECRET_GET, component: KubeSecretPageComponent, title: SECRET_KEYS.title },
 ];
 
 export function provideKeelKube(): EnvironmentProviders {

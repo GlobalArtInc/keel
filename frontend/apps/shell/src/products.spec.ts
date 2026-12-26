@@ -36,6 +36,7 @@ describe('the products of the shell application', () => {
         'kube.workload.get',
         'kube.object.get',
         'kube.cluster.rights',
+        'kube.secret.get',
       ],
       ['hosting.file-manager', 'hosting.site.config-editor'],
       [
