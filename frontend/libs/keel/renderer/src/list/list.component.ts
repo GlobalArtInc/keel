@@ -1,5 +1,5 @@
 import { BreakpointObserver } from '@angular/cdk/layout';
-import { NgTemplateOutlet } from '@angular/common';
+import { Location, NgTemplateOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -131,7 +131,7 @@ import { dateFormatter, numberFormatter, usableZone } from '../intl';
 import { describeError } from '../messages';
 import { MULTI_TITLE_KEY, isMultiForm, openMultiForm } from '../multi/multi-form.component';
 import { KeelMethodIconComponent } from '../icon/method-icon.component';
-import { KeelNavigation } from '../navigation';
+import { KeelNavigation, type ScreenTarget } from '../navigation';
 import { KEEL_SCREEN_DEPTH } from '../depth';
 import { selectedFieldsOf, selectionTarget } from '../selected';
 import { KEEL_WORKSPACE, TAB_PARAM, type WorkspaceListState } from '../workspace';
@@ -160,7 +160,14 @@ import { KeelCompactTableComponent, type CompactAct } from './compact.component'
 import { markFixedRows } from './fixed';
 import { KeelExports, exportQueryOf, formatKeyOf, formatsOf } from './export';
 import { invalidations } from './invalidate';
-import { hasAlternatives, linkOf, mayBePlain, resolvedLink } from './links';
+import {
+  hasAlternatives,
+  linkOf,
+  mayBePlain,
+  opensElsewhere,
+  resolvedLink,
+  screenTargetOf,
+} from './links';
 import {
   CARD_NEST_INDENT,
   CELL_ICON_GAP,
@@ -510,7 +517,6 @@ export interface BesideTag {
           (contextMenu)="onContextMenu($event)"
           (rowAction)="onRowAction($event)"
           (cellChange)="onCellChange($event)"
-          (linkClick)="onLink($event)"
           (failed)="onFailed()"
           (loaded)="remember($event)"
         >
@@ -548,10 +554,10 @@ export interface BesideTag {
           }
           @for (key of linkedKeys(); track key) {
             <ng-template [phxTableCell]="key" let-value let-row="row">
-              @if (linkTarget(key, row) !== null) {
+              @if (linkHref(key, row); as href) {
                 <a
                   class="link"
-                  href="#"
+                  [attr.href]="href"
                   [attr.title]="value"
                   (click)="followLink($event, key, row, value)"
                   >{{ value }}</a
@@ -585,10 +591,10 @@ export interface BesideTag {
                 @let text = textOfCell(column, value);
                 @if (emptyOf(column.key, value); as word) {
                   <span class="empty">{{ word }}</span>
-                } @else if (linkTarget(column.key, row) !== null) {
+                } @else if (linkHref(column.key, row); as href) {
                   <a
                     class="link"
-                    href="#"
+                    [attr.href]="href"
                     [attr.title]="titleOfCell(column, row, text)"
                     (click)="followLink($event, column.key, row, value)"
                     >{{ text }}</a
@@ -947,6 +953,7 @@ export class KeelListComponent {
   private readonly events = inject(KeelEvents);
   private readonly runner = inject(KeelActionRunner);
   private readonly navigation = inject(KeelNavigation);
+  private readonly locations = inject(Location);
   private readonly toasts = inject(PhxToastService);
   private readonly modals = inject(PhxModalService);
   private readonly injector = inject(Injector);
@@ -1205,7 +1212,7 @@ export class KeelListComponent {
   );
   readonly linkedKeys = computed(() =>
     (this.descriptor().ui?.columns ?? [])
-      .filter((column) => mayBePlain(column) && !this.dresses(column))
+      .filter((column) => (column.type === 'link' || mayBePlain(column)) && !this.dresses(column))
       .map((column) => column.key),
   );
   readonly wrappedKeys = computed(() =>
@@ -2098,9 +2105,21 @@ export class KeelListComponent {
       : resolvedLink(link, { row, key: this.key(), screen: this.params() });
   }
 
-  protected followLink(event: Event, key: string, row: unknown, value: unknown): void {
-    event.preventDefault();
+  protected linkHref(key: string, row: unknown): string | null {
+    const link = this.linkTarget(key, row);
+    return link === null ? null : this.hrefOf(screenTargetOf(link));
+  }
+
+  private hrefOf(target: ScreenTarget): string {
+    return this.locations.prepareExternalUrl(this.navigation.url(target));
+  }
+
+  protected followLink(event: MouseEvent, key: string, row: unknown, value: unknown): void {
     event.stopPropagation();
+    if (opensElsewhere(event)) {
+      return;
+    }
+    event.preventDefault();
     if (isObject(row)) {
       this.open(this.linkTarget(key, row), row, value);
     }
@@ -2160,18 +2179,11 @@ export class KeelListComponent {
     }
   }
 
-  protected onLink(change: PhxCellChange<Row>): void {
-    this.open(this.linkTarget(change.column.key, change.row), change.row, change.value);
-  }
-
   private open(to: Link | null, row: Row, value: unknown): void {
     if (to === null) {
       return;
     }
-    void this.navigation.object(
-      { screen: to.screen, params: to.params ?? {} },
-      String(value ?? row[this.key()]),
-    );
+    void this.navigation.object(screenTargetOf(to), String(value ?? row[this.key()]));
   }
 
   protected onCellChange(change: PhxCellChange<Row>): void {
