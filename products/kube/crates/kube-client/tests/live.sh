@@ -161,6 +161,11 @@ kubectl -n shop create rolebinding terminal --role=terminal --serviceaccount=kee
 run terminal
 kubectl -n shop delete rolebinding,role terminal
 
-bash -euc "$cleanup"
-KEEL_TEST_KUBE_CONFIG="$KUBECONFIG" cargo test -p keel-kube --test kube -- --ignored --exact live::secrets | tee "$work/live.log"
-grep -q '^test result: ok\. 1 passed;' "$work/live.log"
+functions() {
+  bash -euc "$cleanup"
+  KEEL_TEST_KUBE_CONFIG="$KUBECONFIG" cargo test -p keel-kube --test kube -- --ignored --exact "live::$1" | tee "$work/live.log"
+  grep -q '^test result: ok\. 1 passed;' "$work/live.log"
+}
+
+functions secrets
+functions terminal

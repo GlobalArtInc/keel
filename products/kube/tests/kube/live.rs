@@ -17,6 +17,7 @@ use crate::connect::{ACCESS, CHECK, CREATE, rows_of, with};
 use crate::fake::packed;
 use crate::object_yaml::key;
 use crate::objects::{rows, words};
+use crate::pod_terminal::{OPEN, TYPED, entered, rest, send, typed, until, window};
 use crate::secrets::{Captured, GET, LARGE, LIST, REVEAL, VALUE, repeats, tables_holding};
 use crate::support::{booted, data};
 
@@ -25,6 +26,9 @@ const CLUSTER: &str = "throwaway";
 const VAULT: &str = "vault";
 const SECRETS_OFF: &str = "kube.object.refusal.secrets_off";
 const READABLE: &str = r#"["secrets",null,"yes",null]"#;
+const ENTERABLE: &str = r#"["terminal",null,"yes",null]"#;
+const PODS: &str = "kube.pod.list";
+const WATCHED: &str = "the capture of this test is live";
 const ATTEMPTS: usize = 60;
 const PAUSE: Duration = Duration::from_millis(500);
 
@@ -103,15 +107,42 @@ async fn call(harness: &Harness, function: &str, params: Value) -> Reply {
     harness.call(Who::Admin, function, params).await
 }
 
-async fn connected(harness: &Harness, road: &Road) -> String {
-    let wanted = json!({ "access": "view", "namespaces": [], "secrets": true });
+fn watched() -> (Captured, tracing::subscriber::DefaultGuard) {
+    let captured = Captured::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_ansi(false)
+        .with_writer(captured.clone())
+        .finish();
+    let logging = tracing::subscriber::set_default(subscriber);
+    tracing::warn!("{WATCHED}");
+    (captured, logging)
+}
+
+async fn flushed(harness: &Harness) {
+    harness
+        .registry()
+        .services()
+        .get::<Flush>()
+        .expect("the audit module provides its flush")
+        .flush()
+        .await
+        .expect("the audit is written");
+}
+
+async fn applied(harness: &Harness, wanted: &Value) -> String {
     let told = call(harness, MANIFEST, wanted.clone()).await;
     let told = |part: &str| data(&told)[part].as_str().expect("a text").to_owned();
     written(harness, "keel-access.yaml", &told("manifest"));
     shell(harness, &told("applyCommand"));
+    told("tokenCommand")
+}
+
+async fn connected(harness: &Harness, road: &Road, wanted: &Value, ready: &str) -> String {
+    let token = applied(harness, wanted).await;
     let mut found = String::new();
     for _ in 0..ATTEMPTS {
-        let answer = shell(harness, &told("tokenCommand"));
+        let answer = shell(harness, &token);
         let place = json!({ "server": road.address, "way": "account", "answer": answer });
         let params = with(wanted.clone(), place);
         let checked = call(harness, CHECK, params.clone()).await;
@@ -119,14 +150,14 @@ async fn connected(harness: &Harness, road: &Road) -> String {
             Some(checked) => json!(rows_of(checked)).to_string(),
             None => key(&checked),
         };
-        if found.contains(READABLE) {
+        if found.contains(ready) {
             let params = with(params, json!({ "name": CLUSTER }));
             let created = call(harness, CREATE, params).await;
             return data(&created)["id"].as_str().expect("an id").to_owned();
         }
         tokio::time::sleep(PAUSE).await;
     }
-    panic!("the account of the manifest never came to read Secrets: {found}");
+    panic!("the account of the manifest never came to {ready}: {found}");
 }
 
 async fn page(harness: &Harness, address: &str) -> Value {
@@ -159,14 +190,7 @@ async fn refused(harness: &Harness, id: &str, name: &str) -> String {
 #[tokio::test]
 #[ignore = "needs the throwaway cluster of live.sh"]
 async fn secrets() {
-    let captured = Captured::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_ansi(false)
-        .with_writer(captured.clone())
-        .finish();
-    let _logging = tracing::subscriber::set_default(subscriber);
-    tracing::warn!("the capture of this test is live");
+    let (captured, _logging) = watched();
     let harness = booted(Some(&keel_system::audit::MODULE)).await;
     let mut live = harness.live_events();
     let road = Road::to(&given("KEEL_TEST_KUBE_SERVER")).await;
@@ -182,7 +206,8 @@ async fn secrets() {
     shell(&harness, "kubectl apply -f db.json");
     shell(&harness, "kubectl create -f bulk.json");
 
-    let cluster = connected(&harness, &road).await;
+    let wanted = json!({ "access": "view", "namespaces": [], "secrets": true });
+    let cluster = connected(&harness, &road, &wanted, READABLE).await;
     let address = |rest: &str| format!("{cluster}/secret/{rest}");
     let (db, bulk, own) = (
         address("vault/db"),
@@ -289,16 +314,9 @@ async fn secrets() {
     );
     assert_eq!(road.opened(), opened);
 
-    harness
-        .registry()
-        .services()
-        .get::<Flush>()
-        .expect("the audit module provides its flush")
-        .flush()
-        .await
-        .expect("the audit is written");
+    flushed(&harness).await;
     let log = captured.text();
-    assert!(log.contains("the capture of this test is live"));
+    assert!(log.contains(WATCHED));
     assert!(!repeats(&log), "the log holds a value");
     loop {
         match live.try_recv() {
@@ -335,5 +353,92 @@ async fn secrets() {
     for value in [VALUE.to_owned(), packed(VALUE)] {
         assert_eq!(tables_holding(&harness, &value).await, Vec::<String>::new());
     }
+    harness.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the throwaway cluster of live.sh"]
+async fn terminal() {
+    let (captured, _logging) = watched();
+    let harness = booted(Some(&keel_system::audit::MODULE)).await;
+    let http = harness.http().await;
+    let road = Road::to(&given("KEEL_TEST_KUBE_SERVER")).await;
+    let wanted = json!({ "access": "view", "namespaces": [], "secrets": false, "terminal": true });
+    let cluster = connected(&harness, &road, &wanted, ENTERABLE).await;
+
+    let scope = json!({ "scope": { "cluster": cluster } });
+    let listed = call(&harness, PODS, scope).await;
+    let listed = data(&listed);
+    let pod = rows(listed)
+        .iter()
+        .filter(|row| row["namespace"] == "shop" && row["status"] == "running")
+        .filter_map(|row| row["object"].as_str())
+        .find(|address| address.starts_with(&format!("{cluster}/pod/shop/storefront-")))
+        .unwrap_or_else(|| panic!("no pod of storefront runs: {listed}"));
+    let auto = window(pod, "storefront", "auto");
+
+    let mut pipe = entered(&http, &auto).await;
+    pipe.send(&typed(&format!("echo {TYPED}-$((6*7))\r"))).await;
+    until(&mut pipe, &format!("{TYPED}-42")).await;
+    pipe.send(&[1, 0, 100, 0, 40]).await;
+    let sized = "until stty size | grep -x '40 [1]00'; do sleep 1; done\r";
+    pipe.send(&typed(sized)).await;
+    until(&mut pipe, "40 100").await;
+    pipe.send(&typed("exit 7\r")).await;
+    let end = rest(&mut pipe).await;
+    let failed = "\r\nThe shell has finished with the code 7\r\n";
+    assert!(end.ends_with(failed), "{end:?}");
+
+    let mut pipe = entered(&http, &window(pod, "storefront", "bash")).await;
+    let end = rest(&mut pipe).await;
+    let absent = words(&harness, "kube.pod.terminal.end.no_shell", &json!({}));
+    assert!(end.ends_with(&format!("\r\n{absent}\r\n")), "{end:?}");
+
+    applied(&harness, &with(wanted, json!({ "terminal": false }))).await;
+    let may = "kubectl --as=system:serviceaccount:keel-access:keel -n shop \
+               auth can-i create pods --subresource=exec || true";
+    let mut answer = String::new();
+    for _ in 0..ATTEMPTS {
+        answer = shell(&harness, may);
+        if answer.starts_with("no") {
+            break;
+        }
+        tokio::time::sleep(PAUSE).await;
+    }
+    assert!(answer.starts_with("no"), "the right stayed: {answer}");
+    let told = send(&http, &auto).await;
+    let right = "kube.pod.terminal.error.right";
+    assert_eq!(told["error"]["key"], json!(right), "{told}");
+
+    http.stop().await.expect("the server stops");
+    let closed =
+        "SELECT params_redacted->>'reason' FROM audit_call WHERE function = 'keel.pipe.close'";
+    let mut ends = Vec::new();
+    for _ in 0..ATTEMPTS {
+        flushed(&harness).await;
+        ends = harness.database().rows(closed).await;
+        if ends.len() == 2 {
+            break;
+        }
+        tokio::time::sleep(PAUSE).await;
+    }
+    assert_eq!(ends, ["done", "done"]);
+    let trail = format!(
+        "SELECT concat_ws(' ', status, error_key, subject, params_redacted->>'shell')
+         FROM audit_call WHERE function = '{OPEN}'"
+    );
+    let mut audited = harness.database().rows(&trail).await;
+    audited.sort();
+    let named = [
+        format!("committed {pod} auto"),
+        format!("committed {pod} bash"),
+        format!("failed {right} {pod} auto"),
+    ];
+    assert_eq!(audited, named);
+    let log = captured.text();
+    assert!(log.contains(WATCHED));
+    assert!(!log.contains(TYPED), "the log holds what was typed");
+    let holding = tables_holding(&harness, TYPED).await;
+    assert_eq!(holding, Vec::<String>::new());
     harness.finish().await;
 }

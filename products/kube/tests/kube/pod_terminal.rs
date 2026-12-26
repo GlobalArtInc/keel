@@ -6,8 +6,8 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::fake::{Answer, Fake, Line, Seen};
 use crate::support::{PRODUCTION, attach, execute, journal, seeded};
 
-const OPEN: &str = "kube.pod.terminal";
-const TYPED: &str = "words-of-the-person";
+pub(crate) const OPEN: &str = "kube.pod.terminal";
+pub(crate) const TYPED: &str = "words-of-the-person";
 
 fn address(rest: &str) -> String {
     format!("{PRODUCTION}/{rest}")
@@ -83,7 +83,7 @@ fn tell(line: &mut Line, channel: u8, bytes: &[u8]) {
     line.send(Message::Binary(frame.into())).expect("a frame");
 }
 
-fn typed(text: &str) -> Vec<u8> {
+pub(crate) fn typed(text: &str) -> Vec<u8> {
     let length = u16::try_from(text.len()).expect("a short line");
     [&[0][..], &length.to_be_bytes(), text.as_bytes()].concat()
 }
@@ -101,29 +101,35 @@ async fn switch(harness: &Harness, set: &str) {
     execute(harness, &sql).await;
 }
 
-async fn ask(http: &TestHttp, rest: &str, container: &str) -> Value {
-    let params = json!({
-        "id": address(rest), "container": container, "shell": "sh", "columns": 80, "rows": 24,
-    });
-    send(http, &params).await
+pub(crate) fn window(id: &str, container: &str, shell: &str) -> Value {
+    json!({ "id": id, "container": container, "shell": shell, "columns": 80, "rows": 24 })
 }
 
-async fn send(http: &TestHttp, params: &Value) -> Value {
+async fn ask(http: &TestHttp, rest: &str, container: &str) -> Value {
+    send(http, &window(&address(rest), container, "sh")).await
+}
+
+pub(crate) async fn send(http: &TestHttp, params: &Value) -> Value {
     let path = format!("/api/v1/call/{OPEN}");
     http.post(Who::Admin, &path, params).await.json()
 }
 
 async fn open(http: &TestHttp, pod: &str) -> TestPipe {
-    let told = ask(http, &format!("pod/shop/{pod}"), "app").await;
-    let mut pipe = http
-        .pipe(Who::Admin, &told["data"])
-        .await
-        .expect("a terminal");
+    let id = address(&format!("pod/shop/{pod}"));
+    let mut pipe = entered(http, &window(&id, "app", "sh")).await;
     until(&mut pipe, "\"Height\":24}").await;
     pipe
 }
 
-async fn until(pipe: &mut TestPipe, wanted: &str) {
+pub(crate) async fn entered(http: &TestHttp, params: &Value) -> TestPipe {
+    let told = send(http, params).await;
+    assert_eq!(told["error"], Value::Null);
+    http.pipe(Who::Admin, &told["data"])
+        .await
+        .expect("a terminal")
+}
+
+pub(crate) async fn until(pipe: &mut TestPipe, wanted: &str) {
     let mut heard = String::new();
     while !heard.contains(wanted) {
         match pipe.next().await {
@@ -133,7 +139,7 @@ async fn until(pipe: &mut TestPipe, wanted: &str) {
     }
 }
 
-async fn rest(pipe: &mut TestPipe) -> String {
+pub(crate) async fn rest(pipe: &mut TestPipe) -> String {
     let mut heard = Vec::new();
     loop {
         match pipe.next().await {
