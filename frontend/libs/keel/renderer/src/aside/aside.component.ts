@@ -59,7 +59,9 @@ import { KEEL_WORKSPACE } from '../workspace';
 import { encodeAt, hasRowField, holdsRowParams, parseAt } from './address';
 import { KeelAside, type KeelAsideRows } from './aside';
 import { KEEL_ASIDE_CONTENT, type KeelAsideContent } from './content';
+import { KeelAsideEdgeComponent } from './edge.component';
 import { ASIDE_STATE, entryOf, pageOf, reachOf, type AsideEntry } from './trail';
+import { KeelAsideWidth } from './width';
 
 const PAUSE_MS = 250;
 const TYPING = 'input, textarea, select, [contenteditable]';
@@ -110,21 +112,9 @@ function isSettled(event: RouterEvent): boolean {
   );
 }
 
-function areaOf(element: HTMLElement): HTMLElement | null {
-  let parent = element.parentElement;
-  while (parent !== null) {
-    const { overflowY } = getComputedStyle(parent);
-    if (overflowY === 'auto' || overflowY === 'scroll') {
-      break;
-    }
-    parent = parent.parentElement;
-  }
-  return parent;
-}
-
 @Component({
   selector: 'keel-aside',
-  imports: [NgTemplateOutlet, PhxIconButtonComponent, PhxLoaderComponent],
+  imports: [KeelAsideEdgeComponent, NgTemplateOutlet, PhxIconButtonComponent, PhxLoaderComponent],
   template: `
     <div class="under" [attr.inert]="frame() ? '' : null"><ng-content /></div>
     @if (frame()) {
@@ -136,7 +126,15 @@ function areaOf(element: HTMLElement): HTMLElement | null {
           aria-hidden="true"
           (click)="close()"
         ></button>
-        <section class="panel" role="region" [attr.aria-label]="labels().region">
+        <section
+          class="panel"
+          role="region"
+          [attr.aria-label]="labels().region"
+          [style.width.px]="wide() ? null : width.size()"
+        >
+          @if (!wide() && width.size() !== null) {
+            <keel-aside-edge [label]="labels().resize" />
+          }
           <header class="head">
             @if (crumbs().length > 0) {
               <button
@@ -291,7 +289,10 @@ function areaOf(element: HTMLElement): HTMLElement | null {
       padding: 0 1rem 1rem;
     }
   `,
-  providers: [{ provide: KeelAside, useExisting: forwardRef(() => KeelAsideComponent) }],
+  providers: [
+    { provide: KeelAside, useExisting: forwardRef(() => KeelAsideComponent) },
+    KeelAsideWidth,
+  ],
   host: { '(document:keydown.escape)': 'onEscape($event)' },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -316,6 +317,7 @@ export class KeelAsideComponent implements KeelAside {
   private readonly document = inject(DOCUMENT);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly layer = viewChild<ElementRef<HTMLElement>>('layer');
+  protected readonly width = inject(KeelAsideWidth);
   private readonly list = contentChild(KeelListComponent);
 
   private readonly rows = signal<KeelAsideRows | null>(null);
@@ -399,6 +401,7 @@ export class KeelAsideComponent implements KeelAside {
     narrow: this.i18n.t('keel.aside.narrow'),
     openTab: this.i18n.t('keel.aside.open_tab'),
     close: this.i18n.t('keel.aside.close'),
+    resize: this.i18n.t('keel.aside.resize'),
   }));
 
   protected readonly contentInjector: Injector = Injector.create({
@@ -438,30 +441,7 @@ export class KeelAsideComponent implements KeelAside {
         }
       });
     });
-    effect((onCleanup) => {
-      const layer = this.layer()?.nativeElement;
-      const area = layer === undefined ? null : areaOf(this.host.nativeElement);
-      if (layer === undefined || area === null) {
-        return;
-      }
-      const place = (): void => {
-        const { top, left, width, height } = area.getBoundingClientRect();
-        Object.assign(layer.style, {
-          top: `${top}px`,
-          left: `${left}px`,
-          width: `${width}px`,
-          height: `${height}px`,
-          right: 'auto',
-          bottom: 'auto',
-        });
-      };
-      place();
-      if (typeof ResizeObserver !== 'undefined') {
-        const watch = new ResizeObserver(place);
-        watch.observe(area);
-        onCleanup(() => watch.disconnect());
-      }
-    });
+    this.width.follow(this.host.nativeElement, this.layer);
   }
 
   attach(rows: KeelAsideRows): () => void {

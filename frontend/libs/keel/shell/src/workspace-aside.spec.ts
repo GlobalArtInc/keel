@@ -312,6 +312,33 @@ function questions(): number {
   return TestBed.inject(PhxConfirmService).confirms().length;
 }
 
+function lay(width: number): void {
+  const area = harness.fixture.nativeElement as HTMLElement;
+  area.style.overflowY = 'auto';
+  area.getBoundingClientRect = () => ({ top: 0, left: 0, width, height: 800 }) as DOMRect;
+}
+
+function widthOfPanel(): string {
+  return element('.panel').style.width;
+}
+
+function storedWidth(): string | null {
+  const person = TestBed.inject(KeelBoot).principal()?.id;
+  return localStorage.getItem(`keel.aside.v1.${person}`);
+}
+
+async function mouse(type: string, clientX: number): Promise<void> {
+  element('keel-aside-edge').dispatchEvent(
+    new MouseEvent(type, { button: 0, clientX, bubbles: true }),
+  );
+  await settle();
+}
+
+async function key(selector: string, name: string): Promise<void> {
+  element(selector).dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true }));
+  await settle();
+}
+
 function tabIds(): string[] {
   return TestBed.inject(PhxTabsService)
     .tabs()
@@ -526,6 +553,35 @@ describe('a panel beside a list', () => {
     expect(questions()).toBe(0);
     expect(url()).toBe(`${ZONES}?cluster=c1&namespaces=shop`);
     expect(find('.layer')).toBeNull();
+  });
+
+  it('moves the edge by arrows and mouse, keeps the share and gives the usual width back', async () => {
+    await start();
+    await go(ZONES);
+    lay(1440);
+    await open(ONE);
+    expect(widthOfPanel()).toBe('763px');
+    expect(element('keel-aside-edge').getAttribute('aria-valuenow')).toBe('763');
+    expect(element('keel-aside-edge').getAttribute('aria-valuemax')).toBe('1000');
+
+    await key('keel-aside-edge', 'ArrowLeft');
+    expect(widthOfPanel()).toBe('795px');
+    await key('keel-aside-edge', 'ArrowRight');
+    expect(widthOfPanel()).toBe('763px');
+
+    await mouse('pointerdown', 700);
+    await mouse('pointermove', 2000);
+    await mouse('pointerup', 2000);
+    expect(widthOfPanel()).toBe('480px');
+    expect(JSON.parse(storedWidth() ?? '')).toEqual({ share: 480 / 1440 });
+
+    await press('.close');
+    await open(ONE);
+    expect(widthOfPanel()).toBe('480px');
+
+    await mouse('dblclick', 700);
+    expect(widthOfPanel()).toBe('763px');
+    expect(storedWidth()).toBeNull();
   });
 
   it('opens the old address of the object as a page', async () => {
