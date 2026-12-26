@@ -42,8 +42,10 @@ its own reason and the name of the context. YAML anchors that inflate the file a
 Before connecting, the screen checks and shows: whether the cluster answers and which version it
 runs, whether its certificate matches, whether workloads can be changed in each chosen namespace,
 whether values of Secrets can be seen, whether CPU and memory numbers are there, and what was found:
-nodes, workloads and who manages them. A cluster can be connected with a right missing and the right
-added later.
+nodes, workloads and who manages them. Workloads are listed the way a poll lists them, so a
+namespace that refuses or does not answer is only missing from the count; there is no count when a
+kind was read in no namespace. A cluster can be connected with a right missing and the right added
+later.
 
 A cluster behind NAT is reached through a VPN or by a Keel installation next to it.
 
@@ -254,23 +256,24 @@ left out of the counts. Every reason is a key of what happened, and the same key
 what to do.
 
 **A poll reads by what was chosen.** Up to 20 namespaces of `only` are asked for one by one, and so
-are all of them when the account may look only there; more are picked from a list of the whole
-cluster. With `except` the whole cluster is asked without the hidden namespaces. Whatever comes, a
-row outside what is read is not stored. The applications of Argo CD and the objects of Flux are read
-wherever the account may look, because they tell who manages a workload. Nodes, load and capacity
-are always those of the whole cluster.
+are all of them when the account may look only there, four at a time for each kind; more are picked
+from a list of the whole cluster. With `except` the whole cluster is asked without the hidden
+namespaces. Whatever comes, a row outside what is read is not stored. The applications of Argo CD
+and the objects of Flux are read wherever the account may look, because they tell who manages a
+workload. Nodes, load and capacity are always those of the whole cluster.
 
 **A narrower choice takes effect at once.** The stored workloads outside it leave in the transaction
 of the change, and the problems are counted again. The releases outside it leave with the next poll;
 until then every list and count passes them over. A poll begun before the change writes nothing.
 When a namespace is read again, its workloads and releases come back with new ids.
 
-**How much is read.** Each poll counts the namespaces of the cluster in `namespaces_total` and
-those of them that are read in `namespaces_read`, so a chosen name the cluster does not have is not
+**How much is read.** Each poll counts the namespaces of the cluster in `namespaces_total` and those
+of them that are read in `namespaces_read`, so a chosen name the cluster does not have is not
 counted. When the account may not list them, the total is null, and the number read is that of the
 names that were given, or null when none were. A change of what is read clears the number until the
-next poll. `kube.cluster.get` has `reads`, `namespacesRead` and `namespacesTotal`, and the cluster
-page has `namespaces.read` and `namespaces.total`.
+next poll. When the list of the namespaces did not come for another reason than a refusal, both
+numbers stay as they were. `kube.cluster.get` has `reads`, `namespacesRead` and `namespacesTotal`,
+and the cluster page has `namespaces.read` and `namespaces.total`.
 
 Every poll adds its share of CPU and memory to the mean of its five minutes, in the transaction that
 stores the rest. The history is kept for 31 days. `kube.cluster.load` answers it for an hour, a day,
@@ -315,16 +318,18 @@ warning. Programmed of a gateway and Accepted of its class are only `ready`, `no
 rest is in order. The word can be sorted and filtered by and is not searched; a table without the
 column leaves it empty. The host names of a route come as an array written in text and are shown one
 after another. The address of a source of Flux, `Endpoint` for a `Bucket`, is shown without a login
-and a password. A capacity is sorted by its bytes, and one that cannot be read comes last. The image
-API of Flux is read in `v1beta1` too, but there the cluster prints no `Ready` and `Status`, so these
-two columns are empty, but for `paused`.
+and a password. A capacity is sorted by its bytes, and one that cannot be read comes last. The claim
+of a Persistent Volume is empty when its namespace is not read, and is neither searched nor exported
+then. The YAML of the volume still names it, because the volume belongs to the whole cluster and is
+shown as the cluster gives it. The image API of Flux is read in `v1beta1` too, but there the cluster
+prints no `Ready` and `Status`, so these two columns are empty, but for `paused`.
 
-`paused` comes before what the condition says. KEDA prints it in a column of its own, which
-the list does not repeat. The tables of Flux do not have it, so the objects of a kind of Flux are
-read beside its table for `spec.suspend`, as the overview of Flux reads them, for two seconds at
-most. An object whose pause was not read, because the objects did not come or their list was cut, is
-`unknown` when its condition is `False` and `ready` when it is `True`, and one line above the list
-names the kinds this concerns.
+`paused` comes before what the condition says. KEDA prints it in a column of its own, which the list
+does not repeat. The tables of Flux do not have it, so the objects of a kind of Flux are read beside
+its table for `spec.suspend`, as the overview of Flux reads them, for two seconds at most. An object
+whose pause was not read, because the objects did not come or their list was cut, is `unknown` when
+its condition is `False` and `ready` when it is `True`, and one line above the list names the kinds
+this concerns.
 
 `progressing` is what the overview of Flux calls so, and is told from the same objects: the
 controller has not yet seen the newest `generation`, or is still at work on it. It takes the place
@@ -349,7 +354,8 @@ the next call. Viewers of one key share one load, two at once for a cluster and 
 runs on its own and goes on when they leave, but one that nobody waits for any more when its turn
 comes is not begun. A snapshot lives four times as long as its load took, from 5 to 30 seconds. A
 load takes at most 15 seconds from the moment its turn comes, 20 000 rows and 24 MiB; when there are
-more, the list says so and asks for a namespace. The wait for the turn ends after 15 seconds of its
+more, the list says so and asks for a namespace. Of more than 20 chosen namespaces it says how many
+of their rows were read and asks for 20 or fewer. The wait for the turn ends after 15 seconds of its
 own. All snapshots together hold at most 48 MiB, and the oldest leaves first. An own action that
 reached the cluster, or may have, drops the snapshots of its kind, and of Pods after an action on a
 workload, together with the loads begun before it, so the next list is read anew. Refusals are not
@@ -436,8 +442,10 @@ the list says so.
 The page of a node shows its state, system, kernel, runtime, architecture, allocatable CPU and
 memory, the number of pods it can hold and its taints, and the pods on it with their namespaces,
 asked for by `spec.nodeName`; an account that sees only some namespaces has `pods` in `denied`. The
-page of a namespace shows its state and how many workloads of each kind it has. Neither can be
-deleted or changed here.
+events of an object without a namespace lie in `default`: they are in `denied` when the account may
+not look there, and in `leftOut`, with a fact that names the namespace, when it was chosen not to be
+read. The page of a namespace shows its state and how many workloads of each kind it has. Neither
+can be deleted or changed here.
 
 Events of an object are matched by kind, group and name, and by `uid` when it is known; an event
 that names no group or `uid` is kept, and so is one with the name in place of the `uid`, as nodes
@@ -651,8 +659,10 @@ annotations are not ours, and nothing Keel creates in a cluster uses the `keel.s
 
 The page of a managed object shows the path in Git, the address of the source and the time of the
 check. Keel reads them from the `Kustomization` or `HelmRelease` of Flux and its source, and from
-the `Application` of Argo CD. The `view` and `work` roles contain the rights for this reading. Where
-the CRD or the right is missing, the block is not shown.
+the `Application` of Argo CD. None of them is asked for in a namespace that is not read: the name
+comes from the labels of the workload, the address and the version stay empty, and the page says
+why. The `view` and `work` roles contain the rights for this reading. Where the CRD or the right is
+missing, the block is not shown.
 
 ## 8. Helm
 
@@ -690,13 +700,14 @@ and the lists of workloads say how many rows are hidden so. The lists of the sec
 and an id that names no cluster gives nothing. `kube.namespace.options` gives up to 1000 names, each
 with a hint of how many pods it has and a tag on `kube-*`, and `total`, the hint from the snapshot
 of the Pods section; that is waited for two seconds at most, and the names then come without hints.
-With `scope.all`, which takes `kube.cluster.manage`, it also names what is not read, without a hint.
-The sections of this sort are one table, `SECTIONS` in `kinds.rs`: a kind takes a line in
-`catalog.rs`, a line there and its words. `kube.deployment.list`, `kube.stateful_set.list`,
-`kube.daemon_set.list`, `kube.job.list` and `kube.cron_job.list` need `scope.cluster` as well, but
-their rows are the stored workloads of one kind (`STORED` in `workloads.rs`): they open
-`kube.workload.get` and have those actions of the workload list the kind takes. Secrets stand apart
-from the table: they have functions of their own.
+With `scope.all`, which takes `kube.cluster.manage`, it also names what is not read, without a hint,
+but never what the account may not look into: only what can be saved is offered. The sections of
+this sort are one table, `SECTIONS` in `kinds.rs`: a kind takes a line in `catalog.rs`, a line there
+and its words. `kube.deployment.list`, `kube.stateful_set.list`, `kube.daemon_set.list`,
+`kube.job.list` and `kube.cron_job.list` need `scope.cluster` as well, but their rows are the stored
+workloads of one kind (`STORED` in `workloads.rs`): they open `kube.workload.get` and have those
+actions of the workload list the kind takes. Secrets stand apart from the table: they have functions
+of their own.
 
 Permissions, all of level `admin`: `kube.cluster.read` and `.manage`, `kube.workload.read`,
 `.operate`, `.edit` and `.logs`, `kube.object.read`, `.edit` and `.delete`, `kube.secret.read` and
