@@ -1,10 +1,11 @@
 use keel::prelude::*;
 use keel::sdk::system::Texts;
 use keel_kube_client::status::PodStatus;
-use keel_kube_client::{Capacity, Client, Error, Namespace, NodeStatus, Object, ServicePod};
+use keel_kube_client::{Capacity, Client, Error, NodeStatus, Object, ServicePod};
 
 use crate::node_list::{decimal, gib};
 use crate::object_facts::{FactView, joined, parts, status_of, text, word};
+use crate::object_page::Placed;
 use crate::object_place::ObjectAddress;
 use crate::pod_list::states;
 
@@ -45,10 +46,7 @@ fn taint(taint: &Value) -> Option<String> {
     Some(format!("{key}{value}{effect}"))
 }
 
-pub(crate) async fn pods(
-    client: &Client,
-    address: &ObjectAddress,
-) -> Result<Vec<(Option<Namespace>, ServicePod)>, Error> {
+pub(crate) async fn pods(client: &Client, address: &ObjectAddress) -> Result<Vec<Placed>, Error> {
     let table = client.node_pods(&address.name).await?;
     let states = states(&table);
     Ok(table
@@ -63,7 +61,11 @@ pub(crate) async fn pods(
                 ready,
                 node: Some(address.name.to_string()),
             };
-            (pod.namespace, shown)
+            Placed {
+                namespace: pod.namespace,
+                pod: shown,
+                created_at: pod.created_at,
+            }
         })
         .collect())
 }

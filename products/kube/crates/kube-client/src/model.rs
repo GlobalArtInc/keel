@@ -564,6 +564,14 @@ impl Selector {
     }
 }
 
+pub(crate) fn chosen_by(labels: Texts) -> Option<String> {
+    let selector = Selector {
+        match_labels: Some(labels),
+        match_expressions: None,
+    };
+    selector.text()
+}
+
 fn is_word(text: &str) -> bool {
     text.bytes()
         .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'/'))

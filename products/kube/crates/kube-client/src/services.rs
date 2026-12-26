@@ -8,10 +8,12 @@ use serde_json::Value;
 use crate::address::{Name, Namespace, ObjectKind, ObjectName, Path, Resource, Scope};
 use crate::client::Client;
 use crate::error::Error;
+use crate::model::{Texts, chosen_by};
 use crate::objects::Object;
 use crate::pages::{Objects, Placed};
-use crate::table::{Head, RawHead};
+use crate::table::{Head, Pick, RawHead, TableQuery};
 use crate::text::Room;
+use crate::workloads::POD;
 
 const SERVICE: ObjectKind = ObjectKind::new("", "v1", "services", "Service", true);
 const SERVICES: Resource = Resource::new("", "v1", "services");
@@ -213,16 +215,10 @@ impl Client {
     }
 
     pub async fn service_pods(&self, service: &Object) -> Result<Option<Vec<ServicePod>>, Error> {
-        let Some(namespace) = service.namespace().filter(|_| *service.kind() == SERVICE) else {
-            return Err(Error::invalid("kind", "the object is not a service"));
-        };
-        let spec = Option::<RawSpec>::deserialize(&service.value()["spec"])
-            .map_err(|_| Error::broken("the service cannot be read"))?;
-        if !spec.is_some_and(|spec| spec.selects()) {
+        let Some(scope) = home(service)? else {
             return Ok(None);
-        }
+        };
         let name = Name::parse(service.name().as_str())?;
-        let scope = Scope::Named([namespace.clone()].into());
         let (mut behind, _) = self
             .behind(&scope, &format!("{SERVICE_NAME}={name}"))
             .await?;
@@ -233,6 +229,34 @@ impl Client {
                 .map(|(name, Seat { ready, node })| ServicePod { name, ready, node })
                 .collect(),
         ))
+    }
+
+    pub async fn service_pod_ages(
+        &self,
+        service: &Object,
+    ) -> Result<BTreeMap<String, DateTime<Utc>>, Error> {
+        let Some(scope) = home(service)? else {
+            return Ok(BTreeMap::new());
+        };
+        let selector = Texts::deserialize(&service.value()["spec"]["selector"])
+            .ok()
+            .and_then(chosen_by)
+            .ok_or_else(|| Error::broken("the selector of the service cannot be read"))?;
+        let query = TableQuery {
+            rows: self.wire.limits.list_items,
+            labels: &[],
+        };
+        let table = self
+            .chosen(&POD, &scope, query, Pick::Labels(&selector))
+            .await?;
+        if table.cut {
+            return Err(Error::TooLarge);
+        }
+        Ok(table
+            .rows
+            .into_iter()
+            .filter_map(|row| Some((row.name, row.created_at?)))
+            .collect())
     }
 
     async fn behind(
@@ -356,6 +380,16 @@ impl RawSpec {
         self.r#type.as_deref() != Some(EXTERNAL_NAME)
             && chosen.is_some_and(|selector| !selector.is_empty())
     }
+}
+
+fn home(service: &Object) -> Result<Option<Scope>, Error> {
+    let Some(namespace) = service.namespace().filter(|_| *service.kind() == SERVICE) else {
+        return Err(Error::invalid("kind", "the object is not a service"));
+    };
+    let spec = Option::<RawSpec>::deserialize(&service.value()["spec"])
+        .map_err(|_| Error::broken("the service cannot be read"))?;
+    let selects = spec.is_some_and(|spec| spec.selects());
+    Ok(selects.then(|| Scope::Named([namespace.clone()].into())))
 }
 
 impl RawService {

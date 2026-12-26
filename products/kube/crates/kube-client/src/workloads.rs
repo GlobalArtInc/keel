@@ -12,7 +12,7 @@ use crate::model::{
 };
 use crate::objects::Object;
 use crate::ownership::{POD_TEMPLATE_HASH, Parent, PodOwners, RawRun, RunOwners};
-use crate::table::{Cell, Row, TableQuery};
+use crate::table::{Cell, Pick, Row, TableQuery};
 
 pub(crate) const PODS: Resource = Resource::new("", "v1", "pods");
 pub(crate) const POD: ObjectKind = ObjectKind::new("", "v1", "pods", "Pod", true);
@@ -92,7 +92,9 @@ impl Client {
             rows: self.wire.limits.list_items,
             labels: &[],
         };
-        let table = self.chosen(&POD, &Scope::All, query, Some(RUNNING)).await?;
+        let table = self
+            .chosen(&POD, &Scope::All, query, Pick::Fields(RUNNING))
+            .await?;
         if table.cut {
             return Err(Error::TooLarge);
         }

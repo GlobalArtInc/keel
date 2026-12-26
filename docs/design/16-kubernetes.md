@@ -479,7 +479,10 @@ rule: `word` is a key of the dictionary, in the words of the list of pods, but a
 runs without passing its check is not ready, but not one that runs before the others. What a
 container asks for and its memory limit are numbers: cores and bytes, empty when they are not set.
 `readiness` counts the ready containers of a pod without those that run before the others, or the
-ready pods of a `Service`. `events` holds the newest 50 and `eventsTotal` how many there are. The
+ready pods of a `Service`. Their age, `pods[].createdAt`, is not in the endpoints, so the pods are
+listed once by the selector of the service in its own namespace. When that list is refused, too long
+or late, or the service has no selector, the ages are empty: the pods stay and no part is named as
+refused or failed. `events` holds the newest 50 and `eventsTotal` how many there are. The
 service account of a pod is a link in the namespace of the pod.
 
 A part that is refused is named in `denied`, one that failed in `unread`, and neither hides the rest.

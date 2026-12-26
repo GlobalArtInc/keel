@@ -8,7 +8,7 @@ use crate::model::{Condition, ROLE_LABEL, Texts};
 use crate::objects::Object;
 use crate::pages::{Objects, Placed};
 use crate::quantity;
-use crate::table::{Head, RawHead, Table, TableQuery};
+use crate::table::{Head, Pick, RawHead, Table, TableQuery};
 use crate::workloads::{NODES, POD, quoted};
 
 const READY: &str = "Ready";
@@ -218,7 +218,9 @@ impl Client {
             labels: &[],
         };
         let fields = format!("spec.nodeName={}", quoted(node.as_str()));
-        let table = self.chosen(&POD, &Scope::All, query, Some(&fields)).await?;
+        let table = self
+            .chosen(&POD, &Scope::All, query, Pick::Fields(&fields))
+            .await?;
         if table.cut {
             return Err(Error::TooLarge);
         }

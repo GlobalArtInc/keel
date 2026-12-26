@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -122,13 +124,18 @@ pub(crate) struct OwnerView {
 }
 
 #[derive(Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde")]
-#[schemars(crate = "keel::sdk::schemars", rename = "KubeObjectPod")]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "KubeObjectPod",
+    rename_all = "camelCase"
+)]
 struct PodView {
     name: String,
     namespace: String,
     ready: bool,
     node: Option<String>,
+    created_at: Option<DateTime<Utc>>,
     object: Option<String>,
 }
 
@@ -180,7 +187,11 @@ pub(crate) struct Offer {
     reason: Option<&'static str>,
 }
 
-type Placed = (Option<Namespace>, ServicePod);
+pub(crate) struct Placed {
+    pub namespace: Option<Namespace>,
+    pub pod: ServicePod,
+    pub created_at: Option<DateTime<Utc>>,
+}
 
 struct Behind {
     pods: Vec<Placed>,
@@ -640,7 +651,7 @@ impl Shown {
     }
 
     fn stand(&mut self, address: &ObjectAddress, Behind { mut pods, left_out }: Behind) {
-        let ready = pods.iter().filter(|(_, pod)| pod.ready).count();
+        let ready = pods.iter().filter(|placed| placed.pod.ready).count();
         self.facts.push(FactView::new(
             "kube.object.fact.pods_ready",
             format!("{ready} / {}", pods.len()),
@@ -653,17 +664,25 @@ impl Shown {
             let fact = FactView::new(PODS_LEFT_OUT, left_out.to_string());
             self.facts.push(fact);
         }
-        pods.sort_by_key(|(_, pod)| pod.ready);
+        pods.sort_by_key(|placed| placed.pod.ready);
         self.pods = pods
             .into_iter()
             .take(PODS_CAP)
-            .map(|(namespace, pod)| PodView {
-                object: object_facts::neighbour(address, POD, namespace.as_ref(), &pod.name)
-                    .map(|pod| pod.to_string()),
-                name: label(&pod.name),
-                namespace: namespace.map_or_else(String::new, |own| own.to_string()),
-                ready: pod.ready,
-                node: pod.node.as_deref().map(label),
+            .map(|placed| {
+                let Placed {
+                    namespace,
+                    pod,
+                    created_at,
+                } = placed;
+                PodView {
+                    object: object_facts::neighbour(address, POD, namespace.as_ref(), &pod.name)
+                        .map(|pod| pod.to_string()),
+                    name: label(&pod.name),
+                    namespace: namespace.map_or_else(String::new, |own| own.to_string()),
+                    ready: pod.ready,
+                    node: pod.node.as_deref().map(label),
+                    created_at,
+                }
             })
             .collect();
     }
@@ -738,8 +757,14 @@ async fn pods(
 ) -> Result<Option<Behind>, Error> {
     match known(address) {
         SERVICE => {
-            let found = within(until, client.service_pods(object)).await?;
-            let placed = |pod| (address.namespace.clone(), pod);
+            let found = within(until, client.service_pods(object));
+            let ages = ages(client, object, (permitted, reading), until);
+            let (found, ages) = tokio::try_join!(found, async { Ok::<_, Error>(ages.await) })?;
+            let placed = |pod: ServicePod| Placed {
+                namespace: address.namespace.clone(),
+                created_at: ages.get(&pod.name).copied(),
+                pod,
+            };
             Ok(found.map(|pods| Behind {
                 pods: pods.into_iter().map(placed).collect(),
                 left_out: 0,
@@ -748,13 +773,36 @@ async fn pods(
         NODE if *permitted == Scope::All => {
             let mut pods = within(until, node_facts::pods(client, address)).await?;
             let all = pods.len();
-            pods.retain(|(namespace, _)| reading.keeps(namespace.as_ref()));
+            pods.retain(|placed| reading.keeps(placed.namespace.as_ref()));
             Ok(Some(Behind {
                 left_out: all - pods.len(),
                 pods,
             }))
         }
         _ => Ok(None),
+    }
+}
+
+async fn ages(
+    client: &Client,
+    service: &Object,
+    (permitted, reading): (&Scope, &Scope),
+    until: Instant,
+) -> BTreeMap<String, DateTime<Utc>> {
+    let home = service.namespace();
+    if !home.is_some_and(|home| placed(permitted, reading, home).is_ok()) {
+        return BTreeMap::new();
+    }
+    match within(until, client.service_pod_ages(service)).await {
+        Ok(ages) => ages,
+        Err(error) => {
+            tracing::warn!(
+                service = ?service,
+                reason = probe::reason(&error),
+                "the ages of the pods of a service were not read"
+            );
+            BTreeMap::new()
+        }
     }
 }
 
