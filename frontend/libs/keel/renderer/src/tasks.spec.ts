@@ -278,6 +278,32 @@ describe('KeelTasks', () => {
     expect(TestBed.inject(PhxToastService).toasts()).toHaveLength(1);
   });
 
+  it('cancel ends the wait for a silent server, and the calls with it', async () => {
+    jest.useFakeTimers();
+    const mock = client();
+    const answer = mock.call.bind(mock);
+    const asked = jest
+      .spyOn(mock, 'call')
+      .mockImplementation((func, params, options) =>
+        func === TASK_GET
+          ? throwError(() => new HttpErrorResponse({ status: 0 }))
+          : answer(func, params, options),
+      );
+    const stream = await boot(mock);
+
+    const outcome = TestBed.inject(KeelTasks).follow(ref(), {
+      title: 'Export zones',
+      patient: true,
+    });
+    await settle();
+    stream.emit('task.progress', frame({ state: 'done', done: 2, total: 2 }));
+    await settle();
+    modal()?.querySelector<HTMLButtonElement>('.actions button')?.click();
+    expect(await outcome).toBeNull();
+    await jest.advanceTimersByTimeAsync(TASK_POLL_MS * 3);
+    expect(asked.mock.calls.filter(([func]) => func === TASK_GET)).toHaveLength(1);
+  });
+
   it('a modal without frames polls task.get', async () => {
     jest.useFakeTimers();
     const mock = client();

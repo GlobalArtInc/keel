@@ -18,6 +18,7 @@ import { KeelBoot, KeelDescriptors, KeelI18n } from '@globalart/keel/client';
 import { isIconName } from '@globalart/keel/forms';
 import type { BootMenuItem } from '@globalart/keel/meta';
 import {
+  RETURN_STATE,
   SCREEN_PATH,
   TAB_PARAM,
   titleKeyOf,
@@ -73,6 +74,7 @@ interface Landing {
   tab: string | null;
   after?: string | null;
   replaceUrl?: boolean;
+  returning?: boolean;
 }
 
 interface Place {
@@ -280,14 +282,17 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     return this.land(url, { tab: this.tabs.activeId(), replaceUrl: true });
   }
 
-  replace(url: string): Promise<boolean> {
+  async replace(url: string): Promise<boolean> {
     const address = this.address(url);
     const from = this.routedTab();
-    if (from !== null && !from.pinned && !this.isSectionTab(from)) {
-      this.drop([from]);
-    }
+    const spent = from !== null && !from.pinned && !this.isSectionTab(from) ? from : null;
     const held = this.tabs.tabs().find((tab) => urlOf(tab) === address);
-    return this.land(address, { tab: held?.id ?? this.homeOf(address), replaceUrl: true });
+    const tab = held?.id ?? this.homeOf(address);
+    const arrived = await this.land(address, { tab, replaceUrl: true });
+    if (arrived && spent !== null && spent.id !== this.tabs.activeId()) {
+      this.drop([spent]);
+    }
+    return arrived;
   }
 
   openInNewTab(entry: MenuEntry): Promise<boolean> {
@@ -319,7 +324,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
 
   activate(tab: PhxTab): Promise<boolean> {
     const url = urlOf(tab);
-    return url === null ? Promise.resolve(false) : this.land(url, { tab: tab.id });
+    return url === null ? Promise.resolve(false) : this.land(url, { tab: tab.id, returning: true });
   }
 
   close(tab: PhxTab): void {
@@ -565,12 +570,16 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     return expected;
   }
 
-  private land(url: string, { tab, after = null, replaceUrl = false }: Landing): Promise<boolean> {
+  private land(
+    url: string,
+    { tab, after = null, replaceUrl = false, returning = false }: Landing,
+  ): Promise<boolean> {
     const wanted = this.router.serializeUrl(this.router.parseUrl(url));
     this.expected = { opener: null, label: null, after, tab, url: wanted };
     const switching = tab !== null && wanted === this.router.url && this.tabs.activeId() !== tab;
     const extras: NavigationBehaviorOptions = {
       ...(replaceUrl ? { replaceUrl } : {}),
+      ...(returning ? { state: { [RETURN_STATE]: true } } : {}),
       ...(switching ? { onSameUrlNavigation: 'reload' as const } : {}),
     };
     return Object.keys(extras).length === 0

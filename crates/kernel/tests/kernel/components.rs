@@ -19,6 +19,7 @@ const EN: &str = r#"{
     "yard": {
         "brand": "Yard",
         "component": { "site": "Web server", "ftp": "FTP server", "mail": "Mail server" },
+        "func": "Function", "params": "Parameters",
         "list": { "title": "People" }, "edit": { "title": "Person" },
         "page": { "main": "Main" }, "site": { "sites": "Sites" },
         "person": { "sites": "Sites", "column": { "sites": "Sites" }, "action": { "drop": "Drop" }, "band": { "people": "People" } },

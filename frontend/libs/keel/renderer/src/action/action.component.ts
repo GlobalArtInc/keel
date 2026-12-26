@@ -22,6 +22,7 @@ import {
 } from '@globalart/phoenix-ui';
 import { RETRY_KEY, describeError } from '../messages';
 import { KeelPropsComponent } from '../object/props.component';
+import type { Arrival } from './arrival';
 import { actionIdOf, passedFacts, successText } from './facts';
 import { KeelActionRunner, type ActionRequest } from './runner';
 
@@ -96,7 +97,7 @@ export function routeAction(descriptor: Descriptor, params: Record<string, unkno
 export class KeelActionComponent {
   readonly descriptor = input.required<Descriptor>();
   readonly params = input<Record<string, unknown>>({});
-  readonly mayStart = input<() => boolean>(() => true);
+  readonly arrival = input<() => Arrival>(() => 'run');
 
   readonly done = output<Saved>();
   readonly closed = output<void>();
@@ -134,14 +135,22 @@ export class KeelActionComponent {
   constructor() {
     effect(() => {
       this.request();
-      untracked(() => {
-        if (this.mayStart()()) {
-          this.run();
-        } else {
-          this.skipped.emit();
-        }
-      });
+      untracked(() => this.arrive());
     });
+  }
+
+  private arrive(): void {
+    const arrival = this.arrival()();
+    if (arrival === 'run') {
+      this.run();
+      return;
+    }
+    this.sequence++;
+    if (arrival === 'wait') {
+      this.held.set({ phase: 'refused' });
+    } else {
+      this.skipped.emit();
+    }
   }
 
   run(): void {

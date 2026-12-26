@@ -8,6 +8,7 @@ import { KeelMockClient } from '@globalart/keel/testing';
 import { PhxConfirmService, PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { KeelFollowedActions } from './action/arrival';
 
 const CONTRACTS = resolve(__dirname, '../../../../../contracts');
 
@@ -42,10 +43,11 @@ async function settle(harness: RouterTestingHarness): Promise<void> {
 
 async function setup(
   result: Record<string, unknown> = { restart: false },
+  descriptor: Descriptor = APPLY,
 ): Promise<{ client: KeelMockClient; harness: RouterTestingHarness }> {
   const client = new KeelMockClient({
     boot: BOOT,
-    descriptors: [APPLY],
+    descriptors: [descriptor],
     catalogue: { lang: 'en', messages: MESSAGES },
     answers: { 'update.apply': ok(result) },
   });
@@ -81,10 +83,10 @@ function applied(client: KeelMockClient): number {
   return client.callsOf('update.apply').length;
 }
 
-function toasts(): (string | null | undefined)[] {
-  return TestBed.inject(PhxToastService)
-    .toasts()
-    .map((toast) => toast.text);
+function successes(): jest.SpyInstance {
+  return jest
+    .spyOn(TestBed.inject(PhxToastService), 'success')
+    .mockImplementation(() => undefined as never);
 }
 
 describe('the screen of an action that names the screen after it', () => {
@@ -97,17 +99,54 @@ describe('the screen of an action that names the screen after it', () => {
   it('goes there in place of its own address once the action has succeeded', async () => {
     const { client, harness } = await setup();
     const navigated = jest.spyOn(TestBed.inject(Router), 'navigateByUrl');
+    const told = successes();
     await press(harness, 0);
     expect(applied(client)).toBe(1);
-    expect(toasts()).toContain('Update completed');
+    expect(told).toHaveBeenCalledWith('Update completed');
     expect(navigated).toHaveBeenLastCalledWith('/f/update.check', { replaceUrl: true });
     expect(TestBed.inject(Router).url).toBe('/f/update.check');
   });
 
   it('words the success with the members of the result', async () => {
     const { harness } = await setup({ to: '0.2.0' });
+    const told = successes();
     await press(harness, 0);
-    expect(toasts()).toContain('Updating to 0.2.0');
+    expect(told).toHaveBeenCalledWith('Updating to 0.2.0');
+  });
+
+  it('stays when the result holds a value that is shown once', async () => {
+    const result = {
+      type: 'object',
+      properties: { token: { type: 'string', 'x-keel': { once: true } } },
+    };
+    const { harness } = await setup({ token: 'shown-once' }, { ...APPLY, result });
+    successes();
+    await press(harness, 0);
+    expect(TestBed.inject(Router).url).toBe('/f/update.apply');
+    const element: HTMLElement = harness.fixture.nativeElement;
+    expect(element.textContent).toContain('shown-once');
+  });
+
+  it('asks nothing on a return to its tab, and leaves while its task still runs', async () => {
+    const { client, harness } = await setup();
+    const back = async (): Promise<void> => {
+      await harness.navigateByUrl('/');
+      await TestBed.inject(Router).navigateByUrl('/f/update.apply', {
+        state: { keelReturn: true },
+      });
+      await settle(harness);
+      await settle(harness);
+    };
+    await press(harness, 1);
+    await back();
+    const element: HTMLElement = harness.fixture.nativeElement;
+    expect(document.querySelector('phx-confirm')).toBeNull();
+    expect(element.querySelector('keel-action')?.getAttribute('data-phase')).toBe('refused');
+
+    void TestBed.inject(KeelFollowedActions).during('update.apply', new Promise(() => undefined));
+    await back();
+    expect(applied(client)).toBe(0);
+    expect(TestBed.inject(Router).url).toBe('/f/update.check');
   });
 
   it('asks with what the screen that opened it handed over', async () => {

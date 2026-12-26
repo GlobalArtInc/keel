@@ -49,7 +49,7 @@
     },
     "confirm": {
       "apply_known": "Обновить Keel с {running} до {available}?",
-      "rollback_known": "Вернуть Keel с {running} до {previous}?"
+      "rollback_known": "Вернуть Keel с {running} на {previous}?"
     },
     "done": {
       "apply": "Keel обновляется до {to}",

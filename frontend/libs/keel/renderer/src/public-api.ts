@@ -67,6 +67,7 @@ export type {
   Row,
   SessionSwitch,
 } from './action/runner';
+export { RETURN_STATE } from './action/arrival';
 export { KeelActionComponent, routeAction } from './action/action.component';
 export type { ActionState } from './action/action.component';
 export { KeelFormScreenComponent } from './form/form-screen.component';

@@ -40,6 +40,7 @@ import {
 import { KeelDownloads } from '../tasks/download';
 import { KeelTasks } from '../tasks/follow';
 import { KEEL_WORKSPACE } from '../workspace';
+import { KeelFollowedActions } from './arrival';
 import { confirmKeyOf, filledText, type Facts } from './facts';
 
 export const ROW_PLACEHOLDER = '$id';
@@ -244,6 +245,7 @@ export class KeelActionRunner {
   private readonly confirms = inject(PhxConfirmService);
   private readonly toasts = inject(PhxToastService);
   private readonly tasks = inject(KeelTasks);
+  private readonly followed = inject(KeelFollowedActions);
   private readonly downloads = inject(KeelDownloads);
   private readonly router = inject(Router);
   private readonly restart = inject(KeelRestart);
@@ -297,10 +299,10 @@ export class KeelActionRunner {
       return envelope;
     }
     if (isTaskRef(envelope.data)) {
-      const finished = await this.tasks.follow<T>(envelope.data, {
-        title: label,
-        patient: request.patient,
-      });
+      const finished = await this.followed.during(
+        func,
+        this.tasks.follow<T>(envelope.data, { title: label, patient: request.patient }),
+      );
       this.expectRestart(finished);
       if (finished?.ok) {
         await this.tell(request.descriptor, func, finished.data, label);
@@ -451,7 +453,11 @@ export class KeelActionRunner {
     const own = confirmKeyOf(request.descriptor.name, request.action.id);
     const id = idsOf(request.descriptor, request.rows ?? []).join(', ');
     const params = { action: label, count, id };
-    const known = filledText(this.i18n, `${own}_known`, { ...request.facts, ...params });
+    const known = filledText(this.i18n, `${own}_known`, {
+      ...params,
+      ...request.facts,
+      action: label,
+    });
     if (known !== null) {
       return known;
     }
