@@ -85,6 +85,7 @@ struct Walk {
     until: Instant,
     bytes: usize,
     page: usize,
+    read: usize,
 }
 
 impl Wire {
@@ -100,13 +101,14 @@ impl Wire {
             until: Instant::now() + self.limits.list,
             bytes: self.limits.list_bytes,
             page: PAGE,
+            read: 0,
         };
         let mut found = Capped {
             items: Vec::new(),
             cut: false,
         };
         for place in places {
-            let bytes = walk.bytes;
+            let (bytes, read) = (walk.bytes, walk.read);
             let room = most - found.items.len();
             let mut walked = self.steps(|| path(*place), reader, &mut walk, room).await;
             if matches!(
@@ -116,7 +118,7 @@ impl Wire {
                     ..
                 })
             ) {
-                walk.bytes = bytes;
+                (walk.bytes, walk.read) = (bytes, read);
                 walked = self.steps(|| path(*place), reader, &mut walk, room).await;
             }
             let walked = walked?;
@@ -149,7 +151,16 @@ impl Wire {
                 .unwrap_or(Err(Error::Timeout { sent: true }));
             let piece = match answer {
                 Ok(body) => {
-                    walk.bytes = walk.bytes.checked_sub(body.len()).ok_or(Error::TooLarge)?;
+                    match walk.bytes.checked_sub(body.len()) {
+                        Some(left) => walk.bytes = left,
+                        None if walk.read > 0 => {
+                            return Ok(Capped {
+                                items: found,
+                                cut: true,
+                            });
+                        }
+                        None => return Err(Error::TooLarge),
+                    }
                     reader.read(self, &body)
                 }
                 Err(error) => Err(error),
@@ -166,6 +177,7 @@ impl Wire {
                 }) if reader.falls_back() => continue,
                 Err(error) => return Err(error),
             };
+            walk.read += 1;
             found.extend(piece.items);
             next = piece.next;
             let more = found.len() > room || (found.len() == room && next.is_some());

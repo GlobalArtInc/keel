@@ -193,6 +193,7 @@ impl Client {
         let options = json!({
             "apiVersion": "v1",
             "kind": "DeleteOptions",
+            "propagationPolicy": "Background",
             "preconditions": { "uid": uid },
         });
         self.wire
@@ -336,12 +337,7 @@ fn place(kind: &ObjectKind, namespace: Option<&Namespace>) -> Result<Path, Error
             "this kind of object is not supported",
         ));
     }
-    if namespace.is_some() != kind.is_namespaced() {
-        return Err(Error::invalid(
-            "metadata.namespace",
-            "the namespace does not fit the kind",
-        ));
-    }
+    kind.fits(namespace)?;
     Ok(Path::of(kind, namespace))
 }
 
