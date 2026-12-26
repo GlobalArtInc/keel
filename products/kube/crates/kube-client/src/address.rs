@@ -10,6 +10,7 @@ use crate::error::{Asked, Error};
 const LABEL_CAP: usize = 63;
 const NAME_CAP: usize = 253;
 const UID_CAP: usize = 128;
+const WATCH: &str = "watch";
 const SERVER_CAP: usize = 2048;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -277,7 +278,12 @@ impl ObjectKind {
         kind: &str,
         namespaced: bool,
     ) -> Result<Self, Error> {
-        if !is_group(group) || !is_label(version) || !is_label(plural) || !is_kind(kind) {
+        let fits = Name::parse(group).is_ok()
+            && is_label(version)
+            && is_label(plural)
+            && plural != WATCH
+            && is_kind(kind);
+        if !fits {
             return Err(Error::invalid("kind", "this is not a kind of object"));
         }
         let own = |text: &str| Cow::Owned(text.to_owned());
@@ -316,6 +322,17 @@ impl ObjectKind {
         self.group().is_empty() && (self.plural() == "secrets" || self.kind() == "Secret")
     }
 
+    pub(crate) fn fits(&self, namespace: Option<&Namespace>) -> Result<(), Error> {
+        if namespace.is_some() == self.namespaced {
+            Ok(())
+        } else {
+            Err(Error::invalid(
+                "metadata.namespace",
+                "the namespace does not fit the kind",
+            ))
+        }
+    }
+
     pub(crate) fn api_version(&self) -> String {
         if self.group().is_empty() {
             self.version().to_owned()
@@ -328,6 +345,10 @@ impl ObjectKind {
 pub(crate) fn uid(text: Option<String>) -> String {
     text.filter(|text| text.len() <= UID_CAP && text.bytes().all(|byte| byte.is_ascii_graphic()))
         .unwrap_or_default()
+}
+
+pub(crate) fn group_of(api_version: &str) -> &str {
+    api_version.split_once('/').map_or("", |(group, _)| group)
 }
 
 pub(crate) fn is_group(text: &str) -> bool {

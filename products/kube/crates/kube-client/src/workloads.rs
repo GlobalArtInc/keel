@@ -247,7 +247,9 @@ impl Client {
         kind: &ObjectKind,
         namespace: Option<&Namespace>,
         name: &ObjectName,
+        uid: Option<&str>,
     ) -> Result<Vec<Event>, Error> {
+        kind.fits(namespace)?;
         let place = match namespace {
             Some(namespace) => namespace.clone(),
             None => Namespace::parse(HOME)?,
@@ -257,15 +259,14 @@ impl Client {
             quoted(kind.kind()),
             quoted(name.as_str())
         );
-        let raw: Vec<RawEvent> = self
+        let mut raw: Vec<RawEvent> = self
             .wire
             .list(&Scope::Named([place].into()), |namespace| {
                 Path::of(EVENTS, namespace).query("fieldSelector", fields.as_str())
             })
             .await?;
-        let mut events = newest_first(raw);
-        events.retain(|event| event.kind == kind.kind() && event.name == name.as_str());
-        Ok(events)
+        raw.retain(|event| event.is_about(kind, name, uid));
+        Ok(newest_first(raw))
     }
 
     pub async fn pod_owners(&self, scope: &Scope, pods: &[Row]) -> PodOwners {

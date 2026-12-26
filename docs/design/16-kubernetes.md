@@ -146,7 +146,8 @@ description of the whole API, and the binary is limited in size.
   of any kind may have a wider name, such as `system:node`: 1 to 253 bytes without `/`, `%` and
   control characters, and neither `.` nor `..`.
 - An object of any kind is deleted only with the `uid` that was shown, so a new object with the same
-  name stays. Reading, writing and deleting objects this way refuses Secrets before anything is sent.
+  name stays, and what it owns goes in the background. Reading,
+  writing and deleting objects this way refuses Secrets before anything is sent.
 - What a cluster serves is read from `/apis` in one summed answer; a cluster that does not give it is
   asked group by group, for 20 seconds at most. Only resources with `get` and `list` are kept. A
   group that did not answer is named in `silent` and does not hinder the others; more than 1000
@@ -193,7 +194,8 @@ ages; a cluster that refuses tables (`406`) is asked for metadata alone. A list 
 for without the fallback to whole objects, and a whole list is refused. A table has at most 32
 columns, a cell 512 characters and a row 4 KiB; control characters and those that turn the direction
 of text are taken out, and an array or an object in a cell is dropped. A row whose name cannot be
-part of an address is shown without a link and actions.
+part of an address, or would be shown other than it is, has no link and no actions. When the limit of
+bytes ends a list, what was read is shown and the answer says that there is more.
 
 The panel keeps such a list for a moment instead of asking the cluster for every page, search and
 sort. The key of a snapshot is the cluster, a digest of its stored connection and rights, the section
@@ -223,6 +225,10 @@ read once, and only when a pod of the list has one; if they cannot be read, the 
 and the reason is returned beside the owners. Services are read whole, because their table has no
 target ports, and their pods are counted from `EndpointSlice`, one pod once. A service without a
 selector and an `ExternalName` have no such count, which is not the same as no pods.
+
+Events of an object are matched by kind, group and name, and by `uid` when it is known; an event
+that names no group or `uid` is kept, and so is one with the name in place of the `uid`, as nodes
+write it.
 
 With the switch of section 3 on, Secrets are listed by metadata only and the value of one Secret is
 read by a separate call.

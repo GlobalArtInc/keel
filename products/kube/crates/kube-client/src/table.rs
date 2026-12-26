@@ -8,7 +8,7 @@ use crate::address::{Namespace, ObjectKind, ObjectName, Path, Scope, uid};
 use crate::client::{Client, Wire};
 use crate::error::Error;
 use crate::model::{PageMeta, Texts};
-use crate::ownership::{Parent, RawParent};
+use crate::ownership::{POD_TEMPLATE_HASH, Parent, RawParent};
 use crate::pages::{METADATA, METADATA_KIND, Piece, Reader, next, present};
 use crate::text::{Room, clean};
 
@@ -121,7 +121,7 @@ struct TableReader<'q> {
     namespaced: bool,
     secret: bool,
     only_names: bool,
-    labels: &'q [&'q str],
+    labels: Vec<&'q str>,
     columns: Vec<Column>,
 }
 
@@ -154,11 +154,16 @@ impl Client {
         } else {
             vec![None]
         };
+        let mut labels = query.labels.to_vec();
+        let pods = kind.group().is_empty() && kind.plural() == "pods";
+        if pods && !labels.contains(&POD_TEMPLATE_HASH) {
+            labels.push(POD_TEMPLATE_HASH);
+        }
         let mut reader = TableReader {
             namespaced: kind.is_namespaced(),
             secret: kind.is_secret(),
             only_names: false,
-            labels: query.labels,
+            labels,
             columns: Vec::new(),
         };
         let found = self
@@ -246,7 +251,14 @@ impl TableReader<'_> {
         }
         self.columns
             .iter()
-            .map(|own| sent.iter().position(|column| column.name == own.name))
+            .enumerate()
+            .map(|(place, own)| {
+                let same = |column: &&Column| column.name == own.name;
+                let earlier = self.columns.iter().take(place).filter(same).count();
+                (0..sent.len())
+                    .filter(|place| sent[*place].name == own.name)
+                    .nth(earlier)
+            })
             .collect()
     }
 
@@ -302,7 +314,7 @@ impl RawHead {
             name: room.text(&raw, NAME_CAP),
             object: ObjectName::parse(&raw)
                 .ok()
-                .filter(|_| namespace.is_some() == namespaced),
+                .filter(|_| namespace.is_some() == namespaced && clean(&raw, NAME_CAP) == raw),
             namespace,
             owner,
             created_at: self.creation_timestamp,

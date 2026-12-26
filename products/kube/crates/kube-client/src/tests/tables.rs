@@ -7,7 +7,6 @@ use crate::address::{Namespace, ObjectKind, ObjectName, Scope};
 use crate::client::Client;
 use crate::error::{Error, Outcome};
 use crate::objects::Object;
-use crate::ownership::POD_TEMPLATE_HASH;
 use crate::services::ServicePods;
 use crate::table::{Cell, Row, Shape, Table, TableQuery};
 
@@ -329,6 +328,72 @@ async fn a_table_stops_at_the_number_of_rows_and_says_so() {
 }
 
 #[tokio::test]
+async fn a_table_past_the_limit_of_bytes_keeps_what_was_read() {
+    let cluster = Cluster::start(|_| {
+        Reply::Json(
+            200,
+            json!({
+                "kind": "Table", "metadata": { "continue": "more" }, "x": "x".repeat(60 << 10),
+                "rows": [row("web", &json!([]))],
+            }),
+        )
+    });
+    let found = read(&cluster.client(), &PODS, 20).await.unwrap();
+    assert_eq!((found.rows.len(), found.cut), (4, true));
+    assert_eq!(cluster.seen().len(), 5);
+}
+
+#[tokio::test]
+async fn a_mark_of_the_next_page_that_is_too_long_is_refused() {
+    for (length, expected) in [(16 << 10, None), ((16 << 10) + 1, Some(1))] {
+        let mark = "x".repeat(length);
+        let cluster = Cluster::start(move |seen| {
+            if seen.target.contains("continue=") {
+                named(&["api"], "")
+            } else {
+                named(&["web"], &mark)
+            }
+        });
+        let found = read(&cluster.client(), &PODS, 20).await;
+        match expected {
+            None => assert_eq!(names(&found.unwrap()), ["web", "api"]),
+            Some(asked) => {
+                assert!(matches!(found, Err(Error::Broken { .. })));
+                assert_eq!(cluster.seen().len(), asked);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn columns_of_one_name_keep_their_order() {
+    let page = |columns: Value, cells: Value, next: &str| {
+        json!({
+            "kind": "Table", "metadata": { "continue": next },
+            "columnDefinitions": columns, "rows": [row("web", &cells)],
+        })
+    };
+    let twice = json!([{ "name": "Ready" }, { "name": "Ready" }, { "name": "Name" }]);
+    let moved = json!([{ "name": "Name" }, { "name": "Ready" }, { "name": "Ready" }]);
+    let first = page(twice, json!(["a", "b", "web"]), "more");
+    let second = page(moved, json!(["web", "a", "b"]), "");
+    let cluster = Cluster::start(move |seen| {
+        let page = if seen.target.contains("continue=") {
+            &second
+        } else {
+            &first
+        };
+        Reply::Json(200, page.clone())
+    });
+    let found = read(&cluster.client(), &PODS, 20).await.unwrap();
+    let expected = ["a", "b", "web"].map(|text| Some(Cell::Text(text.to_owned())));
+    for row in &found.rows {
+        assert_eq!(row.cells, expected);
+    }
+    assert_eq!(found.rows.len(), 2);
+}
+
+#[tokio::test]
 async fn a_name_that_cannot_be_addressed_leaves_a_row_without_an_address() {
     let role = |name: &str, namespace: Value| json!({ "cells": [name], "object": { "metadata": { "name": name, "namespace": namespace } } });
     let rows = [
@@ -336,6 +401,7 @@ async fn a_name_that_cannot_be_addressed_leaves_a_row_without_an_address() {
         role("..", Value::Null),
         role("a/b", Value::Null),
         role("placed", json!("shop")),
+        role("web\u{202e}", Value::Null),
     ];
     let cluster = Cluster::start(move |_| table(&rows, ""));
     let scope = Scope::Named([shop()].into());
@@ -344,9 +410,9 @@ async fn a_name_that_cannot_be_addressed_leaves_a_row_without_an_address() {
         labels: &[],
     };
     let found = cluster.client().table(&ROLES, &scope, query).await.unwrap();
-    assert_eq!(names(&found), ["system:node", "..", "a/b", "placed"]);
+    assert_eq!(names(&found), ["system:node", "..", "a/b", "placed", "web"]);
     let addressed: Vec<_> = found.rows.iter().map(|row| row.object.is_some()).collect();
-    assert_eq!(addressed, [true, false, false, false]);
+    assert_eq!(addressed, [true, false, false, false, false]);
     assert_eq!(
         path(&cluster.seen()[0]),
         "/apis/rbac.authorization.k8s.io/v1/clusterroles"
@@ -368,14 +434,14 @@ fn a_kind_from_a_cluster_is_checked_before_it_becomes_an_address() {
         ("example.com", "v1", "widgets/status", "Widget"),
         ("example.com", "v1", "widgets", "Widget,x=y"),
         ("example.com", "v1", "", "Widget"),
+        ("example.com", "v1", "watch", "Widget"),
+        ("", "v1", "widgets", "Widget"),
     ] {
         assert!(ObjectKind::parse(group, version, plural, kind, true).is_err());
     }
-    assert!(
-        ObjectKind::parse("", "v1", "secrets", "Other", true)
-            .unwrap()
-            .is_secret()
-    );
+    assert!(ObjectKind::new("", "v1", "secrets", "Other", true).is_secret());
+    assert!(ObjectKind::new("", "v1", "others", "Secret", true).is_secret());
+    assert!(!ObjectKind::new("example.com", "v1", "secrets", "Secret", true).is_secret());
 }
 
 #[tokio::test]
@@ -405,6 +471,13 @@ async fn an_object_of_any_kind_is_read_written_and_deleted_by_its_own_uid() {
     client.delete(&ROLES, None, &node, "r-1").await.unwrap();
     let recreated = client.delete(&ROLES, None, &node, "r-0").await;
     assert!(matches!(recreated, Err(Error::Conflict { .. })));
+    assert_eq!(
+        cluster.seen()[2].json(),
+        json!({
+            "apiVersion": "v1", "kind": "DeleteOptions", "propagationPolicy": "Background",
+            "preconditions": { "uid": "r-1" },
+        })
+    );
     let place = "/apis/rbac.authorization.k8s.io/v1/clusterroles/system:node";
     let sent: Vec<_> = cluster
         .seen()
@@ -451,18 +524,51 @@ async fn events_of_an_object_are_asked_for_without_widening_the_question() {
     let cluster = Cluster::start(move |_| Reply::Json(200, json!({ "items": events })));
     let client = cluster.client();
     let odd = ObjectName::parse("a,b=c").unwrap();
-    let found = client.object_events(&NODES, None, &odd).await.unwrap();
-    assert_eq!(found.len(), 1);
+    let found = client.object_events(&NODES, None, &odd, None).await;
+    assert_eq!(found.unwrap().len(), 1);
+    let home = shop();
     client
-        .object_events(&CONFIG_MAPS, Some(&shop()), &odd)
+        .object_events(&CONFIG_MAPS, Some(&home), &odd, None)
         .await
         .unwrap();
+    for refused in [
+        client.object_events(&NODES, Some(&home), &odd, None).await,
+        client.object_events(&CONFIG_MAPS, None, &odd, None).await,
+    ] {
+        assert_eq!(refused.unwrap_err().outcome(), Outcome::NotSent);
+    }
     let seen = cluster.seen();
+    assert_eq!(seen.len(), 2);
     assert_eq!(
         seen[0].target,
         "/api/v1/namespaces/default/events?fieldSelector=involvedObject.kind%3DNode%2CinvolvedObject.name%3Da%5C%2Cb%5C%3Dc&limit=500"
     );
     assert_eq!(path(&seen[1]), "/api/v1/namespaces/shop/events");
+}
+
+#[tokio::test]
+async fn events_of_a_namesake_or_a_predecessor_are_left_out() {
+    let event = |reason: &str, about: Value| json!({ "metadata": { "name": "e" }, "reason": reason, "involvedObject": about });
+    let about = |api: &str, uid: &str| json!({ "apiVersion": api, "kind": "Pod", "name": "web", "uid": uid });
+    let events = json!([
+        event("own", about("v1", "u-2")),
+        event("earlier", about("v1", "u-1")),
+        event("foreign", about("example.com/v1", "u-2")),
+        event("bare", json!({ "kind": "Pod", "name": "web" })),
+        event("named", about("", "web")),
+    ]);
+    let cluster = Cluster::start(move |_| Reply::Json(200, json!({ "items": events })));
+    let client = cluster.client();
+    let (home, web) = (shop(), ObjectName::from(&name("web")));
+    for (uid, expected) in [
+        (Some("u-2"), vec!["own", "bare", "named"]),
+        (None, vec!["own", "earlier", "bare", "named"]),
+    ] {
+        let found = client.object_events(&PODS, Some(&home), &web, uid).await;
+        let found = found.unwrap();
+        let reasons: Vec<_> = found.iter().map(|event| event.reason.as_str()).collect();
+        assert_eq!(reasons, expected);
+    }
 }
 
 fn owned(name: &str, api: &str, kind: &str, owner: &str, uid: &str, hash: &str) -> Value {
@@ -478,7 +584,7 @@ fn owned(name: &str, api: &str, kind: &str, owner: &str, uid: &str, hash: &str) 
 async fn pods(client: &Client) -> Vec<Row> {
     let query = TableQuery {
         rows: 20,
-        labels: &[POD_TEMPLATE_HASH],
+        labels: &[],
     };
     let found = client.table(&PODS, &Scope::All, query).await;
     found.unwrap().rows
@@ -632,6 +738,19 @@ async fn services_show_their_ports_and_count_a_pod_once() {
             None,
         ]
     );
+    let ports: Vec<Value> = (1..=33).map(|port| json!({ "port": port })).collect();
+    let addresses: Vec<String> = (1..=33).map(|last| format!("192.0.2.{last}")).collect();
+    let many = json!([
+        { "metadata": { "name": "ports" }, "spec": { "ports": ports } },
+        { "metadata": { "name": "addresses" }, "spec": { "externalIPs": addresses } },
+    ]);
+    let wide = Cluster::start(move |_| Reply::Json(200, json!({ "items": many })));
+    let bounded = wide.client().services(&Scope::All, 20).await.unwrap();
+    let [ports, addresses] = &bounded.services[..] else {
+        panic!("two services were sent: {bounded:?}");
+    };
+    assert_eq!((ports.ports.len(), ports.cut), (32, true));
+    assert_eq!((addresses.outside.len(), addresses.cut), (32, true));
     let first = client.services(&Scope::All, 1).await.unwrap();
     assert_eq!((first.services.len(), first.cut), (1, true));
 }

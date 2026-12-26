@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
-use crate::address::{ObjectName, is_group, is_kind, uid};
+use crate::address::{ObjectName, group_of, is_group, is_kind, uid};
 use crate::error::Error;
 use crate::model::{Kind, Meta, Workload};
 use crate::table::Row;
@@ -93,7 +93,7 @@ impl Parent {
             .into_iter()
             .find(|owner| owner.controller == Some(true))?;
         let version = raw.api_version?;
-        let group = version.split_once('/').map_or("", |(group, _)| group);
+        let group = group_of(&version);
         let kind = raw.kind.filter(|kind| is_kind(kind))?;
         let name = ObjectName::parse(&raw.name?).ok()?;
         let readable = clean(name.as_str(), name.as_str().len()) == name.as_str();
