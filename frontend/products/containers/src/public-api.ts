@@ -6,4 +6,4 @@ export {
   provideKeelContainers,
 } from './containers';
 
-export const KEEL_CONTAINERS_VERSION = '0.8.0-rc.13';
+export const KEEL_CONTAINERS_VERSION = '0.8.0-rc.14';

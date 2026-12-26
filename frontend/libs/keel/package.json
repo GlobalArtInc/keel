@@ -1,6 +1,6 @@
 {
   "name": "@globalart/keel",
-  "version": "0.8.0-rc.13",
+  "version": "0.8.0-rc.14",
   "description": "The browser runtime of Keel: wire types, the client, forms, renderers and the shell",
   "repository": {
     "type": "git",
@@ -16,7 +16,7 @@
     "@angular/forms": "^19.1.0",
     "@angular/platform-browser": "^19.1.0",
     "@angular/router": "^19.1.0",
-    "@globalart/phoenix-ui": "0.6.5",
+    "@globalart/phoenix-ui": "0.6.6",
     "@playwright/test": "^1.62.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-search": "^0.16.0",
