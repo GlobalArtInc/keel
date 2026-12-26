@@ -644,6 +644,7 @@ fn read_env_files(reader: &mut Reader<'_>, node: &Node, service: &mut Service) {
         service.env_files.push(EnvFile {
             name,
             missing: stored.is_none(),
+            secret: stored.is_some_and(|file| file.secret),
             line: at.line,
         });
         if reader.refusals.stopped() {

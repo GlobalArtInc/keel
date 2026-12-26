@@ -8,7 +8,7 @@ use crate::deeds::is_startable;
 use crate::draft::{Pick, find, is_only_draft, server_of};
 use crate::entity::{file, variable};
 use crate::sight::Sight;
-use crate::state::{state_of, words};
+use crate::state::{UNKNOWN, state_of, words};
 use crate::stored::{Stored, text};
 
 const GET: &str = "containers.stack.get";
@@ -126,7 +126,9 @@ pub(crate) fn get() -> FunctionDef {
             let lang = call.principal().lang.as_str();
             let members = sight.members(&row.name);
             let is_free = !sight.is_busy(&row.name);
-            let is_running = members.iter().any(|one| one.is_running);
+            let is_running = members
+                .iter()
+                .any(|one| one.is_running && one.status != UNKNOWN);
             let is_down = members
                 .iter()
                 .any(|one| is_startable(one, applied.restart(one.service.as_deref())));

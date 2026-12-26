@@ -10,25 +10,50 @@ use keel_containers_rules::names::{
     AdoptedName, CapabilityName, ContainerPath, Digest, FileName, Folder, Hostname, ImageRef,
     LabelName, Name, RunAs, Text, VariableName,
 };
+use keel_containers_rules::policy::{Policy, SITE_USERS};
 use keel_containers_rules::ports::{Port, Protocol, is_closed};
+use keel_containers_rules::refusal::Refusal;
 use keel_containers_rules::spec::{
     FileMount, FolderMount, Health, Image, Label, Network, Restart, Spec, Tmpfs, Ulimit,
     UlimitName, Variable, VolumeMount,
 };
 
+use crate::check::ERROR_READER;
 use crate::refusal::{
     FILE_NAME, PORT_AUTO, PORT_CLOSED, PORT_OUTSIDE, Refused, SECRET_PLACE, SERVER_FOLDER,
-    SERVICE_LARGE, USER_NAME, VALUE,
+    SERVICE_LARGE, TOO_SMALL, USER_NAME, VALUE,
 };
 use crate::stored::HeldFile;
 
 const ERROR_NAME: &str = "containers.stack.error.name";
+const OUT_OF_RANGE: &str = "containers.refusal.out_of_range";
+const LABEL_CLOSED: &str = "containers.refusal.label_closed";
+const CLOSED_LABELS: [&str; 2] = ["io.containers.", "PODMAN_SYSTEMD_UNIT"];
+const TOLD_HERE: [&str; 3] = [
+    "containers.refusal.port_address",
+    "containers.refusal.port_closed",
+    "containers.refusal.port_without_panel",
+];
+const OF_WHAT_IS_LEFT: [&str; 3] = [
+    "containers.refusal.health_test",
+    "containers.refusal.ports_without_network",
+    "containers.refusal.repeated",
+];
+const MOST_MEMORY: &str = "8388607TiB";
+const EVERY_RIGHT: [&str; 5] = [
+    "cap:AUDIT_WRITE",
+    "cap:IPC_LOCK",
+    "cap:NET_RAW",
+    "cap:SETFCAP",
+    "cap:SYS_NICE",
+];
 const KIB: usize = 1024;
 const SERVICE_LIMIT: usize = 900 * KIB;
 const FILE_FRAME: usize = 64;
 const ABOVE_CLOSED: u32 = 8000;
 const VOLUMES: &str = "volumes";
 const NETWORKS: &str = "networks";
+const MOUNTED: [&str; 3] = [VOLUMES, "configs", "secrets"];
 const LIMITS: [UlimitName; 6] = [
     UlimitName::Nofile,
     UlimitName::Nproc,
@@ -50,6 +75,7 @@ pub(crate) struct Whole<'a> {
 pub(crate) struct Shelved {
     pub(crate) content: String,
     pub(crate) secret: bool,
+    is_in_text: bool,
     sha256: String,
     size: usize,
 }
@@ -74,7 +100,9 @@ struct Translator<'a> {
     stack: &'a AdoptedName,
     service: &'a Service,
     files: &'a BTreeMap<String, Shelved>,
+    policy: &'a Policy,
     is_whole: bool,
+    has_clash: bool,
     refusals: Vec<Refused>,
 }
 
@@ -133,15 +161,17 @@ impl<'a> Whole<'a> {
             else {
                 continue;
             };
-            match shelf.get_mut(&name) {
-                Some(kept) if kept.content != content => {
+            let is_in_text = matches!(mount.source, Source::Content { .. });
+            match shelf.get(&name) {
+                Some(kept) if kept.is_in_text != is_in_text => {
                     refusals.push(Refused::own(mount.line, FILE_NAME, [("name", name)]));
                 }
-                Some(kept) => kept.secret |= secret,
+                Some(_) => {}
                 None => {
                     let file = Shelved {
                         content: content.to_owned(),
                         secret,
+                        is_in_text,
                         sha256: Digest::of(content.as_bytes()).hex().to_owned(),
                         size: serde_json::to_string(content)?.len(),
                     };
@@ -156,15 +186,19 @@ impl<'a> Whole<'a> {
 pub(crate) fn translated(whole: &Whole<'_>) -> Result<Translated> {
     let stack = AdoptedName::new(whole.name)
         .map_err(|_| KeelError::validation(ERROR_NAME).field("name"))?;
+    let policy = widest_policy()?;
     let mut refusals = Vec::new();
     let files = whole.shelved(&mut refusals)?;
+    let has_clash = !refusals.is_empty();
     let mut services = Vec::new();
     for service in whole.services {
         let mut translator = Translator {
             stack: &stack,
             service,
             files: &files,
+            policy: &policy,
             is_whole: whole.contents.is_some(),
+            has_clash,
             refusals: Vec::new(),
         };
         services.extend(translator.described()?);
@@ -190,6 +224,28 @@ pub(crate) fn translated(whole: &Whole<'_>) -> Result<Translated> {
         files,
         refusals,
     })
+}
+
+fn widest_policy() -> Result<Policy> {
+    let section = json!({
+        SITE_USERS: { "from": 1, "to": 1 },
+        "memory_max": MOST_MEMORY,
+        "allow": EVERY_RIGHT,
+    });
+    Policy::parse(&section).map_err(|error| KeelError::internal(ERROR_READER).source(error))
+}
+
+fn written_as(field: &str) -> &str {
+    match field {
+        "capabilities" => "cap_add",
+        "cpu_millis" => "cpus",
+        "folders" => VOLUMES,
+        "health" => "healthcheck",
+        "memory" => "mem_limit",
+        "processes" => "pids_limit",
+        "variables" => "environment",
+        same => same,
+    }
 }
 
 fn unfit(line: usize, field: &str) -> Refused {
@@ -238,6 +294,7 @@ impl<'a> Translator<'a> {
             variables: variables.clone(),
             ..spec.clone()
         };
+        self.rules(&given);
         let shelf = self.files;
         let files = spec.files.iter().chain(&spec.secrets);
         let files = files.filter_map(|mount| shelf.get_key_value(mount.name.as_str()));
@@ -266,6 +323,36 @@ impl<'a> Translator<'a> {
             spec,
             variables,
         }))
+    }
+
+    fn rules(&mut self, given: &Spec) {
+        let is_partial = self.has_clash || !self.refusals.is_empty();
+        let most = self.policy.memory_max().to_string();
+        for refusal in given.check_before_resolving(self.policy) {
+            let Refusal {
+                key,
+                field,
+                mut params,
+            } = refusal;
+            let is_closed_everywhere = params
+                .get("label")
+                .is_some_and(|label| CLOSED_LABELS.iter().any(|one| label.starts_with(one)));
+            if (key == LABEL_CLOSED && !is_closed_everywhere)
+                || TOLD_HERE.contains(&key)
+                || (is_partial && OF_WHAT_IS_LEFT.contains(&key))
+            {
+                continue;
+            }
+            let line = self.line_of_rule(&field);
+            let is_open_above = key == OUT_OF_RANGE && params.get("max") == Some(&most);
+            let key = if is_open_above {
+                params.remove("max");
+                TOO_SMALL
+            } else {
+                key
+            };
+            self.refuse(line, key, params);
+        }
     }
 
     fn spec(&mut self) -> Option<Spec> {
@@ -327,6 +414,18 @@ impl<'a> Translator<'a> {
     fn line(&self, field: &str) -> usize {
         let lines = &self.service.lines;
         lines.get(field).copied().unwrap_or(self.service.line)
+    }
+
+    fn line_of_rule(&self, field: &str) -> usize {
+        let end = field.find(['.', '[']).unwrap_or(field.len());
+        let field = &field[..end];
+        if !["files", "secrets"].contains(&field) {
+            return self.line(written_as(field));
+        }
+        let lines = &self.service.lines;
+        let mut places = MOUNTED.iter();
+        let line = places.find_map(|place| lines.get(place).copied());
+        line.unwrap_or(self.service.line)
     }
 
     fn refuse(
@@ -690,7 +789,11 @@ configs:
             })
             .collect();
         let long = "x".repeat(32 * KIB);
-        let variables = [("KEY", SECRET, true), ("LONG", long.as_str(), false)];
+        let variables = [
+            ("KEY", SECRET, true),
+            ("LONG", long.as_str(), false),
+            ("SHORT", "a", false),
+        ];
         let variables = variables.map(|(name, value, secret)| Given {
             name: name.to_owned(),
             value: value.to_owned(),
@@ -751,11 +854,13 @@ configs:
                     "user": "1000:100", "working_dir": "/srv", "hostname": "shop.example.com",
                     "health": { "test": ["CMD", "probe"], "interval": 5, "retries": 3 },
                     "init": true, "read_only": true, "stop_grace_period": 90,
-                    "restart": "on-failure", "cap_drop": ["ALL"], "shm_size": 64 * 1024 * 1024,
+                    "restart": "on-failure", "cap_drop": app.spec.cap_drop,
+                    "shm_size": 64 * 1024 * 1024,
                     "ulimits": [{ "name": "nproc", "soft": 512, "hard": 512 }],
                     "labels": [{ "name": "com.example.role", "value": "main" }],
                 })
             );
+            assert_eq!(app.spec.cap_drop.len(), 10);
             let folder = &app.spec.folders[0].source;
             assert_eq!(folder.stack.as_ref().map(AdoptedName::as_str), Some("shop"));
             assert_eq!(folder.folder.as_str(), "media");
@@ -867,6 +972,42 @@ configs:
                 vec![("field", "network_mode")],
             ),
             (
+                "    cap_drop: [NET_RAW]\n".to_owned(),
+                4,
+                "containers.refusal.capability_not_given",
+                vec![("capability", "NET_RAW")],
+            ),
+            (
+                "    cap_add: [SYS_ADMIN]\n".to_owned(),
+                4,
+                "containers.refusal.capability_closed",
+                vec![("capability", "SYS_ADMIN")],
+            ),
+            (
+                "    mem_limit: 4m\n".to_owned(),
+                4,
+                TOO_SMALL,
+                vec![("min", "6291456")],
+            ),
+            (
+                "    labels: { io.containers.a: b }\n".to_owned(),
+                4,
+                LABEL_CLOSED,
+                vec![("label", "io.containers.a")],
+            ),
+            (
+                format!("    init: true\n    environment:\n{}", many("SHORT", 300)),
+                5,
+                "containers.refusal.too_many",
+                vec![("max", "256")],
+            ),
+            (
+                configs(70),
+                4,
+                "containers.refusal.too_many",
+                vec![("max", "64")],
+            ),
+            (
                 format!("    environment:\n{}", many("LONG", 29)),
                 2,
                 SERVICE_LARGE,
@@ -886,7 +1027,20 @@ configs:
     }
 
     #[test]
-    fn one_name_of_a_file_holds_one_content() {
+    fn what_only_the_policy_of_a_server_decides_is_left_to_it() {
+        for rest in [
+            "    cap_add: [NET_RAW]\n",
+            "    labels: { traefik.enable: 'true' }\n",
+            "    mem_limit: 64g\n    shm_size: 32g\n",
+        ] {
+            with(&service(rest), |found| {
+                assert!(found.refusals.is_empty(), "{:?}", found.refusals);
+            });
+        }
+    }
+
+    #[test]
+    fn one_name_from_two_places_is_refused_whatever_they_hold() {
         let text = "services:
   app:
     image: nginx:1
@@ -896,33 +1050,49 @@ configs:
   motd:
     content: Welcome
 ";
-        let held = [("app.conf", "listen"), ("configs.motd", "Hello")];
-        let held = held.map(|(name, content)| HeldFile {
-            name: name.to_owned(),
-            content: content.as_bytes().to_vec(),
-            secret: false,
-        });
-        let files = held.each_ref().map(|file| StoredFile {
-            name: &file.name,
-            content: &file.content,
-            sha256: "",
-            secret: false,
-        });
         let text = text.replace(
             "['./app.conf",
             "['./configs.motd:/etc/motd:ro', './app.conf",
         );
-        let stack = read(&Input {
-            text: &text,
-            name: "shop",
-            variables: &[],
-            files: &files,
-            adopting: false,
-        })
-        .expect("a stack");
-        let found = translated(&Whole::of("shop", &stack, &held)).expect("a translation");
+        let told = |held: &str| {
+            let held = [("app.conf", "listen", false), ("configs.motd", held, true)];
+            let held = held.map(|(name, content, secret)| HeldFile {
+                name: name.to_owned(),
+                content: content.as_bytes().to_vec(),
+                secret,
+            });
+            let files = held.each_ref().map(|file| StoredFile {
+                name: &file.name,
+                content: &file.content,
+                sha256: "",
+                secret: file.secret,
+            });
+            let stack = read(&Input {
+                text: &text,
+                name: "shop",
+                variables: &[],
+                files: &files,
+                adopting: false,
+            })
+            .expect("a stack");
+            let found = translated(&Whole::of("shop", &stack, &held)).expect("a translation");
+            serde_json::to_string(&found.refusals).expect("the refusals")
+        };
         let wanted = Refused::own(5, FILE_NAME, [("name", "configs.motd".to_owned())]);
-        assert_eq!(format!("{:?}", found.refusals), format!("[{wanted:?}]"));
+        let wanted = serde_json::to_string(&[wanted]).expect("a refusal");
+        assert_eq!(told("Welcome"), wanted);
+        assert_eq!(told("Hello"), wanted);
+    }
+
+    #[test]
+    fn one_file_serves_two_services() {
+        let volumes = "    volumes: ['./app.conf:/etc/app.conf:ro']\n";
+        let text = service(volumes) + "  other:\n    image: nginx:1\n" + volumes;
+        with(&text, |found| {
+            assert!(found.refusals.is_empty(), "{:?}", found.refusals);
+            assert_eq!(found.services.len(), 2);
+            assert_eq!(found.files.len(), 1);
+        });
     }
 
     #[test]
@@ -945,6 +1115,14 @@ configs:
             marks(&plain),
             marks(&service("    environment: { KEY: '${KEY}' }\n"))
         );
+    }
+
+    fn configs(number: usize) -> String {
+        let used = (0..number).map(|place| format!("{{ source: c{place}, target: /c/{place} }}"));
+        let used: Vec<String> = used.collect();
+        let given = (0..number).map(|place| format!("  c{place}: {{ content: a }}\n"));
+        let given: String = given.collect();
+        format!("    configs: [{}]\nconfigs:\n{given}", used.join(", "))
     }
 
     fn many(variable: &str, number: usize) -> String {

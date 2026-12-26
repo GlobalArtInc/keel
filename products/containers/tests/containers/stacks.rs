@@ -635,6 +635,35 @@ async fn a_draft_with_refusals_is_saved_and_only_a_draft_is_deleted() {
 }
 
 #[tokio::test]
+async fn a_guess_at_a_kept_secret_file_is_answered_alike() {
+    let (harness, server) = boot().await;
+    let text = |guess: &str| {
+        format!(
+            "services:\n  app:\n    image: nginx:1.29\n    volumes: ['./configs.guess:/run/kept:ro']\n    configs: [guess]\nconfigs:\n  guess:\n    content: {guess}\n"
+        )
+    };
+    let files = json!([{ "name": "configs.guess", "content": TOKEN, "secret": true }]);
+    let given = with(
+        draft(&server, "guessed"),
+        json!({ "file": text("other"), "variables": [], "files": files }),
+    );
+    let id = data(&harness, SAVE, given.clone()).await["id"].clone();
+    let files = json!([{ "name": "configs.guess", "secret": true }]);
+    let mut told = Vec::new();
+    for guess in [TOKEN, "other"] {
+        let changes = json!({ "stack": id, "file": text(guess), "files": files });
+        let checked = data(&harness, CHECK, with(given.clone(), changes)).await;
+        assert_eq!(
+            checked["refusals"][0]["key"],
+            json!("containers.stack.refusal.file_name")
+        );
+        told.push(checked.to_string());
+    }
+    assert_eq!(told[0], told[1]);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn other_levels_a_read_only_token_and_a_turned_off_part_are_refused() {
     let (harness, server) = boot().await;
     let given = draft(&server, "shop");

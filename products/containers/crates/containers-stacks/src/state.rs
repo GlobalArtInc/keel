@@ -10,6 +10,7 @@ pub(crate) const STOPPED: &str = "stopped";
 const WORKING: &str = "working";
 const PARTIAL: &str = "partial";
 const ERROR: &str = "error";
+pub(crate) const UNKNOWN: &str = "unknown";
 
 pub(crate) fn state_of(
     stored: &str,
@@ -23,6 +24,12 @@ pub(crate) fn state_of(
     if stored == DRAFT {
         return DRAFT;
     }
+    if members.iter().any(|one| one.status == UNKNOWN) {
+        return UNKNOWN;
+    }
+    if stored == STOPPED && !members.iter().any(|one| one.is_running) {
+        return STOPPED;
+    }
     let working = members.iter().filter(|one| is_at_work(one)).count();
     let expected = usize::try_from(expected).unwrap_or_default();
     let is_told_to_stop = |one: &&Present| one.want.as_deref() == Some(STOPPED);
@@ -30,7 +37,7 @@ pub(crate) fn state_of(
         RUNNING
     } else if working > 0 {
         PARTIAL
-    } else if stored == STOPPED || (!members.is_empty() && members.iter().all(is_told_to_stop)) {
+    } else if !members.is_empty() && members.iter().all(is_told_to_stop) {
         STOPPED
     } else {
         ERROR
@@ -58,6 +65,7 @@ mod tests {
         let job = present("stopped", Some(0));
         let fallen = present("stopped", Some(1));
         let paused = present("paused", None);
+        let lost = present("unknown", None);
         let halted = Present {
             want: Some(STOPPED.to_owned()),
             ..present("stopped", Some(0))
@@ -72,6 +80,10 @@ mod tests {
             (RUNNING, vec![], false, ERROR),
             (RUNNING, vec![&halted, &halted], false, STOPPED),
             (STOPPED, vec![&fallen], false, STOPPED),
+            (STOPPED, vec![&job, &halted], false, STOPPED),
+            (STOPPED, vec![&lost, &halted], false, UNKNOWN),
+            (RUNNING, vec![&up, &lost], false, UNKNOWN),
+            (DRAFT, vec![&lost], false, DRAFT),
             (STOPPED, vec![&up], false, PARTIAL),
         ] {
             let state = state_of(stored, 2, &members, is_underway);

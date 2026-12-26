@@ -682,6 +682,30 @@ async fn only_an_operation_that_moved_within_an_hour_goes_on() {
 }
 
 #[tokio::test]
+async fn an_abandoned_operation_is_told_to_its_stack_by_the_next_one() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    agent.answers(MAKE, running());
+    agent.answers(WAIT, running());
+    let steps = [pull(), create("web")];
+    crate::data(&harness, APPLY, asked("abandoned", &steps)).await;
+    asked_again(&agent, WAIT).await;
+    let database = stopped_halfway(harness).await;
+    let fallen = "UPDATE task_job SET state = 'failed' WHERE state <> 'done' RETURNING state";
+    assert!(!database.rows(fallen).await.is_empty());
+
+    let harness = agent.boot_on_of(database, on_trial()).await;
+    agent.answers(MAKE, made('9'));
+    crate::data(&harness, APPLY, asked("abandoned", &steps)).await;
+    ended(&harness, APPLY, "done").await;
+    let ends = ends_of("abandoned");
+    let ends: Vec<_> = ends.iter().map(|end| (end.outcome, end.touched)).collect();
+    let lost = (StackOutcome::Lost, true);
+    assert_eq!(ends, [lost, (StackOutcome::Done, true)]);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_cancel_after_a_passing_refusal_learns_how_the_step_ended() {
     let agent = Agent::start();
     let harness = booted(&agent).await;

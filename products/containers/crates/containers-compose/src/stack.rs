@@ -120,6 +120,8 @@ pub struct EnvironmentVariable {
 pub struct EnvFile {
     pub name: String,
     pub missing: bool,
+    #[serde(skip)]
+    pub secret: bool,
     pub line: usize,
 }
 

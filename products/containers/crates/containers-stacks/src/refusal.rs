@@ -11,6 +11,7 @@ pub(crate) const PORT_OUTSIDE: &str = "containers.stack.refusal.port_outside";
 pub(crate) const SECRET_PLACE: &str = "containers.stack.refusal.secret_place";
 pub(crate) const SERVER_FOLDER: &str = "containers.stack.refusal.server_folder";
 pub(crate) const SERVICE_LARGE: &str = "containers.stack.refusal.service_large";
+pub(crate) const TOO_SMALL: &str = "containers.stack.refusal.too_small";
 pub(crate) const USER_NAME: &str = "containers.stack.refusal.user_name";
 pub(crate) const VALUE: &str = "containers.stack.refusal.value";
 const SECRET_IN_TEXT: &str = "containers.compose.secret_in_text";
@@ -184,6 +185,7 @@ mod tests {
         SECRET_PLACE,
         SERVER_FOLDER,
         SERVICE_LARGE,
+        TOO_SMALL,
         USER_NAME,
         VALUE,
         "containers.stack.error.applied",
@@ -192,6 +194,7 @@ mod tests {
         "containers.stack.error.not_applicable",
         "containers.stack.error.nothing_to_do",
         "containers.stack.error.plan_changed",
+        "containers.stack.error.port_moves",
     ];
 
     fn message<'d>(dictionary: &'d Value, key: &str) -> &'d str {

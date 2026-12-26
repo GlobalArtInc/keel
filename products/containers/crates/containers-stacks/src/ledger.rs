@@ -49,11 +49,8 @@ impl Ledger {
         let former = self.opened(row.applied_sealed.as_deref())?;
         let count = i32::try_from(new.services.len())
             .map_err(|error| KeelError::internal(ERROR_STORED).source(error))?;
-        let is_done = end.outcome == StackOutcome::Done;
-        if is_done || former.is_none() {
-            next.expected = Set(count);
-        }
-        let applied = if is_done {
+        next.expected = Set(count);
+        let applied = if end.outcome == StackOutcome::Done {
             whole(new, former, end)
         } else {
             partly(new, former, end)
@@ -166,8 +163,80 @@ fn partly(mut new: Snapshot, former: Option<Snapshot>, end: &StackEnd) -> Snapsh
             applied.services.insert(service.clone(), placed);
         }
     }
+    for (service, wanted) in wanted {
+        if let Some(placed) = applied.services.get_mut(&service) {
+            placed.is_in_doubt |= placed.mark != wanted.mark;
+        }
+    }
     for service in &end.removed {
         applied.services.remove(service);
     }
     applied
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn snapshot(services: &[(&str, &str, Option<&str>)]) -> Snapshot {
+        let services = services.iter().map(|(service, mark, engine_id)| {
+            let placed = Placed {
+                mark: (*mark).to_owned(),
+                engine_id: engine_id.map(str::to_owned),
+                is_in_doubt: false,
+            };
+            ((*service).to_owned(), placed)
+        });
+        Snapshot {
+            file: String::new(),
+            variables: Vec::new(),
+            files: Vec::new(),
+            services: services.collect(),
+        }
+    }
+
+    #[test]
+    fn a_service_the_last_apply_did_not_finish_is_in_doubt() {
+        let former = snapshot(&[
+            ("db", "one", Some("a")),
+            ("job", "one", Some("b")),
+            ("web", "one", Some("c")),
+        ]);
+        let new = snapshot(&[
+            ("api", "one", None),
+            ("db", "one", None),
+            ("job", "two", None),
+            ("web", "two", None),
+        ]);
+        let end = StackEnd {
+            stack: "1".to_owned(),
+            function: APPLY.to_owned(),
+            outcome: StackOutcome::Lost,
+            reason: None,
+            made: BTreeMap::from([("job".to_owned(), "d".to_owned())]),
+            removed: Vec::new(),
+            touched: true,
+        };
+        let applied = partly(new, Some(former), &end);
+        let services = applied.services.iter();
+        let services: Vec<_> = services
+            .map(|(service, placed)| {
+                let engine_id = placed.engine_id.as_deref();
+                (
+                    service.as_str(),
+                    placed.mark.as_str(),
+                    engine_id,
+                    placed.is_in_doubt,
+                )
+            })
+            .collect();
+        assert_eq!(
+            services,
+            [
+                ("db", "one", Some("a"), false),
+                ("job", "two", Some("d"), false),
+                ("web", "one", Some("c"), true),
+            ]
+        );
+    }
 }

@@ -138,6 +138,7 @@
         "not_applicable": "The stack {name} cannot be applied yet. Look at what is in the way",
         "nothing_to_do": "There is nothing to do for the stack {name}",
         "plan_changed": "Something changed on the server after you looked at the stack {name}. Look again",
+        "port_moves": "The port {port} moves from {from} to {to}, and both cannot hold it at once. Apply the set without this port first, then add it to {to}.",
         "reader": "The file could not be read. Try again",
         "renamed": "An applied stack keeps its name: its volumes carry it",
         "reveal": "The secret is not shown again. Give a new value to make it open",
@@ -168,6 +169,7 @@
         "server_folder": "The folder {path} of the server cannot be used in a stack yet. Take a volume or a folder of the stack such as ./data",
         "service_large": "The service {service} takes more than {limit} KiB with its variables and files",
         "too_long": "The value is longer than {limit} bytes",
+        "too_small": "The value is too small, {min} bytes at least",
         "unknown_key": "Compose has no key {key}",
         "unknown_variable": "A variable is not given",
         "user_name": "Write the user {value} as a number, for example 1000:1000",
@@ -354,6 +356,7 @@
         "partial": "Partly running",
         "running": "Running",
         "stopped": "Stopped",
+        "unknown": "Unknown",
         "working": "Working"
       },
       "variables": "Variables"

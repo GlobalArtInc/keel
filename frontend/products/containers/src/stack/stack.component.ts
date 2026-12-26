@@ -117,6 +117,7 @@ const TONES: Readonly<Record<StackState, string>> = {
   partial: 'warning',
   stopped: 'muted',
   error: 'danger',
+  unknown: 'warning',
 };
 
 const EDITOR_HEIGHT = 560;

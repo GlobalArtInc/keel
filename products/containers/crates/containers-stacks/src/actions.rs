@@ -1,4 +1,5 @@
 use keel::prelude::*;
+use keel::sdk::FunctionBuilder;
 use keel::sdk::sea_orm::{ActiveModelTrait, Set};
 use keel::sdk::system::SecretCipher;
 use keel_containers_compose::{Service, Stack};
@@ -129,17 +130,22 @@ pub(crate) fn apply() -> FunctionDef {
                 return Err(KeelError::conflict(ERROR_PLAN_CHANGED).param("name", row.name));
             }
             let order = ready.order(server, &row.id, APPLY)?;
+            let snapshot = ready.snapshot()?;
             if order.steps.is_empty() {
-                return Err(nothing_to_do(&row));
+                let applied = stored.applied(&row)?;
+                if applied.is_some_and(|applied| applied.is_like(&snapshot)) {
+                    return Err(nothing_to_do(&row));
+                }
             }
+            let accepted = start_stack(&call, order).await?;
             stack::ActiveModel {
                 id: Set(row.id),
-                applying_sealed: Set(Some(ready.snapshot()?.sealed(cipher.as_ref())?)),
+                applying_sealed: Set(Some(snapshot.sealed(cipher.as_ref())?)),
                 ..Default::default()
             }
             .update(call.tx()?)
             .await?;
-            start_stack(&call, order).await
+            Ok(accepted)
         })
 }
 

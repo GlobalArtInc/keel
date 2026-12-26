@@ -11,6 +11,7 @@ const NOT_CONNECTED: &str = "containers.server.error.not_connected";
 pub(crate) const IN_PROGRESS: &str = "containers.failed.in_progress";
 const FOREIGN: &str = "containers.stack.error.foreign";
 const TAKEN: &str = "containers.container.error.taken";
+const PORT_MOVES: &str = "containers.stack.error.port_moves";
 const NETWORK_FOREIGN: &str = "containers.container.error.network_foreign";
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -32,6 +33,19 @@ impl Message {
         Self {
             key,
             params: Map::new(),
+        }
+    }
+
+    pub(crate) fn port_moves(port: u16, from: &str, to: &str) -> Self {
+        let params = [
+            ("port", port.to_string()),
+            ("from", from.to_owned()),
+            ("to", to.to_owned()),
+        ];
+        let params = params.map(|(name, value)| (name.to_owned(), json!(value)));
+        Self {
+            key: PORT_MOVES,
+            params: params.into_iter().collect(),
         }
     }
 

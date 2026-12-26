@@ -59,7 +59,12 @@ pub(crate) fn deed_of(
         return (Deed::Recreate, Some(Why::Again));
     };
     if placed.engine_id != present.engine_id {
-        return (Deed::Recreate, Some(Why::Apart));
+        let why = if placed.is_in_doubt {
+            Why::Again
+        } else {
+            Why::Apart
+        };
+        return (Deed::Recreate, Some(why));
     }
     if placed.mark != described.mark {
         return (Deed::Recreate, None);
@@ -177,9 +182,20 @@ pub(crate) mod tests {
             let placed = placed.map(|(mark, id)| Placed {
                 mark: mark.to_owned(),
                 engine_id: Some(id.to_owned()),
+                is_in_doubt: false,
             });
             let deed = deed_of(&described(restart), placed.as_ref(), present.as_ref());
             assert_eq!(deed, wanted, "{restart} {present:?}");
+        }
+        for (id, wanted) in [("old", again), ("new", (Deed::Keep, None))] {
+            let placed = Placed {
+                mark: "same".to_owned(),
+                engine_id: Some(id.to_owned()),
+                is_in_doubt: true,
+            };
+            let now = present("running", None);
+            let deed = deed_of(&described("always"), Some(&placed), Some(&now));
+            assert_eq!(deed, wanted, "{id}");
         }
     }
 }

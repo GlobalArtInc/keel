@@ -29,9 +29,11 @@ pub(crate) struct Snapshot {
 pub(crate) struct Placed {
     pub(crate) mark: String,
     pub(crate) engine_id: Option<String>,
+    #[serde(default)]
+    pub(crate) is_in_doubt: bool,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, PartialEq, Eq, Serialize)]
 #[serde(crate = "keel::sdk::serde")]
 pub(crate) struct SnapshotVariable {
     pub(crate) name: String,
@@ -39,7 +41,7 @@ pub(crate) struct SnapshotVariable {
     pub(crate) secret: bool,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, PartialEq, Eq, Serialize)]
 #[serde(crate = "keel::sdk::serde")]
 pub(crate) struct SnapshotFile {
     pub(crate) name: String,
@@ -63,6 +65,19 @@ impl Snapshot {
 
     pub(crate) fn sealed(&self, cipher: &dyn SecretCipher) -> Result<String> {
         cipher.seal(&serde_json::to_vec(self)?)
+    }
+
+    pub(crate) fn is_like(&self, other: &Self) -> bool {
+        let marks = |snapshot: &Self| -> Vec<(String, String)> {
+            let services = snapshot.services.iter();
+            services
+                .map(|(service, placed)| (service.clone(), placed.mark.clone()))
+                .collect()
+        };
+        self.file == other.file
+            && self.variables == other.variables
+            && self.files == other.files
+            && marks(self) == marks(other)
     }
 
     fn size(&self) -> usize {

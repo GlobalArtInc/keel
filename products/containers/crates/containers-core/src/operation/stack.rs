@@ -250,6 +250,34 @@ pub(super) fn end_of(row: &operation::Model, closing: &Closing) -> Result<StackE
     Ok(end)
 }
 
+pub(super) async fn told_of<P>(
+    call: &Call<P>,
+    row: &operation::Model,
+    outcome: State,
+) -> Result<()> {
+    let end = match abandoned(row, outcome) {
+        Ok(end) => end,
+        Err(error) => {
+            tracing::error!(operation = row.id, %error, "it is not told how far a stack went");
+            return Ok(());
+        }
+    };
+    let ledger = call.require::<dyn StackLedger>()?;
+    ledger.closed(call.tx()?, &end).await
+}
+
+fn abandoned(row: &operation::Model, outcome: State) -> Result<StackEnd> {
+    let plan: Plan = serde_json::from_value(row.args.clone())?;
+    let sent = plan.sent.filter(|place| *place >= plan.done.len());
+    let sent = sent.and_then(|place| plan.steps.get(place));
+    let reason = (outcome == State::Cancelled).then(|| Reason::plain(EXPIRED));
+    let closing = Closing {
+        begun: sent.is_some_and(|sent| is_change(&sent.step)),
+        ..Closing::of(row, outcome, reason)
+    };
+    end_of(row, &closing)
+}
+
 impl Courier<'_> {
     pub(super) async fn go_through(
         &self,

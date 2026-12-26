@@ -10,7 +10,7 @@ use keel_containers_servers::api::Server;
 
 use crate::check::Text;
 use crate::deeds::{Deed, Why};
-use crate::sight::Sight;
+use crate::sight::{Message, Sight};
 use crate::spec::{Described, Shelved};
 use crate::stored::{ERROR_STORED, Placed, Snapshot, SnapshotFile, SnapshotVariable, text};
 
@@ -61,6 +61,10 @@ impl Turn {
 
     fn name(&self) -> &str {
         self.described.spec.name.as_str()
+    }
+
+    fn service(&self) -> &str {
+        self.described.service.as_str()
     }
 
     fn wait(&self, until: Until) -> Result<StackStep> {
@@ -115,6 +119,46 @@ impl Ready {
     pub(crate) fn has_network(&self, name: &str) -> bool {
         let networks = &self.sight.known.networks;
         networks.iter().any(|(known, ..)| known == name)
+    }
+
+    pub(crate) fn port_moves(&self) -> Vec<Message> {
+        let mut held: BTreeMap<Published, &str> = BTreeMap::new();
+        for turn in &self.turns {
+            let ports = self.held_now(turn).into_iter();
+            held.extend(ports.map(|port| (port, turn.service())));
+        }
+        let mut found: BTreeSet<(u16, &str, &str)> = BTreeSet::new();
+        for turn in self.in_order().filter(|turn| turn.deed != Deed::Keep) {
+            let to = turn.service();
+            held.retain(|_, holder| *holder != to);
+            for port in &turn.ports {
+                match held.get(port) {
+                    Some(from) => {
+                        found.insert((port.0, *from, to));
+                    }
+                    None => {
+                        held.insert(*port, to);
+                    }
+                }
+            }
+        }
+        let found = found.into_iter();
+        found
+            .map(|(port, from, to)| Message::port_moves(port, from, to))
+            .collect()
+    }
+
+    fn held_now(&self, turn: &Turn) -> Vec<Published> {
+        let is_running = turn.present.as_ref().is_some_and(|one| one.is_running);
+        if !is_running {
+            return Vec::new();
+        }
+        if !turn.deed.makes() {
+            return turn.ports.clone();
+        }
+        let before = self.before.as_ref();
+        let before = before.and_then(|before| service_of(before, turn.service()));
+        before.map(ports_of).unwrap_or_default()
     }
 
     pub(crate) fn order(
@@ -259,6 +303,7 @@ impl Ready {
             let placed = Placed {
                 mark: turn.described.mark,
                 engine_id: None,
+                is_in_doubt: false,
             };
             (turn.described.service.to_string(), placed)
         });

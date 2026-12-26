@@ -304,7 +304,7 @@ fn answer(text: Text, applied: Option<Snapshot>, sight: Sight) -> Result<Looked>
         refusals.add(own);
         return Ok(refused(refusals, &whole, &stack.notes, &sight));
     }
-    let blocked = sight.blocked(&whole);
+    let mut blocked = sight.blocked(&whole);
     let before = applied
         .as_ref()
         .and_then(|applied| former(&text.name, applied));
@@ -329,6 +329,7 @@ fn answer(text: Text, applied: Option<Snapshot>, sight: Sight) -> Result<Looked>
         sight,
         text,
     };
+    blocked.extend(ready.port_moves());
     let changes = rows(&ready, &stack);
     let folders = ready.folders.clone();
     let ready = blocked.is_empty().then_some(ready);

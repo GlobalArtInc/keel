@@ -110,6 +110,7 @@ pub(crate) fn list() -> FunctionDef {
                         ("partial", Tone::Warning),
                         ("stopped", Tone::Neutral),
                         ("error", Tone::Danger),
+                        ("unknown", Tone::Warning),
                     ])
                     .beside(),
             )

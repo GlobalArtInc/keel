@@ -324,7 +324,10 @@ pub(crate) async fn start_with<P>(
     if !call.require::<dyn Servers>()?.lock(tx, server).await? {
         return Err(KeelError::not_found(ERROR_SERVER));
     }
-    busy::freed(tx, server, &order.objects, runner.as_ref(), now).await?;
+    let freed = busy::freed(tx, server, &order.objects, runner.as_ref(), now).await?;
+    for (row, state) in freed.iter().filter(|(row, _)| row.op == stack::OP) {
+        stack::told_of(call, row, *state).await?;
+    }
     operation::Entity::delete_many()
         .filter(operation::Column::CreatedAt.lt(now - KEPT_FOR))
         .exec(tx)

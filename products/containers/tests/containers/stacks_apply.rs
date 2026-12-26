@@ -436,6 +436,72 @@ async fn a_service_that_holds_a_port_goes_before_the_one_that_takes_it() {
 }
 
 #[tokio::test]
+async fn a_port_that_two_services_would_hold_at_once_is_told_before_the_apply() {
+    let two = |first: u16, second: u16| {
+        let service = |name: &str, port: u16| {
+            format!("  {name}:\n    image: nginx:1.29\n    ports: ['{port}:80']\n")
+        };
+        let services = [service("first", first), service("second", second)];
+        format!("services:\n{}", services.concat())
+    };
+    let mut shop = Shop::applied(&two(8080, 8081), &[("first", '1'), ("second", '2')]).await;
+    shop.save(&two(8081, 8080)).await;
+    let plan = shop.plan().await;
+    assert_eq!(plan["plan"], Value::Null);
+    assert_eq!(
+        plan["checked"]["blocked"],
+        json!([{
+            "key": "containers.stack.error.port_moves",
+            "params": { "port": "8081", "from": "second", "to": "first" },
+        }])
+    );
+    shop.save(&two(8082, 8080)).await;
+    assert_eq!(shop.plan().await["checked"]["blocked"], json!([]));
+    shop.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_change_without_work_is_written_down_and_only_the_same_text_is_refused() {
+    let services = [("one", '1'), ("two", '2'), ("three", '3')];
+    let mut shop = Shop::applied(&three(), &services).await;
+    let noted = format!("# the shop\n{}", three());
+    shop.save(&noted).await;
+    let before = shop.done_by_now();
+    shop.apply().await;
+    shop.ended(APPLY, "done").await;
+    assert!(shop.done_since(before).is_empty());
+    let shown = shop.shown().await;
+    assert_eq!(shown["appliedFile"], json!(noted));
+    assert_eq!(shown["state"], json!("running"));
+    let key = shop.refused(APPLY, shop.asked().await).await;
+    assert_eq!(key, "containers.stack.error.nothing_to_do");
+    shop.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_failed_addition_is_a_stack_that_runs_partly_and_a_lost_server_is_unknown() {
+    let one = "services:\n  web:\n    image: nginx:1.29\n";
+    let mut shop = Shop::applied(one, &[("web", '1')]).await;
+    shop.save(&format!("{one}  db:\n    image: nginx:1.29\n"))
+        .await;
+    let exited = failed("containers.failed.exited", json!({ "code": 1 }));
+    shop.agent.answers_next(OP_MAKE, exited);
+    shop.apply().await;
+    shop.ended(APPLY, "failed").await;
+    shop.sees(vec![placed("web", '1', true)]).await;
+    let shown = shop.shown().await;
+    assert_eq!(shown["state"], json!("partial"));
+    assert_eq!(shown["canStop"], json!(true));
+
+    let lost = "UPDATE containers_container SET status = 'unknown'";
+    run(shop.harness.db(), lost).await;
+    let shown = shop.shown().await;
+    assert_eq!(shown["state"], json!("unknown"));
+    assert_eq!(shown["canStop"], json!(false));
+    shop.harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_stack_stops_backwards_starts_again_and_goes_without_its_volumes() {
     let shop = Shop::applied(FILE, &[("db", '1'), ("web", '2')]).await;
     let ids = |op: &str| -> Vec<Value> {

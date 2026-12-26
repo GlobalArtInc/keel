@@ -125,7 +125,8 @@ export const KEYS = {
   reveal: 'containers.stack.error.reveal',
 } as const;
 
-export type StackState = 'draft' | 'working' | 'running' | 'partial' | 'stopped' | 'error';
+export type StackState =
+  'draft' | 'working' | 'running' | 'partial' | 'stopped' | 'error' | 'unknown';
 
 export interface Message {
   key: string;

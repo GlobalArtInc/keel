@@ -124,7 +124,7 @@ pub(crate) async fn freed(
     objects: &[String],
     runner: &dyn TaskRunner,
     now: DateTime<Utc>,
-) -> Result<()> {
+) -> Result<Vec<(operation::Model, State)>> {
     let left = unfinished()
         .filter(operation::Column::ServerId.eq(server))
         .all(tx)
@@ -132,6 +132,7 @@ pub(crate) async fn freed(
     let holds_one = |row: &operation::Model| {
         objects_of(row).any(|object| objects.iter().any(|wanted| wanted == object))
     };
+    let mut ended = Vec::new();
     for row in left.into_iter().filter(holds_one) {
         if is_alive(&row, runner, now).await? {
             return Err(KeelError::conflict(IN_PROGRESS).param("operation", row.id));
@@ -142,7 +143,7 @@ pub(crate) async fn freed(
             State::Lost
         };
         operation::ActiveModel {
-            id: Set(row.id),
+            id: Set(row.id.clone()),
             state: Set(state.as_str().to_owned()),
             updated_at: Set(now),
             values_sealed: Set(None),
@@ -150,8 +151,9 @@ pub(crate) async fn freed(
         }
         .update(tx)
         .await?;
+        ended.push((row, state));
     }
-    Ok(())
+    Ok(ended)
 }
 
 fn unfinished() -> Select<operation::Entity> {
