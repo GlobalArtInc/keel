@@ -52,6 +52,7 @@ import {
   OUTSIDE,
   PARTIAL,
   POD,
+  POD_OF_ONE_CONTAINER,
   POD_WITHOUT_STATUS,
   PREVIEW,
   SECRETS_OFF,
@@ -188,7 +189,7 @@ describe('the page of an object', () => {
     expect(find('.managed')).not.toBeNull();
     expect(sections()).toEqual(['containers', 'conditions', 'events', 'facts', 'labels']);
     expect(find('button.leading')).not.toBeNull();
-    expect(text('[data-row="checkout"]')).toContain('CrashLoopBackOff');
+    expect(text('[data-row="checkout"]')).toContain('kube.object.view.container.startsAgain');
     expect(element.querySelectorAll('[role="tab"]')).toHaveLength(4);
     expect(find('button.edit-yaml')).toBeNull();
     expect(find('.no-actions')).toBeNull();
@@ -200,7 +201,7 @@ describe('the page of an object', () => {
   it('shows the ports and the pods of a service and offers no log', async () => {
     const { find, sections, screens, element } = await render(SERVICE);
 
-    expect(sections()).toEqual(['ports', 'pods', 'facts']);
+    expect(sections()).toEqual(['ports', 'pods', 'events', 'facts', 'labels']);
     expect(element.querySelectorAll('[data-section="pods"] button.link')).toHaveLength(1);
     expect(element.querySelectorAll('[role="tab"]')).toHaveLength(3);
     find<HTMLButtonElement>('[data-section="pods"] button.link')?.click();
@@ -688,7 +689,7 @@ describe('the page of an object', () => {
 
   it('puts the four latest events of a pod on its overview and leads to the rest', async () => {
     const events = [1, 2, 3, 4, 5].map((turn) => ({ ...POD.events[0], message: `event ${turn}` }));
-    const { element, find, text, fixture } = await render({ ...POD, events });
+    const { element, find, text, fixture } = await render({ ...POD, events, eventsTotal: 9 });
     const rows = () => element.querySelectorAll('tbody tr');
 
     expect(element.querySelectorAll('[data-section="events"] tbody tr')).toHaveLength(4);
@@ -767,9 +768,79 @@ describe('the page of an object', () => {
     expect(text('button.delete')).toBe('');
   });
 
+  it('shows the containers of a pod with the ready count, the states and the limits', async () => {
+    const { element, find, text } = await render(POD);
+    const headings = [...element.querySelectorAll('[data-section="containers"] th')];
+    const state = find('[data-row="checkout"] .state');
+
+    expect(headings.map((heading) => heading.textContent?.trim())).toEqual([
+      'kube.workload.view.logs.container',
+      'kube.workload.view.pods.state',
+      'kube.workload.view.pods.restarts',
+      'kube.object.view.container.memoryLimit',
+    ]);
+    expect(text('[data-section="containers"] .extra')).toBe('kube.object.view.readyOf');
+    expect(state?.getAttribute('data-tone')).toBe('danger');
+    expect(state?.getAttribute('title')).toBe('CrashLoopBackOff');
+    expect(text('[data-row="checkout"] td:last-child')).toBe('512 MiB');
+    expect(text('[data-row="proxy"] td:last-child')).toBe('kube.workload.view.spec.noLimit');
+  });
+
   it.each([
-    [POD, ['facts', 'containers', 'conditions', 'events', 'labels']],
-    [SERVICE, ['facts', 'ports', 'pods']],
+    [POD, 0],
+    [POD_OF_ONE_CONTAINER, 3],
+  ])('puts the facts of a container under it only when it is alone: %#', async (page, details) => {
+    const { element, text } = await render(page);
+
+    expect(element.querySelectorAll('[data-section="containers"] dd')).toHaveLength(details);
+    expect(text('[data-section="containers"]')).toContain('kube.object.view.container.asks');
+    expect(text('[data-section="containers"]')).toContain('registry.example.com/shop/checkout');
+  });
+
+  it('names the restarts and keeps the word of Kubernetes as a hint under the name', async () => {
+    const { find, text } = await render(POD);
+
+    expect(text('.restarts')).toBe('kube.object.view.restarts.many');
+    expect(find('.ready')?.getAttribute('title')).toBe('CrashLoopBackOff');
+  });
+
+  it('says nothing of restarts where there were none', async () => {
+    const { find } = await render({ ...POD, restarts: 0 });
+
+    expect(find('.restarts')).toBeNull();
+  });
+
+  it('tells the age of the pods of a service and the count of the ready ones', async () => {
+    const { text } = await render(SERVICE);
+
+    expect(text('[data-section="pods"] .extra')).toBe('kube.object.view.readyOf');
+    expect(text('[data-row="checkout-6d9f7c-p7d5s"] td:last-child')).toContain(
+      'kube.autoscaling.view.waited.',
+    );
+    expect(text('[data-row="checkout-6d9f7c-4kqzt"] td:last-child')).toBe('—');
+  });
+
+  it('reads as the design does beside a list', async () => {
+    const events = [1, 2, 3, 4, 5].map((turn) => ({ ...POD.events[0], message: `event ${turn}` }));
+    const facts = [...POD.facts, ...SERVICE.facts];
+    const page = { ...POD, facts, events, eventsTotal: 9 };
+    const aside = new FakeAside();
+    const { find, text, fixture } = await render(page, {}, '/', null, undefined, aside);
+
+    expect(find('[data-section="facts"] h2')).toBeNull();
+    expect(find('[data-row="kube.object.fact.pods_ready"]')).toBeNull();
+    expect(text('[data-section="containers"] .head .note')).toBe('kube.object.view.readyOf');
+    expect(text('[data-section="labels"] li')).toBe('app=checkout');
+    expect(text('[data-section="events"] .more')).toBe('kube.object.view.allEvents');
+    expect(find('.all-events')).toBeNull();
+    find<HTMLButtonElement>('[data-section="events"] .more')?.click();
+    await settle(fixture);
+    expect(TestBed.inject(Router).url).toContain('#events');
+  });
+
+  it.each([
+    [POD, ['facts', 'containers', 'events', 'conditions', 'labels']],
+    [SERVICE, ['facts', 'ports', 'pods', 'events', 'labels']],
   ])('puts the facts first and the labels last beside a list: %#', async (page, order) => {
     const aside = new FakeAside();
     const { sections } = await render(page, {}, '/', null, undefined, aside);
