@@ -22,6 +22,7 @@ serde_json = { workspace = true }
 serde_yaml_ng = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
+tokio-tungstenite = { workspace = true, features = ["handshake"] }
 x509-parser = { workspace = true }
 zeroize = { workspace = true }
 

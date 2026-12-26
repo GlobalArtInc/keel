@@ -95,13 +95,17 @@ token() {
   [ -n "$found" ] && printf '%s' "$found"
 }
 
+run() {
+  KEEL_TEST_KUBE_TOKEN=$(token) cargo test -p keel-kube-client --test live -- --ignored --exact "$1" | tee "$work/live.log"
+  grep -q '^test result: ok\. 1 passed;' "$work/live.log"
+}
+
 prove() {
   local level=$1 token
   manifest "$@" | kubectl apply -f -
   token=$(token)
   test "$token" = "$known"
-  KEEL_TEST_KUBE_TOKEN="$token" cargo test -p keel-kube-client --test live -- --ignored --exact "$level" | tee "$work/live.log"
-  grep -q '^test result: ok\. 1 passed;' "$work/live.log"
+  run "$level"
 }
 
 anew() {
@@ -151,6 +155,11 @@ anew view
 refused auth can-i list backups.example.com
 manifest view backups.example.com | kubectl apply -f -
 gains list backups.example.com
+
+kubectl -n shop create role terminal --verb=create,get --resource=pods/exec
+kubectl -n shop create rolebinding terminal --role=terminal --serviceaccount=keel-access:keel
+run terminal
+kubectl -n shop delete rolebinding,role terminal
 
 bash -euc "$cleanup"
 KEEL_TEST_KUBE_CONFIG="$KUBECONFIG" cargo test -p keel-kube --test kube -- --ignored --exact live::secrets | tee "$work/live.log"

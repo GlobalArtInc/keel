@@ -40,6 +40,8 @@ pub enum Error {
     Closed,
     #[error("the answer of the cluster is not understood: {text}")]
     Broken { status: Option<u16>, text: String },
+    #[error("a WebSocket does not get through to the cluster: {0}")]
+    NoWebSocket(Box<Error>),
     #[error(transparent)]
     Unsent(Box<Error>),
 }
@@ -81,6 +83,7 @@ impl Error {
             | Self::Timeout { sent: true }
             | Self::TooLarge
             | Self::Broken { .. } => Outcome::Lost,
+            Self::NoWebSocket(cause) => cause.outcome(),
         }
     }
 
@@ -98,7 +101,7 @@ impl Error {
             Self::NotFound { .. } => Some(404),
             Self::Conflict { .. } => Some(409),
             Self::Invalid { status, .. } | Self::Broken { status, .. } => *status,
-            Self::Unsent(cause) => cause.status(),
+            Self::NoWebSocket(cause) | Self::Unsent(cause) => cause.status(),
             Self::Unreachable { .. }
             | Self::Timeout { .. }
             | Self::Certificate(_)
@@ -146,6 +149,7 @@ impl Error {
                 status: Some(status),
                 text,
             },
+            Self::NoWebSocket(cause) => Self::NoWebSocket(Box::new(cause.wordless())),
             Self::Unsent(cause) => Self::Unsent(Box::new(cause.wordless())),
             own @ (Self::Unreachable { .. }
             | Self::Timeout { .. }
