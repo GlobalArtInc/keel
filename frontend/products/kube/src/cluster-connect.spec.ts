@@ -144,8 +144,8 @@ describe('the screen that connects a cluster', () => {
 
     await wait(MANIFEST_DEBOUNCE_MS + 50);
     expect(client.callsOf(CLUSTER_MANIFEST).map((call) => call.params)).toEqual([
-      { access: 'view', namespaces: [], secrets: false },
-      { access: 'work', namespaces: [], secrets: true },
+      { access: 'view', namespaces: [], secrets: false, terminal: false },
+      { access: 'work', namespaces: [], secrets: true, terminal: false },
     ]);
 
     client.respond(1, manifest('kind: second'));
@@ -193,6 +193,22 @@ describe('the screen that connects a cluster', () => {
     expect(results(element).every((result) => result === null)).toBe(true);
   });
 
+  it('sends the terminal switch with a warning and a check line of its own', async () => {
+    const { fixture, element, client, screen } = await render({}, CLUSTER_MANIFEST);
+    const checks = () => screen.lines().map((line) => line.id);
+    expect(checks()).not.toContain('terminal:');
+
+    screen.terminal.setValue(true);
+    await settle(fixture);
+
+    expect(element.querySelector('.warning.terminal')).not.toBeNull();
+    expect(checks()).toContain('terminal:');
+    expect(screen.unsaved()).toBe(true);
+
+    await wait(MANIFEST_DEBOUNCE_MS + 50);
+    expect(client.callsOf(CLUSTER_MANIFEST).at(-1)?.params).toMatchObject({ terminal: true });
+  });
+
   it('keeps the pasted key in memory only, clears it and opens the list', async () => {
     const printed = (['log', 'info', 'warn', 'debug'] as const).map((level) =>
       jest.spyOn(console, level),
@@ -217,6 +233,7 @@ describe('the screen that connects a cluster', () => {
         access: 'view',
         namespaces: [],
         secrets: false,
+        terminal: false,
       },
     ]);
     expect(leave).toHaveBeenCalledTimes(1);
@@ -336,6 +353,7 @@ describe('the screen that connects a cluster', () => {
       access: 'view',
       namespaces: [],
       secrets: false,
+      terminal: false,
     });
     expect(leave).toHaveBeenCalledTimes(1);
   });

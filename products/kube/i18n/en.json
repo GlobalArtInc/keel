@@ -1,5 +1,15 @@
 {
   "kube": {
+    "cluster": {
+      "connect": {
+        "row": {
+          "terminal": "Can open a terminal in pods"
+        },
+        "terminal": "Terminal",
+        "terminalHint": "Off: nobody can open a terminal in the pods of this cluster from Keel",
+        "terminalWarning": "Whoever opens a terminal runs commands inside pods: they can read Secrets and the token of the pod and change data, even with \"Only look\"."
+      }
+    },
     "object": {
       "view": {
         "terminal": {
@@ -12,6 +22,12 @@
           "shell": "Shell",
           "tab": "Terminal"
         }
+      }
+    },
+    "overview": {
+      "may": {
+        "terminal": "Open a terminal in pods",
+        "terminalIn": "Open a terminal in pods in {namespaces}"
       }
     }
   },

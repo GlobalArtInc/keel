@@ -11,6 +11,7 @@ import {
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
 import { NEVER, of } from 'rxjs';
 import en from '../../../../../products/kube/crates/kube-clusters/i18n/en.json';
+import screen from '../../../../../products/kube/i18n/en.json';
 import { CLUSTER_LOAD, CLUSTER_OVERVIEW, type ClusterLoad, type ClusterPage } from './cluster';
 import { KubeClusterComponent } from './cluster.component';
 import {
@@ -27,6 +28,7 @@ import {
   PROBLEM_TEXTS,
   REFUSED_FILE,
   SILENT,
+  TERMINAL_WAITING,
   UNCHECKED,
   UNCOUNTED_NAMESPACES,
   UNREAD,
@@ -47,7 +49,8 @@ export default meta;
 type Story = StoryObj<KubeClusterComponent>;
 
 function story(options: WithKeelOptions, waiting = false): Story {
-  const given = { ...options, messages: mergeMessages(en, PROBLEM_TEXTS) };
+  const messages = mergeMessages(mergeMessages(en, screen), PROBLEM_TEXTS);
+  const given = { ...options, messages };
   const client = (): KeelClient => {
     const mock = keelStoryClient(given);
     mock.descriptors = () => of(FUNCTIONS);
@@ -110,3 +113,5 @@ export const RightsLeftOver: Story = shown(LEFTOVER);
 export const KubeconfigWithoutRight: Story = shown(REFUSED_FILE);
 
 export const RightsUnchecked: Story = shown(UNCHECKED);
+
+export const TerminalNotGranted: Story = shown(TERMINAL_WAITING);

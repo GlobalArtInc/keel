@@ -86,6 +86,7 @@ describe('the screen that edits a cluster', () => {
         access: 'work',
         scope: 'all',
         secrets: false,
+        terminal: false,
       },
     ]);
     expect(leave).toHaveBeenCalledTimes(1);
@@ -94,7 +95,7 @@ describe('the screen that edits a cluster', () => {
   it('sends the fields of the chosen variants and no others', async () => {
     const { client, screen } = await render({ [CLUSTER_EDIT_CHECK]: ok(EXAMINED) });
     const sent = () => client.callsOf(CLUSTER_EDIT_CHECK).at(-1)?.params;
-    const rest = { id: STORED.id, access: 'work', secrets: false };
+    const rest = { id: STORED.id, access: 'work', secrets: false, terminal: false };
 
     screen.authority.setValue('new');
     screen.certificate.setValue(PEM);
@@ -270,6 +271,26 @@ describe('the screen that edits a cluster', () => {
     const field = element.querySelector('[data-field="reads"]');
     expect(field?.querySelector('phx-tags-field')).not.toBeNull();
     expect(field?.querySelector('.reason')?.textContent).toContain('kube.cluster.reads.unlisted');
+  });
+
+  it('counts the terminal switch as a change, lists its check and sends it', async () => {
+    const { fixture, element, find, client, screen } = await render({
+      [CLUSTER_EDIT_CHECK]: ok(EXAMINED),
+    });
+    expect(find('.warning.terminal')).toBeNull();
+
+    screen.terminal.setValue(true);
+    await settle(fixture);
+
+    expect(screen.unsaved()).toBe(true);
+    expect(find('.warning.terminal')).not.toBeNull();
+    expect(screen.lines().map((line) => line.id)).toContain('terminal:');
+
+    await screen.check();
+    await settle(fixture);
+
+    expect(client.callsOf(CLUSTER_EDIT_CHECK)[0].params).toMatchObject({ terminal: true });
+    expect(element.querySelectorAll('tr[data-check]')).toHaveLength(EXAMINED.checks.length);
   });
 
   it('asks before it throws unsaved input away', async () => {
