@@ -761,8 +761,9 @@ All clusters are in one list, and one that does not answer does not hinder the o
 
 The read functions are `kube.cluster.list`, `kube.cluster.options`, `kube.cluster.overview`,
 `kube.cluster.load`, `kube.workload.list`, `kube.release.list`, `kube.chart.list`, `kube.chart.get`,
-`kube.chart.flux` and `kube.chart.repository.list`. Lists can be searched, sorted and filtered by cluster, namespace, type, state and manager; system namespaces are left out by default,
-and the lists of workloads say how many rows are hidden so. The lists of the sections and
+`kube.chart.flux` and `kube.chart.repository.list`. Lists can be searched, sorted and filtered by
+cluster, namespace, type, state and manager; system namespaces are left out by default, and the lists
+of workloads say how many rows are hidden so. The lists of the sections and
 `kube.namespace.options` read one cluster, the one in `scope.cluster`: a call without it is refused,
 and an id that names no cluster gives nothing. The sections of this sort are one table, `SECTIONS`
 in `kinds.rs`: a kind takes a line in `catalog.rs`, a line there and its words.
