@@ -348,12 +348,45 @@
       "title": "Kubernetes"
     },
     "object": {
+      "action": {
+        "kind": "Keel does not do this with objects of this kind here",
+        "read_only": "This token may only read",
+        "right": "Your account has no right to this",
+        "unread": "The object has not been read"
+      },
       "cut": "Only the first {limit} are read. Choose a namespace to see the rest",
       "error": {
         "address": "There is no such object address",
-        "cluster": "Choose a cluster"
+        "cluster": "Choose a cluster",
+        "gone": "The cluster has no such object any more",
+        "no_log": "Only a pod has a log"
+      },
+      "fact": {
+        "cluster_address": "Address in the cluster",
+        "external_name": "Leads to",
+        "ingress_class": "Class",
+        "keys": "Keys",
+        "node": "Node",
+        "outside_address": "Address outside",
+        "pod_address": "Address of the pod",
+        "pods_ready": "Ready pods",
+        "quality": "Quality of service",
+        "restart_policy": "Restart",
+        "selector": "Picks pods by",
+        "service_account": "Service account",
+        "type": "Type"
       },
       "missed": "Not shown: {kind}. {text}",
+      "page": {
+        "absent": {
+          "text": "The cluster has no object with this address. It may have been deleted meanwhile",
+          "title": "There is no such object"
+        },
+        "silent": {
+          "text": "{reason}. Open the page again to repeat",
+          "title": "The object was not read"
+        }
+      },
       "refusal": {
         "absent": {
           "text": "This cluster has no objects of this kind",

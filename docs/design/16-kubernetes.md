@@ -270,6 +270,23 @@ Events of an object are matched by kind, group and name, and by `uid` when it is
 that names no group or `uid` is kept, and so is one with the name in place of the `uid`, as nodes
 write it.
 
+`kube.object.get` is the page of one object. When the gate or the cluster refuses, the answer is
+still a page: the name, the cluster and `refusal`, the rest empty; `outdated` brings the command that
+repairs it. The object is read first, then its events, the pods of a `Service` and the owner of a pod,
+at once and within the same 15 seconds. A part that is refused is named in `denied`, one that failed
+in `unread`, and neither hides the rest. A `ConfigMap` shows its keys with their sizes and never a
+value; an `Ingress` names the Secret of its certificate and does not read it. The events of a static
+pod carry the `kubernetes.io/config.mirror` mark in the place of the `uid`. The owner opens the page
+of the workload when the panel has a row of it. `actions` says of YAML, editing, deletion and the log
+whether they are open to this person here, and otherwise why: the kind, the rights of the
+connection, the namespace or the rights of the person. The functions check all of it again.
+
+`kube.pod.log` is the log of a pod by its address. Without `container` it takes the first main one; a
+container the pod does not have is refused before the log is asked for, and `previous` is not
+followed. It shares `log_tail.rs` with `kube.workload.log`: both are named in the audit when they
+open, look at the stored connection every 3 seconds and close when its address, key, rights or
+namespaces have changed or cannot be checked.
+
 With the switch of section 3 on, Secrets are listed by metadata only and the value of one Secret is
 read by a separate call.
 
@@ -337,7 +354,7 @@ All clusters are in one list, and one that does not answer does not hinder the o
 
 | Crate | Module | Functions | `requires` |
 |-------|--------|-----------|------------|
-| `kube-clusters` | `kube` | `kube.cluster.*`, `kube.workload.*`, `kube.config_map.*`, `kube.ingress.*`, `kube.namespace.*` | `cron` |
+| `kube-clusters` | `kube` | `kube.cluster.*`, `kube.workload.*`, `kube.config_map.*`, `kube.ingress.*`, `kube.namespace.*`, `kube.object.*`, `kube.pod.*` | `cron` |
 | `kube-releases` | `kube_release` | `kube.release.*` | `kube`, `cron` |
 
 `kube-client` is a library without a module. Rows of a cluster go with it (`ON DELETE CASCADE`).

@@ -11,9 +11,13 @@ mod given;
 mod kinds;
 mod lanes;
 mod load;
+mod log_tail;
 mod namespaces;
+mod object_facts;
 mod object_list;
+mod object_page;
 mod object_place;
+mod pod_log;
 mod poll;
 mod probe;
 mod recheck;
@@ -135,6 +139,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"));
     workload_log::register(r);
+    object_page::register(r);
+    pod_log::register(r);
     kinds::register(r, &reader);
     rights::register(r);
     Ok(())

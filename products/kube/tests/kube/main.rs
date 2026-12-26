@@ -6,6 +6,7 @@ mod fake;
 mod lists;
 mod menu;
 mod migrations;
+mod object_page;
 mod objects;
 mod poll;
 mod rights;
