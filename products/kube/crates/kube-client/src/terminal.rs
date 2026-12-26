@@ -236,6 +236,9 @@ impl Live {
             if !self.output.is_empty() {
                 return Poll::Ready(Ok(()));
             }
+            if self.part_by.is_some_and(|at| at <= Instant::now()) {
+                return Poll::Ready(Err(self.finished()));
+            }
             self.push(cx);
             match self.socket.poll_next_unpin(cx) {
                 Poll::Ready(Some(Ok(message))) => self.hear(message)?,
@@ -280,9 +283,6 @@ impl Live {
 
     fn poll_alarm(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Ending>> {
         let now = Instant::now();
-        if self.part_by.is_some_and(|at| at <= now) {
-            return Poll::Ready(Err(self.finished()));
-        }
         if self.answer_by.is_some_and(|at| at <= now) {
             return Poll::Ready(Err(Ending::Silent));
         }
