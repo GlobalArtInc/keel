@@ -17,7 +17,7 @@ use crate::offers::{self, Offers};
 use crate::poll::PRODUCT;
 use crate::read;
 use crate::text::say;
-use crate::wire::{Detail, Mount, Port};
+use crate::wire::{ContainerDetail, Mount, Port};
 
 pub(crate) const GET: &str = "containers.container.get";
 const AGENT_GET: &str = "containers.get";
@@ -195,7 +195,7 @@ pub(crate) fn get() -> FunctionDef {
             }
             let executor = call.require::<dyn HostExecutor>()?;
             let host = executor.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
-            match read::ask::<Detail>(&host, AGENT_GET, json!({ "id": engine_id })).await {
+            match read::ask::<ContainerDetail>(&host, AGENT_GET, json!({ "id": engine_id })).await {
                 Ok(detail) => {
                     shown.told(&row, detail);
                     shown.sized(call.db(), &row.server_id).await?;
@@ -287,7 +287,7 @@ impl Shown {
         self.reason = Some(reason);
     }
 
-    fn told(&mut self, row: &container::Model, detail: Detail) {
+    fn told(&mut self, row: &container::Model, detail: ContainerDetail) {
         let is_own = row.kind == OWN && detail.view.kind == OWN;
         let spec = detail.spec.filter(|_| is_own);
         let previous = detail.previous.filter(|_| is_own);

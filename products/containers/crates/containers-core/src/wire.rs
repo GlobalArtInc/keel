@@ -138,7 +138,7 @@ pub(crate) struct Record {
 
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde")]
-pub(crate) struct Detail {
+pub(crate) struct ContainerDetail {
     #[serde(flatten)]
     pub(crate) view: Container,
     pub(crate) spec: Option<RecordedSpec>,
