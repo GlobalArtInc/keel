@@ -1,10 +1,16 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
-use keel_kube_clusters::api::{InstalledRelease, Releases};
+use keel_kube_client::Error;
+use keel_kube_clusters::api::{Gate, InstalledRelease, Refusal, Releases};
 
+use crate::poll::Poller;
 use crate::release;
 
-pub(crate) struct Installed;
+const UNREAD: &str = "kube.release.error.unread";
+
+pub(crate) struct Installed {
+    pub poller: Arc<Poller>,
+}
 
 #[async_trait]
 impl Releases for Installed {
@@ -32,5 +38,22 @@ impl Releases for Installed {
                 managed_by: row.managed_by,
             })
             .collect())
+    }
+
+    fn refusal(&self, gate: &Gate) -> Option<Refusal> {
+        if let Err(refusal) = gate.secrets() {
+            return Some(refusal);
+        }
+        let trouble = self.poller.trouble(gate.id());
+        if trouble.denied {
+            return Some(gate.refusal(&Error::Forbidden {
+                verb: "list",
+                resource: "secrets".to_owned(),
+                namespace: None,
+                text: String::new(),
+            }));
+        }
+        gate.silence()
+            .or_else(|| trouble.stale.then(|| Refusal::Silent(UNREAD.to_owned())))
     }
 }

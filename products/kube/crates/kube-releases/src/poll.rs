@@ -53,10 +53,10 @@ struct Attached {
 type Troubles = Arc<Mutex<BTreeMap<String, Trouble>>>;
 
 #[derive(Clone, Default)]
-struct Trouble {
-    denied: bool,
+pub(crate) struct Trouble {
+    pub denied: bool,
     failed: BTreeSet<Place>,
-    stale: bool,
+    pub stale: bool,
     missed: Misses,
 }
 
@@ -147,7 +147,7 @@ impl Poller {
         Ok(())
     }
 
-    fn trouble(&self, id: &str) -> Trouble {
+    pub(crate) fn trouble(&self, id: &str) -> Trouble {
         trouble(&self.troubles, id)
     }
 }

@@ -22,7 +22,7 @@ pub const RELEASES_PATH: &str = "kube/resources/helm/releases";
 pub const CHARTS_PATH: &str = "kube/resources/helm/charts";
 pub const REPOSITORIES_PATH: &str = "kube/resources/helm/repositories";
 
-const CONNECTED: &str = "connected";
+pub(crate) const CONNECTED: &str = "connected";
 
 pub fn scoped_cluster(scope: &Map<String, Value>) -> Option<String> {
     scope.get(CLUSTER_PARAM).map(|given| {

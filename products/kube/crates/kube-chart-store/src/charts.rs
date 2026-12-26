@@ -8,6 +8,7 @@ use keel_kube_clusters::api::{CLUSTER_PARAM, InstalledRelease, Newest, Releases,
 
 use crate::change::CREATE;
 use crate::entity::listed;
+use crate::page::GET;
 use crate::repositories::{CLUSTER_CONTEXT, OPTIONS, READ, Standing, unread};
 use crate::verdict::{judged, offers};
 use crate::words::Words;
@@ -47,7 +48,7 @@ struct Used {
     state: &'static str,
 }
 
-fn state_of(newest: &Newest) -> &'static str {
+pub(crate) fn state_of(newest: &Newest) -> &'static str {
     match newest {
         Newest::Installed => NEWEST,
         Newest::Newer(_) => OUTDATED,
@@ -55,17 +56,23 @@ fn state_of(newest: &Newest) -> &'static str {
     }
 }
 
-async fn installed(call: &Call<ListQuery>) -> Result<Vec<InstalledRelease>> {
+pub(crate) fn readable<P>(call: &Call<P>) -> Result<Option<Arc<dyn Releases>>> {
     let Ok(releases) = call.require::<dyn Releases>() else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
+    let principal = call.principal();
     let is_open = call.require::<dyn Components>()?.shown(RELEASES)
+        && principal.scope.admits(RELEASES)
         && call
             .require::<dyn PermissionCatalogue>()?
-            .holds(call.principal(), READ_RELEASES);
-    if !is_open {
+            .holds(principal, READ_RELEASES);
+    Ok(is_open.then_some(releases))
+}
+
+async fn installed(call: &Call<ListQuery>) -> Result<Vec<InstalledRelease>> {
+    let Some(releases) = readable(call)? else {
         return Ok(Vec::new());
-    }
+    };
     let cluster = scoped_cluster(&call.params().scope);
     releases.installed(call.db(), cluster.as_deref()).await
 }
@@ -230,7 +237,12 @@ pub(crate) fn list() -> FunctionDef {
         .ui(List::new("kube.chart.list.title")
             .scope([CLUSTER_PARAM])
             .search(["name", "description"])
-            .column(Column::new("name", ColumnType::Text).sortable().primary())
+            .column(
+                Column::new("name", ColumnType::Link)
+                    .to(GET, [("id", "$id"), (CLUSTER_PARAM, CLUSTER_CONTEXT)])
+                    .sortable()
+                    .primary(),
+            )
             .column(
                 Column::new("state", ColumnType::Status)
                     .map([(DEPRECATED, Tone::Warning)])

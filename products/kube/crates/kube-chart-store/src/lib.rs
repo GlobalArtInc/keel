@@ -2,9 +2,11 @@ mod address;
 pub mod api;
 mod change;
 mod charts;
+mod command;
 mod component;
 mod entity;
 mod keep;
+mod page;
 mod reader;
 mod reason;
 mod repositories;
@@ -46,6 +48,7 @@ fn init(r: &mut Registrar) -> Result<()> {
             Ok(())
         })
         .function(charts::list())
+        .function(page::get())
         .function(repositories::list())
         .function(repositories::get())
         .function(repositories::options())

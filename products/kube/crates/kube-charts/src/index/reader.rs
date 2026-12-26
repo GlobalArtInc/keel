@@ -299,7 +299,7 @@ fn drop_oldest(chart: &mut Chart) {
 }
 
 fn is_name(text: &str) -> bool {
-    !text.is_empty()
+    text.starts_with(|sign: char| sign.is_ascii_alphanumeric())
         && text.len() <= NAME_LIMIT
         && text
             .bytes()

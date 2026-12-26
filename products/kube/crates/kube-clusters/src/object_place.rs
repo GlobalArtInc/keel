@@ -10,8 +10,8 @@ use keel_kube_client::catalog::{self, Entry};
 use keel_kube_client::{Error, Namespace, ObjectName, Scope};
 
 use crate::access::{Granted, Refused};
-use crate::api::{CLUSTER_PARAM, scoped_cluster};
-use crate::cluster_page::OVERVIEW;
+use crate::api::{CLUSTER_PARAM, CONNECTED, scoped_cluster};
+use crate::cluster_page::{OVERVIEW, key_alone};
 use crate::edit::EDIT;
 use crate::rights::RIGHTS;
 use crate::workload_page::covers;
@@ -19,6 +19,7 @@ use crate::{cluster, probe};
 
 pub(crate) const ERROR_ADDRESS: &str = "kube.object.error.address";
 const ERROR_CLUSTER: &str = "kube.object.error.cluster";
+const UNCHECKED: &str = "kube.cluster.error.polling";
 const REFUSAL: &str = "kube.object.refusal";
 const UPDATE_RIGHTS: &str = "kube.object.view.updateRights";
 const EDIT_CLUSTER: &str = "kube.object.view.editCluster";
@@ -223,7 +224,7 @@ impl Refusal {
         }
     }
 
-    pub(crate) fn words(&self, texts: &dyn Texts, lang: &str) -> [String; 2] {
+    pub fn words(&self, texts: &dyn Texts, lang: &str) -> [String; 2] {
         let said = |key: &str, params: &Value| {
             texts
                 .text(lang, key, params)
@@ -308,7 +309,7 @@ impl Gate {
         Ok(Self::find(db, cluster).await?.map(|gate| (cluster, gate)))
     }
 
-    async fn find(db: &Db, cluster: Id) -> Result<Option<Self>> {
+    pub async fn find(db: &Db, cluster: Id) -> Result<Option<Self>> {
         let row = cluster::Entity::find_by_id(cluster.to_string())
             .one(db)
             .await?;
@@ -354,6 +355,19 @@ impl Gate {
 
     pub(crate) fn row(&self) -> &cluster::Model {
         &self.row
+    }
+
+    pub fn id(&self) -> &str {
+        &self.row.id
+    }
+
+    pub fn name(&self) -> &str {
+        &self.row.name
+    }
+
+    pub fn silence(&self) -> Option<Refusal> {
+        let reason = || key_alone(self.row.error.as_deref().unwrap_or(UNCHECKED));
+        (self.row.state != CONNECTED).then(|| Refusal::Silent(reason()))
     }
 
     pub fn reading(&self) -> Result<Scope, Refusal> {
@@ -419,7 +433,7 @@ impl Gate {
         seen.then_some(()).ok_or(Refusal::Outside)
     }
 
-    fn secrets(&self) -> Result<Scope, Refusal> {
+    pub fn secrets(&self) -> Result<Scope, Refusal> {
         self.granted()?.secrets().ok_or(Refusal::SecretsOff)
     }
 
@@ -679,6 +693,26 @@ mod tests {
                 ["title", "text"].map(|part| format!("{REFUSAL}.{reason}.{part} {params}"))
             );
         }
+    }
+
+    #[test]
+    fn a_silent_cluster_is_told_by_the_key_of_its_error_alone() {
+        let standing = |state: &str, error: Option<&str>| {
+            Gate::of(cluster::Model {
+                state: state.to_owned(),
+                error: error.map(str::to_owned),
+                ..cluster::sample("view")
+            })
+            .silence()
+        };
+        let told = |key: &str| Some(Refusal::Silent(key.to_owned()));
+        let refused = "kube.cluster.error.unauthorized: refused for someone";
+        assert_eq!(standing("connected", Some(refused)), None);
+        assert_eq!(
+            standing("refused", Some(refused)),
+            told("kube.cluster.error.unauthorized")
+        );
+        assert_eq!(standing("new", None), told(UNCHECKED));
     }
 
     #[test]

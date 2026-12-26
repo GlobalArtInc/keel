@@ -20,7 +20,8 @@
       },
       "empty": "No releases yet",
       "error": {
-        "detached": "The poll of the releases has not started"
+        "detached": "The poll of the releases has not started",
+        "unread": "The list of releases was not read"
       },
       "in_git": "{version}, change the version in Git",
       "list": {

@@ -29,7 +29,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn Texts>()
         .require::<dyn PermissionCatalogue>()
         .provide::<poll::Poller>(Arc::clone(&poller))
-        .provide::<dyn Releases>(Arc::new(installed::Installed))
+        .provide::<dyn Releases>(Arc::new(installed::Installed {
+            poller: Arc::clone(&poller),
+        }))
         .function(poll::polled())
         .contribute(poller.job())
         .attach(move |ctx| async move { polling.attach(&ctx) })

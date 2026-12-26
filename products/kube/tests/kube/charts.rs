@@ -20,6 +20,7 @@ const DELETE: &str = "kube.chart.repository.delete";
 const GET: &str = "kube.chart.repository.get";
 const REPOSITORIES: &str = "kube.chart.repository.list";
 const CHARTS: &str = "kube.chart.list";
+const CHART: &str = "kube.chart.get";
 const RELEASES: &str = "kube.release.list";
 const JOB: &str = "kube.chart.refresh";
 const EXPORT: &str = "/api/v1/x/keel/export";
@@ -726,6 +727,147 @@ async fn the_charts_say_where_they_are_installed_and_which_repository_was_not_re
     let off = json!({ "ids": ["kube.release"] });
     data(&harness.call(Who::Admin, "keel.component.off", off).await);
     assert_eq!(installed(json!({})).await, [&nowhere; 3].map(Value::clone));
+    harness.finish().await;
+}
+
+async fn chart_of(harness: &Harness, name: &str) -> String {
+    let found = format!("SELECT id FROM kube_chart WHERE name = '{name}'");
+    harness.database().rows(&found).await.remove(0)
+}
+
+async fn page(harness: &Harness, chart: &str, cluster: &str) -> Value {
+    let params = json!({ "id": chart, "cluster": cluster });
+    data(&harness.call(Who::Admin, CHART, params).await).clone()
+}
+
+#[tokio::test]
+async fn a_chart_opens_with_its_versions_its_releases_and_the_command() {
+    let harness = planted(shelved().await).await;
+    execute(
+        &harness,
+        &format!(
+            "UPDATE kube_cluster SET secrets = true, state = 'connected';
+             INSERT INTO kube_release (id, cluster_id, namespace, name, chart, chart_version, revision, status, managed_by, seen_at)
+             VALUES ('00000000000000000000000022', '{PRODUCTION}', 'edge', 'edge', 'traefik', '38.0.0', 1, 'deployed', 'flux', now()),
+                    ('00000000000000000000000023', '{PRODUCTION}', 'lab', 'odd', 'traefik', '7.0.0', 1, 'deployed', NULL, now()),
+                    ('00000000000000000000000024', '{STAGING}', 'far', 'far', 'traefik', '38.0.0', 1, 'deployed', NULL, now())"
+        ),
+    )
+    .await;
+    let url = "https://opened.example.com/a;b";
+    let described = "apiVersion: v1\nentries:\n  traefik:\n  - version: 38.0.0\n    appVersion: v3.6\n    \
+                     description: A proxy\n    home: https://proxy.example.com/\n    \
+                     kubeVersion: '>=1.30'\n    created: '2026-12-01T10:00:00Z'\n  \
+                     - version: 37.1.0\n  - version: 39.0.0-rc.1\n";
+    let repository = added(&harness, "opened", url, Kept::Index(described.to_owned())).await;
+    let id = chart_of(&harness, "traefik").await;
+
+    let shown = page(&harness, &id, PRODUCTION).await;
+    let release =
+        |name: &str, namespace: &str, version: &str, state: &str, newest: Value, by: Value| {
+            json!({ "release": name, "namespace": namespace, "version": version, "state": state,
+                "newest": newest, "managedBy": by })
+        };
+    let version = |version: &str, releases: Value| json!({ "version": version, "appVersion": null, "createdAt": null, "releases": releases });
+    let mut newest = version("38.0.0", json!(["edge"]));
+    newest["appVersion"] = json!("v3.6");
+    newest["createdAt"] = json!("2026-12-01T10:00:00Z");
+    let command = [
+        "helm upgrade --install traefik traefik \\",
+        "  --repo 'https://opened.example.com/a;b' \\",
+        "  --version 38.0.0 \\",
+        "  --namespace traefik --create-namespace",
+    ]
+    .join("\n");
+    let expected = json!({
+        "chart": {
+            "id": id, "name": "traefik", "description": "A proxy", "version": "38.0.0",
+            "appVersion": "v3.6", "kubeVersion": ">=1.30", "home": "https://proxy.example.com/",
+            "deprecated": false, "changedAt": "2026-12-01T10:00:00Z",
+        },
+        "repository": { "id": repository, "name": "opened" },
+        "versions": [version("39.0.0-rc.1", json!([])), newest, version("37.1.0", json!(["traefik"]))],
+        "versionsCut": false,
+        "cluster": { "id": PRODUCTION, "name": "production" },
+        "refusal": null,
+        "installed": [
+            release("edge", "edge", "38.0.0", "newest", Value::Null, json!("flux")),
+            release("odd", "lab", "7.0.0", "unknown", Value::Null, Value::Null),
+            release("traefik", "ingress", "37.1.0", "outdated", json!("38.0.0"), Value::Null),
+        ],
+        "command": command,
+    });
+    assert_eq!(shown, expected);
+
+    let bare = harness
+        .call(Who::Admin, CHART, json!({ "id": id.as_str() }))
+        .await;
+    let bare = data(&bare);
+    assert_eq!(bare["cluster"], Value::Null);
+    assert_eq!(bare["installed"], json!([]));
+    let gone = harness
+        .call(Who::Admin, CHART, json!({ "id": "gone" }))
+        .await;
+    assert_eq!(gone.error().expect("a refusal").key, "keel.error.not_found");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_releases_of_a_chart_are_told_only_as_far_as_keel_and_the_reader_may_see_them() {
+    let harness = planted(shelved().await).await;
+    let url = "https://closed-releases.example.com";
+    let charts: &[(&str, &[&str])] = &[("spare", &["1.0.0"]), ("traefik", &["37.1.0"])];
+    added(&harness, "closed", url, index(charts)).await;
+    let traefik = chart_of(&harness, "traefik").await;
+    let spare = chart_of(&harness, "spare").await;
+    let seen = async |chart: &str| {
+        let shown = page(&harness, chart, PRODUCTION).await;
+        let installed = shown["installed"].as_array().expect("the releases").len();
+        (installed, shown["refusal"]["reason"].clone())
+    };
+    let off = "UPDATE kube_cluster SET secrets = false, namespaces = NULL, state = 'connected', error = NULL";
+    for (change, chart, expected) in [
+        ("", &traefik, (0, json!("secrets_off"))),
+        ("secrets = true", &traefik, (1, Value::Null)),
+        ("secrets = true", &spare, (0, Value::Null)),
+        (
+            "secrets = true, namespaces = '[\"shop\"]'",
+            &traefik,
+            (0, Value::Null),
+        ),
+        (
+            "secrets = true, state = 'silent', error = 'kube.cluster.error.timeout: secret text'",
+            &spare,
+            (0, json!("silent")),
+        ),
+        (
+            "secrets = true, state = 'silent', error = 'kube.cluster.error.timeout: secret text'",
+            &traefik,
+            (1, Value::Null),
+        ),
+    ] {
+        execute(&harness, off).await;
+        if !change.is_empty() {
+            execute(&harness, &format!("UPDATE kube_cluster SET {change}")).await;
+        }
+        assert_eq!(seen(chart.as_str()).await, expected, "{change}");
+    }
+    let silent = page(&harness, &spare, PRODUCTION).await;
+    let said = silent["refusal"]["text"].as_str().expect("a text");
+    assert!(
+        said.starts_with("The cluster did not answer in time"),
+        "{said}"
+    );
+    assert!(!said.contains("secret text"), "{said}");
+
+    let mut reader = harness.principal(Who::Admin).clone();
+    reader.scope = Scope::Functions(vec!["kube.chart.*".to_owned()]);
+    let params = json!({ "id": traefik, "cluster": PRODUCTION });
+    let reply = harness.call_as_principal(&reader, CHART, params).await;
+    let shown = data(&reply);
+    assert_eq!(shown["chart"]["name"], json!("traefik"));
+    assert_eq!(shown["cluster"], Value::Null);
+    assert_eq!(shown["installed"], json!([]));
     harness.finish().await;
 }
 

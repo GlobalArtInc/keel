@@ -13,6 +13,7 @@ use crate::{poll, release};
 
 const READ: &str = "kube.release.read";
 const CHARTS: &str = "kube.chart.list";
+const CHART: &str = "kube.chart.get";
 const READ_CHARTS: &str = "kube.chart.read";
 const NEWEST: &str = "kube.release.newest";
 const IN_GIT: &str = "kube.release.in_git";
@@ -194,7 +195,15 @@ pub(crate) fn list() -> FunctionDef {
                     .sortable()
                     .filter_remote("kube.release.namespaces"),
             )
-            .column(Column::new("chart", ColumnType::Text).sortable())
+            .column(
+                Column::new("chart", ColumnType::Text)
+                    .to_if(
+                        "chartId != null",
+                        CHART,
+                        [("id", "$chartId"), (CLUSTER_PARAM, "$clusterId")],
+                    )
+                    .sortable(),
+            )
             .column(Column::new("version", ColumnType::Text))
             .column(Column::new("newVersion", ColumnType::Text))
             .column(

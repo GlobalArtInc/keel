@@ -40,7 +40,7 @@ const NAME_MAX: usize = 64;
 const LOGIN_MAX: usize = 255;
 const PASSWORD_MAX: usize = 16 << 10;
 const MAX_BATCH: usize = 100;
-const ID_MAX: usize = 64;
+pub(crate) const ID_MAX: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]

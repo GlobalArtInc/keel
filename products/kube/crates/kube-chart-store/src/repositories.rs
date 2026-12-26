@@ -200,7 +200,12 @@ pub(crate) fn list() -> FunctionDef {
         .ui(List::new("kube.chart.repository.list.title")
             .scope([CLUSTER_PARAM])
             .search(["name", "url"])
-            .column(Column::new("name", ColumnType::Text).sortable().primary())
+            .column(
+                Column::new("name", ColumnType::Link)
+                    .to(EDIT, [("id", "$id")])
+                    .sortable()
+                    .primary(),
+            )
             .column(
                 Column::new("state", ColumnType::Status)
                     .sortable()

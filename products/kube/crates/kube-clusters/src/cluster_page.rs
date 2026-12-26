@@ -504,7 +504,7 @@ impl Shown {
     }
 }
 
-fn key_alone(error: &str) -> String {
+pub(crate) fn key_alone(error: &str) -> String {
     error.split(':').next().unwrap_or(error).to_owned()
 }
 

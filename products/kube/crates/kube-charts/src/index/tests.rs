@@ -298,7 +298,7 @@ fn charts_and_versions_that_cannot_be_used_are_counted() {
     let index = of(&format!(
         "entries:\n  shop:\n  - version: 1.0.0\n  - version: 1.0.0\n  - version: '1.0'\n  \
          - version: [1]\n  - text\n  - []\n  - name: shop\n  bad name:\n  - version: 1.0.0\n  \
-         {long}:\n  - version: 1.0.0\n  empty: []\n  none:\n  map: {{}}\n"
+         --option:\n  - version: 1.0.0\n  {long}:\n  - version: 1.0.0\n  empty: []\n  none:\n  map: {{}}\n"
     ))
     .unwrap();
     assert_eq!(index.charts.len(), 1);
@@ -306,7 +306,7 @@ fn charts_and_versions_that_cannot_be_used_are_counted() {
     assert_eq!(
         index.unusable,
         LeftOut {
-            charts: 5,
+            charts: 6,
             versions: 6
         }
     );

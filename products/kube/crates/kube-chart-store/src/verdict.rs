@@ -34,7 +34,7 @@ impl Offer {
     }
 }
 
-fn bare(version: &str) -> &str {
+pub(crate) fn bare(version: &str) -> &str {
     version.strip_prefix('v').unwrap_or(version)
 }
 

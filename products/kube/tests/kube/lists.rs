@@ -90,6 +90,8 @@ async fn the_name_in_every_section_opens_the_page_of_its_row() {
         let (screen, params) = match name {
             "kube.release.list" => continue,
             "kube.cluster.list" => ("kube.cluster.overview", json!({ "cluster": "$id" })),
+            "kube.chart.list" => ("kube.chart.get", of_the_row("$id")),
+            "kube.chart.repository.list" => ("kube.chart.repository.edit", json!({ "id": "$id" })),
             "kube.event.list" => ("kube.object.get", of_the_row("$target")),
             "kube.secret.list" => ("kube.secret.get", of_the_row("$object")),
             "kube.workload.list"
@@ -366,6 +368,7 @@ async fn a_reseller_and_a_user_are_refused_every_function() {
             "kube.release.list",
             "kube.release.namespaces",
             "kube.chart.list",
+            "kube.chart.get",
             "kube.chart.repository.list",
             "kube.chart.repository.options",
             "kube.chart.repository.get",

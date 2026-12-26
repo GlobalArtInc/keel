@@ -688,6 +688,20 @@ none holds the installed one, nothing is said. A preview is offered only over a 
 modules see each other through the traits `Releases` and `Charts` of `kube-clusters`: either works
 without the other, and neither shows what its reader has no right to.
 
+The page of a chart, `kube.chart.get`, answers from the database alone: the facts of the newest
+version, every version kept, the repository, and for the cluster given the releases of this chart
+with the state of each. Without a cluster, or for a reader or a token that may not see releases,
+`cluster` is null and no release is named. The rows of a cluster are taken only as far as its account
+may read Secrets now, not as far as the last poll did. When not one release of the chart is known and
+the releases of the cluster are closed, denied or not read, `refusal` says so in place of "not
+installed"; releases that are known are shown even while the cluster is silent.
+
+The page also gives a `helm upgrade --install` command, for Keel installs nothing itself. The chart,
+the address and the version in it are foreign text, so whatever is more than letters, digits and a
+few safe signs is put in single quotes, and a chart whose name does not start with a letter or a
+digit is left out of an index: it would be read as an option. The release and the namespace take the
+name of the chart, made to fit Kubernetes. The login of the repository is not in the command.
+
 ## 9. Several clusters
 
 All clusters are in one list, and one that does not answer does not hinder the others. A cluster is
@@ -713,8 +727,8 @@ All clusters are in one list, and one that does not answer does not hinder the o
 | `kube_chart` | `repository_id`, `name` (unique together), the newest `version`, `app_version`, `description`, `home`, `kube_version`, `deprecated`, `versions` (`version`, `appVersion`, `createdAt`, the newest first), `versions_cut` (older versions were left out), `changed_at` |
 
 The read functions are `kube.cluster.list`, `kube.cluster.options`, `kube.cluster.overview`,
-`kube.cluster.load`, `kube.workload.list`, `kube.release.list`, `kube.chart.list` and
-`kube.chart.repository.list`. Lists can be searched, sorted and
+`kube.cluster.load`, `kube.workload.list`, `kube.release.list`, `kube.chart.list`, `kube.chart.get`
+and `kube.chart.repository.list`. Lists can be searched, sorted and
 filtered by cluster, namespace, type, state and manager; system namespaces are left out by default,
 and the lists of workloads say how many rows are hidden so. The lists of the sections and
 `kube.namespace.options` read one cluster, the one in `scope.cluster`: a call without it is refused,

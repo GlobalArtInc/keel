@@ -1,5 +1,7 @@
 use keel::prelude::*;
 
+use crate::object_place::{Gate, Refusal};
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstalledRelease {
     pub id: String,
@@ -14,6 +16,8 @@ pub struct InstalledRelease {
 #[async_trait]
 pub trait Releases: Send + Sync {
     async fn installed(&self, db: &Db, cluster: Option<&str>) -> Result<Vec<InstalledRelease>>;
+
+    fn refusal(&self, gate: &Gate) -> Option<Refusal>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
