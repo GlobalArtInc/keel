@@ -101,7 +101,6 @@ export function sizedColumns(
       ? Math.min(LONG_TEXT_MAX_SHARE, Math.ceil(text.length / SHORT_TEXT_LENGTH) - 1)
       : 1;
     const width = Math.max(
-      column.minWidth ?? 0,
       headerWidthOf(column),
       long ? LONG_TEXT_MIN_WIDTH : text.length * GLYPH_WIDTH + CELL_FIELDS + text.beside,
     );
