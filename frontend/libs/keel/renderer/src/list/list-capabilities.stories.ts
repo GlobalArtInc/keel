@@ -357,7 +357,9 @@ export const PinnedFilter: Story = {
     withStoryList(okEnvelope({ data: RECORDS, total: RECORDS.length, totals: null }), PINNED),
   ],
   play: async ({ canvasElement }) => {
-    const pill = await within(canvasElement).findByRole('button', { name: /Type: any/ });
+    await within(canvasElement).findAllByText('webhooks.live');
+    await expect(canvasElement.querySelector('.pins')).toHaveTextContent('Type: any');
+    const pill = within(canvasElement).getByRole('button', { name: /Type: any/ });
     pill.focus();
     await userEvent.keyboard('{Enter}');
     await expect(
