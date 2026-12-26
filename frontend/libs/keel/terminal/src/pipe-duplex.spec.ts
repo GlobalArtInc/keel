@@ -55,7 +55,9 @@ function start(answer: Envelope = okEnvelope(TICKET)) {
     ],
   });
   const pipes = TestBed.inject(KeelPipes);
-  const duplex = new KeelPipeDuplex((size: KeelTerminalSize) => pipes.open(OPEN, size));
+  const duplex = new KeelPipeDuplex((size: KeelTerminalSize) =>
+    pipes.open(OPEN, size, { once: true }),
+  );
   const heard: number[][] = [];
   duplex.output.subscribe((bytes) => heard.push(Array.from(bytes)));
   return { client, dialled, duplex, heard };
@@ -91,37 +93,37 @@ describe('KeelPipeDuplex', () => {
     expect(frames.flatMap((frame) => frame.slice(3))).toEqual(Array.from(pasted));
   });
 
-  it('tries again until the first opening and says the size within 1..500 there', async () => {
-    jest.useFakeTimers();
+  it('keeps the size within 1..500 and says it again on every new connection', () => {
     const { dialled, duplex } = start();
 
     duplex.resize(0, 9000);
-    dialled[0].drop(1006);
-    await jest.advanceTimersByTimeAsync(1000);
-    dialled[1].accept();
-
-    expect(duplex.state()).toBe('open');
-    expect(dialled[1].sent).toEqual([[1, 0, 1, 1, 244]]);
-  });
-
-  it('never opens a second shell by itself once a connection was open', async () => {
-    jest.useFakeTimers();
-    const { client, dialled, duplex } = start();
     dialled[0].accept();
-
-    dialled[0].drop(1006, 'failed');
-    await jest.advanceTimersByTimeAsync(60_000);
-
-    expect(client.callsOf(OPEN)).toHaveLength(1);
-    expect(duplex.state()).toBe('closed');
-    expect(duplex.reason()).toBe('failed');
-
+    dialled[0].drop(1006);
     duplex.retry();
     dialled[1].accept();
 
-    expect(client.callsOf(OPEN)).toHaveLength(2);
-    expect(duplex.state()).toBe('open');
-    expect(duplex.reason()).toBeNull();
+    const size = [1, 0, 1, 1, 244];
+    expect(dialled[0].sent).toEqual([size]);
+    expect(dialled[1].sent).toEqual([size]);
+  });
+
+  it('tells an end by the far side from a close of its own', () => {
+    const { dialled, duplex } = start();
+    dialled[0].accept();
+
+    dialled[0].drop(1012, 'draining');
+
+    expect(duplex.state()).toBe('closed');
+    expect(duplex.ended()).toBe(true);
+    expect(duplex.reason()).toBe('draining');
+
+    duplex.retry();
+    dialled[1].accept();
+    expect(duplex.ended()).toBe(false);
+    duplex.close();
+
+    expect(duplex.state()).toBe('closed');
+    expect(duplex.ended()).toBe(false);
   });
 
   it('follows the pipe from connecting to closed and opens a new one with the last size', () => {
@@ -153,6 +155,7 @@ describe('KeelPipeDuplex', () => {
     const { dialled, duplex } = start(errorEnvelope(error));
 
     expect(duplex.state()).toBe('closed');
+    expect(duplex.opened()).toBe(false);
     expect(duplex.error()).toMatchObject(error);
     expect(dialled).toEqual([]);
   });

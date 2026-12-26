@@ -186,6 +186,11 @@ The HTTP and SSE client.
   the reason of the close frame, and any other error envelope in `closed` with `error`; after `done`
   the screen offers to connect again through `retry()`. The screen calls `close()` when it is
   destroyed, and closing a console that has had no input is its job too, through `close()`.
+  `open(func, params, { once: true })` is for what only a person may start, such as a shell in a
+  terminal: the pipe never connects again by itself. A refusal of any code, a call that throws and a
+  socket that closed before it opened end in `closed` with `error` at the first attempt, and an open
+  socket that closes with any code ends in `closed` with the reason of the close frame, or with none.
+  `retry()` works as before, so such a terminal never opens without a press.
 
 ### `/forms`
 

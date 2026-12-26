@@ -91,6 +91,18 @@ export const OBJECT_KEYS = {
 
 const TERMINAL_VIEW = `${VIEW}.terminal`;
 
+const TERMINAL_END = 'kube.page.object.terminal.end';
+
+export const TERMINAL_LOST_KEY = `${TERMINAL_END}.lost`;
+
+export const TERMINAL_END_KEYS: ReadonlyMap<string, string> = new Map([
+  ['draining', `${TERMINAL_END}.draining`],
+  ['expired', `${TERMINAL_END}.expired`],
+  ['limit', `${TERMINAL_END}.limit`],
+  ['silent', TERMINAL_LOST_KEY],
+  ['failed', TERMINAL_LOST_KEY],
+]);
+
 export const TERMINAL_KEYS = {
   tab: `${TERMINAL_VIEW}.tab`,
   container: `${TERMINAL_VIEW}.container`,

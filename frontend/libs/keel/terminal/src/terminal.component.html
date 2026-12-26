@@ -125,7 +125,7 @@
         (keyup)="absorb($event)"
         (click)="retry()"
       >
-        {{ text().retry }}
+        {{ retryText() ?? text().retry }}
       </button>
     </div>
   }

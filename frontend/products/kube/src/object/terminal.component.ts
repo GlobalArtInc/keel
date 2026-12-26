@@ -12,6 +12,7 @@ import {
   untracked,
 } from '@angular/core';
 import { KeelDates, KeelI18n, KeelPipes } from '@globalart/keel/client';
+import type { CallError } from '@globalart/keel/meta';
 import { describeError, injectKeelViewContext } from '@globalart/keel/renderer';
 import {
   KeelPipeDuplex,
@@ -30,7 +31,9 @@ import { mainContainer } from '../workload/format';
 import {
   OBJECT_KEYS,
   POD_TERMINAL,
+  TERMINAL_END_KEYS,
   TERMINAL_KEYS,
+  TERMINAL_LOST_KEY,
   TERMINAL_OFF_REASON,
   type ObjectContainer,
   type Offer,
@@ -113,7 +116,12 @@ function reachable(containers: readonly ObjectContainer[]): ObjectContainer[] {
           <phx-banner class="failure" status="danger" role="alert">{{ failure }}</phx-banner>
         }
         @if (duplex(); as duplex) {
-          <keel-terminal [duplex]="duplex">{{ t(keys.idle) }}</keel-terminal>
+          @if (ending(); as ending) {
+            <phx-banner class="ending" status="warning" role="status">{{ ending }}</phx-banner>
+          }
+          <keel-terminal [duplex]="duplex" [retryText]="t(keys.open)">
+            {{ t(keys.idle) }}
+          </keel-terminal>
         } @else {
           <p class="idle">{{ t(keys.idle) }}</p>
         }
@@ -140,7 +148,8 @@ function reachable(containers: readonly ObjectContainer[]): ObjectContainer[] {
     .pick {
       width: min(100%, 240px);
     }
-    .failure {
+    .failure,
+    .ending {
       margin-bottom: 12px;
     }
     .idle,
@@ -207,15 +216,29 @@ export class KubePodTerminalComponent {
     const time = this.dates.format(openedAt, TIME);
     return `${this.t(TERMINAL_KEYS.openedBy, { name, time })} ${recorded}`;
   });
+  private readonly refusal = signal<CallError | null>(null);
   protected readonly failure = computed(() => {
-    const error = this.duplex()?.error();
+    const error = this.refusal();
     return error ? describeError(this.i18n, error) : null;
+  });
+  protected readonly ending = computed(() => {
+    const duplex = this.duplex();
+    if (!duplex?.ended()) {
+      return null;
+    }
+    const reason = duplex.reason();
+    const key = reason === null ? TERMINAL_LOST_KEY : TERMINAL_END_KEYS.get(reason);
+    return key === undefined ? null : this.t(key);
   });
 
   constructor() {
     effect(() => {
-      if (this.duplex()?.state() === 'open') {
+      const duplex = this.duplex();
+      const state = duplex?.state();
+      if (state === 'open') {
         untracked(() => this.openedAt.set(new Date()));
+      } else if (duplex !== null && state === 'closed' && !duplex.opened()) {
+        untracked(() => this.giveUp(duplex));
       }
     });
     inject(DestroyRef).onDestroy(() => this.close());
@@ -225,7 +248,12 @@ export class KubePodTerminalComponent {
     if (this.duplex() !== null || this.container() === null) {
       return;
     }
-    this.duplex.set(new KeelPipeDuplex((size) => this.pipes.open(POD_TERMINAL, this.params(size))));
+    this.refusal.set(null);
+    this.duplex.set(
+      new KeelPipeDuplex((size) =>
+        this.pipes.open(POD_TERMINAL, this.params(size), { once: true }),
+      ),
+    );
   }
 
   close(): void {
@@ -247,6 +275,12 @@ export class KubePodTerminalComponent {
 
   protected t(key: string, params?: Record<string, unknown>): string {
     return this.i18n.t(key, params);
+  }
+
+  private giveUp(duplex: KeelPipeDuplex): void {
+    this.refusal.set(duplex.error());
+    this.openedAt.set(null);
+    this.duplex.set(null);
   }
 
   private params(size: KeelTerminalSize): Record<string, unknown> {

@@ -198,7 +198,7 @@
         "showTokenHint": "Run it where kubectl works",
         "terminal": "Terminal",
         "terminalHint": "Off: nobody can open a terminal in the pods of this cluster from Keel",
-        "terminalWarning": "Whoever opens a terminal runs commands inside pods: they can read Secrets and the token of the pod and change data, even with \"Only look\".",
+        "terminalWarning": "Whoever opens a terminal runs commands inside pods: they can read Secrets and the token of the pod and change data, even with \"Only look\". From a privileged pod they can also reach the node.",
         "title": "Connect a cluster",
         "token": "Token",
         "way": "How to connect",
@@ -1462,6 +1462,18 @@
         "podsInOne": "{running} in 1 namespace"
       },
       "title": "Overview"
+    },
+    "page": {
+      "object": {
+        "terminal": {
+          "end": {
+            "draining": "Keel is restarting, the terminal is closed. What was started here may still be running",
+            "expired": "You no longer have access to this terminal, it is closed. What was started here may still be running",
+            "limit": "A terminal stays open for 8 hours at most, it is closed. What was started here may still be running",
+            "lost": "The connection was lost, the terminal is closed. What was started here may still be running"
+          }
+        }
+      }
     },
     "pending_pod": {
       "action": {

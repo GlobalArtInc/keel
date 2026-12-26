@@ -76,6 +76,7 @@ let questions = 0;
 export class KeelTerminalComponent {
   readonly duplex = input.required<KeelDuplex>();
   readonly label = input<string | null>(null);
+  readonly retryText = input<string | null>(null);
 
   private readonly i18n = inject(KeelI18n);
   private readonly load = inject(KEEL_TERMINAL_ENGINE);

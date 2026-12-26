@@ -6,6 +6,7 @@ import {
   KeelClient,
   KeelPipes,
   type KeelPipe,
+  type PipeOptions,
 } from '@globalart/keel/client';
 import type { Envelope, PipeTicket } from '@globalart/keel/meta';
 import { KeelMockClient, errorEnvelope, okEnvelope } from '@globalart/keel/testing';
@@ -52,7 +53,10 @@ interface Harness {
   probe: jest.Mock<Promise<boolean>, []>;
 }
 
-function start(prepare: (client: KeelMockClient) => void = () => undefined): Harness {
+function start(
+  prepare: (client: KeelMockClient) => void = () => undefined,
+  options?: PipeOptions,
+): Harness {
   jest.useFakeTimers();
   const client = new KeelMockClient({ answers: { [OPEN]: okEnvelope(TICKET) } });
   prepare(client);
@@ -72,7 +76,7 @@ function start(prepare: (client: KeelMockClient) => void = () => undefined): Har
       },
     ],
   });
-  const pipe = TestBed.inject(KeelPipes).open(OPEN, PARAMS);
+  const pipe = TestBed.inject(KeelPipes).open(OPEN, PARAMS, options);
   const emitted: WebSocket[] = [];
   const completed = jest.fn();
   pipe.sockets.subscribe({ next: (socket) => emitted.push(socket), complete: completed });
@@ -255,6 +259,65 @@ describe('KeelPipes', () => {
     await pass(1000);
     expect(dialled).toHaveLength(4);
   });
+
+  it('asks once for an unavailable function when told to connect once', async () => {
+    const error = { code: 'unavailable', key: 'desk.machine.error.right' } as const;
+    const { client, pipe, dialled } = start((mock) => mock.answer(OPEN, errorEnvelope(error)), {
+      once: true,
+    });
+
+    expect(pipe.state().phase).toBe('closed');
+    expect(pipe.state().error).toMatchObject(error);
+    await pass(60000);
+    expect(client.callsOf(OPEN)).toHaveLength(1);
+    expect(dialled).toEqual([]);
+  });
+
+  it('asks once when the call throws and it was told to connect once', async () => {
+    let call: jest.SpyInstance | undefined;
+    const { pipe } = start(
+      (mock) => {
+        call = jest.spyOn(mock, 'call').mockReturnValue(throwError(() => new Error('offline')));
+      },
+      { once: true },
+    );
+
+    const error = { code: 'unavailable', key: 'keel.error.unavailable' };
+    expect(pipe.state()).toEqual({ phase: 'closed', reason: null, error });
+    await pass(60000);
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives up at the first socket that never opened when told to connect once', async () => {
+    const { client, pipe, dialled } = start(undefined, { once: true });
+
+    dialled[0].drop(1006);
+
+    const error = { code: 'unavailable', key: 'keel.error.pipe_unreachable' };
+    expect(pipe.state()).toEqual({ phase: 'closed', reason: null, error });
+    await pass(60000);
+    expect(client.callsOf(OPEN)).toHaveLength(1);
+  });
+
+  it.each([
+    [1012, 'draining', 'draining'],
+    [1006, '', null],
+  ])(
+    'stays closed after an open socket ends with %i when told to connect once',
+    async (code, sent, reason) => {
+      const { client, pipe, dialled } = start(undefined, { once: true });
+      dialled[0].accept();
+
+      dialled[0].drop(code, sent);
+
+      expect(pipe.state()).toEqual({ phase: 'closed', reason, error: null });
+      await pass(60000);
+      expect(client.callsOf(OPEN)).toHaveLength(1);
+
+      pipe.retry();
+      expect(client.callsOf(OPEN)).toHaveLength(2);
+    },
+  );
 
   it('opens no socket for an answer that comes after close', () => {
     const answer = new Subject<Envelope<PipeTicket>>();

@@ -11,6 +11,10 @@ export const PIPE_PROTOCOL = 'keel.pipe.1';
 
 export type PipePhase = 'connecting' | 'open' | 'waiting' | 'closed';
 
+export interface PipeOptions {
+  once?: boolean;
+}
+
 export interface PipeState {
   phase: PipePhase;
   reason: string | null;
@@ -30,6 +34,7 @@ const NORMAL_CLOSURE = 1000;
 const RECONNECT_CODES: ReadonlySet<number> = new Set([1006, 1011, 1012]);
 const CONNECTING: PipeState = { phase: 'connecting', reason: null, error: null };
 const UNREACHABLE: CallError = { code: 'unavailable', key: 'keel.error.pipe_unreachable' };
+const UNAVAILABLE: CallError = { code: 'unavailable', key: 'keel.error.unavailable' };
 
 export class KeelPipe {
   private readonly current = signal<PipeState>(CONNECTING);
@@ -41,6 +46,7 @@ export class KeelPipe {
   private round = 0;
   private unopened = 0;
   private disposed = false;
+  private readonly once: boolean;
 
   readonly state: Signal<PipeState> = this.current.asReadonly();
   readonly sockets: Observable<WebSocket> = this.live.pipe(
@@ -51,7 +57,9 @@ export class KeelPipe {
     private readonly context: PipeContext,
     private readonly func: string,
     private readonly params: unknown,
+    options: PipeOptions = {},
   ) {
+    this.once = options.once ?? false;
     this.connect();
   }
 
@@ -85,14 +93,22 @@ export class KeelPipe {
       this.context.client.call<PipeTicket>(this.func, this.params),
     ).subscribe({
       next: (envelope) => this.answered(envelope),
-      error: () => this.wait(null),
+      error: () => this.threw(),
     });
+  }
+
+  private threw(): void {
+    if (this.once) {
+      this.current.set({ phase: 'closed', reason: null, error: UNAVAILABLE });
+    } else {
+      this.wait(null);
+    }
   }
 
   private answered(envelope: Envelope<PipeTicket>): void {
     if (envelope.ok) {
       this.dial(envelope.data);
-    } else if (envelope.error.code === 'unavailable') {
+    } else if (envelope.error.code === 'unavailable' && !this.once) {
       this.wait(null);
     } else {
       this.current.set({ phase: 'closed', reason: null, error: envelope.error });
@@ -135,19 +151,20 @@ export class KeelPipe {
         this.backoff = MIN_BACKOFF_MS;
       }
       const reason = event.reason || null;
-      if (!RECONNECT_CODES.has(event.code)) {
-        this.current.set({ phase: 'closed', reason, error: null });
-      } else if (openedAt === null) {
+      const reconnects = !this.once && RECONNECT_CODES.has(event.code);
+      if (openedAt === null && (this.once || reconnects)) {
         this.missed(reason);
-      } else {
+      } else if (reconnects) {
         this.wait(reason);
+      } else {
+        this.current.set({ phase: 'closed', reason, error: null });
       }
     });
   }
 
   private missed(reason: string | null): void {
     this.unopened += 1;
-    if (this.unopened < MAX_UNOPENED) {
+    if (!this.once && this.unopened < MAX_UNOPENED) {
       this.wait(reason);
     } else {
       this.current.set({ phase: 'closed', reason, error: UNREACHABLE });
@@ -196,7 +213,7 @@ export class KeelPipes {
     document: inject(DOCUMENT),
   };
 
-  open(func: string, params: unknown = {}): KeelPipe {
-    return new KeelPipe(this.context, func, params);
+  open(func: string, params: unknown = {}, options: PipeOptions = {}): KeelPipe {
+    return new KeelPipe(this.context, func, params, options);
   }
 }

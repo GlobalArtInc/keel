@@ -1,5 +1,6 @@
 import { signal } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { Router, provideRouter } from '@angular/router';
 import {
   KEEL_READY_PROBE,
@@ -41,6 +42,7 @@ import {
   type Opening,
 } from './object/object';
 import { KubeObjectComponent } from './object/object.component';
+import { KubePodTerminalComponent } from './object/terminal.component';
 import {
   ABSENT,
   BARE_NODE,
@@ -101,6 +103,10 @@ class FakeSocket extends EventTarget {
 
   accept(): void {
     this.dispatchEvent(new Event('open'));
+  }
+
+  drop(code: number, reason = ''): void {
+    this.dispatchEvent(new CloseEvent('close', { code, reason }));
   }
 }
 
@@ -1030,6 +1036,65 @@ describe('the page of an object', () => {
 
     fixture.destroy();
     expect(dialled[0].closedWith).toEqual([1000]);
+  });
+
+  it('shows a refusal of the terminal and gives the form back without asking again', async () => {
+    const key = 'kube.pod.terminal.error.right';
+    const refusal: Envelope = { ok: false, error: { code: 'unavailable', key } };
+    const answers = { [POD_TERMINAL]: refusal };
+    const { client, fixture, find, text, screen, openTab } = await render(POD, answers);
+    await openTab(TERMINAL_TAB);
+
+    find<HTMLButtonElement>('button.open-terminal')?.click();
+    await settle(fixture);
+
+    expect(text('.failure')).toContain(key);
+    expect(find('keel-terminal')).toBeNull();
+    expect(find('button.open-terminal')).not.toBeNull();
+    expect(screen.unsaved()).toBe(false);
+    expect(client.callsOf(POD_TERMINAL)).toHaveLength(1);
+  });
+
+  it('opens an ended terminal again with the container chosen then', async () => {
+    const answers = { [POD_TERMINAL]: ok(TICKET) };
+    const { client, dialled, fixture, find, text, openTab } = await render(POD, answers);
+    await openTab(TERMINAL_TAB);
+    find<HTMLButtonElement>('button.open-terminal')?.click();
+    await settle(fixture);
+    dialled[0].accept();
+    dialled[0].drop(1000, 'done');
+    await settle(fixture);
+
+    const again = 'keel-terminal [data-action="retry"]';
+    expect(text(again)).toBe('kube.object.view.terminal.open');
+    const tab: KubePodTerminalComponent = fixture.debugElement.query(
+      By.directive(KubePodTerminalComponent),
+    ).componentInstance;
+    tab.container.set('proxy');
+    await settle(fixture);
+    find<HTMLButtonElement>(again)?.click();
+    await settle(fixture);
+
+    expect(client.callsOf(POD_TERMINAL)[1].params).toMatchObject({ container: 'proxy' });
+  });
+
+  it.each([
+    [4001, 'expired', 'kube.page.object.terminal.end.expired'],
+    [1006, '', 'kube.page.object.terminal.end.lost'],
+    [1000, 'done', null],
+  ])('says why an open terminal ended with %i', async (code, reason, line) => {
+    const answers = { [POD_TERMINAL]: ok(TICKET) };
+    const { dialled, fixture, find, text, openTab } = await render(POD, answers);
+    await openTab(TERMINAL_TAB);
+    find<HTMLButtonElement>('button.open-terminal')?.click();
+    await settle(fixture);
+    dialled[0].accept();
+
+    dialled[0].drop(code, reason);
+    await settle(fixture);
+
+    expect(text('.ending')).toBe(line);
+    expect(find('keel-terminal')).not.toBeNull();
   });
 
   it('asks before the header leaves a page with an open terminal', async () => {

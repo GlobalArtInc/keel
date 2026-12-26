@@ -1,7 +1,7 @@
 import { KEEL_WEB_SOCKET, KeelClient } from '@globalart/keel/client';
 import type { ConfirmPreview, Envelope } from '@globalart/keel/meta';
 import { KEEL_VIEW_CONTEXT } from '@globalart/keel/renderer';
-import { keelStoryClient, okEnvelope, withKeel } from '@globalart/keel/testing';
+import { errorEnvelope, keelStoryClient, okEnvelope, withKeel } from '@globalart/keel/testing';
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
 import { NEVER, concat, from, of } from 'rxjs';
 import en from '../../../../../products/kube/crates/kube-clusters/i18n/en.json';
@@ -67,13 +67,15 @@ const TICKET = {
   expiresAt: '2026-12-25T10:00:30.000Z',
 };
 const OUTPUT = ['/app $ ls', 'dist  node_modules  package.json', '/app $ '].join('\r\n');
-const LAST_LINE = '\r\nThe shell ended with code 0.\r\n';
+const LAST_LINE = '\r\nThe shell has finished\r\n';
 const ANSWER_AFTER_MS = 100;
+
+type SessionEnd = 'none' | 'finished' | 'lost';
 
 class StorySocket extends EventTarget {
   binaryType = 'blob';
 
-  constructor(private readonly ended: boolean) {
+  constructor(private readonly end: SessionEnd) {
     super();
     setTimeout(() => this.play(), ANSWER_AFTER_MS);
   }
@@ -89,9 +91,11 @@ class StorySocket extends EventTarget {
   private play(): void {
     this.dispatchEvent(new Event('open'));
     this.say(OUTPUT);
-    if (this.ended) {
+    if (this.end === 'finished') {
       this.say(LAST_LINE);
-      this.dispatchEvent(new CloseEvent('close', { code: 1000 }));
+      this.dispatchEvent(new CloseEvent('close', { code: 1000, reason: 'done' }));
+    } else if (this.end === 'lost') {
+      this.dispatchEvent(new CloseEvent('close', { code: 1006 }));
     }
   }
 
@@ -241,9 +245,9 @@ export const RefusedAbsent: Story = shown(ABSENT);
 
 export const RefusedSilent: Story = shown(SILENT);
 
-function session(ended: boolean): Story {
-  const story = shown(POD, 'terminal', { [POD_TERMINAL]: okEnvelope(TICKET) });
-  const dial = (): WebSocket => new StorySocket(ended) as unknown as WebSocket;
+function session(end: SessionEnd, answer: Envelope = okEnvelope(TICKET)): Story {
+  const story = shown(POD, 'terminal', { [POD_TERMINAL]: answer });
+  const dial = (): WebSocket => new StorySocket(end) as unknown as WebSocket;
   return {
     decorators: [
       ...[story.decorators ?? []].flat(),
@@ -258,8 +262,15 @@ function session(ended: boolean): Story {
 
 export const Terminal: Story = shown(POD, 'terminal');
 
-export const TerminalOpen: Story = session(false);
+export const TerminalOpen: Story = session('none');
 
-export const TerminalEnded: Story = session(true);
+export const TerminalEnded: Story = session('finished');
+
+export const TerminalLost: Story = session('lost');
+
+export const TerminalRefused: Story = session(
+  'none',
+  errorEnvelope({ code: 'unavailable', key: 'kube.pod.terminal.error.right' }),
+);
 
 export const TerminalSwitchedOff: Story = shown(TERMINAL_OFF, 'terminal');
