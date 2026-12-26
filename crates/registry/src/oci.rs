@@ -64,7 +64,7 @@ impl Client {
         for _ in 0..PAGES {
             let mut url = own.clone();
             url.set_query(Some(&query));
-            let answer = given(visit.ask(&url, JSON).await?, login)?;
+            let answer = visit.read(url, JSON).await?;
             let next = next_query(answer.headers())?;
             let body = body_of(answer, room).await?.ok_or(FileFault::TooManyTags)?;
             room -= body.len();
@@ -93,7 +93,7 @@ impl Client {
         }
         let mut visit = Visit::start(self, repository, login).await?;
         let url = place(repository, &format!("manifests/{tag}"))?;
-        let answer = given(visit.ask(&url, MANIFESTS).await?, login)?;
+        let answer = visit.read(url, MANIFESTS).await?;
         let body = body_of(answer, PART_CAP)
             .await?
             .ok_or(FileFault::TooLarge)?;
@@ -105,7 +105,7 @@ impl Client {
             return Err(FileFault::NotFile);
         }
         let url = place(repository, &format!("blobs/{}", config.digest))?;
-        let answer = visit.blob(url).await?;
+        let answer = visit.read(url, ANY).await?;
         let body = body_of(answer, PART_CAP)
             .await?
             .ok_or(FileFault::TooLarge)?;
@@ -190,8 +190,8 @@ impl<'a> Visit<'a> {
         issued(&line, realm, service, Some(&scope), self.login).await
     }
 
-    async fn blob(&mut self, url: Url) -> Result<Response, FileFault> {
-        let answer = self.ask(&url, ANY).await?;
+    async fn read(&mut self, url: Url, accept: &'static str) -> Result<Response, FileFault> {
+        let answer = self.ask(&url, accept).await?;
         if !is_redirect(answer.status()) {
             return given(answer, self.login);
         }
@@ -199,12 +199,16 @@ impl<'a> Visit<'a> {
             url,
             from: Vec::new(),
             pass: self.pass.as_ref(),
+            accept,
             coding: AS_IT_IS,
         };
         route.turn(answer.headers(), self.places.clone())?;
         let answer = self.client.follow(&mut route, None, REDIRECTS - 1).await?;
         if answer.status() == StatusCode::UNAUTHORIZED && route.pass.is_none() {
-            return Err(FileFault::LoginElsewhere);
+            return Err(match self.login {
+                Some(_) => FileFault::LoginElsewhere,
+                None => FileFault::LoginMissing,
+            });
         }
         given(answer, self.login)
     }

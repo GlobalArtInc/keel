@@ -4,7 +4,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
 use super::server::{AUTH, Fake, INSIDE, NAME, Reply, Seen, TRAP, challenge, json};
-use crate::client::{Client, digest_of};
+use crate::client::{Client, MANIFESTS, digest_of};
 use crate::fault::{FileFault, Invalid};
 use crate::login::Login;
 use crate::oci::{OCI_LIMIT, TAG_LIMIT};
@@ -136,6 +136,86 @@ async fn a_login_leaves_the_registry_neither_for_a_foreign_realm_nor_with_a_blob
 }
 
 #[tokio::test]
+async fn tags_and_a_manifest_are_followed_to_another_host_without_the_login() {
+    let far = Fake::start(|seen| match seen.target.as_str() {
+        "/far/tags?n=1000" => {
+            let link = format!("<https://{INSIDE}/v2/other?last=b>; rel=\"next\"");
+            listed("[\"1.0.0\"]", Some(link))
+        }
+        "/far/tags?last=b" => listed("[\"1.1.0\"]", None),
+        "/far/manifest" => manifest(KIND, &digest_of(FACTS.as_bytes())),
+        _ => json(404, "{}"),
+    });
+    let port = far.port;
+    let near = Fake::start(move |seen| {
+        if seen.pass() != Some(basic().as_str()) {
+            return challenge("Basic realm=\"charts\"");
+        }
+        let place = match seen.target.split_once('?') {
+            Some((LIST, query)) => format!("tags?{query}"),
+            _ if seen.target == MANIFEST => "manifest".to_owned(),
+            _ => return Reply::Answer(200, Vec::new(), FACTS.as_bytes().to_vec()),
+        };
+        moved(format!("https://{AUTH}:{port}/far/{place}"))
+    });
+    let client = Fake::guarded_client(&[&near, &far]);
+    assert_eq!(
+        tags(&client, &near).await,
+        Ok(vec!["1.0.0".to_owned(), "1.1.0".to_owned()])
+    );
+    assert_eq!(near.seen()[2].target, format!("{LIST}?last=b"));
+    assert_eq!(
+        config(&client, &near).await,
+        Ok(Some(FACTS.as_bytes().to_vec()))
+    );
+    let (near, far) = (near.seen(), far.seen());
+    let basic = basic();
+    let own = Some(basic.as_str());
+    assert_eq!(passes(&near), [None, own, own, None, own, own]);
+    assert_eq!(passes(&far), [None, None, None]);
+    assert_eq!(far[2].header("accept"), Some(MANIFESTS));
+}
+
+#[tokio::test]
+async fn a_host_behind_a_redirect_that_asks_for_a_login_gets_none_and_is_asked_for_no_token() {
+    let far = Fake::start(|seen| {
+        let host = seen.header("host").unwrap();
+        challenge(format!("Bearer realm=\"https://{host}/token\""))
+    });
+    let port = far.port;
+    let near = Fake::start(move |_| moved(format!("https://{AUTH}:{port}/far")));
+    let client = Fake::guarded_client(&[&near, &far]);
+    for (login, expected) in [
+        (Some(login()), FileFault::LoginElsewhere),
+        (None, FileFault::LoginMissing),
+    ] {
+        let answer = client.tags(&shop(&near), login.as_ref(), OCI_LIMIT).await;
+        assert_eq!(answer, Err(expected));
+    }
+    assert_eq!(passes(&far.seen()), [None, None]);
+    assert!(far.seen().iter().all(|seen| seen.target == "/far"));
+}
+
+#[tokio::test]
+async fn a_registry_leads_neither_inside_nor_in_a_circle() {
+    for (place, expected, asked) in [
+        (format!("https://{INSIDE}/v2/"), FileFault::Redirect, 1),
+        (format!("https://{TRAP}/v2/"), FileFault::Redirect, 1),
+        ("https://127.0.0.2/v2/".to_owned(), FileFault::Redirect, 1),
+        (format!("http://{NAME}/v2/"), FileFault::Redirect, 1),
+        ("again".to_owned(), FileFault::Redirects, 4),
+    ] {
+        let told = place.clone();
+        let fake = Fake::start(move |_| moved(told.clone()));
+        let client = Fake::guarded_client(&[&fake]);
+        assert_eq!(tags(&client, &fake).await, Err(expected), "{place}");
+        assert_eq!(fake.seen().len(), asked, "{place}");
+        assert_eq!(config(&client, &fake).await, Err(expected), "{place}");
+        assert_eq!(fake.seen().len(), asked * 2, "{place}");
+    }
+}
+
+#[tokio::test]
 async fn a_config_is_taken_only_from_a_chart_and_only_as_the_manifest_names_it() {
     let own = digest_of(FACTS.as_bytes());
     let other = digest_of(b"{}");
@@ -202,7 +282,7 @@ async fn a_registry_that_refuses_or_keeps_silent_is_told_apart() {
         ("missing", Some(login()), FileFault::LoginWrong),
         ("403", Some(login()), FileFault::Denied),
         ("404", None, FileFault::NotFound),
-        ("302", None, FileFault::NotFile),
+        ("302", None, FileFault::Redirect),
         ("500", None, FileFault::Unreachable),
         ("200", None, FileFault::NotFile),
         ("silent", None, FileFault::Slow),

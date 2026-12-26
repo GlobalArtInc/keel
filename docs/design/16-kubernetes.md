@@ -749,8 +749,10 @@ A registry names the address that gives out tokens. Keel asks there only when it
 registry itself or one of the few known pairs, like `docker.io` and `auth.docker.io`; any other
 address is not asked at all, and the repository says so. The address is judged like every other, and
 a public registry cannot name a private one. The token covers reading of this one chart and is thrown
-away after it. A config that lies behind a redirect is fetched by the rules of a
-download, without the login and the token on another host.
+away after it. The tags, the manifest and the config may each lie behind a redirect: `registry.k8s.io`
+sends the first two to another host. They are fetched by the rules of a download, without the login and
+the token on another host. A host behind a redirect that asks for a login is not asked for a token, and
+the repository says so. The next page of the tags is still asked of the registry itself.
 
 The new charts replace the former ones in one transaction. An error writes a code into `error` and
 leaves the former charts, which the lists then say. When what was read cannot be saved, the

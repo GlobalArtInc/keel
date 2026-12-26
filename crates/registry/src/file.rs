@@ -36,6 +36,7 @@ pub(crate) struct Route<'a> {
     pub url: Url,
     pub from: Vec<IpAddr>,
     pub pass: Option<&'a HeaderValue>,
+    pub accept: &'static str,
     pub coding: &'static str,
 }
 
@@ -101,6 +102,7 @@ impl Client {
             url,
             from: Vec::new(),
             pass: login.map(Login::basic),
+            accept: ANY,
             coding: GZIP,
         };
         let answer = self.follow(&mut route, etag, REDIRECTS).await?;
@@ -172,7 +174,7 @@ impl Client {
             .map_err(|error| tls::fault(&error))?;
         let mut request = http
             .get(route.url.clone())
-            .header(ACCEPT, ANY)
+            .header(ACCEPT, route.accept)
             .header(ACCEPT_ENCODING, route.coding);
         if let Some(etag) = etag {
             request = request.header(IF_NONE_MATCH, etag);
