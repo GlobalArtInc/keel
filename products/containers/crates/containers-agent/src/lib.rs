@@ -13,6 +13,7 @@ mod host;
 mod images;
 mod keeper;
 mod keys;
+mod known;
 mod lock;
 mod logs;
 mod look;
