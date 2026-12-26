@@ -253,6 +253,9 @@ async fn refusals_of_the_cluster_keep_their_meaning() {
             "{status} {error:?}"
         );
         assert_eq!(error.outcome(), outcome, "{status} {message}");
+        if outcome == Outcome::Refused {
+            assert_eq!(error.status(), Some(status), "{message}");
+        }
         match &error {
             Error::Forbidden {
                 verb,

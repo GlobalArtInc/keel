@@ -257,7 +257,7 @@ export function plainClick(event: MouseEvent): boolean {
       }
     }
     phx-layout {
-      --phx-sidebar-width: 200px;
+      --phx-sidebar-width: 264px;
       --phx-sidebar-width-collapsed: 56px;
       --phx-rail-width: 56px;
     }

@@ -1,6 +1,7 @@
 use keel::prelude::*;
 use keel_testkit::{Who, tokio};
 
+use crate::object_yaml::key;
 use crate::support::{CREDENTIAL, PRODUCTION, data, execute, names, rows, seeded};
 
 const EXPORT: &str = "/api/v1/x/keel/export";
@@ -86,8 +87,7 @@ async fn deployments_are_the_workloads_of_one_kind_in_one_cluster() {
     let deployments = rows(&harness, DEPLOYMENTS, chosen).await;
     assert_eq!(deployments, workloads[..1]);
     let bare = harness.call(Who::Admin, DEPLOYMENTS, json!({})).await;
-    let key = bare.error().map(|error| error.key.as_str());
-    assert_eq!(key, Some("kube.object.error.cluster"));
+    assert_eq!(key(&bare), "kube.object.error.cluster");
 
     let ui = |name: &str| format!("/api/v1/functions/{name}");
     let own = http.get(Who::Admin, &ui(DEPLOYMENTS)).await.json()["ui"].clone();

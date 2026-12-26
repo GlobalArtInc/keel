@@ -18,7 +18,7 @@ use crate::kinds::{OwnColumn, Section};
 use crate::namespaces;
 use crate::object_actions::{DELETE, DELETED, PREVIEW};
 use crate::object_page::GET;
-use crate::object_place::{Gate, ObjectAddress, Refusal};
+use crate::object_place::{Gate, ObjectAddress, ObjectRow, Refusal};
 use crate::poll::is_system;
 use crate::snapshots::{Key, Line, Missed, ROWS, Sheet, Sheets, unanswered};
 
@@ -550,16 +550,15 @@ struct Listed {
 
 impl Listed {
     fn of(cluster: Id, place: usize, line: &Line, columns: &'static [OwnColumn]) -> Self {
-        let object = line.object.clone().and_then(|name| {
-            ObjectAddress::of(cluster, line.kind, line.namespace.clone(), name)
-                .map(|address| address.to_string())
+        let row = line.object.clone().and_then(|name| {
+            let address = ObjectAddress::of(cluster, line.kind, line.namespace.clone(), name)?;
+            ObjectRow::parse(&format!("{address}/{}", line.uid)).ok()
         });
         Self {
-            id: match &object {
-                Some(address) => format!("{address}/{}", line.uid),
-                None => format!("-/{place}"),
-            },
-            object,
+            id: row
+                .as_ref()
+                .map_or_else(|| format!("-/{place}"), ToString::to_string),
+            object: row.map(|row| row.address.to_string()),
             name: line.name.clone(),
             namespace: line.namespace.as_ref().map(ToString::to_string),
             created_at: line.created_at,
@@ -864,7 +863,7 @@ mod tests {
                 "createdAt": null, "keys": 1.5, "class": null,
             })
         );
-        assert!(crate::object_place::ObjectRow::parse("-/7").is_err());
+        assert!(ObjectRow::parse("-/7").is_err());
 
         let usable = line("shop", "settings", [number(3.0), None]);
         let shown = json!(Listed::of(cluster, 0, &usable, COLUMNS));
@@ -872,6 +871,19 @@ mod tests {
         assert_eq!(shown["object"], json!(object));
         assert_eq!(shown["id"], json!(format!("{object}/u")));
         assert_eq!(shown["keys"], json!(3));
+    }
+
+    #[test]
+    fn a_row_whose_uid_cannot_be_sent_back_leads_nowhere() {
+        for uid in [String::new(), "u 1".to_owned(), "u".repeat(129)] {
+            let mut nameless = line("shop", "settings", [None, None]);
+            nameless.uid = uid;
+            let shown = json!(Listed::of(Id::ROOT_ACCOUNT, 3, &nameless, COLUMNS));
+            assert_eq!(
+                (&shown["id"], &shown["object"], &shown["name"]),
+                (&json!("-/3"), &Value::Null, &json!("settings"))
+            );
+        }
     }
 
     const ROLES: &[&str] = &["cluster_role", "role"];

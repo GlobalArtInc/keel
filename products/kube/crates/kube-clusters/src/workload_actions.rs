@@ -10,6 +10,7 @@ use keel::sdk::system::{
 };
 use keel::sdk::tokio;
 use keel::sdk::tokio::time::{Instant, timeout};
+use keel::types::CallError;
 use keel_kube_client::ownership::{Owner, Tool};
 use keel_kube_client::status;
 use keel_kube_client::{Client, Error, Kind as WorkloadKind, Name, Outcome, Scope, Workload};
@@ -39,6 +40,8 @@ const MANAGED: &str = "managed";
 const POD: &str = "pod";
 const POD_KIND: &str = "pod";
 const NUMBER: &str = "number";
+const REASON: &str = "reason";
+const STATUS: &str = "status";
 pub(crate) const ERROR_KIND: &str = "kube.workload.error.kind";
 const ERROR_BUSY: &str = "kube.workload.error.busy";
 pub(crate) const ERROR_CHANGED: &str = "kube.workload.error.changed";
@@ -50,7 +53,7 @@ const ERROR_VERSION: &str = "kube.workload.error.version";
 const ERROR_VERSION_CURRENT: &str = "kube.workload.error.version_current";
 const ERROR_NOT_SENT: &str = "kube.workload.error.not_sent";
 const ERROR_REFUSED: &str = "kube.workload.error.refused";
-const ERROR_LOST: &str = "kube.workload.error.lost";
+pub(crate) const ERROR_LOST: &str = "kube.workload.error.lost";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "snake_case")]
@@ -137,7 +140,7 @@ impl Act {
             Self::DeletePod { pod, uid } => client.delete_pod(namespace, pod, uid).await,
             Self::Rollback(number) => client.rollback(kind, namespace, name, *number).await,
             Self::Yaml(_) => Err(Error::Invalid {
-                sent: false,
+                status: None,
                 fields: Vec::new(),
                 text: "the object to write is missing".to_owned(),
             }),
@@ -459,10 +462,16 @@ impl Actor {
         &self,
         function: &str,
         subject: &str,
-        params: Map<String, Value>,
+        mut params: Map<String, Value>,
         error: Option<&KeelError>,
         started: Instant,
     ) {
+        let outcome = match error {
+            None => AuditOutcome::Committed,
+            Some(error) => AuditOutcome::Failed {
+                error: without_words(error, &mut params),
+            },
+        };
         let params = Value::Object(params);
         let Some(sink) = &self.sink else {
             tracing::warn!(
@@ -482,12 +491,7 @@ impl Actor {
             subject: Some(subject.to_owned()),
             params,
             result: None,
-            outcome: match error {
-                None => AuditOutcome::Committed,
-                Some(error) => AuditOutcome::Failed {
-                    error: error.to_call_error(),
-                },
-            },
+            outcome,
             at: self.clock.now(),
             elapsed: started.elapsed(),
         });
@@ -505,15 +509,19 @@ impl Actor {
     }
 
     pub(crate) fn failed(&self, error: &Error, gone: &str) -> KeelError {
+        let refused = |reason: String| {
+            KeelError::conflict(ERROR_REFUSED)
+                .param(REASON, reason)
+                .param(STATUS, json!(error.status()))
+        };
         match (error.outcome(), error.cause()) {
             (Outcome::Lost, _) => KeelError::conflict(ERROR_LOST),
             (Outcome::NotSent, _) => self.unread(error),
             (Outcome::Refused, Error::NotFound { .. }) => KeelError::not_found(gone),
             (Outcome::Refused, Error::Conflict { text } | Error::Invalid { text, .. }) => {
-                KeelError::conflict(ERROR_REFUSED).param("reason", clean(text))
+                refused(clean(text))
             }
-            (Outcome::Refused, _) => KeelError::conflict(ERROR_REFUSED)
-                .param("reason", self.words(&workload_page::fault(error))),
+            (Outcome::Refused, _) => refused(self.words(&workload_page::fault(error))),
         }
     }
 
@@ -526,6 +534,17 @@ impl Actor {
             .text(&self.principal.lang, key, params)
             .unwrap_or_else(|| key.to_owned())
     }
+}
+
+fn without_words(error: &KeelError, params: &mut Map<String, Value>) -> CallError {
+    let mut told = error.to_call_error();
+    if error.key() == ERROR_REFUSED {
+        told.params.shift_remove(REASON);
+        if let Some(status) = told.params.get(STATUS) {
+            params.insert(STATUS.to_owned(), status.clone());
+        }
+    }
+    told
 }
 
 struct Desk {

@@ -364,16 +364,20 @@ another object is turned away. What the cluster gave a Service (`clusterIP`, `cl
 a dry run gives out anew is not shown as a change.
 
 `kube.object.delete` takes up to 50 rows of a list: Pods, ConfigMaps, Services and Ingresses, whose
-lists and pages have the action. A row without an address cannot be chosen. Each object is read, its
-`uid` is compared, and the `DELETE` carries that `uid`, so an object made anew under the same name
-stays. Every object has an answer of its own: `deleted`, `gone`, `replaced`, `managed` (nobody
-agreed), `refused` (by the cluster), `unsent` or `lost`; `lost` means the answer did not come and
-the object may be deleted. A row of the wrong kind, a missing right or a silent cluster refuses the
-whole call before the first `DELETE`. `kube.object.delete.preview` fills the confirmation. It asks
-the cluster once about `delete` for each kind and namespace among the rows and refuses with the
-words of the page when the account has no right to one of them. Two calls of `kube.object.*` never
-write one object at once. The audit holds the address, the action and the paths of the changed
-fields, never the text or a value.
+lists and pages have the action. A row without an address or a usable `uid` cannot be chosen. Each
+object is read, its `uid` is compared, and the `DELETE` carries that `uid`, so an object made anew
+under the same name stays. Every object has an answer of its own: `deleted`, `gone`, `replaced`,
+`managed` (nobody agreed), `refused` (by the cluster), `unsent` or `lost`; `lost` means that what
+became of the object is not known and it may be deleted. After a `409` the object is read once more,
+because the words of the API server are no contract: another `uid` is `replaced`, no object is
+`gone`, the same `uid` is `refused`, and an object that cannot be read is `lost`. A row of the wrong
+kind, a missing right or a silent cluster refuses the whole call before the first `DELETE`.
+`kube.object.delete.preview` fills the confirmation. It asks the cluster once about `delete` for each
+kind and namespace among the rows and refuses with the words of the page when the account has no
+right to one of them. Two calls of `kube.object.*` never write one object at once. The audit holds
+the address, the action and the paths of the changed fields, never the text or a value. When the
+cluster refuses an action, the person reads its words, and the audit holds only the code of the
+answer.
 
 The actions themselves do not ask about the rights again. When the cluster refuses a request because
 the account has no right to it (`cannot <verb> resource`), the answer has the same words,
@@ -398,10 +402,15 @@ One rule answers who manages a workload or any other object, for its page, its Y
 and the preview of it (`managers.rs`): the `Application` that lists the object and deploys to this
 very cluster, else the marks on the object. `status.resources` names objects of every kind; Secrets
 in it are not kept. For a Pod that a controller made the applications are not read, because they
-list what is written in Git, and the marks of the Pod decide. When the applications may not be read,
-or only those of some namespaces, and the marks name nobody, Keel does not know the manager. The
-page then names `managed` in `denied`, or in `unread` when the reading failed, and what the manager
-would undo is not done.
+list what is written in Git, and the marks of the Pod decide. A deletion of many objects reads the
+applications of a cluster once, with a time limit of their own.
+
+When the key may not read the applications, Keel asks for the list of the kinds the cluster serves,
+which needs no right. Where that list has no `applications` of `argoproj.io` there is no Argo CD, and
+the marks decide. When the list has them or does not come (a cluster before 1.30 does not give it in
+one answer), when the reading failed, or when only the applications of some namespaces may be read,
+and the marks name nobody, Keel does not know the manager. The page then names `managed` in `denied`,
+or in `unread` when the reading failed, and what the manager would undo is not done.
 
 Such a manager puts its own state back, so a change made in Keel is undone at its next check.
 Editing a managed object takes **a separate confirmation** that says so, and the screen offers the
