@@ -35,6 +35,7 @@ import {
 } from '@globalart/phoenix-ui';
 import { HOME_URL, KeelStartup, authRoute, loginUrl } from './guard';
 import { applyBrand } from './layout/theme';
+import { KeelPersonZone } from './person-zone';
 import { KeelWorkspace } from './workspace/workspace';
 
 export const BOOT_FAILED_KEY = 'keel.shell.boot_failed';
@@ -200,6 +201,11 @@ export class KeelShellComponent {
 
   constructor() {
     inject(KeelEvents).subscribe();
+    const personZone = inject(KeelPersonZone);
+    effect(() => {
+      const principal = this.boot.principal();
+      untracked(() => void personZone.keep(principal));
+    });
     this.client.unauthenticated.pipe(takeUntilDestroyed()).subscribe(() => this.expire());
     this.boot.suEnded.pipe(takeUntilDestroyed()).subscribe(() => void this.comeBack());
     effect(() => {

@@ -400,13 +400,23 @@ Where each code originates in the pipeline is tabulated in [02-functions.md](02-
   when it carries other cookies; a Bearer request is not checked. The check reaches requests
   without a credential because a guest form such as `auth.login` plants the session cookie, so a
   cross-site post to it is refused exactly like a cookie call. A request is refused as
-  `403 forbidden` with `keel.error.cross_site` when `Sec-Fetch-Site` says `cross-site`, or when
+  `403 forbidden` with `keel.error.cross_site` when `Sec-Fetch-Site` says `cross-site`, a navigation
+  included; when it says `same-site` and the request is not a top-level navigation; or when
   `Origin` is present and its authority differs from the `Host` header, or from the request
   authority when there is no `Host` — from `X-Forwarded-Host` when the peer is a trusted proxy
   ([09-operations.md](09-operations.md)); a request that carries neither `Sec-Fetch-Site` nor
   `Origin` is admitted. This is why the one-time login key is redeemed by a same-origin page at
   `/login?key=…` that posts `auth.key.redeem`, instead of the key being accepted on a cross-site
   navigation ([07-ecosystem.md](07-ecosystem.md)).
+- `same-site` is a page on another name of the same domain, where the sites of customers may live,
+  or on another port of the same host. `SameSite=Lax` does not hold the cookie back from it, and an
+  image, a script or a frame of it may come without `Origin`. A top-level navigation is `GET` or
+  `HEAD` with `Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document`, each header once: a link to
+  a download from a neighbouring name keeps working. Such a page can navigate the window by a link,
+  a `GET` form or a script, so this check does not guard a `GET` that has an effect; a download that
+  has one is taken by `POST` alone ([12-import.md](12-import.md)). Every value of a repeated or
+  listed `Sec-Fetch-Site` counts; a value other than `cross-site` and `same-site` refuses nothing
+  and leaves the answer to `Origin`.
 - The `__Host-` prefix requires TLS, so the installation listens only on TLS from the first start
   ([09-operations.md](09-operations.md)).
 - A peer token granted `onBehalf` may carry `X-Keel-On-Behalf-Of: origin=<name>:<instance>;
