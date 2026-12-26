@@ -45472,6 +45472,116 @@
         }
       }
     },
+    "/api/v1/call/kube.pod.terminal": {
+      "post": {
+        "operationId": "kube.pod.terminal",
+        "tags": [
+          "kube"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "kube.pod.terminal"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "PodTerminal",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "container": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 253
+                  },
+                  "shell": {
+                    "$ref": "#/components/schemas/TerminalShell"
+                  },
+                  "columns": {
+                    "type": "integer",
+                    "format": "uint16",
+                    "minimum": 1,
+                    "maximum": 500
+                  },
+                  "rows": {
+                    "type": "integer",
+                    "format": "uint16",
+                    "minimum": 1,
+                    "maximum": 500
+                  }
+                },
+                "required": [
+                  "id",
+                  "container",
+                  "shell",
+                  "columns",
+                  "rows"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "PipeTicket",
+                      "type": "object",
+                      "properties": {
+                        "ticket": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "ticket",
+                        "path",
+                        "expiresAt"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/kube.priority_class.list": {
       "post": {
         "operationId": "kube.priority_class.list",
@@ -67295,6 +67405,15 @@
           "type",
           "name",
           "value"
+        ]
+      },
+      "TerminalShell": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "sh",
+          "bash",
+          "ash"
         ]
       },
       "Ticks": {

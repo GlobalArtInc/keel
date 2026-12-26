@@ -1,0 +1,82 @@
+{
+  "keel": 1,
+  "name": "kube.pod.terminal",
+  "module": "kube",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "kube.pod.terminal"
+  },
+  "key": "id",
+  "params": {
+    "title": "PodTerminal",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      },
+      "container": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 253
+      },
+      "shell": {
+        "$ref": "#/$defs/TerminalShell"
+      },
+      "columns": {
+        "type": "integer",
+        "format": "uint16",
+        "minimum": 1,
+        "maximum": 500
+      },
+      "rows": {
+        "type": "integer",
+        "format": "uint16",
+        "minimum": 1,
+        "maximum": 500
+      }
+    },
+    "required": [
+      "id",
+      "container",
+      "shell",
+      "columns",
+      "rows"
+    ],
+    "$defs": {
+      "TerminalShell": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "sh",
+          "bash",
+          "ash"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "PipeTicket",
+    "type": "object",
+    "properties": {
+      "ticket": {
+        "type": "string"
+      },
+      "path": {
+        "type": "string"
+      },
+      "expiresAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "ticket",
+      "path",
+      "expiresAt"
+    ]
+  }
+}
