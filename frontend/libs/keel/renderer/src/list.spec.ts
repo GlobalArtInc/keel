@@ -1933,7 +1933,7 @@ describe('a pinned filter whose options come from the server', () => {
     refresh(fixture);
     await settle(fixture);
     expect(chip.textContent?.trim()).toBe('Account: Zeta');
-    expect(boxes()).toEqual(['zeta', 'ACME Ltd', 'Globe Inc']);
+    expect(boxes()).toEqual(['Zeta', 'ACME Ltd', 'Globe Inc']);
     const ticked = must(overlay('phx-column-filter phx-checkbox input')[0], 'zeta');
     expect((ticked as HTMLInputElement).checked).toBe(true);
     (ticked as HTMLInputElement).click();
