@@ -230,9 +230,12 @@ impl Effects {
     }
 
     async fn attempt(&self, db: &Db, origin: &Origin, id: &str) -> Result<Option<KeelError>> {
-        let refusal = match self.make(db, origin, id).await? {
-            Outcome::Over => None,
-            Outcome::Refused(error) => Some(error),
+        match self.make(db, origin, id).await? {
+            Outcome::Over => {}
+            Outcome::Refused(error) => {
+                self.making.rest(id);
+                return Ok(Some(error));
+            }
             Outcome::Gone(made) => {
                 tracing::warn!(
                     user = made.name.as_str(),
@@ -240,7 +243,6 @@ impl Effects {
                 );
                 self.making.lose_row(id);
                 self.remove_one(db, origin, &made.name, Some(&made)).await?;
-                None
             }
             Outcome::Made(made) => {
                 if made.locked {
@@ -253,11 +255,10 @@ impl Effects {
                 if made.shell {
                     self.touch(db, origin, id, Touch::Shell).await?;
                 }
-                None
             }
-        };
+        }
         self.making.forget(id);
-        Ok(refusal)
+        Ok(None)
     }
 
     async fn make(&self, db: &Db, origin: &Origin, id: &str) -> Result<Outcome> {
@@ -303,6 +304,7 @@ impl Effects {
                 self.making
                     .tell(id, Told::Lost(error.code(), error.key().to_owned()));
             }
+            Err(error) if error.key() == HOST_POLICY && self.making.made(id).is_some() => {}
             Ok(_) | Err(_) => self.making.refute(id),
         }
         let recorded = self.record(&tx, id, &row.name, made).await?;
@@ -366,7 +368,8 @@ impl Effects {
                     detail = ?error.params().get("detail"),
                     "the host agent refused the account of a new hosting user"
                 );
-                failed(update, key, Some(false)).exec(tx).await?;
+                let made = self.making.made(id).is_some();
+                failed(update, key, Some(made)).exec(tx).await?;
                 Ok(Recorded::Refused(if key == EXISTS {
                     taken(name)
                 } else {
@@ -460,6 +463,12 @@ impl Effects {
             match self.remove_one(db, &origin, &row.name, made.as_ref()).await {
                 Ok(()) => self.making.forget(&row.id),
                 Err(error) => {
+                    tracing::error!(
+                        id = row.id.as_str(),
+                        user = row.name.as_str(),
+                        error = %error,
+                        "the account of a deleted hosting user could not be removed"
+                    );
                     if made.is_some() {
                         self.making.leave(&row.id, self.clock.now());
                     }

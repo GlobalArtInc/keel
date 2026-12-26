@@ -693,7 +693,8 @@ nothing for an account that is not its own. Until the row is settled the panel k
 the agent answered. An account the agent answered with `created: true` for this very row belongs to
 the row: a retry asks the agent again and takes `created: false` as success only when the name, the
 uid, the gid and the home are those of that answer; any other account of that name is refused as
-taken, as on a first attempt, and ends that memory. A call that failed without a definite refusal is
+taken, as on a first attempt, and ends that memory. A refusal by policy does not say whose the
+account is, so it keeps the memory and the row goes to `error` with `on_host = true`. A call that failed without a definite refusal is
 not sent again by the loop, its error is written to the row; "Retry" sends it anew. The memory of an
 account the agent made outlives the move to `error`, so "Retry" can still finish the row. When the
 row is deleted, the account made for it is removed once the agent names the same uid, gid and home,
