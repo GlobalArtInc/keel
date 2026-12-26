@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use keel::sdk::system::SecretCipher;
-use keel_containers_registry::{Host, Login};
+use keel_registry::{Host, Login};
 
 use crate::api::{Registries, RegistryLogin};
 use crate::entity::registry;

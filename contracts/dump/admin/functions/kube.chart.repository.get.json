@@ -1,0 +1,60 @@
+{
+  "keel": 1,
+  "name": "kube.chart.repository.get",
+  "module": "kube_chart",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.chart.manage"
+  },
+  "params": {
+    "title": "ChartRepositoryPick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "ChartRepositoryForm",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "url": {
+        "type": "string"
+      },
+      "login": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "hasPassword": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "kind",
+      "url",
+      "hasPassword"
+    ]
+  }
+}

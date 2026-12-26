@@ -7,21 +7,31 @@ use keel::sdk::system::SecretCipher;
 
 use crate::access::{self, Granted, Refused};
 use crate::address::{self, Address};
-use crate::cluster;
 use crate::object_place::is_wide;
+use crate::{absent, cluster};
 
+pub use crate::helm::{
+    ChartUse, ChartVerdict, Charts, FoundSources, HelmSource, HelmSources, InstalledRelease,
+    InstalledReleases, Newest, Releases,
+};
 pub use crate::kinds::{OwnColumn, SECTIONS, Section};
 pub use crate::lanes::Lanes;
 pub use crate::object_place::{AddressKind, Gate, ObjectAddress, ObjectRow, Refusal};
 pub use crate::search::searched;
-pub use crate::snapshot::{Snapshot, all as snapshots, inside, outside};
+pub use crate::showing::{
+    LONGEST as NAMESPACES_LONGEST, NAMESPACES_PARAM, NamespacesView, Showing,
+};
+pub use crate::snapshot::{Snapshot, all as snapshots, inside, one as snapshot, outside};
 pub use crate::snapshots::Sheets;
 pub use keel_kube_client::{Client, Scope};
 
 pub const CLUSTER_PARAM: &str = "cluster";
 pub const RELEASES_PATH: &str = "kube/resources/helm/releases";
+pub const CHARTS_PATH: &str = "kube/resources/helm/charts";
+pub const REPOSITORIES_PATH: &str = "kube/resources/helm/repositories";
 
-const CONNECTED: &str = "connected";
+pub(crate) const CONNECTED: &str = "connected";
+const HELM_RELEASE: &str = "helm_release";
 
 pub fn scoped_cluster(scope: &Map<String, Value>) -> Option<String> {
     scope.get(CLUSTER_PARAM).map(|given| {
@@ -40,6 +50,7 @@ pub struct Connected {
     pub reachable: bool,
     pub secrets: Option<Scope>,
     pub at_once: bool,
+    pub flux: Option<Scope>,
 }
 
 #[async_trait]
@@ -110,6 +121,8 @@ impl Clusters for Stored {
                         at_once: secrets
                             .as_ref()
                             .is_some_and(|wanted| is_wide(&granted.scope, wanted)),
+                        flux: absent::may_have(row.kinds.as_ref(), HELM_RELEASE)
+                            .then(|| granted.permitted()),
                         secrets,
                         id: row.id,
                         name: row.name,

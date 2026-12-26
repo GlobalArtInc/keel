@@ -13,6 +13,8 @@ mod edit;
 mod event_list;
 mod flux_page;
 mod given;
+mod helm;
+mod helm_sources;
 mod kinds;
 mod lanes;
 mod load;
@@ -40,6 +42,7 @@ mod search;
 mod secrets;
 mod served;
 mod service_list;
+mod showing;
 mod snapshot;
 mod snapshots;
 mod standing;
@@ -78,11 +81,13 @@ fn init(r: &mut Registrar) -> Result<()> {
     let opening = Arc::clone(&stored);
     let reader = object_list::Reader::new(Arc::clone(&stored), poller.sheets());
     let flux = flux_page::Flux::new(Arc::clone(&stored), poller.sheets());
+    let sources = helm_sources::Sources::new(Arc::clone(&stored), poller.sheets());
     let lanes = Arc::new(workload_actions::Lanes::new(poller.sheets()));
     r.require::<dyn SecretCipher>()
         .require::<dyn Components>()
         .require::<dyn SettingsSource>()
         .provide::<dyn api::Clusters>(stored)
+        .provide::<dyn api::HelmSources>(Arc::new(sources))
         .function(poll::polled())
         .contribute(Arc::clone(&poller).job())
         .attach(move |ctx| async move {
@@ -139,6 +144,11 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .own_menu()
                 .switcher(
                     MenuSwitcher::new("kube.menu.cluster", clusters::OPTIONS, api::CLUSTER_PARAM)
+                        .narrow(
+                            "kube.menu.namespaces",
+                            namespaces::OPTIONS,
+                            api::NAMESPACES_PARAM,
+                        )
                         .all(clusters::LIST, "kube.menu.all_clusters")
                         .edit(edit::EDIT, "kube.menu.edit_cluster")
                         .create(connect::CREATE, "kube.menu.connect_cluster"),

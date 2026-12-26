@@ -4,6 +4,7 @@ use keel_testkit::{Harness, Who, tokio};
 
 use crate::fake::{Answer, Fake, Seen};
 use crate::objects::words;
+use crate::reads::{except, reading};
 use crate::support::{PRODUCTION, STAGING, attach, data, seeded};
 
 const OVERVIEW: &str = "kube.flux.overview";
@@ -93,7 +94,11 @@ fn office(seen: &Seen) -> Answer {
 }
 
 async fn overview(harness: &Harness) -> Value {
-    let params = json!({ "cluster": PRODUCTION });
+    shown_in(harness, Value::Null).await
+}
+
+async fn shown_in(harness: &Harness, namespaces: Value) -> Value {
+    let params = json!({ "cluster": PRODUCTION, "namespaces": namespaces });
     data(&harness.call(Who::Admin, OVERVIEW, params).await).clone()
 }
 
@@ -166,6 +171,83 @@ async fn the_overview_counts_every_kind_and_a_refused_one_hides_no_other() {
     assert_eq!(shown["appliedUnknown"], json!(true));
     assert_eq!(shown["denied"], json!(["HelmChart"]));
     assert_eq!(shown["unread"], json!(["HelmRepository"]));
+    harness.finish().await;
+}
+
+fn spread(seen: &Seen) -> Answer {
+    let one = |namespace: &str, name: &str, ready: &str| {
+        let mut one = object(name, ready, "2026-12-26T08:00:00Z", json!({}));
+        one["metadata"]["namespace"] = json!(namespace);
+        one
+    };
+    let mut paused = one("kube-system", "paused", "True");
+    paused["spec"]["suspend"] = json!(true);
+    let ours = [one("shop", "of-shop", "False"), one("shop", "web", "True")];
+    match seen.path.as_str() {
+        "/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations" => {
+            let [failed, ready] = ours;
+            list(json!([
+                one("data", "of-data", "False"),
+                one("kube-system", "of-system", "False"),
+                failed,
+                ready,
+                paused,
+            ]))
+        }
+        "/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/shop/kustomizations" => list(json!(ours)),
+        _ => missing(),
+    }
+}
+
+fn failing(page: &Value) -> Value {
+    let failures = page["failures"].as_array().expect("the failures");
+    let told: Vec<&Value> = failures.iter().map(|failure| &failure["name"]).collect();
+    assert_eq!(page["failed"], json!(told.len()), "{page}");
+    json!(told)
+}
+
+#[tokio::test]
+async fn the_overview_keeps_to_the_showing_and_counts_the_failures_elsewhere() {
+    let fake = Fake::start(spread);
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+    let every = json!(["of-data", "of-system", "of-shop"]);
+    for (chosen, total, failures, paused, elsewhere) in [
+        (Value::Null, 3, every.clone(), 0, 0),
+        (json!("shop"), 2, json!(["of-shop"]), 0, 2),
+        (json!("blog"), 0, json!([]), 0, 3),
+        (json!("*"), 5, every, 1, 0),
+    ] {
+        let page = shown_in(&harness, chosen.clone()).await;
+        assert_eq!(failing(&page), failures, "{chosen}");
+        assert_eq!(page["counts"][0]["total"], json!(total), "{chosen}");
+        assert_eq!(page["counts"][0]["suspended"], json!(paused), "{chosen}");
+        assert_eq!(page["elsewhere"], json!(elsewhere), "{chosen}");
+    }
+    let asked = fake.seen().into_iter();
+    let asked = asked.filter(|seen| seen.path.ends_with("/kustomizations"));
+    assert_eq!(asked.count(), 1, "one reading serves every showing");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn failures_elsewhere_are_only_those_keel_may_and_does_read() {
+    let fake = Fake::start(spread);
+    let harness = seeded().await;
+    let without = except(&["data"]);
+    let ours = "[\"shop\"]";
+    for (rights, reads, chosen, failures, elsewhere) in [
+        ("null", &without, "shop", json!(["of-shop"]), 1),
+        ("null", &without, "data", json!([]), 2),
+        (ours, &Value::Null, "shop", json!(["of-shop"]), 0),
+        (ours, &Value::Null, "data", json!([]), 1),
+    ] {
+        attach(&harness, &fake, "view", rights).await;
+        reading(&harness, reads).await;
+        let page = shown_in(&harness, json!(chosen)).await;
+        assert_eq!(failing(&page), failures, "{rights} {chosen}");
+        assert_eq!(page["elsewhere"], json!(elsewhere), "{rights} {chosen}");
+    }
     harness.finish().await;
 }
 

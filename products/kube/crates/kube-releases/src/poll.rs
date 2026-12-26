@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -10,12 +11,11 @@ use keel::sdk::sea_orm::{
 };
 use keel::sdk::system::Texts;
 use keel::sdk::tokio::time::{Instant, timeout_at};
-use keel_kube_client::{Error, Name, Namespace, ReleaseEntry, Scope};
-use keel_kube_clusters::api::{
-    Clusters, Connected, Lanes, Snapshot, outside, scoped_cluster, snapshots,
-};
+use keel_kube_client::{Client, Error, Name, Namespace, ReleaseEntry, Scope};
+use keel_kube_clusters::api::{Clusters, Connected, Lanes, Snapshot, outside, snapshots};
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 
+use crate::charts::{self, Charts, Key, Known, Latest, Misses};
 use crate::release;
 use crate::releases::STATUSES;
 
@@ -30,6 +30,9 @@ const MISSING: &str = "keel.error.service_missing";
 const UNKNOWN: &str = "unknown";
 const BATCH: usize = 500;
 const PER_CLUSTER: Duration = Duration::from_secs(45);
+const FLUX_WAIT: Duration = Duration::from_secs(10);
+const FLUX_MOST: usize = 5000;
+pub(crate) const FLUX: &str = "flux";
 
 type Place = Option<String>;
 
@@ -50,26 +53,80 @@ struct Attached {
 type Troubles = Arc<Mutex<BTreeMap<String, Trouble>>>;
 
 #[derive(Clone, Default)]
-struct Trouble {
-    denied: bool,
+pub(crate) struct Trouble {
+    pub denied: bool,
     failed: BTreeSet<Place>,
-    stale: bool,
+    pub stale: bool,
+    read: Option<Scope>,
+    missed: Misses,
+}
+
+impl Trouble {
+    pub(crate) fn has_read(&self, wanted: &Scope) -> bool {
+        match (wanted, &self.read) {
+            (Scope::Named(names), Some(read)) => names.iter().all(|name| read.covers(name)),
+            (Scope::Named(names), None) => names.is_empty(),
+            (Scope::All | Scope::Except(_), read) => read.is_some(),
+        }
+    }
 }
 
 enum Seen {
     Off,
     Silent,
-    Listed(Listing),
+    Listed(Box<Listing>),
 }
 
 #[derive(Default)]
 struct Listing {
     found: Vec<ReleaseEntry>,
     complete: Vec<Place>,
+    read: BTreeSet<Place>,
     failed: BTreeSet<Place>,
     stale: BTreeSet<Place>,
     answered: bool,
     refused: bool,
+    charts: Charts,
+    flux: Flux,
+}
+
+#[derive(Default)]
+struct Flux {
+    names: BTreeSet<Key>,
+    is_complete: bool,
+}
+
+impl Flux {
+    fn manager(&self, key: &Key, old: Option<&release::Model>) -> Option<String> {
+        if self.names.contains(key) {
+            Some(FLUX.to_owned())
+        } else if self.is_complete {
+            None
+        } else {
+            old.and_then(|old| old.managed_by.clone())
+        }
+    }
+}
+
+impl Listing {
+    fn reach(&self, reading: Option<Scope>, before: Option<Scope>) -> Option<Scope> {
+        if self.read.contains(&None) {
+            return reading;
+        }
+        let is_forgiven =
+            |place: &Place| self.failed.contains(place) && !self.stale.contains(place);
+        if self.failed.contains(&None) {
+            return before.filter(|_| is_forgiven(&None));
+        }
+        let named = |place: &Place| Namespace::parse(place.as_deref()?).ok();
+        let kept = self.failed.iter().filter(|place| is_forgiven(place));
+        let kept = kept
+            .filter_map(named)
+            .filter(|name| before.as_ref().is_some_and(|before| before.covers(name)));
+        Some(Scope::Named(
+            self.read.iter().filter_map(named).chain(kept).collect(),
+        ))
+    }
 }
 
 impl Poller {
@@ -94,11 +151,14 @@ impl Poller {
         })
     }
 
-    async fn start(&self, run: JobRun) -> Result<()> {
-        let attached = self
-            .attached
+    fn attached(&self) -> Result<&Arc<Attached>> {
+        self.attached
             .get()
-            .ok_or_else(|| KeelError::unavailable(NOT_STARTED))?;
+            .ok_or_else(|| KeelError::unavailable(NOT_STARTED))
+    }
+
+    async fn start(&self, run: JobRun) -> Result<()> {
+        let attached = self.attached()?;
         if !attached.components.shown(JOB) {
             return Ok(());
         }
@@ -123,8 +183,42 @@ impl Poller {
         Ok(())
     }
 
-    fn trouble(&self, id: &str) -> Trouble {
+    pub(crate) fn trouble(&self, id: &str) -> Trouble {
         trouble(&self.troubles, id)
+    }
+
+    pub(crate) async fn notes(
+        &self,
+        db: &Db,
+        chosen: Option<&str>,
+        wanted: impl Fn(&Connected) -> Option<Scope> + Send,
+        texts: &dyn Texts,
+        lang: &str,
+    ) -> Result<Vec<String>> {
+        let mut denied = Vec::new();
+        let mut unread = Vec::new();
+        for cluster in self.attached()?.clusters.connected(db).await? {
+            if chosen.is_some_and(|chosen| chosen != cluster.id) {
+                continue;
+            }
+            let trouble = self.trouble(&cluster.id);
+            if cluster.secrets.is_none() || trouble.denied {
+                denied.push(cluster.name);
+            } else if trouble.stale
+                || wanted(&cluster).is_some_and(|wanted| !trouble.has_read(&wanted))
+            {
+                unread.push(cluster.name);
+            }
+        }
+        Ok([(NOTE, denied), (UNREAD_NOTE, unread)]
+            .into_iter()
+            .filter(|(_, names)| !names.is_empty())
+            .map(|(key, names)| {
+                texts
+                    .text(lang, key, &json!({ "clusters": names.join(", ") }))
+                    .unwrap_or_else(|| key.to_owned())
+            })
+            .collect())
     }
 }
 
@@ -140,10 +234,11 @@ fn trouble(troubles: &Troubles, id: &str) -> Trouble {
 impl Attached {
     async fn refresh(&self, run: &JobRun, cluster: &Connected, snapshot: &Snapshot) -> Result<()> {
         let db = run.db();
-        let mut seen = self.read(&db, cluster).await;
         let before = trouble(&self.troubles, &cluster.id);
+        let mut seen = self.read(&db, cluster, &before.missed).await?;
         let mut after = Trouble {
             denied: before.denied,
+            missed: before.missed.clone(),
             ..Trouble::default()
         };
         if let Seen::Listed(listing) = &mut seen {
@@ -161,6 +256,8 @@ impl Attached {
                 .collect();
             after.failed = listing.failed.clone();
             after.stale = !listing.stale.is_empty();
+            after.missed = mem::take(&mut listing.charts.missed);
+            after.read = listing.reach(reading, before.read.clone());
             if listing.answered || listing.refused {
                 after.denied = listing.refused;
             }
@@ -169,7 +266,8 @@ impl Attached {
         let Some(changed) = write(&db, &cluster.id, snapshot, seen, now).await? else {
             return Ok(());
         };
-        let noted = (before.denied, before.stale) != (after.denied, after.stale);
+        let noted =
+            (before.denied, before.stale, &before.read) != (after.denied, after.stale, &after.read);
         self.troubles
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -180,18 +278,29 @@ impl Attached {
         Ok(())
     }
 
-    async fn read(&self, db: &Db, cluster: &Connected) -> Seen {
+    async fn read(&self, db: &Db, cluster: &Connected, missed: &Misses) -> Result<Seen> {
         let Some(scope) = &cluster.secrets else {
-            return Seen::Off;
+            return Ok(Seen::Off);
         };
         if !cluster.reachable {
-            return Seen::Silent;
+            return Ok(Seen::Silent);
         }
-        let whole = if cluster.at_once { &Scope::All } else { scope };
-        Seen::Listed(self.list(db, &cluster.id, whole).await)
+        let known = Known {
+            rows: rows(db, &cluster.id).await?,
+            missed: missed.clone(),
+            now: self.clock.now(),
+        };
+        let listing = self.list(db, cluster, scope, &known).await;
+        Ok(Seen::Listed(Box::new(listing)))
     }
 
-    async fn list(&self, db: &Db, cluster: &str, scope: &Scope) -> Listing {
+    async fn list(&self, db: &Db, connected: &Connected, wanted: &Scope, known: &Known) -> Listing {
+        let cluster = connected.id.as_str();
+        let scope = if connected.at_once {
+            &Scope::All
+        } else {
+            wanted
+        };
         let places: Vec<Option<&Namespace>> = match scope {
             Scope::All | Scope::Except(_) => vec![None],
             Scope::Named(namespaces) => namespaces.iter().map(Some).collect(),
@@ -224,6 +333,7 @@ impl Attached {
                 Ok(entries) => {
                     listing.answered = true;
                     listing.found.extend(entries);
+                    listing.read.insert(named(place));
                     listing.complete.push(named(place));
                 }
                 Err(error) if matches!(error.cause(), Error::Forbidden { .. }) => {
@@ -236,7 +346,44 @@ impl Attached {
                 }
             }
         }
+        listing.found.retain(|entry| {
+            Namespace::parse(&entry.namespace).is_ok_and(|home| wanted.covers(&home))
+        });
+        if !listing.found.is_empty() {
+            listing.flux = flux(&client, connected, until).await;
+        }
+        let (wanted, missed) = known.wanted(&latest(&listing.found));
+        listing.charts = charts::read(&client, cluster, wanted, missed, until).await;
         listing
+    }
+}
+
+async fn flux(client: &Client, cluster: &Connected, until: Instant) -> Flux {
+    let Some(scope) = &cluster.flux else {
+        return Flux {
+            names: BTreeSet::new(),
+            is_complete: true,
+        };
+    };
+    let until = until.min(Instant::now() + FLUX_WAIT);
+    let read = timeout_at(until, client.flux_releases(scope, FLUX_MOST))
+        .await
+        .unwrap_or(Err(Error::Timeout { sent: true }));
+    match read {
+        Ok(found) => Flux {
+            names: found
+                .releases
+                .into_iter()
+                .map(|release| (release.namespace, release.name))
+                .collect(),
+            is_complete: *scope == Scope::All && !found.cut,
+        },
+        Err(error) => {
+            if !matches!(error.cause(), Error::Forbidden { .. }) {
+                tracing::warn!(cluster = cluster.id, error = %error, "it was not read which releases Flux manages");
+            }
+            Flux::default()
+        }
     }
 }
 
@@ -302,14 +449,19 @@ fn covers<'a>(mut places: impl Iterator<Item = &'a Place>, row: &release::Model)
     })
 }
 
-async fn store<C: ConnectionTrait>(
-    tx: &C,
-    cluster: &str,
-    listing: &Listing,
-    now: DateTime<Utc>,
-) -> Result<bool> {
-    let mut latest: BTreeMap<(&str, &str), &ReleaseEntry> = BTreeMap::new();
-    for entry in listing.found.iter().filter(|entry| {
+async fn rows<C: ConnectionTrait>(db: &C, cluster: &str) -> Result<BTreeMap<Key, release::Model>> {
+    Ok(release::Entity::find()
+        .filter(release::Column::ClusterId.eq(cluster))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|row| ((row.namespace.clone(), row.name.clone()), row))
+        .collect())
+}
+
+fn latest(found: &[ReleaseEntry]) -> Latest<'_> {
+    let mut latest = Latest::new();
+    for entry in found.iter().filter(|entry| {
         Namespace::parse(&entry.namespace).is_ok() && Name::parse(&entry.name).is_ok()
     }) {
         let kept = latest
@@ -319,17 +471,40 @@ async fn store<C: ConnectionTrait>(
             *kept = entry;
         }
     }
-    let mut stored: BTreeMap<(String, String), release::Model> = release::Entity::find()
-        .filter(release::Column::ClusterId.eq(cluster))
-        .all(tx)
-        .await?
-        .into_iter()
-        .map(|row| ((row.namespace.clone(), row.name.clone()), row))
-        .collect();
+    latest
+}
+
+async fn store<C: ConnectionTrait>(
+    tx: &C,
+    cluster: &str,
+    listing: &Listing,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    let latest = latest(&listing.found);
+    let mut stored = rows(tx, cluster).await?;
     let mut changed = false;
     let mut rows: Vec<release::ActiveModel> = Vec::with_capacity(latest.len());
     for ((namespace, name), entry) in latest {
-        let old = stored.remove(&(namespace.to_owned(), name.to_owned()));
+        let key = (namespace.to_owned(), name.to_owned());
+        let old = stored.remove(&key);
+        let (chart, chart_version, app_version) = match listing.charts.read.get(&key) {
+            Some(read) => (
+                read.name.clone(),
+                read.version.clone(),
+                read.app_version.clone(),
+            ),
+            None => old
+                .as_ref()
+                .filter(|old| charts::is_of(old, entry))
+                .map(|old| {
+                    (
+                        old.chart.clone(),
+                        old.chart_version.clone(),
+                        old.app_version.clone(),
+                    )
+                })
+                .unwrap_or_default(),
+        };
         let status = STATUSES
             .iter()
             .map(|(status, _)| *status)
@@ -342,17 +517,12 @@ async fn store<C: ConnectionTrait>(
             cluster_id: cluster.to_owned(),
             namespace: namespace.to_owned(),
             name: name.to_owned(),
-            chart: old
-                .as_ref()
-                .map(|old| old.chart.clone())
-                .unwrap_or_default(),
-            chart_version: old
-                .as_ref()
-                .map(|old| old.chart_version.clone())
-                .unwrap_or_default(),
-            app_version: old.as_ref().and_then(|old| old.app_version.clone()),
+            chart,
+            chart_version,
+            app_version,
             revision: entry.revision,
             status: status.to_owned(),
+            managed_by: listing.flux.manager(&key, old.as_ref()),
             changed_at: entry.created_at,
             seen_at: now,
         };
@@ -379,8 +549,12 @@ async fn store<C: ConnectionTrait>(
                     release::Column::Name,
                 ])
                 .update_columns([
+                    release::Column::Chart,
+                    release::Column::ChartVersion,
+                    release::Column::AppVersion,
                     release::Column::Revision,
                     release::Column::Status,
+                    release::Column::ManagedBy,
                     release::Column::ChangedAt,
                     release::Column::SeenAt,
                 ])
@@ -412,36 +586,6 @@ async fn store<C: ConnectionTrait>(
             .await?;
     }
     Ok(changed)
-}
-
-pub(crate) async fn notes(call: &Call<ListQuery>) -> Result<Vec<String>> {
-    let clusters = call.require::<dyn Clusters>()?;
-    let poller = call.require::<Poller>()?;
-    let mut denied = Vec::new();
-    let mut unread = Vec::new();
-    let chosen = scoped_cluster(&call.params().scope);
-    for cluster in clusters.connected(call.db()).await? {
-        if chosen.as_ref().is_some_and(|chosen| *chosen != cluster.id) {
-            continue;
-        }
-        let trouble = poller.trouble(&cluster.id);
-        if cluster.secrets.is_none() || trouble.denied {
-            denied.push(cluster.name);
-        } else if trouble.stale {
-            unread.push(cluster.name);
-        }
-    }
-    let texts = call.require::<dyn Texts>()?;
-    let language = call.principal().lang.as_str();
-    Ok([(NOTE, denied), (UNREAD_NOTE, unread)]
-        .into_iter()
-        .filter(|(_, names)| !names.is_empty())
-        .map(|(key, names)| {
-            texts
-                .text(language, key, &json!({ "clusters": names.join(", ") }))
-                .unwrap_or_else(|| key.to_owned())
-        })
-        .collect())
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]

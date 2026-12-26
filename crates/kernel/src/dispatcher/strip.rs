@@ -6,6 +6,72 @@ use serde_json::{Map, Value};
 use super::schema::{Node, Step, Tree, push_index, push_segment, reaches};
 
 pub const MASK: &str = "***";
+const LOGIN_MASK: &str = "***@";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Veil {
+    Whole,
+    Login,
+}
+
+impl Veil {
+    fn cover(self, value: &mut Value) {
+        let covered = match (self, value.as_str()) {
+            (Veil::Login, Some(address)) => bared(address),
+            _ => None,
+        };
+        *value = Value::String(covered.unwrap_or_else(|| MASK.to_owned()));
+    }
+}
+
+fn bared(address: &str) -> Option<String> {
+    let (scheme, rest) = address.trim().split_once("://")?;
+    let is_odd = |sign: char| sign.is_control() || sign.is_whitespace();
+    if !is_scheme(scheme) || rest.contains(is_odd) {
+        return None;
+    }
+    let end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
+    let (authority, place) = rest.split_at(end);
+    let (login, host) = authority
+        .rsplit_once('@')
+        .map_or(("", authority), |(_, host)| (LOGIN_MASK, host));
+    if !is_host(host) || is_scheme_again(host) {
+        return None;
+    }
+    let (path, tail) = place
+        .find(['?', '#'])
+        .map_or((place, ""), |at| place.split_at(at));
+    let (sign, hidden) = match tail.chars().next() {
+        Some('?') => ("?", MASK),
+        Some(_) => ("#", MASK),
+        None => ("", ""),
+    };
+    Some(format!("{scheme}://{login}{host}{path}{sign}{hidden}"))
+}
+
+fn is_scheme(text: &str) -> bool {
+    text.starts_with(|sign: char| sign.is_ascii_alphabetic())
+        && text
+            .bytes()
+            .all(|sign| sign.is_ascii_alphanumeric() || matches!(sign, b'+' | b'-' | b'.'))
+}
+
+fn is_scheme_again(host: &str) -> bool {
+    let name = host.split_once(':').map_or(host, |(name, _)| name);
+    ["http", "https"]
+        .iter()
+        .any(|scheme| name.eq_ignore_ascii_case(scheme))
+}
+
+fn is_host(text: &str) -> bool {
+    let start = text.rfind(']').map_or(0, |end| end + 1);
+    let (name, port) = match text[start..].split_once(':') {
+        Some((name, port)) => (name, Some(port)),
+        None => (&text[start..], None),
+    };
+    let is_port = |port: &str| !port.is_empty() && port.bytes().all(|sign| sign.is_ascii_digit());
+    (start > 0 || !name.is_empty()) && port.is_none_or(is_port)
+}
 
 pub fn describes_row(result: &Value, key: &str) -> bool {
     reaches(
@@ -91,11 +157,25 @@ impl Plan {
     }
 
     pub fn mask(&self, value: &mut Value) {
-        mask(&self.0, value, &|attrs| attrs.secret);
+        mask(&self.0, value, &|node| {
+            node.attrs.secret.then_some(Veil::Whole)
+        });
+    }
+
+    pub fn mask_sent(&self, value: &mut Value) {
+        mask(&self.0, value, &|node| {
+            if node.attrs.secret {
+                Some(Veil::Whole)
+            } else {
+                node.address.then_some(Veil::Login)
+            }
+        });
     }
 
     pub fn mask_once(&self, value: &mut Value) {
-        mask(&self.0, value, &|attrs| attrs.once);
+        mask(&self.0, value, &|node| {
+            node.attrs.once.then_some(Veil::Whole)
+        });
     }
 
     pub fn secret_fields(&self) -> Vec<String> {
@@ -186,16 +266,15 @@ fn cut(tree: &Tree, hidden: &dyn Fn(&KeelAttrs) -> bool, value: &mut Value) {
     }
 }
 
-fn mask(tree: &Tree, value: &mut Value, flagged: &dyn Fn(&KeelAttrs) -> bool) {
+fn mask(tree: &Tree, value: &mut Value, veil: &dyn Fn(&Node) -> Option<Veil>) {
     let shaped = match value {
         Value::Null => true,
         Value::Object(object) => {
             for (name, nested) in object.iter_mut() {
                 if let Some(node) = tree.fields.get(name) {
-                    if flagged(&node.attrs) && !nested.is_null() {
-                        *nested = Value::String(MASK.to_owned());
-                    } else {
-                        mask(&node.nested, nested, flagged);
+                    match veil(node) {
+                        Some(veil) if !nested.is_null() => veil.cover(nested),
+                        _ => mask(&node.nested, nested, veil),
                     }
                 }
             }
@@ -204,26 +283,26 @@ fn mask(tree: &Tree, value: &mut Value, flagged: &dyn Fn(&KeelAttrs) -> bool) {
         Value::Array(items) => {
             if let Some(nested) = &tree.items {
                 for item in items {
-                    mask(nested, item, flagged);
+                    mask(nested, item, veil);
                 }
             }
             tree.items.is_some()
         }
         _ => false,
     };
-    if !shaped && holds(tree, flagged) {
+    if !shaped && holds(tree, veil) {
         *value = Value::String(MASK.to_owned());
     }
 }
 
-fn holds(tree: &Tree, flagged: &dyn Fn(&KeelAttrs) -> bool) -> bool {
+fn holds(tree: &Tree, veil: &dyn Fn(&Node) -> Option<Veil>) -> bool {
     tree.fields
         .values()
-        .any(|node| flagged(&node.attrs) || holds(&node.nested, flagged))
+        .any(|node| veil(node).is_some() || holds(&node.nested, veil))
         || tree
             .items
             .as_deref()
-            .is_some_and(|nested| holds(nested, flagged))
+            .is_some_and(|nested| holds(nested, veil))
 }
 
 fn collect(tree: &Tree, wanted: &dyn Fn(&Node) -> bool, path: &mut String, into: &mut Vec<String>) {
@@ -475,6 +554,60 @@ mod tests {
         ] {
             let mut masked = sent.clone();
             either.mask(&mut masked);
+            assert_eq!(masked, kept, "{sent}");
+        }
+    }
+
+    #[test]
+    fn the_login_inside_an_address_is_masked_in_what_was_sent_and_only_there() {
+        let plan = Plan::of_schema(&json!({ "type": "object", "properties": {
+            "url": { "type": "string", "format": "uri" },
+            "note": { "type": "string" }
+        } }));
+        for (sent, kept) in [
+            ("https://ci:key@a.org/x", "https://***@a.org/x"),
+            ("https://ci@a.org:8443", "https://***@a.org:8443"),
+            ("https://ci:k@y@a.org", "https://***@a.org"),
+            (" HTTPS://ci:key@[::1]:443/", "HTTPS://***@[::1]:443/"),
+            ("https://a.org/x", "https://a.org/x"),
+            ("https://evil.org/@a.org/x", "https://evil.org/@a.org/x"),
+            ("https://evil.org\\@a.org/x", "https://evil.org\\@a.org/x"),
+            ("https://a.org/x?to=a@b.org#y", "https://a.org/x?***"),
+            ("https://a.org?token=key", "https://a.org?***"),
+            ("https://a.org/x#key", "https://a.org/x#***"),
+            ("https://ci:k/y@a.org", MASK),
+            ("https:///ci:key@a.org", MASK),
+            ("https://https://ci:key@a.org", MASK),
+            ("https://https/ci:key@a.org", MASK),
+            ("https://HTTP/ci:key@a.org", MASK),
+            ("https://http:443/ci:key@a.org", MASK),
+            ("https://https.a.org/x", "https://https.a.org/x"),
+            ("https://ci:key@a.org:/x", MASK),
+            ("https://[::1]:/x", MASK),
+            ("https:/ci:key@a.org", MASK),
+            ("https:\\\\ci:key@a.org", MASK),
+            ("https://\t/ci:key@a.org", MASK),
+            ("ci:key@a.org", MASK),
+            ("a.org/x", MASK),
+        ] {
+            let sent = json!({ "url": sent, "note": "a@b.org" });
+            let mut masked = sent.clone();
+            plan.mask_sent(&mut masked);
+            assert_eq!(masked, json!({ "url": kept, "note": "a@b.org" }), "{sent}");
+            let mut answered = sent.clone();
+            plan.mask(&mut answered);
+            assert_eq!(answered, sent);
+        }
+        for (sent, kept) in [
+            (
+                json!({ "url": ["https://ci:key@a.org"] }),
+                json!({ "url": MASK }),
+            ),
+            (json!({ "url": null }), json!({ "url": null })),
+            (json!("https://ci:key@a.org"), json!(MASK)),
+        ] {
+            let mut masked = sent.clone();
+            plan.mask_sent(&mut masked);
             assert_eq!(masked, kept, "{sent}");
         }
     }

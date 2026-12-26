@@ -72,7 +72,8 @@
       "directories": {
         "products/kube/i18n": ["product.kube", "menu.kube"],
         "products/kube/crates/kube-clusters/i18n": ["kube"],
-        "products/kube/crates/kube-releases/i18n": ["kube.release"]
+        "products/kube/crates/kube-releases/i18n": ["kube.release"],
+        "products/kube/crates/kube-chart-store/i18n": ["kube.chart"]
       }
     },
     {

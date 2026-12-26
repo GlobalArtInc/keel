@@ -253,7 +253,7 @@ impl UiDef {
             for (key, value) in &link.params {
                 check_token(&format!("detail param {key}"), value, allowed, |token| {
                     if keyed {
-                        token == "$id" || screen_token(token)
+                        token == "$id" || linked_screen_token(token)
                     } else {
                         link_token(token, row_fields)
                     }
@@ -522,8 +522,8 @@ const CONDITION_VARIABLES: &str = "$mode, $principal.level and $screen.params.<n
 pub const SELECTED_TOKEN: &str = "$selected";
 
 const ACTION_VARIABLES: &str = "$id, $selected, $<row field> and $screen.params.<name>";
-const LINK_VARIABLES: &str = "$id, $<row field> and $screen.params.<name>";
-const DETAIL_VARIABLES: &str = "$id and $screen.params.<name>";
+const LINK_VARIABLES: &str = "$id, $<row field>, $screen.params.<name> and $screen.params.<name>?";
+const DETAIL_VARIABLES: &str = "$id, $screen.params.<name> and $screen.params.<name>?";
 
 fn check_token(
     target: &str,
@@ -553,13 +553,17 @@ fn row_token(token: &str, row_fields: &BTreeSet<String>) -> bool {
 }
 
 fn link_token(token: &str, row_fields: &BTreeSet<String>) -> bool {
-    token != SELECTED_TOKEN && (row_token(token, row_fields) || screen_token(token))
+    token != SELECTED_TOKEN && (row_token(token, row_fields) || linked_screen_token(token))
+}
+
+fn linked_screen_token(token: &str) -> bool {
+    screen_token(token.strip_suffix('?').unwrap_or(token))
 }
 
 fn screen_token(token: &str) -> bool {
     token
         .strip_prefix("$screen.params.")
-        .is_some_and(|name| !name.is_empty())
+        .is_some_and(|name| !name.is_empty() && !name.ends_with('?'))
 }
 
 fn root_segment(variable: &str) -> &str {
@@ -2231,7 +2235,13 @@ mod tests {
         for (id, action) in actions {
             let def = list(action.clone(), "$screen.params.zone_id");
             assert!(def.compile(&def.column_keys()).is_ok(), "{id}");
-            for value in ["$screen.params.", "$screen.params", "$scope.x", "$mode"] {
+            for value in [
+                "$screen.params.",
+                "$screen.params",
+                "$screen.params.zone_id?",
+                "$scope.x",
+                "$mode",
+            ] {
                 let def = list(action.clone(), value);
                 match def.compile(&def.column_keys()) {
                     Err(error @ UiError::UnknownVariable { .. }) => {
@@ -2304,10 +2314,14 @@ mod tests {
                 ("$id", true),
                 ("literal", true),
                 ("$screen.params.cluster", true),
+                ("$screen.params.cluster?", true),
                 ("$object", takes_fields),
                 ("$ghost", false),
                 ("$selected", false),
                 ("$screen.params.", false),
+                ("$screen.params.?", false),
+                ("$screen.params.cluster??", false),
+                ("$object?", false),
             ] {
                 let def = make(value);
                 match def.compile_in(&def.column_keys(), &row) {

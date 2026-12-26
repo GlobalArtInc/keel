@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::system::Texts;
@@ -5,7 +7,7 @@ use keel_kube_client::account::is_seen_from_namespaces;
 use keel_kube_client::catalog::Entry;
 use keel_kube_client::{Cell, Error, ListedEvent, Namespace, Scope, Shape};
 
-use crate::api::CLUSTER_PARAM;
+use crate::api::{CLUSTER_PARAM, NAMESPACES_PARAM};
 use crate::kinds::{OwnColumn, Section, told};
 use crate::object_list::{ANYWHERE, Asked, Cells, Lines, Listed, Objects, Own, READ, Reader};
 use crate::object_page::GET;
@@ -19,6 +21,8 @@ const NAMESPACE: &str = "namespace";
 const MESSAGE: &str = "message";
 const COUNT: &str = "count";
 const LAST_AT: &str = "lastAt";
+const HOME: &str = "home";
+const HOME_PLACE: usize = 6;
 const NORMAL: &str = "normal";
 const WARNING: &str = "warning";
 const OPEN: &str = "open";
@@ -34,6 +38,7 @@ pub(crate) const COLUMNS: &[OwnColumn] = &[
     told(MESSAGE, Shape::Text),
     told(COUNT, Shape::Number),
     told(LAST_AT, Shape::Number),
+    told(HOME, Shape::Text),
 ];
 
 pub(crate) struct Events;
@@ -67,7 +72,7 @@ impl Own for Events {
             .events
             .into_iter()
             .filter(|event| asked.wanted.keeps(event.home.as_ref()))
-            .filter(|event| is_named(event, asked.wanted))
+            .filter(|event| is_named(event, asked.reading))
             .filter(|event| {
                 let is_secret = event.is_about_a_secret();
                 is_open(is_secret, event.namespace.as_ref(), asked.secrets)
@@ -86,8 +91,22 @@ impl Own for Events {
         namespace.is_none_or(|namespace| asked.wanted.covers(namespace))
     }
 
+    fn is_shown(&self, line: &Line, names: &BTreeSet<Namespace>) -> bool {
+        let is_named = |name: &str| names.iter().any(|named| named.as_str() == name);
+        let is_home = match line.cell(HOME_PLACE) {
+            Some(Cell::Text(home)) => is_named(home),
+            _ => line.namespace.is_some(),
+        };
+        is_home
+            && line
+                .namespace
+                .as_ref()
+                .is_none_or(|namespace| names.contains(namespace))
+    }
+
     fn column(&self, own: &OwnColumn) -> Option<Column> {
         let kind = match own.key {
+            HOME => return None,
             STATUS => {
                 return Some(
                     Column::new(STATUS, ColumnType::Status)
@@ -122,7 +141,7 @@ impl Own for Events {
 
     fn function(&self, section: &'static Section, reader: Reader) -> FunctionDef {
         let mut screen = List::new("kube.event.list.title")
-            .scope([CLUSTER_PARAM])
+            .scope([CLUSTER_PARAM, NAMESPACES_PARAM])
             .search(self.search().iter().copied());
         for own in section.columns {
             if own.key == MESSAGE {
@@ -130,6 +149,7 @@ impl Own for Events {
                     Column::new(NAMESPACE, ColumnType::Text)
                         .sortable()
                         .filter_remote(namespaces::OPTIONS)
+                        .filter_unless(CLUSTER_PARAM)
                         .pinned(ANYWHERE),
                 );
             }
@@ -212,11 +232,11 @@ pub(crate) fn is_open(
             .is_some_and(|(scope, namespace)| scope.covers(namespace))
 }
 
-fn is_named(event: &ListedEvent, wanted: &Scope) -> bool {
+fn is_named(event: &ListedEvent, reading: &Scope) -> bool {
     let is_namespace = event
         .entry
         .is_some_and(|entry| entry.id == namespace_facts::NAMESPACE);
-    !is_namespace || wanted.keeps(Namespace::parse(&event.name).ok().as_ref())
+    !is_namespace || reading.keeps(Namespace::parse(&event.name).ok().as_ref())
 }
 
 fn line(asked: Asked<'_>, event: ListedEvent) -> Line {
@@ -229,6 +249,10 @@ fn line(asked: Asked<'_>, event: ListedEvent) -> Line {
     let leads = event
         .entry
         .filter(|entry| !event.is_about_a_secret() && is_seen(entry));
+    let home = event
+        .home
+        .filter(|home| event.namespace.as_ref() != Some(home))
+        .map(|home| Cell::Text(home.as_str().to_owned()));
     Line {
         pause_unread: false,
         kind: leads.unwrap_or(asked.entry),
@@ -242,6 +266,7 @@ fn line(asked: Asked<'_>, event: ListedEvent) -> Line {
             event
                 .last_at
                 .map(|at| Cell::Number(at.timestamp_millis() as f64)),
+            home,
         ],
         uid: event.uid,
         name: event.own_name,
@@ -252,8 +277,6 @@ fn line(asked: Asked<'_>, event: ListedEvent) -> Line {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use super::*;
 
     #[test]

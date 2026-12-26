@@ -82,13 +82,40 @@
           "name": {
             "type": "string"
           },
+          "status": {
+            "type": "string"
+          },
           "chart": {
             "type": "string"
           },
-          "chartVersion": {
+          "chartId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
             "type": "string"
           },
           "appVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "newVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "newVersionText": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "managedBy": {
             "type": [
               "string",
               "null"
@@ -98,18 +125,11 @@
             "type": "integer",
             "format": "int32"
           },
-          "status": {
-            "type": "string"
-          },
           "changedAt": {
             "type": [
               "string",
               "null"
             ],
-            "format": "date-time"
-          },
-          "seenAt": {
-            "type": "string",
             "format": "date-time"
           }
         },
@@ -118,11 +138,10 @@
           "clusterId",
           "namespace",
           "name",
-          "chart",
-          "chartVersion",
-          "revision",
           "status",
-          "seenAt"
+          "chart",
+          "version",
+          "revision"
         ]
       },
       "Notice": {
@@ -200,7 +219,8 @@
       "status"
     ],
     "scope": [
-      "cluster"
+      "cluster",
+      "namespaces"
     ],
     "columns": [
       {
@@ -251,17 +271,55 @@
         "type": "text",
         "sortable": true,
         "filter": {
-          "remote": "kube.release.namespaces"
+          "remote": "kube.release.namespaces",
+          "unless": "cluster"
         }
       },
       {
         "key": "chart",
         "type": "text",
-        "sortable": true
+        "sortable": true,
+        "links": [
+          {
+            "when": {
+              "ne": [
+                "chartId",
+                null
+              ]
+            },
+            "screen": "kube.chart.get",
+            "params": {
+              "id": "$chartId",
+              "cluster": "$clusterId",
+              "namespaces": "$screen.params.namespaces?"
+            }
+          }
+        ]
       },
       {
-        "key": "chartVersion",
+        "key": "version",
         "type": "text"
+      },
+      {
+        "key": "newVersion",
+        "type": "status",
+        "map": {
+          "newest": "success",
+          "outdated": "warning"
+        },
+        "text_from": "newVersionText"
+      },
+      {
+        "key": "managedBy",
+        "type": "status",
+        "map": {
+          "flux": "neutral"
+        },
+        "filter": {
+          "options": [
+            "flux"
+          ]
+        }
       },
       {
         "key": "revision",
@@ -279,7 +337,8 @@
     },
     "invalidate_on": [
       "kube.release.*",
-      "kube.cluster.*"
+      "kube.cluster.*",
+      "kube.chart.*"
     ]
   }
 }

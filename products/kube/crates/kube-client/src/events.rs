@@ -10,6 +10,7 @@ use crate::text::clean;
 use crate::workloads::EVENTS;
 
 const SECRET: &str = "Secret";
+const NAMESPACE: &str = "Namespace";
 const KIND_CAP: usize = 64;
 const NAME_CAP: usize = 253;
 const REASON_CAP: usize = 128;
@@ -87,6 +88,10 @@ impl ListedEvent {
 impl Event {
     pub fn is_about_a_secret(&self) -> bool {
         is_secret(&self.kind)
+    }
+
+    pub fn is_about_a_namespace(&self) -> bool {
+        clean(&self.kind, KIND_CAP) == NAMESPACE
     }
 }
 

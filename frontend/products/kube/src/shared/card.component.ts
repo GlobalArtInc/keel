@@ -10,8 +10,8 @@ import { injectAside } from './aside';
     @if (aside === null) {
       <phx-panel padding="compact">
         <phx-content-toggle [title]="heading()" [(open)]="open">
-          @if (note(); as note) {
-            <span phxContentToggleExtra class="note">{{ note }}</span>
+          @if (count(); as count) {
+            <span phxContentToggleExtra class="note">{{ count }}</span>
           }
           <ng-container *ngTemplateOutlet="body" />
         </phx-content-toggle>
@@ -20,8 +20,8 @@ import { injectAside } from './aside';
       @if (!bare()) {
         <div class="head">
           <h2>{{ heading() }}</h2>
-          @if (note(); as note) {
-            <span class="note">{{ note }}</span>
+          @if (count(); as count) {
+            <span class="note">{{ count }}</span>
           }
           @if (action(); as action) {
             <button
@@ -39,6 +39,9 @@ import { injectAside } from './aside';
     }
     <ng-template #body>
       <div class="content">
+        @if (note(); as text) {
+          <p class="narrowed">{{ text }}</p>
+        }
         <ng-content />
       </div>
     </ng-template>
@@ -105,12 +108,16 @@ import { injectAside } from './aside';
     .content ::ng-deep p {
       margin: 0;
     }
+    .narrowed {
+      color: var(--phx-ink-muted);
+    }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class KubeCardComponent {
   readonly heading = input.required<string>();
   readonly note = input<string | null>(null);
+  readonly count = input<string | null>(null);
   readonly action = input<string | null>(null);
   readonly actionLabel = input<string | null>(null);
   readonly bare = input(false);

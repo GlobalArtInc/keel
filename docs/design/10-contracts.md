@@ -217,12 +217,15 @@ run: the button is disabled, and a call that reaches the runner anyway neither a
 confirmation nor sends anything, because a dropped key would turn "this source" into "all". The
 freeze refuses every other variable in `action.params`. The `params` of `to` and of `links`
 take the same tokens except `$selected`; when one of them has no value in the row or on the screen
-the cell is plain text and not a link. The `params` of `master_detail` take only `$id` and
-`$screen.params.<name>`, because the address keeps the key of the selected row and not the row, and
-no detail is shown while the screen lacks a named parameter. The `params` of `aside` take the same
-tokens as those of `to`, so each row can lead to its own object. When a `detail` without a layout
-names a field of the row, the address of the panel always carries `_at`, so a reload or a shared link
-does not need the row.
+the cell is plain text and not a link. A parameter of the screen that the link can do without is
+written with a question mark, `$screen.params.<name>?`: when it is missing, null or empty its key is
+dropped and the link stays. The freeze takes the mark in `to`, in `links` and in `ui.detail`, and
+refuses it in `action.params`, where it would let a function run without its parent. The `params` of
+`master_detail` take only `$id` and parameters of the screen, because the address keeps the key of
+the selected row and not the row, and no detail is shown while the screen lacks a parameter named
+without the mark. The `params` of `aside` take the same tokens as those of `to`, so each row can
+lead to its own object. When a `detail` without a layout names a field of the row, the address of
+the panel always carries `_at`, so a reload or a shared link does not need the row.
 
 `$selected` is the one value of `action.params` that stands for several rows: the array of the keys
 of the selected rows, as strings, the same array a group delete sends as `ids`. It belongs to an

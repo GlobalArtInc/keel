@@ -6,7 +6,7 @@ use keel_containers_rules::names::{AdoptedName, ContainerId, ImageRef, Name, Net
 use keel_containers_rules::spec::{Spec, Variable};
 use keel_containers_servers::api::Server;
 
-pub use keel_containers_registry::{Fault, Host, Login, Refused};
+pub use keel_registry::{Fault, Host, Login, Refused};
 
 pub use crate::known::{known, stacks_underway};
 pub use crate::operation::Accepted;

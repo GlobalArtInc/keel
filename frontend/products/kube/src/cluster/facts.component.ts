@@ -11,7 +11,9 @@ import { factRows } from './format';
         <dt>{{ row.label }}</dt>
         <dd [attr.data-row]="row.id">
           @for (line of row.lines; track $index) {
-            <span [class.state]="row.tone" [attr.data-tone]="row.tone">{{ line }}</span>
+            <span [class.state]="$first && row.tone" [attr.data-tone]="$first ? row.tone : null">
+              {{ line }}
+            </span>
           }
           @if (row.denied && access()) {
             <button type="button" class="link change-access" (click)="accessOpened.emit()">

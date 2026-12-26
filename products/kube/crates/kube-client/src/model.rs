@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
-use crate::address::{Name, ObjectKind, ObjectName, Resource, group_of};
+use crate::address::{Name, Namespace, ObjectKind, ObjectName, Resource, group_of};
 use crate::catalog::{self, KINDS};
 use crate::events::{ListedEvent, Origin};
 use crate::history::NUMBER;
@@ -130,6 +130,7 @@ pub struct Pod {
 pub struct RunningPods {
     pub total: usize,
     pub by_node: BTreeMap<String, usize>,
+    pub by_namespace: BTreeMap<Namespace, usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

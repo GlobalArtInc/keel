@@ -1,4 +1,5 @@
 mod autoscaling;
+mod charts;
 mod cluster_page;
 mod components;
 mod connect;
@@ -22,6 +23,7 @@ mod reads;
 mod rights;
 mod secrets;
 mod services;
+mod showing;
 mod support;
 mod workload;
 mod yaml;

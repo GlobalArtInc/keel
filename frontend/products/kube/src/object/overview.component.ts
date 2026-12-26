@@ -73,7 +73,7 @@ const EVENTFUL_KINDS: readonly string[] = ['Pod', 'Service'];
         <keel-kube-card
           [attr.data-section]="section.id"
           [heading]="section.heading"
-          [note]="section.count"
+          [count]="section.count"
         >
           @if (section.missing; as why) {
             <keel-kube-unavailable [why]="why" />

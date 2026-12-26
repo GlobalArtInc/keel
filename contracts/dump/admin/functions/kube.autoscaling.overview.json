@@ -15,6 +15,13 @@
     "properties": {
       "cluster": {
         "$ref": "#/$defs/Id"
+      },
+      "namespaces": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 3200
       }
     },
     "required": [
@@ -46,6 +53,9 @@
           }
         ]
       },
+      "namespaces": {
+        "$ref": "#/$defs/KubeNamespacesShown"
+      },
       "counts": {
         "type": "array",
         "items": {
@@ -57,6 +67,11 @@
         "items": {
           "$ref": "#/$defs/AutoscalingAttention"
         }
+      },
+      "elsewhere": {
+        "type": "integer",
+        "format": "uint",
+        "minimum": 0
       },
       "pending": {
         "$ref": "#/$defs/AutoscalingPending"
@@ -76,8 +91,10 @@
     },
     "required": [
       "cluster",
+      "namespaces",
       "counts",
       "attention",
+      "elsewhere",
       "pending",
       "denied",
       "unread"
@@ -116,6 +133,33 @@
           "title",
           "text"
         ]
+      },
+      "KubeNamespacesShown": {
+        "type": "object",
+        "properties": {
+          "shown": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          },
+          "read": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
       },
       "AutoscalingCount": {
         "type": "object",
@@ -233,6 +277,11 @@
             "format": "uint",
             "minimum": 0
           },
+          "elsewhere": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
           "rows": {
             "type": "array",
             "items": {
@@ -243,6 +292,7 @@
         "required": [
           "total",
           "unscheduled",
+          "elsewhere",
           "rows"
         ]
       },
