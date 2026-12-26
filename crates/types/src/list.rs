@@ -80,6 +80,74 @@ pub enum FilterValue {
     Many(Vec<String>),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum NoticeTone {
+    #[default]
+    Warning,
+    Info,
+    Danger,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct NoticeLink {
+    pub label: String,
+    pub screen: String,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub params: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Notice {
+    pub tone: NoticeTone,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<NoticeLink>,
+}
+
+impl Notice {
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            tone: NoticeTone::default(),
+            title: title.into(),
+            text: None,
+            command: None,
+            open: None,
+        }
+    }
+
+    pub fn tone(mut self, tone: NoticeTone) -> Self {
+        self.tone = tone;
+        self
+    }
+
+    pub fn text(mut self, text: impl Into<String>) -> Self {
+        self.text = Some(text.into());
+        self
+    }
+
+    pub fn command(mut self, command: impl Into<String>) -> Self {
+        self.command = Some(command.into());
+        self
+    }
+
+    pub fn open<I>(mut self, label: impl Into<String>, screen: impl Into<String>, params: I) -> Self
+    where
+        I: IntoIterator<Item = (String, Value)>,
+    {
+        self.open = Some(NoticeLink {
+            label: label.into(),
+            screen: screen.into(),
+            params: params.into_iter().collect(),
+        });
+        self
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(rename = "Page_{T}")]
 pub struct Page<T> {
@@ -92,6 +160,8 @@ pub struct Page<T> {
     pub notes: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub footer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<Box<Notice>>,
 }
 
 impl<T> Page<T> {
@@ -103,6 +173,7 @@ impl<T> Page<T> {
             heading: None,
             notes: Vec::new(),
             footer: None,
+            notice: None,
         }
     }
 
@@ -122,6 +193,11 @@ impl<T> Page<T> {
 
     pub fn footer(mut self, footer: impl Into<String>) -> Self {
         self.footer = Some(footer.into());
+        self
+    }
+
+    pub fn notice(mut self, notice: Notice) -> Self {
+        self.notice = Some(Box::new(notice));
         self
     }
 }
@@ -229,5 +305,40 @@ mod tests {
         assert_eq!(serde_json::from_value::<Page<Value>>(wire).unwrap(), page);
         let bare = serde_json::to_value(Page::new(Vec::<Value>::new(), 0)).unwrap();
         assert!(bare.get("footer").is_none());
+    }
+
+    #[test]
+    fn a_page_names_its_notice_only_when_it_has_one_and_a_notice_only_the_members_it_was_given() {
+        let page = Page::new(Vec::<Value>::new(), 0).notice(Notice::new("No answer"));
+        let wire = serde_json::to_value(&page).unwrap();
+        assert_eq!(
+            wire,
+            json!({
+                "data": [], "total": 0, "totals": null,
+                "notice": { "tone": "warning", "title": "No answer" }
+            })
+        );
+        assert_eq!(serde_json::from_value::<Page<Value>>(wire).unwrap(), page);
+        let full = Notice::new("No answer")
+            .tone(NoticeTone::Danger)
+            .text("The host is silent.")
+            .command("systemctl status dock")
+            .open(
+                "Edit",
+                "dock.pier.edit",
+                [("id".to_owned(), json!("north"))],
+            );
+        let wire = serde_json::to_value(&full).unwrap();
+        assert_eq!(
+            wire,
+            json!({
+                "tone": "danger", "title": "No answer", "text": "The host is silent.",
+                "command": "systemctl status dock",
+                "open": { "label": "Edit", "screen": "dock.pier.edit", "params": { "id": "north" } }
+            })
+        );
+        assert_eq!(serde_json::from_value::<Notice>(wire).unwrap(), full);
+        let bare = serde_json::to_value(Page::new(Vec::<Value>::new(), 0)).unwrap();
+        assert!(bare.get("notice").is_none());
     }
 }

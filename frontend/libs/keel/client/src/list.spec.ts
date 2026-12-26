@@ -91,6 +91,26 @@ describe('listFetch', () => {
     expect([fetch.heading(), fetch.notes(), fetch.total()]).toEqual([null, [], PAGE.total]);
   });
 
+  it('the notice of the page follows each answer and is gone after a failed call', async () => {
+    const http = TestBed.inject(HttpTestingController);
+    const fetch = TestBed.runInInjectionContext(() => listFetch('dns.record.list'));
+    const notice = { tone: 'info', title: 'No host yet' };
+    expect(fetch.notice()).toBeNull();
+    const first = firstValueFrom(fetch(TABLE_QUERY));
+    http
+      .expectOne('/api/v1/call/dns.record.list')
+      .flush({ ok: true, data: { ...PAGE, notice }, meta: {} });
+    await first;
+    expect(fetch.notice()).toEqual(notice);
+    const second = firstValueFrom(fetch(TABLE_QUERY));
+    http.expectOne('/api/v1/call/dns.record.list').flush(load('envelope-403.json'), {
+      status: 403,
+      statusText: 'Forbidden',
+    });
+    await expect(second).rejects.toBeInstanceOf(KeelCallError);
+    expect(fetch.notice()).toBeNull();
+  });
+
   it('an empty search, sort, filters and scope are left out of the body', () => {
     const query: PhxDataTableQuery = {
       page: 1,

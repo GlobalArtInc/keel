@@ -39,7 +39,8 @@ import {
   switchMap,
 } from 'rxjs';
 import type { Row } from '../action/runner';
-import { toColumn, usableZone, type ColumnTotal } from '../columns';
+import { toColumn, type ColumnTotal } from '../columns';
+import { usableZone } from '../intl';
 import { EXPORT_FUNCTION } from '../list/actions';
 import { bytesText } from '../list/bytes';
 import { KeelExports, formatKeyOf } from '../list/export';

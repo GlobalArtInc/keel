@@ -71,6 +71,7 @@ export { KeelFindingsComponent, VALIDATION_KEY, bannerEntryOf } from './findings
 export type { BannerEntry } from './findings.component';
 export type { MatrixColumnLabel, MatrixRowError } from './matrix.component';
 export { KeelPageComponent } from './page.component';
+export { KeelNoteBodyComponent } from './note-body.component';
 export {
   CUT_KEY,
   KeelFieldComponent,

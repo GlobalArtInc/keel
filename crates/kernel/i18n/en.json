@@ -828,6 +828,13 @@
         "request": "Request",
         "title": "Tasks"
       },
+      "unsaved": {
+        "leave": "Leave",
+        "stay": "Stay",
+        "text": "What you entered here will be lost.",
+        "text_many": "What you entered in {count} tabs will be lost.",
+        "title": "Leave without saving?"
+      },
       "user": {
         "act_as": "Act as",
         "language": "Language",

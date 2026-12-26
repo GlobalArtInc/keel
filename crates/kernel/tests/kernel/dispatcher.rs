@@ -2661,6 +2661,64 @@ impl keel_sdk::system::Authenticator for LevelAuthenticator {
     }
 }
 
+static NOTICED: ModuleDef = ModuleDef {
+    id: "noticed",
+    version: "0.1.0",
+    sdk: keel_sdk::VERSION,
+    requires: &[],
+    migrations: None,
+    init: noticed_init,
+};
+
+fn noticed_init(r: &mut Registrar) -> Result<()> {
+    r.function(
+        function::<Nothing, Nothing>("noticed.item.repair")
+            .kind(Kind::Action)
+            .level(Level::Admin)
+            .unowned()
+            .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+    )
+    .function(
+        function::<ListQuery, Page<Pick>>("noticed.item.list")
+            .kind(Kind::List)
+            .level(Level::User)
+            .unowned()
+            .ui(List::new("noticed.item.list.title").column(Column::new("id", ColumnType::Text)))
+            .handler(|_: Call<ListQuery>| async {
+                Ok(Page::new(Vec::new(), 0)
+                    .notice(Notice::new("Broken").open("Repair", "noticed.item.repair", [])))
+            }),
+    )
+    .i18n(
+        "en",
+        r#"{ "noticed": { "item": { "list": { "title": "Noticed" }, "column": { "id": "Id" } } } }"#,
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_notice_of_a_list_offers_a_screen_only_to_a_caller_who_may_open_it() {
+    let bench = bench_with(Composition::new().module(&NOTICED)).await;
+    let notice = async |level: Level, account: &str| {
+        let reply = bench
+            .call(level, account, "noticed.item.list", json!({}))
+            .await;
+        reply.data().expect("a page")["notice"].clone()
+    };
+    assert_eq!(
+        notice(Level::Admin, ROOT).await,
+        json!({
+            "tone": "warning", "title": "Broken",
+            "open": { "label": "Repair", "screen": "noticed.item.repair" }
+        })
+    );
+    assert_eq!(
+        notice(Level::User, CUSTOMER).await,
+        json!({ "tone": "warning", "title": "Broken" })
+    );
+    bench.finish().await;
+}
+
 static HIDDEN: ModuleDef = ModuleDef {
     id: "hidden",
     version: "0.1.0",

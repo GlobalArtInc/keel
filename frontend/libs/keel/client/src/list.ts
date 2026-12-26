@@ -1,7 +1,7 @@
 import { inject, signal, type Signal } from '@angular/core';
-import type { ListQuery, Page } from '@globalart/keel/meta';
+import type { ListQuery, Notice, Page } from '@globalart/keel/meta';
 import type { PhxDataTableFetch, PhxDataTableQuery } from '@globalart/phoenix-ui';
-import { map } from 'rxjs';
+import { map, tap } from 'rxjs';
 import { KeelCallError, KeelClient } from './client';
 
 export type Totals = Record<string, unknown>;
@@ -14,6 +14,7 @@ export interface KeelListSignals {
   notes: Signal<readonly string[]>;
   footer: Signal<string | null>;
   total: Signal<number | null>;
+  notice: Signal<Notice | null>;
 }
 
 export type KeelListFetch<Row> = PhxDataTableFetch<Row> & KeelListSignals;
@@ -45,6 +46,7 @@ export function listFetch<Row>(
   const notes = signal<readonly string[]>([]);
   const footer = signal<string | null>(null);
   const total = signal<number | null>(null);
+  const notice = signal<Notice | null>(null);
   const fetch: PhxDataTableFetch<Row> = (query) =>
     client.call<Page<Row>>(func, toListQuery(query, scope)).pipe(
       map((envelope) => {
@@ -56,8 +58,10 @@ export function listFetch<Row>(
         notes.set(envelope.data.notes ?? []);
         footer.set(envelope.data.footer ?? null);
         total.set(envelope.data.total);
+        notice.set(envelope.data.notice ?? null);
         return { data: envelope.data.data, total: envelope.data.total };
       }),
+      tap({ error: () => notice.set(null) }),
     );
   return Object.assign(fetch, {
     totals: totals.asReadonly(),
@@ -65,5 +69,6 @@ export function listFetch<Row>(
     notes: notes.asReadonly(),
     footer: footer.asReadonly(),
     total: total.asReadonly(),
+    notice: notice.asReadonly(),
   });
 }
