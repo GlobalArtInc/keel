@@ -1,8 +1,10 @@
 import { Location } from '@angular/common';
+import { provideHttpClient } from '@angular/common/http';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Component, DestroyRef, getDebugNode, inject } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { RouteReuseStrategy, Router, provideRouter, type Routes } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import {
@@ -26,6 +28,7 @@ import {
 import { KeelMockClient } from '@globalart/keel/testing';
 import { PhxConfirmService, PhxTabsService, providePhoenixIcons } from '@globalart/phoenix-ui';
 import { keelRouterFeatures, screenRoutes } from './routes';
+import { KeelLayoutComponent } from './layout/layout.component';
 import { KeelProductChoices } from './layout/product-choices';
 import { KeelProductMenu } from './layout/product-menu.service';
 import { KeelRouteReuse } from './workspace/reuse';
@@ -82,10 +85,31 @@ const NARROWED: BootMenuGroup[] = [
   },
 ];
 
+const TABBED: BootMenuGroup[] = [
+  {
+    id: 'demo',
+    label: 'demo.group',
+    icon: 'globe',
+    items: [
+      {
+        path: 'zones',
+        label: 'demo.zones',
+        func: 'dns.zone.list',
+        children: [
+          { path: 'zones/list', label: 'demo.zones', func: 'dns.zone.list' },
+          { path: 'zones/other', label: 'demo.other', func: 'demo.other.get' },
+        ],
+      },
+    ],
+  },
+];
+
 const ROUTES: Routes = [
   { path: '', pathMatch: 'full', children: [] },
   { path: 'f', children: screenRoutes([]) },
 ];
+
+const IN_LAYOUT: Routes = [{ path: '', component: KeelLayoutComponent, children: ROUTES }];
 
 const made: ObjectComponent[] = [];
 
@@ -133,7 +157,7 @@ function zones(rows: [string, string][], total = rows.length): Envelope {
 let harness: RouterTestingHarness;
 let client: KeelMockClient;
 
-function configure(params: Record<string, string>, menu = MENU): void {
+function configure(params: Record<string, string>, menu = MENU, routes = ROUTES): void {
   const funcs = ['demo.object.get', 'demo.plain.get', 'demo.other.get'];
   const list = read<Descriptor>('dump/user/functions/dns.zone.list.json');
   const detail = { screen: 'demo.object.get', params };
@@ -161,7 +185,7 @@ function configure(params: Record<string, string>, menu = MENU): void {
   TestBed.configureTestingModule({
     providers: [
       providePhoenixIcons(),
-      provideRouter(ROUTES, ...keelRouterFeatures()),
+      provideRouter(routes, ...keelRouterFeatures()),
       { provide: RouteReuseStrategy, useClass: KeelRouteReuse },
       provideKeelViews(
         [...funcs, 'demo.hidden.get'].map((func) => ({
@@ -513,6 +537,25 @@ describe('a panel beside a list', () => {
     await answer(false);
 
     expect(document.activeElement).toBe(input);
+  });
+
+  it('puts what stands under it in the layout out of reach, not the header and the menu', async () => {
+    configure({ id: '$id' }, TABBED, IN_LAYOUT);
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideNoopAnimations()] });
+    await load();
+    await go(ZONES);
+    const inert = (selector: string): boolean => element(selector).closest('[inert]') !== null;
+    expect(inert('.section-tabs')).toBe(false);
+
+    await open(ONE);
+    expect(inert('.section-tabs')).toBe(true);
+    expect(inert('keel-product-shown')).toBe(true);
+    expect(inert('phx-tab-bar')).toBe(false);
+    expect(inert('phx-sidebar')).toBe(false);
+
+    await press('.layer .close');
+    expect(inert('.section-tabs')).toBe(false);
+    expect(inert('keel-product-shown')).toBe(false);
   });
 
   it('keeps row and text on Stay after another row, Back and the menu', async () => {
