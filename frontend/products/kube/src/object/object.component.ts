@@ -37,6 +37,7 @@ import {
   PhxPanelComponent,
   PhxTabComponent,
   PhxTabGroupComponent,
+  PhxTooltipDirective,
   type PhxIconName,
 } from '@globalart/phoenix-ui';
 import { CLUSTER_EDIT } from '../cluster/cluster';
@@ -45,6 +46,7 @@ import { callErrorOf } from '../shared/call';
 import { KubeEventsPanelComponent } from '../shared/events-panel.component';
 import { keptPage, lostRefusal } from '../shared/held';
 import { KubeNoticesComponent } from '../shared/notices.component';
+import { OVERVIEW_KEYS } from '../shared/overview';
 import { KubePendingComponent } from '../shared/pending.component';
 import { Reader } from '../shared/reader';
 import { KubeRefusalComponent } from '../shared/refusal.component';
@@ -118,6 +120,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
     PhxPanelComponent,
     PhxTabComponent,
     PhxTabGroupComponent,
+    PhxTooltipDirective,
   ],
   providers: [
     {
@@ -174,7 +177,8 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
               phxActions
               class="ready"
               [attr.data-tone]="status.tone"
-              [attr.title]="page.status?.code"
+              [attr.tabindex]="page.status?.code ? 0 : null"
+              [phxTooltip]="page.status?.code ?? ''"
             >
               {{ status.text }}
             </span>
@@ -326,6 +330,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
                 [rows]="events()"
                 [missing]="eventsMissing()"
                 [leftOut]="leftOutEvents()"
+                [shown]="shownEvents()"
                 [editable]="screens().has(editScreen)"
                 (edited)="editCluster(page.cluster.id)"
               />
@@ -436,7 +441,7 @@ export class KubeObjectComponent {
     if (!status) {
       return page?.kind === 'Pod' && page.refusal === null ? { tone: 'neutral', text: '—' } : null;
     }
-    const word = this.i18n.t(`kube.pod.status.${status.key}`);
+    const word = this.i18n.t(status.word, { count: status.count });
     return { tone: status.tone, text: status.text ? `${word}: ${status.text}` : word };
   });
   protected readonly restarts = computed(() => {
@@ -505,6 +510,15 @@ export class KubeObjectComponent {
   protected readonly leftOutEvents = computed(() => {
     const page = this.page();
     return page === null ? null : eventsLeftOut(page, this.translate);
+  });
+  protected readonly shownEvents = computed(() => {
+    const page = this.page();
+    return page === null || page.eventsTotal <= page.events.length
+      ? null
+      : this.i18n.t(OVERVIEW_KEYS.shown, {
+          shown: page.events.length,
+          total: page.eventsTotal,
+        });
   });
   protected readonly logPods = computed<LogPod[]>(() => {
     const page = this.page();

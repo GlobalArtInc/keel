@@ -24,7 +24,14 @@ import { injectAside } from './aside';
             <span class="note">{{ note }}</span>
           }
           @if (action(); as action) {
-            <button type="button" class="more" (click)="acted.emit()">{{ action }}</button>
+            <button
+              type="button"
+              class="more"
+              [attr.aria-label]="actionLabel()"
+              (click)="acted.emit()"
+            >
+              {{ action }}
+            </button>
           }
         </div>
       }
@@ -105,6 +112,7 @@ export class KubeCardComponent {
   readonly heading = input.required<string>();
   readonly note = input<string | null>(null);
   readonly action = input<string | null>(null);
+  readonly actionLabel = input<string | null>(null);
   readonly bare = input(false);
 
   readonly open = model(true);

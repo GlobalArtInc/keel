@@ -78,6 +78,9 @@ const EVENTFUL_KINDS: readonly string[] = ['Pod', 'Service'];
           @if (section.missing; as why) {
             <keel-kube-unavailable [why]="why" />
           }
+          @if (section.empty; as text) {
+            <p class="none">{{ text }}</p>
+          }
           @if (section.rows.length) {
             <keel-kube-object-table
               [columns]="section.columns"
@@ -95,7 +98,8 @@ const EVENTFUL_KINDS: readonly string[] = ['Pod', 'Service'];
         <keel-kube-card
           data-section="events"
           [heading]="t(eventKeys.events)"
-          [action]="allEvents()"
+          [action]="allEvents()?.text ?? null"
+          [actionLabel]="allEvents()?.label ?? null"
           (acted)="eventsOpened.emit()"
         >
           <keel-kube-pod-events
@@ -113,7 +117,8 @@ const EVENTFUL_KINDS: readonly string[] = ['Pod', 'Service'];
       display: block;
       container: kube-object / inline-size;
     }
-    .empty {
+    .empty,
+    .none {
       margin: 0;
       font: var(--phx-text-14);
       color: var(--phx-ink-muted);
@@ -151,7 +156,7 @@ export class KubeObjectOverviewComponent {
   );
   protected readonly facts = computed(() => {
     const lines = factLines(this.page(), this.can, this.translate);
-    return this.beside && this.page().readiness !== null
+    return this.beside && this.sections().some((section) => section.id === 'pods')
       ? lines.filter((line) => line.id !== PODS_READY_FACT)
       : lines;
   });
@@ -159,7 +164,10 @@ export class KubeObjectOverviewComponent {
   protected readonly allEvents = computed(() => {
     const count = this.page().eventsTotal;
     return this.beside && count > EVENTS_SHOWN
-      ? this.i18n.t(OBJECT_KEYS.allEvents, { count })
+      ? {
+          text: this.i18n.t(OBJECT_KEYS.allEvents, { count }),
+          label: this.i18n.t(OBJECT_KEYS.allEventsLabel, { count }),
+        }
       : null;
   });
   protected readonly eventsMissing = computed(() => missingPart(this.page(), 'events'));

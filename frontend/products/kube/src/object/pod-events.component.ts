@@ -38,7 +38,12 @@ export const EVENTS_SHOWN = 4;
         </tbody>
       </table>
       @if (!beside && total() > shown) {
-        <button type="button" class="link all-events" (click)="allOpened.emit()">
+        <button
+          type="button"
+          class="link all-events"
+          [attr.aria-label]="t(objectKeys.allEventsLabel, { count: total() })"
+          (click)="allOpened.emit()"
+        >
           {{ t(objectKeys.allEvents, { count: total() }) }}
         </button>
       }

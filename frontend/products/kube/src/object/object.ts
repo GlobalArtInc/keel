@@ -33,6 +33,7 @@ export const OBJECT_KEYS = {
   minutes: `${VIEW}.age.minutes`,
   about: `${VIEW}.about`,
   allEvents: `${VIEW}.allEvents`,
+  allEventsLabel: `${VIEW}.allEventsLabel`,
   containers: `${VIEW}.containers`,
   ports: `${VIEW}.ports`,
   keys: `${VIEW}.keys`,
@@ -42,8 +43,10 @@ export const OBJECT_KEYS = {
   conditions: `${VIEW}.conditions`,
   labels: `${VIEW}.labels`,
   empty: `${VIEW}.empty`,
+  name: `${VIEW}.column.name`,
   port: `${VIEW}.column.port`,
-  target: `${VIEW}.column.target`,
+  podPort: `${VIEW}.column.podPort`,
+  protocol: `${VIEW}.column.protocol`,
   nodePort: `${VIEW}.column.nodePort`,
   key: `${VIEW}.column.key`,
   size: `${VIEW}.column.size`,
@@ -65,6 +68,7 @@ export const OBJECT_KEYS = {
   cpu: `${VIEW}.container.cpu`,
   age: `${VIEW}.column.age`,
   readyOf: `${VIEW}.readyOf`,
+  noReadyPods: `${VIEW}.noReadyPods`,
   restartOnce: `${VIEW}.restarts.one`,
   restarts: `${VIEW}.restarts.many`,
   lastEnd: `${VIEW}.container.lastEnd`,
@@ -110,6 +114,8 @@ export interface ObjectStatus {
   tone: Shade;
   text: string | null;
   code: string | null;
+  word: string;
+  count: number | null;
 }
 
 export interface Readiness {

@@ -1,9 +1,11 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
+import { PhxTooltipDirective } from '@globalart/phoenix-ui';
 import type { Column, Detail, Row } from './format';
 import type { Opening } from './object';
 
 @Component({
   selector: 'keel-kube-object-table',
+  imports: [PhxTooltipDirective],
   template: `
     <table>
       <thead>
@@ -29,13 +31,20 @@ import type { Opening } from './object';
                     [class.state]="cell.tone"
                     [class.mono]="cell.mono"
                     [attr.data-tone]="cell.tone"
-                    [attr.title]="cell.hint"
+                    [attr.tabindex]="cell.hint ? 0 : null"
+                    [phxTooltip]="cell.hint ?? ''"
                   >
                     {{ cell.text }}
                   </span>
                 }
                 @for (note of cell.notes; track $index) {
-                  <span class="note" [attr.title]="note.hint">{{ note.text }}</span>
+                  <span
+                    class="note"
+                    [attr.tabindex]="note.hint ? 0 : null"
+                    [phxTooltip]="note.hint ?? ''"
+                  >
+                    {{ note.text }}
+                  </span>
                 }
               </td>
             }
@@ -47,7 +56,11 @@ import type { Opening } from './object';
       <dl class="facts">
         @for (detail of details(); track detail.id) {
           <dt>{{ detail.label }}</dt>
-          <dd [attr.data-detail]="detail.id" [attr.title]="detail.hint">{{ detail.text }}</dd>
+          <dd [attr.data-detail]="detail.id">
+            <span [attr.tabindex]="detail.hint ? 0 : null" [phxTooltip]="detail.hint ?? ''">
+              {{ detail.text }}
+            </span>
+          </dd>
         }
       </dl>
     }
@@ -56,6 +69,9 @@ import type { Opening } from './object';
   styles: `
     .mono {
       font-family: var(--phx-font-mono);
+    }
+    span[tabindex]:focus-visible {
+      outline: var(--phx-focus-ring);
     }
     .note {
       display: block;

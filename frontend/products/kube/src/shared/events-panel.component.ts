@@ -25,6 +25,9 @@ import { KubeEventTableComponent, type EventRow } from './event-table.component'
         }
         @if (rows().length) {
           <keel-kube-event-table [rows]="rows()" />
+          @if (shown(); as text) {
+            <p class="closed shown">{{ text }}</p>
+          }
         } @else {
           @if (!missing()) {
             <p class="closed">{{ t(keys.noEvents) }}</p>
@@ -44,6 +47,9 @@ import { KubeEventTableComponent, type EventRow } from './event-table.component'
       font: var(--phx-text-14);
       color: var(--phx-ink-muted);
     }
+    .shown {
+      margin-top: 8px;
+    }
     .link {
       margin-top: 8px;
       font: var(--phx-text-14);
@@ -55,6 +61,7 @@ export class KubeEventsPanelComponent {
   readonly rows = input.required<readonly EventRow[]>();
   readonly missing = input.required<Missing | null>();
   readonly leftOut = input<string | null>(null);
+  readonly shown = input<string | null>(null);
   readonly editable = input(false);
 
   readonly edited = output<void>();

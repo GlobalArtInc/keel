@@ -68,7 +68,14 @@ function objectPage(
 }
 
 export const POD = objectPage('pod', 'Pod', 'checkout-6d9f7c-p7d5s', {
-  status: { key: 'crashing', tone: 'danger', text: null, code: 'CrashLoopBackOff' },
+  status: {
+    key: 'crashing',
+    tone: 'danger',
+    text: null,
+    code: 'CrashLoopBackOff',
+    word: 'kube.pod.status.crashing',
+    count: null,
+  },
   restarts: 6,
   readiness: { ready: 1, total: 2 },
   managed: { by: 'flux', name: 'apps', namespace: 'flux-system' },
@@ -172,9 +179,18 @@ export const POD = objectPage('pod', 'Pod', 'checkout-6d9f7c-p7d5s', {
 });
 
 export const SERVICE = objectPage('service', 'Service', 'checkout', {
+  status: {
+    key: 'ready',
+    tone: 'success',
+    text: null,
+    code: null,
+    word: 'kube.object.view.readyPods.one',
+    count: 1,
+  },
   facts: [
     { key: 'kube.object.fact.type', value: 'ClusterIP', mono: false, open: null },
     { key: 'kube.object.fact.cluster_address', value: '10.43.12.8', mono: true, open: null },
+    { key: 'kube.object.fact.selector', value: 'app=checkout', mono: true, open: null },
     { key: 'kube.object.fact.pods_ready', value: '1 / 2', mono: false, open: null },
   ],
   ports: [

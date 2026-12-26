@@ -56,9 +56,11 @@ export interface Section {
   missing: Missing | null;
   count: string | null;
   details: Detail[];
+  empty: string | null;
 }
 
-type Drafted = Omit<Section, 'count' | 'details'> & Partial<Pick<Section, 'count' | 'details'>>;
+type Optional = 'count' | 'details' | 'empty';
+type Drafted = Omit<Section, Optional> & Partial<Pick<Section, Optional>>;
 
 export type AgeWords = Record<'days' | 'hours' | 'minutes', string>;
 
@@ -224,7 +226,11 @@ export function sectionsOf(
 ): Section[] {
   const onNode = page.namespace === null;
   const now = Date.now();
-  const alone = page.containers.length === 1;
+  const own = page.containers.filter((container) => !container.init);
+  const alone = own.length === 1 ? own[0] : null;
+  const onNodePort = page.ports.some((port) => port.node !== null);
+  const deserted =
+    page.kind === 'Service' && page.readiness?.total === 0 && missingPart(page, 'pods') === null;
   const { readiness } = page;
   const counted =
     readiness === null
@@ -243,7 +249,10 @@ export function sectionsOf(
       rows: page.containers.map((container) => ({
         id: container.name,
         cells: [
-          { text: container.name, notes: containerNotes(container, alone, dates, t) },
+          {
+            text: container.name,
+            notes: containerNotes(container, container === alone, dates, t),
+          },
           containerState(container, t),
           { text: String(container.restarts) },
           {
@@ -256,22 +265,26 @@ export function sectionsOf(
       })),
       missing: null,
       count: counted,
-      details: alone ? containerDetails(page.containers[0], dates, t) : [],
+      details: alone === null ? [] : containerDetails(alone, dates, t),
     },
     {
       id: 'ports',
       heading: t(OBJECT_KEYS.ports),
       columns: [
+        { label: t(OBJECT_KEYS.name) },
         { label: t(OBJECT_KEYS.port) },
-        { label: t(OBJECT_KEYS.target) },
-        { label: t(OBJECT_KEYS.nodePort), number: true },
+        { label: t(OBJECT_KEYS.podPort) },
+        { label: t(OBJECT_KEYS.protocol) },
+        ...(onNodePort ? [{ label: t(OBJECT_KEYS.nodePort), number: true }] : []),
       ],
       rows: page.ports.map((port) => ({
-        id: port.name ?? String(port.port),
+        id: port.name ?? `${port.port}/${port.protocol}`,
         cells: [
-          { text: `${port.port}/${port.protocol}`, notes: noted(port.name) },
+          { text: port.name ?? NOTHING },
+          { text: String(port.port) },
           { text: port.target ?? NOTHING },
-          { text: port.node === null ? NOTHING : String(port.node) },
+          { text: port.protocol },
+          ...(onNodePort ? [{ text: port.node === null ? NOTHING : String(port.node) }] : []),
         ],
       })),
       missing: null,
@@ -322,7 +335,8 @@ export function sectionsOf(
         ],
       })),
       missing: missingPart(page, 'pods'),
-      count: counted,
+      count: deserted ? null : counted,
+      empty: deserted ? t(OBJECT_KEYS.noReadyPods) : null,
     },
     {
       id: 'keys',
@@ -390,8 +404,10 @@ export function sectionsOf(
     },
   ];
   return sections
-    .filter((section) => section.rows.length > 0 || section.missing !== null)
-    .map((section) => ({ count: null, details: [], ...section }));
+    .map((section) => ({ count: null, details: [], empty: null, ...section }))
+    .filter(
+      (section) => section.rows.length > 0 || section.missing !== null || section.empty !== null,
+    );
 }
 
 function unreadLine(page: Gaps, part: Part, label: string): FactLine[] {
