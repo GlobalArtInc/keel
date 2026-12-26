@@ -27,6 +27,10 @@ export interface MenuEntry {
   tabs: MenuEntry[];
 }
 
+export interface Nested<T> {
+  tabs: readonly T[];
+}
+
 export interface SidebarGroup {
   id: string;
   label: string;
@@ -51,8 +55,19 @@ export function menuEntries(items: readonly BootMenuItem[], label: Translate): M
   }));
 }
 
+export function leavesOf<T extends Nested<T>>(entry: T): T[] {
+  return entry.tabs.length === 0 ? [entry] : entry.tabs.flatMap((tab) => leavesOf(tab));
+}
+
+export function itemLeaves(items: readonly BootMenuItem[]): BootMenuItem[] {
+  return items.flatMap((item) => {
+    const children = item.children ?? [];
+    return children.length === 0 ? [item] : itemLeaves(children);
+  });
+}
+
 export function problemKeysOf(entry: MenuEntry): string[] {
-  const own = entry.tabs.length === 0 ? [entry.problem] : entry.tabs.map((tab) => tab.problem);
+  const own = leavesOf(entry).map((leaf) => leaf.problem);
   return [...new Set(own.filter((key): key is string => key !== null))];
 }
 
@@ -61,8 +76,11 @@ function ownsFunc(tabs: readonly { func: string }[], func: string): boolean {
 }
 
 export function sectionOf(menu: readonly BootMenuGroup[], func: string): BootMenuItem | null {
+  const items = menu.flatMap((group) => group.items);
   return (
-    menu.flatMap((group) => group.items).find((item) => ownsFunc(item.children ?? [], func)) ?? null
+    items.find((item) => ownsFunc(itemLeaves(item.children ?? []), func)) ??
+    items.find((item) => item.switcher?.all?.func === func) ??
+    null
   );
 }
 
@@ -73,7 +91,16 @@ export function sectionEntryOf(
   if (func === null) {
     return null;
   }
-  return groups.flatMap((group) => group.items).find((entry) => ownsFunc(entry.tabs, func)) ?? null;
+  return (
+    groups
+      .flatMap((group) => group.items)
+      .find((entry) =>
+        ownsFunc(
+          entry.tabs.flatMap((tab) => leavesOf(tab)),
+          func,
+        ),
+      ) ?? null
+  );
 }
 
 export function screenFunc(tree: UrlTree): string | null {

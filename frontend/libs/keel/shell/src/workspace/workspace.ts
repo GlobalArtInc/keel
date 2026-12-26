@@ -177,16 +177,21 @@ export class KeelWorkspace implements KeelWorkspaceHost {
   }
 
   openFunc(entry: MenuEntry): Promise<boolean> {
-    const [last] = this.tabsOf(entry).sort(
-      (first, second) => lastActiveOf(second) - lastActiveOf(first),
-    );
-    const url = last === undefined ? null : urlOf(last);
-    if (last === undefined || url === null) {
+    const last = this.latestOf(entry);
+    const url = last === null ? null : urlOf(last);
+    if (last === null || url === null) {
       return this.router.navigateByUrl(entry.url);
     }
     return this.router.navigateByUrl(
-      funcOf(last) === entry.func ? url : this.numbered(entry.url, this.tabNumberOf(url)),
+      funcOf(last) === entry.func && this.carries(url, entry.url)
+        ? url
+        : this.numbered(entry.url, this.tabNumberOf(url)),
     );
+  }
+
+  latestUrl(entry: MenuEntry): string | null {
+    const last = this.latestOf(entry);
+    return last === null ? null : urlOf(last);
   }
 
   openInNewTab(entry: MenuEntry): Promise<boolean> {
@@ -529,6 +534,20 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       section === null
         ? funcOf(tab) === entry.func && previousInBlock(tabs, tab.id) === null
         : this.sectionPathOf(tab) === section.path,
+    );
+  }
+
+  private latestOf(entry: MenuEntry): PhxTab | null {
+    const [last] = this.tabsOf(entry).sort(
+      (first, second) => lastActiveOf(second) - lastActiveOf(first),
+    );
+    return last ?? null;
+  }
+
+  private carries(held: string, wanted: string): boolean {
+    const kept = this.router.parseUrl(held).queryParams;
+    return Object.entries(this.router.parseUrl(wanted).queryParams).every(
+      ([key, value]) => kept[key] === value,
     );
   }
 
