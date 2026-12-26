@@ -461,7 +461,7 @@ pub(super) mod tests {
         match extract(&dump, &partial, None, "en", &repository, &out).unwrap_err() {
             Error::Unplaced { origin, key } => {
                 assert_eq!(origin, "the admin en catalogue of the dump");
-                assert_eq!(key, "audit.column.actorLogin");
+                assert_eq!(key, "audit.column.accountId");
             }
             other => panic!("expected an unplaced key, got {other}"),
         }

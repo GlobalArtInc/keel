@@ -100,7 +100,7 @@ export function sizedColumns(
     }
     const long = text.length > SHORT_TEXT_LENGTH;
     const share = long
-      ? Math.min(LONG_TEXT_MAX_SHARE, Math.ceil(text.length / SHORT_TEXT_LENGTH) - 1)
+      ? Math.min(LONG_TEXT_MAX_SHARE, Math.ceil(text.length / SHORT_TEXT_LENGTH))
       : 1;
     const header = headerWidthOf(column);
     const width = Math.max(

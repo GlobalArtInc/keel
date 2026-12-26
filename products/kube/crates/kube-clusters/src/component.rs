@@ -7,7 +7,7 @@ use crate::{autoscaling, cluster, secrets};
 
 pub(crate) fn definition() -> ComponentDef {
     ComponentDef::new("kube.cluster", "kube.cluster.component.title")
-        .icon("cloud")
+        .icon("ship-wheel")
         .order(60)
         .covers([
             "kube.workload",

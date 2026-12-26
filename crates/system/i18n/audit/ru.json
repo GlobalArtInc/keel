@@ -1,12 +1,18 @@
 {
   "audit": {
     "column": {
+      "accountId": "Идентификатор аккаунта",
       "actorLogin": "От имени",
+      "actorPrincipalId": "Идентификатор действующего",
+      "after": "Ответ",
       "at": "Когда",
       "elapsedMs": "Длительность, мс",
+      "errorCode": "Код ошибки",
       "errorKey": "Ошибка",
       "function": "Функция",
       "ip": "Адрес",
+      "module": "Модуль",
+      "paramsRedacted": "Параметры",
       "principalId": "Идентификатор пользователя",
       "principalLogin": "Пользователь",
       "requestId": "Запрос",

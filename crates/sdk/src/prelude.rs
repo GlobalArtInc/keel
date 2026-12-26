@@ -31,7 +31,7 @@ pub use crate::guard::Guard;
 pub use crate::host::{AgentOp, AgentOpError, AgentScope, ConfigTemplate};
 pub use crate::lifecycle::{AccountLifecycle, PrincipalLifecycle};
 pub use crate::limit::{LimitDef, LimitUsage, UsageSource};
-pub use crate::list::{ListSource, ListSpec, entity_source, fetch_page};
+pub use crate::list::{ListSource, ListSpec, count_rows, entity_source, fetch_page};
 pub use crate::module::ModuleDef;
 pub use crate::multipart;
 pub use crate::product::{Asset, Brand, Bridge, LevelLabels, MenuGroup, ProductManifest};
