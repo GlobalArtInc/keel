@@ -341,6 +341,7 @@ pub fn manifest(level: Level, scope: &Scope, secrets: bool, custom: &[CustomKind
                 documents.push(binding(role, Some(namespace.as_str())));
             }
         }
+        Scope::Except(_) => {}
     }
     documents.push(json!({
         "kind": "Secret",

@@ -1,7 +1,15 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { TestBed, fakeAsync, tick, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { KeelClient, KeelEvents, type CallOptions } from '@globalart/keel/client';
-import type { CallError, Descriptor, Envelope, Event as KeelEvent } from '@globalart/keel/meta';
+import { KeelClient, KeelEvents, KeelI18n, type CallOptions } from '@globalart/keel/client';
+import type {
+  CallError,
+  Descriptor,
+  Envelope,
+  Event as KeelEvent,
+  Messages,
+} from '@globalart/keel/meta';
 import { KEEL_VIEW_CONTEXT, KeelNavigation } from '@globalart/keel/renderer';
 import { KeelMockClient } from '@globalart/keel/testing';
 import { PhxConfirmService, PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
@@ -21,11 +29,14 @@ import { KubeWorkloadComponent } from './workload/workload.component';
 import {
   HEALTHY,
   MANAGED,
+  MANAGER_LEFT_OUT,
   PARTIAL,
   SICK_POD,
   SILENT,
   TROUBLED,
 } from './workload/workload.fixtures';
+
+const EN = resolve(__dirname, '../../../../products/kube/crates/kube-clusters/i18n/en.json');
 
 const DONE = { id: 'wl_1', status: 'progress', ready: 2, wanted: 5, seen: true };
 
@@ -69,12 +80,14 @@ class HeldClient extends KeelMockClient {
 interface Setup {
   answers?: Record<string, Envelope | Envelope[]>;
   descriptors?: Descriptor[];
+  messages?: Messages;
 }
 
-function setUp(page: WorkloadPage, { answers = {}, descriptors = [] }: Setup = {}) {
+function setUp(page: WorkloadPage, { answers = {}, descriptors = [], messages = {} }: Setup = {}) {
   const client = new HeldClient({
     answers: { [WORKLOAD_GET]: ok(page), ...answers },
     descriptors,
+    catalogue: { lang: 'en', messages },
   });
   const events = new Subject<KeelEvent>();
   TestBed.configureTestingModule({
@@ -186,6 +199,18 @@ describe('the page of a workload', () => {
 
     expect(find('.partial')?.textContent).toContain('kube.workload.source.partial');
     expect(find('.managed')).toBeNull();
+  });
+
+  it('says why nothing is told of a source in a namespace Keel does not read', async () => {
+    setUp(MANAGER_LEFT_OUT, { messages: JSON.parse(readFileSync(EN, 'utf8')) as Messages });
+    await TestBed.inject(KeelI18n).load('en');
+    const { find } = await open(TestBed.createComponent(KubeWorkloadComponent));
+
+    const banner = find('.managed')?.textContent;
+    expect(banner).toContain('Flux manages checkout.');
+    expect(banner).toContain('Keel is set not to read this namespace');
+    expect(find('a.open-git')).toBeNull();
+    expect(find('[data-row="source"]')).toBeNull();
   });
 
   it('sets the number of pods only when changed and managed only after a confirmation', async () => {

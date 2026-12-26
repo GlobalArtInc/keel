@@ -2,9 +2,11 @@ use keel::prelude::*;
 use keel::sdk::escape_like;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use keel::sdk::sea_orm::{
+    ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+};
 use keel::sdk::system::Texts;
-use keel_kube_clusters::api::{CLUSTER_PARAM, Clusters, scoped_cluster};
+use keel_kube_clusters::api::{CLUSTER_PARAM, Clusters, inside, scoped_cluster, snapshots};
 
 use crate::{poll, release};
 
@@ -30,12 +32,27 @@ pub(crate) const STATUSES: [(&str, Tone); 9] = [
 
 struct Releases;
 
+pub(crate) async fn readable(db: &Db) -> Result<Condition> {
+    let mut readable = Condition::all();
+    for (cluster, snapshot) in snapshots(db).await? {
+        let elsewhere = release::Column::ClusterId.ne(cluster);
+        readable = match snapshot.reading() {
+            None => readable.add(elsewhere),
+            Some(scope) => match inside(&scope, release::Column::Namespace) {
+                None => readable,
+                Some(inside) => readable.add(Condition::any().add(elsewhere).add(inside)),
+            },
+        };
+    }
+    Ok(readable)
+}
+
 #[async_trait]
 impl ListSource for Releases {
     type Row = release::Model;
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<release::Model>> {
-        let mut select = release::Entity::find();
+        let mut select = release::Entity::find().filter(readable(call.db()).await?);
         if let Some(cluster) = scoped_cluster(&call.params().scope) {
             select = select.filter(release::Column::ClusterId.eq(cluster));
         }
@@ -117,6 +134,7 @@ pub(crate) fn namespaces() -> FunctionDef {
             let mut select = release::Entity::find()
                 .select_only()
                 .column(release::Column::Namespace)
+                .filter(readable(call.db()).await?)
                 .distinct();
             if let Some(cluster) = scoped_cluster(&query.scope) {
                 select = select.filter(release::Column::ClusterId.eq(cluster));

@@ -35,6 +35,7 @@ pub struct Source {
     pub interval: Option<Duration>,
     pub checked_at: Option<DateTime<Utc>>,
     pub ready: Option<bool>,
+    pub outside: Option<Namespace>,
 }
 
 #[derive(Deserialize)]
@@ -71,6 +72,13 @@ struct Link {
     kind: Option<String>,
     name: Option<String>,
     namespace: Option<String>,
+}
+
+struct Linked {
+    plural: &'static str,
+    versions: &'static [&'static str],
+    namespace: Namespace,
+    name: Name,
 }
 
 #[derive(Default, Deserialize)]
@@ -162,7 +170,7 @@ impl Client {
         Ok(raw.map(|raw| raw.into_iter().map(RawApplication::read).collect()))
     }
 
-    pub async fn managed_by(&self, owner: &Owner) -> Result<Option<Source>, Error> {
+    pub async fn managed_by(&self, owner: &Owner, reads: &Scope) -> Result<Option<Source>, Error> {
         let namespace = match (&owner.namespace, owner.tool) {
             (Some(namespace), _) => namespace.as_str(),
             (None, Tool::ArgoApplication) => ARGO_NAMESPACE,
@@ -172,6 +180,12 @@ impl Client {
         else {
             return Ok(None);
         };
+        if !reads.covers(&namespace) {
+            return Ok(Some(Source {
+                outside: Some(namespace),
+                ..Source::default()
+            }));
+        }
         let resource = match owner.tool {
             Tool::FluxKustomization => KUSTOMIZATIONS,
             Tool::FluxRelease => HELM_RELEASES,
@@ -183,12 +197,12 @@ impl Client {
             return Ok(found.map(Source::from));
         }
         match self.wire.read_if_allowed::<Flux>(path).await? {
-            Some(found) => self.flux(found, &namespace).await.map(Some),
+            Some(found) => self.flux(found, &namespace, reads).await.map(Some),
             None => Ok(None),
         }
     }
 
-    async fn flux(&self, found: Flux, home: &Namespace) -> Result<Source, Error> {
+    async fn flux(&self, found: Flux, home: &Namespace, reads: &Scope) -> Result<Source, Error> {
         let spec = found.spec.unwrap_or_default();
         let status = found.status.unwrap_or_default();
         let chart = spec.chart.and_then(|chart| chart.spec);
@@ -196,9 +210,10 @@ impl Client {
             .map(|chart| (chart.chart, chart.version, chart.source_ref))
             .unwrap_or_default();
         let link = spec.source_ref.or(spec.chart_ref).or(chart_source);
-        let repository = match link {
-            Some(link) => self.repository(link, home).await?,
-            None => None,
+        let (repository, outside) = match link.and_then(|link| link.of(home)) {
+            Some(linked) if !reads.covers(&linked.namespace) => (None, Some(linked.namespace)),
+            Some(linked) => (self.repository(&linked).await?, None),
+            None => (None, None),
         };
         let (url, reference) = repository
             .map(|repository| (repository.url, repository.r#ref))
@@ -211,7 +226,11 @@ impl Client {
         Ok(Source {
             address: url.as_deref().and_then(shown_address),
             path: spec.path.or(chart),
-            reference: version.or_else(|| reference?.text()),
+            reference: if outside.is_some() {
+                None
+            } else {
+                version.or_else(|| reference?.text())
+            },
             revision: status
                 .last_applied_revision
                 .or_else(|| history.first()?.chart_version.clone())
@@ -219,38 +238,40 @@ impl Client {
             interval: spec.interval.as_deref().and_then(interval),
             checked_at: history.iter().filter_map(|seen| seen.last_reconciled).max(),
             ready,
+            outside,
         })
     }
 
-    async fn repository(
-        &self,
-        link: Link,
-        home: &Namespace,
-    ) -> Result<Option<RepositorySpec>, Error> {
-        let (plural, versions): (_, &[&'static str]) = match link.kind.as_deref() {
-            Some("GitRepository") => ("gitrepositories", &["v1"]),
-            Some("HelmRepository") => ("helmrepositories", &["v1"]),
-            Some("OCIRepository") => ("ocirepositories", &["v1", "v1beta2"]),
-            _ => return Ok(None),
-        };
-        let Ok(name) = Name::parse(link.name.as_deref().unwrap_or_default()) else {
-            return Ok(None);
-        };
-        let namespace = match link.namespace.as_deref().filter(|text| !text.is_empty()) {
-            None => home.clone(),
-            Some(text) => match Namespace::parse(text) {
-                Ok(namespace) => namespace,
-                Err(_) => return Ok(None),
-            },
-        };
-        for version in versions {
-            let resource = Resource::new(FLUX_SOURCES, version, plural);
-            let path = Path::of(resource, Some(&namespace)).name(&name);
+    async fn repository(&self, linked: &Linked) -> Result<Option<RepositorySpec>, Error> {
+        for version in linked.versions {
+            let resource = Resource::new(FLUX_SOURCES, version, linked.plural);
+            let path = Path::of(resource, Some(&linked.namespace)).name(&linked.name);
             if let Some(found) = self.wire.read_if_allowed::<Repository>(path).await? {
                 return Ok(found.spec);
             }
         }
         Ok(None)
+    }
+}
+
+impl Link {
+    fn of(self, home: &Namespace) -> Option<Linked> {
+        let (plural, versions): (_, &[&'static str]) = match self.kind.as_deref() {
+            Some("GitRepository") => ("gitrepositories", &["v1"]),
+            Some("HelmRepository") => ("helmrepositories", &["v1"]),
+            Some("OCIRepository") => ("ocirepositories", &["v1", "v1beta2"]),
+            _ => return None,
+        };
+        let namespace = match self.namespace.as_deref().filter(|text| !text.is_empty()) {
+            None => home.clone(),
+            Some(text) => Namespace::parse(text).ok()?,
+        };
+        Some(Linked {
+            plural,
+            versions,
+            namespace,
+            name: Name::parse(self.name.as_deref().unwrap_or_default()).ok()?,
+        })
     }
 }
 
@@ -300,6 +321,7 @@ impl From<Application> for Source {
             interval: None,
             checked_at,
             ready,
+            outside: None,
         }
     }
 }

@@ -18,6 +18,8 @@ import {
   STORED,
   UNCHANGED,
 } from './cluster-edit/edit.fixtures';
+import { NAMESPACE_OPTIONS } from './shared/namespaces';
+import { namespaceOptions } from './shared/namespaces.fixtures';
 
 function ok(data: unknown): Envelope {
   return { ok: true, data, meta: { requestId: 'req-kube' } };
@@ -228,6 +230,46 @@ describe('the screen that edits a cluster', () => {
     expect(screen.choice.value).toBe('keep');
     expect(keep()?.disabled).toBe(false);
     expect(find('[data-field="key"]')?.textContent).not.toContain(reason);
+  });
+
+  it('sends what Keel reads only when it was changed', async () => {
+    const { fixture, element, client, screen } = await render({
+      [CLUSTER_EDIT]: ok(UNCHANGED),
+      [NAMESPACE_OPTIONS]: ok(namespaceOptions(5)),
+    });
+    expect(client.callsOf(NAMESPACE_OPTIONS)).toHaveLength(0);
+
+    screen.readMode.setValue('except');
+    await settle(fixture);
+    expect(client.callsOf(NAMESPACE_OPTIONS).map((call) => call.params)).toEqual([
+      { scope: { cluster: STORED.id, all: true }, limit: 1000 },
+    ]);
+    expect(element.querySelector<HTMLButtonElement>('button.save')?.disabled).toBe(true);
+
+    screen.readNames.setValue(['data']);
+    await settle(fixture);
+    expect(element.querySelector('[data-field="reads"] .summary')?.textContent).toContain(
+      'kube.cluster.reads.removed',
+    );
+    expect(screen.unsaved()).toBe(true);
+    await screen.save();
+
+    expect(client.callsOf(CLUSTER_EDIT)[0].params).toMatchObject({
+      reads: { mode: 'except', namespaces: ['data'] },
+    });
+  });
+
+  it('asks for names by hand when they cannot be listed', async () => {
+    const { fixture, element, screen } = await render({
+      [NAMESPACE_OPTIONS]: { ok: false, error: { code: 'forbidden', key: 'keel.error.forbidden' } },
+    });
+
+    screen.readMode.setValue('only');
+    await settle(fixture);
+
+    const field = element.querySelector('[data-field="reads"]');
+    expect(field?.querySelector('phx-tags-field')).not.toBeNull();
+    expect(field?.querySelector('.reason')?.textContent).toContain('kube.cluster.reads.unlisted');
   });
 
   it('asks before it throws unsaved input away', async () => {

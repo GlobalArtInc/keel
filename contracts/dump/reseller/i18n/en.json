@@ -2836,6 +2836,8 @@
           "file": "File",
           "fileHint": "Made from the rights above. Read it, then apply it yourself: Keel has no access yet",
           "found": "Found in the cluster",
+          "foundNamespaces": "Namespaces",
+          "foundSystem": "{total}, with {system} system ones",
           "kubeconfig": "kubeconfig file",
           "kubeconfigHint": "The keys must be inside the file. Stored encrypted",
           "later": "You can connect now and add the missing right later.",
@@ -2960,6 +2962,7 @@
           "name": "The name is empty or holds foreign signs",
           "namespace": "This is not a name of a namespace: small letters, digits and hyphens, at most 63",
           "new_key": "Another certificate authority needs a new key",
+          "not_given": "With \"Only look\" the account of Keel is given only the chosen namespaces, and {name} is not one of them",
           "pasted": {
             "anchors": "The anchors of the answer unfold into too much",
             "authority": "The answer has no readable certificate of the cluster (ca.crt)",
@@ -2971,6 +2974,7 @@
             "unreadable": "The answer cannot be read. Paste the whole output of the command"
           },
           "polling": "The cluster is being checked right now. Look again in a minute",
+          "repeated": "This namespace is listed twice",
           "right": "The key has no such right. Apply the file again",
           "server": "The address looks like https://10.0.0.7:6443: https only, without a path, a login or parameters",
           "server_differs": "The file holds another address: {server}",
@@ -2979,6 +2983,7 @@
           "server_unresolved": "The name of the cluster is not found",
           "slow": "The cluster did not answer within {seconds} seconds. The check waits longer than saving does, so a slow cluster passes the one and not the other: try once more",
           "timeout": "The cluster did not answer in time",
+          "too_many": "At most {most} namespaces can be listed",
           "unauthorized": "The cluster does not accept the key",
           "unchecked": "The cluster was not checked before saving",
           "unchosen": "Something is pasted here, but the present one is chosen to stay",
@@ -3029,6 +3034,20 @@
           "key": "New key",
           "rights": "What Keel may do"
         },
+        "picker": {
+          "add": "Add \"{name}\"",
+          "chosen": "{count} chosen",
+          "chosenOf": "{count} of {total} chosen",
+          "clear": "Clear",
+          "find": "Find a namespace",
+          "left": "{count} left out",
+          "leftOf": "{count} of {total} left out",
+          "missing": "not in the cluster",
+          "none": "Nothing found",
+          "outside": "outside the rights",
+          "selectAll": "Select all {count} found",
+          "system": "system"
+        },
         "problem": {
           "authority_ended": "the certificate of the cluster has ended",
           "authority_ended.advice": "Renew it in the cluster and give Keel the new one",
@@ -3062,6 +3081,25 @@
           "probe.advice": "A pod runs but does not pass its readiness check. Look at its logs",
           "rollout": "the new version does not start",
           "rollout.advice": "The former pods still run. Open the workload to see why"
+        },
+        "reads": {
+          "all": "All namespaces",
+          "connectHint": "You can change it later without a command",
+          "count": "Keel will read {read} of {total} namespaces.",
+          "editHint": "For everyone in this panel. No command for the cluster",
+          "except": "All but the chosen ones",
+          "exceptHint": "A namespace that appears later is read too",
+          "leaveOut": "Leave out",
+          "namespaces": "Namespaces",
+          "only": "Only the chosen ones",
+          "onlyHint": "A namespace that appears later is not read until you choose it",
+          "pods": "{count} pods",
+          "read": "Read",
+          "removed": "What it has stored about the other {rest} is removed.",
+          "rights": "The rights in the cluster stay as they are.",
+          "title": "What Keel reads",
+          "unlisted": "The namespaces could not be listed. {reason}",
+          "unread": "The namespaces of the cluster could not be listed. Type their names"
         },
         "rights": {
           "checked": "The cluster answers. Open the section again",
@@ -3285,6 +3323,7 @@
           "status": "Type"
         },
         "cut": "Only {limit} events were read, and they may not be the newest ones. Choose a namespace to see the rest",
+        "cut_wide": "The cluster holds more events than Keel reads at once: {limit} of them in the chosen namespaces were read, and they may not be the newest ones. Choose 20 namespaces or fewer to see the rest",
         "empty": "Nothing to show",
         "list": {
           "title": "Events"
@@ -3637,12 +3676,19 @@
           "status": "State",
           "workloads": "Workloads"
         },
+        "hint": {
+          "pods": "{count} pods",
+          "pods_one": "1 pod"
+        },
         "list": {
           "title": "Namespaces"
         },
         "status": {
           "active": "Active",
           "terminating": "Being deleted"
+        },
+        "tag": {
+          "system": "System"
         }
       },
       "network_policy": {
@@ -3733,7 +3779,9 @@
           "waiting": "You chose this right for Keel, but the cluster has not granted it yet. Apply the file on the rights page of the cluster"
         },
         "anywhere": "All but system",
+        "closed": "Not read: {names}. These namespaces are gone from the cluster, or the account has no rights there",
         "cut": "Only the first {limit} are read. Choose a namespace to see the rest",
+        "cut_wide": "The cluster holds more objects than Keel reads at once: {limit} of them in the chosen namespaces were read. Choose 20 namespaces or fewer to see the rest",
         "delete": {
           "anyway": "Delete even what Flux or Argo CD will put back",
           "kept": "Flux or Argo CD manages some of these objects. They stay unless you agree below",
@@ -3762,12 +3810,14 @@
         },
         "fact": {
           "cluster_address": "Address in the cluster",
+          "events_left_out": "Events in a namespace Keel does not read",
           "external_name": "Leads to",
           "ingress_class": "Class",
           "keys": "Keys",
           "node": "Node",
           "outside_address": "Address outside",
           "pod_address": "Address of the pod",
+          "pods_left_out": "Pods in namespaces Keel does not read",
           "pods_ready": "Ready pods",
           "quality": "Quality of service",
           "restart_policy": "Restart",
@@ -3795,6 +3845,14 @@
           "foreign": {
             "text": "The account from the kubeconfig file has no right to {verb} {resource} in the API group {group}. Grant it in the cluster and try again",
             "title": "Keel may not look here"
+          },
+          "left_out": {
+            "text": "Keel is set not to read this namespace. The settings of the cluster say what it reads",
+            "title": "Keel does not read this namespace"
+          },
+          "nothing_read": {
+            "text": "Keel is set to read only namespaces its account is not given. Choose others in the settings of the cluster",
+            "title": "None of these namespaces can be read"
           },
           "outdated": {
             "text": "The account of Keel in this cluster was created before this section and lacks the right to read it. Its rights need an update",
@@ -3853,6 +3911,10 @@
           "init": "Runs before the others",
           "keys": "Keys",
           "labels": "Labels",
+          "leftOut": {
+            "events": "Events of this object are kept in the namespace default, and Keel does not read it",
+            "nodeEvents": "Events of nodes are kept in the namespace default, and Keel does not read it"
+          },
           "notReady": "Not ready",
           "openCluster": "Open the cluster",
           "ports": "Ports",
@@ -3963,6 +4025,12 @@
         },
         "problemsCount": "{count} problems",
         "problemsOne": "1 problem",
+        "reads": {
+          "change": "Change",
+          "count": "Reads {read} namespaces",
+          "of": "Reads {read} of {total} namespaces",
+          "one": "Reads 1 namespace"
+        },
         "recheck": "Check again",
         "refresh": "Refresh",
         "title": "Overview"

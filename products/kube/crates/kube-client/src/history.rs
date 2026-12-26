@@ -7,6 +7,7 @@ use crate::address::{Name, Namespace, Path, Resource, Scope};
 use crate::client::{Call, Client, FIELD_MANAGER, STRATEGIC_PATCH};
 use crate::error::Error;
 use crate::model::{Kind, Meta, Template};
+use crate::pages::Placed;
 
 pub(crate) const REPLICA_SETS: Resource = Resource::new("apps", "v1", "replicasets");
 const CONTROLLER_REVISIONS: Resource = Resource::new("apps", "v1", "controllerrevisions");
@@ -120,6 +121,12 @@ impl Client {
             latest.revision.current = true;
         }
         Ok((workload.uid, versions))
+    }
+}
+
+impl Placed for Kept {
+    fn home(&self) -> Option<&str> {
+        self.metadata.home()
     }
 }
 

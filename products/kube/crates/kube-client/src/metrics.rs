@@ -1,9 +1,10 @@
 use serde::Deserialize;
 
-use crate::address::{Path, Resource, Scope};
+use crate::address::{Namespace, Path, Resource, Scope};
 use crate::client::Client;
 use crate::error::Error;
 use crate::model::{Meta, Texts};
+use crate::pages::Placed;
 use crate::quantity;
 
 const NODES: Resource = Resource::new("metrics.k8s.io", "v1beta1", "nodes");
@@ -25,6 +26,12 @@ pub struct PodUsage {
     pub memory: i64,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PodLoad {
+    pub pods: Vec<PodUsage>,
+    pub closed: Vec<Namespace>,
+}
+
 #[derive(Deserialize)]
 struct RawNodeUsage {
     metadata: Meta,
@@ -40,6 +47,18 @@ struct RawPodUsage {
 #[derive(Deserialize)]
 struct ContainerUsage {
     usage: Texts,
+}
+
+impl Placed for RawNodeUsage {
+    fn home(&self) -> Option<&str> {
+        self.metadata.home()
+    }
+}
+
+impl Placed for RawPodUsage {
+    fn home(&self) -> Option<&str> {
+        self.metadata.home()
+    }
 }
 
 impl Client {
@@ -62,35 +81,38 @@ impl Client {
         }))
     }
 
-    pub async fn pod_usage(&self, scope: &Scope) -> Result<Option<Vec<PodUsage>>, Error> {
+    pub async fn pod_usage(&self, scope: &Scope) -> Result<Option<PodLoad>, Error> {
         let raw = self
             .wire
-            .list::<RawPodUsage>(scope, |namespace| Path::of(PODS, namespace))
+            .list_open::<RawPodUsage>(scope, |namespace| Path::of(PODS, namespace))
             .await;
-        Ok(served(raw)?.map(|raw| {
-            raw.into_iter()
-                .map(|pod| {
-                    let (cpu, memory) = pod
-                        .containers
-                        .iter()
-                        .flatten()
-                        .map(|container| amounts(&container.usage))
-                        .fold((0.0, 0_i64), |sum, one| {
-                            (sum.0 + one.0, sum.1.saturating_add(one.1))
-                        });
-                    PodUsage {
-                        namespace: pod.metadata.namespace,
-                        name: pod.metadata.name,
-                        cpu,
-                        memory,
-                    }
-                })
-                .collect()
+        Ok(served(raw)?.map(|raw| PodLoad {
+            pods: raw.items.into_iter().map(RawPodUsage::read).collect(),
+            closed: raw.closed.into_iter().map(|(name, _)| name).collect(),
         }))
     }
 }
 
-fn served<T>(answer: Result<Vec<T>, Error>) -> Result<Option<Vec<T>>, Error> {
+impl RawPodUsage {
+    fn read(self) -> PodUsage {
+        let (cpu, memory) = self
+            .containers
+            .iter()
+            .flatten()
+            .map(|container| amounts(&container.usage))
+            .fold((0.0, 0_i64), |sum, one| {
+                (sum.0 + one.0, sum.1.saturating_add(one.1))
+            });
+        PodUsage {
+            namespace: self.metadata.namespace,
+            name: self.metadata.name,
+            cpu,
+            memory,
+        }
+    }
+}
+
+fn served<T>(answer: Result<T, Error>) -> Result<Option<T>, Error> {
     match answer {
         Ok(found) => Ok(Some(found)),
         Err(

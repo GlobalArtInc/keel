@@ -95,6 +95,10 @@ export const KEYS = {
   openEvents: 'kube.workload.view.events.open',
   noEvents: 'kube.workload.view.events.none',
   repeated: 'kube.workload.view.events.repeated',
+  readsOf: `${VIEW}.reads.of`,
+  readsCount: `${VIEW}.reads.count`,
+  readsOne: `${VIEW}.reads.one`,
+  changeReads: `${VIEW}.reads.change`,
   denied: `${VIEW}.part.denied`,
   deniedShort: `${VIEW}.part.deniedShort`,
   unread: `${VIEW}.part.unread`,
@@ -189,6 +193,11 @@ export interface ClusterEvent {
   count: number;
 }
 
+export interface ReadNamespaces {
+  read?: number | null;
+  total?: number | null;
+}
+
 export interface ClusterPage {
   id: string;
   name: string;
@@ -200,6 +209,7 @@ export interface ClusterPage {
   authorityUntil?: string | null;
   account: AccountView | null;
   nodes: NodesView | null;
+  namespaces: ReadNamespaces;
   workloads: WorkloadsView;
   pods: PodsView | null;
   problems: ProblemView[];

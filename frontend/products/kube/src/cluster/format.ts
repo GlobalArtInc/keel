@@ -158,6 +158,17 @@ function share(ready: number, total: number): Tone {
   return ready === total ? 'success' : 'warning';
 }
 
+export function readsText({ namespaces }: ClusterPage, t: Translate): string | null {
+  const { read, total } = namespaces;
+  if (typeof read !== 'number') {
+    return null;
+  }
+  if (typeof total !== 'number') {
+    return read === 1 ? t(KEYS.readsOne) : t(KEYS.readsCount, { read });
+  }
+  return read < total ? t(KEYS.readsOf, { read, total }) : null;
+}
+
 export function factRows(page: ClusterPage, dates: KeelDates, t: Translate): FactRow[] {
   const rows: FactRow[] = [];
   const add = (id: string, label: string, lines: string[], tone: Tone | null = null): void => {
