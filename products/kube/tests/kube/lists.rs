@@ -70,6 +70,49 @@ async fn the_name_of_a_workload_opens_its_page() {
 }
 
 #[tokio::test]
+async fn the_name_in_every_section_opens_the_page_of_its_row() {
+    let harness = seeded().await;
+    let of_the_row = |field: &str| json!({ "id": field, "cluster": "$screen.params.cluster" });
+    let mut seen = 0;
+    for function in harness.registry().functions() {
+        let descriptor = function.descriptor();
+        let name = function.name();
+        if !name.starts_with("kube.") || descriptor.kind != Kind::List {
+            continue;
+        }
+        let ui = json!(descriptor)["ui"].clone();
+        let own = ui["columns"]
+            .as_array()
+            .expect("the columns")
+            .iter()
+            .find(|column| column["primary"] == json!(true))
+            .unwrap_or_else(|| panic!("{name} has no primary column"));
+        let (screen, params) = match name {
+            "kube.release.list" => continue,
+            "kube.cluster.list" => ("kube.cluster.overview", json!({ "cluster": "$id" })),
+            "kube.event.list" => ("kube.object.get", of_the_row("$target")),
+            "kube.secret.list" => ("kube.secret.get", of_the_row("$object")),
+            "kube.workload.list"
+            | "kube.deployment.list"
+            | "kube.stateful_set.list"
+            | "kube.daemon_set.list"
+            | "kube.job.list"
+            | "kube.cron_job.list" => ("kube.workload.get", json!({ "id": "$id" })),
+            _ => ("kube.object.get", of_the_row("$object")),
+        };
+        assert_eq!(own["type"], json!("link"), "{name}");
+        assert_eq!(
+            own["to"],
+            json!({ "screen": screen, "params": params }),
+            "{name}"
+        );
+        seen += 1;
+    }
+    assert!(seen > 50, "{seen}");
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_list_of_one_kind_holds_its_workloads_in_one_cluster_and_the_actions_they_take() {
     let harness = seeded().await;
     execute(
@@ -338,5 +381,42 @@ async fn a_reseller_and_a_user_are_refused_every_function() {
             assert_eq!(error.key, "keel.error.level", "{function} {who:?}");
         }
     }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_namespace_filter_and_the_type_filter_of_events_stay_in_sight() {
+    let harness = seeded().await;
+    let http = harness.http().await;
+    let ui = |name: &str| format!("/api/v1/functions/{name}");
+    let column = |screen: &Value, key: &str| {
+        screen["columns"]
+            .as_array()
+            .expect("the columns")
+            .iter()
+            .find(|item| item["key"] == json!(key))
+            .expect("the column")
+            .clone()
+    };
+    for function in [
+        DEPLOYMENTS,
+        "kube.workload.list",
+        "kube.service.list",
+        "kube.event.list",
+    ] {
+        let screen = http.get(Who::Admin, &ui(function)).await.json()["ui"].clone();
+        let namespace = column(&screen, "namespace");
+        assert_eq!(
+            namespace["pinned"],
+            json!("kube.object.anywhere"),
+            "{function}"
+        );
+        assert!(namespace["filter"].is_object(), "{function}");
+    }
+    let events = http.get(Who::Admin, &ui("kube.event.list")).await.json()["ui"].clone();
+    assert_eq!(
+        column(&events, "status")["pinned"],
+        json!("kube.event.any_type")
+    );
     harness.finish().await;
 }

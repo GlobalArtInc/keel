@@ -278,7 +278,8 @@ async fn secrets() {
     let told =
         ["title", "text"].map(|part| words(&harness, &format!("{SECRETS_OFF}.{part}"), &json!({})));
     assert!(rows(data(&listed)).is_empty());
-    assert_eq!(data(&listed)["notes"], json!(told));
+    let notice = ["title", "text"].map(|part| &data(&listed)["notice"][part]);
+    assert_eq!(json!(notice), json!(told));
     let shut = page(&harness, &db).await;
     assert_eq!(shut["refusal"]["reason"], json!("secrets_off"));
     assert_eq!(shut["keys"], json!([]));
