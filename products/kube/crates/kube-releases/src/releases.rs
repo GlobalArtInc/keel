@@ -7,7 +7,8 @@ use keel::sdk::sea_orm::{
 };
 use keel::sdk::system::Texts;
 use keel_kube_clusters::api::{
-    CLUSTER_PARAM, Clusters, inside, scoped_cluster, searched, snapshots,
+    CLUSTER_PARAM, Clusters, NAMESPACES_PARAM, Showing, inside, scoped_cluster, searched, snapshot,
+    snapshots,
 };
 
 use crate::{poll, release};
@@ -16,6 +17,8 @@ const READ: &str = "kube.release.read";
 const ENTITY: &str = "kube.release";
 const NAMESPACE: &str = "namespace";
 const MAX_OPTIONS: u32 = 100;
+const OF_SYSTEM: &str = "kube-%";
+const SYSTEM: &str = "kube.object.system";
 const CLUSTER_EDIT: &str = "kube.cluster.edit";
 const CLUSTER_OVERVIEW: &str = "kube.cluster.overview";
 const CLOSED: &str = "kube.release.notice.title";
@@ -55,22 +58,67 @@ impl ListSource for Releases {
     type Row = release::Model;
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<release::Model>> {
+        let query = call.params();
+        let showing = Showing::of_scope(&query.scope)?;
+        let cluster = scoped_cluster(&query.scope);
         let mut select = release::Entity::find().filter(readable(call.db()).await?);
-        if let Some(cluster) = scoped_cluster(&call.params().scope) {
-            select = select.filter(release::Column::ClusterId.eq(cluster));
+        if let Some(cluster) = &cluster {
+            select = select.filter(release::Column::ClusterId.eq(cluster.as_str()));
+        }
+        if let Some(named) = inside(&showing.scope(), release::Column::Namespace) {
+            select = select.filter(named);
         }
         let states = STATUSES.map(|(status, _)| status);
         let (select, spec) = searched(select, call, spec, ENTITY, &states)?;
-        let page = fetch_page(select, call, &spec).await?;
-        let notes = poll::notes(call).await?;
-        let query = call.params();
+        let is_asked = query.filters.iter().any(|filter| filter.key == NAMESPACE);
+        let (page, hidden) = if cluster.is_none() || is_asked || !showing.hides_system() {
+            (fetch_page(select, call, &spec).await?, 0)
+        } else {
+            let ordinary = release::Column::Namespace.not_like(OF_SYSTEM);
+            let of_system = release::Column::Namespace.like(OF_SYSTEM);
+            let page = fetch_page(select.clone().filter(ordinary), call, &spec).await?;
+            let hidden = fetch_page(select.filter(of_system), call, &spec).await?;
+            (page, hidden.total)
+        };
+        let mut notes = poll::notes(call).await?;
         let is_narrowed = !query.search.trim().is_empty() || !query.filters.is_empty();
-        let keeps_table = page.total > 0 || is_narrowed || notes.is_empty();
-        match scoped_cluster(&query.scope).filter(|_| !keeps_table) {
-            Some(chosen) => Ok(page.notice(closed(call, chosen, &notes).await?)),
-            None => Ok(page.notes(notes)),
+        let keeps_table = page.total > 0 || hidden > 0 || is_narrowed || notes.is_empty();
+        let Some(chosen) = cluster else {
+            return Ok(page.notes(notes));
+        };
+        if !keeps_table {
+            return Ok(page.notice(closed(call, chosen, &notes).await?));
         }
+        let is_empty = page.total == 0 && !is_narrowed && notes.is_empty();
+        let told = left_out(call, &chosen, &showing, hidden, is_empty).await?;
+        Ok(if page.total == 0 {
+            notes.extend(told);
+            page.notes(notes)
+        } else {
+            let page = page.notes(notes);
+            match told {
+                Some(told) => page.footer(told),
+                None => page,
+            }
+        })
     }
+}
+
+async fn left_out(
+    call: &Call<ListQuery>,
+    cluster: &str,
+    showing: &Showing,
+    hidden: u64,
+    is_empty: bool,
+) -> Result<Option<String>> {
+    let texts = call.require::<dyn Texts>()?;
+    let lang = call.principal().lang.as_str();
+    if hidden > 0 {
+        let told = texts.text(lang, SYSTEM, &json!({ "count": hidden }));
+        return Ok(told.or_else(|| Some(SYSTEM.to_owned())));
+    }
+    let row = snapshot(call.db(), cluster).await?;
+    Ok(row.and_then(|row| row.told(showing, is_empty, texts.as_ref(), lang)))
 }
 
 async fn closed(call: &Call<ListQuery>, chosen: String, notes: &[String]) -> Result<Notice> {
@@ -101,7 +149,7 @@ pub(crate) fn list() -> FunctionDef {
         .access(Level::Admin, READ)
         .unowned()
         .ui(List::new("kube.release.list.title")
-            .scope([CLUSTER_PARAM])
+            .scope([CLUSTER_PARAM, NAMESPACES_PARAM])
             .search(["name", "chart", "namespace", "status"])
             .column(Column::new("name", ColumnType::Text).sortable().primary())
             .column(
@@ -117,7 +165,8 @@ pub(crate) fn list() -> FunctionDef {
             .column(
                 Column::new(NAMESPACE, ColumnType::Text)
                     .sortable()
-                    .filter_remote("kube.release.namespaces"),
+                    .filter_remote("kube.release.namespaces")
+                    .filter_unless(CLUSTER_PARAM),
             )
             .column(Column::new("chart", ColumnType::Text).sortable())
             .column(Column::new("chartVersion", ColumnType::Text))

@@ -427,7 +427,11 @@ async fn a_namespace_filter_and_the_type_filter_of_events_stay_in_sight() {
             json!("kube.object.anywhere"),
             "{function}"
         );
-        assert!(namespace["filter"].is_object(), "{function}");
+        assert_eq!(
+            namespace["filter"]["unless"],
+            json!("cluster"),
+            "{function}"
+        );
     }
     let events = http.get(Who::Admin, &ui("kube.event.list")).await.json()["ui"].clone();
     assert_eq!(

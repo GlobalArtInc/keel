@@ -16,14 +16,14 @@ use keel_kube_client::{
     Shape, Table, TableQuery, quantity, shown_address, shown_host,
 };
 
-use crate::api::{CLUSTER_PARAM, Stored};
+use crate::api::{CLUSTER_PARAM, NAMESPACES_PARAM, Stored};
 use crate::flux_page::{self, TOOLKIT};
 use crate::kinds::{OwnColumn, Section};
 use crate::object_actions::{DELETE, DELETED, PREVIEW};
 use crate::object_page::GET;
 use crate::object_place::{Gate, ObjectAddress, ObjectRow, Refusal};
-use crate::poll::is_system;
 use crate::search;
+use crate::showing::Showing;
 use crate::snapshots::{Key, Line, Missed, ROWS, Sheet, Sheets, unanswered};
 use crate::standing::{Course, Standing};
 use crate::workload_page::within;
@@ -114,6 +114,10 @@ pub(crate) trait Own: Send + Sync {
         is_kept(asked, line)
     }
 
+    fn is_shown(&self, line: &Line, names: &BTreeSet<Namespace>) -> bool {
+        is_shown(line, names)
+    }
+
     fn column(&self, own: &OwnColumn) -> Option<Column>;
 
     fn search(&self) -> &'static [&'static str];
@@ -160,21 +164,46 @@ pub(crate) struct Reader {
 type Step = (&'static Entry, Scope);
 type Part = Result<Lines, Refusal>;
 
+#[derive(Default)]
+pub(crate) struct Picked {
+    names: BTreeSet<Namespace>,
+    by_filter: bool,
+}
+
+impl Picked {
+    fn of(showing: &Showing, filters: &[Filter]) -> Result<Option<Self>> {
+        let asked = asked(filters)?;
+        let by_filter = !asked.is_empty();
+        let names = match showing.names() {
+            None => asked,
+            Some(shown) if by_filter => {
+                let both: BTreeSet<_> = asked.intersection(shown).cloned().collect();
+                if both.is_empty() {
+                    return Ok(None);
+                }
+                both
+            }
+            Some(shown) => shown.clone(),
+        };
+        Ok(Some(Self { names, by_filter }))
+    }
+}
+
 struct Steps {
     open: Vec<Step>,
     closed: Vec<Missed>,
 }
 
 impl Steps {
-    fn of(gate: &Gate, kinds: &[&'static str], asked: &BTreeSet<Namespace>) -> Self {
+    fn of(gate: &Gate, kinds: &[&'static str], picked: &Picked) -> Self {
         let entries: Vec<_> = entries(kinds).collect();
-        let only_placed = !asked.is_empty() && entries.iter().any(|entry| entry.namespaced);
+        let only_placed = picked.by_filter && entries.iter().any(|entry| entry.namespaced);
         let (mut open, mut closed) = (Vec::new(), Vec::new());
         for entry in entries {
             if only_placed && !entry.namespaced {
                 continue;
             }
-            match gate.list(entry, asked) {
+            match gate.list(entry, &picked.names) {
                 Ok(scope) => open.push((entry, scope)),
                 Err(refusal) => closed.push(Missed {
                     kind: entry.kind,
@@ -244,14 +273,14 @@ impl Reader {
         db: &Db,
         gate: &Gate,
         reads: Reads,
-        asked: &BTreeSet<Namespace>,
+        picked: &Picked,
     ) -> Result<Result<Found, Refusal>> {
-        let own = Steps::of(gate, reads.kinds, asked);
+        let own = Steps::of(gate, reads.kinds, picked);
         if own.open.is_empty() {
             return Ok(Err(closing(own.closed.into_iter().map(|one| one.refusal))));
         }
-        if !asked.is_empty() {
-            let whole = Steps::of(gate, reads.kinds, &BTreeSet::new());
+        if !picked.names.is_empty() {
+            let whole = Steps::of(gate, reads.kinds, &Picked::default());
             if let Some(sheet) = self.sheets.fresh(&whole.key(gate, reads.section))
                 && sheet.is_whole()
             {
@@ -400,6 +429,12 @@ fn is_kept(asked: Asked<'_>, line: &Line) -> bool {
         return asked.wanted.keeps(own.as_ref());
     }
     asked.wanted.keeps(line.namespace.as_ref())
+}
+
+fn is_shown(line: &Line, names: &BTreeSet<Namespace>) -> bool {
+    line.namespace
+        .as_ref()
+        .map_or(!line.kind.namespaced, |namespace| names.contains(namespace))
 }
 
 async fn tabled(asked: Asked<'_>, columns: &[OwnColumn]) -> Result<Lines, Error> {
@@ -868,6 +903,7 @@ fn chosen<'s>(
     query: &ListQuery,
     search: &[String],
     columns: &'s [OwnColumn],
+    showing: &Showing,
     wording: Wording<'s>,
 ) -> Result<Chosen<'s>> {
     let sieves: Vec<Sieve<'_>> = query
@@ -876,14 +912,21 @@ fn chosen<'s>(
         .enumerate()
         .map(|(index, filter)| Sieve::of(index, filter, columns))
         .collect::<Result<_>>()?;
-    let shows_system = query.filters.iter().any(|filter| filter.key == NAMESPACE);
+    let hides_system =
+        showing.hides_system() && !query.filters.iter().any(|filter| filter.key == NAMESPACE);
     let mut search = Search::of(&query.search, search, columns, wording);
     let is_hidden = |line: &Line| {
-        !shows_system
+        hides_system
             && line
                 .namespace
                 .as_ref()
-                .is_some_and(|namespace| is_system(namespace.as_str()))
+                .is_some_and(|namespace| !showing.shows(namespace.as_str()))
+    };
+    let is_left_out = |line: &Line| {
+        showing.names().is_some_and(|names| match wording.own {
+            Some(own) => !own.is_shown(line, names),
+            None => !is_shown(line, names),
+        })
     };
     let (field, down) = match &query.sort {
         None => (Field::Name, false),
@@ -899,7 +942,10 @@ fn chosen<'s>(
     let mut hidden = 0;
     let mut found: Vec<(Option<Rank>, usize, &Line)> = Vec::new();
     for (place, line) in sheet.lines.iter().enumerate() {
-        if !search.finds(line) || !sieves.iter().all(|sieve| sieve.passes(line)) {
+        if is_left_out(line)
+            || !search.finds(line)
+            || !sieves.iter().all(|sieve| sieve.passes(line))
+        {
             continue;
         }
         if is_hidden(line) {
@@ -976,10 +1022,21 @@ impl ListSource for Objects {
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
         let query = call.params();
-        let asked = asked(&query.filters)?;
+        let showing = if is_placed(self.section) {
+            Showing::of_scope(&query.scope)?
+        } else {
+            Showing::default()
+        };
+        let picked = Picked::of(&showing, &query.filters)?;
         let columns = self.section.columns;
         let Some((cluster, gate)) = Gate::chosen(call.db(), &query.scope).await? else {
             return Ok(Page::new(Vec::new(), 0));
+        };
+        let texts = call.require::<dyn Texts>()?;
+        let lang = call.principal().lang.as_str();
+        let shown = |is_empty| showing.told(gate.row(), is_empty, texts.as_ref(), lang);
+        let Some(picked) = picked else {
+            return Ok(Page::new(Vec::new(), 0).notes(shown(false)));
         };
         let own = self.section.own;
         let around = Around {
@@ -989,7 +1046,7 @@ impl ListSource for Objects {
         };
         let (read, tally) = tokio::try_join!(
             self.reader
-                .sheet(call.db(), &gate, self.section.reads(), &asked),
+                .sheet(call.db(), &gate, self.section.reads(), &picked),
             async {
                 match own {
                     Some(own) => own.tally(around).await,
@@ -997,8 +1054,6 @@ impl ListSource for Objects {
                 }
             },
         )?;
-        let texts = call.require::<dyn Texts>()?;
-        let lang = call.principal().lang.as_str();
         let Found { sheet, missed } = match read {
             Ok(found) => found,
             Err(refusal) => {
@@ -1021,8 +1076,13 @@ impl ListSource for Objects {
         let Chosen {
             lines: found,
             hidden,
-        } = chosen(&sheet, query, &spec.search, columns, wording)?;
+        } = chosen(&sheet, query, &spec.search, columns, &showing, wording)?;
         let is_narrowed = !query.search.trim().is_empty() || !query.filters.is_empty();
+        let is_empty = found.is_empty()
+            && !is_narrowed
+            && missed.is_empty()
+            && !sheet.cut
+            && sheet.closed.is_empty();
         let is_failed = missed.iter().any(|one| !one.refusal.is_chosen());
         let notice = missed
             .first()
@@ -1057,7 +1117,7 @@ impl ListSource for Objects {
         let left_out = [
             sheet.cut.then(|| {
                 let spread =
-                    entries(self.section.kinds).find_map(|entry| gate.spread(entry, &asked));
+                    entries(self.section.kinds).find_map(|entry| gate.spread(entry, &picked.names));
                 let is_wide = spread.is_some();
                 let key = own.map_or_else(|| cut(is_wide), |own| own.cut(is_wide));
                 (key, json!({ "limit": sheet.among(spread.as_ref()) }))
@@ -1069,6 +1129,7 @@ impl ListSource for Objects {
                 .text(lang, key, &params)
                 .unwrap_or_else(|| key.to_owned())
         });
+        let left_out = left_out.chain(shown(is_empty));
         if found.is_empty() {
             notes.extend(left_out);
         } else {
@@ -1140,6 +1201,10 @@ fn unread(lines: &[Line], texts: &dyn Texts, lang: &str) -> Option<String> {
     Some(told.unwrap_or_else(|| UNREAD.to_owned()))
 }
 
+fn is_placed(section: &Section) -> bool {
+    entries(section.kinds).any(|entry| entry.namespaced)
+}
+
 pub(crate) fn plain(own: &OwnColumn) -> Column {
     if let Some(standing) = own.standing {
         return standing.column(own.key);
@@ -1164,8 +1229,8 @@ pub(crate) fn listed(
 ) -> FunctionDef {
     let entity = section.entity();
     let entries = || section.kinds.iter().filter_map(|kind| catalog::by_id(kind));
-    let is_placed = entries().any(|entry| entry.namespaced);
-    let namespace = is_placed.then_some(NAMESPACE);
+    let namespace = is_placed(section).then_some(NAMESPACE);
+    let narrowed = namespace.map(|_| NAMESPACES_PARAM);
     let kind = section.is_mixed().then_some(KIND);
     let searched: Vec<&str> = match section.own {
         Some(own) => own.search().to_vec(),
@@ -1183,7 +1248,7 @@ pub(crate) fn listed(
     let (first, others): (Vec<&OwnColumn>, Vec<&OwnColumn>) =
         section.columns.iter().partition(|own| own.key == STATUS);
     let mut screen = List::new(&format!("{}.title", section.function))
-        .scope([CLUSTER_PARAM])
+        .scope([CLUSTER_PARAM].into_iter().chain(narrowed))
         .search(
             [NAME]
                 .into_iter()
@@ -1205,6 +1270,7 @@ pub(crate) fn listed(
             Column::new(namespace, ColumnType::Text)
                 .sortable()
                 .filter_remote(namespaces::OPTIONS)
+                .filter_unless(CLUSTER_PARAM)
                 .pinned(ANYWHERE),
         );
     }

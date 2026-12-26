@@ -7,10 +7,11 @@ use keel::sdk::sea_orm::{
 };
 use keel::sdk::system::Texts;
 
-use crate::api::{CLUSTER_PARAM, scoped_cluster};
+use crate::api::{CLUSTER_PARAM, NAMESPACES_PARAM, scoped_cluster};
 use crate::object_list::{ANYWHERE, SYSTEM};
 use crate::object_place::chosen_cluster;
 use crate::search::searched;
+use crate::showing::Showing;
 use crate::workload_actions::{RESTART, SCALE};
 use crate::workload_page::GET;
 use crate::{cluster, snapshot, workload};
@@ -124,6 +125,7 @@ impl ListSource for Workloads {
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
         let mut select = workload::Entity::find();
         let scope = &call.params().scope;
+        let showing = Showing::of_scope(scope)?;
         let cluster = match self.kind {
             Some(kind) => {
                 select = select.filter(workload::Column::Kind.eq(kind));
@@ -132,13 +134,17 @@ impl ListSource for Workloads {
             None => scoped_cluster(scope),
         };
         select = select.filter(readable(call.db(), cluster.as_deref()).await?);
-        if let Some(cluster) = cluster {
-            select = select.filter(workload::Column::ClusterId.eq(cluster));
+        if let Some(cluster) = &cluster {
+            select = select.filter(workload::Column::ClusterId.eq(cluster.as_str()));
+        }
+        if let Some(named) = snapshot::inside(&showing.scope(), workload::Column::Namespace) {
+            select = select.filter(named);
         }
         let (select, spec) = searched(select, call, spec, self.entity, &STATUSES)?;
         let spec = &spec;
         let filters = &call.params().filters;
-        let (page, hidden) = if filters.iter().any(|filter| filter.key == NAMESPACE) {
+        let is_asked = filters.iter().any(|filter| filter.key == NAMESPACE);
+        let (page, hidden) = if is_asked || !showing.hides_system() {
             (fetch_page(select, call, spec).await?, 0)
         } else {
             let of_system = |is_system: bool| {
@@ -191,12 +197,24 @@ impl ListSource for Workloads {
             footer: page.footer,
             notice: page.notice,
         };
-        if hidden == 0 {
+        let is_plain = call.params().search.trim().is_empty() && filters.is_empty();
+        let told = if hidden > 0 {
+            texts
+                .text(lang, SYSTEM, &json!({ "count": hidden }))
+                .or_else(|| Some(SYSTEM.to_owned()))
+        } else {
+            let is_empty = shown.total == 0 && is_plain;
+            let named = cluster.as_deref().filter(|_| showing.names().is_some());
+            match named {
+                Some(cluster) => snapshot::one(call.db(), cluster)
+                    .await?
+                    .and_then(|row| row.told(&showing, is_empty, texts.as_ref(), lang)),
+                None => None,
+            }
+        };
+        let Some(told) = told else {
             return Ok(shown);
-        }
-        let told = texts
-            .text(lang, SYSTEM, &json!({ "count": hidden }))
-            .unwrap_or_else(|| SYSTEM.to_owned());
+        };
         Ok(if shown.total == 0 {
             shown.notes(vec![told])
         } else {
@@ -245,7 +263,7 @@ fn listed(name: &'static str, entity: &'static str, kind: Option<&'static str>) 
     let scales = restarts && kind != Some(DAEMON_SET);
     let mixed = kind.is_none().then_some("kind");
     let mut screen = List::new(&format!("{name}.title"))
-        .scope([CLUSTER_PARAM])
+        .scope([CLUSTER_PARAM, NAMESPACES_PARAM])
         .search(
             ["name", "namespace", "image", "status"]
                 .into_iter()
@@ -280,6 +298,7 @@ fn listed(name: &'static str, entity: &'static str, kind: Option<&'static str>) 
         Column::new(NAMESPACE, ColumnType::Text)
             .sortable()
             .filter_remote("kube.workload.namespaces")
+            .filter_unless(CLUSTER_PARAM)
             .pinned(ANYWHERE),
     );
     if kind.is_none() {

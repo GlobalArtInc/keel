@@ -11,7 +11,7 @@ use keel_kube_client::{Cell, Error, Namespace, ObjectKind, Scaler, ScalerState};
 
 use crate::api::CLUSTER_PARAM;
 use crate::kinds::{OwnColumn, SECTIONS};
-use crate::object_list::{Asked, Cells, Lines, Own, READ, Reader, Reads};
+use crate::object_list::{Asked, Cells, Lines, Own, Picked, READ, Reader, Reads};
 use crate::object_page::RefusalView;
 use crate::object_place::{Gate, ObjectAddress, Refusal};
 use crate::pending_pods;
@@ -158,7 +158,7 @@ fn overview(reader: Reader) -> FunctionDef {
             async move {
                 let cluster = call.params().cluster;
                 let gate = Gate::read(call.db(), cluster).await?;
-                let everywhere = BTreeSet::new();
+                let everywhere = Picked::default();
                 let read = |reads: Reads| {
                     let sheet = reader.sheet(call.db(), &gate, reads, &everywhere);
                     async move { Ok::<Loaded, KeelError>(sheet.await?.map(|found| found.sheet)) }

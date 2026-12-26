@@ -365,6 +365,11 @@ async fn boot_gives_the_section_its_switcher_and_scoped_entries_in_branches() {
             "label": "kube.menu.cluster",
             "func": "kube.cluster.options",
             "param": "cluster",
+            "narrow": {
+                "label": "kube.menu.namespaces",
+                "func": "kube.namespace.options",
+                "param": "namespaces",
+            },
             "all": { "func": "kube.cluster.list", "label": "kube.menu.all_clusters" },
             "edit": { "func": "kube.cluster.edit", "label": "kube.menu.edit_cluster" },
             "create": { "func": "kube.cluster.create", "label": "kube.menu.connect_cluster" },
@@ -398,6 +403,21 @@ async fn boot_gives_the_section_its_switcher_and_scoped_entries_in_branches() {
         ])
     );
     assert!(entries.iter().all(|entry| entry["scoped"] == json!(true)));
+    for (function, is_narrowed) in [
+        ("kube.pod.list", true),
+        ("kube.event.list", true),
+        ("kube.workload.list", true),
+        ("kube.trigger_authentication.list", true),
+        ("kube.node.list", false),
+        ("kube.namespace.list", false),
+        ("kube.cluster_role.list", false),
+    ] {
+        let entry = entries
+            .iter()
+            .find(|entry| entry["func"] == json!(function))
+            .expect("the entry");
+        assert_eq!(entry["narrowed"] == json!(true), is_narrowed, "{function}");
+    }
     let entries: Vec<[&Value; 2]> = entries
         .iter()
         .map(|entry| [&entry["path"], &entry["func"]])

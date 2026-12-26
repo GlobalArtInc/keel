@@ -22,6 +22,7 @@ mod reads;
 mod rights;
 mod secrets;
 mod services;
+mod showing;
 mod support;
 mod workload;
 mod yaml;

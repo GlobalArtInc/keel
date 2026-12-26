@@ -3,11 +3,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use keel::prelude::*;
 use keel::sdk::sea_orm::sea_query::SimpleExpr;
 use keel::sdk::sea_orm::{ColumnTrait, Condition, ConnectionTrait, EntityTrait, QuerySelect};
+use keel::sdk::system::Texts;
 use keel_kube_client::{Kind as WorkloadKind, Namespace, Scope};
 use sha2::{Digest as _, Sha256};
 
 use crate::access::Granted;
 use crate::poll::Place;
+use crate::showing::Showing;
 use crate::{cluster, workload};
 
 pub struct Snapshot(cluster::Model);
@@ -20,11 +22,26 @@ pub async fn all(db: &Db) -> Result<BTreeMap<String, Snapshot>> {
         .collect())
 }
 
+pub async fn one(db: &Db, id: &str) -> Result<Option<Snapshot>> {
+    let row = cluster::Entity::find_by_id(id).one(db).await?;
+    Ok(row.map(Snapshot))
+}
+
 impl Snapshot {
     pub fn reading(&self) -> Option<Scope> {
         Granted::stored(&self.0)
             .ok()
             .map(|granted| granted.placed())
+    }
+
+    pub fn told(
+        &self,
+        showing: &Showing,
+        is_empty: bool,
+        texts: &dyn Texts,
+        lang: &str,
+    ) -> Option<String> {
+        showing.told(&self.0, is_empty, texts, lang)
     }
 
     pub async fn holds<C: ConnectionTrait>(&self, tx: &C) -> Result<bool> {

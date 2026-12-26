@@ -363,8 +363,20 @@ kept, and a snapshot that lacks a kind for a refusal, a namespace that did not o
 Flux lives 5 seconds. Up to 20 chosen namespaces are read alone, unless a whole snapshot is at hand;
 more of them are picked from a list of the whole cluster if the account may read it; without a
 choice the namespaces `kube-*` are left out, and the list says how many rows that pass its search
-and filters are hidden so. The Namespace filter, and the Type filter of Events, stay in sight above
-the list.
+and filters are hidden so. The Type filter of Events stays in sight above the list.
+
+Which namespaces a list shows is chosen in the menu, beside the cluster, and comes in
+`scope.namespaces` (`showing.rs`): without it everything but `kube-*`, `*` for everything, else up
+to 50 names divided by commas. The value comes from an address, so an empty name, a repeat, a name
+that is not one and a value without `scope.cluster` are refused as errors of the field. The showing
+only narrows what is read, which only narrows the rights: a name outside either is not asked for,
+and when none is left the list says so as it does for a filter. Under the list stands how many of
+the namespaces that are read are shown, and an empty one says where nothing is. A name that is gone
+from the cluster stays in the choice. The Namespace filter is offered only where no cluster is
+chosen; the functions still take it and show what both of them name. Kinds without a namespace are
+not touched: the sections that have no other kind do not take the parameter, and in a section of
+several kinds they stay in sight. An event is shown when both the namespace it lies in and the one
+of its object are chosen, so an event about a node is seen with `default`.
 
 The search looks through the whole snapshot, not the page: at the name, the namespace, the columns of
 text, the kind in a section of several kinds and the state. A state is found by the word its column
@@ -398,7 +410,7 @@ table, unless rows of the namespaces `kube-*` are hidden, or every kind that is 
 stay. The column Kind holds the name the API gives the kind and can be filtered. A kind the cluster
 does not serve is not mentioned while another one is shown. The kinds are read one after another,
 and one that hangs takes only its share of the time. A kind without a namespace is not read while
-namespaces are chosen.
+the Namespace filter names one.
 
 One gate, `object_place.rs`, stands before every list and object of a cluster. It reads the stored
 rights on every call, asks the cluster nothing and refuses for eight reasons, each with its own
@@ -712,7 +724,8 @@ All clusters are in one list, and one that does not answer does not hinder the o
 The read functions are `kube.cluster.list`, `kube.cluster.options`, `kube.cluster.overview`,
 `kube.cluster.load`, `kube.workload.list` and `kube.release.list`. Lists can be searched, sorted and
 filtered by cluster, namespace, type, state and manager; system namespaces are left out by default,
-and the lists of workloads say how many rows are hidden so. The lists of the sections and
+of the releases only when a cluster is chosen, and the lists of workloads and releases say how many
+rows are hidden so. They take `scope.namespaces` with `scope.cluster`. The lists of the sections and
 `kube.namespace.options` read one cluster, the one in `scope.cluster`: a call without it is refused,
 and an id that names no cluster gives nothing. `kube.namespace.options` gives up to 1000 names, each
 with a hint of how many pods it has and a tag on `kube-*`, and `total`, the hint from the snapshot
@@ -740,8 +753,8 @@ same reason.
 
 The general menu has one item, Kubernetes, which opens a menu of its own
 ([05-modules.md](05-modules.md)). On top of it stands the choice of the cluster, with the links to all
-clusters, to editing the chosen one and to connecting one; the list of clusters has no entry of its
-own. The entries are Overview, Nodes, Namespaces, Events
+clusters, to editing the chosen one and to connecting one, and the choice of the namespaces to show
+out of `kube.namespace.options`; the list of clusters has no entry of its own. The entries are Overview, Nodes, Namespaces, Events
 and the branches of the table below. Each entry takes the chosen
 cluster as `cluster`. A list keeps to it, and with an id that names no cluster it is empty, not an error.
 

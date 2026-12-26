@@ -1,0 +1,238 @@
+use keel::prelude::*;
+use keel_testkit::{Harness, Who, tokio};
+
+use crate::fake::{Answer, Fake, Seen};
+use crate::object_yaml::key;
+use crate::objects::{paths, row, rows, table, words};
+use crate::support::{PRODUCTION, attach, data, execute, names, seeded};
+
+const CONFIG_MAPS: &str = "kube.config_map.list";
+const LISTED: &str = "/api/v1/configmaps";
+const WORKLOADS: &str = "kube.workload.list";
+const RELEASES: &str = "kube.release.list";
+const EVENTS: &str = "kube.event.list";
+const TRIGGERS: &str = "kube.trigger_authentication.list";
+
+async fn shown(harness: &Harness, function: &str, namespaces: &str, mut params: Value) -> Value {
+    params["scope"] = json!({ "cluster": PRODUCTION, "namespaces": namespaces });
+    data(&harness.call(Who::Admin, function, params).await).clone()
+}
+
+fn first(count: usize) -> String {
+    let names: Vec<String> = (0..count).map(|number| format!("n{number:02}")).collect();
+    names.join(",")
+}
+
+fn maps(seen: &Seen) -> Answer {
+    let own = |place: &str| row(place, &format!("of-{place}"), json!([1]));
+    let found = match seen.path.split('/').nth(4) {
+        None if seen.path == LISTED => ["n00", "n19", "n30", "kube-system"].map(own).to_vec(),
+        Some(place @ ("n00" | "n19" | "shop")) => vec![own(place)],
+        Some(_) => Vec::new(),
+        None => return Answer::Json(404, json!({ "message": "not found" })),
+    };
+    table(&["Data"], &found, "")
+}
+
+#[tokio::test]
+async fn up_to_twenty_names_are_read_one_by_one_and_more_of_them_from_the_whole_cluster() {
+    let fake = Fake::start(maps);
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+    execute(&harness, "UPDATE kube_cluster SET namespaces_read = 24").await;
+    let footer = |count: usize| {
+        let params = json!({ "count": count, "total": 24 });
+        json!(words(&harness, "kube.object.showing.count_of", &params))
+    };
+
+    let twenty = shown(&harness, CONFIG_MAPS, &first(20), json!({})).await;
+    assert_eq!(names(rows(&twenty)), ["of-n00", "of-n19"]);
+    assert_eq!(twenty["footer"], footer(20));
+    let asked = paths(&fake);
+    assert_eq!(asked.len(), 20, "{asked:?}");
+    assert!(!asked.iter().any(|path| path == LISTED));
+
+    let more = shown(&harness, CONFIG_MAPS, &first(21), json!({})).await;
+    assert_eq!(more["data"], twenty["data"]);
+    assert_eq!(more["footer"], footer(21));
+    assert_eq!(fake.seen().len(), 21, "one request for all of them");
+
+    let system = shown(&harness, CONFIG_MAPS, "kube-system,n30", json!({})).await;
+    assert_eq!(names(rows(&system)), ["of-kube-system", "of-n30"]);
+    let all = shown(&harness, CONFIG_MAPS, "*", json!({})).await;
+    assert_eq!((&all["total"], &all["footer"]), (&json!(4), &Value::Null));
+    assert_eq!(fake.seen().len(), 21, "from the reading of all of them");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_showing_stays_within_the_rights_and_the_filter_and_says_where_nothing_is() {
+    let fake = Fake::start(maps);
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "[\"data\", \"shop\"]").await;
+
+    let one = shown(&harness, CONFIG_MAPS, "n00,shop", json!({})).await;
+    assert_eq!(names(rows(&one)), ["of-shop"]);
+    let count = words(
+        &harness,
+        "kube.object.showing.count",
+        &json!({ "count": 1 }),
+    );
+    assert_eq!(one["footer"], json!(count));
+    let foreign = shown(&harness, CONFIG_MAPS, "n00", json!({})).await;
+    let title = words(&harness, "kube.object.refusal.outside.title", &json!({}));
+    assert_eq!(foreign["notice"]["title"], json!(title));
+
+    let filter = json!({ "filters": [{ "key": "namespace", "value": "shop" }] });
+    let apart = shown(&harness, CONFIG_MAPS, "data", filter.clone()).await;
+    assert_eq!(
+        (&apart["total"], &apart["notice"]),
+        (&json!(0), &Value::Null)
+    );
+    assert_eq!(paths(&fake), ["/api/v1/namespaces/shop/configmaps"]);
+    let both = shown(&harness, CONFIG_MAPS, "data,shop", filter).await;
+    assert_eq!(names(rows(&both)), ["of-shop"]);
+
+    let empty = shown(&harness, CONFIG_MAPS, "data", json!({})).await;
+    let nothing = words(
+        &harness,
+        "kube.object.showing.nothing",
+        &json!({ "name": "data" }),
+    );
+    assert_eq!(empty["notes"], json!([nothing]));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_kind_without_a_namespace_stays_beside_the_chosen_ones() {
+    let fake = Fake::start(|seen| match seen.path.as_str() {
+        "/apis/keda.sh/v1alpha1/namespaces/shop/triggerauthentications" => {
+            table(&["Name"], &[row("shop", "own", json!(["own"]))], "")
+        }
+        "/apis/keda.sh/v1alpha1/clustertriggerauthentications" => {
+            table(&["Name"], &[row("", "common", json!(["common"]))], "")
+        }
+        _ => Answer::Json(404, json!({ "message": "not found" })),
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+
+    let page = shown(&harness, TRIGGERS, "shop", json!({})).await;
+    assert_eq!(names(rows(&page)), ["common", "own"]);
+    let filter = json!({ "filters": [{ "key": "namespace", "value": "shop" }] });
+    let page = shown(&harness, TRIGGERS, "shop", filter).await;
+    assert_eq!(names(rows(&page)), ["own"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_event_of_a_node_is_shown_with_the_namespace_it_lies_in() {
+    let event = |home: &str, about: Value| {
+        json!({
+            "metadata": { "name": format!("e-{home}"), "namespace": home, "uid": format!("u-{home}") },
+            "involvedObject": about, "type": "Normal", "reason": format!("In-{home}"),
+            "lastTimestamp": "2026-12-25T16:10:00Z",
+        })
+    };
+    let fake = Fake::start(move |seen| {
+        let node = event("default", json!({ "kind": "Node", "name": "eu-1" }));
+        let pod = event(
+            "shop",
+            json!({ "kind": "Pod", "name": "web", "namespace": "shop" }),
+        );
+        let found = match seen.path.as_str() {
+            "/api/v1/events" => json!([node, pod]),
+            "/api/v1/namespaces/default/events" => json!([node]),
+            "/api/v1/namespaces/shop/events" => json!([pod]),
+            _ => json!([]),
+        };
+        Answer::Json(200, json!({ "items": found }))
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+
+    let wide = first(20);
+    for (chosen, expected) in [
+        ("shop".to_owned(), vec!["In-shop"]),
+        (format!("{wide},shop"), vec!["In-shop"]),
+        ("default,shop".to_owned(), vec!["In-default", "In-shop"]),
+        (
+            format!("{wide},default,shop"),
+            vec!["In-default", "In-shop"],
+        ),
+    ] {
+        let sort = json!({ "sort": { "key": "reason", "dir": "asc" } });
+        let page = shown(&harness, EVENTS, &chosen, sort).await;
+        let reasons: Vec<&Value> = rows(&page).iter().map(|row| &row["reason"]).collect();
+        assert_eq!(json!(reasons), json!(expected), "{chosen}");
+        assert!(rows(&page).iter().all(|row| row["home"].is_null()));
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn stored_workloads_and_releases_keep_to_the_showing() {
+    let harness = seeded().await;
+    execute(
+        &harness,
+        &format!(
+            "INSERT INTO kube_release (id, cluster_id, namespace, name, chart, chart_version, revision, status,
+                                       seen_at)
+             VALUES ('00000000000000000000000022', '{PRODUCTION}', 'kube-system', 'cilium', 'cilium', '1.18.0', 1,
+                     'deployed', now())"
+        ),
+    )
+    .await;
+    for (function, chosen, expected) in [
+        (WORKLOADS, "shop", vec!["checkout"]),
+        (WORKLOADS, "kube-system", vec!["kube-proxy"]),
+        (WORKLOADS, "*", vec!["checkout", "kube-proxy"]),
+        ("kube.daemon_set.list", "*", vec!["kube-proxy"]),
+        (RELEASES, "ingress", vec!["traefik"]),
+        (RELEASES, "kube-system", vec!["cilium"]),
+        (RELEASES, "*", vec!["cilium", "traefik"]),
+    ] {
+        let page = shown(&harness, function, chosen, json!({})).await;
+        assert_eq!(names(rows(&page)), expected, "{function} {chosen}");
+    }
+
+    let two = json!({ "names": "billing", "last": "data" });
+    let nothing = words(&harness, "kube.object.showing.nothing_and", &two);
+    let page = shown(&harness, WORKLOADS, "billing,data", json!({})).await;
+    assert_eq!(page["notes"], json!([nothing]));
+
+    let hidden = words(&harness, "kube.object.system", &json!({ "count": 1 }));
+    let ordinary = json!({ "scope": { "cluster": PRODUCTION } });
+    let reply = harness.call(Who::Admin, RELEASES, ordinary).await;
+    assert_eq!(names(rows(data(&reply))), ["traefik"]);
+    assert_eq!(data(&reply)["footer"], json!(hidden));
+    let reply = harness.call(Who::Admin, RELEASES, json!({})).await;
+    assert_eq!(names(rows(data(&reply))), ["cilium", "traefik"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_crooked_showing_and_one_without_a_cluster_are_refused() {
+    let harness = seeded().await;
+    for function in [CONFIG_MAPS, WORKLOADS, RELEASES] {
+        for (scope, field) in [
+            (
+                json!({ "cluster": PRODUCTION, "namespaces": "shop,shop" }),
+                "scope.namespaces",
+            ),
+            (json!({ "namespaces": "shop" }), "scope.cluster"),
+        ] {
+            let params = json!({ "scope": scope });
+            let reply = harness.call(Who::Admin, function, params).await;
+            let expected = match field {
+                "scope.cluster" => "kube.object.error.cluster",
+                _ => "kube.object.error.namespaces",
+            };
+            assert_eq!(key(&reply), expected, "{function}");
+            let refused = reply.error().and_then(|error| error.fields.first());
+            let path = refused.map(|refused| refused.path.as_str());
+            assert_eq!(path, Some(field), "{function}");
+        }
+    }
+    harness.finish().await;
+}

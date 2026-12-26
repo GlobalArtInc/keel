@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use keel::prelude::*;
@@ -9,7 +9,7 @@ use keel_kube_client::status::PodStatus;
 use keel_kube_client::{Cell, Error, NodeEntry, NodeStatus, NodeUsage, Scope, Shape};
 
 use crate::kinds::{OwnColumn, SECTIONS, told};
-use crate::object_list::{Around, Asked, Cells, Lines, Own, Reads, Tally, plain, table};
+use crate::object_list::{Around, Asked, Cells, Lines, Own, Picked, Reads, Tally, plain, table};
 use crate::pod_list;
 use crate::snapshots::{Line, Sheet};
 use crate::workload_page::within;
@@ -142,7 +142,7 @@ impl Own for Nodes {
         let is_whole = matches!(gate.reading(), Ok(Scope::All));
         let read = async {
             if is_whole {
-                let everywhere = BTreeSet::new();
+                let everywhere = Picked::default();
                 reader.sheet(db, gate, pods.reads(), &everywhere).await
             } else {
                 reader.whole(db, gate, CROWD).await

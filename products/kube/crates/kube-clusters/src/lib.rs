@@ -40,6 +40,7 @@ mod search;
 mod secrets;
 mod served;
 mod service_list;
+mod showing;
 mod snapshot;
 mod snapshots;
 mod standing;
@@ -139,6 +140,11 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .own_menu()
                 .switcher(
                     MenuSwitcher::new("kube.menu.cluster", clusters::OPTIONS, api::CLUSTER_PARAM)
+                        .narrow(
+                            "kube.menu.namespaces",
+                            namespaces::OPTIONS,
+                            api::NAMESPACES_PARAM,
+                        )
                         .all(clusters::LIST, "kube.menu.all_clusters")
                         .edit(edit::EDIT, "kube.menu.edit_cluster")
                         .create(connect::CREATE, "kube.menu.connect_cluster"),
