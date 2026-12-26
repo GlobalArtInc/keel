@@ -9,7 +9,7 @@ use futures::future::BoxFuture;
 use reqwest::dns::{self, Addrs, Resolve, Resolving};
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use reqwest::redirect::Policy;
-use reqwest::{Method, Response, StatusCode, Url};
+use reqwest::{ClientBuilder, Method, Response, StatusCode, Url};
 use rustls::ClientConfig;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -33,7 +33,7 @@ const VERSION_TWO: &str = "registry/2";
 const DIGEST: &str = "docker-content-digest";
 const DIGEST_SCHEME: &str = "sha256:";
 const DIGEST_DIGITS: usize = 64;
-const ANY: &str = "*/*";
+pub(crate) const ANY: &str = "*/*";
 const JSON: &str = "application/json";
 const MANIFESTS: &str = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
 
@@ -281,6 +281,15 @@ impl Client {
     }
 
     async fn line(&self, name: &str, port: u16) -> Result<Line, Fault> {
+        let places = self.places(name, port).await?;
+        let http = self
+            .http(places)
+            .build()
+            .map_err(|error| tls::fault(&error))?;
+        Ok(Line(http))
+    }
+
+    pub(crate) async fn places(&self, name: &str, port: u16) -> Result<Vec<IpAddr>, Fault> {
         if address::is_local_name(name) {
             return Err(Fault::Forbidden);
         }
@@ -296,7 +305,11 @@ impl Client {
         if places.iter().any(|place| (self.closed)(*place)) {
             return Err(Fault::Forbidden);
         }
-        let http = reqwest::Client::builder()
+        Ok(places)
+    }
+
+    pub(crate) fn http(&self, places: Vec<IpAddr>) -> ClientBuilder {
+        reqwest::Client::builder()
             .user_agent(AGENT)
             .tls_backend_preconfigured(self.tls.clone())
             .https_only(true)
@@ -307,9 +320,6 @@ impl Client {
             .retry(reqwest::retry::never())
             .http1_only()
             .connect_timeout(self.limit / 2)
-            .build()
-            .map_err(|error| tls::fault(&error))?;
-        Ok(Line(http))
     }
 }
 
@@ -368,7 +378,7 @@ fn refused(login: Option<&Login>, told: bool) -> Fault {
     }
 }
 
-fn odd(status: StatusCode) -> Fault {
+pub(crate) fn odd(status: StatusCode) -> Fault {
     if status.is_server_error()
         || matches!(
             status,

@@ -17,6 +17,9 @@ use crate::tls;
 
 pub(super) const NAME: &str = "registry.example.com";
 pub(super) const AUTH: &str = "auth.example.com";
+pub(super) const INSIDE: &str = "inside.example.com";
+pub(super) const SPLIT: &str = "split.example.com";
+pub(super) const TRAP: &str = "trap.example.com";
 const HOLD: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug)]
@@ -136,6 +139,36 @@ impl Fake {
         limit: Duration,
         closed: fn(IpAddr) -> bool,
     ) -> Client {
+        let look_up: LookUp = Arc::new(move |_, _| {
+            let places = places.clone();
+            Box::pin(async move { Ok(places) })
+        });
+        Self::client_with(trusted, look_up, limit, closed)
+    }
+
+    pub(super) fn guarded_client(trusted: &[&Self]) -> Client {
+        let look_up: LookUp = Arc::new(|name: String, _| {
+            let places: &[&str] = match name.as_str() {
+                NAME | AUTH => &["127.0.0.1"],
+                INSIDE => &["10.0.0.7"],
+                SPLIT => &["198.51.100.7", "10.0.0.7"],
+                TRAP => &["198.51.100.7", "127.0.0.2"],
+                _ => &[],
+            };
+            let places: Vec<IpAddr> = places.iter().map(|place| place.parse().unwrap()).collect();
+            Box::pin(async move { Ok(places) })
+        });
+        Self::client_with(trusted, look_up, LIMIT, |place| {
+            place != IpAddr::V4(Ipv4Addr::LOCALHOST) && address::is_closed(place)
+        })
+    }
+
+    fn client_with(
+        trusted: &[&Self],
+        look_up: LookUp,
+        limit: Duration,
+        closed: fn(IpAddr) -> bool,
+    ) -> Client {
         let mut roots = RootCertStore::empty();
         for fake in trusted {
             roots.add(fake.issuer.der().clone()).unwrap();
@@ -146,10 +179,6 @@ impl Fake {
         )
         .build()
         .unwrap();
-        let look_up: LookUp = Arc::new(move |_, _| {
-            let places = places.clone();
-            Box::pin(async move { Ok(places) })
-        });
         Client::assembled(tls::config(verifier).unwrap(), limit, look_up, closed)
     }
 }

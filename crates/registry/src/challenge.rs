@@ -29,13 +29,7 @@ pub(crate) fn way(
     headers: &HeaderMap,
 ) -> Result<Way, Fault> {
     let mut fallback = Err(Fault::NotRegistry);
-    let offered = headers
-        .get_all(WWW_AUTHENTICATE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .filter(|value| value.len() <= HEADER_CAP)
-        .flat_map(challenges);
-    for challenge in offered {
+    for challenge in offered(headers) {
         if challenge.scheme.eq_ignore_ascii_case("basic") {
             fallback = Ok(Way::Basic);
         } else if challenge.scheme.eq_ignore_ascii_case("bearer") {
@@ -57,6 +51,26 @@ pub(crate) fn way(
         }
     }
     fallback
+}
+
+pub(crate) fn is_for_tokens(headers: &HeaderMap) -> bool {
+    let mut tokens = false;
+    for challenge in offered(headers) {
+        if challenge.scheme.eq_ignore_ascii_case("basic") {
+            return false;
+        }
+        tokens |= challenge.scheme.eq_ignore_ascii_case("bearer");
+    }
+    tokens
+}
+
+fn offered(headers: &HeaderMap) -> impl Iterator<Item = Challenge> {
+    headers
+        .get_all(WWW_AUTHENTICATE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .filter(|value| value.len() <= HEADER_CAP)
+        .flat_map(challenges)
 }
 
 fn entrusted(host: &Host, login_host: Option<&Host>, realm: &str) -> Result<Url, Refused> {
