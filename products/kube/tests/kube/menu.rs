@@ -4,6 +4,172 @@ use keel_testkit::{Harness, Who, tokio};
 use crate::support::{PRODUCTION, STAGING, data, execute, names, rows, seeded};
 
 const RELEASES: &str = "kube/resources/helm/releases";
+const ENTRIES: &[[&str; 2]] = &[
+    ["kube/resources/overview", "kube.cluster.overview"],
+    ["kube/resources/workloads/all", "kube.workload.list"],
+    ["kube/resources/workloads/pods", "kube.pod.list"],
+    [
+        "kube/resources/workloads/deployments",
+        "kube.deployment.list",
+    ],
+    [
+        "kube/resources/workloads/daemon-sets",
+        "kube.daemon_set.list",
+    ],
+    [
+        "kube/resources/workloads/stateful-sets",
+        "kube.stateful_set.list",
+    ],
+    [
+        "kube/resources/workloads/replica-sets",
+        "kube.replica_set.list",
+    ],
+    [
+        "kube/resources/workloads/replication-controllers",
+        "kube.replication_controller.list",
+    ],
+    ["kube/resources/workloads/jobs", "kube.job.list"],
+    ["kube/resources/workloads/cron-jobs", "kube.cron_job.list"],
+    ["kube/resources/config/config-maps", "kube.config_map.list"],
+    ["kube/resources/config/quotas", "kube.quota.list"],
+    ["kube/resources/config/limits", "kube.limit_range.list"],
+    ["kube/resources/config/autoscalers", "kube.autoscaler.list"],
+    [
+        "kube/resources/config/vertical-autoscalers",
+        "kube.vertical_autoscaler.list",
+    ],
+    [
+        "kube/resources/config/disruption-budgets",
+        "kube.disruption_budget.list",
+    ],
+    [
+        "kube/resources/config/priority-classes",
+        "kube.priority_class.list",
+    ],
+    [
+        "kube/resources/config/runtime-classes",
+        "kube.runtime_class.list",
+    ],
+    ["kube/resources/config/leases", "kube.lease.list"],
+    [
+        "kube/resources/config/mutating-webhooks",
+        "kube.mutating_webhook.list",
+    ],
+    [
+        "kube/resources/config/validating-webhooks",
+        "kube.validating_webhook.list",
+    ],
+    [
+        "kube/resources/config/admission-policies",
+        "kube.admission_policy.list",
+    ],
+    [
+        "kube/resources/autoscaling/scaled-objects",
+        "kube.scaled_object.list",
+    ],
+    [
+        "kube/resources/autoscaling/scaled-jobs",
+        "kube.scaled_job.list",
+    ],
+    [
+        "kube/resources/autoscaling/trigger-authentications",
+        "kube.trigger_authentication.list",
+    ],
+    ["kube/resources/network/services", "kube.service.list"],
+    [
+        "kube/resources/network/endpoint-slices",
+        "kube.endpoint.list",
+    ],
+    ["kube/resources/network/endpoints", "kube.endpoints.list"],
+    ["kube/resources/network/ingresses", "kube.ingress.list"],
+    [
+        "kube/resources/network/ingress-classes",
+        "kube.ingress_class.list",
+    ],
+    [
+        "kube/resources/network/policies",
+        "kube.network_policy.list",
+    ],
+    ["kube/resources/gateway/classes", "kube.gateway_class.list"],
+    ["kube/resources/gateway/gateways", "kube.gateway.list"],
+    ["kube/resources/gateway/http-routes", "kube.http_route.list"],
+    ["kube/resources/gateway/grpc-routes", "kube.grpc_route.list"],
+    ["kube/resources/gateway/tls-routes", "kube.tls_route.list"],
+    ["kube/resources/gateway/tcp-routes", "kube.tcp_route.list"],
+    ["kube/resources/gateway/udp-routes", "kube.udp_route.list"],
+    [
+        "kube/resources/gateway/listener-sets",
+        "kube.listener_set.list",
+    ],
+    [
+        "kube/resources/gateway/backend-tls-policies",
+        "kube.backend_tls_policy.list",
+    ],
+    [
+        "kube/resources/gateway/reference-grants",
+        "kube.reference_grant.list",
+    ],
+    [
+        "kube/resources/storage/volume-claims",
+        "kube.volume_claim.list",
+    ],
+    ["kube/resources/storage/volumes", "kube.volume.list"],
+    [
+        "kube/resources/storage/storage-classes",
+        "kube.storage_class.list",
+    ],
+    [
+        "kube/resources/devices/resource-claims",
+        "kube.resource_claim.list",
+    ],
+    [
+        "kube/resources/devices/resource-claim-templates",
+        "kube.resource_claim_template.list",
+    ],
+    [
+        "kube/resources/devices/device-classes",
+        "kube.device_class.list",
+    ],
+    [
+        "kube/resources/devices/resource-slices",
+        "kube.resource_slice.list",
+    ],
+    [RELEASES, "kube.release.list"],
+    [
+        "kube/resources/flux/kustomizations",
+        "kube.kustomization.list",
+    ],
+    [
+        "kube/resources/flux/helm-releases",
+        "kube.helm_release.list",
+    ],
+    ["kube/resources/flux/sources", "kube.flux_source.list"],
+    [
+        "kube/resources/flux/image-automation",
+        "kube.image_automation.list",
+    ],
+    [
+        "kube/resources/flux/notifications",
+        "kube.notification.list",
+    ],
+    [
+        "kube/resources/access/service-accounts",
+        "kube.service_account.list",
+    ],
+    ["kube/resources/access/roles", "kube.role.list"],
+    [
+        "kube/resources/access/cluster-roles",
+        "kube.cluster_role.list",
+    ],
+    [
+        "kube/resources/access/role-bindings",
+        "kube.role_binding.list",
+    ],
+    [
+        "kube/resources/access/cluster-role-bindings",
+        "kube.cluster_role_binding.list",
+    ],
+];
 
 async fn choices(harness: &Harness) -> Vec<Value> {
     let reply = harness
@@ -153,8 +319,14 @@ async fn boot_gives_the_section_its_switcher_and_scoped_entries_in_branches() {
         json!([
             ["kube/resources/workloads", "boxes"],
             ["kube/resources/config", "sliders-horizontal"],
+            ["kube/resources/autoscaling", "chevrons-up-down"],
             ["kube/resources/network", "network"],
+            ["kube/resources/gateway", "globe"],
+            ["kube/resources/storage", "hard-drive"],
+            ["kube/resources/devices", "cpu"],
             ["kube/resources/helm", "package"],
+            ["kube/resources/flux", "git-branch"],
+            ["kube/resources/access", "shield"],
         ])
     );
     assert!(entries.iter().all(|entry| entry["scoped"] == json!(true)));
@@ -162,22 +334,7 @@ async fn boot_gives_the_section_its_switcher_and_scoped_entries_in_branches() {
         .iter()
         .map(|entry| [&entry["path"], &entry["func"]])
         .collect();
-    assert_eq!(
-        json!(entries),
-        json!([
-            ["kube/resources/overview", "kube.cluster.overview"],
-            ["kube/resources/workloads/all", "kube.workload.list"],
-            ["kube/resources/workloads/pods", "kube.pod.list"],
-            [
-                "kube/resources/workloads/deployments",
-                "kube.deployment.list"
-            ],
-            ["kube/resources/config/config-maps", "kube.config_map.list"],
-            ["kube/resources/network/services", "kube.service.list"],
-            ["kube/resources/network/ingresses", "kube.ingress.list"],
-            [RELEASES, "kube.release.list"],
-        ])
-    );
+    assert_eq!(json!(entries), json!(ENTRIES));
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }

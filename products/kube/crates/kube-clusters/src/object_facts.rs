@@ -367,6 +367,7 @@ impl ManagedView {
 }
 
 pub(crate) fn conditions(object: &Object) -> Vec<ConditionView> {
+    let has_keys = catalog::has_keys_in_messages(object.kind().group());
     parts(status_of(object), "/conditions")
         .take(PARTS_CAP)
         .filter_map(|condition| {
@@ -374,7 +375,7 @@ pub(crate) fn conditions(object: &Object) -> Vec<ConditionView> {
                 r#type: word(condition, "/type")?,
                 status: word(condition, "/status").unwrap_or_default(),
                 reason: word(condition, "/reason"),
-                message: phrase(condition, "/message"),
+                message: phrase(condition, "/message").filter(|_| !has_keys),
                 changed_at: moment(condition, "/lastTransitionTime"),
             })
         })

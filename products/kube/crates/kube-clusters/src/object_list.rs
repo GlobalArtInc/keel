@@ -5,12 +5,13 @@ use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::serde_json;
 use keel::sdk::system::Texts;
 use keel::sdk::tokio::time::{Instant, timeout};
 use keel::types::{Filter, FilterOp, FilterValue};
 use keel_kube_client::catalog::{self, Entry};
 use keel_kube_client::{
-    Cell, Client, Error, Namespace, ObjectKind, Row, Scope, Shape, Table, TableQuery,
+    Cell, Client, Error, Namespace, ObjectKind, Row, Scope, Shape, Table, TableQuery, shown_address,
 };
 
 use crate::api::{CLUSTER_PARAM, Stored};
@@ -27,11 +28,12 @@ const CUT: &str = "kube.object.cut";
 const MISSED: &str = "kube.object.missed";
 const NAME: &str = "name";
 const NAMESPACE: &str = "namespace";
+const KIND: &str = "kind";
 const CREATED_AT: &str = "createdAt";
 const STATUS: &str = "status";
 const OPEN: &str = "open";
 const REMOVE: &str = "delete";
-const NOTHING: &str = "<none>";
+const NOTHING: [&str; 3] = ["<none>", "<unset>", "N/A"];
 const WHOLE_NUMBERS: f64 = 9_007_199_254_740_992.0;
 const BESIDE: Duration = Duration::from_secs(1);
 
@@ -287,11 +289,34 @@ pub(crate) async fn table(asked: Asked<'_>) -> Result<Table, Error> {
 pub(crate) fn fitting(shape: Shape, cell: &Cell) -> Option<Cell> {
     match (shape, cell) {
         (Shape::Number, Cell::Number(_)) | (Shape::Flag, Cell::Flag(_)) => Some(cell.clone()),
-        (Shape::Text, Cell::Text(text)) if text == NOTHING => None,
+        (_, Cell::Text(text)) if NOTHING.contains(&text.as_str()) => None,
+        (Shape::Number, Cell::Text(text)) => {
+            let number: u32 = text.parse().ok()?;
+            Some(Cell::Number(f64::from(number)))
+        }
+        (Shape::Flag, Cell::Text(text)) => {
+            let flag = text.to_ascii_lowercase().parse().ok()?;
+            Some(Cell::Flag(flag))
+        }
+        (Shape::Words, Cell::Text(text)) => joined(text).map(Cell::Text),
+        (Shape::Address, Cell::Text(text)) => shown_address(text).map(Cell::Text),
         (Shape::Text, Cell::Text(_)) => Some(cell.clone()),
         (Shape::Text, Cell::Number(number)) => Some(Cell::Text(number.to_string())),
         (Shape::Text, Cell::Flag(flag)) => Some(Cell::Text(flag.to_string())),
-        (Shape::Number | Shape::Flag, _) => None,
+        (Shape::Number | Shape::Flag | Shape::Words | Shape::Address, _) => None,
+    }
+}
+
+fn joined(text: &str) -> Option<String> {
+    let words = serde_json::from_str::<Vec<String>>(text)
+        .map_or_else(|_| text.to_owned(), |words| words.join(", "));
+    (!words.is_empty()).then_some(words)
+}
+
+fn holds_text(shape: Shape) -> bool {
+    match shape {
+        Shape::Text | Shape::Words | Shape::Address => true,
+        Shape::Number | Shape::Flag => false,
     }
 }
 
@@ -310,6 +335,7 @@ fn shown(cell: &Cell) -> Value {
 enum Field {
     Name,
     Namespace,
+    Kind,
     CreatedAt,
     Own(usize),
 }
@@ -319,6 +345,7 @@ impl Field {
         match key {
             NAME => Some(Self::Name),
             NAMESPACE => Some(Self::Namespace),
+            KIND => Some(Self::Kind),
             CREATED_AT => Some(Self::CreatedAt),
             key => columns.iter().position(|own| own.key == key).map(Self::Own),
         }
@@ -366,6 +393,7 @@ impl Line {
         match field {
             Field::Name => Some(&self.name),
             Field::Namespace => self.namespace.as_ref().map(Namespace::as_str),
+            Field::Kind => Some(self.kind.kind),
             Field::CreatedAt => None,
             Field::Own(place) => match self.cell(place)? {
                 Cell::Text(text) => Some(text),
@@ -387,7 +415,7 @@ impl Line {
                 Cell::Flag(flag) => Some(Rank::Number(f64::from(u8::from(*flag)))),
                 Cell::Text(_) => None,
             },
-            Field::Name | Field::Namespace => None,
+            Field::Name | Field::Namespace | Field::Kind => None,
         }
     }
 
@@ -411,9 +439,9 @@ impl<'q> Sieve<'q> {
         };
         let field = Field::of(&filter.key, columns)
             .filter(|field| match field {
-                Field::Name | Field::Namespace => true,
+                Field::Name | Field::Namespace | Field::Kind => true,
                 Field::CreatedAt => false,
-                Field::Own(place) => columns[*place].shape == Shape::Text,
+                Field::Own(place) => holds_text(columns[*place].shape),
             })
             .ok_or_else(refused)?;
         let keeps = match filter.op {
@@ -607,6 +635,9 @@ impl ListSource for Objects {
             .take(size)
             .map(|(place, line)| {
                 let mut row = Listed::of(cluster, *place, line, columns);
+                if self.section.is_mixed() {
+                    row.cells.insert(KIND, json!(line.kind.kind));
+                }
                 if let Some(own) = self.section.own {
                     own.dress(&mut row.cells, texts.as_ref(), lang);
                 }
@@ -658,25 +689,22 @@ pub(crate) fn plain(own: &OwnColumn) -> Column {
     let kind = match own.shape {
         Shape::Number => ColumnType::Number,
         Shape::Flag => ColumnType::Boolean,
-        Shape::Text => ColumnType::Text,
+        Shape::Text | Shape::Words | Shape::Address => ColumnType::Text,
     };
     Column::new(own.key, kind).sortable()
 }
 
 pub(crate) fn list(section: &'static Section, reader: Reader) -> FunctionDef {
     let entity = section.entity();
-    let is_placed = section
-        .kinds
-        .iter()
-        .filter_map(|kind| catalog::by_id(kind))
-        .any(|entry| entry.namespaced);
+    let entries = || section.kinds.iter().filter_map(|kind| catalog::by_id(kind));
+    let is_placed = entries().any(|entry| entry.namespaced);
     let namespace = is_placed.then_some(NAMESPACE);
     let searched: Vec<&str> = match section.own {
         Some(own) => own.search().to_vec(),
         None => section
             .columns
             .iter()
-            .filter(|own| own.shape == Shape::Text)
+            .filter(|own| holds_text(own.shape))
             .map(|own| own.key)
             .collect(),
     };
@@ -698,6 +726,13 @@ pub(crate) fn list(section: &'static Section, reader: Reader) -> FunctionDef {
             Column::new(namespace, ColumnType::Text)
                 .sortable()
                 .filter_remote(namespaces::OPTIONS),
+        );
+    }
+    if section.is_mixed() {
+        screen = screen.column(
+            Column::new(KIND, ColumnType::Text)
+                .sortable()
+                .filter_options(entries().map(|entry| entry.kind)),
         );
     }
     for column in others.into_iter().filter_map(drawn) {
@@ -808,6 +843,38 @@ mod tests {
             .into_iter()
             .map(|(_, line)| format!("{}/{}", line.place().1.expect("a namespace"), line.name))
             .collect())
+    }
+
+    #[test]
+    fn a_printed_word_becomes_what_its_column_holds_or_nothing() {
+        let some = |text: &str| Some(Cell::Text(text.to_owned()));
+        for (shape, printed, expected) in [
+            (Shape::Flag, "True", Some(Cell::Flag(true))),
+            (Shape::Flag, "false", Some(Cell::Flag(false))),
+            (Shape::Flag, "Unknown", None),
+            (Shape::Number, "2", number(2.0)),
+            (Shape::Number, "<unset>", None),
+            (Shape::Number, "2 of 3", None),
+            (Shape::Text, "N/A", None),
+            (Shape::Text, "50%", some("50%")),
+            (
+                Shape::Words,
+                r#"["a.example.com","b.example.com"]"#,
+                some("a.example.com, b.example.com"),
+            ),
+            (Shape::Words, "[]", None),
+            (Shape::Words, r#"["cut.exam"#, some(r#"["cut.exam"#)),
+            (
+                Shape::Address,
+                "https://robot:hunter2@git.example.com/apps",
+                some("https://git.example.com/apps"),
+            ),
+            (Shape::Address, "file:///etc/passwd", None),
+        ] {
+            let cell = Cell::Text(printed.to_owned());
+            assert_eq!(fitting(shape, &cell), expected, "{shape:?} {printed}");
+        }
+        assert_eq!(fitting(Shape::Address, &Cell::Number(1.0)), None);
     }
 
     #[test]

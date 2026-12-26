@@ -608,6 +608,93 @@ async fn an_object_that_is_not_shown_says_why_and_a_secret_is_not_asked_for() {
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn the_page_of_a_receiver_or_a_provider_keeps_its_address_to_itself() {
+    let fake = Fake::start(|seen| {
+        let found = |value: Value| Answer::Json(200, value);
+        let version = "notification.toolkit.fluxcd.io/v1";
+        let message = format!("Receiver initialized for path: /hook/{VALUE}");
+        match seen.path.as_str() {
+            "/apis/notification.toolkit.fluxcd.io/v1/namespaces/shop/receivers/git" => {
+                found(json!({
+                    "apiVersion": version, "kind": "Receiver", "metadata": head("git", json!({})),
+                    "status": {
+                        "webhookPath": format!("/hook/{VALUE}"),
+                        "conditions": [{ "type": "Ready", "status": "True", "reason": "Succeeded",
+                                         "message": message }],
+                    },
+                }))
+            }
+            "/apis/notification.toolkit.fluxcd.io/v1/namespaces/shop/providers/chat" => {
+                found(json!({
+                    "apiVersion": version, "kind": "Provider", "metadata": head("chat", json!({})),
+                    "spec": { "type": "slack", "address": format!("https://chat.example.com/{VALUE}") },
+                }))
+            }
+            "/api/v1/namespaces/shop/events" if seen.query.contains("Receiver") => {
+                found(json!({ "items": [{
+                    "metadata": { "name": "e1", "namespace": "shop" },
+                    "involvedObject": { "apiVersion": version, "kind": "Receiver", "name": "git",
+                                        "uid": "u-git" },
+                    "reason": "Succeeded", "message": message,
+                }] }))
+            }
+            "/api/v1/namespaces/shop/events" => found(json!({ "items": [] })),
+            _ => Answer::Json(404, json!({ "message": "not found" })),
+        }
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+
+    let receiver = page(&harness, "receiver/shop/git").await;
+    let condition = &receiver["conditions"][0];
+    assert_eq!(
+        [&condition["reason"], &condition["message"]],
+        [&json!("Succeeded"), &Value::Null]
+    );
+    let event = &receiver["events"][0];
+    assert_eq!(
+        [&event["reason"], &event["message"]],
+        [&json!("Succeeded"), &json!("")]
+    );
+    let provider = page(&harness, "provider/shop/chat").await;
+    assert_eq!(
+        (&provider["kind"], &provider["refusal"]),
+        (&json!("Provider"), &Value::Null)
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_object_without_a_namespace_opens_even_when_namespaces_are_chosen() {
+    let fake = Fake::start(|seen| match seen.path.as_str() {
+        "/apis/scheduling.k8s.io/v1/priorityclasses/urgent" => Answer::Json(
+            200,
+            json!({
+                "apiVersion": "scheduling.k8s.io/v1", "kind": "PriorityClass", "value": 1000,
+                "metadata": { "name": "urgent", "uid": "u-urgent", "labels": { "team": "shop" } },
+            }),
+        ),
+        _ => Answer::Json(404, json!({ "message": "not found" })),
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "[\"shop\"]").await;
+
+    let shown = page(&harness, "priority_class//urgent").await;
+    assert_eq!(
+        shown["id"],
+        json!(address("priority_class//urgent/u-urgent"))
+    );
+    assert_eq!(
+        [&shown["kind"], &shown["namespace"], &shown["refusal"]],
+        [&json!("PriorityClass"), &Value::Null, &Value::Null]
+    );
+    assert_eq!(shown["labels"][0]["value"], json!("shop"));
+    let closed = page(&harness, "volume//disk-1").await;
+    assert_eq!(closed["refusal"]["reason"], json!("outside"));
+    harness.finish().await;
+}
+
 fn log_of(rest: &str) -> String {
     format!("/api/v1/x/kube/pod.log?id={}", address(rest))
 }

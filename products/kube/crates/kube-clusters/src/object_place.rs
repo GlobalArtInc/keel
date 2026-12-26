@@ -5,7 +5,7 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::serde_json::Map;
 use keel::sdk::system::Texts;
-use keel_kube_client::account::CustomKind;
+use keel_kube_client::account::{self, CustomKind};
 use keel_kube_client::catalog::{self, Entry};
 use keel_kube_client::{Error, Namespace, ObjectName, Scope};
 
@@ -21,7 +21,6 @@ const ADDRESS_CAP: usize = 512;
 const UID_CAP: usize = 128;
 const PLACES_CAP: usize = 20;
 const SECRET: &str = "secret";
-const SEEN_ANYWHERE: [&str; 4] = ["node", "namespace", "storage_class", "definition"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AddressKind {
@@ -67,7 +66,7 @@ impl AddressKind {
     }
 
     fn is_seen_anywhere(&self) -> bool {
-        matches!(self, Self::Known(entry) if SEEN_ANYWHERE.contains(&entry.id))
+        matches!(self, Self::Known(entry) if account::is_seen_from_namespaces(entry))
     }
 }
 
@@ -318,7 +317,7 @@ impl Gate {
             self.reading()?
         };
         match scope {
-            Scope::Named(_) if !kind.namespaced && !SEEN_ANYWHERE.contains(&kind.id) => {
+            Scope::Named(_) if !kind.namespaced && !account::is_seen_from_namespaces(kind) => {
                 Err(Refusal::Outside)
             }
             _ if !kind.namespaced => Ok(Scope::All),
@@ -547,6 +546,8 @@ mod tests {
             ("cluster_role//admin", Err(Refusal::Outside)),
             ("clusterbackups.example.com//all", Err(Refusal::Outside)),
             ("storage_class//fast", Ok(())),
+            ("priority_class//urgent", Ok(())),
+            ("volume//disk-1", Err(Refusal::Outside)),
         ] {
             assert_eq!(sees(&narrow, text), expected, "{text}");
             assert_eq!(sees(&gate("work", &["shop"]), text), Ok(()), "{text}");
