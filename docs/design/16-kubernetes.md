@@ -705,7 +705,8 @@ not written to the audit. A change of the host or the port asks for it
 again, and a change of the address, the login or the password forgets the ETag. A change of the
 address deletes the charts read from the former one in the same transaction.
 
-The address of an index is `https://`, without a login, a query or a fragment. The address of a
+The address of an index is `https://`, without a login, a query or a fragment. A path that starts with
+`//` is refused: it is a scheme typed twice, and a login may follow it. The address of a
 chart in a registry is `oci://`, the host and the path of the chart, without a login, a tag or a
 digest: a registry has no list of its charts that every registry gives. A login typed into it is refused
 with a word about the fields it belongs to, and the audit keeps the address without it. Loopback,

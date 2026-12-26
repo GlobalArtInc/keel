@@ -74,15 +74,19 @@ impl Address {
     }
 
     fn index(text: &str) -> Result<Self, Unfit> {
+        let odd = if text.contains('@') {
+            Unfit::Login
+        } else {
+            Unfit::Shape
+        };
         let Some(mut url) = Url::parse(text).ok().filter(|url| !url.cannot_be_a_base()) else {
-            return Err(if text.contains('@') {
-                Unfit::Login
-            } else {
-                Unfit::Shape
-            });
+            return Err(odd);
         };
         if !url.username().is_empty() || url.password().is_some() {
             return Err(Unfit::Login);
+        }
+        if url.path().starts_with("//") {
+            return Err(odd);
         }
         let is_plain = url.scheme() == "https"
             && url.has_host()
@@ -143,6 +147,8 @@ mod tests {
             "https://charts.example.com/#stable",
             "charts.example.com",
             "https://",
+            "https://https://charts.example.com",
+            "https://charts.example.com//stable",
         ] {
             assert_eq!(Address::parse(text), Err(Unfit::Shape), "{text}");
         }
@@ -152,6 +158,7 @@ mod tests {
             "http://ci:key@charts.example.com",
             "https:/ci:key@charts.example.com",
             "https://ci:k/y@charts.example.com",
+            "https://https://ci:key@charts.example.com",
             "ci:key@charts.example.com",
         ] {
             assert_eq!(Address::parse(text), Err(Unfit::Login), "{text}");

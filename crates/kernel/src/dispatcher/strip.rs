@@ -58,10 +58,12 @@ fn is_scheme(text: &str) -> bool {
 
 fn is_host(text: &str) -> bool {
     let start = text.rfind(']').map_or(0, |end| end + 1);
-    let (name, port) = text[start..]
-        .split_once(':')
-        .unwrap_or((&text[start..], ""));
-    (start > 0 || !name.is_empty()) && port.bytes().all(|sign| sign.is_ascii_digit())
+    let (name, port) = match text[start..].split_once(':') {
+        Some((name, port)) => (name, Some(port)),
+        None => (&text[start..], None),
+    };
+    let is_port = |port: &str| !port.is_empty() && port.bytes().all(|sign| sign.is_ascii_digit());
+    (start > 0 || !name.is_empty()) && port.is_none_or(is_port)
 }
 
 pub fn describes_row(result: &Value, key: &str) -> bool {
@@ -568,6 +570,9 @@ mod tests {
             ("https://a.org/x#key", "https://a.org/x#***"),
             ("https://ci:k/y@a.org", MASK),
             ("https:///ci:key@a.org", MASK),
+            ("https://https://ci:key@a.org", MASK),
+            ("https://ci:key@a.org:/x", MASK),
+            ("https://[::1]:/x", MASK),
             ("https:/ci:key@a.org", MASK),
             ("https:\\\\ci:key@a.org", MASK),
             ("https://\t/ci:key@a.org", MASK),
