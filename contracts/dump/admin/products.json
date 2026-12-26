@@ -35,7 +35,8 @@
     "enabledBy": "install",
     "modules": [
       "kube",
-      "kube_release"
+      "kube_release",
+      "kube_chart"
     ]
   },
   {

@@ -1,0 +1,106 @@
+{
+  "keel": 1,
+  "name": "kube.chart.repository.edit",
+  "module": "kube_chart",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "kube.chart.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "ChartRepositoryEdit",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "url": {
+        "type": "string",
+        "format": "uri",
+        "minLength": 1,
+        "maxLength": 2048,
+        "x-ui": {
+          "placeholder": "kube.chart.repository.placeholder.url",
+          "help": "kube.chart.repository.help.url"
+        }
+      },
+      "login": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 255,
+        "x-ui": {
+          "help": "kube.chart.repository.help.login"
+        }
+      },
+      "password": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "password",
+          "help": "kube.chart.repository.help.kept"
+        },
+        "maxLength": 16384
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "name",
+      "url"
+    ],
+    "$defs": {
+      "Secret": {
+        "type": "string",
+        "writeOnly": true
+      }
+    }
+  },
+  "result": {
+    "title": "ChartRepositorySaved",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "ui": {
+    "title": "kube.chart.repository.edit.title",
+    "read": "kube.chart.repository.get",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "name",
+          "url",
+          "login",
+          "password"
+        ]
+      }
+    ],
+    "submit": "kube.chart.repository.edit.submit"
+  }
+}

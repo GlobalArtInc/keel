@@ -1,0 +1,283 @@
+{
+  "keel": 1,
+  "name": "kube.chart.list",
+  "module": "kube_chart",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.chart.read"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_KubeChart",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeChart"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notice": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Notice"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "KubeChart": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "string"
+          },
+          "appVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repositoryId": {
+            "type": "string"
+          },
+          "installed": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "installedText": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "repositoryId"
+        ]
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "kube.chart.list.title",
+    "search": [
+      "name",
+      "description"
+    ],
+    "scope": [
+      "cluster"
+    ],
+    "columns": [
+      {
+        "key": "name",
+        "type": "link",
+        "to": {
+          "screen": "kube.chart.get",
+          "params": {
+            "id": "$id",
+            "cluster": "$screen.params.cluster"
+          }
+        },
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "state",
+        "type": "status",
+        "map": {
+          "deprecated": "warning"
+        },
+        "beside": true
+      },
+      {
+        "key": "description",
+        "type": "text"
+      },
+      {
+        "key": "version",
+        "type": "text"
+      },
+      {
+        "key": "appVersion",
+        "type": "text"
+      },
+      {
+        "key": "repositoryId",
+        "type": "text",
+        "filter": {
+          "remote": "kube.chart.repository.options"
+        }
+      },
+      {
+        "key": "installed",
+        "type": "status",
+        "map": {
+          "newest": "success",
+          "outdated": "warning",
+          "unknown": "neutral"
+        },
+        "text_from": "installedText"
+      },
+      {
+        "key": "changedAt",
+        "type": "datetime",
+        "sortable": true
+      }
+    ],
+    "actions": [
+      {
+        "id": "repository",
+        "role": "new",
+        "screen": "kube.chart.repository.create",
+        "icon": "plus",
+        "params": {
+          "cluster": "$screen.params.cluster"
+        }
+      }
+    ],
+    "empty": {
+      "title": "kube.chart.empty",
+      "action": "repository"
+    },
+    "invalidate_on": [
+      "kube.chart.*",
+      "kube.release.*",
+      "kube.cluster.*"
+    ]
+  }
+}

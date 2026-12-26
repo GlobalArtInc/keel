@@ -1,0 +1,276 @@
+{
+  "keel": 1,
+  "name": "kube.chart.get",
+  "module": "kube_chart",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.chart.read"
+  },
+  "key": "id",
+  "params": {
+    "title": "KubeChartPick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "cluster": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Id"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "KubeChartPage",
+    "type": "object",
+    "properties": {
+      "chart": {
+        "$ref": "#/$defs/KubeChartFacts"
+      },
+      "repository": {
+        "$ref": "#/$defs/KubeChartRepositoryName"
+      },
+      "versions": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeChartVersion"
+        }
+      },
+      "versionsCut": {
+        "type": "boolean"
+      },
+      "cluster": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/KubeChartCluster"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "refusal": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/KubeChartRefusal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "installed": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeChartInstalled"
+        }
+      },
+      "command": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "chart",
+      "repository",
+      "versions",
+      "versionsCut",
+      "installed",
+      "command"
+    ],
+    "$defs": {
+      "KubeChartFacts": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "string"
+          },
+          "appVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kubeVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "home": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deprecated": {
+            "type": "boolean"
+          },
+          "changedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "deprecated"
+        ]
+      },
+      "KubeChartRepositoryName": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "KubeChartVersion": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "appVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "releases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "version",
+          "releases"
+        ]
+      },
+      "KubeChartCluster": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "KubeChartRefusal": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "title",
+          "text"
+        ]
+      },
+      "KubeChartInstalled": {
+        "type": "object",
+        "properties": {
+          "release": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string"
+          },
+          "newest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "managedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "release",
+          "namespace",
+          "state"
+        ]
+      }
+    }
+  }
+}

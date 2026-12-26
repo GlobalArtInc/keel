@@ -1,0 +1,312 @@
+{
+  "keel": 1,
+  "name": "kube.chart.repository.list",
+  "module": "kube_chart",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.chart.read"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_ChartRepository",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ChartRepository"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notice": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Notice"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "ChartRepository": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "stateText": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "login": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "charts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "readAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state",
+          "kind",
+          "url",
+          "charts"
+        ]
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "kube.chart.repository.list.title",
+    "search": [
+      "name",
+      "url"
+    ],
+    "scope": [
+      "cluster"
+    ],
+    "columns": [
+      {
+        "key": "name",
+        "type": "link",
+        "to": {
+          "screen": "kube.chart.repository.edit",
+          "params": {
+            "id": "$id"
+          }
+        },
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "state",
+        "type": "status",
+        "sortable": true,
+        "map": {
+          "error": "danger",
+          "new": "neutral",
+          "ready": "success"
+        },
+        "filter": {
+          "options": [
+            "new",
+            "ready",
+            "error"
+          ]
+        },
+        "text_from": "stateText"
+      },
+      {
+        "key": "kind",
+        "type": "status",
+        "map": {
+          "index": "neutral",
+          "oci": "neutral"
+        },
+        "filter": {
+          "options": [
+            "index",
+            "oci"
+          ]
+        }
+      },
+      {
+        "key": "url",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "login",
+        "type": "text"
+      },
+      {
+        "key": "charts",
+        "type": "number",
+        "sortable": true
+      },
+      {
+        "key": "readAt",
+        "type": "datetime",
+        "sortable": true
+      }
+    ],
+    "actions": [
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "kube.chart.repository.create",
+        "icon": "plus",
+        "params": {
+          "cluster": "$screen.params.cluster"
+        }
+      },
+      {
+        "id": "refresh",
+        "role": "button",
+        "function": "kube.chart.repository.refresh",
+        "icon": "rotate-cw",
+        "params": {
+          "id": "$id"
+        }
+      },
+      {
+        "id": "edit",
+        "role": "edit",
+        "screen": "kube.chart.repository.edit",
+        "default": true,
+        "params": {
+          "id": "$id"
+        }
+      },
+      {
+        "id": "delete",
+        "role": "delete",
+        "function": "kube.chart.repository.delete",
+        "confirm": {
+          "destructive": true,
+          "items": "name"
+        }
+      }
+    ],
+    "row_actions": [
+      "refresh",
+      "edit",
+      "delete"
+    ],
+    "empty": {
+      "title": "kube.chart.repository.empty",
+      "action": "create"
+    },
+    "invalidate_on": [
+      "kube.chart.*"
+    ]
+  }
+}

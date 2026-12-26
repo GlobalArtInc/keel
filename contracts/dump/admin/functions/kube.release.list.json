@@ -82,13 +82,34 @@
           "name": {
             "type": "string"
           },
+          "status": {
+            "type": "string"
+          },
           "chart": {
             "type": "string"
           },
-          "chartVersion": {
+          "chartId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
             "type": "string"
           },
           "appVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "newVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "managedBy": {
             "type": [
               "string",
               "null"
@@ -98,18 +119,11 @@
             "type": "integer",
             "format": "int32"
           },
-          "status": {
-            "type": "string"
-          },
           "changedAt": {
             "type": [
               "string",
               "null"
             ],
-            "format": "date-time"
-          },
-          "seenAt": {
-            "type": "string",
             "format": "date-time"
           }
         },
@@ -118,11 +132,10 @@
           "clusterId",
           "namespace",
           "name",
-          "chart",
-          "chartVersion",
-          "revision",
           "status",
-          "seenAt"
+          "chart",
+          "version",
+          "revision"
         ]
       },
       "Notice": {
@@ -256,11 +269,42 @@
       {
         "key": "chart",
         "type": "text",
-        "sortable": true
+        "sortable": true,
+        "links": [
+          {
+            "when": {
+              "ne": [
+                "chartId",
+                null
+              ]
+            },
+            "screen": "kube.chart.get",
+            "params": {
+              "id": "$chartId",
+              "cluster": "$clusterId"
+            }
+          }
+        ]
       },
       {
-        "key": "chartVersion",
+        "key": "version",
         "type": "text"
+      },
+      {
+        "key": "newVersion",
+        "type": "text"
+      },
+      {
+        "key": "managedBy",
+        "type": "status",
+        "map": {
+          "flux": "neutral"
+        },
+        "filter": {
+          "options": [
+            "flux"
+          ]
+        }
       },
       {
         "key": "revision",
@@ -278,7 +322,8 @@
     },
     "invalidate_on": [
       "kube.release.*",
-      "kube.cluster.*"
+      "kube.cluster.*",
+      "kube.chart.*"
     ]
   }
 }
