@@ -23,7 +23,13 @@ use crate::reason;
 pub(crate) const REFRESHED: &str = "kube.chart.refreshed";
 const JOB: &str = "kube.chart.refresh";
 const EVERY_HOUR: &str = "0 * * * *";
-const STALE: TimeDelta = TimeDelta::hours(6);
+const LONGEST_PAUSE: TimeDelta = TimeDelta::hours(6);
+const PAUSES: [(i32, TimeDelta); 3] = [
+    (1, TimeDelta::hours(1)),
+    (2, TimeDelta::hours(2)),
+    (3, TimeDelta::hours(4)),
+];
+const SLACK: TimeDelta = TimeDelta::minutes(30);
 const LOCK_KEY: i64 = i64::from_be_bytes(*b"keelchrt");
 const INDEX: &str = "index";
 const READY: &str = "ready";
@@ -103,11 +109,7 @@ impl Reader {
             .col_expr(repository::Column::QueuedAt, Expr::value(now))
             .filter(repository::Column::Kind.eq(INDEX))
             .filter(repository::Column::QueuedAt.is_null())
-            .filter(
-                Condition::any()
-                    .add(repository::Column::ReadAt.is_null())
-                    .add(repository::Column::ReadAt.lte(now - STALE)),
-            )
+            .filter(is_due(now))
             .exec(&run.db())
             .await?;
         self.wake();
@@ -123,7 +125,14 @@ impl Attached {
         let _held = self.lock.take(LOCK_KEY).await?;
         while let Some(row) = self.next().await? {
             let outcome = self.read(&row).await;
-            if self.store(&row, outcome).await? {
+            let stored = match self.store(&row, outcome).await {
+                Ok(stored) => stored,
+                Err(error) => {
+                    tracing::error!(repository = row.id, error = %error, "what was read of a chart repository was not saved");
+                    self.store(&row, Outcome::Failed(reason::UNSAVED)).await?
+                }
+            };
+            if stored {
                 self.announce().await;
             }
         }
@@ -202,10 +211,16 @@ impl Attached {
         };
         let now = self.clock.now();
         let is_asked_again = current.queued_at != asked.queued_at;
+        let failures = match outcome {
+            Outcome::Failed(_) => current.failures.saturating_add(1),
+            Outcome::Same | Outcome::Read { .. } => 0,
+        };
         let mut row = current.into_active_model();
         if !is_asked_again {
             row.queued_at = Set(None);
         }
+        row.tried_at = Set(Some(now));
+        row.failures = Set(failures);
         match outcome {
             Outcome::Failed(code) => {
                 tracing::warn!(
@@ -247,6 +262,22 @@ impl Attached {
     }
 }
 
+fn is_due(now: DateTime<Utc>) -> Condition {
+    let tried_before = |pause: TimeDelta| repository::Column::TriedAt.lte(now - pause + SLACK);
+    PAUSES.into_iter().fold(
+        Condition::any()
+            .add(repository::Column::TriedAt.is_null())
+            .add(tried_before(LONGEST_PAUSE)),
+        |due, (failures, pause)| {
+            due.add(
+                Condition::all()
+                    .add(repository::Column::Failures.eq(failures))
+                    .add(tried_before(pause)),
+            )
+        },
+    )
+}
+
 fn is_as_asked(current: &repository::Model, asked: &repository::Model) -> bool {
     current.url == asked.url
         && current.login == asked.login
@@ -285,6 +316,7 @@ async fn replace<C: ConnectionTrait>(tx: &C, repository: &str, index: Index) -> 
                         chart::Column::KubeVersion,
                         chart::Column::Deprecated,
                         chart::Column::Versions,
+                        chart::Column::VersionsCut,
                         chart::Column::ChangedAt,
                     ])
                     .to_owned(),
@@ -322,6 +354,7 @@ fn row_of(repository: &str, chart: index::Chart) -> chart::ActiveModel {
         kube_version: chart.kube_version,
         deprecated: chart.deprecated,
         versions,
+        versions_cut: chart.versions_cut,
         changed_at,
     }
     .into_active_model()

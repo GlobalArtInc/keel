@@ -249,6 +249,8 @@ pub(crate) fn create() -> FunctionDef {
                 is_cut: Set(false),
                 queued_at: Set(Some(now)),
                 read_at: Set(None),
+                tried_at: Set(None),
+                failures: Set(0),
                 created_at: Set(now),
                 updated_at: Set(now),
             }
@@ -305,6 +307,8 @@ pub(crate) fn edit() -> FunctionDef {
                 row.state = Set(NEW.to_owned());
                 row.error = Set(None);
                 row.queued_at = Set(Some(now));
+                row.tried_at = Set(None);
+                row.failures = Set(0);
                 wake_after(&call)?;
             }
             if is_elsewhere {

@@ -5,9 +5,12 @@ pub(crate) const PREFIX: &str = "kube.chart.repository.reason";
 pub(crate) const ADDRESS: &str = "address";
 pub(crate) const SEALED: &str = "sealed";
 pub(crate) const UNSUPPORTED: &str = "unsupported";
+pub(crate) const UNSAVED: &str = "unsaved";
 pub(crate) const NOT_INDEX: &str = "not_index";
 const STORAGE: &str = "storage";
 const TOO_LARGE: &str = "too_large";
+const TOO_LONG: &str = "too_long";
+const TOO_DEEP: &str = "too_deep";
 
 pub(crate) fn of_file(fault: FileFault) -> &'static str {
     match fault {
@@ -35,12 +38,15 @@ pub(crate) fn of_index(error: index::Error) -> &'static str {
         index::Error::TooLarge => TOO_LARGE,
         index::Error::Unread(_) => STORAGE,
         index::Error::Damaged => "damaged",
+        index::Error::TooLong { .. } => TOO_LONG,
+        index::Error::TooDeep { .. } => TOO_DEEP,
         _ => NOT_INDEX,
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::io::ErrorKind;
 
     use keel::prelude::*;
@@ -72,9 +78,14 @@ mod tests {
         let own = [
             SEALED,
             UNSUPPORTED,
+            UNSAVED,
             of_index(index::Error::Damaged),
+            of_index(index::Error::TooLong { line: 1 }),
+            of_index(index::Error::TooDeep { line: 1 }),
             of_index(index::Error::NotAnIndex),
         ];
+        let distinct: BTreeSet<&str> = own.into_iter().collect();
+        assert_eq!(distinct.len(), own.len());
         for text in [
             include_str!("../i18n/en.json"),
             include_str!("../i18n/ru.json"),

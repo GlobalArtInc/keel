@@ -19,6 +19,8 @@ pub(crate) mod repository {
         pub is_cut: bool,
         pub queued_at: Option<DateTimeUtc>,
         pub read_at: Option<DateTimeUtc>,
+        pub tried_at: Option<DateTimeUtc>,
+        pub failures: i32,
         pub created_at: DateTimeUtc,
         pub updated_at: DateTimeUtc,
     }
@@ -48,6 +50,7 @@ pub(crate) mod chart {
         pub deprecated: bool,
         #[sea_orm(column_type = "JsonBinary")]
         pub versions: Json,
+        pub versions_cut: bool,
         pub changed_at: Option<DateTimeUtc>,
     }
 

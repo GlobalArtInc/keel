@@ -131,8 +131,11 @@
           "sealed": "The stored password cannot be opened",
           "slow": "It did not answer in time",
           "storage": "The index was not kept on this server",
+          "too_deep": "It is nested deeper than Keel reads, 32 levels",
           "too_large": "The index is larger than 64 MB",
+          "too_long": "A value or a list in it is longer than Keel reads",
           "unreachable": "It does not answer",
+          "unsaved": "What was read could not be saved",
           "unsupported": "This type is not supported yet"
         },
         "state": {

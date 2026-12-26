@@ -12,6 +12,8 @@ CREATE TABLE kube_chart_repository (
     is_cut          BOOLEAN NOT NULL DEFAULT false,
     queued_at       TIMESTAMPTZ,
     read_at         TIMESTAMPTZ,
+    tried_at        TIMESTAMPTZ,
+    failures        INTEGER NOT NULL DEFAULT 0 CHECK (failures >= 0),
     created_at      TIMESTAMPTZ NOT NULL,
     updated_at      TIMESTAMPTZ NOT NULL,
     CHECK ((login IS NULL) = (password_sealed IS NULL)),
@@ -29,6 +31,7 @@ CREATE TABLE kube_chart (
     kube_version  TEXT,
     deprecated    BOOLEAN NOT NULL,
     versions      JSONB NOT NULL CHECK (jsonb_array_length(versions) BETWEEN 1 AND 1000),
+    versions_cut  BOOLEAN NOT NULL,
     changed_at    TIMESTAMPTZ,
     UNIQUE (repository_id, name)
 );

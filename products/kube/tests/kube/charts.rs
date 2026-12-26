@@ -210,7 +210,8 @@ async fn standing(harness: &Harness) -> Vec<String> {
 }
 
 async fn stored(harness: &Harness) -> Vec<String> {
-    let stored = "SELECT concat_ws('|', name, version, jsonb_array_length(versions))
+    let stored = "SELECT concat_ws('|', name, version, jsonb_array_length(versions),
+        CASE WHEN versions_cut THEN 'cut' END)
         FROM kube_chart ORDER BY name";
     harness.database().rows(stored).await
 }
@@ -555,6 +556,76 @@ async fn every_hour_the_repositories_read_six_hours_ago_are_read_again() {
         settled(&harness).await;
         assert_eq!(asked(url).len(), times, "after {hours} hours more");
     }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_failing_repository_is_tried_after_longer_and_longer_pauses_and_at_once_when_asked() {
+    let harness = shelved().await;
+    let url = "https://paused.example.com";
+    let id = added(&harness, "paused", url, Kept::Fault(FileFault::Unreachable)).await;
+    for (step, (hours, times)) in [
+        (1, 2),
+        (1, 2),
+        (1, 3),
+        (3, 3),
+        (1, 4),
+        (5, 4),
+        (1, 5),
+        (5, 5),
+        (1, 6),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        harness.clock().advance(TimeDelta::hours(hours));
+        run(&harness, JOB).await;
+        settled(&harness).await;
+        assert_eq!(asked(url).len(), times, "step {step}");
+    }
+    saved(&harness, REFRESH, json!({ "id": id })).await;
+    settled(&harness).await;
+    assert_eq!(asked(url).len(), 7);
+
+    keeps(url, index(&[("shop", &["1.0.0"])]));
+    saved(&harness, REFRESH, json!({ "id": id })).await;
+    settled(&harness).await;
+    let failures = "SELECT failures::text FROM kube_chart_repository";
+    assert_eq!(harness.database().rows(failures).await, ["0"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_repository_that_cannot_be_saved_leaves_the_queue_and_the_next_one_is_read() {
+    let harness = shelved().await;
+    execute(
+        &harness,
+        "ALTER TABLE kube_chart ADD CONSTRAINT kube_chart_refused CHECK (name <> 'refused')",
+    )
+    .await;
+    let refused = index(&[("fine", &["1.0.0"]), ("refused", &["1.0.0"])]);
+    added(&harness, "first", "https://unsaved.example.com", refused).await;
+    let kept = index(&[("shop", &["1.0.0"])]);
+    added(&harness, "second", "https://saved.example.com", kept).await;
+    assert_eq!(
+        standing(&harness).await,
+        ["first|error|unsaved|0", "second|ready|-|1"]
+    );
+    assert_eq!(stored(&harness).await, ["shop|1.0.0|1"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_chart_says_that_some_of_its_versions_were_left_out() {
+    let harness = shelved().await;
+    let many: Vec<String> = (0..=1000).map(|minor| format!("1.{minor}.0")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let charts = index(&[("few", &["1.0.0"]), ("many", &many)]);
+    added(&harness, "long", "https://long.example.com", charts).await;
+    assert_eq!(
+        stored(&harness).await,
+        ["few|1.0.0|1", "many|1.1000.0|1000|cut"]
+    );
     harness.finish().await;
 }
 
