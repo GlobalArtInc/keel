@@ -122,7 +122,9 @@ describe('the page of a cluster', () => {
     expect(text('[data-row="nodes"]')).toBe('4 of 4 ready');
     expect(text('[data-row="pods"]')).toBe('42 of 440, with the system ones');
     expect(text('[data-row="managed"]')).toBe('Flux, 6 of 7 workloads');
-    expect(text('.may [data-row="change"]')).toContain('Change workloads in shop and data Yes');
+    expect(text('.may [data-row="change"]')).toContain(
+      'Change workloads and their settings in shop and data Yes',
+    );
     expect(text('.may [data-row="secrets"]')).toContain('See values of Secrets No');
     expect(element.querySelectorAll('[data-node]')).toHaveLength(4);
     expect(text('.events tbody tr')).toContain('checkout: a pod was stopped, out of memory');
