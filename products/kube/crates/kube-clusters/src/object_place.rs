@@ -21,7 +21,6 @@ pub(crate) const ERROR_ADDRESS: &str = "kube.object.error.address";
 const ERROR_CLUSTER: &str = "kube.object.error.cluster";
 const REFUSAL: &str = "kube.object.refusal";
 const UPDATE_RIGHTS: &str = "kube.object.view.updateRights";
-const OPEN_RIGHTS: &str = "kube.cluster.rights.title";
 const EDIT_CLUSTER: &str = "kube.object.view.editCluster";
 const OPEN_CLUSTER: &str = "kube.object.view.openCluster";
 const ADDRESS_CAP: usize = 512;
@@ -245,9 +244,10 @@ impl Refusal {
         let [title, text] = self.words(texts, lang);
         let (label, screen, param) = match self {
             Self::Outdated => (UPDATE_RIGHTS, RIGHTS, CLUSTER_PARAM),
-            Self::Foreign { .. } => (OPEN_RIGHTS, RIGHTS, CLUSTER_PARAM),
             Self::Outside | Self::SecretsOff => (EDIT_CLUSTER, EDIT, "id"),
-            Self::Absent | Self::Silent(_) => (OPEN_CLUSTER, OVERVIEW, CLUSTER_PARAM),
+            Self::Foreign { .. } | Self::Absent | Self::Silent(_) => {
+                (OPEN_CLUSTER, OVERVIEW, CLUSTER_PARAM)
+            }
         };
         let tone = match self {
             Self::Absent => NoticeTone::Info,

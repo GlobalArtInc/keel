@@ -43,14 +43,15 @@ impl ListSource for Releases {
         let notes = poll::notes(call).await?;
         let query = call.params();
         let is_narrowed = !query.search.trim().is_empty() || !query.filters.is_empty();
-        if page.total > 0 || is_narrowed || notes.is_empty() {
-            return Ok(page.notes(notes));
+        let keeps_table = page.total > 0 || is_narrowed || notes.is_empty();
+        match scoped_cluster(&query.scope).filter(|_| !keeps_table) {
+            Some(chosen) => Ok(page.notice(closed(call, chosen, &notes).await?)),
+            None => Ok(page.notes(notes)),
         }
-        Ok(page.notice(closed(call, &notes).await?))
     }
 }
 
-async fn closed(call: &Call<ListQuery>, notes: &[String]) -> Result<Notice> {
+async fn closed(call: &Call<ListQuery>, chosen: String, notes: &[String]) -> Result<Notice> {
     let texts = call.require::<dyn Texts>()?;
     let lang = call.principal().lang.as_str();
     let said = |key: &str| {
@@ -59,9 +60,6 @@ async fn closed(call: &Call<ListQuery>, notes: &[String]) -> Result<Notice> {
             .unwrap_or_else(|| key.to_owned())
     };
     let notice = Notice::new(said(CLOSED)).text(notes.join(". "));
-    let Some(chosen) = scoped_cluster(&call.params().scope) else {
-        return Ok(notice);
-    };
     let clusters = call.require::<dyn Clusters>()?;
     let connected = clusters.connected(call.db()).await?;
     let is_off = connected

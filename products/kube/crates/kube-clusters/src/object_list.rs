@@ -12,7 +12,7 @@ use keel::sdk::tokio::time::{Instant, timeout, timeout_at};
 use keel::types::{Filter, FilterOp, FilterValue};
 use keel_kube_client::catalog::{self, Entry};
 use keel_kube_client::{
-    Cell, Client, Error, FluxObject, FluxState, Namespace, ObjectKind, ObjectName, Row, Scope,
+    Cell, Client, Error, FluxObjects, FluxState, Namespace, ObjectKind, ObjectName, Row, Scope,
     Shape, Table, TableQuery, quantity, shown_address, shown_host,
 };
 
@@ -25,13 +25,14 @@ use crate::object_page::GET;
 use crate::object_place::{Gate, ObjectAddress, ObjectRow, Refusal};
 use crate::poll::is_system;
 use crate::snapshots::{Key, Line, Missed, ROWS, Sheet, Sheets, unanswered};
-use crate::standing::Standing;
+use crate::standing::{Pause, Standing};
 use crate::workload_page::within;
 
 pub(crate) const READ: &str = "kube.object.read";
 const CUT: &str = "kube.object.cut";
 pub(crate) const SYSTEM: &str = "kube.object.system";
 const MISSED: &str = "kube.object.missed";
+const UNREAD: &str = "kube.object.pauses_unread";
 const NAME: &str = "name";
 const NAMESPACE: &str = "namespace";
 const KIND: &str = "kind";
@@ -315,37 +316,69 @@ async fn part(
 }
 
 async fn tabled(asked: Asked<'_>, columns: &[OwnColumn]) -> Result<Lines, Error> {
-    let (table, paused) = tokio::try_join!(table(asked), async {
-        Ok::<_, Error>(paused(asked, columns).await)
+    let (table, pauses) = tokio::try_join!(table(asked), async {
+        Ok::<_, Error>(pauses(asked, columns).await)
     })?;
-    let paused: BTreeSet<(Option<&Namespace>, &str)> = paused
-        .iter()
-        .filter_map(|own| Some((own.namespace.as_ref(), own.object.as_ref()?.as_str())))
-        .collect();
     let place = |name: &str| table.columns.iter().position(|sent| sent.name == name);
     let places: Vec<Option<usize>> = columns
         .iter()
         .map(|own| place(own.from).or_else(|| place(own.other?)))
         .collect();
-    let pause = place(PAUSED);
-    let is_paused = |row: &Row| {
-        let told = pause.and_then(|place| fitting(Shape::Flag, row.cells.get(place)?.as_ref()?));
-        let name = row.object.as_ref().map(ObjectName::as_str);
-        told == Some(Cell::Flag(true))
-            || name.is_some_and(|name| paused.contains(&(row.namespace.as_ref(), name)))
+    let printed = place(PAUSED);
+    let pause = |row: &Row| {
+        let told = printed.and_then(|place| fitting(Shape::Flag, row.cells.get(place)?.as_ref()?));
+        if told == Some(Cell::Flag(true)) {
+            Pause::Yes
+        } else {
+            pauses.one(row.namespace.as_ref(), row.object.as_ref())
+        }
     };
     let lines = table
         .rows
         .into_iter()
         .map(|row| {
-            let is_paused = is_paused(&row);
-            Line::of(asked.entry, row, columns, &places, is_paused)
+            let pause = pause(&row);
+            Line::of(asked.entry, row, columns, &places, pause)
         })
         .collect();
     Ok((lines, table.cut))
 }
 
-async fn paused(asked: Asked<'_>, columns: &[OwnColumn]) -> Vec<FluxObject> {
+struct Pauses {
+    read: BTreeMap<(Option<Namespace>, ObjectName), Pause>,
+    others: Pause,
+}
+
+impl Pauses {
+    fn all(others: Pause) -> Self {
+        Self {
+            read: BTreeMap::new(),
+            others,
+        }
+    }
+
+    fn of(found: FluxObjects) -> Self {
+        let read = found.objects.into_iter().filter_map(|own| {
+            let pause = match own.state {
+                FluxState::Suspended => Pause::Yes,
+                FluxState::Ready | FluxState::Failed | FluxState::Progressing => Pause::No,
+            };
+            Some(((own.namespace, own.object?), pause))
+        });
+        Self {
+            read: read.collect(),
+            others: if found.cut { Pause::Unknown } else { Pause::No },
+        }
+    }
+
+    fn one(&self, namespace: Option<&Namespace>, name: Option<&ObjectName>) -> Pause {
+        name.and_then(|name| self.read.get(&(namespace.cloned(), name.clone())))
+            .copied()
+            .unwrap_or(self.others)
+    }
+}
+
+async fn pauses(asked: Asked<'_>, columns: &[OwnColumn]) -> Pauses {
     let Asked {
         client,
         cluster,
@@ -357,19 +390,15 @@ async fn paused(asked: Asked<'_>, columns: &[OwnColumn]) -> Vec<FluxObject> {
         .iter()
         .any(|own| own.standing.is_some_and(Standing::pauses));
     if !is_told || !entry.group.ends_with(TOOLKIT) {
-        return Vec::new();
+        return Pauses::all(Pause::No);
     }
     let until = asked.until.min(Instant::now() + PAUSES);
     match within(until, flux_page::objects(client, entry, scope)).await {
-        Ok(found) => {
-            let mut objects = found.objects;
-            objects.retain(|own| own.state == FluxState::Suspended);
-            objects
-        }
-        Err(Error::NotFound { .. }) => Vec::new(),
+        Ok(found) => Pauses::of(found),
+        Err(Error::NotFound { .. }) => Pauses::all(Pause::Unknown),
         Err(error) => {
             tracing::warn!(cluster, kind = entry.id, error = %error, "what is suspended in Flux was not read");
-            Vec::new()
+            Pauses::all(Pause::Unknown)
         }
     }
 }
@@ -493,8 +522,9 @@ impl Line {
         row: Row,
         columns: &[OwnColumn],
         places: &[Option<usize>],
-        is_paused: bool,
+        pause: Pause,
     ) -> Self {
+        let unread = (pause == Pause::Unknown).then_some(Some(Cell::Flag(true)));
         Self {
             kind,
             cells: columns
@@ -503,10 +533,11 @@ impl Line {
                 .map(|(own, place)| {
                     let printed = place.and_then(|place| row.cells.get(place));
                     match own.standing {
-                        Some(standing) => standing.of(printed, is_paused),
+                        Some(standing) => standing.of(printed, pause),
                         None => fitting(own.shape, printed?.as_ref()?),
                     }
                 })
+                .chain(unread)
                 .collect(),
             uid: row.uid,
             name: row.name,
@@ -518,6 +549,10 @@ impl Line {
 
     pub(crate) fn cell(&self, place: usize) -> Option<&Cell> {
         self.cells.get(place)?.as_ref()
+    }
+
+    fn is_pause_unread(&self, columns: &[OwnColumn]) -> bool {
+        self.cell(columns.len()).is_some()
     }
 
     fn text(&self, field: Field) -> Option<&str> {
@@ -797,11 +832,12 @@ impl ListSource for Objects {
         let is_narrowed = !query.search.trim().is_empty() || !query.filters.is_empty();
         let notice = missed
             .first()
-            .filter(|_| found.is_empty() && !is_narrowed)
+            .filter(|_| found.is_empty() && hidden == 0 && !is_narrowed)
             .map(|one| {
                 let notice = one.refusal.notice(cluster, texts.as_ref(), lang);
                 notice.text(std::mem::take(&mut notes).join(". "))
             });
+        notes.extend(unread(&sheet.lines, columns, texts.as_ref(), lang));
         let size = query.page_size as usize;
         let passed = (query.page as usize).saturating_sub(1).saturating_mul(size);
         let data = found
@@ -871,6 +907,21 @@ fn unseen(missed: &[Missed], texts: &dyn Texts, lang: &str) -> Vec<String> {
                 .unwrap_or_else(|| MISSED.to_owned())
         })
         .collect()
+}
+
+fn unread(lines: &[Line], columns: &[OwnColumn], texts: &dyn Texts, lang: &str) -> Option<String> {
+    let mut kinds: Vec<&str> = Vec::new();
+    for line in lines.iter().filter(|line| line.is_pause_unread(columns)) {
+        if !kinds.contains(&line.kind.kind) {
+            kinds.push(line.kind.kind);
+        }
+    }
+    if kinds.is_empty() {
+        return None;
+    }
+    let params = json!({ "kind": kinds.join(", ") });
+    let told = texts.text(lang, UNREAD, &params);
+    Some(told.unwrap_or_else(|| UNREAD.to_owned()))
 }
 
 pub(crate) fn plain(own: &OwnColumn) -> Column {
@@ -988,7 +1039,7 @@ pub(crate) fn listed(
 mod tests {
     use keel::sdk::futures::future::pending;
     use keel::sdk::tokio;
-    use keel_kube_client::ObjectName;
+    use keel_kube_client::FluxObject;
 
     use super::*;
     use crate::cluster;
@@ -1197,6 +1248,41 @@ mod tests {
                 (&shown["id"], &shown["object"], &shown["name"]),
                 (&json!("-/3"), &Value::Null, &json!("settings"))
             );
+        }
+    }
+
+    #[test]
+    fn a_pause_that_a_cut_answer_did_not_reach_is_unknown() {
+        let own = |name: &str, state: FluxState| FluxObject {
+            name: name.to_owned(),
+            object: ObjectName::parse(name).ok(),
+            namespace: Namespace::parse("shop").ok(),
+            state,
+            reason: None,
+            message: None,
+            since: None,
+            revision: None,
+            applied: None,
+            applied_unknown: false,
+        };
+        for (cut, others) in [(false, Pause::No), (true, Pause::Unknown)] {
+            let pauses = Pauses::of(FluxObjects {
+                objects: vec![
+                    own("held", FluxState::Suspended),
+                    own("broken", FluxState::Failed),
+                ],
+                cut,
+            });
+            let one = |namespace: &str, name: &str| {
+                pauses.one(
+                    Namespace::parse(namespace).ok().as_ref(),
+                    ObjectName::parse(name).ok().as_ref(),
+                )
+            };
+            assert_eq!(one("shop", "held"), Pause::Yes, "{cut}");
+            assert_eq!(one("shop", "broken"), Pause::No, "{cut}");
+            assert_eq!(one("shop", "later"), others, "{cut}");
+            assert_eq!(one("front", "held"), others, "{cut}");
         }
     }
 

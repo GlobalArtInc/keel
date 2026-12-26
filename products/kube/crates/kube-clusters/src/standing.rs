@@ -17,6 +17,13 @@ pub(crate) enum Standing {
     Active,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pause {
+    No,
+    Yes,
+    Unknown,
+}
+
 impl Standing {
     pub(crate) fn pauses(self) -> bool {
         self == Self::Ready
@@ -43,8 +50,8 @@ impl Standing {
         }
     }
 
-    pub(crate) fn of(self, printed: Option<&Option<Cell>>, is_paused: bool) -> Option<Cell> {
-        if is_paused && self.pauses() {
+    pub(crate) fn of(self, printed: Option<&Option<Cell>>, pause: Pause) -> Option<Cell> {
+        if pause == Pause::Yes && self.pauses() {
             return Some(Cell::Text(PAUSED.to_owned()));
         }
         let flag = printed?
@@ -52,6 +59,7 @@ impl Standing {
             .and_then(|cell| fitting(Shape::Flag, cell));
         let word = match (self, flag) {
             (Self::Ready | Self::Settled, Some(Cell::Flag(true))) => READY,
+            (Self::Ready, Some(Cell::Flag(false))) if pause == Pause::Unknown => UNKNOWN,
             (Self::Ready | Self::Settled, Some(Cell::Flag(false))) => NOT_READY,
             (Self::Active, Some(Cell::Flag(true))) => ACTIVE,
             (Self::Active, Some(Cell::Flag(false))) => NOT_ACTIVE,
@@ -76,42 +84,75 @@ mod tests {
     #[test]
     fn a_condition_becomes_a_word_and_a_pause_comes_before_a_failure() {
         let printed = |text: &str| Some(Cell::Text(text.to_owned()));
-        for (standing, cell, is_paused, expected) in [
-            (Standing::Ready, Some(printed("True")), false, Some(READY)),
+        for (standing, cell, pause, expected) in [
+            (
+                Standing::Ready,
+                Some(printed("True")),
+                Pause::No,
+                Some(READY),
+            ),
             (
                 Standing::Ready,
                 Some(printed("False")),
-                false,
+                Pause::No,
                 Some(NOT_READY),
             ),
             (
                 Standing::Ready,
                 Some(printed("Unknown")),
-                false,
+                Pause::No,
                 Some(UNKNOWN),
             ),
-            (Standing::Ready, Some(None), false, Some(UNKNOWN)),
-            (Standing::Ready, None, false, None),
-            (Standing::Ready, Some(printed("False")), true, Some(PAUSED)),
-            (Standing::Ready, None, true, Some(PAUSED)),
+            (Standing::Ready, Some(None), Pause::No, Some(UNKNOWN)),
+            (Standing::Ready, None, Pause::No, None),
+            (
+                Standing::Ready,
+                Some(printed("False")),
+                Pause::Yes,
+                Some(PAUSED),
+            ),
+            (Standing::Ready, None, Pause::Yes, Some(PAUSED)),
+            (
+                Standing::Ready,
+                Some(printed("True")),
+                Pause::Unknown,
+                Some(READY),
+            ),
+            (
+                Standing::Ready,
+                Some(printed("False")),
+                Pause::Unknown,
+                Some(UNKNOWN),
+            ),
             (
                 Standing::Settled,
                 Some(printed("False")),
-                true,
+                Pause::Unknown,
                 Some(NOT_READY),
             ),
-            (Standing::Active, Some(printed("True")), false, Some(ACTIVE)),
+            (
+                Standing::Settled,
+                Some(printed("False")),
+                Pause::Yes,
+                Some(NOT_READY),
+            ),
+            (
+                Standing::Active,
+                Some(printed("True")),
+                Pause::No,
+                Some(ACTIVE),
+            ),
             (
                 Standing::Active,
                 Some(printed("False")),
-                true,
+                Pause::Yes,
                 Some(NOT_ACTIVE),
             ),
         ] {
             assert_eq!(
-                standing.of(cell.as_ref(), is_paused),
+                standing.of(cell.as_ref(), pause),
                 expected.and_then(printed),
-                "{standing:?} {cell:?} {is_paused}"
+                "{standing:?} {cell:?} {pause:?}"
             );
         }
     }

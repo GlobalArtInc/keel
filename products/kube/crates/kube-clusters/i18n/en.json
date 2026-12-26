@@ -1098,6 +1098,7 @@
           "title": "The object was not read"
         }
       },
+      "pauses_unread": "Not read for every row whether it is paused: {kind}. Such a row is shown as Unknown when the cluster says it is not ready",
       "refusal": {
         "absent": {
           "text": "This cluster does not offer such objects. The program that adds them may not be installed",
@@ -1492,7 +1493,6 @@
         "max": "Max",
         "min": "Min",
         "namespace": "Namespace",
-        "paused": "Paused",
         "ready": "Ready"
       },
       "empty": "Nothing to show",
@@ -1520,7 +1520,6 @@
         "max": "Max",
         "min": "Min",
         "namespace": "Namespace",
-        "paused": "Paused",
         "ready": "Ready",
         "target": "Target"
       },

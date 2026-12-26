@@ -280,10 +280,12 @@ and a password. A capacity is sorted by its bytes, and one that cannot be read c
 versions of the image controllers of Flux are read too, but their tables have no `Ready` and
 `Status`, so these two are empty.
 
-`paused` comes before what the condition says. KEDA prints it in its own column Paused. The tables
-of Flux do not have it, so the objects of a kind of Flux are read beside its table for `spec.suspend`,
-as the overview of Flux reads them, for two seconds at most; when they do not come, the list shows
-the condition alone.
+`paused` comes before what the condition says. KEDA prints it in a column of its own, which
+the list does not repeat. The tables of Flux do not have it, so the objects of a kind of Flux are
+read beside its table for `spec.suspend`, as the overview of Flux reads them, for two seconds at
+most. An object whose pause was not read, because the objects did not come or their list was cut, is
+`unknown` when its condition is `False` and `ready` when it is `True`, and one line above the list
+names the kinds this concerns.
 
 The address of a `Provider` of Flux and the path of a `Receiver` are as good as a key: whoever knows
 them may post in its name. No list and no page has them, nor `caBundle` of a webhook; they are seen
@@ -313,14 +315,15 @@ list says how many rows that pass its search and filters are hidden so.
 
 The name in every section is a link to the page of the row, and in Events the object is; a row that
 has no address shows the text alone. A section that is closed says why in place of the table, with a
-button: to the rights of Keel for `outdated` and `foreign`, to the settings of the cluster for
-`outside` and `secrets_off`, to the page of the cluster for `absent` and `silent`.
+button: to the rights of Keel for `outdated`, to the settings of the cluster for `outside` and
+`secrets_off`, to the page of the cluster for `foreign`, `absent` and `silent`.
 
 A section of several kinds shows the kinds that were read and says of each other one why it is not
 shown, one line for all the kinds with the same reason; it is closed only when every kind is refused.
-When nothing was found without a search and filters, these lines too stand in place of the table. Its column Kind holds the name the API gives
-the kind and can be filtered. A kind the cluster does not serve is not
-mentioned while another one is shown. The kinds are read one after another, and one that hangs takes
+When nothing was found without a search and filters, these lines too stand in place of the table,
+unless rows of the namespaces `kube-*` are hidden: then the table and its filters stay. The column
+Kind holds the name the API gives the kind and can be filtered. A kind the cluster does not serve is
+not mentioned while another one is shown. The kinds are read one after another, and one that hangs takes
 only its share of the time. A kind without a namespace is not read while namespaces are chosen.
 
 One gate, `object_place.rs`, stands before every list and object of a cluster. It reads the stored
@@ -602,8 +605,9 @@ the CRD or the right is missing, the block is not shown.
 ## 8. Helm
 
 Helm releases are read only. Helm keeps them in Secrets labelled `owner=helm`, so with the switch of
-section 3 off the list of releases is empty and says why in place of the table. Installing, upgrading and removing a release
-need another program beside the panel and are not done.
+section 3 off the list of releases of the chosen cluster is empty and says why in place of the
+table. While no cluster is chosen, the table stays and a line names the closed cluster.
+Installing, upgrading and removing a release need another program beside the panel and are not done.
 
 ## 9. Several clusters
 
@@ -714,8 +718,8 @@ stale counts as served.
 | Mutating Webhooks | Name, Webhooks, Created |
 | Validating Webhooks | Name, Webhooks, Created |
 | Admission Policies | Name, Kind, Parameter kind, Policy, Created |
-| Scaled Objects | Name, Namespace, Target, Min, Max, Ready, Active, Paused, Created |
-| Scaled Jobs | Name, Namespace, Min, Max, Ready, Active, Paused, Created |
+| Scaled Objects | Name, Namespace, Target, Min, Max, Ready, Active, Created |
+| Scaled Jobs | Name, Namespace, Min, Max, Ready, Active, Created |
 | Trigger Authentications | Name, Namespace, Kind, Created |
 | Endpoint Slices | Name, Namespace, Address type, Ports, Endpoints, Created |
 | Endpoints | Name, Namespace, Endpoints, Created |
