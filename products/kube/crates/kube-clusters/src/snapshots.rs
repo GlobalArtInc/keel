@@ -14,7 +14,7 @@ use crate::object_place::Refusal;
 use crate::{cluster, probe, snapshot};
 
 pub(crate) const ROWS: usize = 20_000;
-const LOAD: Duration = Duration::from_secs(15);
+pub(crate) const LOAD: Duration = Duration::from_secs(15);
 const SHORTEST: Duration = Duration::from_secs(5);
 const LONGEST: Duration = Duration::from_secs(30);
 const WEIGHT: usize = 48 << 20;
@@ -34,9 +34,16 @@ pub(crate) struct Line {
     pub cells: Vec<Option<Cell>>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Missed {
+    pub kind: &'static str,
+    pub refusal: Refusal,
+}
+
 pub(crate) struct Sheet {
     pub lines: Vec<Line>,
     pub cut: bool,
+    pub missed: Vec<Missed>,
     weight: usize,
 }
 
@@ -64,9 +71,18 @@ impl Line {
 }
 
 impl Sheet {
-    pub(crate) fn new(lines: Vec<Line>, cut: bool) -> Self {
+    pub(crate) fn new(lines: Vec<Line>, cut: bool, missed: Vec<Missed>) -> Self {
         let weight = size_of::<Self>() + lines.iter().map(Line::weight).sum::<usize>();
-        Self { lines, cut, weight }
+        Self {
+            lines,
+            cut,
+            missed,
+            weight,
+        }
+    }
+
+    pub(crate) fn is_whole(&self) -> bool {
+        !self.cut && self.missed.is_empty()
     }
 }
 
@@ -75,26 +91,23 @@ pub(crate) struct Key {
     cluster: String,
     print: [u8; 32],
     section: &'static str,
-    kinds: &'static [&'static str],
-    scopes: Vec<Option<BTreeSet<Namespace>>>,
+    reads: Vec<(&'static str, Option<BTreeSet<Namespace>>)>,
 }
 
 impl Key {
     pub(crate) fn new<'s>(
         row: &cluster::Model,
         section: &'static str,
-        kinds: &'static [&'static str],
-        scopes: impl Iterator<Item = &'s Scope>,
+        reads: impl Iterator<Item = (&'static str, &'s Scope)>,
     ) -> Self {
         Self {
             cluster: row.id.clone(),
             print: snapshot::print(row),
             section,
-            kinds,
-            scopes: scopes
-                .map(|scope| match scope {
-                    Scope::All => None,
-                    Scope::Named(names) => Some(names.clone()),
+            reads: reads
+                .map(|(kind, scope)| match scope {
+                    Scope::All => (kind, None),
+                    Scope::Named(names) => (kind, Some(names.clone())),
                 })
                 .collect(),
         }
@@ -176,12 +189,17 @@ impl Shelf {
         if sheet.weight > WEIGHT {
             return;
         }
+        let lives = if sheet.missed.is_empty() {
+            (took * 4).clamp(SHORTEST, LONGEST)
+        } else {
+            SHORTEST
+        };
         self.held.insert(
             key.clone(),
             Held::Ready {
                 sheet: Arc::clone(sheet),
                 since: now,
-                until: now + (took * 4).clamp(SHORTEST, LONGEST),
+                until: now + lives,
             },
         );
         while self.weight() > WEIGHT {
@@ -204,8 +222,9 @@ impl Shelf {
     }
 
     fn forget(&mut self, cluster: &str, kind: &str) {
-        self.held
-            .retain(|key, _| key.cluster != cluster || !key.kinds.contains(&kind));
+        self.held.retain(|key, _| {
+            key.cluster != cluster || key.reads.iter().all(|(read, _)| *read != kind)
+        });
     }
 
     fn sweep(&mut self, now: Instant) {
@@ -362,7 +381,7 @@ fn locked<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
     held.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn unanswered() -> Refusal {
+pub(crate) fn unanswered() -> Refusal {
     Refusal::Silent(probe::reason(&Error::Timeout { sent: true }))
 }
 
@@ -385,12 +404,9 @@ mod tests {
             id: cluster.to_owned(),
             ..cluster::sample("view")
         };
-        Key::new(
-            &row,
-            "kube.config_map.list",
-            kinds,
-            [&Scope::All].into_iter(),
-        )
+        let all = Scope::All;
+        let reads = kinds.iter().map(|kind| (*kind, &all));
+        Key::new(&row, "kube.config_map.list", reads)
     }
 
     fn sheet(name: &str) -> Sheet {
@@ -403,7 +419,7 @@ mod tests {
             created_at: None,
             cells: Vec::new(),
         };
-        Sheet::new(vec![line], false)
+        Sheet::new(vec![line], false, Vec::new())
     }
 
     fn heavy(bytes: usize) -> Arc<Sheet> {
@@ -422,11 +438,12 @@ mod tests {
         let row = cluster::sample("view");
         let named = Scope::Named([Namespace::parse("shop").expect("a namespace")].into());
         let of = |row: &cluster::Model, scope: &Scope| {
-            Key::new(row, "s", &["config_map"], [scope].into_iter())
+            Key::new(row, "s", [("config_map", scope)].into_iter())
         };
         let own = of(&row, &Scope::All);
         assert!(own == of(&row.clone(), &Scope::All));
         assert!(own != of(&row, &named));
+        assert!(own != Key::new(&row, "s", [("ingress", &Scope::All)].into_iter()));
         let changes: [fn(&mut cluster::Model); 7] = [
             |row| row.id = "2".to_owned(),
             |row| row.server = "https://10.0.0.8:6443".to_owned(),
@@ -446,11 +463,21 @@ mod tests {
     #[test]
     fn a_snapshot_lives_four_times_its_load_within_the_bounds() {
         let own = key("1", &["config_map"]);
-        for (took, lives) in [(0, 5), (2, 8), (14, 30)] {
+        let missed = vec![Missed {
+            kind: "Ingress",
+            refusal: Refusal::Outdated,
+        }];
+        for (took, lives, missed) in [
+            (0, 5, Vec::new()),
+            (2, 8, Vec::new()),
+            (14, 30, Vec::new()),
+            (14, 5, missed),
+        ] {
+            let sheet = Arc::new(Sheet::new(Vec::new(), false, missed));
             let mut shelf = Shelf::default();
             let now = Instant::now();
             let ticket = started(&mut shelf, &own, now);
-            shelf.keep(&own, ticket, &heavy(1), SECOND * took, now);
+            shelf.keep(&own, ticket, &sheet, SECOND * took, now);
             assert!(shelf.fresh(&own, now + SECOND * (lives - 1)).is_some());
             assert!(shelf.fresh(&own, now + SECOND * lives).is_none());
             shelf.sweep(now + SECOND * lives);

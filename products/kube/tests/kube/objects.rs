@@ -369,9 +369,12 @@ async fn a_list_needs_an_admin_and_a_cluster_and_closes_with_the_clusters() {
     for function in [CONFIG_MAPS, INGRESSES, NAMESPACES] {
         let bare = harness.call(Who::Admin, function, json!({})).await;
         assert_eq!(code(&bare), Some(ErrorCode::Validation), "{function}");
-        let unknown = json!({ "scope": { "cluster": "00000000000000000000000009" } });
-        let unknown = harness.call(Who::Admin, function, unknown).await;
-        assert_eq!(code(&unknown), Some(ErrorCode::NotFound), "{function}");
+        for unknown in [json!("00000000000000000000000009"), json!("../1"), json!(7)] {
+            let params = json!({ "scope": { "cluster": unknown } });
+            let empty = harness.call(Who::Admin, function, params).await;
+            assert_eq!(data(&empty)["data"], json!([]), "{function} {unknown}");
+            assert_eq!(data(&empty)["notes"], Value::Null, "{function} {unknown}");
+        }
         let params = json!({ "scope": { "cluster": PRODUCTION } });
         let reseller = harness.call(Who::Reseller, function, params).await;
         assert!(reseller.error().is_some(), "{function}");

@@ -353,6 +353,7 @@
         "address": "There is no such object address",
         "cluster": "Choose a cluster"
       },
+      "missed": "Not shown: {kind}. {text}",
       "refusal": {
         "absent": {
           "text": "This cluster has no objects of this kind",

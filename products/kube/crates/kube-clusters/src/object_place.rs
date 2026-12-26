@@ -3,16 +3,19 @@ use std::fmt;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::EntityTrait;
+use keel::sdk::serde_json::Map;
 use keel::sdk::system::Texts;
 use keel_kube_client::account::CustomKind;
 use keel_kube_client::catalog::{self, Entry};
 use keel_kube_client::{Error, Namespace, ObjectName, Scope};
 
 use crate::access::{Granted, Refused};
+use crate::api::scoped_cluster;
 use crate::workload_page::covers;
 use crate::{cluster, probe};
 
 const ERROR_ADDRESS: &str = "kube.object.error.address";
+const ERROR_CLUSTER: &str = "kube.object.error.cluster";
 const REFUSAL: &str = "kube.object.refusal";
 const ADDRESS_CAP: usize = 512;
 const UID_CAP: usize = 128;
@@ -241,11 +244,25 @@ pub struct Gate {
 
 impl Gate {
     pub async fn read(db: &Db, cluster: Id) -> Result<Self> {
+        Self::find(db, cluster)
+            .await?
+            .ok_or_else(|| KeelError::not_found("keel.error.not_found"))
+    }
+
+    pub(crate) async fn chosen(db: &Db, scope: &Map<String, Value>) -> Result<Option<(Id, Self)>> {
+        let given = scoped_cluster(scope)
+            .ok_or_else(|| KeelError::validation(ERROR_CLUSTER).field("scope.cluster"))?;
+        let Ok(cluster) = given.parse::<Id>() else {
+            return Ok(None);
+        };
+        Ok(Self::find(db, cluster).await?.map(|gate| (cluster, gate)))
+    }
+
+    async fn find(db: &Db, cluster: Id) -> Result<Option<Self>> {
         let row = cluster::Entity::find_by_id(cluster.to_string())
             .one(db)
-            .await?
-            .ok_or_else(|| KeelError::not_found("keel.error.not_found"))?;
-        Ok(Self::of(row))
+            .await?;
+        Ok(row.map(Self::of))
     }
 
     pub async fn object(
@@ -263,7 +280,7 @@ impl Gate {
         Ok(gate.sees(address).map(|()| gate))
     }
 
-    fn of(row: cluster::Model) -> Self {
+    pub(crate) fn of(row: cluster::Model) -> Self {
         Self {
             granted: Granted::stored(&row),
             row,

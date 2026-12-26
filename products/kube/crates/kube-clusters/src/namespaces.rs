@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use keel::prelude::*;
 use keel_kube_client::{Namespace, Scope};
 
-use crate::object_list::{READ, Reader, Reads, cluster_of};
+use crate::object_list::{READ, Reader, Reads};
 use crate::object_place::Gate;
 
 pub(crate) const OPTIONS: &str = "kube.namespace.options";
@@ -27,7 +27,9 @@ pub(crate) fn options(reader: Reader) -> FunctionDef {
 
 async fn offered(call: &Call<OptionsQuery>, reader: &Reader) -> Result<Choices> {
     let query = call.params();
-    let gate = Gate::read(call.db(), cluster_of(&query.scope)?).await?;
+    let Some((_, gate)) = Gate::chosen(call.db(), &query.scope).await? else {
+        return Ok(choices([], false));
+    };
     if !query.values.is_empty() {
         let known = query
             .values
@@ -40,6 +42,7 @@ async fn offered(call: &Call<OptionsQuery>, reader: &Reader) -> Result<Choices> 
         Scope::All => reader
             .sheet(call.db(), &gate, READS, &BTreeSet::new())
             .await??
+            .sheet
             .lines
             .iter()
             .filter_map(|line| Namespace::parse(&line.name).ok())

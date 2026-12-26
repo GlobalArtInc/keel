@@ -1,32 +1,34 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter::once;
+use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
-use keel::sdk::serde_json::Map;
 use keel::sdk::system::Texts;
+use keel::sdk::tokio::time::{Instant, timeout};
 use keel::types::{Filter, FilterOp, FilterValue};
 use keel_kube_client::catalog::{self, Entry};
 use keel_kube_client::{
     Cell, Client, Error, Namespace, ObjectKind, Row, Scope, Shape, Table, TableQuery,
 };
 
-use crate::api::Stored;
+use crate::api::{CLUSTER_PARAM, Stored};
 use crate::kinds::{OwnColumn, Section};
 use crate::namespaces;
 use crate::object_place::{Gate, ObjectAddress, Refusal};
 use crate::poll::is_system;
-use crate::snapshots::{Key, Line, Loaded, ROWS, Sheet, Sheets};
+use crate::snapshots::{Key, LOAD, Line, Missed, ROWS, Sheet, Sheets, unanswered};
 
 pub(crate) const READ: &str = "kube.object.read";
-const ERROR_CLUSTER: &str = "kube.object.error.cluster";
 const CUT: &str = "kube.object.cut";
-const CLUSTER: &str = "cluster";
+const MISSED: &str = "kube.object.missed";
 const NAME: &str = "name";
 const NAMESPACE: &str = "namespace";
 const CREATED_AT: &str = "createdAt";
 const NOTHING: &str = "<none>";
 const WHOLE_NUMBERS: f64 = 9_007_199_254_740_992.0;
+const READING: Duration = Duration::from_secs(LOAD.as_secs() - 1);
 
 #[derive(Clone, Copy)]
 pub(crate) struct Reads {
@@ -42,27 +44,47 @@ pub(crate) struct Reader {
 }
 
 type Step = (&'static Entry, Scope);
+type Part = Result<(Vec<Line>, bool), Refusal>;
 
-pub(crate) fn cluster_of(scope: &Map<String, Value>) -> Result<Id> {
-    scope
-        .get(CLUSTER)
-        .and_then(Value::as_str)
-        .and_then(|cluster| cluster.parse().ok())
-        .ok_or_else(|| KeelError::validation(ERROR_CLUSTER).field("scope.cluster"))
+struct Steps {
+    open: Vec<Step>,
+    closed: Vec<Missed>,
 }
 
-fn steps(
-    gate: &Gate,
-    kinds: &[&'static str],
-    asked: &BTreeSet<Namespace>,
-) -> Result<Vec<Step>, Refusal> {
-    kinds
-        .iter()
-        .map(|kind| {
-            let entry = catalog::by_id(kind).ok_or(Refusal::Absent)?;
-            Ok((entry, gate.list(entry, asked)?))
-        })
-        .collect()
+impl Steps {
+    fn of(gate: &Gate, kinds: &[&'static str], asked: &BTreeSet<Namespace>) -> Self {
+        let (mut open, mut closed) = (Vec::new(), Vec::new());
+        for entry in kinds.iter().filter_map(|kind| catalog::by_id(kind)) {
+            match gate.list(entry, asked) {
+                Ok(scope) => open.push((entry, scope)),
+                Err(refusal) => closed.push(Missed {
+                    kind: entry.kind,
+                    refusal,
+                }),
+            }
+        }
+        Self { open, closed }
+    }
+
+    fn key(&self, gate: &Gate, section: &'static str) -> Key {
+        let reads = self.open.iter().map(|(entry, scope)| (entry.id, scope));
+        Key::new(gate.row(), section, reads)
+    }
+}
+
+pub(crate) struct Found {
+    pub sheet: Arc<Sheet>,
+    missed: Vec<Missed>,
+}
+
+impl Found {
+    fn of(sheet: Arc<Sheet>, closed: Vec<Missed>) -> Self {
+        let missed = closed
+            .into_iter()
+            .chain(sheet.missed.iter().cloned())
+            .collect();
+        Self { sheet, missed }
+    }
 }
 
 impl Reader {
@@ -76,58 +98,105 @@ impl Reader {
         gate: &Gate,
         reads: Reads,
         asked: &BTreeSet<Namespace>,
-    ) -> Result<Loaded> {
-        let key_of = |steps: &[Step]| {
-            let scopes = steps.iter().map(|(_, scope)| scope);
-            Key::new(gate.row(), reads.section, reads.kinds, scopes)
-        };
-        let own = match steps(gate, reads.kinds, asked) {
-            Ok(own) => own,
-            Err(refusal) => return Ok(Err(refusal)),
-        };
-        if !asked.is_empty()
-            && let Ok(whole) = steps(gate, reads.kinds, &BTreeSet::new())
-            && let Some(sheet) = self.sheets.fresh(&key_of(&whole))
-            && !sheet.cut
-        {
-            return Ok(Ok(sheet));
+    ) -> Result<Result<Found, Refusal>> {
+        let own = Steps::of(gate, reads.kinds, asked);
+        if own.open.is_empty() {
+            return Ok(Err(closing(own.closed.into_iter().map(|one| one.refusal))));
         }
-        let key = key_of(&own);
+        if !asked.is_empty() {
+            let whole = Steps::of(gate, reads.kinds, &BTreeSet::new());
+            if let Some(sheet) = self.sheets.fresh(&whole.key(gate, reads.section))
+                && sheet.is_whole()
+            {
+                return Ok(Ok(Found::of(sheet, own.closed)));
+            }
+        }
+        let key = own.key(gate, reads.section);
         if let Some(sheet) = self.sheets.fresh(&key) {
-            return Ok(Ok(sheet));
+            return Ok(Ok(Found::of(sheet, own.closed)));
         }
+        let Steps { open, closed } = own;
         let opening = self.stored.opening(db, gate.row().clone()).await?;
         let gate = gate.clone();
         let load = async move {
+            let until = Instant::now() + READING;
             let client = opening.client().await?;
-            loaded(&client, &own, reads.columns).await.map_err(|error| {
-                let cluster = gate.row().id.as_str();
-                tracing::warn!(cluster, section = reads.section, error = %error, "a section of a cluster was not read");
-                gate.refusal(&error)
-            })
+            let read = |step, rows| part(&client, &gate, step, rows, reads);
+            gathered(open, until, read).await
         };
-        Ok(self.sheets.read(key, load).await)
+        Ok(match self.sheets.read(key, load).await {
+            Ok(sheet) => Ok(Found::of(sheet, closed)),
+            Err(refusal) => {
+                let others = closed.into_iter().map(|one| one.refusal);
+                Err(closing(once(refusal).chain(others)))
+            }
+        })
     }
 }
 
-async fn loaded(client: &Client, steps: &[Step], columns: &[OwnColumn]) -> Result<Sheet, Error> {
-    let mut lines = Vec::new();
-    let mut cut = false;
-    for (entry, scope) in steps {
-        let table = table(client, entry, scope, ROWS - lines.len()).await?;
-        cut |= table.cut;
-        let places: Vec<Option<usize>> = columns
-            .iter()
-            .map(|own| table.columns.iter().position(|sent| sent.name == own.from))
-            .collect();
-        lines.extend(
-            table
-                .rows
-                .into_iter()
-                .map(|row| Line::of(entry, row, columns, &places)),
-        );
+fn closing(refusals: impl IntoIterator<Item = Refusal>) -> Refusal {
+    refusals
+        .into_iter()
+        .find(|refusal| *refusal != Refusal::Absent)
+        .unwrap_or(Refusal::Absent)
+}
+
+async fn gathered<F>(
+    steps: Vec<Step>,
+    until: Instant,
+    read: impl Fn(Step, usize) -> F,
+) -> Result<Sheet, Refusal>
+where
+    F: Future<Output = Part>,
+{
+    let (mut lines, mut cut, mut missed) = (Vec::new(), false, Vec::new());
+    let all = steps.len();
+    for (step, left) in steps.into_iter().zip((1..=all as u32).rev()) {
+        let kind = step.0.kind;
+        let share = until.saturating_duration_since(Instant::now()) / left;
+        let rows = ROWS.saturating_sub(lines.len());
+        match timeout(share, read(step, rows)).await {
+            Ok(Ok((found, is_cut))) => {
+                lines.extend(found);
+                cut |= is_cut;
+            }
+            Ok(Err(refusal)) => missed.push(Missed { kind, refusal }),
+            Err(_) => missed.push(Missed {
+                kind,
+                refusal: unanswered(),
+            }),
+        }
     }
-    Ok(Sheet::new(lines, cut))
+    if missed.len() == all {
+        return Err(closing(missed.into_iter().map(|one| one.refusal)));
+    }
+    missed.retain(|one| one.refusal != Refusal::Absent);
+    Ok(Sheet::new(lines, cut, missed))
+}
+
+async fn part(
+    client: &Client,
+    gate: &Gate,
+    (entry, scope): Step,
+    rows: usize,
+    reads: Reads,
+) -> Part {
+    let table = table(client, entry, &scope, rows).await.map_err(|error| {
+        let cluster = gate.row().id.as_str();
+        tracing::warn!(cluster, section = reads.section, kind = entry.id, error = %error, "a kind of a section of a cluster was not read");
+        gate.refusal(&error)
+    })?;
+    let places: Vec<Option<usize>> = reads
+        .columns
+        .iter()
+        .map(|own| table.columns.iter().position(|sent| sent.name == own.from))
+        .collect();
+    let lines = table
+        .rows
+        .into_iter()
+        .map(|row| Line::of(entry, row, reads.columns, &places))
+        .collect();
+    Ok((lines, table.cut))
 }
 
 async fn table(client: &Client, entry: &Entry, scope: &Scope, rows: usize) -> Result<Table, Error> {
@@ -450,20 +519,22 @@ impl ListSource for Objects {
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
         let query = call.params();
-        let cluster = cluster_of(&query.scope)?;
         let asked = asked(&query.filters)?;
         let columns = self.section.columns;
-        let gate = Gate::read(call.db(), cluster).await?;
+        let Some((cluster, gate)) = Gate::chosen(call.db(), &query.scope).await? else {
+            return Ok(Page::new(Vec::new(), 0));
+        };
         let read = self
             .reader
             .sheet(call.db(), &gate, self.section.reads(), &asked)
             .await?;
         let texts = call.require::<dyn Texts>()?;
         let lang = call.principal().lang.as_str();
-        let sheet = match read {
-            Ok(sheet) => sheet,
+        let Found { sheet, missed } = match read {
+            Ok(found) => found,
             Err(refusal) => return Ok(refused(&refusal, texts.as_ref(), lang)),
         };
+        let mut notes = unseen(&missed, texts.as_ref(), lang);
         let found = chosen(&sheet, query, &spec.search, columns)?;
         let size = query.page_size as usize;
         let passed = (query.page as usize).saturating_sub(1).saturating_mul(size);
@@ -475,21 +546,34 @@ impl ListSource for Objects {
             .collect();
         let page = Page::new(data, found.len() as u64);
         if !sheet.cut {
-            return Ok(page);
+            return Ok(page.notes(notes));
         }
         let cut = texts
-            .text(lang, CUT, &json!({ "limit": ROWS }))
+            .text(lang, CUT, &json!({ "limit": sheet.lines.len() }))
             .unwrap_or_else(|| CUT.to_owned());
         Ok(if found.is_empty() {
-            page.notes([cut])
+            notes.push(cut);
+            page.notes(notes)
         } else {
-            page.footer(cut)
+            page.notes(notes).footer(cut)
         })
     }
 }
 
 fn refused<T>(refusal: &Refusal, texts: &dyn Texts, lang: &str) -> Page<T> {
     Page::new(Vec::new(), 0).notes(refusal.words(texts, lang))
+}
+
+fn unseen(missed: &[Missed], texts: &dyn Texts, lang: &str) -> Vec<String> {
+    missed
+        .iter()
+        .map(|one| {
+            let [_, text] = one.refusal.words(texts, lang);
+            texts
+                .text(lang, MISSED, &json!({ "kind": one.kind, "text": text }))
+                .unwrap_or_else(|| MISSED.to_owned())
+        })
+        .collect()
 }
 
 pub(crate) fn list(section: &'static Section, reader: Reader) -> FunctionDef {
@@ -506,6 +590,7 @@ pub(crate) fn list(section: &'static Section, reader: Reader) -> FunctionDef {
         .filter(|own| own.shape == Shape::Text)
         .map(|own| own.key);
     let mut screen = List::new(&format!("{}.title", section.function))
+        .scope([CLUSTER_PARAM])
         .search([NAME].into_iter().chain(namespace).chain(texts))
         .column(Column::new(NAME, ColumnType::Text).sortable().primary());
     if let Some(namespace) = namespace {
@@ -537,9 +622,12 @@ pub(crate) fn list(section: &'static Section, reader: Reader) -> FunctionDef {
 
 #[cfg(test)]
 mod tests {
+    use keel::sdk::futures::future::pending;
+    use keel::sdk::tokio;
     use keel_kube_client::ObjectName;
 
     use super::*;
+    use crate::cluster;
 
     const COLUMNS: &[OwnColumn] = &[
         OwnColumn {
@@ -585,7 +673,7 @@ mod tests {
             line("front", "alpha", [number(9.0), text("Traefik")]),
             line("kube-system", "ca", [number(1.0), number(2.0)]),
         ];
-        Sheet::new(lines, false)
+        Sheet::new(lines, false, Vec::new())
     }
 
     fn found(query: Value) -> Result<Vec<String>> {
@@ -660,5 +748,75 @@ mod tests {
         assert_eq!(shown["object"], json!(object));
         assert_eq!(shown["id"], json!(format!("{object}/u")));
         assert_eq!(shown["keys"], json!(3));
+    }
+
+    struct Keys;
+
+    impl Texts for Keys {
+        fn text(&self, _: &str, key: &str, params: &Value) -> Option<String> {
+            Some(format!("{key} {params}"))
+        }
+    }
+
+    async fn roles(first: Option<Refusal>, second: Result<(), Refusal>) -> Result<Sheet, Refusal> {
+        let steps = ["cluster_role", "role"]
+            .map(|kind| (catalog::by_id(kind).expect("a kind"), Scope::All))
+            .to_vec();
+        let until = Instant::now() + Duration::from_millis(100);
+        let read = |(entry, _): Step, _| {
+            let (first, second) = (first.clone(), second.clone());
+            async move {
+                match first {
+                    _ if entry.id == "role" => {
+                        second.map(|()| (vec![line("shop", "viewer", [None, None])], false))
+                    }
+                    Some(refusal) => Err(refusal),
+                    None => pending().await,
+                }
+            }
+        };
+        gathered(steps, until, read).await
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio")]
+    async fn a_section_of_two_kinds_shows_the_one_it_read_and_names_the_other() {
+        let foreign = Refusal::Foreign {
+            verb: "list",
+            resource: "clusterroles".to_owned(),
+            group: String::new(),
+        };
+        let named = |refusal: Refusal| Missed {
+            kind: "ClusterRole",
+            refusal,
+        };
+        for (first, missed) in [
+            (Some(foreign.clone()), vec![named(foreign.clone())]),
+            (Some(Refusal::Absent), Vec::new()),
+            (None, vec![named(unanswered())]),
+        ] {
+            let sheet = roles(first, Ok(())).await.expect("the other kind");
+            assert_eq!((sheet.lines.len(), &sheet.missed), (1, &missed));
+        }
+        for (first, second, told) in [
+            (Refusal::Absent, foreign.clone(), foreign.clone()),
+            (foreign.clone(), Refusal::Absent, foreign),
+            (Refusal::Absent, Refusal::Absent, Refusal::Absent),
+        ] {
+            assert_eq!(roles(Some(first), Err(second)).await.err(), Some(told));
+        }
+
+        let gate = Gate::of(cluster::Model {
+            namespaces: Some(json!(["shop"])),
+            ..cluster::sample("view")
+        });
+        let steps = Steps::of(&gate, &["cluster_role", "role"], &BTreeSet::new());
+        assert_eq!(steps.open.len(), 1);
+        assert_eq!(steps.closed, [named(Refusal::Outside)]);
+        assert_eq!(
+            unseen(&steps.closed, &Keys, "en"),
+            [
+                "kube.object.missed {\"kind\":\"ClusterRole\",\"text\":\"kube.object.refusal.outside.text {}\"}"
+            ]
+        );
     }
 }

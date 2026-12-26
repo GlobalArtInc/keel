@@ -232,15 +232,21 @@ part of an address, or would be shown other than it is, has no link and no actio
 bytes ends a list, what was read is shown and the answer says that there is more.
 
 The panel keeps such a list for a moment instead of asking the cluster for every page, search and
-sort. The key of a snapshot is the cluster, a digest of its stored connection and rights, the section
-and the namespaces that are read, so a change of the cluster takes effect with the next call. Viewers
-of one key share one load; it runs on its own and goes on when the first of them leaves, two at once
-for a cluster and eight in all. A snapshot lives four times as long as its load took, from 5 to 30
-seconds. A load takes at most 15 seconds and 20 000 rows; when there are more, the list says so and
-asks for a namespace. All snapshots together hold at most 48 MiB, the oldest leaves first, and an own
-action drops those of its kind together with the loads begun before it. Refusals are not kept. Chosen
+sort. The key of a snapshot is the cluster, a digest of its stored connection and rights, the
+section, and the kinds and namespaces that are read, so a change of the cluster takes effect with
+the next call. Viewers of one key share one load; it runs on its own and goes on when the first of
+them leaves, two at once for a cluster and eight in all. A snapshot lives four times as long as its
+load took, from 5 to 30 seconds. A load takes at most 15 seconds and 20 000 rows; when there are
+more, the list says so and asks for a namespace. All snapshots together hold at most 48 MiB, the
+oldest leaves first, and an own action drops those of its kind together with the loads begun before
+it. Refusals are not kept, and a snapshot that lacks a kind for a refusal lives 5 seconds. Chosen
 namespaces are read alone, unless a whole snapshot is at hand; without a choice the namespaces
 `kube-*` are left out.
+
+A section of several kinds shows the kinds that were read and says of each other one why it is not
+shown; it is closed only when every kind is refused. A kind the cluster does not serve is not
+mentioned while another one is shown. The kinds are read one after another, and one that hangs takes
+only its share of the time.
 
 One gate, `object_place.rs`, stands before every list and object of a cluster. It reads the stored
 rights on every call, asks the cluster nothing and refuses for six reasons, each with its own words:
@@ -347,7 +353,8 @@ The read functions are `kube.cluster.list`, `kube.cluster.options`, `kube.cluste
 `kube.cluster.load`, `kube.workload.list` and `kube.release.list`. Lists can be searched, sorted and
 filtered by cluster, namespace, type, state and manager; system namespaces are left out by default.
 `kube.config_map.list`, `kube.ingress.list` and `kube.namespace.options` read one cluster, the one in
-`scope.cluster`. The sections of this sort are one table, `SECTIONS` in `kinds.rs`.
+`scope.cluster`: a call without it is refused, and an id that names no cluster gives nothing. The
+sections of this sort are one table, `SECTIONS` in `kinds.rs`.
 
 Permissions, all of level `admin`: `kube.cluster.read` and `.manage`, `kube.workload.read`,
 `.operate`, `.edit` and `.logs`, `kube.object.read`, `.edit` and `.delete`, `kube.secret.read`,
