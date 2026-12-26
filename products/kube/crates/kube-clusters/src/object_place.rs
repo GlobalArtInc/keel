@@ -418,6 +418,17 @@ impl Gate {
         Ok(if is_whole { Scope::All } else { wanted.clone() })
     }
 
+    pub(crate) fn spread(&self, kind: &Entry, asked: &BTreeSet<Namespace>) -> Option<Scope> {
+        let rights = self.rights(kind).ok()?;
+        let reads = self.granted().ok()?.reads.clone();
+        let chosen = if asked.is_empty() {
+            reads
+        } else {
+            reads.common(Scope::Named(asked.clone()))
+        };
+        (kind.namespaced && is_wide(&rights, &chosen)).then_some(chosen)
+    }
+
     fn rights(&self, kind: &Entry) -> Result<Scope, Refusal> {
         let granted = self.granted()?;
         if kind.id != SECRET {

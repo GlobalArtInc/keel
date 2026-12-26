@@ -22,7 +22,9 @@ use crate::object_facts::{
     ManagedView, NODE, Opening, POD, PortView, RuleView, SERVICE, StatusView, TlsView,
 };
 use crate::object_list::READ;
-use crate::object_place::{AddressKind, ERROR_ADDRESS, Gate, ObjectAddress, ObjectRow, Refusal};
+use crate::object_place::{
+    AddressKind, ERROR_ADDRESS, Gate, ObjectAddress, ObjectRow, Refusal, placed,
+};
 use crate::object_yaml::{self, EDIT, EDITED};
 use crate::pod_list::printed;
 use crate::pod_log::LOG;
@@ -39,6 +41,7 @@ const REASON_RIGHT: &str = "kube.object.action.right";
 const REASON_SOURCE: &str = "kube.object.action.source";
 pub(crate) const REASON_UNREAD: &str = "kube.object.action.unread";
 const PODS_LEFT_OUT: &str = "kube.object.fact.pods_left_out";
+const EVENTS_LEFT_OUT: &str = "kube.object.fact.events_left_out";
 const EVENTS_HOME: &str = "default";
 pub(crate) const EVENTS_CAP: usize = 50;
 const PODS_CAP: usize = 500;
@@ -84,6 +87,7 @@ struct Shown {
     events: Vec<EventView>,
     denied: Vec<Part>,
     unread: Vec<Part>,
+    left_out: Vec<Part>,
     actions: Actions,
 }
 
@@ -498,6 +502,7 @@ impl Shown {
             events: Vec::new(),
             denied: Vec::new(),
             unread: Vec::new(),
+            left_out: Vec::new(),
             actions,
         }
     }
@@ -565,7 +570,7 @@ impl Shown {
         let (edits, deletes) = (self.actions.edit.allowed, self.actions.delete.allowed);
         let (status, events, pods, (owner, unowned), managed, no_edit, no_delete) = tokio::join!(
             status(client, object, pod.as_ref(), now, until),
-            events(client, &reading, object, until),
+            events(client, object, (&permitted, &reading), until),
             pods(client, address, object, (&permitted, &reading), until),
             owner(client, object, pod.is_some(), until),
             managers.owner(client, object, until),
@@ -583,11 +588,16 @@ impl Shown {
             Err(error) => self.miss(Part::Status, &error),
         }
         match events {
-            Some(Ok(events)) => {
+            Ok(Ok(events)) => {
                 self.events = events.iter().take(EVENTS_CAP).map(EventView::of).collect();
             }
-            Some(Err(error)) => self.miss(Part::Events, &error),
-            None => self.denied.push(Part::Events),
+            Ok(Err(error)) => self.miss(Part::Events, &error),
+            Err(Refusal::LeftOut) => {
+                self.left_out.push(Part::Events);
+                self.facts
+                    .push(FactView::new(EVENTS_LEFT_OUT, EVENTS_HOME.to_owned()));
+            }
+            Err(_) => self.denied.push(Part::Events),
         }
         match pods {
             Ok(Some(behind)) => self.stand(address, behind),
@@ -668,24 +678,22 @@ impl EventView {
 
 async fn events(
     client: &Client,
-    reading: &Scope,
     object: &Object,
+    (permitted, reading): (&Scope, &Scope),
     until: Instant,
-) -> Option<Result<Vec<Event>, Error>> {
+) -> Result<Result<Vec<Event>, Error>, Refusal> {
     let home = match object.namespace() {
         Some(namespace) => namespace.clone(),
-        None => Namespace::parse(EVENTS_HOME).ok()?,
+        None => Namespace::parse(EVENTS_HOME).map_err(|_| Refusal::Outside)?,
     };
-    if !reading.covers(&home) {
-        return None;
-    }
+    placed(permitted, reading, &home)?;
     let asked = client.object_events(
         object.kind(),
         object.namespace(),
         object.name(),
         object_facts::events_uid(object),
     );
-    Some(within(until, asked).await)
+    Ok(within(until, asked).await)
 }
 
 async fn status(

@@ -30,6 +30,7 @@ use crate::{namespace_facts, namespaces};
 
 pub(crate) const READ: &str = "kube.object.read";
 const CUT: &str = "kube.object.cut";
+const CUT_WIDE: &str = "kube.object.cut_wide";
 pub(crate) const SYSTEM: &str = "kube.object.system";
 pub(crate) const ANYWHERE: &str = "kube.object.anywhere";
 const MISSED: &str = "kube.object.missed";
@@ -126,8 +127,8 @@ pub(crate) trait Own: Send + Sync {
         None
     }
 
-    fn cut(&self) -> &'static str {
-        CUT
+    fn cut(&self, is_wide: bool) -> &'static str {
+        cut(is_wide)
     }
 
     async fn tally(&self, _: Around<'_>) -> Result<Option<Tally>> {
@@ -184,6 +185,10 @@ impl Steps {
         let reads = self.open.iter().map(|(entry, scope)| (entry.id, scope));
         Key::new(gate.row(), section, reads)
     }
+}
+
+fn cut(is_wide: bool) -> &'static str {
+    if is_wide { CUT_WIDE } else { CUT }
 }
 
 fn entries(kinds: &[&'static str]) -> impl Iterator<Item = &'static Entry> {
@@ -254,18 +259,6 @@ impl Reader {
         match gate.permitted() {
             Ok(Scope::All) => self.load(db, gate, reads, Steps::whole(reads.kinds)).await,
             Ok(Scope::Named(_) | Scope::Except(_)) => Ok(Err(Refusal::Outside)),
-            Err(refusal) => Ok(Err(refusal)),
-        }
-    }
-
-    pub(crate) async fn unnarrowed(
-        &self,
-        db: &Db,
-        gate: &Gate,
-        reads: Reads,
-    ) -> Result<Result<Found, Refusal>> {
-        match gate.permitted() {
-            Ok(_) => self.load(db, gate, reads, Steps::whole(reads.kinds)).await,
             Err(refusal) => Ok(Err(refusal)),
         }
     }
@@ -351,7 +344,7 @@ async fn part(
 ) -> Part {
     let cluster = gate.row().id.as_str();
     let scope = gate.way(entry, &wanted)?;
-    let permitted = gate.permitted()?;
+    let (permitted, reading) = (gate.permitted()?, gate.reading()?);
     let secrets =
         catalog::by_id(SECRET).and_then(|secret| gate.list(secret, &BTreeSet::new()).ok());
     let asked = Asked {
@@ -376,6 +369,9 @@ async fn part(
         }
         refusal
     })?;
+    for line in &mut found.lines {
+        line.close(reads.columns, &reading);
+    }
     found.lines.retain(|line| match reads.own {
         Some(own) => own.keeps(asked, line),
         None => is_kept(asked, line),
@@ -635,6 +631,17 @@ impl Line {
         }
     }
 
+    fn close(&mut self, columns: &[OwnColumn], reading: &Scope) {
+        for (cell, own) in self.cells.iter_mut().zip(columns) {
+            if own.is_placed
+                && let Some(Cell::Text(text)) = cell
+                && !reading.keeps(home(text).as_ref())
+            {
+                *cell = None;
+            }
+        }
+    }
+
     pub(crate) fn cell(&self, place: usize) -> Option<&Cell> {
         self.cells.get(place)?.as_ref()
     }
@@ -677,6 +684,21 @@ impl Line {
     fn place(&self) -> (&str, Option<&Namespace>, &str) {
         (&self.name, self.namespace.as_ref(), &self.uid)
     }
+}
+
+impl Sheet {
+    fn among(&self, chosen: Option<&Scope>) -> usize {
+        let is_chosen = |line: &&Line| match (chosen, &line.namespace) {
+            (Some(chosen), Some(namespace)) => chosen.covers(namespace),
+            (None, _) | (_, None) => true,
+        };
+        self.lines.iter().filter(is_chosen).count()
+    }
+}
+
+fn home(text: &str) -> Option<Namespace> {
+    let (namespace, _) = text.split_once('/')?;
+    Namespace::parse(namespace).ok()
 }
 
 struct Sieve<'q> {
@@ -948,8 +970,11 @@ impl ListSource for Objects {
             .collect();
         let left_out = [
             sheet.cut.then(|| {
-                let key = own.map_or(CUT, |own| own.cut());
-                (key, json!({ "limit": sheet.lines.len() }))
+                let spread =
+                    entries(self.section.kinds).find_map(|entry| gate.spread(entry, &asked));
+                let is_wide = spread.is_some();
+                let key = own.map_or_else(|| cut(is_wide), |own| own.cut(is_wide));
+                (key, json!({ "limit": sheet.among(spread.as_ref()) }))
             }),
             (hidden > 0).then(|| (SYSTEM, json!({ "count": hidden }))),
         ];
@@ -1158,6 +1183,7 @@ mod tests {
             other: None,
             shape: Shape::Number,
             standing: None,
+            is_placed: false,
         },
         OwnColumn {
             key: "class",
@@ -1165,6 +1191,7 @@ mod tests {
             other: None,
             shape: Shape::Text,
             standing: None,
+            is_placed: false,
         },
     ];
 
@@ -1283,6 +1310,7 @@ mod tests {
             other: None,
             shape: Shape::Size,
             standing: None,
+            is_placed: false,
         }];
         let sized = |size: &str| Line {
             pause_unread: false,

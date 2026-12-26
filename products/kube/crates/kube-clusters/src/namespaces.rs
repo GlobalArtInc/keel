@@ -118,12 +118,16 @@ async fn offered(call: &Call<OptionsQuery>, reader: &Reader) -> Result<Choices> 
             total: None,
         });
     }
-    let reading = if is_all { Scope::All } else { gate.readable()? };
-    let names = match reading {
+    let offered = if is_all {
+        gate.permitted()?
+    } else {
+        gate.readable()?
+    };
+    let names = match offered {
         Scope::Named(names) => names,
         Scope::All | Scope::Except(_) => {
             let read = if is_all {
-                reader.unnarrowed(call.db(), &gate, READS).await
+                reader.whole(call.db(), &gate, READS).await
             } else {
                 reader
                     .sheet(call.db(), &gate, READS, &BTreeSet::new())
@@ -134,7 +138,7 @@ async fn offered(call: &Call<OptionsQuery>, reader: &Reader) -> Result<Choices> 
                 .lines
                 .iter()
                 .filter_map(|line| Namespace::parse(&line.name).ok())
-                .filter(|name| reading.covers(name))
+                .filter(|name| offered.covers(name))
                 .collect()
         }
     };

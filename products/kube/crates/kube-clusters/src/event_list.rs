@@ -24,6 +24,7 @@ const WARNING: &str = "warning";
 const OPEN: &str = "open";
 const OPENED: [(&str, &str); 2] = [("id", "$target"), (CLUSTER_PARAM, "$screen.params.cluster")];
 const CUT: &str = "kube.event.cut";
+const CUT_WIDE: &str = "kube.event.cut_wide";
 const ANY_TYPE: &str = "kube.event.any_type";
 
 pub(crate) const COLUMNS: &[OwnColumn] = &[
@@ -114,8 +115,8 @@ impl Own for Events {
 
     fn dress(&self, _: &mut Cells, _: &dyn Texts, _: &str) {}
 
-    fn cut(&self) -> &'static str {
-        CUT
+    fn cut(&self, is_wide: bool) -> &'static str {
+        if is_wide { CUT_WIDE } else { CUT }
     }
 
     fn function(&self, section: &'static Section, reader: Reader) -> FunctionDef {

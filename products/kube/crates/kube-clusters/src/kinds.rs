@@ -58,6 +58,7 @@ pub struct OwnColumn {
     pub other: Option<&'static str>,
     pub shape: Shape,
     pub(crate) standing: Option<Standing>,
+    pub(crate) is_placed: bool,
 }
 
 pub struct Section {
@@ -465,7 +466,7 @@ pub static SECTIONS: &[Section] = &[
             column("capacity", "Capacity", Shape::Size),
             column("accessModes", "Access Modes", Shape::Text),
             column("reclaimPolicy", "Reclaim Policy", Shape::Text),
-            column("claim", "Claim", Shape::Text),
+            placed("claim", "Claim"),
             column("class", "StorageClass", Shape::Text),
         ],
         own: None,
@@ -622,12 +623,20 @@ const fn column(key: &'static str, from: &'static str, shape: Shape) -> OwnColum
         other: None,
         shape,
         standing: None,
+        is_placed: false,
     }
 }
 
 const fn standing(key: &'static str, from: &'static str, standing: Standing) -> OwnColumn {
     OwnColumn {
         standing: Some(standing),
+        ..column(key, from, Shape::Text)
+    }
+}
+
+const fn placed(key: &'static str, from: &'static str) -> OwnColumn {
+    OwnColumn {
+        is_placed: true,
         ..column(key, from, Shape::Text)
     }
 }

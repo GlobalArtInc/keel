@@ -204,6 +204,14 @@ async fn the_page_of_a_node_shows_what_it_is_and_the_pods_on_it() {
         .iter()
         .find(|fact| fact["key"] == "kube.object.fact.pods_left_out");
     assert_eq!(left_out.map(|fact| &fact["value"]), Some(&json!("1")));
+    assert_eq!(shown["leftOut"], json!(["events"]));
+    let events = json!("events");
+    let denied = shown["denied"].as_array().expect("the denied parts");
+    assert!(!denied.contains(&events), "{denied:?}");
+    let home = json!({ "key": "kube.object.fact.events_left_out", "value": "default" });
+    let is_said = |fact: &Value| ["key", "value"].iter().all(|part| fact[part] == home[part]);
+    let facts = shown["facts"].as_array().expect("the facts");
+    assert!(facts.iter().any(is_said), "{facts:?}");
     execute(&harness, "UPDATE kube_cluster SET reads = NULL").await;
 
     let narrow = Fake::start(office);
@@ -212,6 +220,8 @@ async fn the_page_of_a_node_shows_what_it_is_and_the_pods_on_it() {
     assert_eq!(shown["pods"], json!([]));
     let denied = shown["denied"].as_array().expect("the denied parts");
     assert!(denied.contains(&json!("pods")), "{denied:?}");
+    assert!(denied.contains(&events), "{denied:?}");
+    assert_eq!(shown["leftOut"], json!([]));
     assert!(!paths(&narrow).iter().any(|path| path == PODS));
     harness.finish().await;
 }

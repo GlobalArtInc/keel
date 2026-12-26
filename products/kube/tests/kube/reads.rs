@@ -381,6 +381,20 @@ async fn a_form_is_offered_what_is_left_out_too_and_pods_are_counted_only_where_
             .collect();
         assert_eq!(offered, expected);
     }
+
+    let narrow = Fake::start(|_| Answer::Json(404, json!({ "message": "not found" })));
+    attach(&harness, &narrow, "view", "[\"blog\", \"shop\"]").await;
+    let offered = harness
+        .call(Who::Admin, NAMESPACES, asked(json!(true)))
+        .await;
+    let offered: Vec<&Value> = rows(data(&offered))
+        .iter()
+        .map(|choice| &choice["value"])
+        .collect();
+    assert_eq!(json!(offered), json!(["blog", "shop"]));
+    let names = "/api/v1/namespaces".to_owned();
+    assert!(!paths(&narrow).contains(&names));
+
     let odd = harness
         .call(Who::Admin, NAMESPACES, asked(json!("yes")))
         .await;
@@ -454,6 +468,66 @@ async fn a_source_in_a_namespace_left_out_is_not_followed_from_the_page_of_a_wor
         assert_eq!(page["managerReason"], reason, "{chosen}");
         let is_followed = paths(&fake).iter().any(hidden);
         assert_eq!(is_followed, chosen.is_null(), "{chosen}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_claim_of_a_volume_in_a_namespace_left_out_is_empty_and_is_not_found() {
+    let fake = Fake::start(|seen| match seen.path.as_str() {
+        "/api/v1/persistentvolumes" => {
+            let volumes = [("one", "bank/ledger"), ("two", "shop/orders"), ("tri", "")];
+            let found = volumes.map(|(name, claim)| row("", name, json!([name, "Bound", claim])));
+            table(&["Name", "Status", "Claim"], &found, "")
+        }
+        _ => Answer::Json(404, json!({ "message": "not found" })),
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+    let volumes = "kube.volume.list";
+
+    for (chosen, claim, matches) in [
+        (except(&["bank"]), Value::Null, 0),
+        (only(&["shop"]), Value::Null, 0),
+        (Value::Null, json!("bank/ledger"), 1),
+    ] {
+        reading(&harness, &chosen).await;
+        let page = list(&harness, volumes, json!({})).await;
+        assert_eq!(names(rows(&page)), ["one", "tri", "two"], "{chosen}");
+        assert_eq!(rows(&page)[0]["claim"], claim, "{chosen}");
+        assert_eq!(rows(&page)[2]["claim"], json!("shop/orders"), "{chosen}");
+        let found = list(&harness, volumes, json!({ "search": "ledger" })).await;
+        assert_eq!(found["total"], json!(matches), "{chosen}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_list_cut_before_the_choice_counts_what_was_chosen_and_advises_fewer_namespaces() {
+    let fake = Fake::start(|seen| match seen.path.as_str() {
+        LISTED => {
+            let own = |place: usize| {
+                let home = if place < 130 { "shop" } else { "bank" };
+                row(home, &format!("of-{place}"), json!([1]))
+            };
+            let found: Vec<Value> = (0..20_001).map(own).collect();
+            table(&["Data"], &found, "")
+        }
+        _ => Answer::Json(404, json!({ "message": "not found" })),
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+    let mut chosen = numbered(20);
+    chosen.push("shop".to_owned());
+    let chosen: Vec<&str> = chosen.iter().map(String::as_str).collect();
+    let said = words(&harness, "kube.object.cut_wide", &json!({ "limit": 130 }));
+    let filter = json!({ "filters": [{ "key": "namespace", "op": "eq", "value": chosen }] });
+
+    for (reads, query) in [(only(&chosen), json!({})), (Value::Null, filter)] {
+        reading(&harness, &reads).await;
+        let page = list(&harness, CONFIG_MAPS, query).await;
+        assert_eq!(page["total"], json!(130), "{reads}");
+        assert_eq!(page["footer"], json!(said), "{reads}");
     }
     harness.finish().await;
 }
