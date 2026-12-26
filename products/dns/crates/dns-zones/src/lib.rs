@@ -162,11 +162,26 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .order(10),
         )
         .menu(
+            MenuNode::new("dns/zones/secondary", secondary::LIST)
+                .icon("server")
+                .order(30),
+        )
+        .menu(
             MenuNode::new("dns/zones/report", report::REPORT)
                 .icon("chart-line")
-                .order(20),
+                .order(40),
         )
-        .section(MenuSection::new("dns/zones", "dns.zone.menu.dns", "network").order(45))
+        .menu(
+            MenuNode::new("dns/zones/nameservers", settings::EDIT)
+                .icon("sliders-horizontal")
+                .label("dns.settings.nameservers")
+                .order(50),
+        )
+        .section(
+            MenuSection::new("dns/zones", "dns.zone.menu.dns", "network")
+                .order(45)
+                .own_menu(),
+        )
         .within("dns.zone.create", hooks::enforce_limit)
         .within("dns.zone.adopt", hooks::enforce_limit)
         .contribute(ConfigSection::new::<DnsConfig>(SECTION))

@@ -199,6 +199,7 @@ pub(crate) fn list() -> FunctionDef {
         .unowned()
         .key("id")
         .ui(List::new("import.run.list.title")
+            .scope([objects::PARENT])
             .column(Column::new("startedAt", ColumnType::Datetime))
             .column(
                 Column::new("kind", ColumnType::Status)

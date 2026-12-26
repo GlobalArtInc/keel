@@ -195,7 +195,18 @@ pub(crate) fn check() -> FunctionDef {
             let current = stored(call.db(), id).await?;
             let cipher = call.require::<dyn SecretCipher>()?;
             let read = draft.read(&current, cipher.as_ref())?;
-            connect::examined(&call, read, &granted, draft.fields(&current)).await
+            if !draft.renews_the_key()
+                && draft.touches(&current)?
+                && let Some(place) = &read.place
+            {
+                let params = json!({
+                    "name": current.name,
+                    "server": place.address.as_str(),
+                    "from": { "name": current.name, "server": current.server },
+                });
+                connect::record_now(&call, CHECK, &current.id, params).await?;
+            }
+            connect::examined(&call, read, &granted, draft.fields()).await
         })
 }
 
@@ -211,7 +222,7 @@ pub(crate) async fn probe(call: Call<Value>) -> Result<Before> {
     }
     let cipher = call.require::<dyn SecretCipher>()?;
     let place = given.draft.place(&current, cipher.as_ref())?;
-    let proof = connect::prove(&call, place, given.draft.fields(&current)).await?;
+    let proof = connect::prove(&call, place, given.draft.fields()).await?;
     Ok(Before::Enrich(json!({ "seen": seen, "checked": proof })))
 }
 

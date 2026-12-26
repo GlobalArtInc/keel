@@ -3087,6 +3087,9 @@
       "search": [
         "name"
       ],
+      "scope": [
+        "database"
+      ],
       "columns": [
         {
           "key": "name",

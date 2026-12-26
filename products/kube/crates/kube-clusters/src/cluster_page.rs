@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use keel::prelude::*;
@@ -21,11 +22,12 @@ use crate::load::share;
 use crate::workload_page::{LIMIT, clean, covers, label, opened, within};
 use crate::{cluster, probe, workload};
 
-const OVERVIEW: &str = "kube.cluster.overview";
+pub(crate) const OVERVIEW: &str = "kube.cluster.overview";
 const READ: &str = "kube.cluster.read";
 const PROBLEM: &str = "kube.cluster.problem";
 const READY: &str = "ready";
 const FAILED: &str = "failed";
+const STOPPED: &str = "stopped";
 const PROGRESS: &str = "progress";
 const ENDED: [&str; 2] = ["Failed", "Succeeded"];
 const JOB: &str = "Job";
@@ -210,7 +212,7 @@ pub(crate) fn overview() -> FunctionDef {
         .key("cluster")
         .unowned()
         .handler(|call: Call<Pick>| async move {
-            let row = cluster::Entity::find_by_id(call.params().cluster.as_str())
+            let row = cluster::Entity::find_by_id(call.params().cluster.to_string())
                 .one(call.db())
                 .await?
                 .ok_or_else(|| KeelError::not_found("keel.error.not_found"))?;
@@ -296,6 +298,9 @@ impl WorkloadsView {
         let (mut ready, mut total) = (0, 0);
         let mut managed: BTreeMap<String, i64> = BTreeMap::new();
         for (status, manager, count) in counted {
+            if status == STOPPED {
+                continue;
+            }
             total += count;
             if status == READY {
                 ready += count;
@@ -365,7 +370,7 @@ impl Shown {
             within(until, client.nodes()),
             within(until, client.node_usage()),
             pods,
-            within(until, client.recent_events(reading)),
+            recent(client, reading, until),
             causes(client, reading, unwell, until, now),
         );
         self.unread.clear();
@@ -384,47 +389,74 @@ impl Shown {
                 None
             }
         };
-        let events = self.known(Part::Events, events).unwrap_or_default();
-        self.events = events
-            .iter()
-            .filter_map(EventView::of)
-            .take(EVENTS_CAP)
-            .collect();
+        self.hear(events);
         self.pods = pods.as_ref().map(|pods| PodsView {
             running: pods.total,
             capacity: nodes.as_deref().and_then(capacity),
         });
-        if let Some(nodes) = &nodes {
-            let nodes = measured(nodes, &usage);
-            self.problems.extend(ProblemView::of_nodes(&nodes));
-            self.nodes = Some(NodesView::of(&nodes, pods.as_ref()));
+        let nodes = nodes.as_deref().map(|nodes| measured(nodes, &usage));
+        self.nodes = nodes
+            .as_deref()
+            .map(|nodes| NodesView::of(nodes, pods.as_ref()));
+        let nodes = nodes.unwrap_or_default();
+        let (failed, short): (Vec<_>, Vec<_>) = unwell
+            .iter()
+            .zip(&causes)
+            .partition(|(row, _)| row.status == FAILED);
+        let told = |(row, cause): (&workload::Model, &Cause)| ProblemView::of_workload(row, cause);
+        self.problems.extend(ProblemView::of_lost(&nodes));
+        self.problems.extend(failed.into_iter().map(told));
+        self.problems.extend(ProblemView::of_crowded(&nodes));
+        self.problems.extend(short.into_iter().map(told));
+    }
+
+    fn hear(&mut self, answers: Vec<Result<Vec<Event>, Error>>) {
+        let refused = answers
+            .iter()
+            .all(|answer| answer.as_ref().is_err_and(is_forbidden));
+        let mut found = Vec::new();
+        let mut missed = None;
+        for answer in answers {
+            match answer {
+                Ok(events) => found.extend(events),
+                Err(error) => missed = Some(error),
+            }
         }
-        self.problems.extend(
-            unwell
-                .iter()
-                .zip(&causes)
-                .map(|(row, cause)| ProblemView::of_workload(row, cause)),
-        );
+        if refused {
+            self.denied.push(Part::Events);
+        } else if let Some(error) = missed {
+            self.miss(Part::Events, &error);
+        }
+        found.sort_by_key(|event| Reverse(event.last_at));
+        self.events = found
+            .iter()
+            .filter_map(EventView::of)
+            .take(EVENTS_CAP)
+            .collect();
     }
 
     fn known<T>(&mut self, part: Part, read: Result<T, Error>) -> Option<T> {
         match read {
             Ok(found) => Some(found),
-            Err(error) if matches!(error.cause(), Error::Forbidden { .. }) => {
+            Err(error) if is_forbidden(&error) => {
                 self.denied.push(part);
                 None
             }
             Err(error) => {
-                tracing::warn!(
-                    cluster = self.id,
-                    part = ?part,
-                    reason = probe::reason(&error),
-                    "a part of the page of a cluster was not read"
-                );
-                self.unread.push(part);
+                self.miss(part, &error);
                 None
             }
         }
+    }
+
+    fn miss(&mut self, part: Part, error: &Error) {
+        tracing::warn!(
+            cluster = self.id,
+            part = ?part,
+            reason = probe::reason(error),
+            "a part of the page of a cluster was not read"
+        );
+        self.unread.push(part);
     }
 }
 
@@ -559,6 +591,32 @@ impl Cause {
     }
 }
 
+type Place = (WorkloadKind, Namespace, Name);
+
+fn place(reading: &Scope, row: &workload::Model) -> Option<Place> {
+    let kind = WorkloadKind::parse(&row.kind)?;
+    let namespace = Namespace::parse(&row.namespace).ok()?;
+    let name = Name::parse(&row.name).ok()?;
+    let by_pods = matches!(
+        kind,
+        WorkloadKind::Deployment | WorkloadKind::StatefulSet | WorkloadKind::DaemonSet
+    );
+    (by_pods && row.ready < row.wanted && covers(reading, &namespace))
+        .then_some((kind, namespace, name))
+}
+
+fn places(reading: &Scope, unwell: &[workload::Model]) -> Vec<Option<Place>> {
+    let mut left = ASKED;
+    unwell
+        .iter()
+        .map(|row| {
+            let place = place(reading, row).filter(|_| left > 0);
+            left -= usize::from(place.is_some());
+            place
+        })
+        .collect()
+}
+
 async fn causes(
     client: &Client,
     reading: &Scope,
@@ -568,12 +626,11 @@ async fn causes(
 ) -> Vec<Cause> {
     let asked: Vec<_> = unwell
         .iter()
-        .enumerate()
-        .map(|(index, row)| async move {
-            if index < ASKED {
-                cause(client, reading, row, until, now).await
-            } else {
-                Cause::default()
+        .zip(places(reading, unwell))
+        .map(|(row, place)| async move {
+            match place {
+                Some(place) => cause(client, row, place, until, now).await,
+                None => Cause::default(),
             }
         })
         .collect();
@@ -582,25 +639,11 @@ async fn causes(
 
 async fn cause(
     client: &Client,
-    reading: &Scope,
     row: &workload::Model,
+    (kind, namespace, name): Place,
     until: Instant,
     now: DateTime<Utc>,
 ) -> Cause {
-    let (Some(kind), Ok(namespace), Ok(name)) = (
-        WorkloadKind::parse(&row.kind),
-        Namespace::parse(&row.namespace),
-        Name::parse(&row.name),
-    ) else {
-        return Cause::default();
-    };
-    let by_pods = matches!(
-        kind,
-        WorkloadKind::Deployment | WorkloadKind::StatefulSet | WorkloadKind::DaemonSet
-    );
-    if !by_pods || row.ready >= row.wanted || !covers(reading, &namespace) {
-        return Cause::default();
-    }
     match within(until, client.pods(kind, &namespace, &name)).await {
         Ok(pods) => Cause::of(&pods, now),
         Err(error) => {
@@ -613,6 +656,35 @@ async fn cause(
             Cause::default()
         }
     }
+}
+
+async fn recent(
+    client: &Client,
+    reading: &Scope,
+    until: Instant,
+) -> Vec<Result<Vec<Event>, Error>> {
+    let places: Vec<Scope> = match reading {
+        Scope::All => vec![Scope::All],
+        Scope::Named(names) => names
+            .iter()
+            .map(|name| Scope::Named([name.clone()].into()))
+            .collect(),
+    };
+    let asked: Vec<_> = places
+        .into_iter()
+        .map(|place| async move {
+            let read = within(until, client.recent_events(&place)).await;
+            read.map(|mut events| {
+                events.truncate(EVENTS_CAP);
+                events
+            })
+        })
+        .collect();
+    stream::iter(asked).buffered(ASKED_AT_ONCE).collect().await
+}
+
+fn is_forbidden(error: &Error) -> bool {
+    matches!(error.cause(), Error::Forbidden { .. })
 }
 
 impl ProblemView {
@@ -646,25 +718,38 @@ impl ProblemView {
         }
     }
 
-    fn of_nodes(nodes: &[Measured<'_>]) -> Vec<Self> {
-        let problem = |node: &Node, reason: &str| Self::new(About::Node, label(&node.name), reason);
-        let lost = nodes
+    fn of_node(node: &Node, reason: &str) -> Self {
+        Self::new(About::Node, label(&node.name), reason)
+    }
+
+    fn of_lost(nodes: &[Measured<'_>]) -> Vec<Self> {
+        nodes
             .iter()
             .filter(|measured| !measured.node.ready)
+            .take(PROBLEMS_CAP)
             .map(|measured| Self {
                 since: measured.node.unready_since,
-                ..problem(measured.node, "node_not_ready")
-            });
-        let crowded = nodes.iter().flat_map(|measured| {
-            [(measured.memory, "node_memory"), (measured.cpu, "node_cpu")]
-                .into_iter()
-                .filter_map(move |(share, reason)| {
-                    let share = share.filter(|share| *share > CROWDED)?;
-                    let percent = (share * 100.0).round() as i64;
-                    Some(problem(measured.node, reason).param("percent", percent))
-                })
-        });
-        lost.chain(crowded).take(PROBLEMS_CAP).collect()
+                ..Self::of_node(measured.node, "node_not_ready")
+            })
+            .collect()
+    }
+
+    fn of_crowded(nodes: &[Measured<'_>]) -> Vec<Self> {
+        nodes
+            .iter()
+            .flat_map(|measured| {
+                [
+                    (measured.node, measured.memory, "node_memory"),
+                    (measured.node, measured.cpu, "node_cpu"),
+                ]
+            })
+            .filter_map(|(node, share, reason)| {
+                let share = share.filter(|share| *share > CROWDED)?;
+                let percent = (share * 100.0).round() as i64;
+                Some(Self::of_node(node, reason).param("percent", percent))
+            })
+            .take(PROBLEMS_CAP)
+            .collect()
     }
 
     fn of_workload(row: &workload::Model, cause: &Cause) -> Self {
@@ -771,8 +856,9 @@ mod tests {
     fn a_node_is_a_problem_when_it_is_lost_or_more_than_85_percent_full() {
         let nodes = [node("b", true), node("c", false), node("a", true)];
         let found = measured(&nodes, &[usage("a", 3.6, 850), usage("b", 1.0, 880)]);
-        let shown: Vec<_> = ProblemView::of_nodes(&found)
+        let shown: Vec<_> = ProblemView::of_lost(&found)
             .into_iter()
+            .chain(ProblemView::of_crowded(&found))
             .map(|problem| (problem.name, problem.reason, problem.params))
             .collect();
         let percent = |percent: i64| BTreeMap::from([("percent".to_owned(), percent)]);
@@ -801,6 +887,38 @@ mod tests {
         assert_eq!((shown.rows[0].cpu, shown.rows[0].pods), (None, None));
         assert_eq!(capacity(&nodes), Some(11_110));
         assert_eq!(capacity(&[]), None);
+    }
+
+    #[test]
+    fn a_stopped_workload_is_counted_neither_as_ready_nor_at_all() {
+        let flux = || Some("flux".to_owned());
+        let counted = vec![
+            ("ready".to_owned(), flux(), 4),
+            ("failed".to_owned(), None, 1),
+            ("stopped".to_owned(), flux(), 2),
+        ];
+        let expected = WorkloadsView {
+            ready: 4,
+            total: 5,
+            managed: vec![ManagedView {
+                by: "flux".to_owned(),
+                count: 4,
+            }],
+        };
+        assert_eq!(WorkloadsView::of(counted), expected);
+    }
+
+    #[test]
+    fn only_workloads_whose_pods_are_asked_for_spend_the_limit() {
+        let mut unwell = vec![row("Job", "failed", 0), row("Deployment", "failed", 3)];
+        unwell.extend((0..=ASKED).map(|_| row("Deployment", "failed", 2)));
+        let found: Vec<bool> = places(&Scope::All, &unwell)
+            .iter()
+            .map(Option::is_some)
+            .collect();
+        assert_eq!(found[..2], [false, false]);
+        assert_eq!(found[2..2 + ASKED], [true; ASKED]);
+        assert!(!found[2 + ASKED]);
     }
 
     #[test]

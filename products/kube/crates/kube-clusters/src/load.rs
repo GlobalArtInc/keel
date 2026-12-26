@@ -195,16 +195,17 @@ pub(crate) fn get() -> FunctionDef {
         .key("cluster")
         .unowned()
         .handler(|call: Call<Pick>| async move {
-            let Pick { cluster, period } = call.params();
-            cluster::Entity::find_by_id(cluster.as_str())
+            let period = call.params().period;
+            let id = call.params().cluster.to_string();
+            cluster::Entity::find_by_id(id.as_str())
                 .one(call.db())
                 .await?
                 .ok_or_else(|| KeelError::not_found("keel.error.not_found"))?;
             let to = call.require::<dyn Clock>()?.now();
-            let starts = starts(*period, to);
+            let starts = starts(period, to);
             let from = starts.first().copied().unwrap_or(to);
             let rows = kept::Entity::find()
-                .filter(kept::Column::ClusterId.eq(cluster.as_str()))
+                .filter(kept::Column::ClusterId.eq(id.as_str()))
                 .filter(kept::Column::At.gte(from))
                 .filter(kept::Column::At.lte(to))
                 .order_by_asc(kept::Column::At)

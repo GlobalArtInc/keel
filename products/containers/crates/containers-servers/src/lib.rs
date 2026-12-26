@@ -30,7 +30,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         .permission("containers.server.read", &[])
         .permission("containers.server.manage", &[])
         .section(
-            MenuSection::new("containers/containers", "containers.server.menu", "boxes").order(46),
+            MenuSection::new("containers/containers", "containers.server.menu", "boxes")
+                .order(46)
+                .own_menu(),
         )
         .menu(
             MenuNode::new("containers/containers/servers", "containers.server.list")

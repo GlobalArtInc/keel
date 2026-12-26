@@ -361,6 +361,7 @@ pub(crate) fn list() -> FunctionDef {
         .owned::<login::Entity>()
         .ui(List::new("hosting.database.user.list.title")
             .search(["name"])
+            .scope([SCOPE_DATABASE])
             .column(
                 Column::new("name", ColumnType::Link)
                     .to(EDIT, [("id", "$id")])
