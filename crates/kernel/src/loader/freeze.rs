@@ -687,6 +687,14 @@ pub enum FreezeProblem {
         param: String,
     },
     #[error(
+        "module {module}: the switcher of menu section {path} narrows by the parameter {param}, which no entry of the section takes"
+    )]
+    MenuNarrowUntaken {
+        module: String,
+        path: String,
+        param: String,
+    },
+    #[error(
         "module {module}: menu section {path} names the group {group}, which no enabled product declares"
     )]
     MenuSectionGroupUnknown {
@@ -1810,7 +1818,25 @@ impl Freezer {
                 param: narrow.param().to_owned(),
             });
         }
+        if !self.has_entry_taking(section, narrow.param()) {
+            faults.push(FreezeProblem::MenuNarrowUntaken {
+                module: module.to_owned(),
+                path: section.path().to_owned(),
+                param: narrow.param().to_owned(),
+            });
+        }
         faults
+    }
+
+    fn has_entry_taking(&self, section: &MenuSection, param: &str) -> bool {
+        self.menu
+            .iter()
+            .filter(|node| is_under(node.path(), section.path()))
+            .filter_map(|node| self.functions.get(node.func()))
+            .any(|function| {
+                function.scoped_by(param)
+                    || property_names(&function.descriptor.params).contains(param)
+            })
     }
 
     fn section_faults(&self, module: &str, section: &MenuSection) -> Vec<FreezeProblem> {
@@ -1847,16 +1873,7 @@ impl Freezer {
             }
         }
         faults.extend(self.narrow_faults(&module, section, switcher));
-        let scoped = self
-            .menu
-            .iter()
-            .filter(|node| is_under(node.path(), section.path()))
-            .filter_map(|node| self.functions.get(node.func()))
-            .any(|function| {
-                function.scoped_by(switcher.param())
-                    || property_names(&function.descriptor.params).contains(switcher.param())
-            });
-        if !scoped {
+        if !self.has_entry_taking(section, switcher.param()) {
             faults.push(FreezeProblem::MenuSwitcherUnscoped {
                 module,
                 path,
@@ -4138,6 +4155,7 @@ mod tests {
     #[derive(Deserialize, Serialize, JsonSchema)]
     struct Placed {
         place: Option<String>,
+        rows: Option<String>,
     }
 
     fn placed(name: &str) -> FunctionDef {
@@ -4233,6 +4251,7 @@ mod tests {
     fn thin_init(r: &mut Registrar) -> Result<()> {
         let narrows = [
             ("system/good", "thin.options", "rows"),
+            ("system/lone", "thin.options", "shelves"),
             ("system/lost", "thin.gone", "rows"),
             ("system/other", "thin.placed", "rows"),
             ("system/same", "thin.options", "place"),
@@ -4262,10 +4281,11 @@ mod tests {
     module!(THIN, "thin", [], thin_init);
 
     #[test]
-    fn a_narrowing_choice_needs_options_that_take_the_scope_and_a_parameter_of_its_own() {
+    fn a_narrowing_choice_needs_options_that_take_the_scope_and_an_own_parameter_an_entry_takes() {
         assert_eq!(
             problems(&[&THIN], &[]),
             [
+                "module thin: the switcher of menu section system/lone narrows by the parameter shelves, which no entry of the section takes",
                 "module thin: the switcher of menu section system/lost narrows by thin.gone, which is not a registered options function",
                 "module thin: the switcher of menu section system/other narrows by thin.placed, which is not a registered options function",
                 "module thin: the switcher of menu section system/same narrows by the parameter place, which it already chooses",
