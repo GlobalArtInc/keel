@@ -27,7 +27,7 @@ import { KeelNavigation } from '../navigation';
       min-width: 0;
     }
   `,
-  host: { '[attr.data-tone]': 'notice().tone' },
+  host: { role: 'status', '[attr.data-tone]': 'notice().tone' },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class KeelListNoticeComponent {

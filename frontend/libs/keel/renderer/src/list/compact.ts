@@ -1,6 +1,7 @@
 import type { Choice, Descriptor, Page } from '@globalart/keel/meta';
 import type { PhxColumn } from '@globalart/phoenix-ui';
-import { MOMENT_FORMAT, emptyWordOf, usableZone, type ColumnScope } from '../columns';
+import { MOMENT_FORMAT, emptyWordOf, type ColumnScope } from '../columns';
+import { usableZone } from '../intl';
 import type { Row } from '../action/runner';
 import { bytesText } from './bytes';
 import { hasIcon, iconKindOf } from './dressed';

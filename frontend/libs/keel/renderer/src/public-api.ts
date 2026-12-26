@@ -102,10 +102,10 @@ export {
   statusOf,
   toColumn,
   totalsOf,
-  usableZone,
   wrapsOf,
 } from './columns';
 export type { ColumnScope, ColumnTotal } from './columns';
+export { usableZone } from './intl';
 export {
   BULK_ROLES,
   EXPORT_FUNCTION,

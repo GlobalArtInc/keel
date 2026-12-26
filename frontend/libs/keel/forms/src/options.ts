@@ -88,6 +88,13 @@ export class RemoteOptions {
     this.refresh();
   }
 
+  ensure(query = this.query): void {
+    const answered = this.failed() === null && (this.busy() || this.held().length > 0);
+    if (query !== this.query || !answered) {
+      this.search(query);
+    }
+  }
+
   loadMore(): void {
     if (!this.rest() || this.busy()) {
       return;

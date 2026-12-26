@@ -417,13 +417,21 @@ and Escape closes it with the focus back on the pill. At 640 px and below the pi
 their own under the search button. The pill stands for the chip of its filter, so there is none
 beside it. A column cut from the descriptor has no pill.
 
+A filter whose options come from a function, in the pill and in the header of its column alike, has a
+search field and loads further pages; a chosen value that is not among the options shown stays in
+the popup, ticked, under its value when the popup has no name for it, so that it can be unticked,
+while the pill and the chip keep its name when the function tells it. Options that failed to load or came back empty are asked for again
+when the popup opens and when the person reloads the list, never by a refresh that events set off.
+The filter stays such a choice while its options are missing and does not turn into a text field.
+
 A page with a `notice` draws it where the table stands: the title, search and actions of the header
 stay, and the table with its totals, footer and paginator is not shown. The panel is the one a
 note of a form with a command is drawn in (`KeelNoteBodyComponent`): icon and colour by `tone`,
 title, text, the command with its copy button and the button of `open`, which opens the screen as an
 action with a `screen` does. A notice wins over `empty`; the notes of such a page stay above it.
 When the answer has rows as well, they are drawn and the notice stands above them. The compact list
-of the home screen draws the notice in the place of its rows. A failed load drops the notice, so the
+of the home screen draws the notice in the place of its rows. The panel is a status for a screen
+reader. A failed load drops the notice, so the
 table shows its failure.
 
 The table renders as one sheet (`appearance="sheet"`) with the column menu: a column the
@@ -496,8 +504,10 @@ A `datetime` column that is `relative` is told as an age (`now`, `4 h ago`, `3 d
 `Intl.RelativeTimeFormat` in the language of the page) in the full list and in the card of the home
 screen alike, the full moment being the title of the cell and the text a screen reader reads.
 Sorting, filtering and the export keep the moment. The age is renewed every 30 seconds by one timer
-of the list, which asks the server for nothing and does not run while no such column is shown. A
-column with `links` keeps the cell of its links.
+of the list, which asks the server for nothing and does not run while no such column is shown. The
+age is counted from the clock of the browser, and a moment ahead of that clock shows `now`. The
+width of the column is measured by an age, not by the full moment. A column with `links` keeps the
+cell of its links.
 
 A `message` column (`text` or `link`) holds keys of the catalogue, as the rows of the errors and
 the names of the task functions do. A key is a dotted word without spaces, resolved as every label
@@ -624,7 +634,8 @@ stands in place of the cards.
 
 `keel-tree` loads one level at a time through the list function and
 draws `phx-tree` with the primary column as the node label, the list's toolbar actions above it
-and the row actions of the chosen node in a selection bar; `keel-master-detail` shows the list in
+and the row actions of the chosen node in a selection bar. A `notice` of the first level stands in
+the place of an empty tree and above a tree that has nodes; `keel-master-detail` shows the list in
 a picking mode, where a row click selects instead of running the default action, beside the
 detail through `keel-screen` and showing by default only the primary and the status columns of
 the list, the others staying in the column menu, the selection kept in the query parameter `selected` when the

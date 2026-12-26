@@ -20,6 +20,7 @@ import {
 import { PhxButtonComponent, type PhxRowAction, type PhxStatusValue } from '@globalart/phoenix-ui';
 import type { Row } from '../action/runner';
 import { NO_STATUS } from '../columns';
+import { dateFormatter, numberFormatter } from '../intl';
 import { KeelMethodIconComponent } from '../icon/method-icon.component';
 import { KeelAgeComponent } from './age.component';
 import { restOf, stagesOf, type CompactColumn, type CompactStage } from './compact';
@@ -454,7 +455,7 @@ function shortOf(column: CompactColumn, date: Date, now: number): string {
 
 function formatOf(column: CompactColumn, options: Intl.DateTimeFormatOptions, date: Date): string {
   try {
-    return new Intl.DateTimeFormat(column.locale, options).format(date);
+    return dateFormatter(column.locale, options).format(date);
   } catch {
     return date.toISOString();
   }
@@ -462,7 +463,7 @@ function formatOf(column: CompactColumn, options: Intl.DateTimeFormatOptions, da
 
 function numberOf(value: number, locale: string): string {
   try {
-    return new Intl.NumberFormat(locale).format(value);
+    return numberFormatter(locale).format(value);
   } catch {
     return String(value);
   }

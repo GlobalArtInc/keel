@@ -1860,6 +1860,118 @@ describe('a filter that stays in sight', () => {
   });
 });
 
+describe('a pinned filter whose options come from the server', () => {
+  const PINNED: Descriptor = {
+    ...LIST,
+    ui: {
+      ...LIST.ui!,
+      columns: LIST.ui!.columns!.map((column) =>
+        column.key === 'account' ? { ...column, pinned: 'dns.zone.anyStatus' } : column,
+      ),
+    },
+  };
+  const found = (more: boolean, ...pairs: [string, string][]): Envelope =>
+    ok({ data: pairs.map(([value, label]) => ({ value, label })), more });
+  const first = (more = false): Envelope =>
+    found(more, ['acme', 'ACME Ltd'], ['globe', 'Globe Inc']);
+  const labels = found(false, ['acme', 'ACME Ltd']);
+  const failed: Envelope = { ok: false, error: { code: 'internal', key: 'keel.error.internal' } };
+
+  beforeEach(() => QuietEventSource.reset());
+
+  afterEach(() => {
+    TestBed.inject(KeelEvents).close();
+    TestBed.resetTestingModule();
+  });
+
+  async function shown(answers: Envelope[]) {
+    const mock = client({ descriptors: [PINNED] }).answer('keel.account.options', answers);
+    const fixture = await render(mock, PINNED);
+    const element: HTMLElement = fixture.nativeElement;
+    const chip = must(
+      element.querySelector<HTMLButtonElement>('button[data-pinned="account"]'),
+      'pill',
+    );
+    const asked = () => mock.callsOf('keel.account.options').map((call) => call.params);
+    return { fixture, chip, asked };
+  }
+
+  const boxes = () => texts(overlay('phx-column-filter phx-checkbox'));
+  const submit = () => must(overlay('phx-column-filter button[type="submit"]')[0], 'apply').click();
+
+  it('searches and loads more, and a chosen value outside the options can be unticked', async () => {
+    const zeta = found(false, ['zeta', 'Zeta']);
+    const { fixture, chip, asked } = await shown([
+      first(true),
+      labels,
+      found(false, ['initech', 'Initech']),
+      zeta,
+      zeta,
+      first(),
+    ]);
+    chip.click();
+    refresh(fixture);
+    expect(boxes()).toEqual(['ACME Ltd', 'Globe Inc']);
+    must(overlay('phx-column-filter .more-bar button')[0], 'load more').click();
+    refresh(fixture);
+    expect(boxes()).toEqual(['ACME Ltd', 'Globe Inc', 'Initech']);
+    expect(asked().at(-1)).toEqual({ limit: OPTIONS_LIMIT, cursor: 'globe' });
+
+    const search = overlay('phx-column-filter phx-input input')[0] as HTMLInputElement;
+    search.value = 'ze';
+    search.dispatchEvent(new Event('input'));
+    await new Promise((done) => setTimeout(done, 350));
+    refresh(fixture);
+    expect(asked().at(-1)).toEqual({ limit: OPTIONS_LIMIT, search: 'ze' });
+    expect(boxes()).toEqual(['Zeta']);
+    must(overlay('phx-column-filter phx-checkbox input')[0], 'zeta').click();
+    refresh(fixture);
+    submit();
+    await settle(fixture);
+
+    chip.click();
+    refresh(fixture);
+    await settle(fixture);
+    expect(chip.textContent?.trim()).toBe('Account: Zeta');
+    expect(boxes()).toEqual(['zeta', 'ACME Ltd', 'Globe Inc']);
+    const ticked = must(overlay('phx-column-filter phx-checkbox input')[0], 'zeta');
+    expect((ticked as HTMLInputElement).checked).toBe(true);
+    (ticked as HTMLInputElement).click();
+    refresh(fixture);
+    submit();
+    await settle(fixture);
+    expect(chip.textContent?.trim()).toBe('Account: any');
+    expect(fixture.componentInstance.tableFilters()).toEqual([]);
+  });
+
+  it('stays a pill when its options failed and asks for them again on opening', async () => {
+    const { fixture, chip, asked } = await shown([failed, labels, first()]);
+    expect(fixture.componentInstance.columns()[4].filterRemote).toBe(true);
+    chip.click();
+    refresh(fixture);
+    await settle(fixture);
+    expect(boxes()).toEqual(['ACME Ltd', 'Globe Inc']);
+    expect(asked()).toEqual([
+      { limit: OPTIONS_LIMIT },
+      { values: ['acme'] },
+      { limit: OPTIONS_LIMIT },
+    ]);
+  });
+
+  it('asks again for failed options when the person reloads, and not for loaded ones', async () => {
+    const { fixture, asked } = await shown([failed, labels, first()]);
+    fixture.componentInstance.refresh();
+    await settle(fixture);
+    fixture.componentInstance.refresh();
+    await settle(fixture);
+    expect(asked()).toEqual([
+      { limit: OPTIONS_LIMIT },
+      { values: ['acme'] },
+      { limit: OPTIONS_LIMIT },
+    ]);
+  });
+});
+
 describe('the relative moments of a full list', () => {
   const SEEN: Descriptor = {
     ...LIST,

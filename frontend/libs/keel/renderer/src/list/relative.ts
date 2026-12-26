@@ -1,5 +1,6 @@
 import { NgZone, effect, inject, signal, type Signal } from '@angular/core';
 import type { Column } from '@globalart/keel/meta';
+import { relativeFormatter } from '../intl';
 
 export const RELATIVE_TICK_MS = 30_000;
 
@@ -16,9 +17,9 @@ export function relativeText(now: number, then: number, locale: string): string 
   const options: Intl.RelativeTimeFormatOptions = { numeric: 'auto', style: 'narrow' };
   let format: Intl.RelativeTimeFormat;
   try {
-    format = new Intl.RelativeTimeFormat(locale, options);
+    format = relativeFormatter(locale, options);
   } catch {
-    format = new Intl.RelativeTimeFormat('en', options);
+    format = relativeFormatter('en', options);
   }
   if (seconds < 45) {
     return format.format(0, 'second');

@@ -124,11 +124,11 @@ import {
   remoteOf,
   statusOf,
   totalsOf,
-  usableZone,
   wrapsOf,
   type ColumnScope,
   type ColumnTotal,
 } from '../columns';
+import { dateFormatter, numberFormatter, usableZone } from '../intl';
 import { describeError } from '../messages';
 import { MULTI_TITLE_KEY, isMultiForm, openMultiForm } from '../multi/multi-form.component';
 import { KeelMethodIconComponent } from '../icon/method-icon.component';
@@ -153,7 +153,7 @@ import {
   type RowScope,
 } from './actions';
 import { bytesText } from './bytes';
-import { chipsOf, type ChipOptions } from './chips';
+import { chipsOf, namedColumns, type ChipOptions } from './chips';
 import { NO_COUNTS, countsOf } from './counts';
 import { withDot } from './dot';
 import { compactColumnsOf, type CompactColumn, type CompactData } from './compact';
@@ -303,6 +303,8 @@ export interface BesideTag {
           [footer]="false"
           [rowActions]="compactAction() === null ? rowActions() : []"
           (rowAction)="onRowAction($event)"
+          (filterSearchChange)="searchFilter($event.column.key, $event.query)"
+          (filterLoadMore)="loadFilter($event.key)"
           [label]="title()"
           [emptyTitle]="emptyTitle()"
           [clickable]="clickable()"
@@ -456,6 +458,13 @@ export interface BesideTag {
           <phx-column-filter
             [column]="column"
             [value]="filterValueOf(column.key)"
+            [remote]="!!column.filterRemote"
+            [options]="column.filterRemote ? (column.filterOptions ?? []) : null"
+            [loading]="!!column.filterLoading"
+            [more]="!!column.filterMore"
+            [applyLabel]="labels.apply"
+            (searchChange)="searchFilter(column.key, $event)"
+            (loadMore)="loadFilter(column.key)"
             (apply)="choose(column.key, $event); pinnedPopup.hide('select')"
             (reset)="choose(column.key, []); pinnedPopup.hide('select')"
           />
@@ -497,6 +506,8 @@ export interface BesideTag {
           [emptyTitle]="emptyTitle()"
           [emptyText]="emptyText()"
           (rowClick)="onRowClick($event)"
+          (filterSearchChange)="searchFilter($event.column.key, $event.query)"
+          (filterLoadMore)="loadFilter($event.key)"
           (contextMenu)="onContextMenu($event)"
           (rowAction)="onRowAction($event)"
           (cellChange)="onCellChange($event)"
@@ -959,10 +970,13 @@ export class KeelListComponent {
   private readonly destroyRef = inject(DestroyRef);
 
   readonly selection = signal<Set<RowKey>>(new Set());
-  readonly reload = merge(
+  private readonly reloadsByPerson = merge(
     this.refreshes,
-    invalidations(this.events.dataInvalidate$, () => this.descriptor().ui?.invalidate_on ?? []),
     this.root ? (this.workspace?.refreshes ?? EMPTY) : EMPTY,
+  );
+  readonly reload = merge(
+    this.reloadsByPerson,
+    invalidations(this.events.dataInvalidate$, () => this.descriptor().ui?.invalidate_on ?? []),
   );
 
   readonly key = computed(() => keyOf(this.descriptor()));
@@ -1121,6 +1135,7 @@ export class KeelListComponent {
       zone: this.dates.zone(),
       locale: this.dates.locale(),
       choices: (func) => remotes.get(func)?.choices() ?? null,
+      remote: (func) => remotes.get(func) ?? null,
       label: (func, value) => answers.get(func)?.get(value) ?? null,
       dense: this.compact() !== null,
       narrow: this.narrow(),
@@ -1212,10 +1227,24 @@ export class KeelListComponent {
     );
   });
   private readonly now = relativeClock(this.ageShown);
+  private readonly momentFormat = computed(() =>
+    dateFormatter(this.dates.locale(), {
+      ...MOMENT_FORMAT,
+      timeZone: usableZone(this.dates.zone()),
+    }),
+  );
+  private readonly worded = computed(() => {
+    const answers = this.answers();
+    return namedColumns(this.columns(), this.tableFilters(), (key, value) => {
+      const column = this.columnOf(key);
+      const func = column === null ? null : remoteOf(column);
+      return func === null ? null : (answers.get(func)?.get(value) ?? null);
+    });
+  });
   readonly pills = computed<PinnedPill[]>(() =>
     pillsOf(
       this.descriptor().ui?.columns ?? [],
-      this.columns(),
+      this.worded(),
       this.tableFilters(),
       this.i18n.messages(),
     ),
@@ -1227,7 +1256,7 @@ export class KeelListComponent {
   readonly chips = computed<PhxFilterChip[]>(() => {
     const pinned = new Set(this.pills().map((pill) => pill.key));
     const loose = this.tableFilters().filter((filter) => !pinned.has(filter.key));
-    return chipsOf(this.columns(), loose, CHIP_OPTIONS);
+    return chipsOf(this.worded(), loose, CHIP_OPTIONS);
   });
   readonly totals = computed<ColumnTotal[]>(() =>
     totalsOf(this.descriptor(), this.fetch().totals(), {
@@ -1444,6 +1473,18 @@ export class KeelListComponent {
         this.compactStale.emit();
       }
     });
+    this.reloadsByPerson.pipe(takeUntilDestroyed()).subscribe(() => {
+      for (const remote of this.remotes().values()) {
+        remote.ensure();
+      }
+    });
+    effect(() => {
+      const chosen = this.tableFilters().flatMap(({ key, value }) =>
+        [value].flat().map((item) => ({ [key]: item })),
+      );
+      this.resolvers();
+      untracked(() => this.wantLabels(chosen));
+    });
     effect((onCleanup) => {
       const descriptor = this.descriptor();
       const scope = this.scope();
@@ -1572,10 +1613,10 @@ export class KeelListComponent {
       const date = new Date(String(value));
       return Number.isNaN(date.getTime())
         ? String(value)
-        : new Intl.DateTimeFormat(shown.locale, shown.dateFormat).format(date);
+        : dateFormatter(shown.locale, shown.dateFormat ?? {}).format(date);
     }
     return column.type === 'number' && typeof value === 'number'
-      ? new Intl.NumberFormat(this.dates.locale()).format(value)
+      ? numberFormatter(this.dates.locale()).format(value)
       : String(value);
   }
 
@@ -1591,11 +1632,9 @@ export class KeelListComponent {
     if (date === null) {
       return { age: String(value), full: String(value) };
     }
-    const locale = this.dates.locale();
-    const format = { ...MOMENT_FORMAT, timeZone: usableZone(this.dates.zone()) };
     return {
-      age: relativeText(this.now(), date.getTime(), locale),
-      full: new Intl.DateTimeFormat(locale, format).format(date),
+      age: relativeText(this.now(), date.getTime(), this.dates.locale()),
+      full: this.momentFormat().format(date),
     };
   }
 
@@ -1617,6 +1656,21 @@ export class KeelListComponent {
     this.pinnedKey.set(key);
     popup.triggerAnchor.set(anchor);
     popup.show();
+  }
+
+  protected searchFilter(key: string, query: string): void {
+    this.optionsOf(key)?.ensure(query);
+  }
+
+  protected loadFilter(key: string): void {
+    this.optionsOf(key)?.loadMore();
+  }
+
+  private optionsOf(key: string): RemoteOptions | null {
+    const filter = this.columnOf(key)?.filter ?? null;
+    return filter !== null && 'remote' in filter
+      ? (this.remotes().get(filter.remote) ?? null)
+      : null;
   }
 
   protected choose(key: string, value: string | string[]): void {
