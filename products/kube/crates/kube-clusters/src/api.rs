@@ -17,7 +17,7 @@ pub use crate::snapshots::Sheets;
 pub use keel_kube_client::{Client, Scope};
 
 pub const CLUSTER_PARAM: &str = "cluster";
-pub const RELEASES_PATH: &str = "kube/resources/releases";
+pub const RELEASES_PATH: &str = "kube/resources/helm/releases";
 
 const CONNECTED: &str = "connected";
 

@@ -316,6 +316,37 @@
         "title": "Config Maps"
       }
     },
+    "deployment": {
+      "action": {
+        "restart": "Перезапустить",
+        "scale": "Изменить число подов"
+      },
+      "column": {
+        "changedAt": "Изменён",
+        "image": "Образ",
+        "manager": "Управляет",
+        "namespace": "Пространство имён",
+        "status": "Готовность"
+      },
+      "confirm": {
+        "restart": "Поды заменятся новыми в том порядке, который задан у нагрузки."
+      },
+      "empty": "Deployments пока нет",
+      "list": {
+        "title": "Deployments"
+      },
+      "manager": {
+        "argo": "Argo CD",
+        "flux": "Flux"
+      },
+      "status": {
+        "failed": "Сбой",
+        "progress": "Обновляется",
+        "ready": "Готово",
+        "stopped": "Выключено",
+        "unknown": "Неизвестно"
+      }
+    },
     "edit": {
       "done": "Готово",
       "leaveConfirm": "Не сохранять",
@@ -341,11 +372,16 @@
     },
     "menu": {
       "all_clusters": "Все кластеры",
+      "all_workloads": "Все нагрузки",
       "cluster": "Кластер",
+      "config": "Настройки",
       "connect_cluster": "Подключить кластер",
       "edit_cluster": "Изменить {name}",
+      "helm": "Helm",
+      "network": "Сеть",
       "overview": "Обзор",
-      "title": "Kubernetes"
+      "title": "Kubernetes",
+      "workloads": "Нагрузки"
     },
     "object": {
       "action": {
@@ -505,6 +541,57 @@
       "problemsOne": "Проблем: 1",
       "recheck": "Проверить снова",
       "title": "Обзор"
+    },
+    "pod": {
+      "column": {
+        "cpu": "CPU",
+        "memory": "Память",
+        "namespace": "Пространство имён",
+        "node": "Узел",
+        "owner": "Принадлежит",
+        "restarts": "Перезапуски",
+        "status": "Состояние"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Поды"
+      },
+      "not_ready": "Не готовы: {count}",
+      "status": {
+        "crashing": "Падает",
+        "failed": "Сбой",
+        "finished": "Завершён",
+        "image": "Образ не скачан",
+        "not_ready": "Не готов",
+        "out_of_memory": "Не хватило памяти",
+        "running": "Работает",
+        "starting": "Запускается",
+        "stopping": "Останавливается",
+        "unknown": "Неизвестно"
+      }
+    },
+    "service": {
+      "column": {
+        "address": "Адрес",
+        "namespace": "Пространство имён",
+        "pods": "Ведёт к",
+        "ports": "Порты",
+        "type": "Тип"
+      },
+      "count": {
+        "many": "Подов: {total}",
+        "one": "1 под",
+        "partial": "Готовы поды: {ready} из {total}"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Services"
+      },
+      "pods": {
+        "none": "Подов нет",
+        "partial": "Готовы не все",
+        "ready": "Готово"
+      }
     },
     "workload": {
       "action": {
