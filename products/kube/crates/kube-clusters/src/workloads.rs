@@ -182,11 +182,29 @@ impl ListSource for Workloads {
 }
 
 fn shortened(image: &str) -> String {
-    match image.split_once('/') {
+    let (name, digest) = image
+        .split_once('@')
+        .map_or((image, None), |(name, digest)| (name, Some(digest)));
+    let name = match name.split_once('/') {
         Some((host, rest)) if host == "localhost" || host.contains(['.', ':']) => {
             format!("…/{rest}")
         }
-        _ => image.to_owned(),
+        _ => name.to_owned(),
+    };
+    match digest {
+        Some(digest) => format!("{name}@{}", short_digest(digest)),
+        None => name,
+    }
+}
+
+fn short_digest(digest: &str) -> String {
+    match digest.split_once(':') {
+        Some((algorithm, hex))
+            if hex.len() > 12 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+        {
+            format!("{algorithm}:{}", hex.get(..12).unwrap_or(hex))
+        }
+        _ => digest.to_owned(),
     }
 }
 
@@ -334,4 +352,41 @@ pub(crate) fn namespaces() -> FunctionDef {
                 more,
             })
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_image_keeps_its_registry_rule_and_its_digest_is_cut_to_twelve_hex_digits() {
+        const HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        for (image, expected) in [
+            (
+                format!("registry.example.com/shop/checkout:1.4.2@sha256:{HEX}"),
+                "…/shop/checkout:1.4.2@sha256:0123456789ab",
+            ),
+            (format!("app@sha256:{HEX}"), "app@sha256:0123456789ab"),
+            (
+                format!("registry.example.com/shop/checkout@sha256:{HEX}"),
+                "…/shop/checkout@sha256:0123456789ab",
+            ),
+            (
+                "registry.example.com/shop/checkout:1.4.2".to_owned(),
+                "…/shop/checkout:1.4.2",
+            ),
+            (
+                format!("localhost/app@sha256:{HEX}"),
+                "…/app@sha256:0123456789ab",
+            ),
+            ("app@sha256:abc".to_owned(), "app@sha256:abc"),
+            ("app@broken".to_owned(), "app@broken"),
+            (
+                "app@sha256:0123456789ab€".to_owned(),
+                "app@sha256:0123456789ab€",
+            ),
+        ] {
+            assert_eq!(shortened(&image), expected, "{image}");
+        }
+    }
 }
