@@ -117,6 +117,7 @@ pub(crate) struct OwnerView {
 #[schemars(crate = "keel::sdk::schemars", rename = "KubeObjectPod")]
 struct PodView {
     name: String,
+    namespace: String,
     ready: bool,
     node: Option<String>,
     object: Option<String>,
@@ -621,6 +622,7 @@ impl Shown {
                 object: object_facts::neighbour(address, POD, namespace.as_ref(), &pod.name)
                     .map(|pod| pod.to_string()),
                 name: label(&pod.name),
+                namespace: namespace.map_or_else(String::new, |own| own.to_string()),
                 ready: pod.ready,
                 node: pod.node.as_deref().map(label),
             })

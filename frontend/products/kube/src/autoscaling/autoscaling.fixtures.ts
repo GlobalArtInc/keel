@@ -136,6 +136,7 @@ export const HUGE: AutoscalingPage = {
       ...row,
       name: `${LONG_NAME}-${row.name}`,
       namespace: LONG_NAME,
+      message: row.message === null ? null : `${row.message}. `.repeat(8).trim(),
       cpu: 128,
       memory: 1024 * GIB,
     })),

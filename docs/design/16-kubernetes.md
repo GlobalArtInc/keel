@@ -93,8 +93,8 @@ configurations Keel does not offer to change at any level.
 | Rights | Kinds of the cluster itself | Kinds of add-ons |
 |--------|-----------------------------|------------------|
 | `view`, in a namespace | Pods, Deployments, StatefulSets, DaemonSets, ReplicaSets, ReplicationControllers, Jobs, CronJobs, ConfigMaps, ResourceQuotas, LimitRanges, HorizontalPodAutoscalers, PodDisruptionBudgets, Leases, Services, EndpointSlices, Endpoints, Ingresses, NetworkPolicies, PersistentVolumeClaims, ResourceClaims and their templates, ServiceAccounts, Roles, RoleBindings, Events | VerticalPodAutoscalers, ScaledObjects, ScaledJobs, TriggerAuthentications, Gateways, routes, ListenerSets, BackendTLSPolicies, ReferenceGrants, the objects of Flux |
-| `view`, without a namespace, also with chosen namespaces | Nodes, Namespaces, StorageClasses, IngressClasses, PriorityClasses, RuntimeClasses, DeviceClasses, ResourceSlices, webhook configurations, admission policies and their bindings, CustomResourceDefinitions | GatewayClasses, ClusterTriggerAuthentications |
-| `view`, only in the whole cluster | PersistentVolumes, ClusterRoles, ClusterRoleBindings | |
+| `view`, without a namespace, also with chosen namespaces | Nodes, Namespaces, StorageClasses, IngressClasses, PriorityClasses, RuntimeClasses, DeviceClasses, ResourceSlices, CustomResourceDefinitions | GatewayClasses |
+| `view`, only in the whole cluster | PersistentVolumes, ClusterRoles, ClusterRoleBindings, webhook configurations, admission policies and their bindings | ClusterTriggerAuthentications |
 
 A right on a kind the cluster does not serve does no harm, so the manifest names the kinds of add-ons
 in every cluster, and a section works as soon as its add-on is installed.
@@ -139,9 +139,10 @@ limit against mistakes and not against a break-in. The screen says so and offers
 namespaces first.
 
 With a list of namespaces the nodes, the names of all namespaces, every kind of class, the resource
-slices, the webhook configurations, the admission policies, the cluster-wide authentications of KEDA
-and the custom resource definitions stay visible at every level. At `view` the volumes, the
-cluster roles and their bindings do not, because they tell about other namespaces. **At `work` and
+slices and the custom resource definitions stay visible at every level. At `view` the volumes, the
+cluster roles and their bindings, the webhook configurations, the admission policies with their
+bindings and the cluster-wide authentications of KEDA do not, because they tell about other
+namespaces: the manifest does not ask for them and a list answers `outside`. **At `work` and
 `full` the whole cluster is read, and that takes in the Config Maps of every namespace**; the form
 says so.
 
@@ -224,8 +225,9 @@ in `unread`, and the rest is shown. When the cluster does not answer, `silent` h
 the page shows what is stored. Running pods are counted in the whole cluster by the table of the
 pods, which names the node of each without its whole object, so an account that sees only some
 namespaces has no count, and it reads events only in those namespaces: `denied` names the events
-when every namespace refuses them, `unread` when only a part was read. A problem is a workload that
-failed or has fewer ready pods than it should, a node that is not ready, a node whose CPU or memory
+when every namespace refuses them, `unread` when only a part was read. An event about a Secret is
+left out by the rule of the list of Events, before the last ten are taken. A problem is a workload
+that failed or has fewer ready pods than it should, a node that is not ready, a node whose CPU or memory
 is more than 85 % full, or an authority that ends within 30 days; at most 20 are shown. A `Job` or a
 `CronJob` is a problem only when it failed, not when its pods are not ready. Stopped workloads are
 left out of the counts. Every reason is a key of what happened, and the same key with `.advice` says
@@ -244,8 +246,9 @@ what an earlier one gave. `see` is asked where Keel reads: in the whole cluster 
 `full`, whatever namespaces were chosen. The others are asked in the whole cluster or in every
 chosen namespace. A manifest binds one role to all of them, so the whole list is asked in the first
 namespace and one question for each right in every other: `list pods`, `patch deployments` (`*` on
-`*` at `full`) and `list secrets`. A chosen right is `true` only when every place has it; one that
-was not chosen is `true` when any place still has it. `null` means that it was not asked or not
+`*` at `full`) and `list secrets`. A kind without a namespace is asked once, without one, and at
+`view` with chosen namespaces only when section 3 gives it. A chosen right is `true` only when every
+place has it; one that was not chosen is `true` when any place still has it. `null` means that it was not asked or not
 answered, never yes or no, and `unread` then names `rights`. A right is not asked in more than 20
 namespaces, and one page asks at most 200 questions: `change` comes first, then `secrets`, then
 `see`, and what does not fit is `null`. Former rights in a namespace that is no longer chosen are
@@ -348,8 +351,8 @@ covers. The row leads to its object when the kind is in the catalog; a Secret ha
 that was cut the newest events may be among those left out, because the cluster gives them by name.
 
 The page of a node shows its state, system, kernel, runtime, architecture, capacity and taints, and
-the pods on it, asked for by `spec.nodeName`; an account that sees only some namespaces has `pods`
-in `denied`. The page of a namespace shows its state and how many workloads of each kind it has.
+the pods on it with their namespaces, asked for by `spec.nodeName`; an account that sees only some
+namespaces has `pods` in `denied`. The page of a namespace shows its state and how many workloads of each kind it has.
 Neither can be deleted or changed here.
 
 Events of an object are matched by kind, group and name, and by `uid` when it is known; an event
@@ -450,7 +453,8 @@ those of its containers, and the overhead is added.
 `kube.autoscaling.overview` counts the autoscalers of a cluster by kind: `HorizontalPodAutoscaler`,
 `VerticalPodAutoscaler`, and `ScaledObject` and `ScaledJob` of KEDA. `limited` has as many replicas
 as its maximum allows and the condition `ScalingLimited` with the reason `TooManyReplicas`; `broken`
-has `ScalingActive` at `False`, or `Ready` at `False` in KEDA; `paused` has the reason
+has `AbleToScale` at `False` (its target is gone or cannot be read, and the other conditions are then
+old), `ScalingActive` at `False`, or `Ready` at `False` in KEDA; `paused` has the reason
 `ScalingDisabled` or a pause annotation of KEDA. A `VerticalPodAutoscaler` is only counted. An
 autoscaler that KEDA made is counted once, at its `ScaledObject`, which takes its replicas and its
 trouble; scaled to nothing is not a pause there. If that `ScaledObject` was not read, the autoscaler
@@ -460,8 +464,9 @@ Up to 50 autoscalers are named, the broken ones first, and the 20 oldest pending
 from the snapshot of the list, and every kind has its own, so one that cannot be read hides nothing
 else: `denied` and `unread` name `horizontal`, `vertical`, `scaled_object`, `scaled_job` and
 `pods`. A list that was cut is named in `unread` too, because its counts are not whole. A kind the
-cluster does not serve has no count. `refusal` is there only when nothing could be read. System
-namespaces are counted here, and left out of the list until they are chosen.
+cluster does not serve has no count, and one that is refused is looked for in the list of served
+kinds, as in the overview of Flux: a kind it lacks is not in `denied` either. `refusal` is there only
+when nothing could be read. System namespaces are counted here, and left out of the list until they are chosen.
 
 ## 6. Changing
 

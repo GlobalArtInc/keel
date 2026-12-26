@@ -13,9 +13,11 @@ import { SECRET_KEYS, type SecretPage } from './secret';
   template: `
     <div class="columns">
       <div class="column">
-        <keel-kube-card data-section="keys" [heading]="t(object.keys)">
+        <keel-kube-card data-section="keys" [heading]="t(object.keys)" (openChange)="held.hide()">
           <keel-kube-secret-keys
+            #held
             [secret]="page().id"
+            [object]="page().object"
             [entries]="page().keys"
             [reveal]="page().actions.reveal"
           />

@@ -1,7 +1,7 @@
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::system::Texts;
-use keel_kube_client::{Cell, Error, ListedEvent, Scope, Shape};
+use keel_kube_client::{Cell, Error, ListedEvent, Namespace, Scope, Shape};
 
 use crate::api::CLUSTER_PARAM;
 use crate::kinds::{OwnColumn, Section, told};
@@ -61,7 +61,10 @@ impl Own for Events {
         let lines = found
             .events
             .into_iter()
-            .filter(|event| is_open(event, asked.secrets))
+            .filter(|event| {
+                let is_secret = event.is_about_a_secret();
+                is_open(is_secret, event.namespace.as_ref(), asked.secrets)
+            })
             .map(|event| line(asked, event))
             .collect();
         Ok((lines, found.cut))
@@ -173,13 +176,15 @@ impl EventRow {
     }
 }
 
-fn is_open(event: &ListedEvent, secrets: Option<&Scope>) -> bool {
-    if !event.is_about_a_secret() {
-        return true;
-    }
-    secrets
-        .zip(event.namespace.as_ref())
-        .is_some_and(|(scope, namespace)| covers(scope, namespace))
+pub(crate) fn is_open(
+    is_about_a_secret: bool,
+    namespace: Option<&Namespace>,
+    secrets: Option<&Scope>,
+) -> bool {
+    !is_about_a_secret
+        || secrets
+            .zip(namespace)
+            .is_some_and(|(scope, namespace)| covers(scope, namespace))
 }
 
 fn line(asked: Asked<'_>, event: ListedEvent) -> Line {
@@ -211,38 +216,23 @@ fn line(asked: Asked<'_>, event: ListedEvent) -> Line {
 mod tests {
     use std::collections::BTreeSet;
 
-    use keel_kube_client::{Namespace, catalog};
-
     use super::*;
 
     #[test]
     fn an_event_about_a_secret_is_shown_only_where_secrets_are() {
         let namespace = |name: &str| Namespace::parse(name).expect("a namespace");
-        let event = |kind: &'static str, place: Option<&str>| ListedEvent {
-            uid: "u".to_owned(),
-            own_name: "e".to_owned(),
-            warning: false,
-            reason: String::new(),
-            text: String::new(),
-            count: 1,
-            last_at: None,
-            kind: kind.to_owned(),
-            entry: catalog::by_kind("", kind),
-            name: "key".to_owned(),
-            object: None,
-            namespace: place.map(namespace),
-        };
         let shop = Scope::Named(BTreeSet::from([namespace("shop")]));
-        for (kind, place, secrets, expected) in [
-            ("Secret", Some("shop"), None, false),
-            ("Secret", Some("shop"), Some(&Scope::All), true),
-            ("Secret", Some("shop"), Some(&shop), true),
-            ("Secret", Some("bank"), Some(&shop), false),
-            ("Secret", None, Some(&shop), false),
-            ("Pod", Some("bank"), None, true),
+        for (is_about_a_secret, place, secrets, expected) in [
+            (true, Some("shop"), None, false),
+            (true, Some("shop"), Some(&Scope::All), true),
+            (true, Some("shop"), Some(&shop), true),
+            (true, Some("bank"), Some(&shop), false),
+            (true, None, Some(&shop), false),
+            (false, Some("bank"), None, true),
         ] {
-            let shown = is_open(&event(kind, place), secrets);
-            assert_eq!(shown, expected, "{kind} {place:?}");
+            let place = place.map(namespace);
+            let shown = is_open(is_about_a_secret, place.as_ref(), secrets);
+            assert_eq!(shown, expected, "{is_about_a_secret} {place:?}");
         }
     }
 }

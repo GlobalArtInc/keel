@@ -11,11 +11,11 @@ import {
   untracked,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { KeelClient, KeelDates, KeelI18n } from '@globalart/keel/client';
+import { KeelClient, KeelDates, KeelEvents, KeelI18n } from '@globalart/keel/client';
 import type { CallError, Envelope } from '@globalart/keel/meta';
 import { describeError } from '@globalart/keel/renderer';
 import { PhxBannerComponent, PhxButtonComponent, PhxToastService } from '@globalart/phoenix-ui';
-import { fromEvent, type Subscription } from 'rxjs';
+import { filter, fromEvent, type Subscription } from 'rxjs';
 import { sizeText } from '../object/format';
 import { OBJECT_KEYS, type DataKey, type Offer } from '../object/object';
 import { callErrorOf } from '../shared/call';
@@ -23,6 +23,7 @@ import {
   REVEAL_MS,
   SECRET_KEYS,
   SECRET_REVEAL,
+  changes,
   type RevealFailure,
   type Revealed,
   type ShownValue,
@@ -152,6 +153,7 @@ const CLOSED_ID = 'keel-kube-secret-closed';
 })
 export class KubeSecretKeysComponent {
   readonly secret = input.required<string>();
+  readonly object = input.required<string>();
   readonly entries = input.required<readonly DataKey[]>();
   readonly reveal = input.required<Offer>();
 
@@ -180,6 +182,12 @@ export class KubeSecretKeysComponent {
           this.hide();
         }
       });
+    inject(KeelEvents)
+      .dataInvalidate$.pipe(
+        filter((event) => changes(event, this.object())),
+        takeUntilDestroyed(),
+      )
+      .subscribe(() => this.hide());
     effect(() => {
       const allowed = this.reveal().allowed;
       const readable = this.entries()

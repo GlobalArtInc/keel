@@ -135,6 +135,7 @@ export function sectionsOf(
   dates: KeelDates,
   t: Translate,
 ): Section[] {
+  const onNode = page.namespace === null;
   const sections: Section[] = [
     {
       id: 'containers',
@@ -184,11 +185,12 @@ export function sectionsOf(
       heading: t(KEYS.pods),
       columns: [
         { label: t(KEYS.pod) },
+        ...(onNode ? [{ label: t('kube.pod.column.namespace') }] : []),
         { label: t(KEYS.state) },
-        { label: t(KEYS.node), wide: true },
+        ...(onNode ? [] : [{ label: t(KEYS.node), wide: true }]),
       ],
       rows: page.pods.map((pod) => ({
-        id: pod.name,
+        id: onNode ? `${pod.namespace}/${pod.name}` : pod.name,
         cells: [
           {
             text: pod.name,
@@ -200,11 +202,12 @@ export function sectionsOf(
                     can,
                   ),
           },
+          ...(onNode ? [{ text: pod.namespace || NOTHING }] : []),
           {
             text: t(pod.ready ? OBJECT_KEYS.ready : OBJECT_KEYS.notReady),
             tone: pod.ready ? 'success' : 'warning',
           },
-          { text: pod.node ?? NOTHING },
+          ...(onNode ? [] : [{ text: pod.node ?? NOTHING }]),
         ],
       })),
       missing: missingPart(page, 'pods'),

@@ -200,23 +200,10 @@ const WORK_RULES: [Rule; 10] = [
     ),
     ("policy", &["poddisruptionbudgets"], CHANGE),
 ];
-const CLUSTER_RULES: [Rule; 11] = [
+const CLUSTER_RULES: [Rule; 9] = [
     ("", &["namespaces", "nodes"], SEE),
-    (
-        "admissionregistration.k8s.io",
-        &[
-            "mutatingadmissionpolicies",
-            "mutatingadmissionpolicybindings",
-            "mutatingwebhookconfigurations",
-            "validatingadmissionpolicies",
-            "validatingadmissionpolicybindings",
-            "validatingwebhookconfigurations",
-        ],
-        SEE,
-    ),
     ("apiextensions.k8s.io", &["customresourcedefinitions"], SEE),
     ("gateway.networking.k8s.io", &["gatewayclasses"], SEE),
-    ("keda.sh", &["clustertriggerauthentications"], SEE),
     ("metrics.k8s.io", &["nodes"], LOOK),
     ("networking.k8s.io", &["ingressclasses"], SEE),
     ("node.k8s.io", &["runtimeclasses"], SEE),
@@ -665,7 +652,21 @@ mod tests {
             })
             .map(|entry| entry.id)
             .collect();
-        assert_eq!(hidden, ["volume", "cluster_role", "cluster_role_binding"]);
+        assert_eq!(
+            hidden,
+            [
+                "mutating_webhook",
+                "validating_webhook",
+                "validating_admission_policy",
+                "validating_admission_policy_binding",
+                "mutating_admission_policy",
+                "mutating_admission_policy_binding",
+                "cluster_trigger_authentication",
+                "volume",
+                "cluster_role",
+                "cluster_role_binding",
+            ]
+        );
     }
 
     #[test]

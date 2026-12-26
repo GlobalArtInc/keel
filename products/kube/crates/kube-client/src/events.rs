@@ -77,8 +77,18 @@ impl ListedEvent {
     }
 
     pub fn is_about_a_secret(&self) -> bool {
-        self.kind == SECRET
+        is_secret(&self.kind)
     }
+}
+
+impl Event {
+    pub fn is_about_a_secret(&self) -> bool {
+        is_secret(&self.kind)
+    }
+}
+
+fn is_secret(kind: &str) -> bool {
+    clean(kind, KIND_CAP) == SECRET
 }
 
 fn known(group: Option<&str>, kind: &str) -> Option<&'static Entry> {

@@ -337,8 +337,8 @@ async fn a_service_a_config_map_and_an_ingress_show_their_own_parts() {
     assert_eq!(
         service["pods"],
         json!([
-            { "name": "web-b", "ready": false, "node": "one", "object": address("pod/shop/web-b") },
-            { "name": "web-a", "ready": true, "node": "one", "object": address("pod/shop/web-a") },
+            { "name": "web-b", "namespace": "shop", "ready": false, "node": "one", "object": address("pod/shop/web-b") },
+            { "name": "web-a", "namespace": "shop", "ready": true, "node": "one", "object": address("pod/shop/web-a") },
         ])
     );
     assert_eq!(fact(&service, "pods_ready")["value"], json!("1 / 2"));

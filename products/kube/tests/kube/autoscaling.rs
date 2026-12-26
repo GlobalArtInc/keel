@@ -2,6 +2,7 @@ use keel::prelude::*;
 use keel_testkit::{Harness, Who, tokio};
 
 use crate::fake::{Answer, Fake, Seen};
+use crate::flux::discovered;
 use crate::objects::{list, rows};
 use crate::support::{PRODUCTION, attach, data, names, seeded};
 
@@ -178,5 +179,30 @@ async fn refused_pods_leave_the_counts_and_a_refusal_of_everything_closes_the_pa
     let whole = page(&harness).await;
     assert_eq!(whole["refusal"]["reason"], json!("foreign"), "{whole}");
     assert_eq!(whole["counts"], json!([]));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_refused_kind_the_cluster_does_not_serve_is_not_named() {
+    let harness = seeded().await;
+    let fake = Fake::start(|seen| match seen.path.as_str() {
+        "/apis" => discovered("keda.sh", "scaledobjects", "ScaledObject"),
+        path if path.contains("/keda.sh/") || path.contains("/autoscaling.k8s.io/") => {
+            Answer::Json(403, json!({ "message": "no" }))
+        }
+        _ => office(seen),
+    });
+    attach(&harness, &fake, "view", "null").await;
+
+    let page = page(&harness).await;
+    assert_eq!(page["denied"], json!(["scaled_object"]), "{page}");
+    assert_eq!(page["unread"], json!([]));
+    assert_eq!(page["refusal"], Value::Null);
+    let asked = fake
+        .seen()
+        .iter()
+        .filter(|seen| seen.path == "/apis")
+        .count();
+    assert_eq!(asked, 1);
     harness.finish().await;
 }

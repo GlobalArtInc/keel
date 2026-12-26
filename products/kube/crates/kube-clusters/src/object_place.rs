@@ -595,6 +595,12 @@ mod tests {
             ("storage_class//fast", Ok(())),
             ("priority_class//urgent", Ok(())),
             ("volume//disk-1", Err(Refusal::Outside)),
+            ("mutating_webhook//inject", Err(Refusal::Outside)),
+            ("validating_admission_policy//tags", Err(Refusal::Outside)),
+            (
+                "cluster_trigger_authentication//queue",
+                Err(Refusal::Outside),
+            ),
         ] {
             assert_eq!(sees(&narrow, text), expected, "{text}");
             assert_eq!(sees(&gate("work", &["shop"]), text), Ok(()), "{text}");

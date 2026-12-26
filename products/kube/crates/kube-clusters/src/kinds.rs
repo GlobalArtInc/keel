@@ -1,6 +1,7 @@
 use keel::prelude::*;
-use keel_kube_client::catalog::KINDS;
-use keel_kube_client::{Kind as WorkloadKind, Shape};
+use keel_kube_client::account;
+use keel_kube_client::catalog::{Entry, KINDS};
+use keel_kube_client::{Kind as WorkloadKind, Scope, Shape};
 
 use crate::event_list::{self, Events};
 use crate::namespace_list::{self, Namespaces};
@@ -639,14 +640,32 @@ impl Section {
     }
 }
 
-pub(crate) fn resources() -> Vec<(&'static str, &'static str)> {
-    let has_a_section = |id: &str| SECTIONS.iter().any(|section| section.kinds.contains(&id));
-    KINDS
-        .iter()
-        .filter(|entry| entry.namespaced)
-        .filter(|entry| has_a_section(entry.id) || WorkloadKind::parse(entry.kind).is_some())
-        .map(|entry| (entry.group, entry.plural))
-        .collect()
+type Resource = (&'static str, &'static str);
+
+#[derive(Default)]
+pub(crate) struct Resources {
+    pub placed: Vec<Resource>,
+    pub whole: Vec<Resource>,
+}
+
+pub(crate) fn resources(reading: &Scope) -> Resources {
+    let is_shown = |entry: &Entry| {
+        let mut sections = SECTIONS.iter();
+        sections.any(|section| section.kinds.contains(&entry.id))
+            || WorkloadKind::parse(entry.kind).is_some()
+    };
+    let is_given =
+        |entry: &Entry| *reading == Scope::All || account::is_seen_from_namespaces(entry);
+    let mut found = Resources::default();
+    for entry in KINDS.iter().filter(|entry| is_shown(entry)) {
+        let resource = (entry.group, entry.plural);
+        if entry.namespaced {
+            found.placed.push(resource);
+        } else if is_given(entry) {
+            found.whole.push(resource);
+        }
+    }
+    found
 }
 
 pub(crate) fn register(r: &mut Registrar, reader: &Reader) {
@@ -725,10 +744,7 @@ mod tests {
             })
             .map(|entry| entry.id)
             .collect();
-        assert_eq!(
-            missing,
-            ["node", "namespace", "event", "secret", "definition"]
-        );
+        assert_eq!(missing, ["secret", "definition"]);
         let places: BTreeSet<(&str, i32)> = SECTIONS
             .iter()
             .map(|section| (section.path, section.order))
@@ -787,8 +803,10 @@ mod tests {
     }
 
     #[test]
-    fn what_the_account_should_see_is_every_workload_and_section_and_lies_in_a_namespace() {
-        let resources = resources();
+    fn what_the_account_should_see_is_every_workload_and_section_it_was_given() {
+        let narrow = resources(&Scope::Named(BTreeSet::new()));
+        let all = resources(&Scope::All);
+        assert_eq!(narrow.placed, all.placed);
         for resource in [
             ("", "pods"),
             ("", "configmaps"),
@@ -798,14 +816,17 @@ mod tests {
             ("apps", "deployments"),
             ("batch", "cronjobs"),
         ] {
-            assert!(resources.contains(&resource), "{resource:?}");
+            assert!(all.placed.contains(&resource), "{resource:?}");
         }
-        for (group, plural) in resources {
-            let entry = KINDS
-                .iter()
-                .find(|entry| (entry.group, entry.plural) == (group, plural))
-                .expect("a kind of the catalogue");
-            assert!(entry.namespaced && entry.id != "secret", "{entry:?}");
+        assert!(!all.placed.contains(&("", "secrets")));
+        for (resource, is_seen) in [
+            (("", "nodes"), true),
+            (("storage.k8s.io", "storageclasses"), true),
+            (("", "persistentvolumes"), false),
+            (("keda.sh", "clustertriggerauthentications"), false),
+        ] {
+            assert!(all.whole.contains(&resource), "{resource:?}");
+            assert_eq!(narrow.whole.contains(&resource), is_seen, "{resource:?}");
         }
     }
 }

@@ -192,6 +192,26 @@ mod tests {
     }
 
     #[test]
+    fn autoscaling_stays_without_its_add_ons_and_flux_goes_with_its_overview() {
+        let is_an_add_on = |entry: &&Entry| {
+            ["keda.sh", "autoscaling.k8s.io"].contains(&entry.group)
+                || entry.group.ends_with(".toolkit.fluxcd.io")
+        };
+        let served = KINDS.iter().filter(|entry| !is_an_add_on(entry));
+        let kinds = json!(served.map(|entry| entry.id).collect::<Vec<_>>());
+        assert_eq!(
+            paths(Some(&kinds)),
+            [
+                "kube/resources/autoscaling/scaled-objects",
+                "kube/resources/autoscaling/scaled-jobs",
+                "kube/resources/autoscaling/trigger-authentications",
+                "kube/resources/config/vertical-autoscalers",
+                "kube/resources/flux",
+            ]
+        );
+    }
+
+    #[test]
     fn nothing_is_hidden_while_the_kinds_are_not_known() {
         assert!(hidden(MENU.into_iter(), None).is_empty());
         for crooked in [json!({ "pod": true }), json!(["pod", 7]), Value::Null] {

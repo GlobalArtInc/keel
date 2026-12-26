@@ -171,19 +171,21 @@ impl RawScaler {
         let status = self.status.unwrap_or_default();
         let (current, max) = (status.current_replicas, spec.max_replicas);
         let conditions = status.conditions.unwrap_or_default();
+        let stuck = found(&conditions, "AbleToScale").filter(|told| told.fails());
         let idle = found(&conditions, "ScalingActive").filter(|told| told.fails());
         let limit = found(&conditions, "ScalingLimited")
             .filter(|told| told.holds() && told.is_for("TooManyReplicas"));
         let is_full = current
             .zip(max)
             .is_some_and(|(current, max)| current >= max);
-        let judged = match (idle, limit) {
-            (Some(told), _) if told.is_for("ScalingDisabled") => {
+        let judged = match (stuck, idle, limit) {
+            (Some(told), _, _) => Some((ScalerState::Broken, Some(told))),
+            (None, Some(told), _) if told.is_for("ScalingDisabled") => {
                 Some((ScalerState::Paused, Some(told)))
             }
-            (Some(told), _) => Some((ScalerState::Broken, Some(told))),
-            (None, Some(told)) if is_full => Some((ScalerState::Limited, Some(told))),
-            (None, _) => None,
+            (None, Some(told), _) => Some((ScalerState::Broken, Some(told))),
+            (None, None, Some(told)) if is_full => Some((ScalerState::Limited, Some(told))),
+            (None, None, _) => None,
         };
         let target = spec.scale_target_ref.as_ref();
         scaler(self.metadata, target, "", judged, current, max)
@@ -325,6 +327,19 @@ mod tests {
                 0,
                 json!([active("False", "ScalingDisabled")]),
                 Some(ScalerState::Paused),
+            ),
+            (
+                0,
+                json!([
+                    active("False", "ScalingDisabled"),
+                    told("AbleToScale", "False", "FailedGetScale")
+                ]),
+                Some(ScalerState::Broken),
+            ),
+            (
+                3,
+                json!([told("AbleToScale", "True", "ReadyForNewScale")]),
+                None,
             ),
             (3, json!([active("Unknown", "")]), None),
             (3, json!([active("True", "ValidMetricFound")]), None),

@@ -18,6 +18,7 @@ use keel_kube_client::{
 
 use crate::access::{Granted, Rights};
 use crate::api::Clusters;
+use crate::event_list::is_open;
 use crate::load::share;
 use crate::probe::{Held, Judged};
 use crate::workload_page::{LIMIT, clean, covers, label, opened, within};
@@ -379,6 +380,7 @@ impl Shown {
         now: DateTime<Utc>,
     ) {
         let reading = &granted.reading();
+        let secrets = granted.secrets();
         let pods = async {
             match reading {
                 Scope::All => Some(within(until, client.running_pods()).await),
@@ -389,7 +391,7 @@ impl Shown {
             within(until, client.nodes()),
             within(until, client.node_usage()),
             pods,
-            recent(client, reading, until),
+            recent(client, reading, secrets.as_ref(), until),
             causes(client, reading, unwell, until, now),
             probe::held(client, granted, until),
         );
@@ -704,6 +706,7 @@ async fn cause(
 async fn recent(
     client: &Client,
     reading: &Scope,
+    secrets: Option<&Scope>,
     until: Instant,
 ) -> Vec<Result<Vec<Event>, Error>> {
     let places: Vec<Scope> = match reading {
@@ -718,6 +721,11 @@ async fn recent(
         .map(|place| async move {
             let read = within(until, client.recent_events(&place)).await;
             read.map(|mut events| {
+                events.retain(|event| {
+                    let named = event.namespace.as_deref().map(Namespace::parse);
+                    let namespace = named.and_then(Result::ok);
+                    is_open(event.is_about_a_secret(), namespace.as_ref(), secrets)
+                });
                 events.truncate(EVENTS_CAP);
                 events
             })

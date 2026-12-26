@@ -1,4 +1,4 @@
-import type { CallError } from '@globalart/keel/meta';
+import type { CallError, Event as KeelEvent } from '@globalart/keel/meta';
 import type {
   DataKey,
   Label,
@@ -17,6 +17,8 @@ export const SECRET_REVEAL = 'kube.secret.reveal';
 export const SECRET_MASKS: readonly string[] = ['kube.secret.*', 'kube.cluster.*'];
 
 export const REVEAL_MS = 60_000;
+
+const OBJECT_CHANGED = 'kube.object.changed';
 
 const VIEW = 'kube.secret.view';
 
@@ -59,6 +61,20 @@ export interface SecretPage {
   denied: Part[];
   unread: Part[];
   actions: SecretActions;
+}
+
+export interface ObjectsChanged {
+  cluster: string;
+  kind: string;
+  objects: string[];
+}
+
+export function changes(event: KeelEvent, object: string): boolean {
+  if (event.type !== OBJECT_CHANGED) {
+    return false;
+  }
+  const data = event.data as Partial<ObjectsChanged> | null | undefined;
+  return data?.objects?.includes(object) ?? false;
 }
 
 export interface Revealed {

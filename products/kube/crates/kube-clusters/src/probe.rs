@@ -13,7 +13,7 @@ use keel_kube_client::{
 use crate::access::{Granted, Rights};
 use crate::address::{self, Address, Fault};
 use crate::given::{Fields, Place, SERVER};
-use crate::kinds;
+use crate::kinds::{self, Resources};
 use crate::object_place::ObjectAddress;
 
 pub(crate) const PROOF: Duration = Duration::from_secs(4);
@@ -484,6 +484,13 @@ impl Right {
         }
     }
 
+    fn with_whole(mut self, resources: &[(&str, &str)]) -> Self {
+        let whole = asking(&LIST, resources, None);
+        self.in_first += whole.len();
+        self.questions.splice(0..0, whole);
+        self
+    }
+
     fn holds(&self, answers: &[bool]) -> bool {
         let first = answers.iter().take(self.in_first).all(|allowed| *allowed);
         let mut others = answers.iter().skip(self.in_first);
@@ -495,7 +502,7 @@ impl Right {
     }
 }
 
-fn rights(granted: &Granted, kinds: &[(&str, &str)]) -> [Right; 3] {
+fn rights(granted: &Granted, kinds: &Resources) -> [Right; 3] {
     let scope = &granted.scope;
     let changed = [&WORKLOADS[..], &SETTINGS[..]].concat();
     let change = match granted.rights {
@@ -506,7 +513,7 @@ fn rights(granted: &Granted, kinds: &[(&str, &str)]) -> [Right; 3] {
     [
         change,
         Right::new(granted.secrets, scope, &LOOK, &SECRETS, OPENS),
-        Right::new(true, &granted.reading(), &LIST, kinds, SEES),
+        Right::new(true, &granted.reading(), &LIST, &kinds.placed, SEES).with_whole(&kinds.whole),
     ]
 }
 
@@ -514,7 +521,7 @@ fn fitting(rights: [Right; 3]) -> [Option<Right>; 3] {
     let mut left = QUESTIONS_CAP;
     rights.map(|right| {
         let count = right.questions.len();
-        let fits = right.places <= PLACES_CAP && (1..=left).contains(&count);
+        let fits = (1..=PLACES_CAP).contains(&right.places) && (1..=left).contains(&count);
         if fits {
             left -= count;
         }
@@ -529,7 +536,7 @@ async fn judged(client: &Client, right: Option<Right>, until: Instant) -> Judged
 }
 
 pub(crate) async fn held(client: &Client, granted: &Granted, until: Instant) -> Held {
-    let [change, secrets, see] = fitting(rights(granted, &kinds::resources()));
+    let [change, secrets, see] = fitting(rights(granted, &kinds::resources(&granted.reading())));
     let (change, secrets, see) = tokio::join!(
         judged(client, change, until),
         judged(client, secrets, until),
@@ -685,16 +692,40 @@ mod tests {
             (Rights::View, 1, 201, [true, true, false]),
             (Rights::View, 0, 70, [false, false, false]),
         ] {
-            let asked = super::rights(&granted(rights, namespaces), &vec![("", "pods"); kinds]);
+            let resources = Resources {
+                placed: vec![("", "pods"); kinds],
+                ..Resources::default()
+            };
+            let asked = super::rights(&granted(rights, namespaces), &resources);
             let fits = fitting(asked).map(|right| right.is_some());
             assert_eq!(fits, expected, "{rights:?} {namespaces} {kinds}");
         }
     }
 
     #[test]
+    fn every_right_is_asked_at_the_limit_and_a_kind_without_a_namespace_once() {
+        for rights in [Rights::View, Rights::Work, Rights::Full] {
+            let granted = granted(rights, PLACES_CAP);
+            let asked = super::rights(&granted, &kinds::resources(&granted.reading()));
+            let [.., see] = &asked;
+            let places = |plural: &str| -> Vec<Option<&Namespace>> {
+                let own = see
+                    .questions
+                    .iter()
+                    .filter(|asked| asked.resource == plural);
+                own.map(|asked| asked.namespace.as_ref()).collect()
+            };
+            assert_eq!(places("nodes"), [None], "{rights:?}");
+            let outside = usize::from(rights != Rights::View);
+            assert_eq!(places("persistentvolumes").len(), outside, "{rights:?}");
+            assert!(fitting(asked).iter().all(Option::is_some), "{rights:?}");
+        }
+    }
+
+    #[test]
     fn a_chosen_right_holds_everywhere_and_a_former_one_anywhere() {
-        let [former, ..] = super::rights(&granted(Rights::View, 3), &[]);
-        let [chosen, ..] = super::rights(&granted(Rights::Full, 3), &[]);
+        let [former, ..] = super::rights(&granted(Rights::View, 3), &Resources::default());
+        let [chosen, ..] = super::rights(&granted(Rights::Full, 3), &Resources::default());
         for (right, answers, expected) in [
             (&former, vec![true, false, false, false], false),
             (&former, vec![true, true, false, false], true),

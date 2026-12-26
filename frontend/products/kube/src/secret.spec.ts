@@ -33,13 +33,14 @@ async function render(page: SecretPage, answer: Envelope = okEnvelope(REVEALED))
     descriptors: SECRET_FUNCTIONS,
   });
   const screens = jest.fn();
+  const events = new Subject<KeelEvent>();
   TestBed.configureTestingModule({
     imports: [KubeSecretPageComponent],
     providers: [
       providePhoenixIcons(),
       provideRouter([]),
       { provide: KeelClient, useValue: client },
-      { provide: KeelEvents, useValue: { dataInvalidate$: new Subject<KeelEvent>() } },
+      { provide: KeelEvents, useValue: { dataInvalidate$: events } },
       { provide: KeelNavigation, useValue: { leave: jest.fn(), screen: screens } },
       {
         provide: KEEL_VIEW_CONTEXT,
@@ -62,7 +63,11 @@ async function render(page: SecretPage, answer: Envelope = okEnvelope(REVEALED))
     fixture.detectChanges();
   };
   const values = () => [...element.querySelectorAll('textarea')].map((field) => field.value);
-  return { client, screens, fixture, element, find, text, keys, show, values };
+  const changed = (object: string) => {
+    events.next({ type: 'kube.object.changed', data: { objects: [object] } } as KeelEvent);
+    fixture.detectChanges();
+  };
+  return { client, screens, fixture, element, find, text, keys, show, values, changed };
 }
 
 function hideWindow(): void {
@@ -167,6 +172,40 @@ describe('the page of a secret', () => {
     const onScreen = keys();
     fixture.destroy();
     expect(onScreen.shown()).toBeNull();
+  });
+
+  it('drops the value when the card of the keys is folded', async () => {
+    const { fixture, find, keys, show } = await render(SECRET);
+
+    show('DATABASE_URL');
+    find<HTMLButtonElement>('[data-section="keys"] button.header')?.click();
+    fixture.detectChanges();
+
+    expect(find('textarea')).toBeNull();
+    expect(keys().shown()).toBeNull();
+  });
+
+  it('drops the value when its secret is changed and keeps it for another object', async () => {
+    const { find, keys, show, values, changed } = await render(SECRET);
+
+    show('DATABASE_URL');
+    changed(`${SECRET.object}-other`);
+    expect(values()).toEqual([REVEALED.value]);
+    changed(SECRET.object);
+
+    expect(find('textarea')).toBeNull();
+    expect(keys().shown()).toBeNull();
+  });
+
+  it('reads the page again when its secret is changed and not for another object', async () => {
+    const { client, fixture, changed } = await render(SECRET);
+
+    changed(`${SECRET.object}-other`);
+    await settle(fixture);
+    expect(client.callsOf(SECRET_GET)).toHaveLength(1);
+    changed(SECRET.object);
+    await settle(fixture);
+    expect(client.callsOf(SECRET_GET)).toHaveLength(2);
   });
 
   it('takes no answer that comes after the window was hidden', async () => {

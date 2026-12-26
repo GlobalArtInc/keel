@@ -9,6 +9,8 @@ import { OBJECT_DELETE_PREVIEW, OBJECT_GET, OBJECT_YAML, type ObjectPage } from 
 import { KubeObjectComponent, type ObjectTab } from './object.component';
 import {
   ABSENT,
+  BARE_NAMESPACE,
+  BARE_NODE,
   CLOSED_YAML,
   CONFIG_MAP,
   EMPTY,
@@ -18,6 +20,8 @@ import {
   LONG,
   MANAGED_CONFIG_MAP,
   MANAGED_PREVIEW,
+  NAMESPACE,
+  NODE,
   OBJECT_FUNCTIONS,
   OPENED_OBJECT,
   OUTDATED,
@@ -114,6 +118,14 @@ export const Service: Story = shown(SERVICE);
 export const ConfigMap: Story = shown(CONFIG_MAP);
 
 export const Ingress: Story = shown(INGRESS);
+
+export const ClusterNode: Story = shown(NODE);
+
+export const BareClusterNode: Story = shown(BARE_NODE);
+
+export const Namespace: Story = shown(NAMESPACE);
+
+export const BareNamespace: Story = shown(BARE_NAMESPACE);
 
 export const Empty: Story = shown(EMPTY);
 

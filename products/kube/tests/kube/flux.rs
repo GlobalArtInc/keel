@@ -21,7 +21,7 @@ fn missing() -> Answer {
     Answer::Json(404, json!({ "message": "not found" }))
 }
 
-fn discovered(group: &str, plural: &str, kind: &str) -> Answer {
+pub(crate) fn discovered(group: &str, plural: &str, kind: &str) -> Answer {
     Answer::Json(
         200,
         json!({ "kind": "APIGroupDiscoveryList", "items": [{

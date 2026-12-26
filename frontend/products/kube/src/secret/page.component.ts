@@ -29,6 +29,7 @@ import {
   PhxTabGroupComponent,
   type PhxIconName,
 } from '@globalart/phoenix-ui';
+import { filter } from 'rxjs';
 import { ageText, eventRows, missingPart, missingText, placeText } from '../object/format';
 import { elsewhere, objectPick, type Opening } from '../object/object';
 import { callErrorOf } from '../shared/call';
@@ -41,7 +42,7 @@ import { KubeRefusalComponent } from '../shared/refusal.component';
 import { replaceScreen } from '../shared/replace';
 import { KEYS } from '../workload/workload';
 import { KubeSecretOverviewComponent } from './overview.component';
-import { SECRET_GET, SECRET_MASKS, type SecretPage } from './secret';
+import { SECRET_GET, SECRET_MASKS, changes, type SecretPage } from './secret';
 
 export type SecretTab = 'overview' | 'events';
 
@@ -207,8 +208,15 @@ export class KubeSecretPageComponent {
       return;
     }
     this.load();
-    invalidations(inject(KeelEvents).dataInvalidate$, () => SECRET_MASKS)
+    const events = inject(KeelEvents).dataInvalidate$;
+    invalidations(events, () => SECRET_MASKS)
       .pipe(takeUntilDestroyed())
+      .subscribe(() => this.reader.refresh());
+    events
+      .pipe(
+        filter((event) => changes(event, this.page()?.object ?? this.pick.id)),
+        takeUntilDestroyed(),
+      )
       .subscribe(() => this.reader.refresh());
     this.workspace?.refreshes.pipe(takeUntilDestroyed()).subscribe(() => this.load());
     inject(DestroyRef).onDestroy(() => this.reader.close());

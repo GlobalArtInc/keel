@@ -33,7 +33,12 @@ const DAY_MINUTES = 1440;
                 (opened)="opened.emit($event)"
               />
             </td>
-            <td>{{ row.pod.reason }}</td>
+            <td>
+              {{ row.pod.reason }}
+              @if (row.pod.message) {
+                <div class="detail">{{ row.pod.message }}</div>
+              }
+            </td>
             <td class="amount" [attr.data-label]="t(keys.cpu)">{{ row.cpu }}</td>
             <td class="amount" [attr.data-label]="t(keys.memory)">{{ row.memory }}</td>
             <td class="amount" [attr.data-label]="t(keys.waiting)">{{ row.waited }}</td>
@@ -46,6 +51,9 @@ const DAY_MINUTES = 1440;
   styles: `
     .amount {
       white-space: nowrap;
+    }
+    .detail {
+      color: var(--phx-ink-muted);
     }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,

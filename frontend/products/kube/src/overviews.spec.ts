@@ -225,7 +225,7 @@ describe('the overview of Flux', () => {
   it('names what was not read and claims no good news', async () => {
     const { text, find } = await fluxOverview(ok(flux.PARTIAL));
 
-    expect(text('.failures [data-why="denied"]')).toBe('No right to see: Sources');
+    expect(text('.failures [data-why="denied"]')).toBe('No right to see: HelmChart');
     expect(text('.failures [data-why="unread"]')).toBe('Could not be read just now: Alert');
     expect(find('.good')).toBeNull();
   });

@@ -101,11 +101,10 @@ export const HEALTHY: FluxPage = {
 
 export const PARTIAL: FluxPage = {
   ...FULL,
-  counts: FULL.counts.filter((count) => count.kind !== 'source'),
   failures: [],
   suspended: [],
   latest: [],
-  denied: ['source'],
+  denied: ['HelmChart'],
   unread: ['Alert'],
 };
 

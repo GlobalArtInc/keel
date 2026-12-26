@@ -5,12 +5,10 @@ use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::futures::future::join_all;
 use keel::sdk::system::Texts;
-use keel::sdk::tokio::sync::OnceCell;
 use keel::sdk::tokio::time::Instant;
 use keel_kube_client::catalog::{self, Entry, KINDS};
 use keel_kube_client::{
-    Cell, Client, Discovery, Error, FluxObject, FluxObjects, FluxState, Found, Namespace,
-    ObjectKind, Scope,
+    Cell, Client, Error, FluxObject, FluxObjects, FluxState, Namespace, ObjectKind, Scope,
 };
 
 use crate::api::Stored;
@@ -18,6 +16,7 @@ use crate::kinds::SECTIONS;
 use crate::object_list::READ;
 use crate::object_place::{Gate, ObjectAddress, Refusal};
 use crate::probe;
+use crate::served::ServedKinds;
 use crate::snapshots::{Key, Line, Loaded, Missed, ROWS, Sheet, Sheets};
 use crate::workload_page::within;
 
@@ -253,7 +252,7 @@ async fn gathered(
     steps: &[Step],
     until: Instant,
 ) -> Result<Sheet, Refusal> {
-    let served = OnceCell::new();
+    let served = ServedKinds::default();
     let parts: Vec<_> = steps
         .iter()
         .map(|(entry, scope)| part(client, gate, entry, scope, &served, until))
@@ -287,7 +286,7 @@ async fn part(
     gate: &Gate,
     entry: &'static Entry,
     scope: &Scope,
-    served: &OnceCell<Option<Found>>,
+    served: &ServedKinds,
     until: Instant,
 ) -> Result<FluxObjects, Refusal> {
     let error = match within(until, objects(client, entry, scope)).await {
@@ -295,7 +294,7 @@ async fn part(
         Err(error) => error,
     };
     let is_forbidden = matches!(error.cause(), Error::Forbidden { .. });
-    if is_forbidden && !is_served(client, entry, served, until).await {
+    if is_forbidden && !served.may_have(client, entry, until).await {
         return Err(Refusal::Absent);
     }
     let refusal = gate.refusal(&error);
@@ -328,37 +327,6 @@ async fn objects(
         }
     }
     read
-}
-
-async fn is_served(
-    client: &Client,
-    entry: &Entry,
-    served: &OnceCell<Option<Found>>,
-    until: Instant,
-) -> bool {
-    let found = served
-        .get_or_init(|| async {
-            match within(until, client.discovery()).await {
-                Ok(Discovery::Known(found)) => Some(found),
-                Ok(Discovery::Unknown) => None,
-                Err(error) => {
-                    tracing::debug!(
-                        server = %client.server(),
-                        reason = probe::reason(&error),
-                        "a cluster did not name its own kinds"
-                    );
-                    None
-                }
-            }
-        })
-        .await;
-    found.as_ref().is_none_or(|found| {
-        let is_named = found
-            .resources
-            .iter()
-            .any(|own| own.group == entry.group && own.plural == entry.plural);
-        is_named || found.silent.iter().any(|group| group == entry.group)
-    })
 }
 
 fn summed(entry: &'static Entry, objects: &[FluxObject]) -> Vec<Line> {

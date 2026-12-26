@@ -8,7 +8,7 @@ use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::serde_json;
 use keel::sdk::system::Texts;
 use keel::sdk::tokio;
-use keel::sdk::tokio::time::{Instant, timeout};
+use keel::sdk::tokio::time::{Instant, timeout, timeout_at};
 use keel::types::{Filter, FilterOp, FilterValue};
 use keel_kube_client::catalog::{self, Entry};
 use keel_kube_client::{
@@ -173,6 +173,19 @@ impl Found {
 impl Reader {
     pub(crate) fn new(stored: Arc<Stored>, sheets: Arc<Sheets>) -> Self {
         Self { stored, sheets }
+    }
+
+    pub(crate) async fn client(
+        &self,
+        db: &Db,
+        gate: &Gate,
+        until: Instant,
+    ) -> Result<Result<Client, Refusal>> {
+        let opening = self.stored.opening(db, gate.row().clone()).await?;
+        Ok(match timeout_at(until, opening.client()).await {
+            Ok(client) => client.map_err(Refusal::from),
+            Err(_) => Err(unanswered()),
+        })
     }
 
     pub(crate) async fn sheet(
@@ -1089,6 +1102,23 @@ mod tests {
                 "kube.object.missed {\"kind\":\"ClusterRole\",\"text\":\"kube.object.refusal.outside.text {}\"}"
             ]
         );
+    }
+
+    #[test]
+    fn what_names_other_namespaces_is_closed_while_the_rest_of_its_section_is_read() {
+        let narrow = Gate::of(cluster::Model {
+            namespaces: Some(json!(["shop"])),
+            ..cluster::sample("view")
+        });
+        let kinds = ["trigger_authentication", "cluster_trigger_authentication"];
+        let steps = Steps::of(&narrow, &kinds, &BTreeSet::new());
+        let read: Vec<_> = steps.open.iter().map(|(entry, _)| entry.id).collect();
+        assert_eq!(read, ["trigger_authentication"]);
+        let closed = Missed {
+            kind: "ClusterTriggerAuthentication",
+            refusal: Refusal::Outside,
+        };
+        assert_eq!(steps.closed, [closed]);
     }
 
     #[test]

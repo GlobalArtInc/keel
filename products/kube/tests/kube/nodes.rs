@@ -178,8 +178,8 @@ async fn the_page_of_a_node_shows_what_it_is_and_the_pods_on_it() {
     assert_eq!(
         shown["pods"],
         json!([
-            { "name": "dns", "ready": false, "node": "one", "object": object("kube-system/dns") },
-            { "name": "web", "ready": true, "node": "one", "object": object("shop/web") },
+            { "name": "dns", "namespace": "kube-system", "ready": false, "node": "one", "object": object("kube-system/dns") },
+            { "name": "web", "namespace": "shop", "ready": true, "node": "one", "object": object("shop/web") },
         ])
     );
     let asked = fake.seen().into_iter().find(|seen| seen.path == PODS);

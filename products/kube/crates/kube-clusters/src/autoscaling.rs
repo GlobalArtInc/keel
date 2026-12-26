@@ -1,9 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::system::Texts;
 use keel::sdk::tokio;
+use keel::sdk::tokio::time::Instant;
+use keel_kube_client::catalog;
 use keel_kube_client::{Cell, Error, Namespace, ObjectKind, Scaler, ScalerState};
 
 use crate::api::CLUSTER_PARAM;
@@ -12,12 +15,14 @@ use crate::object_list::{Asked, Cells, Lines, Own, READ, Reader, Reads};
 use crate::object_page::RefusalView;
 use crate::object_place::{Gate, ObjectAddress, Refusal};
 use crate::pending_pods;
+use crate::served::ServedKinds;
 use crate::snapshots::{Line, Loaded, Sheet};
 
 pub(crate) const ENTITY: &str = "kube.autoscaling";
 const OVERVIEW: &str = "kube.autoscaling.overview";
 const ATTENTION_CAP: usize = 50;
 const PENDING_CAP: usize = 20;
+const NAMING: Duration = Duration::from_secs(5);
 const STATE: usize = 0;
 const TEXT: usize = 1;
 const TARGET: usize = 2;
@@ -165,12 +170,13 @@ fn overview(reader: Reader) -> FunctionDef {
                     read(ScalerKind::ScaledJob.reads()),
                     read(pending_pods::READS),
                 )?;
-                let scalers = [
+                let mut scalers = [
                     (ScalerKind::Horizontal, horizontal),
                     (ScalerKind::Vertical, vertical),
                     (ScalerKind::ScaledObject, objects),
                     (ScalerKind::ScaledJob, jobs),
                 ];
+                drop_unserved(&reader, call.db(), &gate, &mut scalers).await?;
                 let mut shown = Shown::of(cluster, &gate.row().name, &scalers, &pending);
                 if let Some(refusal) = closed(&scalers, &pending) {
                     let texts = call.require::<dyn Texts>()?;
@@ -180,6 +186,43 @@ fn overview(reader: Reader) -> FunctionDef {
                 Ok(shown)
             }
         })
+}
+
+fn is_denied(loaded: &Loaded) -> bool {
+    matches!(loaded, Err(Refusal::Outdated | Refusal::Foreign { .. }))
+}
+
+async fn drop_unserved(
+    reader: &Reader,
+    db: &Db,
+    gate: &Gate,
+    scalers: &mut [(ScalerKind, Loaded)],
+) -> Result<()> {
+    if !scalers.iter().any(|(_, loaded)| is_denied(loaded)) {
+        return Ok(());
+    }
+    let until = Instant::now() + NAMING;
+    let client = match reader.client(db, gate, until).await? {
+        Ok(client) => client,
+        Err(refusal) => {
+            tracing::warn!(
+                cluster = gate.row().id.as_str(),
+                reason = refusal.reason(),
+                "the kinds of a cluster were not asked for"
+            );
+            return Ok(());
+        }
+    };
+    let served = ServedKinds::default();
+    for (kind, loaded) in scalers {
+        let entry = kind.kinds().iter().find_map(|id| catalog::by_id(id));
+        if let Some(entry) = entry.filter(|_| is_denied(loaded))
+            && !served.may_have(&client, entry, until).await
+        {
+            *loaded = Err(Refusal::Absent);
+        }
+    }
+    Ok(())
 }
 
 fn closed<'l>(scalers: &'l [(ScalerKind, Loaded)], pending: &'l Loaded) -> Option<&'l Refusal> {
@@ -531,7 +574,6 @@ impl Shown {
 
 #[cfg(test)]
 mod tests {
-    use keel_kube_client::catalog;
     use keel_kube_client::{ObjectName, Wait, WaitState};
 
     use super::*;

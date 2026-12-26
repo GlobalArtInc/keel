@@ -591,11 +591,12 @@ export class KubeObjectComponent {
   private depart(page: ObjectPage): void {
     this.reader.close();
     this.yaml.forget();
-    if (this.workspace === null || this.workspace.canLeave()) {
+    const list = listOf(page.object);
+    if (list === null || this.workspace === null || this.workspace.canLeave()) {
       this.navigation.leave();
     } else {
       const params = { cluster: page.cluster.id };
-      void this.navigation.screen({ screen: listOf(page.object), params });
+      void this.navigation.screen({ screen: list, params });
     }
   }
 
