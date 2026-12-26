@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -39,6 +40,22 @@ pub(crate) struct Line {
     pub pause_unread: bool,
 }
 
+#[derive(Clone)]
+pub(crate) struct CustomLine {
+    pub uid: String,
+    pub name: String,
+    pub object: Option<ObjectName>,
+    pub namespace: Option<Namespace>,
+    pub created_at: Option<DateTime<Utc>>,
+    pub cells: Vec<Option<Cell>>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Drawn {
+    pub columns: Vec<PageColumn>,
+    pub lines: Vec<CustomLine>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Missed {
     pub kind: &'static str,
@@ -47,25 +64,59 @@ pub(crate) struct Missed {
 
 pub(crate) struct Sheet {
     pub lines: Vec<Line>,
+    pub drawn: Drawn,
     pub cut: bool,
     pub missed: Vec<Missed>,
     pub closed: BTreeSet<Namespace>,
     weight: usize,
 }
 
-impl Line {
+fn worded(cells: &[Option<Cell>]) -> usize {
+    cells
+        .iter()
+        .map(|cell| match cell {
+            Some(Cell::Text(text)) => text.capacity(),
+            _ => 0,
+        })
+        .sum()
+}
+
+fn fitted<T>(items: &mut Vec<T>, weight: &mut usize, of: impl Fn(&T) -> usize) -> bool {
+    let over = items.iter().position(|item| {
+        let next = *weight + of(item);
+        let is_over = next > HEAVIEST;
+        if !is_over {
+            *weight = next;
+        }
+        is_over
+    });
+    if let Some(fits) = over {
+        items.truncate(fits);
+    }
+    items.shrink_to_fit();
+    over.is_some()
+}
+
+impl CustomLine {
     fn weight(&self) -> usize {
-        let cells: usize = self
-            .cells
-            .iter()
-            .map(|cell| match cell {
-                Some(Cell::Text(text)) => text.capacity(),
-                _ => 0,
-            })
-            .sum();
         size_of::<Self>()
             + self.cells.capacity() * size_of::<Option<Cell>>()
-            + cells
+            + worded(&self.cells)
+            + self.uid.capacity()
+            + self.name.capacity()
+            + self.object.as_ref().map_or(0, |name| name.as_str().len())
+            + self
+                .namespace
+                .as_ref()
+                .map_or(0, |namespace| namespace.as_str().len())
+    }
+}
+
+impl Line {
+    fn weight(&self) -> usize {
+        size_of::<Self>()
+            + self.cells.capacity() * size_of::<Option<Cell>>()
+            + worded(&self.cells)
             + self.uid.capacity()
             + self.name.capacity()
             + self.object.as_ref().map_or(0, |name| name.as_str().len())
@@ -79,24 +130,27 @@ impl Line {
 impl Sheet {
     pub(crate) fn new(mut lines: Vec<Line>, cut: bool, missed: Vec<Missed>) -> Self {
         let mut weight = size_of::<Self>();
-        let over = lines.iter().position(|line| {
-            let next = weight + line.weight();
-            let is_over = next > HEAVIEST;
-            if !is_over {
-                weight = next;
-            }
-            is_over
-        });
-        if let Some(fits) = over {
-            lines.truncate(fits);
-        }
-        lines.shrink_to_fit();
+        let is_over = fitted(&mut lines, &mut weight, Line::weight);
         Self {
             lines,
-            cut: cut || over.is_some(),
+            drawn: Drawn::default(),
+            cut: cut || is_over,
             missed,
             closed: BTreeSet::new(),
             weight,
+        }
+    }
+
+    pub(crate) fn drawn(mut drawn: Drawn, cut: bool) -> Self {
+        let of =
+            |column: &PageColumn| size_of::<PageColumn>() + column.key.len() + column.label.len();
+        let mut weight = size_of::<Self>() + drawn.columns.iter().map(of).sum::<usize>();
+        let is_over = fitted(&mut drawn.lines, &mut weight, CustomLine::weight);
+        Self {
+            drawn,
+            cut: cut || is_over,
+            weight,
+            ..Self::new(Vec::new(), false, Vec::new())
         }
     }
 
@@ -116,6 +170,7 @@ impl Sheet {
         };
         Self {
             lines: self.lines.iter().map(filled).collect(),
+            drawn: self.drawn.clone(),
             cut: self.cut,
             missed: self.missed.clone(),
             closed: self.closed.clone(),
@@ -139,20 +194,22 @@ pub(crate) struct Key {
     cluster: String,
     print: [u8; 32],
     section: &'static str,
-    reads: Vec<(&'static str, Scope)>,
+    reads: Vec<(Cow<'static, str>, Scope)>,
 }
 
 impl Key {
     pub(crate) fn new<'s>(
         row: &cluster::Model,
         section: &'static str,
-        reads: impl Iterator<Item = (&'static str, &'s Scope)>,
+        reads: impl Iterator<Item = (impl Into<Cow<'static, str>>, &'s Scope)>,
     ) -> Self {
         Self {
             cluster: row.id.clone(),
             print: snapshot::print(row),
             section,
-            reads: reads.map(|(kind, scope)| (kind, scope.clone())).collect(),
+            reads: reads
+                .map(|(kind, scope)| (kind.into(), scope.clone()))
+                .collect(),
         }
     }
 }
@@ -264,7 +321,7 @@ impl Shelf {
 
     fn forget(&mut self, cluster: &str, kind: &str) {
         self.held.retain(|key, _| {
-            key.cluster != cluster || key.reads.iter().all(|(read, _)| *read != kind)
+            key.cluster != cluster || key.reads.iter().all(|(read, _)| read != kind)
         });
     }
 

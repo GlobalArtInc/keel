@@ -3,12 +3,11 @@ use std::collections::BTreeSet;
 use keel::prelude::*;
 use keel::sdk::serde_json::Map;
 use keel::sdk::system::Texts;
-use keel_kube_client::catalog::Entry;
 use keel_kube_client::{Namespace, Scope};
 
 use crate::access::Granted;
 use crate::cluster;
-use crate::object_place::{Gate, chosen_cluster};
+use crate::object_place::{Gate, Sought, chosen_cluster};
 use crate::poll::is_system;
 
 pub const NAMESPACES_PARAM: &str = "namespaces";
@@ -103,12 +102,13 @@ impl Showing {
     pub(crate) fn told(
         &self,
         gate: &Gate,
-        kind: &Entry,
+        kind: impl Into<Sought<'_>>,
         is_empty: bool,
         texts: &dyn Texts,
         lang: &str,
     ) -> Option<String> {
         let names = self.names()?;
+        let kind: Sought<'_> = kind.into();
         let readable = gate.within(kind).ok()?;
         if let Err(refusal) = gate.list(kind, names) {
             let [_, text] = refusal.words(texts, lang);

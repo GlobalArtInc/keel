@@ -176,3 +176,53 @@ async fn the_pods_of_a_node_are_asked_for_by_its_name_and_a_part_of_them_is_not_
     let part = crowded.client().node_pods(&odd).await;
     assert!(matches!(part, Err(Error::TooLarge)), "{part:?}");
 }
+
+#[tokio::test]
+async fn a_definition_is_named_by_its_stored_version_and_no_word_of_it_is_taken_as_it_is() {
+    let definition = |name: &str, spec: Value| json!({ "metadata": { "name": name, "uid": name }, "spec": spec });
+    let definitions = json!([
+        definition(
+            "backups.example.com",
+            json!({
+                "group": "example.com",
+                "names": { "kind": "Backup", "plural": "backups" },
+                "scope": "Namespaced",
+                "versions": [
+                    { "name": "v2", "served": true, "storage": false, "schema": { "a": 1 } },
+                    { "name": "v1", "served": false, "storage": true },
+                ],
+            })
+        ),
+        definition(
+            "a/b",
+            json!({
+                "group": "g".repeat(300),
+                "names": { "kind": "Odd\n\u{202e}Kind", "plural": "x".repeat(100) },
+                "scope": "Anywhere",
+                "versions": [{ "name": "v1" }],
+            })
+        ),
+        { "metadata": { "name": "bare.example.com" } },
+    ]);
+    let cluster = Cluster::start(move |_| list(&definitions));
+    let found = cluster.client().definitions(10).await.unwrap();
+    assert!(!found.cut);
+    let [own, odd, bare] = found.definitions.as_slice() else {
+        panic!("three definitions were expected, got {found:?}");
+    };
+    let words = [&own.group, &own.plural, &own.kind, &own.version];
+    assert_eq!(words, ["example.com", "backups", "Backup", "v1"]);
+    assert_eq!(own.namespaced, Some(true));
+    assert!(own.object.is_some());
+    assert_eq!((odd.kind.as_str(), odd.version.as_str()), ("Odd Kind", ""));
+    assert_eq!(odd.group, "g".repeat(253));
+    assert_eq!(odd.plural, "x".repeat(63));
+    assert_eq!((odd.namespaced, &odd.object), (None, &None));
+    assert_eq!((bare.kind.as_str(), bare.namespaced), ("", None));
+    let target = &cluster.seen()[0].target;
+    assert!(
+        target.starts_with("/apis/apiextensions.k8s.io/v1/customresourcedefinitions?"),
+        "{target}"
+    );
+    assert!(cluster.client().definitions(2).await.unwrap().cut);
+}

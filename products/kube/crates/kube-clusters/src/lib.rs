@@ -9,6 +9,9 @@ mod cluster_page;
 mod clusters;
 mod component;
 mod connect;
+mod custom_kinds;
+mod custom_list;
+mod definition_list;
 mod edit;
 mod event_list;
 mod flux_page;
@@ -170,6 +173,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     object_actions::register(r, &lanes);
     kinds::register(r, &reader);
     secrets::register(r, &reader);
+    custom_list::register(r, &reader);
     flux_page::register(r, flux);
     autoscaling::register(r, reader);
     rights::register(r);

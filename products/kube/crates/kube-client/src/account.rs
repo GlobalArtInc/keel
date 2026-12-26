@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use serde_json::{Value, json};
 
@@ -269,6 +270,20 @@ impl CustomKind {
             group: group.to_owned(),
             plural: plural.to_owned(),
         })
+    }
+
+    pub fn group(&self) -> &str {
+        &self.group
+    }
+
+    pub fn plural(&self) -> &str {
+        &self.plural
+    }
+}
+
+impl fmt::Display for CustomKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.plural, self.group)
     }
 }
 

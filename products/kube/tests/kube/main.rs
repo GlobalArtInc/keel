@@ -3,6 +3,7 @@ mod charts;
 mod cluster_page;
 mod components;
 mod connect;
+mod custom;
 mod edit;
 mod events;
 mod fake;

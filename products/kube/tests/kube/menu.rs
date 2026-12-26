@@ -187,6 +187,7 @@ const ENTRIES: &[[&str; 2]] = &[
         "kube/resources/access/cluster-role-bindings",
         "kube.cluster_role_binding.list",
     ],
+    ["kube/resources/custom/definitions", "kube.definition.list"],
 ];
 
 async fn choices(harness: &Harness) -> Vec<Value> {
@@ -405,6 +406,7 @@ async fn boot_gives_the_section_its_switcher_and_scoped_entries_in_branches() {
             ["kube/resources/helm", "package"],
             ["kube/resources/flux", "git-branch"],
             ["kube/resources/access", "shield"],
+            ["kube/resources/custom", "puzzle"],
         ])
     );
     assert!(entries.iter().all(|entry| entry["scoped"] == json!(true)));
@@ -423,6 +425,7 @@ async fn boot_gives_the_section_its_switcher_and_scoped_entries_in_branches() {
         ("kube.node.list", false),
         ("kube.namespace.list", false),
         ("kube.cluster_role.list", false),
+        ("kube.definition.list", false),
     ] {
         let entry = entries
             .iter()

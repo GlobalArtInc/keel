@@ -12,6 +12,7 @@ use keel_kube_client::{Error, Namespace, ObjectName, Scope};
 use crate::access::{Granted, Refused};
 use crate::api::{CLUSTER_PARAM, CONNECTED, scoped_cluster};
 use crate::cluster_page::{OVERVIEW, key_alone};
+use crate::custom_kinds::Declared;
 use crate::edit::EDIT;
 use crate::namespace_facts::NAMESPACE;
 use crate::object_facts::NODE;
@@ -20,6 +21,7 @@ use crate::showing::Showing;
 use crate::{cluster, probe};
 
 pub(crate) const ERROR_ADDRESS: &str = "kube.object.error.address";
+const ERROR_KIND: &str = "kube.custom.error.kind";
 const ERROR_CLUSTER: &str = "kube.object.error.cluster";
 const UNCHECKED: &str = "kube.cluster.error.polling";
 const REFUSAL: &str = "kube.object.refusal";
@@ -30,13 +32,21 @@ const ADDRESS_CAP: usize = 512;
 const UID_CAP: usize = 128;
 pub(crate) const ROW_CAP: usize = ADDRESS_CAP + 1 + UID_CAP;
 const PLACES_CAP: usize = 20;
+const KIND_CAP: usize = 253;
+pub(crate) const KIND_PARAM: &str = "kind";
 const SECRET: &str = "secret";
 const LEFT_OUT: &str = "left_out";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AddressKind {
     Known(&'static Entry),
-    Custom { group: String, plural: String },
+    Custom(CustomKind),
+}
+
+#[derive(Clone, Copy)]
+pub enum Sought<'k> {
+    Known(&'k Entry),
+    Custom(&'k Declared),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,20 +65,17 @@ pub struct ObjectRow {
 
 impl AddressKind {
     fn read(text: &str) -> Option<Self> {
-        let Some((plural, group)) = text.split_once('.') else {
-            return catalog::by_id(text).map(Self::Known);
-        };
-        CustomKind::new(group, plural).ok()?;
-        Some(Self::Custom {
-            group: group.to_owned(),
-            plural: plural.to_owned(),
-        })
+        if text.contains('.') {
+            custom_kind(text).map(Self::Custom)
+        } else {
+            catalog::by_id(text).map(Self::Known)
+        }
     }
 
     pub(crate) fn resource(&self) -> (&str, &str) {
         match self {
             Self::Known(entry) => (entry.group, entry.plural),
-            Self::Custom { group, plural } => (group.as_str(), plural.as_str()),
+            Self::Custom(own) => (own.group(), own.plural()),
         }
     }
 
@@ -89,12 +96,57 @@ impl fmt::Display for AddressKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Known(entry) => f.write_str(entry.id),
-            Self::Custom { group, plural } => write!(f, "{plural}.{group}"),
+            Self::Custom(own) => write!(f, "{own}"),
         }
     }
 }
 
+impl<'k> From<&'k Entry> for Sought<'k> {
+    fn from(entry: &'k Entry) -> Self {
+        Self::Known(entry)
+    }
+}
+
+impl<'k> From<&'k Declared> for Sought<'k> {
+    fn from(own: &'k Declared) -> Self {
+        Self::Custom(own)
+    }
+}
+
+impl Sought<'_> {
+    fn is(self, id: &str) -> bool {
+        matches!(self, Self::Known(entry) if entry.id == id)
+    }
+
+    fn is_namespaced(self) -> bool {
+        match self {
+            Self::Known(entry) => entry.namespaced,
+            Self::Custom(own) => own.is_namespaced(),
+        }
+    }
+
+    fn is_seen_anywhere(self) -> bool {
+        matches!(self, Self::Known(entry) if account::is_seen_from_namespaces(entry))
+    }
+}
+
 impl ObjectAddress {
+    pub(crate) fn custom(
+        cluster: Id,
+        kind: &Declared,
+        namespace: Option<Namespace>,
+        name: ObjectName,
+    ) -> Option<Self> {
+        let address = Self {
+            cluster,
+            kind: AddressKind::Custom(kind.name().clone()),
+            namespace,
+            name,
+        };
+        let is_placed = address.namespace.is_some() == kind.is_namespaced();
+        (is_placed && address.holds()).then_some(address)
+    }
+
     pub(crate) fn of(
         cluster: Id,
         kind: &'static Entry,
@@ -138,7 +190,7 @@ impl ObjectAddress {
     fn holds(&self) -> bool {
         let placed = match &self.kind {
             AddressKind::Known(entry) => entry.namespaced == self.namespace.is_some(),
-            AddressKind::Custom { .. } => true,
+            AddressKind::Custom(_) => true,
         };
         placed && self.to_string().len() <= ADDRESS_CAP
     }
@@ -181,6 +233,24 @@ impl fmt::Display for ObjectRow {
 
 pub(crate) fn chosen_cluster(scope: &Map<String, Value>) -> Result<String> {
     scoped_cluster(scope).ok_or_else(|| KeelError::validation(ERROR_CLUSTER).field("scope.cluster"))
+}
+
+pub(crate) fn chosen_kind(scope: &Map<String, Value>) -> Result<CustomKind> {
+    scope
+        .get(KIND_PARAM)
+        .and_then(Value::as_str)
+        .and_then(custom_kind)
+        .ok_or_else(foreign_kind)
+}
+
+pub(crate) fn foreign_kind() -> KeelError {
+    KeelError::validation(ERROR_KIND).field(format!("scope.{KIND_PARAM}"))
+}
+
+fn custom_kind(text: &str) -> Option<CustomKind> {
+    let (plural, group) = text.split_once('.')?;
+    let own = CustomKind::new(group, plural).ok()?;
+    (text.len() <= KIND_CAP).then_some(own)
 }
 
 fn misplaced(field: &str) -> KeelError {
@@ -399,15 +469,20 @@ impl Gate {
         some(self.reading()?)
     }
 
-    pub fn list(&self, kind: &Entry, asked: &BTreeSet<Namespace>) -> Result<Scope, Refusal> {
+    pub fn list(
+        &self,
+        kind: impl Into<Sought<'_>>,
+        asked: &BTreeSet<Namespace>,
+    ) -> Result<Scope, Refusal> {
+        let kind: Sought<'_> = kind.into();
         let granted = self.granted()?;
-        if kind.id == NAMESPACE {
+        if kind.is(NAMESPACE) {
             self.readable()?;
             return Ok(granted.reads.clone());
         }
         let rights = self.rights(kind)?;
-        if !kind.namespaced {
-            let is_seen = rights == Scope::All || account::is_seen_from_namespaces(kind);
+        if !kind.is_namespaced() {
+            let is_seen = rights == Scope::All || kind.is_seen_anywhere();
             return is_seen.then_some(Scope::All).ok_or(Refusal::Outside);
         }
         let read = some(self.within(kind)?)?;
@@ -422,16 +497,26 @@ impl Gate {
         })
     }
 
-    pub(crate) fn within(&self, kind: &Entry) -> Result<Scope, Refusal> {
+    pub(crate) fn within(&self, kind: impl Into<Sought<'_>>) -> Result<Scope, Refusal> {
         Ok(self.rights(kind)?.common(self.granted()?.reads.clone()))
     }
 
-    pub(crate) fn way(&self, kind: &Entry, wanted: &Scope) -> Result<Scope, Refusal> {
-        let is_whole = !kind.namespaced || is_wide(&self.rights(kind)?, wanted);
+    pub(crate) fn way(
+        &self,
+        kind: impl Into<Sought<'_>>,
+        wanted: &Scope,
+    ) -> Result<Scope, Refusal> {
+        let kind: Sought<'_> = kind.into();
+        let is_whole = !kind.is_namespaced() || is_wide(&self.rights(kind)?, wanted);
         Ok(if is_whole { Scope::All } else { wanted.clone() })
     }
 
-    pub(crate) fn spread(&self, kind: &Entry, asked: &BTreeSet<Namespace>) -> Option<Scope> {
+    pub(crate) fn spread(
+        &self,
+        kind: impl Into<Sought<'_>>,
+        asked: &BTreeSet<Namespace>,
+    ) -> Option<Scope> {
+        let kind: Sought<'_> = kind.into();
         let rights = self.rights(kind).ok()?;
         let reads = self.granted().ok()?.reads.clone();
         let chosen = if asked.is_empty() {
@@ -439,12 +524,13 @@ impl Gate {
         } else {
             reads.common(Scope::Named(asked.clone()))
         };
-        (kind.namespaced && is_wide(&rights, &chosen)).then_some(chosen)
+        (kind.is_namespaced() && is_wide(&rights, &chosen)).then_some(chosen)
     }
 
-    fn rights(&self, kind: &Entry) -> Result<Scope, Refusal> {
+    fn rights(&self, kind: impl Into<Sought<'_>>) -> Result<Scope, Refusal> {
+        let kind: Sought<'_> = kind.into();
         let granted = self.granted()?;
-        if kind.id != SECRET {
+        if !kind.is(SECRET) {
             return Ok(granted.permitted());
         }
         granted
@@ -562,6 +648,7 @@ mod tests {
     use keel::types::ErrorCode;
 
     use super::*;
+    use crate::custom_kinds;
 
     const HOME: &str = "00000000000000000000000001";
 
@@ -661,6 +748,89 @@ mod tests {
             assert!(ObjectRow::parse(&text).is_err(), "{uid:?}");
         }
         assert!(ObjectRow::parse(&format!("{HOME}/config_map/shop/settings")).is_err());
+    }
+
+    #[test]
+    fn a_kind_is_chosen_only_by_its_exact_name_outside_the_catalogue() {
+        let chosen = |kind: Value| {
+            let scope = json!({ "kind": kind });
+            chosen_kind(scope.as_object().expect("a scope"))
+        };
+        let of_length = |last: usize| {
+            let (part, last) = ("b".repeat(63), "c".repeat(last));
+            format!("{part}.{part}.{part}.{last}")
+        };
+        let longest = of_length(61);
+        for kind in ["backups.example.com", "2nd-tries.example", longest.as_str()] {
+            let own = chosen(json!(kind)).expect(kind);
+            assert_eq!(own.to_string(), kind);
+        }
+        for kind in [
+            json!(null),
+            json!(7),
+            json!(["backups.example.com"]),
+            json!(""),
+            json!("backups"),
+            json!("backups."),
+            json!(".example.com"),
+            json!("secret"),
+            json!("secrets"),
+            json!("secrets."),
+            json!("secrets.example.com"),
+            json!("deployments.apps"),
+            json!("roles.rbac.authorization.k8s.io"),
+            json!("gateways.gateway.networking.k8s.io"),
+            json!("helmreleases.helm.toolkit.fluxcd.io"),
+            json!("Backups.example.com"),
+            json!(" backups.example.com"),
+            json!("backups/status.example.com"),
+            json!("backups.example.com/v1"),
+            json!("backups.example%2ecom"),
+            json!("backups..example.com"),
+            json!("копии.example.com"),
+            json!(of_length(62)),
+        ] {
+            let refused = chosen(kind.clone()).expect_err("a refusal");
+            assert_eq!(refused.key(), ERROR_KIND, "{kind}");
+            assert_eq!(refused.field_path(), Some("scope.kind"), "{kind}");
+        }
+        assert!(chosen_kind(&Map::new()).is_err());
+    }
+
+    #[test]
+    fn a_kind_of_the_cluster_itself_passes_the_same_gate() {
+        let (none, shop) = (BTreeSet::new(), named(&["shop"]));
+        let (placed, whole) = (
+            custom_kinds::sample("backups", true),
+            custom_kinds::sample("plans", false),
+        );
+        let narrow = gate("view", &["shop", "front"]);
+        assert_eq!(narrow.list(&whole, &none), Err(Refusal::Outside));
+        assert_eq!(gate("view", &[]).list(&whole, &shop), Ok(Scope::All));
+        let given = Scope::Named(named(&["front", "shop"]));
+        assert_eq!(narrow.list(&placed, &none), Ok(given.clone()));
+        assert_eq!(narrow.way(&placed, &given), Ok(given));
+        let bank = named(&["bank"]);
+        assert_eq!(narrow.list(&placed, &bank), Err(Refusal::Outside));
+        let except = choosing("view", &[], "except", &["bank"]);
+        assert_eq!(except.list(&placed, &bank), Err(Refusal::LeftOut));
+
+        let cluster: Id = HOME.parse().expect("an id");
+        let address = |own: &Declared, namespace: Option<&str>| {
+            let namespace = namespace.map(|name| Namespace::parse(name).expect("a namespace"));
+            let name = ObjectName::parse("nightly").expect("a name");
+            ObjectAddress::custom(cluster, own, namespace, name).map(|own| own.to_string())
+        };
+        assert_eq!(
+            address(&placed, Some("shop")),
+            Some(format!("{HOME}/backups.example.com/shop/nightly"))
+        );
+        assert_eq!(
+            address(&whole, None),
+            Some(format!("{HOME}/plans.example.com//nightly"))
+        );
+        assert_eq!(address(&placed, None), None);
+        assert_eq!(address(&whole, Some("shop")), None);
     }
 
     #[test]
