@@ -150,7 +150,36 @@
           "new": "Новое",
           "ready": "Готово"
         },
-        "url": "Адрес"
+        "url": "Адрес",
+        "view": {
+          "actions": "Действия",
+          "add": "Добавить",
+          "addChart": "Добавить чарт отсюда",
+          "addTitle": "Добавить хранилище",
+          "addToKeel": "Добавить в Keel",
+          "added": "Добавлено",
+          "address": "Адрес",
+          "cancel": "Отмена",
+          "credentials": "Логин и пароль",
+          "credentialsHint": "Оставьте пустыми, если хранилище открыто. Пароль хранится зашифрованным",
+          "editTitle": "Изменить хранилище",
+          "flux": "Использует Flux в {cluster}",
+          "fluxFailed": "Хранилища Flux не прочитаны: {reason}",
+          "hostHint": "В адресе другой хост: введите пароль заново",
+          "index": "Индекс",
+          "indexHint": "Только https, без index.yaml в конце",
+          "keepHint": "Оставьте пароль пустым, чтобы сохранить прежний",
+          "login": "Логин",
+          "name": "Имя",
+          "namespace": "Пространство имён",
+          "oci": "OCI",
+          "ociHint": "Один чарт: oci://host/path/chart",
+          "password": "Пароль",
+          "retypeHint": "Пароль очищен после отправки. Введите его заново",
+          "save": "Сохранить",
+          "type": "Тип",
+          "typeHint": "Индекс: список из многих чартов. OCI: один чарт в реестре"
+        }
       },
       "state": {
         "deprecated": "Устаревший"
@@ -159,6 +188,40 @@
         "outdated": "{version}, устарела",
         "several": "Релизов: {count}",
         "several_outdated": "Релизов: {count}, устарело: {outdated}"
+      },
+      "view": {
+        "appVersion": "Версия приложения",
+        "command": "Команда",
+        "cut": "Хранятся только новейшие версии: {count}",
+        "deprecated": "Устаревший",
+        "fluxNote": "{releases} управляет Flux: поменяйте версию в Git.",
+        "home": "Домашняя страница",
+        "install": "Установить или обновить",
+        "installNote": "Keel сам чарты не ставит. Выполните команду там, где у helm есть доступ к кластеру, со своими именем релиза и пространством имён.",
+        "installed": "Установлен в {cluster}",
+        "installedAs": "Установлена как",
+        "kubeVersion": "Нужен Kubernetes",
+        "loginIndex": "Хранилищу нужен вход: сначала выполните helm repo add с --username и --password-stdin, затем укажите чарт как хранилище/чарт и уберите --repo",
+        "loginOci": "Хранилищу нужен вход: сначала выполните helm registry login",
+        "managedBy": "Кто управляет",
+        "namespace": "Пространство имён",
+        "newVersion": "Новая версия",
+        "newest": "Новейшая",
+        "newestVersion": "Новейшая версия",
+        "notInstalled": "В этом кластере не установлен",
+        "notInstalledWhereChosen": "Не установлен в выбранных пространствах имён, которые читает Keel",
+        "notInstalledWhereRead": "Не установлен в пространствах имён, которые читает Keel",
+        "published": "Опубликована",
+        "publishedOn": "{version}, опубликована {date}",
+        "release": "Релиз",
+        "repository": "Хранилище",
+        "showAll": "Показать все версии: {count}",
+        "showFewer": "Свернуть список версий",
+        "title": "Чарт",
+        "unread": "Ещё не прочитано релизов: {count}",
+        "unreadOne": "Ещё не прочитан 1 релиз",
+        "version": "Версия",
+        "versions": "Версии"
       }
     }
   }

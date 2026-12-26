@@ -150,7 +150,36 @@
           "new": "New",
           "ready": "Ready"
         },
-        "url": "Address"
+        "url": "Address",
+        "view": {
+          "actions": "Actions",
+          "add": "Add",
+          "addChart": "Add a chart from it",
+          "addTitle": "Add repository",
+          "addToKeel": "Add to Keel",
+          "added": "Added",
+          "address": "Address",
+          "cancel": "Cancel",
+          "credentials": "Login and password",
+          "credentialsHint": "Leave empty if the repository is open. The password is stored encrypted",
+          "editTitle": "Edit repository",
+          "flux": "Used by Flux in {cluster}",
+          "fluxFailed": "The repositories of Flux were not read: {reason}",
+          "hostHint": "The address has another host: enter the password again",
+          "index": "Index",
+          "indexHint": "Only https, without index.yaml at the end",
+          "keepHint": "Leave the password empty to keep the stored one",
+          "login": "Login",
+          "name": "Name",
+          "namespace": "Namespace",
+          "oci": "OCI",
+          "ociHint": "One chart: oci://host/path/chart",
+          "password": "Password",
+          "retypeHint": "The password was cleared after sending. Enter it again",
+          "save": "Save",
+          "type": "Type",
+          "typeHint": "Index: a list of many charts. OCI: one chart in a registry"
+        }
       },
       "state": {
         "deprecated": "Deprecated"
@@ -159,6 +188,40 @@
         "outdated": "{version}, outdated",
         "several": "{count} releases",
         "several_outdated": "{count} releases, {outdated} outdated"
+      },
+      "view": {
+        "appVersion": "App version",
+        "command": "Command",
+        "cut": "Only the newest {count} versions are kept",
+        "deprecated": "Deprecated",
+        "fluxNote": "Flux manages {releases}: change the version in Git.",
+        "home": "Home page",
+        "install": "Install or update",
+        "installNote": "Keel does not install charts itself. Run the command where helm has access to the cluster, with your own release name and namespace.",
+        "installed": "Installed in {cluster}",
+        "installedAs": "Installed as",
+        "kubeVersion": "Needs Kubernetes",
+        "loginIndex": "This repository needs a login: first run helm repo add with --username and --password-stdin, then name the chart as repository/chart and leave --repo out",
+        "loginOci": "This repository needs a login: run helm registry login first",
+        "managedBy": "Managed by",
+        "namespace": "Namespace",
+        "newVersion": "New version",
+        "newest": "Newest",
+        "newestVersion": "Newest version",
+        "notInstalled": "Not installed in this cluster",
+        "notInstalledWhereChosen": "Not installed in the chosen namespaces that Keel reads",
+        "notInstalledWhereRead": "Not installed in the namespaces Keel reads",
+        "published": "Published",
+        "publishedOn": "{version}, published {date}",
+        "release": "Release",
+        "repository": "Repository",
+        "showAll": "Show all {count} versions",
+        "showFewer": "Show fewer versions",
+        "title": "Chart",
+        "unread": "{count} releases are not read yet",
+        "unreadOne": "1 release is not read yet",
+        "version": "Version",
+        "versions": "Versions"
       }
     }
   }
