@@ -213,6 +213,7 @@ const CLUSTER_RULES: [Rule; 9] = [
     ("storage.k8s.io", &["storageclasses"], SEE),
 ];
 const SECRET_RULES: [Rule; 1] = [("", &[SECRETS], LOOK)];
+const TERMINAL_RULES: [Rule; 1] = [("", &["pods/exec"], &["create", "get"])];
 const BUILT_IN: [&str; 12] = [
     "apiregistration.k8s.io",
     "authentication.k8s.io",
@@ -240,6 +241,25 @@ pub enum Level {
     View,
     Work,
     Full,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Switches {
+    pub secrets: bool,
+    pub terminal: bool,
+}
+
+impl Switches {
+    fn rules(self) -> Vec<Value> {
+        [
+            (self.secrets, &SECRET_RULES),
+            (self.terminal, &TERMINAL_RULES),
+        ]
+        .into_iter()
+        .filter(|(is_on, _)| *is_on)
+        .flat_map(|(_, rules)| listed(rules))
+        .collect()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -318,7 +338,7 @@ fn is_known(group: &str) -> bool {
     catalog::has_group(group) || BUILT_IN.contains(&group)
 }
 
-pub fn manifest(level: Level, scope: &Scope, secrets: bool, custom: &[CustomKind]) -> String {
+pub fn manifest(level: Level, scope: &Scope, switches: Switches, custom: &[CustomKind]) -> String {
     let mut documents = vec![
         json!({ "kind": "Namespace", "apiVersion": "v1", "metadata": metadata(NAMESPACE, None) }),
         json!({
@@ -328,16 +348,16 @@ pub fn manifest(level: Level, scope: &Scope, secrets: bool, custom: &[CustomKind
             "automountServiceAccountToken": false,
         }),
     ];
-    let secret_rules = listed(if secrets { &SECRET_RULES } else { &[] });
+    let switched_rules = switches.rules();
     let view_rules = [listed(&VIEW_RULES), listed_custom(custom)].concat();
     let role = match level {
         Level::View => {
-            let rules = [view_rules.clone(), secret_rules].concat();
+            let rules = [view_rules.clone(), switched_rules].concat();
             documents.push(cluster_role(VIEW_ROLE, &rules));
             VIEW_ROLE
         }
         Level::Work => {
-            let rules = [view_rules.clone(), listed(&WORK_RULES), secret_rules].concat();
+            let rules = [view_rules.clone(), listed(&WORK_RULES), switched_rules].concat();
             documents.push(cluster_role(WORK_ROLE, &rules));
             WORK_ROLE
         }
@@ -566,6 +586,23 @@ mod tests {
     use crate::catalog::{Change, KINDS};
     use crate::discovery::Served;
 
+    const OFF: Switches = Switches {
+        secrets: false,
+        terminal: false,
+    };
+    const SECRETS_ON: Switches = Switches {
+        secrets: true,
+        ..OFF
+    };
+    const TERMINAL_ON: Switches = Switches {
+        terminal: true,
+        ..OFF
+    };
+    const ALL_ON: Switches = Switches {
+        secrets: true,
+        terminal: true,
+    };
+
     fn named(names: &[&str]) -> Scope {
         Scope::Named(
             names
@@ -581,7 +618,7 @@ mod tests {
             .collect()
     }
 
-    fn secret_verbs(documents: &[Value], role: &str) -> BTreeSet<String> {
+    fn given_verbs(documents: &[Value], role: &str, plural: &str) -> BTreeSet<String> {
         documents
             .iter()
             .filter(|document| {
@@ -593,7 +630,7 @@ mod tests {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .any(|resource| resource == "secrets" || resource == "*")
+                    .any(|resource| resource == plural || resource == "*")
             })
             .flat_map(|rule| rule["verbs"].as_array().unwrap())
             .map(|verb| verb.as_str().unwrap().to_owned())
@@ -615,16 +652,16 @@ mod tests {
 
     #[test]
     fn the_manifests_are_the_agreed_ones() {
-        insta::assert_snapshot!("view", manifest(Level::View, &Scope::All, false, &[]));
+        insta::assert_snapshot!("view", manifest(Level::View, &Scope::All, OFF, &[]));
         insta::assert_snapshot!(
             "view_in_one_namespace",
-            manifest(Level::View, &named(&["shop"]), false, &[])
+            manifest(Level::View, &named(&["shop"]), OFF, &[])
         );
         insta::assert_snapshot!(
             "work_in_two_namespaces",
-            manifest(Level::Work, &named(&["shop", "data"]), false, &[])
+            manifest(Level::Work, &named(&["shop", "data"]), OFF, &[])
         );
-        insta::assert_snapshot!("full", manifest(Level::Full, &Scope::All, false, &[]));
+        insta::assert_snapshot!("full", manifest(Level::Full, &Scope::All, OFF, &[]));
     }
 
     fn verbs(rules: &[Rule], group: &str, plural: &str) -> BTreeSet<&'static str> {
@@ -686,17 +723,16 @@ mod tests {
     }
 
     #[test]
-    fn no_role_asks_for_everything_or_for_a_way_into_a_pod_or_an_account() {
+    fn no_role_asks_for_everything_or_for_another_way_into_a_pod_or_an_account() {
         let own = [CustomKind::new("example.com", "backups").unwrap()];
         for level in [Level::View, Level::Work, Level::Full] {
             for scope in [Scope::All, named(&["shop"])] {
-                for secrets in [false, true] {
-                    let documents = documents(&manifest(level, &scope, secrets, &own));
+                for switches in [OFF, SECRETS_ON, TERMINAL_ON, ALL_ON] {
+                    let documents = documents(&manifest(level, &scope, switches, &own));
                     for role in roles(&documents) {
                         let text = role["rules"].to_string();
                         for right in [
                             "*",
-                            "/exec",
                             "/attach",
                             "/portforward",
                             "/proxy",
@@ -734,7 +770,7 @@ mod tests {
             (Level::Full, Scope::All, vec![]),
             (Level::Full, named(&["shop"]), vec![VIEW_ROLE]),
         ] {
-            let documents = documents(&manifest(level, &scope, false, &own));
+            let documents = documents(&manifest(level, &scope, OFF, &own));
             let found: Vec<&str> = roles(&documents)
                 .filter(|role| {
                     let rules = role["rules"].as_array().unwrap().iter();
@@ -813,15 +849,46 @@ mod tests {
         let both: BTreeSet<String> = ["get", "list"].map(str::to_owned).into();
         for (level, role) in [(Level::View, VIEW_ROLE), (Level::Work, WORK_ROLE)] {
             for scope in [Scope::All, named(&["shop"])] {
-                let without = documents(&manifest(level, &scope, false, &[]));
-                assert!(!manifest(level, &scope, false, &[]).contains("secrets"));
-                assert_eq!(secret_verbs(&without, role), BTreeSet::new());
-                let with = documents(&manifest(level, &scope, true, &[]));
-                assert_eq!(secret_verbs(&with, role), both);
+                let without = documents(&manifest(level, &scope, OFF, &[]));
+                assert!(!manifest(level, &scope, OFF, &[]).contains("secrets"));
+                assert_eq!(given_verbs(&without, role, SECRETS), BTreeSet::new());
+                let with = documents(&manifest(level, &scope, SECRETS_ON, &[]));
+                assert_eq!(given_verbs(&with, role, SECRETS), both);
             }
         }
-        let work = documents(&manifest(Level::Work, &named(&["shop"]), true, &[]));
-        assert_eq!(secret_verbs(&work, VIEW_ROLE), BTreeSet::new());
+        let work = documents(&manifest(Level::Work, &named(&["shop"]), SECRETS_ON, &[]));
+        assert_eq!(given_verbs(&work, VIEW_ROLE, SECRETS), BTreeSet::new());
+    }
+
+    #[test]
+    fn a_terminal_takes_its_own_switch_and_ends_where_the_chosen_scope_ends() {
+        let both: BTreeSet<String> = ["create", "get"].map(str::to_owned).into();
+        for level in [Level::View, Level::Work, Level::Full] {
+            for (scope, place) in [(Scope::All, None), (named(&["shop"]), Some("shop"))] {
+                for closed in [OFF, SECRETS_ON] {
+                    let manifest = manifest(level, &scope, closed, &[]);
+                    assert!(!manifest.contains("exec"), "{level:?} {scope:?}");
+                }
+                for open in [TERMINAL_ON, ALL_ON] {
+                    let documents = documents(&manifest(level, &scope, open, &[]));
+                    let mut places = Vec::new();
+                    for (place, role) in bindings(&documents) {
+                        let verbs = given_verbs(&documents, role, "pods/exec");
+                        if !verbs.is_empty() {
+                            assert_eq!(verbs, both, "{level:?} {scope:?}");
+                            places.push(place);
+                        }
+                    }
+                    let expected = match level {
+                        Level::View | Level::Work => vec![place],
+                        Level::Full => Vec::new(),
+                    };
+                    assert_eq!(places, expected, "{level:?} {scope:?}");
+                }
+            }
+        }
+        let work = documents(&manifest(Level::Work, &named(&["shop"]), TERMINAL_ON, &[]));
+        assert_eq!(given_verbs(&work, WORK_ROLE, SECRETS), BTreeSet::new());
     }
 
     #[test]
@@ -851,7 +918,7 @@ mod tests {
                 vec![(None, VIEW_ROLE), (Some("shop"), FULL_ROLE)],
             ),
         ] {
-            let documents = documents(&manifest(level, &scope, false, &[]));
+            let documents = documents(&manifest(level, &scope, OFF, &[]));
             assert_eq!(bindings(&documents), expected, "{level:?} {scope:?}");
         }
     }
@@ -867,7 +934,7 @@ mod tests {
              -l app.kubernetes.io/managed-by=keelkube"
         );
         for level in [Level::View, Level::Work, Level::Full] {
-            for document in documents(&manifest(level, &named(&["shop"]), true, &[])) {
+            for document in documents(&manifest(level, &named(&["shop"]), ALL_ON, &[])) {
                 let kind = document["kind"].as_str().unwrap().to_lowercase();
                 assert_eq!(document["metadata"]["labels"], labels(), "{kind}");
                 let taken = cleanup.contains(&format!("{kind}s.{RBAC_GROUP}"));
@@ -878,12 +945,7 @@ mod tests {
 
     #[test]
     fn a_namespace_that_looks_like_another_value_stays_a_name() {
-        let manifest = manifest(
-            Level::View,
-            &named(&["123", "no", "null", "1e3"]),
-            false,
-            &[],
-        );
+        let manifest = manifest(Level::View, &named(&["123", "no", "null", "1e3"]), OFF, &[]);
         let documents = documents(&manifest);
         let namespaces: Vec<_> = bindings(&documents)
             .into_iter()

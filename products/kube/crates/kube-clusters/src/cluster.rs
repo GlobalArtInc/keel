@@ -18,6 +18,7 @@ pub struct Model {
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub namespaces: Option<Json>,
     pub secrets: bool,
+    pub terminal: bool,
     #[serde(skip)]
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub reads: Option<Json>,
@@ -63,6 +64,7 @@ pub(crate) fn sample(access: &str) -> Model {
         access: access.to_owned(),
         namespaces: None,
         secrets: false,
+        terminal: false,
         reads: None,
         namespaces_total: None,
         namespaces_read: None,

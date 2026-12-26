@@ -612,6 +612,31 @@ async fn an_action_that_is_closed_says_why() {
 }
 
 #[tokio::test]
+async fn a_terminal_is_offered_only_for_a_pod_and_only_where_the_owner_allowed_it() {
+    let fake = Fake::start(shop);
+    let harness = seeded().await;
+    let pod = "pod/shop/checkout-1";
+    let kind = json!("kube.object.action.kind");
+    let off = json!("kube.object.refusal.terminal_off.text");
+    let outside = json!("kube.object.refusal.outside.text");
+    for (is_on, access, namespaces, rest, reason) in [
+        (false, "full", "null", pod, &off),
+        (true, "full", "null", pod, &Value::Null),
+        (true, "view", "[\"shop\"]", pod, &Value::Null),
+        (true, "work", "[\"blog\"]", pod, &outside),
+        (true, "full", "null", "config_map/shop/settings", &kind),
+    ] {
+        attach(&harness, &fake, access, namespaces).await;
+        let switch = format!("UPDATE kube_cluster SET terminal = {is_on}");
+        execute(&harness, &switch).await;
+        let offer = page(&harness, rest).await["actions"]["terminal"].clone();
+        let expected = json!({ "allowed": reason.is_null(), "reason": reason });
+        assert_eq!(offer, expected, "{is_on} {access} {namespaces} {rest}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn an_action_the_cluster_does_not_allow_is_closed_and_one_it_did_not_tell_of_is_not() {
     let harness = seeded().await;
     let kind = "kube.object.action.kind";

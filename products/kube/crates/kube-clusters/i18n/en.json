@@ -320,6 +320,7 @@
         "namespaces": "With \"Only look\" Keel sees only these namespaces. With the other levels it changes things only in them but reads the whole cluster, Config Maps included. Empty means the whole cluster",
         "secrets": "Off: Keel sees nothing of them, and Helm releases stay hidden",
         "server": "The panel must be able to reach it",
+        "terminal": "Opens a shell inside a container. Whoever may use it can read the Secrets, the variables and the token of the account that the pod sees, even when reading Secrets is off and the level is \"Only look\". Choose the namespaces where it is needed rather than the whole cluster",
         "way": "A service account has only the rights you choose here"
       },
       "hint": {
@@ -441,6 +442,7 @@
         "refused": "Refused",
         "silent": "No answer"
       },
+      "terminal": "Let Keel open a terminal in pods",
       "way": "How to connect",
       "way.account": "Service account",
       "way.kubeconfig": "kubeconfig file"
@@ -1227,6 +1229,10 @@
         "silent": {
           "text": "{reason}. Try again in a moment",
           "title": "The cluster could not be read"
+        },
+        "terminal_off": {
+          "text": "Opening a terminal in pods is not allowed for this cluster. Allow it in the settings of the cluster",
+          "title": "The terminal is closed"
         }
       },
       "showing": {

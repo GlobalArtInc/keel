@@ -137,6 +137,7 @@ pub(crate) struct Connection {
     scope: Reach,
     namespaces: Vec<String>,
     secrets: bool,
+    terminal: bool,
     reads: ReadsChoice,
     namespaces_read: Option<i32>,
     namespaces_total: Option<i32>,
@@ -268,6 +269,7 @@ impl Connection {
             scope: Reach::of(&granted.scope),
             namespaces: granted.namespaces(),
             secrets: row.secrets,
+            terminal: row.terminal,
             reads: ReadsChoice::of(&granted.reads),
             namespaces_read: row.namespaces_read,
             namespaces_total: row.namespaces_total,
@@ -289,7 +291,7 @@ pub(crate) fn manifest() -> FunctionDef {
                 manifest: account::manifest(
                     granted.rights.account(),
                     &granted.scope,
-                    granted.secrets,
+                    granted.switches(),
                     &[],
                 ),
                 apply_command: APPLY.to_owned(),
@@ -371,7 +373,7 @@ pub(crate) fn create() -> FunctionDef {
                     "cluster",
                     ["name", "server", "way", "answer", "kubeconfig", "context"],
                 )
-                .page("rights", ["access", "namespaces", "secrets"])
+                .page("rights", ["access", "namespaces", "secrets", "terminal"])
                 .note_after(NOTE_PODS)
                 .note_tone(NoteTone::Warning)
                 .note_if("access != 'view'"),
@@ -396,6 +398,7 @@ pub(crate) fn create() -> FunctionDef {
                 access: Set(granted.rights.as_str().to_owned()),
                 namespaces: Set(listed(&granted)),
                 secrets: Set(granted.secrets),
+                terminal: Set(granted.terminal),
                 reads: Set(access::kept(&granted.reads)),
                 state: Set(CONNECTED.to_owned()),
                 version: Set(Some(proof.version.clone())),
@@ -427,7 +430,10 @@ pub(crate) fn access() -> FunctionDef {
                 .field("namespaces")
                 .show_if("scope == 'named'")
                 .required_if("scope == 'named'")
-                .page("rights", ["access", "scope", "namespaces", "secrets"])
+                .page(
+                    "rights",
+                    ["access", "scope", "namespaces", "secrets", "terminal"],
+                )
                 .note_after(NOTE_PODS)
                 .note_tone(NoteTone::Warning)
                 .note_if("access != 'view'")
@@ -452,6 +458,7 @@ pub(crate) fn access() -> FunctionDef {
             row.access = Set(granted.rights.as_str().to_owned());
             row.namespaces = Set(listed(&granted));
             row.secrets = Set(granted.secrets);
+            row.terminal = Set(granted.terminal);
             if !granted.reads_as(&current) {
                 row.namespaces_read = Set(None);
             }

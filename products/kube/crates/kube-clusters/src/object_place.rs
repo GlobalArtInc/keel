@@ -269,6 +269,7 @@ pub enum Refusal {
     LeftOut,
     NothingRead,
     SecretsOff,
+    TerminalOff,
     Closed,
     Absent,
     Silent(String),
@@ -283,6 +284,7 @@ impl Refusal {
             Self::LeftOut => LEFT_OUT,
             Self::NothingRead => "nothing_read",
             Self::SecretsOff => "secrets_off",
+            Self::TerminalOff => "terminal_off",
             Self::Closed => "closed",
             Self::Absent => "absent",
             Self::Silent(_) => "silent",
@@ -332,9 +334,11 @@ impl Refusal {
         let [title, text] = self.words(texts, lang);
         let (label, screen, param) = match self {
             Self::Outdated => (UPDATE_RIGHTS, RIGHTS, CLUSTER_PARAM),
-            Self::Outside | Self::LeftOut | Self::NothingRead | Self::SecretsOff => {
-                (EDIT_CLUSTER, EDIT, "id")
-            }
+            Self::Outside
+            | Self::LeftOut
+            | Self::NothingRead
+            | Self::SecretsOff
+            | Self::TerminalOff => (EDIT_CLUSTER, EDIT, "id"),
             Self::Foreign { .. } | Self::Closed | Self::Absent | Self::Silent(_) => {
                 (OPEN_CLUSTER, OVERVIEW, CLUSTER_PARAM)
             }
@@ -601,6 +605,14 @@ impl Gate {
             None => Ok(read),
             Some(asked) => narrowed(&self.granted()?.scope, read, asked),
         }
+    }
+
+    pub(crate) fn terminal(&self, pod: &ObjectAddress) -> Result<Scope, Refusal> {
+        let granted = self.granted()?;
+        let given = granted.terminal().ok_or(Refusal::TerminalOff)?;
+        let namespace = pod.namespace.as_ref().ok_or(Refusal::Outside)?;
+        placed(&granted.scope, &granted.reads, namespace)?;
+        Ok(given)
     }
 
     fn granted(&self) -> Result<&Granted, Refusal> {
@@ -928,6 +940,40 @@ mod tests {
     }
 
     #[test]
+    fn a_terminal_takes_its_own_switch_at_every_level_and_never_leaves_the_given_namespaces() {
+        let terminal = |gate: &Gate, namespace: &str| {
+            let address = format!("{HOME}/pod/{namespace}/web-1");
+            gate.terminal(&ObjectAddress::parse(&address).expect("an address"))
+        };
+        for access in ["view", "work", "full"] {
+            let closed = choosing(access, &["bank", "shop"], "except", &["bank"]);
+            for namespace in ["shop", "bank", "blog"] {
+                let refused = terminal(&closed, namespace);
+                assert_eq!(refused, Err(Refusal::TerminalOff), "{access} {namespace}");
+            }
+            let open = |gate: Gate| {
+                Gate::of(cluster::Model {
+                    secrets: false,
+                    terminal: true,
+                    ..gate.row
+                })
+            };
+            let narrow = open(closed);
+            let shop = Scope::Named(named(&["shop"]));
+            assert_eq!(terminal(&narrow, "shop"), Ok(shop), "{access}");
+            assert_eq!(terminal(&narrow, "bank"), Err(Refusal::LeftOut), "{access}");
+            assert_eq!(terminal(&narrow, "blog"), Err(Refusal::Outside), "{access}");
+            let whole = open(gate(access, &[]));
+            assert_eq!(terminal(&whole, "blog"), Ok(Scope::All), "{access}");
+        }
+        let unread = Gate::of(cluster::Model {
+            terminal: true,
+            ..cluster::sample("root")
+        });
+        assert!(matches!(terminal(&unread, "shop"), Err(Refusal::Silent(_))));
+    }
+
+    #[test]
     fn an_object_outside_the_given_namespaces_is_not_seen() {
         let sees = |gate: &Gate, text: &str| {
             gate.sees(&ObjectAddress::parse(&format!("{HOME}/{text}")).expect("an address"))
@@ -1066,6 +1112,7 @@ mod tests {
             (Refusal::LeftOut, "left_out", json!({})),
             (Refusal::NothingRead, "nothing_read", json!({})),
             (Refusal::SecretsOff, "secrets_off", json!({})),
+            (Refusal::TerminalOff, "terminal_off", json!({})),
             (own.refusal(&missing), "absent", json!({})),
             (
                 own.refusal(&Error::Timeout { sent: true }),
