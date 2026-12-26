@@ -527,7 +527,10 @@ refuses a `checkBy` naming no sibling, and a form checks such a field again when
 changes. A
 `secret` field is accepted on input and masked everywhere on output, including the audit record:
 the kernel replaces its value with `***` in every response, in the record an `Idempotency-Key`
-replays from and in the audit event, whatever type the handler returned it as. A `once` field is
+replays from and in the audit event, whatever type the handler returned it as. A value that is
+not of the shape its schema gives, a string or an array where an object with a `secret` field is
+declared, is replaced whole, the parameters themselves included: the call is refused, and what was
+sent still does not reach the audit record. A `once` field is
 the complement for a value the caller must see exactly one time: the kernel answers it in the
 response of the call that produced it and replaces it with `***` in the same stored copies, so a
 replay by `Idempotency-Key` answers the rest of the result with that value masked and no table

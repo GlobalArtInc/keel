@@ -3514,7 +3514,13 @@
         "column": {
           "accountId": "Аккаунт",
           "name": "Имя",
-          "updatedAt": "Изменён"
+          "port": "Порт",
+          "priority": "Приоритет",
+          "ttl": "TTL",
+          "type": "Тип",
+          "updatedAt": "Изменён",
+          "value": "Значение",
+          "weight": "Вес"
         },
         "create": {
           "title": "Новый шаблон"

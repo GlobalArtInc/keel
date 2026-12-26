@@ -685,7 +685,10 @@ async fn a_withdrawn_site_goes_only_after_its_block_forwards_nowhere_and_takes_a
         assert_eq!(*data(&withdrawn), json!({ "state": "removing" }));
         stuck(&harness).await;
     }
-    assert_eq!(served(&site), before);
+    eventually("the refused block is put back", async || {
+        served(&site) == before
+    })
+    .await;
     assert_eq!(files(&site.path("certs")), 2);
     assert_eq!(count(&harness, "hosting_certificate").await, "1");
     for (func, params) in [

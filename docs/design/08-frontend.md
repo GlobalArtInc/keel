@@ -223,7 +223,7 @@ components, with the schema deciding what the descriptor leaves open:
 | `date` | `phx-date-field` | the value stays the wire's `YYYY-MM-DD` |
 | `time` | `phx-time-field` | |
 | `file` | `phx-file-field` | |
-| `list` | `phx-list-field` | the columns from the properties of `items` |
+| `list` | `phx-list-field` | the columns from the properties of `items`, headed by `<module>.<entity>.column.<property>`; an `enum` is a select whose labels are `<module>.<entity>.<property>.<value>`, the value itself without one; an `integer` or `number` is a number cell with `minimum` and `maximum` that stays a number and can be emptied; a new row takes each `default`, the first value of a required `enum` and an empty required string, leaving the rest out; `maxItems` stops the Add button |
 | `code` | `phx-code-editor` of `@globalart/phoenix-ui/code`, inside a `@defer (on immediate)` block so CodeMirror stays in its own lazy chunk | the language stays plain: the vocabulary has no attribute for it, and the configuration editor of `panel` is a custom view that sets its own |
 | `key_value` | `phx-key-value-field` | an object; the key pattern from `propertyNames.pattern`, the field keeping the control invalid while a key is empty, refused or repeated; an untouched map is submitted as `{}` |
 | `transfer` | `phx-transfer-list` | an array of ids, its items from the choices a recompute served, else from the options function of `x-keel.options` (the first page of 20, loaded once and searched locally), else from the `enum` of the items |
@@ -1187,7 +1187,7 @@ a manual list.
 | `<module>.<entity>.<field>.<enum>`    | label of an enum value; derived for every value of an enum field |
 | `<module>.<entity>.action.<id>`       | action label; derived for every action    |
 | `<module>.<entity>.page.<id>`         | page or tab label; derived for every page |
-| `<module>.<entity>.column.<key>`      | column header; derived for every column, with `<key>` the wire name (`createdAt`) |
+| `<module>.<entity>.column.<key>`      | column header; derived for every column, of a list screen and of a `list` field, with `<key>` the wire name (`createdAt`) |
 | `<module>.<entity>.<column>.<value>`  | label of a filter option or status value of a column; derived for every value in `filter.options` and `map` |
 | `<module>.<entity>.<field>.hint`, `.placeholder` | field hint and placeholder; the schema names them explicitly in `x-ui.help` and `x-ui.placeholder`, and only a named key is checked |
 | `<module>.<entity>.<field>.hint.<value>` | hint of a field that depends on another by `checkBy`, chosen by the current value of that field (`dns.record.value.hint.MX` follows the type of the record); a missing key falls back to the general hint, and a dictionary writes it as a flat key beside the label of the field |
