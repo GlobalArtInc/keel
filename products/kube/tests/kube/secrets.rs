@@ -159,7 +159,12 @@ async fn nothing_is_asked_of_the_cluster_until_secrets_are_allowed() {
         words(&harness, &key, &json!({}))
     });
     let listed = list(&harness, LIST, json!({})).await;
-    assert_eq!((rows(&listed).len(), &listed["notes"]), (0, &json!(told)));
+    let shown = ["title", "text"].map(|part| &listed["notice"][part]);
+    assert_eq!((rows(&listed).len(), json!(shown)), (0, json!(told)));
+    assert_eq!(
+        listed["notice"]["open"]["screen"],
+        json!("kube.cluster.edit")
+    );
     let closed = page(&harness, "secret/shop/db").await;
     assert_eq!(
         closed["refusal"],
@@ -198,7 +203,7 @@ async fn secrets_are_listed_from_a_table_and_a_whole_list_is_refused() {
     let refused = list(&harness, LIST, json!({})).await;
     assert!(rows(&refused).is_empty());
     let title = words(&harness, "kube.object.refusal.silent.title", &json!({}));
-    assert_eq!(refused["notes"][0], json!(title));
+    assert_eq!(refused["notice"]["title"], json!(title));
     assert!(!repeats(&refused.to_string()), "{refused}");
     harness.finish().await;
 }

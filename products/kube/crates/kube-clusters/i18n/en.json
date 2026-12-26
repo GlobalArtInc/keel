@@ -674,6 +674,12 @@
       },
       "list": {
         "title": "Sources"
+      },
+      "ready": {
+        "not_ready": "Not ready",
+        "paused": "Paused",
+        "ready": "Ready",
+        "unknown": "Unknown"
       }
     },
     "gateway": {
@@ -689,9 +695,19 @@
       "empty": "Nothing to show",
       "list": {
         "title": "Gateways"
+      },
+      "programmed": {
+        "not_ready": "Not ready",
+        "ready": "Ready",
+        "unknown": "Unknown"
       }
     },
     "gateway_class": {
+      "accepted": {
+        "not_ready": "Not ready",
+        "ready": "Ready",
+        "unknown": "Unknown"
+      },
       "action": {
         "open": "Open"
       },
@@ -729,6 +745,12 @@
       "empty": "Nothing to show",
       "list": {
         "title": "Helm Releases"
+      },
+      "ready": {
+        "not_ready": "Not ready",
+        "paused": "Paused",
+        "ready": "Ready",
+        "unknown": "Unknown"
       }
     },
     "http_route": {
@@ -762,6 +784,12 @@
       },
       "list": {
         "title": "Image Automation"
+      },
+      "ready": {
+        "not_ready": "Not ready",
+        "paused": "Paused",
+        "ready": "Ready",
+        "unknown": "Unknown"
       }
     },
     "ingress": {
@@ -829,6 +857,12 @@
       "empty": "Nothing to show",
       "list": {
         "title": "Kustomizations"
+      },
+      "ready": {
+        "not_ready": "Not ready",
+        "paused": "Paused",
+        "ready": "Ready",
+        "unknown": "Unknown"
       }
     },
     "lease": {
@@ -992,6 +1026,12 @@
       },
       "list": {
         "title": "Notifications"
+      },
+      "ready": {
+        "not_ready": "Not ready",
+        "paused": "Paused",
+        "ready": "Ready",
+        "unknown": "Unknown"
       }
     },
     "object": {
@@ -1060,7 +1100,7 @@
       },
       "refusal": {
         "absent": {
-          "text": "This cluster has no objects of this kind",
+          "text": "This cluster does not offer such objects. The program that adds them may not be installed",
           "title": "Nothing of this kind here"
         },
         "foreign": {
@@ -1125,6 +1165,7 @@
         "keys": "Keys",
         "labels": "Labels",
         "notReady": "Not ready",
+        "openCluster": "Open the cluster",
         "ports": "Ports",
         "readOnly": "The text is for reading only. {reason}",
         "ready": "Ready",
@@ -1441,6 +1482,11 @@
       "action": {
         "open": "Open"
       },
+      "active": {
+        "active": "Active",
+        "not_active": "Not active",
+        "unknown": "Unknown"
+      },
       "column": {
         "active": "Active",
         "max": "Max",
@@ -1452,11 +1498,22 @@
       "empty": "Nothing to show",
       "list": {
         "title": "Scaled Jobs"
+      },
+      "ready": {
+        "not_ready": "Not ready",
+        "paused": "Paused",
+        "ready": "Ready",
+        "unknown": "Unknown"
       }
     },
     "scaled_object": {
       "action": {
         "open": "Open"
+      },
+      "active": {
+        "active": "Active",
+        "not_active": "Not active",
+        "unknown": "Unknown"
       },
       "column": {
         "active": "Active",
@@ -1470,6 +1527,12 @@
       "empty": "Nothing to show",
       "list": {
         "title": "Scaled Objects"
+      },
+      "ready": {
+        "not_ready": "Not ready",
+        "paused": "Paused",
+        "ready": "Ready",
+        "unknown": "Unknown"
       }
     },
     "secret": {

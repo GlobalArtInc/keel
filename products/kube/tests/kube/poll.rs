@@ -790,8 +790,8 @@ async fn without_a_right_to_secrets_the_releases_are_empty_and_the_list_says_why
         .await;
     assert_eq!(data(&reply)["data"], json!([]));
     assert_eq!(
-        data(&reply)["notes"],
-        json!(["Keel may not see Secrets on production, so it does not read the releases there"])
+        data(&reply)["notice"]["text"],
+        json!("Keel may not see Secrets on production, so it does not read the releases there")
     );
 
     fake.becomes(Mood::Silent);
@@ -800,8 +800,8 @@ async fn without_a_right_to_secrets_the_releases_are_empty_and_the_list_says_why
         .call(Who::Admin, "kube.release.list", json!({}))
         .await;
     assert_eq!(
-        data(&reply)["notes"],
-        json!(["Keel may not see Secrets on production, so it does not read the releases there"])
+        data(&reply)["notice"]["text"],
+        json!("Keel may not see Secrets on production, so it does not read the releases there")
     );
     harness.finish().await;
 }
@@ -823,8 +823,8 @@ async fn with_secrets_switched_off_they_are_not_asked_for_at_any_level() {
         .await;
     assert_eq!(data(&reply)["data"], json!([]));
     assert_eq!(
-        data(&reply)["notes"],
-        json!(["Keel may not see Secrets on production, so it does not read the releases there"])
+        data(&reply)["notice"]["text"],
+        json!("Keel may not see Secrets on production, so it does not read the releases there")
     );
     assert_eq!(fake.asked("/api/v1/secrets"), 1);
     harness.finish().await;

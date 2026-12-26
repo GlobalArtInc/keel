@@ -10,13 +10,20 @@ use keel_kube_client::catalog::{self, Entry};
 use keel_kube_client::{Error, Namespace, ObjectName, Scope};
 
 use crate::access::{Granted, Refused};
-use crate::api::scoped_cluster;
+use crate::api::{CLUSTER_PARAM, scoped_cluster};
+use crate::cluster_page::OVERVIEW;
+use crate::edit::EDIT;
+use crate::rights::RIGHTS;
 use crate::workload_page::covers;
 use crate::{cluster, probe};
 
 pub(crate) const ERROR_ADDRESS: &str = "kube.object.error.address";
 const ERROR_CLUSTER: &str = "kube.object.error.cluster";
 const REFUSAL: &str = "kube.object.refusal";
+const UPDATE_RIGHTS: &str = "kube.object.view.updateRights";
+const OPEN_RIGHTS: &str = "kube.cluster.rights.title";
+const EDIT_CLUSTER: &str = "kube.object.view.editCluster";
+const OPEN_CLUSTER: &str = "kube.object.view.openCluster";
 const ADDRESS_CAP: usize = 512;
 const UID_CAP: usize = 128;
 pub(crate) const ROW_CAP: usize = ADDRESS_CAP + 1 + UID_CAP;
@@ -232,6 +239,28 @@ impl Refusal {
         }
         let reason = self.reason();
         ["title", "text"].map(|part| said(&format!("{REFUSAL}.{reason}.{part}"), &params))
+    }
+
+    pub(crate) fn notice(&self, cluster: Id, texts: &dyn Texts, lang: &str) -> Notice {
+        let [title, text] = self.words(texts, lang);
+        let (label, screen, param) = match self {
+            Self::Outdated => (UPDATE_RIGHTS, RIGHTS, CLUSTER_PARAM),
+            Self::Foreign { .. } => (OPEN_RIGHTS, RIGHTS, CLUSTER_PARAM),
+            Self::Outside | Self::SecretsOff => (EDIT_CLUSTER, EDIT, "id"),
+            Self::Absent | Self::Silent(_) => (OPEN_CLUSTER, OVERVIEW, CLUSTER_PARAM),
+        };
+        let tone = match self {
+            Self::Absent => NoticeTone::Info,
+            _ => NoticeTone::Warning,
+        };
+        let label = texts
+            .text(lang, label, &json!({}))
+            .unwrap_or_else(|| label.to_owned());
+        Notice::new(title).tone(tone).text(text).open(
+            label,
+            screen,
+            [(param.to_owned(), json!(cluster))],
+        )
     }
 }
 

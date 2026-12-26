@@ -94,7 +94,12 @@ pub(crate) fn list() -> FunctionDef {
         .unowned()
         .ui(List::new("kube.cluster.list.title")
             .search(["name", "server"])
-            .column(Column::new("name", ColumnType::Text).sortable().primary())
+            .column(
+                Column::new("name", ColumnType::Link)
+                    .to(OVERVIEW, [(CLUSTER_PARAM, "$id")])
+                    .sortable()
+                    .primary(),
+            )
             .column(
                 Column::new("state", ColumnType::Status)
                     .sortable()

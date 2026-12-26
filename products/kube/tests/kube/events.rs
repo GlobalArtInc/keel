@@ -102,7 +102,7 @@ async fn events_are_read_only_in_the_chosen_namespaces() {
     let elsewhere = json!({ "filters": [{ "key": "namespace", "value": "bank" }] });
     let refused = list(&harness, EVENTS, elsewhere).await;
     let title = words(&harness, "kube.object.refusal.outside.title", &json!({}));
-    assert_eq!(refused["notes"][0], json!(title));
+    assert_eq!(refused["notice"]["title"], json!(title));
     assert_eq!(paths(&fake), ["/api/v1/namespaces/shop/events"]);
     harness.finish().await;
 }

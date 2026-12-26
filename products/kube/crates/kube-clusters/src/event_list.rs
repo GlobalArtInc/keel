@@ -21,6 +21,7 @@ const LAST_AT: &str = "lastAt";
 const NORMAL: &str = "normal";
 const WARNING: &str = "warning";
 const OPEN: &str = "open";
+const OPENED: [(&str, &str); 2] = [("id", "$target"), (CLUSTER_PARAM, "$screen.params.cluster")];
 const CUT: &str = "kube.event.cut";
 
 pub(crate) const COLUMNS: &[OwnColumn] = &[
@@ -81,13 +82,14 @@ impl Own for Events {
                         .map([(NORMAL, Tone::Neutral), (WARNING, Tone::Warning)]),
                 );
             }
+            OBJECT => ColumnType::Link,
             COUNT => ColumnType::Number,
             LAST_AT => ColumnType::Datetime,
             _ => ColumnType::Text,
         };
         let column = Column::new(own.key, kind).sortable();
         Some(if own.key == OBJECT {
-            column.primary()
+            column.to(GET, OPENED).primary()
         } else {
             column
         })
@@ -127,7 +129,7 @@ impl Own for Events {
                 .action(
                     Action::new(OPEN, ActionRole::Child)
                         .screen(GET)
-                        .params([("id", "$target"), (CLUSTER_PARAM, "$screen.params.cluster")])
+                        .params(OPENED)
                         .icon("folder-open")
                         .hidden_if("target == null")
                         .default()

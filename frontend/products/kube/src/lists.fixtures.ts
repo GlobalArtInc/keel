@@ -33,10 +33,13 @@ export type PodStatus =
   | 'stopping'
   | 'unknown';
 export type DeploymentStatus = 'failed' | 'progress' | 'ready' | 'stopped' | 'unknown';
+export type Settled = 'not_ready' | 'ready' | 'unknown';
+export type Ready = Settled | 'paused';
 export type ServicePods = 'none' | 'partial' | 'ready';
 
 export interface NodeRow {
   id: string;
+  object: string | null;
   name: string;
   status: NodeStatus;
   roles: string;
@@ -50,6 +53,7 @@ export interface NodeRow {
 
 export interface NamespaceRow {
   id: string;
+  object: string | null;
   name: string;
   status: NamespaceStatus;
   workloads: number;
@@ -65,10 +69,12 @@ export interface EventRow {
   message: string;
   count: number;
   lastAt: string;
+  target: string | null;
 }
 
 export interface PodRow {
   id: string;
+  object: string | null;
   name: string;
   status: PodStatus;
   namespace: string;
@@ -92,6 +98,7 @@ export interface DeploymentRow {
 
 export interface ConfigMapRow {
   id: string;
+  object: string | null;
   name: string;
   namespace: string;
   keys: number;
@@ -100,6 +107,7 @@ export interface ConfigMapRow {
 
 export interface SecretRow {
   id: string;
+  object: string | null;
   name: string;
   namespace: string;
   type: string;
@@ -109,6 +117,7 @@ export interface SecretRow {
 
 export interface ServiceRow {
   id: string;
+  object: string | null;
   name: string;
   namespace: string;
   type: string;
@@ -120,16 +129,18 @@ export interface ServiceRow {
 
 export interface GatewayRow {
   id: string;
+  object: string | null;
   name: string;
   namespace: string;
   class: string;
   address: string | null;
-  programmed: boolean;
+  programmed: Settled;
   createdAt: string;
 }
 
 export interface HttpRouteRow {
   id: string;
+  object: string | null;
   name: string;
   namespace: string;
   hostnames: string;
@@ -138,6 +149,7 @@ export interface HttpRouteRow {
 
 export interface VolumeClaimRow {
   id: string;
+  object: string | null;
   name: string;
   status: string;
   namespace: string;
@@ -150,6 +162,7 @@ export interface VolumeClaimRow {
 
 export interface StorageClassRow {
   id: string;
+  object: string | null;
   name: string;
   provisioner: string;
   reclaimPolicy: string;
@@ -160,15 +173,17 @@ export interface StorageClassRow {
 
 export interface KustomizationRow {
   id: string;
+  object: string | null;
   name: string;
   namespace: string;
-  ready: boolean;
+  ready: Ready;
   message: string;
   createdAt: string;
 }
 
 export interface RoleBindingRow {
   id: string;
+  object: string | null;
   name: string;
   namespace: string;
   role: string;
@@ -178,6 +193,7 @@ export interface RoleBindingRow {
 export const NODES: NodeRow[] = [
   {
     id: 'node-eu-1',
+    object: 'production/node//eu-1',
     name: 'eu-1',
     status: 'ready',
     roles: 'control-plane',
@@ -190,6 +206,7 @@ export const NODES: NodeRow[] = [
   },
   {
     id: 'node-eu-2',
+    object: 'production/node//eu-2',
     name: 'eu-2',
     status: 'ready',
     roles: 'worker',
@@ -202,6 +219,7 @@ export const NODES: NodeRow[] = [
   },
   {
     id: 'node-eu-4',
+    object: 'production/node//eu-4',
     name: 'eu-4',
     status: 'cordoned',
     roles: 'worker',
@@ -214,6 +232,7 @@ export const NODES: NodeRow[] = [
   },
   {
     id: 'node-eu-3',
+    object: 'production/node//eu-3',
     name: 'eu-3',
     status: 'not_ready',
     roles: 'worker',
@@ -229,6 +248,7 @@ export const NODES: NodeRow[] = [
 export const NAMESPACES: NamespaceRow[] = [
   {
     id: 'ns-kube-system',
+    object: 'production/namespace//kube-system',
     name: 'kube-system',
     status: 'active',
     workloads: 14,
@@ -236,6 +256,7 @@ export const NAMESPACES: NamespaceRow[] = [
   },
   {
     id: 'ns-flux-system',
+    object: 'production/namespace//flux-system',
     name: 'flux-system',
     status: 'active',
     workloads: 9,
@@ -243,6 +264,7 @@ export const NAMESPACES: NamespaceRow[] = [
   },
   {
     id: 'ns-cert-manager',
+    object: 'production/namespace//cert-manager',
     name: 'cert-manager',
     status: 'active',
     workloads: 3,
@@ -250,6 +272,7 @@ export const NAMESPACES: NamespaceRow[] = [
   },
   {
     id: 'ns-shop-prod',
+    object: 'production/namespace//shop-prod',
     name: 'shop-prod',
     status: 'active',
     workloads: 23,
@@ -257,6 +280,7 @@ export const NAMESPACES: NamespaceRow[] = [
   },
   {
     id: 'ns-ingress',
+    object: 'production/namespace//ingress',
     name: 'ingress',
     status: 'active',
     workloads: 4,
@@ -264,6 +288,7 @@ export const NAMESPACES: NamespaceRow[] = [
   },
   {
     id: 'ns-billing-prod',
+    object: 'production/namespace//billing-prod',
     name: 'billing-prod',
     status: 'terminating',
     workloads: 0,
@@ -271,6 +296,7 @@ export const NAMESPACES: NamespaceRow[] = [
   },
   {
     id: 'ns-data',
+    object: 'production/namespace//data',
     name: 'data',
     status: 'active',
     workloads: 12,
@@ -278,6 +304,7 @@ export const NAMESPACES: NamespaceRow[] = [
   },
   {
     id: 'ns-monitoring',
+    object: 'production/namespace//monitoring',
     name: 'monitoring',
     status: 'active',
     workloads: 17,
@@ -295,6 +322,7 @@ export const EVENTS: EventRow[] = [
     message: 'Back-off restarting failed container checkout',
     count: 14,
     lastAt: '2026-12-26T09:41:00Z',
+    target: 'production/pod/shop-prod/checkout-7d9f8c-x2k4p',
   },
   {
     id: 'event-2',
@@ -305,6 +333,7 @@ export const EVENTS: EventRow[] = [
     message: 'Container image already present on machine',
     count: 1,
     lastAt: '2026-12-26T09:30:00Z',
+    target: 'production/pod/shop-prod/checkout-7d9f8c-b8mqz',
   },
   {
     id: 'event-3',
@@ -315,6 +344,7 @@ export const EVENTS: EventRow[] = [
     message: '0/4 nodes are available: 1 node is cordoned, 1 node is not ready',
     count: 3,
     lastAt: '2026-12-26T08:55:00Z',
+    target: 'production/pod/data/reports-5c4b7f-9hxd2',
   },
   {
     id: 'event-4',
@@ -325,6 +355,7 @@ export const EVENTS: EventRow[] = [
     message: 'Successfully assigned monitoring/metrics-agent-q7w2e to eu-3',
     count: 1,
     lastAt: '2026-12-25T22:10:00Z',
+    target: 'production/pod/monitoring/metrics-agent-q7w2e',
   },
   {
     id: 'event-5',
@@ -335,6 +366,7 @@ export const EVENTS: EventRow[] = [
     message: 'Memory cgroup out of memory: Killed process worker',
     count: 2,
     lastAt: '2026-12-26T07:12:00Z',
+    target: 'production/pod/billing-prod/billing-worker-6b5d9-44kqp',
   },
   {
     id: 'event-6',
@@ -345,6 +377,7 @@ export const EVENTS: EventRow[] = [
     message: 'Scaled up replica set checkout-7d9f8c to 3',
     count: 1,
     lastAt: '2026-12-26T06:45:00Z',
+    target: 'production/deployment/shop-prod/checkout',
   },
   {
     id: 'event-7',
@@ -355,6 +388,7 @@ export const EVENTS: EventRow[] = [
     message: 'Readiness probe failed: HTTP probe failed with statuscode: 503',
     count: 5,
     lastAt: '2026-12-26T05:30:00Z',
+    target: 'production/pod/monitoring/grafana-6f8d7c-lm4vz',
   },
   {
     id: 'event-8',
@@ -365,6 +399,7 @@ export const EVENTS: EventRow[] = [
     message: 'Created service checkout',
     count: 1,
     lastAt: '2026-12-24T18:02:00Z',
+    target: 'production/service/shop-prod/checkout',
   },
   {
     id: 'event-9',
@@ -375,12 +410,14 @@ export const EVENTS: EventRow[] = [
     message: 'Applied revision: main@sha1:3f9c2a1',
     count: 1,
     lastAt: '2026-12-26T04:00:00Z',
+    target: 'production/kustomization/flux-system/apps',
   },
 ];
 
 export const PODS: PodRow[] = [
   {
     id: 'pod-checkout-x2k4p',
+    object: 'production/pod/shop-prod/checkout-7d9f8c-x2k4p',
     name: 'checkout-7d9f8c-x2k4p',
     status: 'running',
     namespace: 'shop-prod',
@@ -393,6 +430,7 @@ export const PODS: PodRow[] = [
   },
   {
     id: 'pod-checkout-b8mqz',
+    object: 'production/pod/shop-prod/checkout-7d9f8c-b8mqz',
     name: 'checkout-7d9f8c-b8mqz',
     status: 'crashing',
     namespace: 'shop-prod',
@@ -405,6 +443,7 @@ export const PODS: PodRow[] = [
   },
   {
     id: 'pod-billing-worker-44kqp',
+    object: 'production/pod/billing-prod/billing-worker-6b5d9-44kqp',
     name: 'billing-worker-6b5d9-44kqp',
     status: 'out_of_memory',
     namespace: 'billing-prod',
@@ -417,6 +456,7 @@ export const PODS: PodRow[] = [
   },
   {
     id: 'pod-reports-9hxd2',
+    object: 'production/pod/data/reports-5c4b7f-9hxd2',
     name: 'reports-5c4b7f-9hxd2',
     status: 'starting',
     namespace: 'data',
@@ -429,6 +469,7 @@ export const PODS: PodRow[] = [
   },
   {
     id: 'pod-metrics-agent-q7w2e',
+    object: 'production/pod/monitoring/metrics-agent-q7w2e',
     name: 'metrics-agent-q7w2e',
     status: 'running',
     namespace: 'monitoring',
@@ -441,6 +482,7 @@ export const PODS: PodRow[] = [
   },
   {
     id: 'pod-grafana-lm4vz',
+    object: 'production/pod/monitoring/grafana-6f8d7c-lm4vz',
     name: 'grafana-6f8d7c-lm4vz',
     status: 'not_ready',
     namespace: 'monitoring',
@@ -453,6 +495,7 @@ export const PODS: PodRow[] = [
   },
   {
     id: 'pod-migrate-jq8tn',
+    object: 'production/pod/shop-prod/migrate-schema-jq8tn',
     name: 'migrate-schema-jq8tn',
     status: 'finished',
     namespace: 'shop-prod',
@@ -465,6 +508,7 @@ export const PODS: PodRow[] = [
   },
   {
     id: 'pod-ingest-p3vrk',
+    object: 'production/pod/data/ingest-api-64c9d-p3vrk',
     name: 'ingest-api-64c9d-p3vrk',
     status: 'image',
     namespace: 'data',
@@ -555,6 +599,7 @@ export const DEPLOYMENTS: DeploymentRow[] = [
 export const CONFIG_MAPS: ConfigMapRow[] = [
   {
     id: 'cm-checkout-config',
+    object: 'production/config_map/shop-prod/checkout-config',
     name: 'checkout-config',
     namespace: 'shop-prod',
     keys: 6,
@@ -562,6 +607,7 @@ export const CONFIG_MAPS: ConfigMapRow[] = [
   },
   {
     id: 'cm-reports-queries',
+    object: 'production/config_map/data/reports-queries',
     name: 'reports-queries',
     namespace: 'data',
     keys: 2,
@@ -569,6 +615,7 @@ export const CONFIG_MAPS: ConfigMapRow[] = [
   },
   {
     id: 'cm-kube-root',
+    object: 'production/config_map/kube-system/kube-root-ca.crt',
     name: 'kube-root-ca.crt',
     namespace: 'kube-system',
     keys: 1,
@@ -576,6 +623,7 @@ export const CONFIG_MAPS: ConfigMapRow[] = [
   },
   {
     id: 'cm-invoice-template',
+    object: 'production/config_map/billing-prod/invoice-template',
     name: 'invoice-template',
     namespace: 'billing-prod',
     keys: 3,
@@ -583,6 +631,7 @@ export const CONFIG_MAPS: ConfigMapRow[] = [
   },
   {
     id: 'cm-grafana-dashboards',
+    object: 'production/config_map/monitoring/grafana-dashboards',
     name: 'grafana-dashboards',
     namespace: 'monitoring',
     keys: 11,
@@ -590,6 +639,7 @@ export const CONFIG_MAPS: ConfigMapRow[] = [
   },
   {
     id: 'cm-flux-sources',
+    object: 'production/config_map/flux-system/flux-sources',
     name: 'flux-sources',
     namespace: 'flux-system',
     keys: 4,
@@ -597,6 +647,7 @@ export const CONFIG_MAPS: ConfigMapRow[] = [
   },
   {
     id: 'cm-cart-features',
+    object: 'production/config_map/shop-prod/cart-features',
     name: 'cart-features',
     namespace: 'shop-prod',
     keys: 1,
@@ -604,6 +655,7 @@ export const CONFIG_MAPS: ConfigMapRow[] = [
   },
   {
     id: 'cm-ingest-schema',
+    object: 'production/config_map/data/ingest-schema',
     name: 'ingest-schema',
     namespace: 'data',
     keys: 2,
@@ -614,6 +666,7 @@ export const CONFIG_MAPS: ConfigMapRow[] = [
 export const SECRETS: SecretRow[] = [
   {
     id: 'secret-checkout-tls',
+    object: 'production/secret/shop-prod/checkout-tls',
     name: 'checkout-tls',
     namespace: 'shop-prod',
     type: 'kubernetes.io/tls',
@@ -622,6 +675,7 @@ export const SECRETS: SecretRow[] = [
   },
   {
     id: 'secret-billing-db',
+    object: 'production/secret/billing-prod/billing-db',
     name: 'billing-db',
     namespace: 'billing-prod',
     type: 'Opaque',
@@ -630,6 +684,7 @@ export const SECRETS: SecretRow[] = [
   },
   {
     id: 'secret-registry-pull',
+    object: 'production/secret/shop-prod/registry-pull',
     name: 'registry-pull',
     namespace: 'shop-prod',
     type: 'kubernetes.io/dockerconfigjson',
@@ -638,6 +693,7 @@ export const SECRETS: SecretRow[] = [
   },
   {
     id: 'secret-reports-token',
+    object: 'production/secret/data/reports-token',
     name: 'reports-token',
     namespace: 'data',
     type: 'Opaque',
@@ -646,6 +702,7 @@ export const SECRETS: SecretRow[] = [
   },
   {
     id: 'secret-grafana-admin',
+    object: 'production/secret/monitoring/grafana-admin',
     name: 'grafana-admin',
     namespace: 'monitoring',
     type: 'Opaque',
@@ -654,6 +711,7 @@ export const SECRETS: SecretRow[] = [
   },
   {
     id: 'secret-wildcard-tls',
+    object: 'production/secret/ingress/wildcard-tls',
     name: 'wildcard-tls',
     namespace: 'ingress',
     type: 'kubernetes.io/tls',
@@ -662,6 +720,7 @@ export const SECRETS: SecretRow[] = [
   },
   {
     id: 'secret-flux-git',
+    object: 'production/secret/flux-system/flux-git',
     name: 'flux-git',
     namespace: 'flux-system',
     type: 'Opaque',
@@ -670,6 +729,7 @@ export const SECRETS: SecretRow[] = [
   },
   {
     id: 'secret-cart-cache',
+    object: 'production/secret/shop-prod/cart-cache',
     name: 'cart-cache',
     namespace: 'shop-prod',
     type: 'Opaque',
@@ -681,6 +741,7 @@ export const SECRETS: SecretRow[] = [
 export const SERVICES: ServiceRow[] = [
   {
     id: 'svc-checkout',
+    object: 'production/service/shop-prod/checkout',
     name: 'checkout',
     namespace: 'shop-prod',
     type: 'ClusterIP',
@@ -691,6 +752,7 @@ export const SERVICES: ServiceRow[] = [
   },
   {
     id: 'svc-billing-worker',
+    object: 'production/service/billing-prod/billing-worker',
     name: 'billing-worker',
     namespace: 'billing-prod',
     type: 'ClusterIP',
@@ -701,6 +763,7 @@ export const SERVICES: ServiceRow[] = [
   },
   {
     id: 'svc-ingress-nginx',
+    object: 'production/service/ingress/ingress-nginx',
     name: 'ingress-nginx',
     namespace: 'ingress',
     type: 'LoadBalancer',
@@ -711,6 +774,7 @@ export const SERVICES: ServiceRow[] = [
   },
   {
     id: 'svc-reports',
+    object: 'production/service/data/reports',
     name: 'reports',
     namespace: 'data',
     type: 'ClusterIP',
@@ -721,6 +785,7 @@ export const SERVICES: ServiceRow[] = [
   },
   {
     id: 'svc-grafana',
+    object: 'production/service/monitoring/grafana',
     name: 'grafana',
     namespace: 'monitoring',
     type: 'NodePort',
@@ -731,6 +796,7 @@ export const SERVICES: ServiceRow[] = [
   },
   {
     id: 'svc-external-db',
+    object: 'production/service/billing-prod/external-db',
     name: 'external-db',
     namespace: 'billing-prod',
     type: 'ExternalName',
@@ -741,6 +807,7 @@ export const SERVICES: ServiceRow[] = [
   },
   {
     id: 'svc-cart',
+    object: 'production/service/shop-prod/cart',
     name: 'cart',
     namespace: 'shop-prod',
     type: 'ClusterIP',
@@ -751,6 +818,7 @@ export const SERVICES: ServiceRow[] = [
   },
   {
     id: 'svc-kube-dns',
+    object: 'production/service/kube-system/kube-dns',
     name: 'kube-dns',
     namespace: 'kube-system',
     type: 'ClusterIP',
@@ -764,74 +832,82 @@ export const SERVICES: ServiceRow[] = [
 export const GATEWAYS: GatewayRow[] = [
   {
     id: 'gw-public',
+    object: 'production/gateway/ingress/public',
     name: 'public',
     namespace: 'ingress',
     class: 'envoy',
     address: '203.0.113.10',
-    programmed: true,
+    programmed: 'ready',
     createdAt: '2026-11-05T06:10:00Z',
   },
   {
     id: 'gw-internal',
+    object: 'production/gateway/ingress/internal',
     name: 'internal',
     namespace: 'ingress',
     class: 'envoy',
     address: '10.20.0.50',
-    programmed: true,
+    programmed: 'ready',
     createdAt: '2026-11-05T06:12:00Z',
   },
   {
     id: 'gw-partners',
+    object: 'production/gateway/ingress/partners',
     name: 'partners',
     namespace: 'ingress',
     class: 'envoy',
     address: null,
-    programmed: false,
+    programmed: 'not_ready',
     createdAt: '2026-12-22T10:00:00Z',
   },
   {
     id: 'gw-billing',
+    object: 'production/gateway/billing-prod/billing',
     name: 'billing',
     namespace: 'billing-prod',
     class: 'envoy',
     address: '198.51.100.31',
-    programmed: true,
+    programmed: 'ready',
     createdAt: '2026-12-01T13:55:00Z',
   },
   {
     id: 'gw-data-api',
+    object: 'production/gateway/data/data-api',
     name: 'data-api',
     namespace: 'data',
     class: 'envoy',
     address: '10.20.0.61',
-    programmed: true,
+    programmed: 'ready',
     createdAt: '2026-10-04T14:40:00Z',
   },
   {
     id: 'gw-grafana',
+    object: 'production/gateway/monitoring/grafana',
     name: 'grafana',
     namespace: 'monitoring',
     class: 'envoy',
     address: '10.20.0.70',
-    programmed: true,
+    programmed: 'ready',
     createdAt: '2026-11-14T11:08:00Z',
   },
   {
     id: 'gw-shop-preview',
+    object: 'production/gateway/shop-prod/shop-preview',
     name: 'shop-preview',
     namespace: 'shop-prod',
     class: 'nginx',
     address: '203.0.113.44',
-    programmed: false,
+    programmed: 'not_ready',
     createdAt: '2026-12-15T09:00:00Z',
   },
   {
     id: 'gw-cert-solver',
+    object: 'production/gateway/cert-manager/cert-solver',
     name: 'cert-solver',
     namespace: 'cert-manager',
     class: 'envoy',
     address: null,
-    programmed: false,
+    programmed: 'unknown',
     createdAt: '2026-12-20T12:00:00Z',
   },
 ];
@@ -839,6 +915,7 @@ export const GATEWAYS: GatewayRow[] = [
 export const HTTP_ROUTES: HttpRouteRow[] = [
   {
     id: 'route-checkout',
+    object: 'production/http_route/shop-prod/checkout',
     name: 'checkout',
     namespace: 'shop-prod',
     hostnames: 'shop.example.com, www.shop.example.com',
@@ -846,6 +923,7 @@ export const HTTP_ROUTES: HttpRouteRow[] = [
   },
   {
     id: 'route-cart',
+    object: 'production/http_route/shop-prod/cart',
     name: 'cart',
     namespace: 'shop-prod',
     hostnames: 'cart.example.com',
@@ -853,6 +931,7 @@ export const HTTP_ROUTES: HttpRouteRow[] = [
   },
   {
     id: 'route-invoice',
+    object: 'production/http_route/billing-prod/invoice',
     name: 'invoice',
     namespace: 'billing-prod',
     hostnames: 'invoice.example.com',
@@ -860,6 +939,7 @@ export const HTTP_ROUTES: HttpRouteRow[] = [
   },
   {
     id: 'route-grafana',
+    object: 'production/http_route/monitoring/grafana',
     name: 'grafana',
     namespace: 'monitoring',
     hostnames: 'grafana.example.com',
@@ -867,6 +947,7 @@ export const HTTP_ROUTES: HttpRouteRow[] = [
   },
   {
     id: 'route-reports',
+    object: 'production/http_route/data/reports',
     name: 'reports',
     namespace: 'data',
     hostnames: '',
@@ -874,6 +955,7 @@ export const HTTP_ROUTES: HttpRouteRow[] = [
   },
   {
     id: 'route-billing-api',
+    object: 'production/http_route/billing-prod/billing-api',
     name: 'billing-api',
     namespace: 'billing-prod',
     hostnames: 'billing-api.example.com',
@@ -881,6 +963,7 @@ export const HTTP_ROUTES: HttpRouteRow[] = [
   },
   {
     id: 'route-ingest',
+    object: 'production/http_route/data/ingest',
     name: 'ingest',
     namespace: 'data',
     hostnames: 'ingest.example.com, ingest-eu.example.com',
@@ -888,6 +971,7 @@ export const HTTP_ROUTES: HttpRouteRow[] = [
   },
   {
     id: 'route-status',
+    object: 'production/http_route/ingress/status',
     name: 'status',
     namespace: 'ingress',
     hostnames: 'status.example.com',
@@ -898,6 +982,7 @@ export const HTTP_ROUTES: HttpRouteRow[] = [
 export const VOLUME_CLAIMS: VolumeClaimRow[] = [
   {
     id: 'pvc-data-reports',
+    object: 'production/volume_claim/data/reports-data',
     name: 'reports-data',
     status: 'Bound',
     namespace: 'data',
@@ -909,6 +994,7 @@ export const VOLUME_CLAIMS: VolumeClaimRow[] = [
   },
   {
     id: 'pvc-prometheus',
+    object: 'production/volume_claim/monitoring/prometheus-data',
     name: 'prometheus-data',
     status: 'Bound',
     namespace: 'monitoring',
@@ -920,6 +1006,7 @@ export const VOLUME_CLAIMS: VolumeClaimRow[] = [
   },
   {
     id: 'pvc-billing-db',
+    object: 'production/volume_claim/billing-prod/billing-db-0',
     name: 'billing-db-0',
     status: 'Bound',
     namespace: 'billing-prod',
@@ -931,6 +1018,7 @@ export const VOLUME_CLAIMS: VolumeClaimRow[] = [
   },
   {
     id: 'pvc-ingest-buffer',
+    object: 'production/volume_claim/data/ingest-buffer',
     name: 'ingest-buffer',
     status: 'Pending',
     namespace: 'data',
@@ -942,6 +1030,7 @@ export const VOLUME_CLAIMS: VolumeClaimRow[] = [
   },
   {
     id: 'pvc-grafana',
+    object: 'production/volume_claim/monitoring/grafana-storage',
     name: 'grafana-storage',
     status: 'Bound',
     namespace: 'monitoring',
@@ -953,6 +1042,7 @@ export const VOLUME_CLAIMS: VolumeClaimRow[] = [
   },
   {
     id: 'pvc-shop-uploads',
+    object: 'production/volume_claim/shop-prod/uploads',
     name: 'uploads',
     status: 'Bound',
     namespace: 'shop-prod',
@@ -964,6 +1054,7 @@ export const VOLUME_CLAIMS: VolumeClaimRow[] = [
   },
   {
     id: 'pvc-old-logs',
+    object: 'production/volume_claim/monitoring/old-logs',
     name: 'old-logs',
     status: 'Lost',
     namespace: 'monitoring',
@@ -975,6 +1066,7 @@ export const VOLUME_CLAIMS: VolumeClaimRow[] = [
   },
   {
     id: 'pvc-cart-cache',
+    object: 'production/volume_claim/shop-prod/cart-cache',
     name: 'cart-cache',
     status: 'Bound',
     namespace: 'shop-prod',
@@ -989,6 +1081,7 @@ export const VOLUME_CLAIMS: VolumeClaimRow[] = [
 export const STORAGE_CLASSES: StorageClassRow[] = [
   {
     id: 'sc-fast-ssd',
+    object: 'production/storage_class//fast-ssd',
     name: 'fast-ssd',
     provisioner: 'csi.example.com',
     reclaimPolicy: 'Delete',
@@ -998,6 +1091,7 @@ export const STORAGE_CLASSES: StorageClassRow[] = [
   },
   {
     id: 'sc-local-path',
+    object: 'production/storage_class//local-path',
     name: 'local-path',
     provisioner: 'rancher.io/local-path',
     reclaimPolicy: 'Delete',
@@ -1007,6 +1101,7 @@ export const STORAGE_CLASSES: StorageClassRow[] = [
   },
   {
     id: 'sc-shared-nfs',
+    object: 'production/storage_class//shared-nfs',
     name: 'shared-nfs',
     provisioner: 'nfs.csi.example.com',
     reclaimPolicy: 'Retain',
@@ -1016,6 +1111,7 @@ export const STORAGE_CLASSES: StorageClassRow[] = [
   },
   {
     id: 'sc-archive',
+    object: 'production/storage_class//archive',
     name: 'archive',
     provisioner: 'csi.example.com',
     reclaimPolicy: 'Retain',
@@ -1025,6 +1121,7 @@ export const STORAGE_CLASSES: StorageClassRow[] = [
   },
   {
     id: 'sc-standard',
+    object: 'production/storage_class//standard',
     name: 'standard',
     provisioner: 'rancher.io/local-path',
     reclaimPolicy: 'Delete',
@@ -1034,6 +1131,7 @@ export const STORAGE_CLASSES: StorageClassRow[] = [
   },
   {
     id: 'sc-bulk',
+    object: 'production/storage_class//bulk-hdd',
     name: 'bulk-hdd',
     provisioner: 'csi.example.com',
     reclaimPolicy: 'Delete',
@@ -1043,6 +1141,7 @@ export const STORAGE_CLASSES: StorageClassRow[] = [
   },
   {
     id: 'sc-backup',
+    object: 'production/storage_class//backup',
     name: 'backup',
     provisioner: 'backup.csi.example.com',
     reclaimPolicy: 'Retain',
@@ -1052,6 +1151,7 @@ export const STORAGE_CLASSES: StorageClassRow[] = [
   },
   {
     id: 'sc-fast-legacy',
+    object: 'production/storage_class//fast-legacy',
     name: 'fast-legacy',
     provisioner: 'csi.example.com',
     reclaimPolicy: 'Delete',
@@ -1064,65 +1164,73 @@ export const STORAGE_CLASSES: StorageClassRow[] = [
 export const KUSTOMIZATIONS: KustomizationRow[] = [
   {
     id: 'ks-apps',
+    object: 'production/kustomization/flux-system/apps',
     name: 'apps',
     namespace: 'flux-system',
-    ready: true,
+    ready: 'ready',
     message: 'Applied revision: main@sha1:3f9c2a1',
     createdAt: '2026-09-28T10:02:30Z',
   },
   {
     id: 'ks-infra',
+    object: 'production/kustomization/flux-system/infrastructure',
     name: 'infrastructure',
     namespace: 'flux-system',
-    ready: true,
+    ready: 'ready',
     message: 'Applied revision: main@sha1:3f9c2a1',
     createdAt: '2026-09-28T10:02:00Z',
   },
   {
     id: 'ks-shop',
+    object: 'production/kustomization/flux-system/shop',
     name: 'shop',
     namespace: 'flux-system',
-    ready: false,
+    ready: 'not_ready',
     message: 'Reconciliation failed: dependency infrastructure is not ready',
     createdAt: '2026-12-10T09:00:00Z',
   },
   {
     id: 'ks-billing',
+    object: 'production/kustomization/flux-system/billing',
     name: 'billing',
     namespace: 'flux-system',
-    ready: true,
+    ready: 'ready',
     message: 'Applied revision: main@sha1:9d1e4b7',
     createdAt: '2026-12-01T13:30:00Z',
   },
   {
     id: 'ks-monitoring',
+    object: 'production/kustomization/flux-system/monitoring',
     name: 'monitoring',
     namespace: 'flux-system',
-    ready: true,
+    ready: 'paused',
     message: 'Applied revision: main@sha1:c4a0f18',
     createdAt: '2026-11-14T10:55:00Z',
   },
   {
     id: 'ks-data',
+    object: 'production/kustomization/flux-system/data',
     name: 'data',
     namespace: 'flux-system',
-    ready: false,
+    ready: 'not_ready',
     message: 'Health check failed for Deployment reports',
     createdAt: '2026-10-04T14:10:00Z',
   },
   {
     id: 'ks-cert',
+    object: 'production/kustomization/flux-system/certificates',
     name: 'certificates',
     namespace: 'flux-system',
-    ready: true,
-    message: 'Applied revision: main@sha1:7e2b9c0',
+    ready: 'unknown',
+    message: 'Reconciliation in progress',
     createdAt: '2026-09-28T10:04:30Z',
   },
   {
     id: 'ks-ingress',
+    object: 'production/kustomization/flux-system/ingress',
     name: 'ingress',
     namespace: 'flux-system',
-    ready: true,
+    ready: 'ready',
     message: 'Applied revision: main@sha1:3f9c2a1',
     createdAt: '2026-09-28T10:06:30Z',
   },
@@ -1131,6 +1239,7 @@ export const KUSTOMIZATIONS: KustomizationRow[] = [
 export const ROLE_BINDINGS: RoleBindingRow[] = [
   {
     id: 'rb-shop-deployers',
+    object: 'production/role_binding/shop-prod/shop-deployers',
     name: 'shop-deployers',
     namespace: 'shop-prod',
     role: 'ClusterRole/edit',
@@ -1138,6 +1247,7 @@ export const ROLE_BINDINGS: RoleBindingRow[] = [
   },
   {
     id: 'rb-billing-viewers',
+    object: 'production/role_binding/billing-prod/billing-viewers',
     name: 'billing-viewers',
     namespace: 'billing-prod',
     role: 'ClusterRole/view',
@@ -1145,6 +1255,7 @@ export const ROLE_BINDINGS: RoleBindingRow[] = [
   },
   {
     id: 'rb-data-admins',
+    object: 'production/role_binding/data/data-admins',
     name: 'data-admins',
     namespace: 'data',
     role: 'Role/admin',
@@ -1152,6 +1263,7 @@ export const ROLE_BINDINGS: RoleBindingRow[] = [
   },
   {
     id: 'rb-monitoring-readers',
+    object: 'production/role_binding/monitoring/monitoring-readers',
     name: 'monitoring-readers',
     namespace: 'monitoring',
     role: 'ClusterRole/view',
@@ -1159,6 +1271,7 @@ export const ROLE_BINDINGS: RoleBindingRow[] = [
   },
   {
     id: 'rb-flux-controller',
+    object: 'production/role_binding/flux-system/flux-controller',
     name: 'flux-controller',
     namespace: 'flux-system',
     role: 'ClusterRole/cluster-admin',
@@ -1166,6 +1279,7 @@ export const ROLE_BINDINGS: RoleBindingRow[] = [
   },
   {
     id: 'rb-ingress-controller',
+    object: 'production/role_binding/ingress/ingress-controller',
     name: 'ingress-controller',
     namespace: 'ingress',
     role: 'ClusterRole/ingress-nginx',
@@ -1173,6 +1287,7 @@ export const ROLE_BINDINGS: RoleBindingRow[] = [
   },
   {
     id: 'rb-cert-manager',
+    object: 'production/role_binding/cert-manager/cert-manager',
     name: 'cert-manager',
     namespace: 'cert-manager',
     role: 'ClusterRole/cert-manager-controller',
@@ -1180,6 +1295,7 @@ export const ROLE_BINDINGS: RoleBindingRow[] = [
   },
   {
     id: 'rb-shop-cart',
+    object: 'production/role_binding/shop-prod/cart-readers',
     name: 'cart-readers',
     namespace: 'shop-prod',
     role: 'Role/reader',

@@ -674,6 +674,12 @@
       },
       "list": {
         "title": "Источники"
+      },
+      "ready": {
+        "not_ready": "Не готов",
+        "paused": "На паузе",
+        "ready": "Готов",
+        "unknown": "Неизвестно"
       }
     },
     "gateway": {
@@ -689,9 +695,19 @@
       "empty": "Показывать нечего",
       "list": {
         "title": "Gateways"
+      },
+      "programmed": {
+        "not_ready": "Не готов",
+        "ready": "Готов",
+        "unknown": "Неизвестно"
       }
     },
     "gateway_class": {
+      "accepted": {
+        "not_ready": "Не готов",
+        "ready": "Готов",
+        "unknown": "Неизвестно"
+      },
       "action": {
         "open": "Открыть"
       },
@@ -729,6 +745,12 @@
       "empty": "Показывать нечего",
       "list": {
         "title": "Helm Releases"
+      },
+      "ready": {
+        "not_ready": "Не готов",
+        "paused": "На паузе",
+        "ready": "Готов",
+        "unknown": "Неизвестно"
       }
     },
     "http_route": {
@@ -762,6 +784,12 @@
       },
       "list": {
         "title": "Обновление образов"
+      },
+      "ready": {
+        "not_ready": "Не готов",
+        "paused": "На паузе",
+        "ready": "Готов",
+        "unknown": "Неизвестно"
       }
     },
     "ingress": {
@@ -829,6 +857,12 @@
       "empty": "Показывать нечего",
       "list": {
         "title": "Kustomizations"
+      },
+      "ready": {
+        "not_ready": "Не готов",
+        "paused": "На паузе",
+        "ready": "Готов",
+        "unknown": "Неизвестно"
       }
     },
     "lease": {
@@ -992,6 +1026,12 @@
       },
       "list": {
         "title": "Уведомления"
+      },
+      "ready": {
+        "not_ready": "Не готов",
+        "paused": "На паузе",
+        "ready": "Готов",
+        "unknown": "Неизвестно"
       }
     },
     "object": {
@@ -1060,7 +1100,7 @@
       },
       "refusal": {
         "absent": {
-          "text": "В этом кластере таких объектов нет",
+          "text": "Этот кластер таких объектов не знает. Возможно, не установлена программа, которая их добавляет",
           "title": "Здесь такого нет"
         },
         "foreign": {
@@ -1125,6 +1165,7 @@
         "keys": "Ключи",
         "labels": "Метки",
         "notReady": "Не готов",
+        "openCluster": "Открыть кластер",
         "ports": "Порты",
         "readOnly": "Текст только для чтения. {reason}",
         "ready": "Готов",
@@ -1441,6 +1482,11 @@
       "action": {
         "open": "Открыть"
       },
+      "active": {
+        "active": "Активен",
+        "not_active": "Не активен",
+        "unknown": "Неизвестно"
+      },
       "column": {
         "active": "Активен",
         "max": "Максимум",
@@ -1452,11 +1498,22 @@
       "empty": "Показывать нечего",
       "list": {
         "title": "Scaled Jobs"
+      },
+      "ready": {
+        "not_ready": "Не готов",
+        "paused": "На паузе",
+        "ready": "Готов",
+        "unknown": "Неизвестно"
       }
     },
     "scaled_object": {
       "action": {
         "open": "Открыть"
+      },
+      "active": {
+        "active": "Активен",
+        "not_active": "Не активен",
+        "unknown": "Неизвестно"
       },
       "column": {
         "active": "Активен",
@@ -1470,6 +1527,12 @@
       "empty": "Показывать нечего",
       "list": {
         "title": "Scaled Objects"
+      },
+      "ready": {
+        "not_ready": "Не готов",
+        "paused": "На паузе",
+        "ready": "Готов",
+        "unknown": "Неизвестно"
       }
     },
     "secret": {

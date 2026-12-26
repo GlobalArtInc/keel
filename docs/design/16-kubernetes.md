@@ -269,11 +269,21 @@ bytes ends a list, what was read is shown and the answer says that there is more
 A column says what it holds, and a cell that does not fit is empty. A number may come as text, as
 the least number of pods of an autoscaler does. Yes and no come as such or as the words of a
 condition, `True` and `False`; `Unknown` is empty, because it is neither. `<none>`, `<unset>` and
-`N/A` are empty too. The host names of a route come as an array written in text and are shown one
+`N/A` are empty too. A condition that tells the state of an object is a word with a colour and not a
+yes or no (`standing.rs`): `ready` is green, `not_ready` red, `unknown`, also when the column came
+without a value, and `paused` grey. Programmed of a gateway and Accepted of its class have the first
+three. Active of KEDA is `active`, `not_active` or `unknown` and never red, because a scaler at rest
+is in order. The word can be sorted and filtered by and is not searched; a table without the column
+leaves it empty. The host names of a route come as an array written in text and are shown one
 after another. The address of a source of Flux, `Endpoint` for a `Bucket`, is shown without a login
 and a password. A capacity is sorted by its bytes, and one that cannot be read comes last. Older
 versions of the image controllers of Flux are read too, but their tables have no `Ready` and
 `Status`, so these two are empty.
+
+`paused` comes before what the condition says. KEDA prints it in its own column Paused. The tables
+of Flux do not have it, so the objects of a kind of Flux are read beside its table for `spec.suspend`,
+as the overview of Flux reads them, for two seconds at most; when they do not come, the list shows
+the condition alone.
 
 The address of a `Provider` of Flux and the path of a `Receiver` are as good as a key: whoever knows
 them may post in its name. No list and no page has them, nor `caBundle` of a webhook; they are seen
@@ -301,8 +311,14 @@ read alone, unless a whole snapshot is at hand; more of them are picked from a l
 cluster if the account may read it; without a choice the namespaces `kube-*` are left out, and the
 list says how many rows that pass its search and filters are hidden so.
 
+The name in every section is a link to the page of the row, and in Events the object is; a row that
+has no address shows the text alone. A section that is closed says why in place of the table, with a
+button: to the rights of Keel for `outdated` and `foreign`, to the settings of the cluster for
+`outside` and `secrets_off`, to the page of the cluster for `absent` and `silent`.
+
 A section of several kinds shows the kinds that were read and says of each other one why it is not
-shown; it is closed only when every kind is refused. Its column Kind holds the name the API gives
+shown, one line for all the kinds with the same reason; it is closed only when every kind is refused.
+When nothing was found without a search and filters, these lines too stand in place of the table. Its column Kind holds the name the API gives
 the kind and can be filtered. A kind the cluster does not serve is not
 mentioned while another one is shown. The kinds are read one after another, and one that hangs takes
 only its share of the time. A kind without a namespace is not read while namespaces are chosen.
@@ -586,7 +602,7 @@ the CRD or the right is missing, the block is not shown.
 ## 8. Helm
 
 Helm releases are read only. Helm keeps them in Secrets labelled `owner=helm`, so with the switch of
-section 3 off the list of releases is empty and says why. Installing, upgrading and removing a release
+section 3 off the list of releases is empty and says why in place of the table. Installing, upgrading and removing a release
 need another program beside the panel and are not done.
 
 ## 9. Several clusters
