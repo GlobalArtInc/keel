@@ -31,6 +31,7 @@ use crate::workload_page::within;
 pub(crate) const READ: &str = "kube.object.read";
 const CUT: &str = "kube.object.cut";
 pub(crate) const SYSTEM: &str = "kube.object.system";
+pub(crate) const ANYWHERE: &str = "kube.object.anywhere";
 const MISSED: &str = "kube.object.missed";
 const UNREAD: &str = "kube.object.pauses_unread";
 const NAME: &str = "name";
@@ -981,7 +982,8 @@ pub(crate) fn listed(
         screen = screen.column(
             Column::new(namespace, ColumnType::Text)
                 .sortable()
-                .filter_remote(namespaces::OPTIONS),
+                .filter_remote(namespaces::OPTIONS)
+                .pinned(ANYWHERE),
         );
     }
     if section.is_mixed() {

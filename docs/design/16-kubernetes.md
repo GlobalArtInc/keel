@@ -311,7 +311,8 @@ workload, together with the loads begun before it, so the next list is read anew
 kept, and a snapshot that lacks a kind for a refusal lives 5 seconds. Up to 20 chosen namespaces are
 read alone, unless a whole snapshot is at hand; more of them are picked from a list of the whole
 cluster if the account may read it; without a choice the namespaces `kube-*` are left out, and the
-list says how many rows that pass its search and filters are hidden so.
+list says how many rows that pass its search and filters are hidden so. The Namespace filter,
+and the Type filter of Events, stay in sight above the list.
 
 The name in every section is a link to the page of the row, and in Events the object is; a row that
 has no address shows the text alone. A section that is closed says why in place of the table, with a

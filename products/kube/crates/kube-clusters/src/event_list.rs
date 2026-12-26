@@ -6,7 +6,7 @@ use keel_kube_client::{Cell, Error, ListedEvent, Namespace, Scope, Shape};
 use crate::api::CLUSTER_PARAM;
 use crate::kinds::{OwnColumn, Section, told};
 use crate::namespaces;
-use crate::object_list::{Asked, Cells, Lines, Listed, Objects, Own, READ, Reader};
+use crate::object_list::{ANYWHERE, Asked, Cells, Lines, Listed, Objects, Own, READ, Reader};
 use crate::object_page::GET;
 use crate::snapshots::Line;
 use crate::workload_page::covers;
@@ -23,6 +23,7 @@ const WARNING: &str = "warning";
 const OPEN: &str = "open";
 const OPENED: [(&str, &str); 2] = [("id", "$target"), (CLUSTER_PARAM, "$screen.params.cluster")];
 const CUT: &str = "kube.event.cut";
+const ANY_TYPE: &str = "kube.event.any_type";
 
 pub(crate) const COLUMNS: &[OwnColumn] = &[
     told(STATUS, Shape::Text),
@@ -79,6 +80,7 @@ impl Own for Events {
                     Column::new(STATUS, ColumnType::Status)
                         .sortable()
                         .filter_options([NORMAL, WARNING])
+                        .pinned(ANY_TYPE)
                         .map([(NORMAL, Tone::Neutral), (WARNING, Tone::Warning)]),
                 );
             }
@@ -114,7 +116,8 @@ impl Own for Events {
                 screen = screen.column(
                     Column::new(NAMESPACE, ColumnType::Text)
                         .sortable()
-                        .filter_remote(namespaces::OPTIONS),
+                        .filter_remote(namespaces::OPTIONS)
+                        .pinned(ANYWHERE),
                 );
             }
             if let Some(column) = self.column(own) {

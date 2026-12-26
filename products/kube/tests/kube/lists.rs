@@ -375,3 +375,40 @@ async fn a_reseller_and_a_user_are_refused_every_function() {
     }
     harness.finish().await;
 }
+
+#[tokio::test]
+async fn a_namespace_filter_and_the_type_filter_of_events_stay_in_sight() {
+    let harness = seeded().await;
+    let http = harness.http().await;
+    let ui = |name: &str| format!("/api/v1/functions/{name}");
+    let column = |screen: &Value, key: &str| {
+        screen["columns"]
+            .as_array()
+            .expect("the columns")
+            .iter()
+            .find(|item| item["key"] == json!(key))
+            .expect("the column")
+            .clone()
+    };
+    for function in [
+        DEPLOYMENTS,
+        "kube.workload.list",
+        "kube.service.list",
+        "kube.event.list",
+    ] {
+        let screen = http.get(Who::Admin, &ui(function)).await.json()["ui"].clone();
+        let namespace = column(&screen, "namespace");
+        assert_eq!(
+            namespace["pinned"],
+            json!("kube.object.anywhere"),
+            "{function}"
+        );
+        assert!(namespace["filter"].is_object(), "{function}");
+    }
+    let events = http.get(Who::Admin, &ui("kube.event.list")).await.json()["ui"].clone();
+    assert_eq!(
+        column(&events, "status")["pinned"],
+        json!("kube.event.any_type")
+    );
+    harness.finish().await;
+}

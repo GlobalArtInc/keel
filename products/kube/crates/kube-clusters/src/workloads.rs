@@ -6,7 +6,7 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Quer
 use keel::sdk::system::Texts;
 
 use crate::api::{CLUSTER_PARAM, scoped_cluster};
-use crate::object_list::SYSTEM;
+use crate::object_list::{ANYWHERE, SYSTEM};
 use crate::object_place::chosen_cluster;
 use crate::workload;
 use crate::workload_actions::{RESTART, SCALE};
@@ -250,7 +250,8 @@ fn listed(name: &'static str, entity: &str, kind: Option<&'static str>) -> Funct
     screen = screen.column(
         Column::new(NAMESPACE, ColumnType::Text)
             .sortable()
-            .filter_remote("kube.workload.namespaces"),
+            .filter_remote("kube.workload.namespaces")
+            .pinned(ANYWHERE),
     );
     if kind.is_none() {
         screen = screen.column(

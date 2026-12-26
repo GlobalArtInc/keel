@@ -593,6 +593,7 @@
       "action": {
         "open": "Open"
       },
+      "any_type": "All types",
       "column": {
         "count": "Times",
         "lastAt": "Last seen",
@@ -1045,6 +1046,7 @@
         "unread": "The object has not been read",
         "waiting": "You chose this right for Keel, but the cluster has not granted it yet. Apply the file on the rights page of the cluster"
       },
+      "anywhere": "All but system",
       "cut": "Only the first {limit} are read. Choose a namespace to see the rest",
       "delete": {
         "anyway": "Delete even what Flux or Argo CD will put back",
