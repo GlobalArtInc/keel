@@ -47,23 +47,27 @@ added later.
 A cluster behind NAT is reached through a VPN or by a Keel installation next to it.
 
 **Editing a connection.** `kube.cluster.edit` changes the name, the address, the authority, the key
-and the rights. An administrator of the panel must not be able to carry the stored key away to a
-server of their own, so the key never leaves before the server has proved itself in the TLS
-handshake. With the stored key a new address is taken only under the stored authority, for the name
-of the new address; a new authority only at the stored address; both at once only with a new key.
-Either needs a single certificate, the pasted one or the stored one: in a bundle a second authority,
-one that never proved the cluster, could let the address move to a foreign server. For either the
-certificate of the server must also name `kubernetes.default.svc` (or
-`kubernetes.default.svc.cluster.local`), a name no public authority signs, so a stored public
-authority does not open the way to any server with a public certificate; a new key needs no such name.
+and the rights. The stored key goes to another address only under the stored authority: in the TLS
+handshake, before the key is sent, the server shows a certificate of that authority for the name of
+the new address and for `kubernetes.default.svc` (or `kubernetes.default.svc.cluster.local`). No
+public authority signs the latter, so a stored public authority does not open the way to any server
+with a public certificate. The stored authority has to be a single certificate: in a bundle a second
+one, which never proved the cluster, could let the key go to a foreign server. Whoever can have the
+authority of the cluster sign such a certificate for a server of their own is not held back by this.
+Another authority is taken only together with a new key and only when it is pasted: one that merely
+comes inside the answer or the file is refused. Authorities are compared by their certificates, not
+by the text. A new key needs neither the name of the API nor a single certificate.
 The cluster is asked before the transaction. Under the lock of the row the fingerprint of the stored
 connection and of what was proved is compared again, and a difference is a conflict. A change of the
 name or the rights alone asks the cluster nothing. `kube.cluster.edit.check` makes the same check
-under the same rules and saves nothing. The audit and the event `kube.cluster.edited` name the
-changed fields and the former and the new name and address, never the key or the certificate.
+under the same rules and does not change the connection. Before it sends the stored key to another
+address, it puts into the audit who asked, the cluster and the former and the new address; when the
+audit does not take the record, the key is not sent. The audit and the event `kube.cluster.edited`
+name the changed fields and the former and the new name and address, never the key or the certificate.
 
 `kube.cluster.recheck` polls one cluster at once on the way of the scheduled poll and through its
-lanes, so one cluster is never polled twice at the same time: a second asking is refused as busy.
+lanes, eight clusters at once, so one cluster is never polled twice at the same time. A second asking
+is refused, and the reason says whether the cluster is being polled or waits for a free lane.
 
 ## 3. Rights
 
