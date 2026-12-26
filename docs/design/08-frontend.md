@@ -462,12 +462,15 @@ column menu lists it unchecked meanwhile; switching it on there shows it empty f
 list is open, a column the person switched off stays off, and only what the person chose is written
 to the preference.
 
-The primary column asks for
-at least 220 px and every other text column for at least 120 px, and each of them shares the free
-width in proportion to its longest value among the loaded rows (the text width plus the cell
-padding, at most 480 px, the minimum while there are no rows), so nothing is cut while everything
-fits; a text column that is not sortable, filtered, edited or remote wraps like the primary one up
-to six lines. A text cell prints a non-empty array of strings and numbers as its items
+A text or `link` column of the full list is as wide as
+its text (`list/widths.ts`): the longest shown text, the header included, is remembered while the
+list is open with these columns and never shrinks, so a refresh does not move them. Up to 16
+characters the column holds its text whole, at 8 px a character plus the cell padding, and shares
+the free room evenly; a longer one asks for 160 px and takes one to four shares by its length. A
+column of a set width, a width set by the person and the card of the home screen are not measured
+this way. The primary column stays on one line with an ellipsis; a text column that is not
+sortable, filtered, edited or remote wraps to two lines; on a narrow screen both wrap up to six. The
+whole text is in the title of the cell. A text cell prints a non-empty array of strings and numbers as its items
 separated by commas (`host, dns`) and any other object or array as compact JSON, and a text column
 with static filter options prints the same label as its filter, the raw value when there is none. A
 text column whose filter is remote prints the label of its options function the same way: after
@@ -503,7 +506,9 @@ is not `success` also draws its value as a small tag beside the value of the pri
 `link` column, and stays among the unfolded details; a `status` column with `text_from` takes the
 word of a cell from that member of the row when it is a non-empty string, the tone still coming from
 `map` by the value and the tag keeping the word of the value; a `link` column opens its target as an object tab through
-`PhxTabsService`, and a column with a `total` shows the page's footer aggregate.
+`PhxTabsService`, the anchor of the cell carrying the address of that screen so that a click with
+Ctrl, Cmd or Shift and a middle click open a browser tab, and a column with a `total` shows the
+page's footer aggregate.
 
 A `datetime` column that is `relative` is told as an age (`now`, `4 hr. ago`, `3 days ago`, by
 `Intl.RelativeTimeFormat` in the language of the page) in the full list and in the card of the home
