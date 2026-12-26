@@ -213,8 +213,11 @@ a token with no value drops its key rather than being sent as text. For an actio
 function a `$screen.params` token whose value is missing, null or empty means the action does not
 run: the button is disabled, and a call that reaches the runner anyway neither asks for the
 confirmation nor sends anything, because a dropped key would turn "this source" into "all". The
-freeze refuses every other variable in `action.params` and accepts only `$id` in `to.params` and
-`master_detail` params.
+freeze refuses every other variable in `action.params`. The `params` of `to` and of `links`
+take the same tokens except `$selected`; when one of them has no value in the row or on the screen
+the cell is plain text and not a link. The `params` of `master_detail` take only `$id` and
+`$screen.params.<name>`, because the address keeps the key of the selected row and not the row, and
+no detail is shown while the screen lacks a named parameter.
 
 `$selected` is the one value of `action.params` that stands for several rows: the array of the keys
 of the selected rows, as strings, the same array a group delete sends as `ids`. It belongs to an
