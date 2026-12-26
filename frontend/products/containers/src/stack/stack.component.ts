@@ -415,7 +415,12 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
                   [switcher]="false"
                 />
               } @else {
-                <phx-code-editor language="yaml" [height]="height" [formControl]="form.file" />
+                <phx-code-editor
+                  language="yaml"
+                  [label]="t(keys.fileTitle)"
+                  [height]="height"
+                  [formControl]="form.file"
+                />
               }
               <p class="quiet checked" role="status">{{ statusText() }}</p>
               @for (note of notes(); track $index) {
