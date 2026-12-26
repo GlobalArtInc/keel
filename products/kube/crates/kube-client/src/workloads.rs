@@ -7,8 +7,8 @@ use crate::client::{Call, Client, FIELD_MANAGER, JSON, MERGE_PATCH, STRATEGIC_PA
 use crate::error::Error;
 use crate::history::{NUMBER, REPLICA_SETS};
 use crate::model::{
-    Entry, Event, Kind, Meta, Named, NamespaceEntry, Node, Pod, RawEvent, RawNode, RawPod,
-    RawWorkload, Subject, Workload,
+    Entry, Event, Kind, Meta, Named, NamespaceEntry, Node, Pod, RUNNING, RawEvent, RawNode,
+    RawPlace, RawPod, RawWorkload, RunningPods, Subject, Workload,
 };
 
 pub(crate) const PODS: Resource = Resource::new("", "v1", "pods");
@@ -29,6 +29,12 @@ struct Newest<'w> {
 struct Runs {
     selector: String,
     uids: Vec<String>,
+}
+
+fn newest_first(raw: Vec<RawEvent>) -> Vec<Event> {
+    let mut events: Vec<Event> = raw.into_iter().map(Event::from).collect();
+    events.sort_by_key(|event| std::cmp::Reverse(event.last_at));
+    events
 }
 
 impl Newest<'_> {
@@ -61,6 +67,24 @@ impl Client {
             .list(&Scope::All, |_| Path::of(NODES, None))
             .await?;
         Ok(raw.into_iter().map(Node::from).collect())
+    }
+
+    pub async fn running_pods(&self) -> Result<RunningPods, Error> {
+        let running = format!("status.phase={RUNNING}");
+        let raw: Vec<RawPlace> = self
+            .wire
+            .list(&Scope::All, |_| {
+                Path::of(PODS, None).query("fieldSelector", running.as_str())
+            })
+            .await?;
+        let mut found = RunningPods::default();
+        for place in raw.into_iter().filter(RawPlace::is_running) {
+            found.total += 1;
+            if let Some(node) = place.node() {
+                *found.by_node.entry(node).or_default() += 1;
+            }
+        }
+        Ok(found)
     }
 
     pub async fn workloads(&self, kind: Kind, scope: &Scope) -> Result<Vec<Workload>, Error> {
@@ -194,9 +218,15 @@ impl Client {
                 Path::of(EVENTS, namespace).query("fieldSelector", fields.as_str())
             })
             .await?;
-        let mut events: Vec<Event> = raw.into_iter().map(Event::from).collect();
-        events.sort_by_key(|event| std::cmp::Reverse(event.last_at));
-        Ok(events)
+        Ok(newest_first(raw))
+    }
+
+    pub async fn recent_events(&self, scope: &Scope) -> Result<Vec<Event>, Error> {
+        let raw: Vec<RawEvent> = self
+            .wire
+            .list(scope, |namespace| Path::of(EVENTS, namespace))
+            .await?;
+        Ok(newest_first(raw))
     }
 
     pub async fn restart(

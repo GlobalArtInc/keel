@@ -46,6 +46,29 @@ added later.
 
 A cluster behind NAT is reached through a VPN or by a Keel installation next to it.
 
+**Editing a connection.** `kube.cluster.edit` changes the name, the address, the authority, the key
+and the rights. The stored key goes to another address only under the stored authority: in the TLS
+handshake, before the key is sent, the server shows a certificate of that authority for the name of
+the new address and for `kubernetes.default.svc` (or `kubernetes.default.svc.cluster.local`). No
+public authority signs the latter, so a stored public authority does not open the way to any server
+with a public certificate. The stored authority has to be a single certificate: in a bundle a second
+one, which never proved the cluster, could let the key go to a foreign server. Whoever can have the
+authority of the cluster sign such a certificate for a server of their own is not held back by this.
+Another authority is taken only together with a new key and only when it is pasted: one that merely
+comes inside the answer or the file is refused. Authorities are compared by their certificates, not
+by the text. A new key needs neither the name of the API nor a single certificate.
+The cluster is asked before the transaction. Under the lock of the row the fingerprint of the stored
+connection and of what was proved is compared again, and a difference is a conflict. A change of the
+name or the rights alone asks the cluster nothing. `kube.cluster.edit.check` makes the same check
+under the same rules and does not change the connection. Before it sends the stored key to another
+address, it puts into the audit who asked, the cluster and the former and the new address; when the
+audit does not take the record, the key is not sent. The audit and the event `kube.cluster.edited`
+name the changed fields and the former and the new name and address, never the key or the certificate.
+
+`kube.cluster.recheck` polls one cluster at once on the way of the scheduled poll and through its
+lanes, eight clusters at once, so one cluster is never polled twice at the same time. A second asking
+is refused, and the reason says whether the cluster is being polled or waits for a free lane.
+
 ## 3. Rights
 
 Two things limit an action: the rights of the account in the cluster and the permissions of the
@@ -116,6 +139,22 @@ A workload page has the pods, their logs, the events, the YAML and the earlier v
 page has the problems, the load, the nodes with their readiness, the counts, the validity of the
 certificate, what Keel may do and the last events. CPU and memory come from `metrics.k8s.io`; a
 cluster without it shows none, which is not an error.
+
+The parts of the cluster page are read from the cluster at once, within one limit of 15 seconds. A
+part the account has no right to is named in `denied`, a part that was not read for another reason
+in `unread`, and the rest is shown. When the cluster does not answer, `silent` holds the reason and
+the page shows what is stored. Running pods are counted in the whole cluster, so an account that
+sees only some namespaces has no count, and it reads events only in those namespaces: `denied` names
+the events when every namespace refuses them, `unread` when only a part was read. A problem is a
+workload that failed or has fewer ready pods than it should, a node that is not ready, a node whose
+CPU or memory is more than 85 % full, or an authority that ends within 30 days; at most 20 are
+shown. A `Job` or a `CronJob` is a problem only when it failed, not when its pods are not ready.
+Stopped workloads are left out of the counts. Every reason is a key of what happened, and the same
+key with `.advice` says what to do.
+
+Every poll adds its share of CPU and memory to the mean of its five minutes, in the transaction that
+stores the rest. The history is kept for 31 days. `kube.cluster.load` answers it for an hour, a day,
+a week or 30 days as at most 120 means; a time without samples is an empty point, not a zero.
 
 With the switch of section 3 on, Secrets are listed by metadata only and the value of one Secret is
 read by a separate call.
@@ -192,12 +231,13 @@ All clusters are in one list, and one that does not answer does not hinder the o
 | Table | Columns that matter |
 |-------|---------------------|
 | `kube_cluster` | unique `name`, `server` (`https://…`), `authority` (PEM), `credential_sealed` (never returned), `access` (`view`, `work`, `full`), `namespaces` (null: all), `state`, `error`, `version`, `nodes`, `nodes_ready`, CPU and memory totals and use, `problems`, `seen_at` |
+| `kube_cluster_load` | `cluster_id`, `at` (the start of five minutes; unique together), `cpu`, `memory` (0 to 1, null: not known), `cpu_samples`, `memory_samples` |
 | `kube_workload` | `cluster_id`, `namespace`, `kind`, `name` (unique together), `uid`, `ready`, `wanted`, `status`, `image`, `images`, `manager` (`flux`, `argo`), `manager_name`, `image_updater`, `system` (namespaces such as `kube-*`), `changed_at`, `seen_at` |
 | `kube_release` | `cluster_id`, `namespace`, `name` (unique together), `chart`, `chart_version`, `app_version`, `revision`, `status`, `changed_at`, `seen_at` |
 
-The read functions are `kube.cluster.list`, `kube.cluster.options`, `kube.workload.list` and
-`kube.release.list`. Lists can be searched, sorted and filtered by cluster, namespace, type, state
-and manager; system namespaces are left out by default.
+The read functions are `kube.cluster.list`, `kube.cluster.options`, `kube.cluster.overview`,
+`kube.cluster.load`, `kube.workload.list` and `kube.release.list`. Lists can be searched, sorted and
+filtered by cluster, namespace, type, state and manager; system namespaces are left out by default.
 
 Permissions, all of level `admin`: `kube.cluster.read` and `.manage`, `kube.workload.read`,
 `.operate`, `.edit` and `.logs`, `kube.secret.read`, `kube.release.read`. Components that can be
@@ -207,9 +247,15 @@ Reading the YAML of a workload takes `kube.workload.edit`, not `.read`: the text
 `env`, which the workload page does not show.
 
 The general menu has one item, Kubernetes, which opens a menu of its own
-([05-modules.md](05-modules.md)). Its entries are Clusters, Workloads, Pods, Services, Config,
-Releases and Events; Clusters, Workloads and Releases come first, the other four as pieces of their
-own. The switcher of the cluster comes together with the parameter of the lists that takes it.
+([05-modules.md](05-modules.md)). On top of it stands the choice of the cluster, with the links to all
+clusters, to editing the chosen one and to connecting one; the list of clusters has no entry of its
+own. The entries are Overview, Workloads and Releases; each takes the chosen cluster as `cluster`. A
+list keeps to it, and with an id that names no cluster it is empty, not an error. Pods, Services,
+Config and Events come as pieces of their own.
+
+A choice says how its cluster is, from what the panel has stored: green with the number of nodes,
+yellow with the number of problems or when the cluster does not answer, red when it refuses or
+fails, grey while it is new. Without the right to read Secrets its menu has no Releases.
 
 | List | Columns, in order |
 |------|-------------------|

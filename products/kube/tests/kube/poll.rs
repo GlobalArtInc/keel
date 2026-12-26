@@ -21,6 +21,7 @@ use crate::support::{PRODUCTION, boot, data, execute, sealed_token};
 
 const CLUSTERS: &str = "kube.cluster.poll";
 const RELEASES: &str = "kube.release.poll";
+const RECHECK: &str = "kube.cluster.recheck";
 const TOKEN: &str = "eyJhbGciOiJSUzI1NiJ9.c2VjcmV0LWtleQ.signature_of-the.key";
 const PATIENCE: Duration = Duration::from_secs(20);
 const PAUSE: Duration = Duration::from_millis(500);
@@ -35,6 +36,10 @@ const SEEN: &str = "SELECT coalesce(seen_at::text, '-') FROM kube_cluster";
 const RELEASED: &str = "SELECT concat_ws('|', namespace, name, status) FROM kube_release";
 const NOTED: &str = "SELECT coalesce(error, '-') FROM kube_cluster";
 const LOAD: &str = "SELECT concat_ws('|', cpu_used, memory_used) FROM kube_cluster";
+const HISTORY: &str = "SELECT concat_ws('|', count(*), bool_and(cpu_samples > 1),
+    bool_and(cpu > 0.125 AND cpu < 0.375), bool_and(memory > 0.25 AND memory < 0.375))
+    FROM kube_cluster_load";
+const KEPT: &str = "SELECT at::text FROM kube_cluster_load ORDER BY at";
 const EVENTS: &str = "SELECT type FROM keel_outbox WHERE type LIKE 'kube.%' ORDER BY type";
 const AUDITED: &str = "SELECT function FROM audit_call WHERE module = 'kube' ORDER BY at, id";
 
@@ -482,6 +487,52 @@ async fn a_new_load_alone_is_stored_without_an_audit_record() {
 }
 
 #[tokio::test]
+async fn polls_of_the_same_five_minutes_make_one_mean_and_a_month_old_load_leaves() {
+    let (harness, fake) = connected("new").await;
+    let left = 300 - harness.clock().now().timestamp() % 300;
+    harness.clock().advance(TimeDelta::seconds(left));
+    let ago = |days: i64| (harness.clock().now() - TimeDelta::days(days)).to_rfc3339();
+    execute(
+        &harness,
+        &format!(
+            "INSERT INTO kube_cluster_load (cluster_id, at, cpu, cpu_samples)
+             VALUES ('{PRODUCTION}', '{}', 0.5, 5), ('{PRODUCTION}', '{}', 0.5, 5)",
+            ago(32),
+            ago(30)
+        ),
+    )
+    .await;
+    filled(&harness).await;
+    assert_eq!(rows(&harness, KEPT).await.len(), 2);
+
+    execute(
+        &harness,
+        "DELETE FROM kube_cluster_load WHERE cpu_samples = 5",
+    )
+    .await;
+    fake.becomes(Mood::Busier);
+    polled_again(&harness).await;
+    assert_eq!(rows(&harness, HISTORY).await, ["1|t|t|t"]);
+
+    execute(&harness, "DELETE FROM kube_cluster").await;
+    assert!(rows(&harness, KEPT).await.is_empty());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_poll_without_an_answer_leaves_a_gap_in_the_load() {
+    let (harness, fake) = connected("new").await;
+    fake.becomes(Mood::Silent);
+    run(&harness, CLUSTERS).await;
+    eventually("the failure is noted", async || {
+        rows(&harness, NOTED).await != ["-"]
+    })
+    .await;
+    assert!(rows(&harness, KEPT).await.is_empty());
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_gone_workload_is_removed_and_a_refused_kind_keeps_its_rows_as_unknown() {
     let (harness, fake) = connected("new").await;
     filled(&harness).await;
@@ -874,5 +925,109 @@ async fn a_turned_off_part_is_not_polled() {
     released(&harness).await;
     assert_eq!(fake.asked("/version"), 0);
     assert_eq!(fake.asked("/api/v1/secrets"), 0);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_cluster_is_checked_again_at_once_and_the_answer_says_what_came_of_it() {
+    let (harness, fake) = connected("new").await;
+    let asked = json!({ "id": PRODUCTION });
+
+    let well = harness.call(Who::Admin, RECHECK, asked.clone()).await;
+    let well = data(&well);
+    assert_eq!(well["answered"], json!(true));
+    assert_eq!(well["reason"], Value::Null);
+    assert_eq!(well["state"], json!("connected"));
+    assert_eq!(well["version"], json!("1.34.2"));
+    assert_eq!(well["notices"], json!([]));
+    assert_eq!(rows(&harness, WORKLOADS).await.len(), 3);
+    assert_eq!(
+        rows(&harness, EVENTS).await,
+        ["kube.cluster.polled", "kube.workload.polled"]
+    );
+
+    fake.becomes(Mood::Unauthorized);
+    for state in ["connected", "refused"] {
+        let poor = harness.call(Who::Admin, RECHECK, asked.clone()).await;
+        let poor = data(&poor);
+        assert_eq!(poor["answered"], json!(false));
+        assert_eq!(poor["reason"], json!("kube.cluster.error.unauthorized"));
+        assert_eq!(poor["state"], json!(state));
+        assert_eq!(
+            poor["notices"],
+            json!(["The cluster does not accept the key"])
+        );
+        assert!(!poor.to_string().contains(TOKEN), "{poor}");
+    }
+
+    execute(&harness, "UPDATE kube_cluster SET credential_sealed = NULL").await;
+    let keyless = harness.call(Who::Admin, RECHECK, asked).await;
+    let error = keyless.error().expect("a refusal");
+    assert_eq!(error.key, "kube.cluster.error.credential");
+    let absent = harness
+        .call(Who::Admin, RECHECK, json!({ "id": "absent" }))
+        .await;
+    let error = absent.error().expect("a refusal");
+    assert_eq!(error.key, "keel.error.not_found");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn one_cluster_is_never_polled_twice_at_the_same_time() {
+    let (harness, fake) = connected("new").await;
+    fake.becomes(Mood::Gated);
+    let asked = json!({ "id": PRODUCTION });
+
+    let first = harness.call(Who::Admin, RECHECK, asked.clone());
+    let others = async {
+        eventually("the workloads are asked for", async || {
+            fake.asked("/apis/apps/v1/deployments") == 1
+        })
+        .await;
+        let second = harness.call(Who::Admin, RECHECK, asked).await;
+        run(&harness, CLUSTERS).await;
+        tokio::time::sleep(PAUSE).await;
+        let versions = fake.asked("/version");
+        fake.lets_through(true);
+        (second, versions)
+    };
+    let (first, (second, versions)) = tokio::join!(first, others);
+
+    let error = second.error().expect("a refusal");
+    assert_eq!(error.key, "kube.cluster.error.polling");
+    assert_eq!(versions, 1);
+    assert_eq!(data(&first)["answered"], json!(true));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_cluster_that_waits_for_its_turn_is_not_said_to_be_checked() {
+    let (harness, fake) = connected("new").await;
+    fake.becomes(Mood::Gated);
+    execute(
+        &harness,
+        "INSERT INTO kube_cluster (id, name, server, authority, credential_sealed, access, secrets,
+                                   state, created_at, updated_at)
+         SELECT lpad(number::text, 26, '0'), 'office-' || number, server, authority,
+                credential_sealed, access, secrets, state, created_at, updated_at
+         FROM kube_cluster, generate_series(11, 18) AS number",
+    )
+    .await;
+    run(&harness, CLUSTERS).await;
+    eventually("eight clusters are being polled", async || {
+        fake.asked("/apis/apps/v1/deployments") == 8
+    })
+    .await;
+
+    let mut said = Vec::new();
+    for id in rows(&harness, "SELECT id FROM kube_cluster").await {
+        let reply = harness.call(Who::Admin, RECHECK, json!({ "id": id })).await;
+        said.push(reply.error().expect("a refusal").key.clone());
+    }
+    said.sort();
+    let mut expected = vec!["kube.cluster.error.polling"; 8];
+    expected.insert(0, "kube.cluster.error.busy");
+    assert_eq!(said, expected);
+    fake.lets_through(true);
     harness.finish().await;
 }

@@ -1,6 +1,7 @@
 use std::net::Ipv4Addr;
 use std::process::Command;
 
+use chrono::{DateTime, Utc};
 use serde_json::json;
 
 use super::server::{
@@ -11,7 +12,7 @@ use crate::client::Client;
 use crate::credential::{Credential, SecretText};
 use crate::error::{Error, Outcome};
 use crate::model::Kind;
-use crate::tls::{Authority, Certificate, CertificateFault};
+use crate::tls::{Authority, Certificate, CertificateFault, Names};
 
 fn version() -> Reply {
     Reply::Json(200, json!({ "gitVersion": "v1.33.6" }))
@@ -87,7 +88,14 @@ async fn only_the_verified_addresses_are_connected_to_and_the_name_is_not_looked
         .pinned(vec![Ipv4Addr::new(127, 0, 0, 2).into()])
         .unwrap();
     let authority = Authority::from_pem(&cluster.ca.pem()).unwrap();
-    let client = Client::limited(elsewhere, &authority, token(), hasty_to_connect()).unwrap();
+    let client = Client::limited(
+        elsewhere,
+        &authority,
+        token(),
+        Names::Address,
+        hasty_to_connect(),
+    )
+    .unwrap();
     let refused = client.version().await.unwrap_err();
     assert!(
         matches!(refused, Error::Unreachable { .. } | Error::Timeout { .. }),
@@ -172,6 +180,81 @@ async fn the_certificate_of_the_cluster_is_the_one_shown_in_the_connection() {
         };
         assert_eq!(shown(common).await, expected);
     }
+}
+
+#[tokio::test]
+async fn a_server_that_has_to_name_a_kubernetes_api_gets_no_key_until_it_does() {
+    let asked = async |host: &str, name: Option<&str>| {
+        let ca = Ca::new();
+        let pair = ca.issue(host, |params| {
+            if let Some(name) = name {
+                let name = name.try_into().unwrap();
+                params.subject_alt_names.push(rcgen::SanType::DnsName(name));
+            }
+        });
+        let cluster = Cluster::with(ca, &pair, |_| version());
+        let authority = Authority::from_pem(&cluster.ca.pem()).unwrap();
+        let names = Names::AddressAndKubernetes;
+        let client = Client::named(here(&cluster.address), &authority, token(), names).unwrap();
+        let answer = client.version().await.map(|version| version.text);
+        (answer, cluster.seen().len())
+    };
+    let own = "127.0.0.1";
+    for name in [
+        "kubernetes.default.svc",
+        "kubernetes.default.svc.cluster.local",
+    ] {
+        let expected = (Ok("1.33.6".to_owned()), 1);
+        assert_eq!(asked(own, Some(name)).await, expected, "{name}");
+    }
+    let (api, any) = (Some("kubernetes.default.svc"), Some("*.default.svc"));
+    for (host, name, fault) in [
+        (own, None, CertificateFault::NotKubernetes),
+        (own, any, CertificateFault::NotKubernetes),
+        ("127.0.0.2", api, CertificateFault::WrongName),
+    ] {
+        let (answer, seen) = asked(host, name).await;
+        let error = answer.expect_err("a refusal");
+        assert_eq!(error.cause(), &Error::Certificate(fault), "{host} {name:?}");
+        assert_eq!(seen, 0, "{host} {name:?}");
+    }
+}
+
+#[test]
+fn an_authority_says_how_many_certificates_it_holds_and_until_when_the_last_one_lasts() {
+    let (ca, early, late) = (Ca::new(), 2030, 2040);
+    let until = |year| {
+        let pair = ca.issue("kubernetes", |params| {
+            params.not_after = rcgen::date_time_ymd(year, 2, 3);
+        });
+        pair.cert
+    };
+    let day = |text: &str| text.parse::<DateTime<Utc>>().unwrap();
+    let one = Authority::from_pem(&until(early)).unwrap();
+    assert!(one.is_single());
+    assert_eq!(one.until(), Some(day("2030-02-03T00:00:00Z")));
+    let bundle = format!("{}{}", until(late), until(early));
+    let several = Authority::from_pem(&bundle).unwrap();
+    assert!(!several.is_single());
+    assert!(!several.holds_the_same(&one) && !one.holds_the_same(&several));
+    let titled = Authority::from_pem(&format!("office\n{}\n", one.pem())).unwrap();
+    assert_ne!(one, titled);
+    assert!(one.holds_the_same(&titled));
+    assert_eq!(several.until(), Some(day("2040-02-03T00:00:00Z")));
+}
+
+#[test]
+fn an_authority_of_several_certificates_lasts_as_long_as_the_last_of_them() {
+    let ca = Ca::new();
+    let until = |year: i32| {
+        let pair = ca.issue("kubernetes", |params| {
+            params.not_after = rcgen::date_time_ymd(year, 2, 3);
+        });
+        pair.cert
+    };
+    let authority = Authority::from_pem(&format!("{}{}", until(2091), until(2090))).unwrap();
+    let last: chrono::DateTime<chrono::Utc> = "2091-02-03T00:00:00Z".parse().unwrap();
+    assert_eq!(authority.until(), Some(last));
 }
 
 #[test]

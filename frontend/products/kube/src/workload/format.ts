@@ -1,4 +1,5 @@
 import type { KeelDates } from '@globalart/keel/client';
+import { DATE, TIME, moment, today } from '../shared/time';
 import {
   KEYS,
   type ContainerView,
@@ -14,6 +15,8 @@ import {
   type VersionView,
   type WorkloadPage,
 } from './workload';
+
+export { moment };
 
 export interface Wrong {
   before: string;
@@ -37,8 +40,6 @@ export interface SpecRow {
 
 const POD_MARK = '\u0000pod\u0000';
 const KIB = 1024;
-const TIME: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
-const DATE: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' };
 const BINARY: Readonly<Record<string, string>> = {
   Ki: 'KiB',
   Mi: 'MiB',
@@ -65,14 +66,6 @@ const POD_TROUBLES: readonly string[] = [
   'no_room',
   'probe',
 ];
-
-function today(iso: string, dates: KeelDates): boolean {
-  return dates.dayFilter(iso) === dates.dayFilter(new Date());
-}
-
-export function moment(iso: string, dates: KeelDates): string {
-  return today(iso, dates) ? dates.format(iso, TIME) : dates.format(iso, { ...DATE, ...TIME });
-}
 
 export function momentAt(iso: string, dates: KeelDates, t: Translate): string {
   const time = dates.format(iso, TIME);

@@ -5,7 +5,7 @@ mod releases;
 
 use keel::prelude::*;
 use keel::sdk::system::Texts;
-use keel_kube_clusters::api::Clusters;
+use keel_kube_clusters::api::{Clusters, RELEASES_PATH};
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations").table("keel_migration_kube_release");
@@ -37,7 +37,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(releases::namespaces())
         .permission("kube.release.read", &[])
         .menu(
-            MenuNode::new("kube/resources/releases", "kube.release.list")
+            MenuNode::new(RELEASES_PATH, "kube.release.list")
                 .icon("package")
                 .order(60),
         )

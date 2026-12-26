@@ -30,9 +30,10 @@ pub use history::Revision;
 pub use logs::{LogLine, LogQuery};
 pub use metrics::{NodeUsage, PodUsage};
 pub use model::{
-    Container, ContainerState, Ended, Event, Kind, NamespaceEntry, Node, Pod, Subject, Workload,
+    Container, ContainerState, Ended, Event, Kind, NamespaceEntry, Node, Pod, RunningPods, Subject,
+    Workload,
 };
 pub use objects::{Manager, Object, owners};
 pub use secrets::{ReleaseEntry, Secret, SecretEntry};
 pub use source::Source;
-pub use tls::{Authority, Certificate, CertificateFault};
+pub use tls::{Authority, Certificate, CertificateFault, Names};

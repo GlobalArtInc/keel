@@ -8,10 +8,18 @@
       "access.view": "Only look",
       "access.work": "Change workloads",
       "action": {
+        "access": "Change access",
         "connect": "Connect a cluster",
-        "disconnect": "Disconnect"
+        "disconnect": "Disconnect",
+        "edit": "Edit",
+        "open": "Open",
+        "recheck": "Check again"
       },
       "answer": "Paste the answer",
+      "authority": "Certificate authority",
+      "authority.keep": "Keep the present one",
+      "authority.new": "Paste another",
+      "certificate": "Certificate (PEM)",
       "column": {
         "cpu": "CPU",
         "memory": "Memory",
@@ -104,15 +112,31 @@
         "submit": "Connect",
         "title": "Connect a cluster"
       },
+      "edit": {
+        "access": "Access",
+        "accessHint": "A change gives you a command for the cluster",
+        "address": "API address",
+        "addressHint": "Checked before it is saved",
+        "authorityUntil": "valid until {date}",
+        "checkOnly": "Check only",
+        "keyFile": "Take it from a kubeconfig file",
+        "keyToken": "Paste a new token",
+        "submit": "Check and save",
+        "title": "Edit the cluster"
+      },
       "empty": "No clusters yet",
       "error": {
+        "another_authority": "The new key comes with another certificate authority. Paste it here too",
         "answer": "The answer of the cluster is not understood",
+        "bundle": "Several certificate authorities are stored for this cluster, so the address changes only together with a new key",
+        "busy": "The panel is busy checking other clusters. Try again in a minute",
         "certificate": {
           "authority": "The certificate of the authority is not readable",
           "client_certificate": "The client certificate in the file is not readable",
           "client_key": "The key of the client certificate is not readable or belongs to another certificate",
           "client_refused": "The cluster does not accept the client certificate",
           "expired": "The certificate of the cluster has expired",
+          "not_kubernetes": "This server does not name itself a Kubernetes API, so the present key is not sent to it. Give a new key",
           "not_yet_valid": "The certificate of the cluster is not valid yet",
           "unacceptable": "The certificate of the cluster is not acceptable",
           "unknown_issuer": "The certificate of the cluster is not signed by the given authority",
@@ -159,6 +183,7 @@
         "missing": "This is needed",
         "name": "The name is empty or holds foreign signs",
         "namespace": "This is not a name of a namespace: small letters, digits and hyphens, at most 63",
+        "new_key": "Another certificate authority needs a new key",
         "pasted": {
           "anchors": "The anchors of the answer unfold into too much",
           "authority": "The answer has no readable certificate of the cluster (ca.crt)",
@@ -169,6 +194,7 @@
           "type": "The Secret does not hold the token of a service account",
           "unreadable": "The answer cannot be read. Paste the whole output of the command"
         },
+        "polling": "The cluster is being checked right now. Look again in a minute",
         "right": "The key has no such right. Apply the file again",
         "server": "The address looks like https://10.0.0.7:6443: https only, without a path, a login or parameters",
         "server_differs": "The file holds another address: {server}",
@@ -179,12 +205,17 @@
         "timeout": "The cluster did not answer in time",
         "unauthorized": "The cluster does not accept the key",
         "unchecked": "The cluster was not checked before saving",
+        "unchosen": "Something is pasted here, but the present one is chosen to stay",
         "unreachable": "The cluster cannot be reached",
+        "unrecorded": "The panel could not write this check to the audit trail, so the present key was not sent",
         "whole": "Namespaces are listed, but the whole cluster is chosen"
       },
       "help": {
         "answer": "The whole output of the command. Stored encrypted",
+        "certificate": "The whole text with the BEGIN and END lines",
+        "key": "The present key is never shown",
         "kubeconfig": "The keys must be inside the file. Stored encrypted",
+        "name": "Only for Keel. Nothing changes in the cluster",
         "named": "Elsewhere Keel can only look",
         "namespaces": "Elsewhere Keel can only look. Empty means the whole cluster",
         "secrets": "Off: Keel sees nothing of them, and Helm releases stay hidden",
@@ -192,8 +223,19 @@
         "way": "A service account has only the rights you choose here"
       },
       "hint": {
-        "key": "Only for a new key; leave it empty to keep the stored one"
+        "error": "error",
+        "key": "Only for a new key; leave it empty to keep the stored one",
+        "new": "new",
+        "nodes": "{count} nodes",
+        "nodes_one": "1 node",
+        "problems": "{count} problems",
+        "problems_one": "1 problem",
+        "refused": "refused",
+        "silent": "not answering"
       },
+      "key": "Key",
+      "key.keep": "Keep the present one",
+      "key.new": "Give a new one",
       "kubeconfig": "kubeconfig file",
       "list": {
         "title": "Clusters"
@@ -211,6 +253,40 @@
         "key": "New key",
         "rights": "What Keel may do"
       },
+      "problem": {
+        "authority_ended": "the certificate of the cluster has ended",
+        "authority_ended.advice": "Renew it in the cluster and give Keel the new one",
+        "authority_ends": "the certificate of the cluster ends soon, days left: {days}",
+        "authority_ends.advice": "Renew it in the cluster and give Keel the new one",
+        "container_config": "{ready} of {wanted} pods are ready",
+        "container_config.advice": "A container cannot be set up. Check the Secrets and ConfigMaps it names",
+        "crash_loop": "{ready} of {wanted} pods are ready",
+        "crash_loop.advice": "A pod stops again and again after it starts. Its logs may say why",
+        "cron_job": "the last run failed",
+        "cron_job.advice": "Look at the logs of its last pod",
+        "failed": "{ready} of {wanted} pods are ready",
+        "failed.advice": "The others cannot start. Open the workload to see why",
+        "image_pull": "{ready} of {wanted} pods are ready",
+        "image_pull.advice": "The image of a pod cannot be pulled. Check its name and the right to pull it",
+        "job": "the job failed",
+        "job.advice": "Look at the logs of its last pod",
+        "no_room": "{ready} of {wanted} pods are ready",
+        "no_room.advice": "No node has room for a pod. Free some room or add a node",
+        "node_cpu": "CPU is {percent} % busy",
+        "node_cpu.advice": "Its pods may slow down. Move something away or add a node",
+        "node_memory": "memory is {percent} % full",
+        "node_memory.advice": "New pods may not fit. Move something away or add a node",
+        "node_not_ready": "the node is not ready",
+        "node_not_ready.advice": "Check that it is on and reaches the cluster",
+        "not_ready": "{ready} of {wanted} pods are ready",
+        "not_ready.advice": "The others are still starting. If this lasts, open the workload",
+        "out_of_memory": "{ready} of {wanted} pods are ready",
+        "out_of_memory.advice": "A pod keeps running out of memory. Raise its limit",
+        "probe": "{ready} of {wanted} pods are ready",
+        "probe.advice": "A pod runs but does not pass its readiness check. Look at its logs",
+        "rollout": "the new version does not start",
+        "rollout.advice": "The former pods still run. Open the workload to see why"
+      },
       "scope": "Where",
       "scope.all": "In the whole cluster",
       "scope.named": "Only in some namespaces",
@@ -227,8 +303,115 @@
       "way.account": "Service account",
       "way.kubeconfig": "kubeconfig file"
     },
+    "edit": {
+      "done": "Done",
+      "leaveConfirm": "Discard",
+      "leaveStay": "Keep editing",
+      "leaveText": "What you changed or pasted is not saved and will be lost.",
+      "leaveTitle": "Discard the changes?",
+      "removeOld": "Remove the old access",
+      "saved": "Saved. Finish the change in the cluster",
+      "scopeNamed": "In chosen namespaces"
+    },
     "menu": {
+      "all_clusters": "All clusters",
+      "cluster": "Cluster",
+      "connect_cluster": "Connect a cluster",
+      "edit_cluster": "Edit {name}",
+      "overview": "Overview",
       "title": "Kubernetes"
+    },
+    "overview": {
+      "cluster": {
+        "certificate": "Certificate of the cluster",
+        "managed": "Managed by",
+        "managedBy": "{manager}, {count} of {total} workloads",
+        "nodes": "Nodes",
+        "pods": "Pods",
+        "podsOf": "{running} of {capacity}, with the system ones",
+        "podsRunning": "{running}, with the system ones",
+        "ready": "{ready} of {total} ready",
+        "title": "In the cluster",
+        "unmanaged": "Neither Flux nor Argo CD",
+        "validUntil": "Valid until {date}",
+        "workloads": "Workloads"
+      },
+      "edit": "Edit",
+      "events": {
+        "title": "Last events"
+      },
+      "load": {
+        "absent": "The cluster has no metrics-server, so there is no load to show",
+        "cpu": "CPU",
+        "day": "Today",
+        "empty": "No measurements yet",
+        "gaps": "Part of this period has no readings",
+        "hour": "Hour",
+        "legend": "Lines of the chart",
+        "memory": "Memory",
+        "month": "30 days",
+        "now": "{name}, {value}",
+        "period": "Period",
+        "since": "Readings since {from}",
+        "summary": "{name}: now {value}, from {min} to {max}",
+        "title": "Load",
+        "week": "Week"
+      },
+      "may": {
+        "access": "Access",
+        "account": "Service account keel in the namespace keel-access.",
+        "all": "Change everything",
+        "allIn": "Change everything in {namespaces}",
+        "allowed": "Allowed",
+        "change": "Change workloads",
+        "changeAccess": "Change access",
+        "changeElsewhere": "Change workloads elsewhere",
+        "changeIn": "Change workloads in {namespaces}",
+        "foreign": "The account comes from the kubeconfig file.",
+        "no": "No",
+        "secrets": "See values of Secrets",
+        "secretsIn": "See values of Secrets in {namespaces}",
+        "see": "See everything except Secrets",
+        "seeElsewhere": "See workloads elsewhere",
+        "seeIn": "See workloads in {namespaces}",
+        "title": "What Keel may do",
+        "unread": "The rights could not be read",
+        "warning": "The right to change workloads also opens a way to the Secrets of the same namespaces.",
+        "yes": "Yes"
+      },
+      "more": "More actions",
+      "neverSeen": "{reason}. The cluster has never answered",
+      "nodes": {
+        "control": "Control plane",
+        "cpu": "CPU",
+        "memory": "Memory",
+        "noMetrics": "No CPU and memory numbers: the cluster has no metrics-server",
+        "node": "Node",
+        "none": "No nodes",
+        "notReady": "Not ready",
+        "open": "Open Nodes",
+        "pods": "Pods",
+        "role": "Role",
+        "shown": "Shown: {shown} of {total}",
+        "title": "Nodes",
+        "worker": "Worker"
+      },
+      "notAnswering": "Not answering",
+      "part": {
+        "denied": "The account of Keel has no right to read this",
+        "deniedShort": "No right to see",
+        "silent": "No data while the cluster does not answer",
+        "unread": "Could not be read just now"
+      },
+      "problems": {
+        "none": "No problems",
+        "noneSeen": "No problems in what Keel saw last",
+        "title": "Problems"
+      },
+      "problemsCount": "{count} problems",
+      "problemsOne": "1 problem",
+      "recheck": "Check again",
+      "title": "Overview"
     },
     "workload": {
       "action": {

@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::address::{Name, Namespace, Pinned, Server};
 use crate::client::{Client, Limits};
 use crate::credential::{Credential, SecretText};
-use crate::tls::Authority;
+use crate::tls::{Authority, Names};
 
 pub(super) const TOKEN: &str = "eyJhbGciOiJSUzI1NiJ9.c2VjcmV0LWtleQ.signature_of-the.key";
 
@@ -190,7 +190,14 @@ pub(super) fn here(address: &str) -> Pinned {
 
 pub(super) fn client(address: &str, ca: &Ca, credential: Credential, limits: Limits) -> Client {
     let authority = Authority::from_pem(&ca.pem()).unwrap();
-    Client::limited(here(address), &authority, credential, limits).unwrap()
+    Client::limited(
+        here(address),
+        &authority,
+        credential,
+        Names::Address,
+        limits,
+    )
+    .unwrap()
 }
 
 pub(super) fn token() -> Credential {

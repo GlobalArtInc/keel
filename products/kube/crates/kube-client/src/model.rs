@@ -11,6 +11,7 @@ use crate::quantity;
 use crate::status::Facts;
 
 const ROLE_LABEL: &str = "node-role.kubernetes.io/";
+pub(crate) const RUNNING: &str = "Running";
 const TEMPLATE_GENERATION: &str = "deprecated.daemonset.template.generation";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -77,6 +78,7 @@ pub struct NamespaceEntry {
 pub struct Node {
     pub name: String,
     pub ready: bool,
+    pub unready_since: Option<DateTime<Utc>>,
     pub cordoned: bool,
     pub roles: Vec<String>,
     pub version: String,
@@ -120,6 +122,12 @@ pub struct Pod {
     pub containers: Vec<Container>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunningPods {
+    pub total: usize,
+    pub by_node: BTreeMap<String, usize>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Container {
     pub name: String,
@@ -150,6 +158,7 @@ pub struct Ended {
 pub struct Event {
     pub kind: String,
     pub name: String,
+    pub namespace: Option<String>,
     pub warning: bool,
     pub reason: String,
     pub text: String,
@@ -299,6 +308,12 @@ impl From<RawNode> for Node {
         let amount = |key: &str| status.allocatable.as_ref().and_then(|room| room.get(key));
         Self {
             ready: holds(status.conditions.as_deref(), "Ready"),
+            unready_since: status
+                .conditions
+                .iter()
+                .flatten()
+                .find(|condition| condition.r#type == "Ready" && condition.status != "True")
+                .and_then(|condition| condition.last_transition_time),
             cordoned: raw.spec.and_then(|spec| spec.unschedulable) == Some(true),
             roles: raw
                 .metadata
@@ -521,6 +536,26 @@ struct PodSpec {
     node_name: Option<String>,
 }
 
+#[derive(Deserialize)]
+pub(crate) struct RawPlace {
+    spec: Option<PodSpec>,
+    status: Option<Phase>,
+}
+
+impl RawPlace {
+    pub(crate) fn is_running(&self) -> bool {
+        let phase = self
+            .status
+            .as_ref()
+            .and_then(|status| status.phase.as_deref());
+        phase == Some(RUNNING)
+    }
+
+    pub(crate) fn node(self) -> Option<String> {
+        self.spec?.node_name
+    }
+}
+
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PodStatus {
@@ -686,6 +721,7 @@ pub(crate) struct RawEvent {
 struct Involved {
     kind: Option<String>,
     name: Option<String>,
+    namespace: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -708,6 +744,10 @@ impl From<RawEvent> for Event {
         Self {
             kind: raw.involved_object.kind.unwrap_or_default(),
             name: raw.involved_object.name.unwrap_or_default(),
+            namespace: raw
+                .involved_object
+                .namespace
+                .filter(|namespace| !namespace.is_empty()),
             warning: raw.r#type.as_deref() == Some("Warning"),
             reason: raw.reason.unwrap_or_default(),
             text: raw.message.unwrap_or_default(),

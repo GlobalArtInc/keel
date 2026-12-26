@@ -1,5 +1,3 @@
-import { Clipboard } from '@angular/cdk/clipboard';
-import { DOCUMENT } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -15,12 +13,11 @@ import {
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { KeelI18n } from '@globalart/keel/client';
-import { KeelFindingsComponent, newIdempotencyKey, saveFile } from '@globalart/keel/forms';
+import { KeelFindingsComponent, newIdempotencyKey } from '@globalart/keel/forms';
 import {
   DONE_KEY,
   EMPTY_VALUE,
   KeelNavigation,
-  RETRY_KEY,
   describeError,
   injectKeelViewContext,
 } from '@globalart/keel/renderer';
@@ -28,38 +25,33 @@ import {
   PhxBannerComponent,
   PhxButtonComponent,
   PhxCheckboxComponent,
-  PhxErrorComponent,
   PhxFieldErrorComponent,
   PhxFormRowComponent,
   PhxFormSectionComponent,
   PhxFormSheetComponent,
   PhxInputComponent,
   PhxPanelComponent,
-  PhxPasswordComponent,
-  PhxRadioComponent,
-  PhxRadioGroupComponent,
   PhxSwitcherComponent,
   PhxTagsFieldComponent,
   PhxTextButtonComponent,
   PhxToastService,
   type PhxSwitcherOption,
 } from '@globalart/phoenix-ui';
-import { PhxCodeEditorComponent } from '@globalart/phoenix-ui/code';
 import { merge } from 'rxjs';
 import { KubeChecksComponent } from './checks.component';
 import { KubeCommandComponent } from './command.component';
+import { KubeContextsComponent } from './contexts.component';
+import { KubeManifestComponent } from './manifest.component';
+import { KubeSecretComponent } from './secret.component';
 import {
   CHOICE_ERROR,
   CLUSTER_CHECK,
   CLUSTER_CREATE,
   CLUSTER_MANIFEST,
-  DOCUMENT_MAX,
-  FILE_TOO_LARGE_ERROR,
-  FILE_UNREADABLE_ERROR,
   KEYS,
+  KubeFileIntake,
   MANAGER_PREFIX,
   MANIFEST_DEBOUNCE_MS,
-  MANIFEST_FILE,
   NAME_MAX,
   NO_REFUSAL,
   PLACES,
@@ -68,8 +60,9 @@ import {
   callErrorOf,
   checkLines,
   chosenContext,
-  readText,
+  placedTexts,
   refusalOf,
+  revealRefusal,
   type CheckState,
   type Checked,
   type ContextRow,
@@ -80,8 +73,6 @@ import {
   type Rights,
   type Way,
 } from './connect';
-
-const EDITOR_HEIGHT = 320;
 
 type Section = 'cluster' | 'may' | 'apply' | 'token' | 'check' | 'found';
 
@@ -100,20 +91,18 @@ function watched<T>(control: FormControl<T>): Signal<T> {
     KeelFindingsComponent,
     KubeChecksComponent,
     KubeCommandComponent,
+    KubeContextsComponent,
+    KubeManifestComponent,
+    KubeSecretComponent,
     PhxBannerComponent,
     PhxButtonComponent,
     PhxCheckboxComponent,
-    PhxCodeEditorComponent,
-    PhxErrorComponent,
     PhxFieldErrorComponent,
     PhxFormRowComponent,
     PhxFormSectionComponent,
     PhxFormSheetComponent,
     PhxInputComponent,
     PhxPanelComponent,
-    PhxPasswordComponent,
-    PhxRadioComponent,
-    PhxRadioGroupComponent,
     PhxSwitcherComponent,
     PhxTagsFieldComponent,
     PhxTextButtonComponent,
@@ -215,43 +204,12 @@ function watched<T>(control: FormControl<T>): Signal<T> {
           >
             <phx-form-row [label]="t(keys.file)" data-field="manifest">
               <div class="cell">
-                <div class="stack">
-                  @if (manifestMessage(); as message) {
-                    <phx-error [text]="message" [retryLabel]="t(retry)" (retry)="loadManifest()" />
-                  }
-                  @defer (on immediate) {
-                    <phx-code-editor
-                      class="manifest"
-                      readonly
-                      language="yaml"
-                      [label]="t(keys.file)"
-                      [height]="height"
-                      [formControl]="manifest"
-                    />
-                  }
-                  <div class="buttons">
-                    <button
-                      phxButton
-                      type="button"
-                      icon="copy"
-                      class="copy"
-                      [disabled]="!manifestFresh()"
-                      (click)="copy()"
-                    >
-                      {{ t(keys.copy) }}
-                    </button>
-                    <button
-                      phxButton
-                      type="button"
-                      icon="download"
-                      class="download"
-                      [disabled]="!manifestFresh()"
-                      (click)="download()"
-                    >
-                      {{ t(keys.download) }}
-                    </button>
-                  </div>
-                </div>
+                <keel-kube-manifest
+                  [control]="manifest"
+                  [fresh]="manifestFresh()"
+                  [message]="manifestMessage()"
+                  (retried)="loadManifest()"
+                />
                 <p class="help">{{ t(keys.fileHint) }}</p>
               </div>
             </phx-form-row>
@@ -285,15 +243,10 @@ function watched<T>(control: FormControl<T>): Signal<T> {
             </phx-form-row>
             <phx-form-row [label]="t(keys.answer)" required data-field="answer">
               <div class="cell">
-                <phx-password
-                  class="answer"
-                  [formControl]="answer"
-                  required
-                  autocomplete="off"
+                <keel-kube-secret
+                  kind="answer"
+                  [control]="answer"
                   [error]="errors().answer ?? null"
-                  (paste)="paste($event, answer)"
-                  (drop)="drop($event, answer)"
-                  width="full"
                 />
                 <p class="help">{{ t(keys.answerHint) }}</p>
               </div>
@@ -303,69 +256,25 @@ function watched<T>(control: FormControl<T>): Signal<T> {
           <div class="file">
             <phx-form-row [label]="t(keys.kubeconfig)" required data-field="kubeconfig">
               <div class="cell">
-                <div class="stack">
-                  <phx-password
-                    class="kubeconfig"
-                    [formControl]="kubeconfig"
-                    required
-                    autocomplete="off"
-                    [error]="errors().kubeconfig ?? null"
-                    (paste)="paste($event, kubeconfig)"
-                    (drop)="drop($event, kubeconfig)"
-                    width="full"
-                  />
-                  <div class="buttons">
-                    <input
-                      #picker
-                      class="picker"
-                      type="file"
-                      tabindex="-1"
-                      aria-hidden="true"
-                      (change)="pickFile($event)"
-                    />
-                    <button
-                      phxButton
-                      type="button"
-                      icon="upload"
-                      class="choose"
-                      (click)="picker.click()"
-                    >
-                      {{ t(keys.chooseFile) }}
-                    </button>
-                  </div>
-                </div>
+                <keel-kube-secret
+                  kind="kubeconfig"
+                  [control]="kubeconfig"
+                  [error]="errors().kubeconfig ?? null"
+                  [choose]="t(keys.chooseFile)"
+                  (picked)="pickFile($event)"
+                />
                 <p class="help">{{ t(keys.kubeconfigHint) }}</p>
               </div>
             </phx-form-row>
             @if (listed().length) {
               <phx-form-row [label]="t(keys.context)" data-field="context">
                 <div class="cell">
-                  <div class="stack">
-                    <phx-radio-group [formControl]="context" [label]="t(keys.context)">
-                      @for (row of listed(); track row.name; let index = $index) {
-                        <div class="context" [attr.data-context]="row.name">
-                          <phx-radio
-                            [value]="row.name"
-                            [label]="row.name"
-                            [disabled]="row.reasons.length > 0"
-                            [describedBy]="
-                              row.reasons.length ? 'kube-context-reasons-' + index : null
-                            "
-                          />
-                          @if (row.reasons.length) {
-                            <ul class="reasons" [id]="'kube-context-reasons-' + index">
-                              @for (reason of row.reasons; track reason) {
-                                <li>{{ t(reason) }}</li>
-                              }
-                            </ul>
-                          }
-                        </div>
-                      }
-                    </phx-radio-group>
-                    @if (errors().context; as error) {
-                      <phx-field-error [text]="error" />
-                    }
-                  </div>
+                  <keel-kube-contexts
+                    [control]="context"
+                    [rows]="listed()"
+                    [label]="t(keys.context)"
+                    [error]="errors().context ?? null"
+                  />
                   @if (mustChoose()) {
                     <p class="help">{{ t(choice) }}</p>
                   }
@@ -453,6 +362,7 @@ function watched<T>(control: FormControl<T>): Signal<T> {
       </phx-panel>
     </div>
   `,
+  styleUrls: ['../shared/form.css'],
   styles: `
     :host {
       display: flex;
@@ -465,12 +375,6 @@ function watched<T>(control: FormControl<T>): Signal<T> {
       flex: 0 0 auto;
       max-height: none;
     }
-    .sheet {
-      display: flex;
-      flex-direction: column;
-      gap: var(--phx-form-row-gap, 28px);
-      container: kube-connect / inline-size;
-    }
     .sheet phx-form-section,
     .file {
       padding-top: 20px;
@@ -480,72 +384,6 @@ function watched<T>(control: FormControl<T>): Signal<T> {
       display: flex;
       flex-direction: column;
       gap: var(--phx-form-row-gap, 28px);
-    }
-    phx-form-section ::ng-deep .header {
-      gap: 12px;
-      height: auto;
-      padding: 0;
-      background-color: transparent;
-      border-radius: var(--phx-radius-small);
-    }
-    phx-form-section ::ng-deep .header:hover,
-    phx-form-section ::ng-deep .header:focus-visible {
-      background-color: transparent;
-    }
-    phx-form-section ::ng-deep .title {
-      font: var(--phx-heading-18);
-    }
-    phx-form-section ::ng-deep .chevron {
-      order: -1;
-    }
-    .cell {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      align-self: stretch;
-      width: 100%;
-      min-width: 0;
-    }
-    .stack {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      min-width: 0;
-    }
-    .address {
-      margin: 0;
-      padding-top: calc((var(--phx-control-height) - 18px) / 2);
-      font: var(--phx-text-14);
-      overflow-wrap: anywhere;
-    }
-    .toggle {
-      padding-block: calc((var(--phx-control-height) - 20px) / 2);
-    }
-    .help {
-      margin: 0;
-      font: var(--phx-text-14);
-      color: var(--phx-ink-muted);
-      overflow-wrap: anywhere;
-    }
-    .buttons {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-    .picker {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip: rect(0, 0, 0, 0);
-      opacity: 0;
-    }
-    .reasons {
-      margin: 4px 0 0;
-      padding-left: 28px;
-      font: var(--phx-text-14);
-      color: var(--phx-ink-muted);
-      list-style: none;
     }
     .outcome {
       display: grid;
@@ -579,17 +417,6 @@ function watched<T>(control: FormControl<T>): Signal<T> {
     .later {
       margin-top: 12px;
     }
-    @container kube-connect (min-width: 880px) {
-      .cell {
-        display: grid;
-        grid-template-columns: minmax(0, 440px) minmax(0, 1fr);
-        column-gap: 16px;
-        align-items: start;
-      }
-      .cell .help {
-        padding-top: calc((var(--phx-control-height) - 18px) / 2);
-      }
-    }
     @media (max-width: 960px) {
       .outcome {
         grid-template-columns: minmax(0, 1fr);
@@ -608,9 +435,7 @@ function watched<T>(control: FormControl<T>): Signal<T> {
 })
 export class KubeClusterConnectComponent {
   readonly keys = KEYS;
-  readonly retry = RETRY_KEY;
   readonly choice = CHOICE_ERROR;
-  readonly height = EDITOR_HEIGHT;
   readonly nameMax = NAME_MAX;
 
   readonly name = textControl();
@@ -630,8 +455,6 @@ export class KubeClusterConnectComponent {
   private readonly i18n = inject(KeelI18n);
   private readonly toasts = inject(PhxToastService);
   private readonly navigation = inject(KeelNavigation);
-  private readonly clipboard = inject(Clipboard);
-  private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly destroyRef = inject(DestroyRef);
@@ -655,9 +478,16 @@ export class KubeClusterConnectComponent {
   private readonly heldConnecting = signal(false);
   private readonly folded = signal<Partial<Record<Section, boolean>>>({});
 
+  private readonly files = new KubeFileIntake(
+    (text) => {
+      this.heldRefusal.set(NO_REFUSAL);
+      this.kubeconfig.setValue(text);
+    },
+    (key) => this.refuseFile(key),
+  );
+
   private manifestSequence = 0;
   private checkSequence = 0;
-  private fileSequence = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private idempotencyKey: string | null = null;
   private gone = false;
@@ -727,14 +557,7 @@ export class KubeClusterConnectComponent {
   });
   readonly errors = computed<Partial<Record<Place, string>>>(() => {
     const placed = { ...this.manifestError().placed, ...this.refusal().placed };
-    const texts: Partial<Record<Place, string>> = {};
-    for (const place of PLACES) {
-      const finding = placed[place];
-      if (finding !== undefined) {
-        texts[place] = this.t(finding.key ?? finding.code ?? '', finding.params);
-      }
-    }
-    return texts;
+    return placedTexts(placed, PLACES, (key, params) => this.t(key, params));
   });
   readonly ways = computed<PhxSwitcherOption<Way>[]>(() => [
     { value: 'account', label: this.t(KEYS.wayAccount) },
@@ -762,7 +585,7 @@ export class KubeClusterConnectComponent {
       .pipe(takeUntilDestroyed())
       .subscribe(() => this.dropCheck());
     this.kubeconfig.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
-      this.fileSequence += 1;
+      this.files.forget();
       this.contexts.set(null);
       this.context.setValue('');
       this.dropCheck();
@@ -881,57 +704,8 @@ export class KubeClusterConnectComponent {
     this.navigation.leave();
   }
 
-  paste(event: ClipboardEvent, control: FormControl<string>): void {
-    this.take(event, event.clipboardData, control);
-  }
-
-  drop(event: DragEvent, control: FormControl<string>): void {
-    this.take(event, event.dataTransfer, control);
-  }
-
-  async pickFile(event: Event): Promise<void> {
-    const input = event.target as HTMLInputElement;
-    const file = input.files?.[0];
-    input.value = '';
-    if (file === undefined) {
-      return;
-    }
-    if (file.size > DOCUMENT_MAX) {
-      this.refuseFile(FILE_TOO_LARGE_ERROR);
-      return;
-    }
-    const sequence = ++this.fileSequence;
-    try {
-      const text = await readText(file);
-      if (!this.gone && sequence === this.fileSequence) {
-        this.heldRefusal.set(NO_REFUSAL);
-        this.kubeconfig.setValue(text);
-      }
-    } catch {
-      this.refuseFile(FILE_UNREADABLE_ERROR);
-    }
-  }
-
-  copy(): void {
-    if (this.clipboard.copy(this.manifest.value)) {
-      this.toasts.success(this.t(KEYS.copied));
-    } else {
-      this.toasts.danger(this.t(KEYS.copyFailed));
-    }
-  }
-
-  download(): void {
-    const blob = new Blob([this.manifest.value], { type: 'application/yaml' });
-    saveFile({ blob, filename: MANIFEST_FILE }, this.document);
-  }
-
-  private take(event: Event, data: DataTransfer | null, control: FormControl<string>): void {
-    const text = data?.getData('text/plain');
-    if (!text) {
-      return;
-    }
-    event.preventDefault();
-    control.setValue(text);
+  pickFile(event: Event): Promise<void> {
+    return this.files.pick(event);
   }
 
   private grantParams(): Grant {
@@ -976,20 +750,9 @@ export class KubeClusterConnectComponent {
     this.heldRefusal.set(refusal);
     this.folded.set({});
     const first = PLACES.find((place) => refusal.placed[place] !== undefined);
-    afterNextRender(
-      () => {
-        const root = this.element.nativeElement;
-        if (first === undefined) {
-          root.querySelector('keel-findings')?.scrollIntoView({ block: 'nearest' });
-          return;
-        }
-        root
-          .querySelector(`[data-field="${first}"]`)
-          ?.querySelector<HTMLElement>('input:not([type="file"]), textarea')
-          ?.focus();
-      },
-      { injector: this.injector },
-    );
+    afterNextRender(() => revealRefusal(this.element.nativeElement, first), {
+      injector: this.injector,
+    });
   }
 
   private dropCheck(): void {
@@ -1017,7 +780,7 @@ export class KubeClusterConnectComponent {
   }
 
   private wipe(): void {
-    this.fileSequence += 1;
+    this.files.forget();
     this.answer.setValue('');
     this.kubeconfig.setValue('');
     this.context.setValue('');

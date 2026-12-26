@@ -120,6 +120,9 @@
       "namespace",
       "image"
     ],
+    "scope": [
+      "cluster"
+    ],
     "columns": [
       {
         "key": "name",

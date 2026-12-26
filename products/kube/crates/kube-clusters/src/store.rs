@@ -8,6 +8,7 @@ use keel::sdk::sea_orm::{
     QueryFilter, Set, TransactionTrait,
 };
 
+use crate::load::{self, Shares};
 use crate::poll::{Failure, Reading};
 use crate::{cluster, snapshot, workload};
 
@@ -18,10 +19,19 @@ const VIEW: &str = "view";
 const BATCH: usize = 500;
 const MISSING: &str = "keel.error.service_missing";
 
-#[derive(Default)]
 pub(crate) struct Changed {
     pub cluster: bool,
     pub workloads: bool,
+}
+
+impl Changed {
+    pub(crate) fn any(&self) -> bool {
+        self.cluster || self.workloads
+    }
+
+    pub(crate) fn told(&self) -> Value {
+        json!({ "cluster": self.cluster, "workloads": self.workloads })
+    }
 }
 
 pub(crate) async fn write(
@@ -29,14 +39,14 @@ pub(crate) async fn write(
     polled: &cluster::Model,
     outcome: std::result::Result<Reading, Failure>,
     now: DateTime<Utc>,
-) -> Result<Changed> {
+) -> Result<Option<Changed>> {
     let tx = db
         .connection()
         .ok_or_else(|| KeelError::internal(MISSING).param("service", "database"))?
         .begin()
         .await?;
     let Some(before) = snapshot::locked(&tx, polled).await? else {
-        return Ok(Changed::default());
+        return Ok(None);
     };
     let removed = forget_outside(&tx, &before).await?;
     let mut after = before.clone();
@@ -55,6 +65,7 @@ pub(crate) async fn write(
             after.memory_total = nodes.and_then(|nodes| nodes.memory);
             after.cpu_used = usage.map(|usage| usage.cpu);
             after.memory_used = usage.map(|usage| usage.memory);
+            load::record(&tx, &before.id, Shares::of(&after), now).await?;
             stored
         }
         Err(failure) => {
@@ -72,6 +83,7 @@ pub(crate) async fn write(
         after.cpu_used = None;
         after.memory_used = None;
     }
+    load::forget_old(&tx, &before.id, now).await?;
     after.problems = problems(&tx, &after).await?;
     let changed = Changed {
         cluster: shown(&before) != shown(&after),
@@ -93,7 +105,7 @@ pub(crate) async fn write(
         row.update(&tx).await?;
     }
     tx.commit().await?;
-    Ok(changed)
+    Ok(Some(changed))
 }
 
 async fn forget_outside<C: ConnectionTrait>(tx: &C, row: &cluster::Model) -> Result<bool> {

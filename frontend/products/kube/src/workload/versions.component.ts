@@ -56,7 +56,7 @@ import { KEYS, type VersionView } from './workload';
       <p class="none">{{ t(keys.noVersions) }}</p>
     }
   `,
-  styleUrl: './table.css',
+  styleUrl: '../shared/table.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class KubeVersionsComponent {

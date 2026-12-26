@@ -160,7 +160,20 @@ pub(crate) fn seal(credential: &Credential, cipher: &dyn SecretCipher) -> Result
     cipher.seal(plain.expose())
 }
 
-fn unseal(row: &cluster::Model, cipher: &dyn SecretCipher) -> Result<Credential, Refused> {
+pub(crate) fn authority(row: &cluster::Model) -> Result<Authority, Refused> {
+    Authority::from_pem(&row.authority).map_err(|_| Refused::Stored)
+}
+
+pub(crate) fn same_authority(row: &cluster::Model, given: &Authority) -> Option<Authority> {
+    authority(row)
+        .ok()
+        .filter(|stored| stored.holds_the_same(given))
+}
+
+pub(crate) fn unseal(
+    row: &cluster::Model,
+    cipher: &dyn SecretCipher,
+) -> Result<Credential, Refused> {
     let sealed = row.credential_sealed.as_deref().ok_or(Refused::Keyless)?;
     let plain = cipher
         .open(sealed)
@@ -182,7 +195,7 @@ pub(crate) async fn client(
     panel: Option<&Address>,
 ) -> Result<Client, Refused> {
     let address = Address::parse(&row.server).map_err(|_| Refused::Stored)?;
-    let authority = Authority::from_pem(&row.authority).map_err(|_| Refused::Stored)?;
+    let authority = authority(row)?;
     let credential = unseal(row, cipher)?;
     let server = address::verify(&address, panel)
         .await

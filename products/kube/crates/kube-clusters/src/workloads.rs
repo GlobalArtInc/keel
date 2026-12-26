@@ -5,6 +5,7 @@ use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use keel::sdk::system::Texts;
 
+use crate::api::{CLUSTER_PARAM, scoped_cluster};
 use crate::workload;
 use crate::workload_actions::{RESTART, SCALE};
 
@@ -52,6 +53,9 @@ impl ListSource for Workloads {
             .any(|filter| filter.key == NAMESPACE)
         {
             select = select.filter(workload::Column::System.eq(false));
+        }
+        if let Some(cluster) = scoped_cluster(&call.params().scope) {
+            select = select.filter(workload::Column::ClusterId.eq(cluster));
         }
         let page = fetch_page(select, call, spec).await?;
         let texts = call.require::<dyn Texts>()?;
@@ -113,6 +117,7 @@ pub(crate) fn list() -> FunctionDef {
         .access(Level::Admin, READ)
         .unowned()
         .ui(List::new("kube.workload.list.title")
+            .scope([CLUSTER_PARAM])
             .search(["name", "namespace", "image"])
             .column(
                 Column::new("name", ColumnType::Link)
@@ -192,6 +197,9 @@ pub(crate) fn namespaces() -> FunctionDef {
                 .select_only()
                 .column(workload::Column::Namespace)
                 .distinct();
+            if let Some(cluster) = scoped_cluster(&query.scope) {
+                select = select.filter(workload::Column::ClusterId.eq(cluster));
+            }
             let limit = if query.values.is_empty() {
                 if !query.search.is_empty() {
                     let pattern = format!("%{}%", escape_like(&query.search));

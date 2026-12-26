@@ -7,6 +7,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Datelike, Utc};
 use keel::sdk::serde_json;
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
 use rustls::crypto::ring::default_provider;
@@ -27,15 +28,26 @@ pub(crate) struct Pair {
 
 impl Authority {
     pub(crate) fn new() -> Self {
+        Self::of(CertificateParams::new(Vec::new()).expect("parameters"))
+    }
+
+    pub(crate) fn ending(at: DateTime<Utc>) -> Self {
+        let part = |number: u32| u8::try_from(number).expect("a month or a day");
         let mut params = CertificateParams::new(Vec::new()).expect("parameters");
+        params.not_after = rcgen::date_time_ymd(at.year(), part(at.month()), part(at.day()));
+        Self::of(params)
+    }
+
+    fn of(mut params: CertificateParams) -> Self {
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         let key = KeyPair::generate().expect("a key");
         Self(CertifiedIssuer::self_signed(params, key).expect("an authority"))
     }
 
-    pub(crate) fn issue(&self, name: &str) -> Pair {
+    pub(crate) fn issue(&self, names: &[&str]) -> Pair {
         let key = KeyPair::generate().expect("a key");
-        let certificate = CertificateParams::new(vec![name.to_owned()])
+        let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+        let certificate = CertificateParams::new(names)
             .expect("parameters")
             .signed_by(&key, &self.0)
             .expect("a certificate");
@@ -86,14 +98,21 @@ type Handler = dyn Fn(&Seen) -> Answer + Send + Sync;
 
 pub(crate) struct Fake {
     pub address: String,
-    pub authority: Authority,
+    pub authority: Arc<Authority>,
     seen: Arc<Mutex<Vec<Seen>>>,
 }
 
 impl Fake {
     pub(crate) fn start(handler: impl Fn(&Seen) -> Answer + Send + Sync + 'static) -> Self {
-        let authority = Authority::new();
-        let pair = authority.issue("127.0.0.1");
+        Self::under(&Arc::new(Authority::new()), &["127.0.0.1"], handler)
+    }
+
+    pub(crate) fn under(
+        authority: &Arc<Authority>,
+        names: &[&str],
+        handler: impl Fn(&Seen) -> Answer + Send + Sync + 'static,
+    ) -> Self {
+        let pair = authority.issue(names);
         let provider = Arc::new(default_provider());
         let mut roots = RootCertStore::empty();
         roots.add(authority.0.der().clone()).expect("a root");
@@ -129,7 +148,7 @@ impl Fake {
         });
         Self {
             address,
-            authority,
+            authority: Arc::clone(authority),
             seen,
         }
     }

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use futures::{StreamExt, TryStreamExt};
@@ -105,6 +106,72 @@ async fn missing_metrics_are_none_and_forbidden_ones_an_error() {
         .unwrap()
         .unwrap();
     assert_eq!((usage[0].cpu, usage[0].memory), (0.75, 128 << 20));
+}
+
+#[tokio::test]
+async fn running_pods_are_counted_by_node_and_a_lost_node_says_since_when() {
+    let pod = |node: &str, phase: &str| json!({ "metadata": { "name": "p" }, "spec": { "nodeName": node }, "status": { "phase": phase } });
+    let pods = json!([
+        pod("one", "Running"),
+        pod("two", "Running"),
+        pod("one", "Running"),
+        pod("one", "Succeeded"),
+    ]);
+    let node = |name: &str, ready: &str| {
+        json!({ "metadata": { "name": name }, "status": { "conditions": [
+            { "type": "Ready", "status": ready, "lastTransitionTime": "2026-12-25T15:20:00Z" },
+        ] } })
+    };
+    let nodes = json!([node("one", "True"), node("two", "Unknown")]);
+    let cluster = Cluster::start(move |seen| match path(seen) {
+        "/api/v1/pods" => list(&pods),
+        "/api/v1/nodes" => list(&nodes),
+        _ => missing(),
+    });
+    let client = cluster.client();
+    let found = client.running_pods().await.unwrap();
+    assert_eq!(found.total, 3);
+    assert_eq!(
+        found.by_node,
+        BTreeMap::from([("one".to_owned(), 2), ("two".to_owned(), 1)])
+    );
+    assert_eq!(
+        cluster.seen()[0].target,
+        "/api/v1/pods?fieldSelector=status.phase%3DRunning&limit=500"
+    );
+    let lost: chrono::DateTime<chrono::Utc> = "2026-12-25T15:20:00Z".parse().unwrap();
+    let since: Vec<_> = client
+        .nodes()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|node| node.unready_since)
+        .collect();
+    assert_eq!(since, [None, Some(lost)]);
+}
+
+#[tokio::test]
+async fn recent_events_come_newest_first_and_name_the_namespace_of_their_object() {
+    let event = |name: &str, namespace: &str, at: &str| {
+        json!({
+            "metadata": { "name": name, "namespace": "default" },
+            "involvedObject": { "kind": "Pod", "name": name, "namespace": namespace },
+            "lastTimestamp": at,
+        })
+    };
+    let events = json!([
+        event("old", "shop", "2026-12-25T15:20:00Z"),
+        event("new", "", "2026-12-25T17:36:00Z"),
+    ]);
+    let cluster = Cluster::start(move |_| list(&events));
+    let scope = Scope::Named([shop()].into());
+    let found = cluster.client().recent_events(&scope).await.unwrap();
+    let shown: Vec<_> = found
+        .iter()
+        .map(|event| (event.name.as_str(), event.namespace.as_deref()))
+        .collect();
+    assert_eq!(shown, [("new", None), ("old", Some("shop"))]);
+    assert_eq!(path(&cluster.seen()[0]), "/api/v1/namespaces/shop/events");
 }
 
 #[tokio::test]

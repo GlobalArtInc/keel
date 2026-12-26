@@ -12,6 +12,6 @@ repository.workspace = true
 [dependencies]
 keel = { workspace = true }
 keel-kube-client = { workspace = true }
-keel-system = { workspace = true, features = ["cron"] }
+keel-system = { workspace = true, features = ["audit", "cron"] }
 sha2 = { workspace = true }
 tracing = { workspace = true }

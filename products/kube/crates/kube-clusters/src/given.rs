@@ -2,13 +2,15 @@ use std::collections::BTreeSet;
 
 use keel::prelude::*;
 use keel::sdk::schemars::schema_for;
+use keel::sdk::system::SecretCipher;
 use keel_kube_client::kubeconfig::{self, Context as FileContext};
 use keel_kube_client::{
-    Authority, Client, Credential, Error, Namespace, Pinned, Scope, Server, account,
+    Authority, Client, Credential, Error, Names, Namespace, Pinned, Scope, Server, account,
 };
 
-use crate::access::{Granted, Rights};
+use crate::access::{self, Granted, Rights};
 use crate::address::Address;
+use crate::cluster;
 
 const SERVER_MAX: usize = 300;
 const CONTEXT_MAX: usize = 253;
@@ -21,7 +23,14 @@ const ERROR_CONTEXT: &str = "kube.cluster.error.context";
 const ERROR_CHOICE: &str = "kube.cluster.error.choice";
 const ERROR_DIFFERS: &str = "kube.cluster.error.server_differs";
 const ERROR_WHOLE: &str = "kube.cluster.error.whole";
-const SERVER: &str = "server";
+const ERROR_AUTHORITY: &str = "kube.cluster.error.certificate.authority";
+const ERROR_NEW_KEY: &str = "kube.cluster.error.new_key";
+const ERROR_BUNDLE: &str = "kube.cluster.error.bundle";
+const ERROR_ANOTHER: &str = "kube.cluster.error.another_authority";
+const ERROR_UNCHOSEN: &str = "kube.cluster.error.unchosen";
+pub(crate) const SERVER: &str = "server";
+const CERTIFICATE: &str = "certificate";
+const KEY: &str = "key";
 const ANSWER: &str = "answer";
 const KUBECONFIG: &str = "kubeconfig";
 const CONTEXT: &str = "context";
@@ -102,6 +111,49 @@ pub(crate) struct Key {
     context: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ClusterKeeping",
+    rename_all = "lowercase"
+)]
+pub(crate) enum Keeping {
+    #[default]
+    Keep,
+    New,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
+pub(crate) struct Draft {
+    #[serde(default)]
+    #[schemars(extend("x-ui" = json!({ "control": "switcher" })))]
+    authority: Keeping,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "textarea", "help": "kube.cluster.help.certificate" }), "maxLength" = DOCUMENT_MAX))]
+    certificate: Option<Secret>,
+    #[serde(default)]
+    #[schemars(extend("x-ui" = json!({ "control": "switcher", "help": "kube.cluster.help.key" })))]
+    key: Keeping,
+    #[serde(flatten)]
+    given: Key,
+    #[serde(flatten)]
+    wanted: Rewanted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Fields {
+    pub key: &'static str,
+    pub authority: &'static str,
+}
+
+struct Kept {
+    address: Address,
+    moved: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
 #[schemars(
@@ -122,6 +174,7 @@ pub(crate) struct Place {
     pub authority: Authority,
     pub credential: Credential,
     pub own_account: bool,
+    pub names: Names,
 }
 
 pub(crate) struct Read {
@@ -179,13 +232,26 @@ impl Key {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        typed(self.answer.as_ref()).is_none() && typed(self.kubeconfig.as_ref()).is_none()
+        self.pasted().is_none()
     }
 
-    pub(crate) fn field(&self) -> &'static str {
-        match self.way {
-            Way::Account => ANSWER,
-            Way::Kubeconfig => KUBECONFIG,
+    fn pasted(&self) -> Option<&'static str> {
+        [
+            (ANSWER, self.answer.as_ref()),
+            (KUBECONFIG, self.kubeconfig.as_ref()),
+        ]
+        .into_iter()
+        .find(|(_, secret)| typed(*secret).is_some())
+        .map(|(field, _)| field)
+    }
+
+    pub(crate) fn fields(&self) -> Fields {
+        Fields {
+            key: match self.way {
+                Way::Account => ANSWER,
+                Way::Kubeconfig => KUBECONFIG,
+            },
+            authority: SERVER,
         }
     }
 
@@ -216,6 +282,7 @@ impl Key {
                         authority: answer.authority,
                         credential: answer.credential,
                         own_account: answer.of_manifest,
+                        names: Names::Address,
                     }),
                 })
             }
@@ -230,6 +297,7 @@ impl Key {
                         authority: connection.authority,
                         credential: connection.credential,
                         own_account: false,
+                        names: Names::Address,
                     }),
                     Some(Err(_)) | None => None,
                 };
@@ -242,7 +310,10 @@ impl Key {
     }
 
     pub(crate) fn place(&self) -> Result<Place> {
-        let Read { contexts, place } = self.read()?;
+        self.settled(self.read()?)
+    }
+
+    fn settled(&self, Read { contexts, place }: Read) -> Result<Place> {
         place.ok_or_else(|| {
             let refused = match (self.context(), contexts.as_slice()) {
                 (Some(name), rows) => rows.iter().find(|row| row.name == name),
@@ -267,6 +338,109 @@ impl Key {
                 .ok_or_else(|| KeelError::validation(ERROR_CONTEXT).field(CONTEXT)),
             None if contexts.len() == 1 => Ok(contexts.pop()),
             None => Ok(None),
+        }
+    }
+}
+
+impl Draft {
+    pub(crate) fn granted(&self) -> Result<Granted> {
+        self.wanted.granted()
+    }
+
+    pub(crate) fn fields(&self) -> Fields {
+        let given = self.given.fields();
+        match (self.key, self.authority) {
+            (Keeping::Keep, _) => Fields { key: KEY, ..given },
+            (Keeping::New, Keeping::Keep) => given,
+            (Keeping::New, Keeping::New) => Fields {
+                authority: CERTIFICATE,
+                ..given
+            },
+        }
+    }
+
+    pub(crate) fn touches(&self, current: &cluster::Model) -> Result<bool> {
+        match self.key {
+            Keeping::New => Ok(true),
+            Keeping::Keep => Ok(self.kept(current)?.moved),
+        }
+    }
+
+    pub(crate) fn read(&self, current: &cluster::Model, cipher: &dyn SecretCipher) -> Result<Read> {
+        if self.key == Keeping::Keep {
+            let kept = self.kept(current)?;
+            let names = if kept.moved {
+                Names::AddressAndKubernetes
+            } else {
+                Names::Address
+            };
+            return Ok(Read {
+                contexts: Vec::new(),
+                place: Some(Place {
+                    address: kept.address,
+                    authority: access::authority(current)?,
+                    credential: access::unseal(current, cipher)?,
+                    own_account: current.own_account,
+                    names,
+                }),
+            });
+        }
+        let pasted = self.certificate()?;
+        let Read { contexts, place } = self.given.read()?;
+        let place = match place {
+            Some(place) => {
+                let authority = match pasted {
+                    Some(pasted) => access::same_authority(current, &pasted).unwrap_or(pasted),
+                    None => access::same_authority(current, &place.authority)
+                        .ok_or_else(|| KeelError::validation(ERROR_ANOTHER).field(CERTIFICATE))?,
+                };
+                Some(Place { authority, ..place })
+            }
+            None => None,
+        };
+        Ok(Read { contexts, place })
+    }
+
+    pub(crate) fn place(
+        &self,
+        current: &cluster::Model,
+        cipher: &dyn SecretCipher,
+    ) -> Result<Place> {
+        self.given.settled(self.read(current, cipher)?)
+    }
+
+    pub(crate) fn renews_the_key(&self) -> bool {
+        self.key == Keeping::New
+    }
+
+    fn kept(&self, current: &cluster::Model) -> Result<Kept> {
+        if let Some(field) = self.given.pasted() {
+            return Err(KeelError::validation(ERROR_UNCHOSEN).field(field));
+        }
+        let address = self.given.address(None)?;
+        let another = self
+            .certificate()?
+            .is_some_and(|pasted| access::same_authority(current, &pasted).is_none());
+        if another {
+            return Err(KeelError::validation(ERROR_NEW_KEY).field(KEY));
+        }
+        let moved = address.as_str() != current.server;
+        if moved && !access::authority(current)?.is_single() {
+            return Err(KeelError::validation(ERROR_BUNDLE).field(SERVER));
+        }
+        Ok(Kept { address, moved })
+    }
+
+    fn certificate(&self) -> Result<Option<Authority>> {
+        match (self.authority, typed(self.certificate.as_ref())) {
+            (Keeping::Keep, None) => Ok(None),
+            (Keeping::Keep, Some(_)) => {
+                Err(KeelError::validation(ERROR_UNCHOSEN).field(CERTIFICATE))
+            }
+            (Keeping::New, None) => Err(missing(CERTIFICATE)),
+            (Keeping::New, Some(text)) => Authority::from_pem(text)
+                .map(Some)
+                .map_err(|_| KeelError::validation(ERROR_AUTHORITY).field(CERTIFICATE)),
         }
     }
 }
@@ -298,7 +472,7 @@ impl Place {
     }
 
     pub(crate) fn client(self, server: Pinned) -> Result<Client, Error> {
-        Client::new(server, &self.authority, self.credential)
+        Client::named(server, &self.authority, self.credential, self.names)
     }
 }
 
@@ -397,6 +571,7 @@ mod tests {
         let certificates = [
             CertificateFault::UnknownIssuer,
             CertificateFault::WrongName,
+            CertificateFault::NotKubernetes,
             CertificateFault::Expired,
             CertificateFault::NotYetValid,
             CertificateFault::Unacceptable,

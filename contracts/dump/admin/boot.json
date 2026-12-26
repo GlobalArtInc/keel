@@ -180,19 +180,37 @@
         {
           "path": "kube/resources",
           "label": "kube.menu.title",
-          "func": "kube.cluster.list",
-          "kind": "list",
+          "func": "kube.cluster.overview",
+          "kind": "get",
           "icon": "cloud",
           "order": 10,
           "own_menu": true,
+          "switcher": {
+            "label": "kube.menu.cluster",
+            "func": "kube.cluster.options",
+            "param": "cluster",
+            "all": {
+              "func": "kube.cluster.list",
+              "label": "kube.menu.all_clusters"
+            },
+            "edit": {
+              "func": "kube.cluster.edit",
+              "label": "kube.menu.edit_cluster"
+            },
+            "create": {
+              "func": "kube.cluster.create",
+              "label": "kube.menu.connect_cluster"
+            }
+          },
           "children": [
             {
-              "path": "kube/resources/clusters",
-              "label": "kube.cluster.list.title",
-              "func": "kube.cluster.list",
-              "kind": "list",
-              "icon": "cloud",
-              "order": 10
+              "path": "kube/resources/overview",
+              "label": "kube.menu.overview",
+              "func": "kube.cluster.overview",
+              "kind": "get",
+              "icon": "layout-dashboard",
+              "order": 10,
+              "scoped": true
             },
             {
               "path": "kube/resources/workloads",
@@ -200,7 +218,8 @@
               "func": "kube.workload.list",
               "kind": "list",
               "icon": "boxes",
-              "order": 20
+              "order": 50,
+              "scoped": true
             },
             {
               "path": "kube/resources/releases",
@@ -208,7 +227,8 @@
               "func": "kube.release.list",
               "kind": "list",
               "icon": "package",
-              "order": 60
+              "order": 60,
+              "scoped": true
             }
           ]
         }

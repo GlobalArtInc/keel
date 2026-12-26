@@ -4,7 +4,7 @@ import { ReactiveFormsModule, type FormControl } from '@angular/forms';
 import { KeelDates, KeelI18n } from '@globalart/keel/client';
 import { PhxButtonComponent, PhxNumberFieldComponent } from '@globalart/phoenix-ui';
 import { startWith, switchMap } from 'rxjs';
-import { KubeCardComponent } from './card.component';
+import { KubeCardComponent } from '../shared/card.component';
 import { KubeEventsComponent } from './events.component';
 import {
   duration,
@@ -169,21 +169,6 @@ let fields = 0;
       display: block;
       container: kube-overview / inline-size;
     }
-    .columns {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 16px;
-      align-items: start;
-    }
-    .column {
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-      min-width: 0;
-    }
-    .column:only-child {
-      grid-column: 1 / -1;
-    }
     strong {
       font-weight: 600;
     }
@@ -210,41 +195,6 @@ let fields = 0;
       clip: rect(0, 0, 0, 0);
       white-space: nowrap;
     }
-    .facts {
-      display: grid;
-      align-self: stretch;
-      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-      margin: 0;
-    }
-    .facts dt,
-    .facts dd {
-      display: flex;
-      flex-direction: column;
-      margin: 0;
-      padding: 10px 12px 10px 0;
-      border-bottom: 1px solid var(--phx-line);
-    }
-    .facts dt {
-      color: var(--phx-ink-muted);
-    }
-    .facts dt:last-of-type,
-    .facts dd:last-of-type {
-      border-bottom: 0;
-    }
-    .state::before {
-      display: inline-block;
-      width: 8px;
-      height: 8px;
-      margin-right: 8px;
-      content: '';
-      border-radius: var(--phx-radius-full);
-    }
-    .state[data-tone='success']::before {
-      background-color: var(--phx-success);
-    }
-    .state[data-tone='danger']::before {
-      background-color: var(--phx-danger);
-    }
     .link {
       padding: 0;
       font: inherit;
@@ -256,12 +206,8 @@ let fields = 0;
     .link:focus-visible {
       outline: var(--phx-focus-ring);
     }
-    @container kube-overview (max-width: 760px) {
-      .columns {
-        grid-template-columns: minmax(0, 1fr);
-      }
-    }
   `,
+  styleUrls: ['../shared/columns.css', '../shared/facts.css'],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class KubeOverviewComponent {
