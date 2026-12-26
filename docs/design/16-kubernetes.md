@@ -451,9 +451,9 @@ own list.
 Events are read whole, 20 000 at most, and the newest come first. The time is `lastTimestamp`, then
 `series.lastObservedTime`, then `eventTime`. The message is one line of at most 512 characters. An
 event about a Secret is shown only when the switch of section 3 is on and only in the namespaces it
-covers. The row leads to its object when the kind is in the catalog; a Secret has no page. In a list
-that was cut the newest events may be among those left out, because the cluster gives them by name;
-the list says so.
+covers. An event about a namespace is shown only when that namespace is read. The row leads to its
+object when the kind is in the catalog; a Secret has no page. In a list that was cut the newest
+events may be among those left out, because the cluster gives them by name; the list says so.
 
 The page of a node shows its state, system, kernel, runtime, architecture, allocatable CPU and
 memory, the number of pods it can hold and its taints, and the pods on it with their namespaces,

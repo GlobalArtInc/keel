@@ -7,10 +7,10 @@ use keel_kube_client::{Cell, Error, ListedEvent, Namespace, Scope, Shape};
 
 use crate::api::CLUSTER_PARAM;
 use crate::kinds::{OwnColumn, Section, told};
-use crate::namespaces;
 use crate::object_list::{ANYWHERE, Asked, Cells, Lines, Listed, Objects, Own, READ, Reader};
 use crate::object_page::GET;
 use crate::snapshots::Line;
+use crate::{namespace_facts, namespaces};
 
 const STATUS: &str = "status";
 const REASON: &str = "reason";
@@ -67,6 +67,7 @@ impl Own for Events {
             .events
             .into_iter()
             .filter(|event| asked.wanted.keeps(event.home.as_ref()))
+            .filter(|event| is_named(event, asked.wanted))
             .filter(|event| {
                 let is_secret = event.is_about_a_secret();
                 is_open(is_secret, event.namespace.as_ref(), asked.secrets)
@@ -209,6 +210,13 @@ pub(crate) fn is_open(
         || secrets
             .zip(namespace)
             .is_some_and(|(scope, namespace)| scope.covers(namespace))
+}
+
+fn is_named(event: &ListedEvent, wanted: &Scope) -> bool {
+    let is_namespace = event
+        .entry
+        .is_some_and(|entry| entry.id == namespace_facts::NAMESPACE);
+    !is_namespace || wanted.keeps(Namespace::parse(&event.name).ok().as_ref())
 }
 
 fn line(asked: Asked<'_>, event: ListedEvent) -> Line {
