@@ -74,7 +74,7 @@ impl Trouble {
 enum Seen {
     Off,
     Silent,
-    Listed(Listing),
+    Listed(Box<Listing>),
 }
 
 #[derive(Default)]
@@ -290,7 +290,8 @@ impl Attached {
             missed: missed.clone(),
             now: self.clock.now(),
         };
-        Ok(Seen::Listed(self.list(db, cluster, scope, &known).await))
+        let listing = self.list(db, cluster, scope, &known).await;
+        Ok(Seen::Listed(Box::new(listing)))
     }
 
     async fn list(&self, db: &Db, connected: &Connected, wanted: &Scope, known: &Known) -> Listing {
