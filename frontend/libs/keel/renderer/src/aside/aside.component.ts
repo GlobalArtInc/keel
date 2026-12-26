@@ -146,6 +146,7 @@ function isSettled(event: RouterEvent): boolean {
           class="veil"
           tabindex="-1"
           aria-hidden="true"
+          (mousedown)="$event.preventDefault()"
           (click)="close()"
         ></button>
         <section
@@ -207,7 +208,8 @@ function isSettled(event: RouterEvent): boolean {
               icon="chevron-up"
               [label]="labels().previous"
               [title]="labels().previous"
-              [disabled]="!arrows().previous"
+              [disabled]="!waiting() && !arrows().previous"
+              [attr.aria-disabled]="waiting() || null"
               (click)="move(-1)"
             ></button>
             <button
@@ -217,7 +219,8 @@ function isSettled(event: RouterEvent): boolean {
               icon="chevron-down"
               [label]="labels().next"
               [title]="labels().next"
-              [disabled]="!arrows().next"
+              [disabled]="!waiting() && !arrows().next"
+              [attr.aria-disabled]="waiting() || null"
               (click)="move(1)"
             ></button>
             @if (!width.narrow()) {
@@ -387,6 +390,11 @@ function isSettled(event: RouterEvent): boolean {
     .spacer {
       flex: 1;
     }
+    .previous[aria-disabled='true'],
+    .next[aria-disabled='true'] {
+      color: var(--phx-ink-disabled);
+      cursor: not-allowed;
+    }
     .body {
       flex: 1;
       min-height: 0;
@@ -521,6 +529,7 @@ export class KeelAsideComponent implements KeelAside {
     const steps = back.map((step, index) => ({ name: step.name, count: back.length - index }));
     return steps.length > 2 ? [steps[0], null, steps[steps.length - 1]] : steps;
   });
+  protected readonly waiting = computed(() => this.pending() !== null);
   protected readonly arrows = computed(() => ({
     previous: this.canMove(-1),
     next: this.canMove(1),
@@ -571,7 +580,8 @@ export class KeelAsideComponent implements KeelAside {
       });
     });
     this.width.follow(this.host.nativeElement, this.layer);
-    followFocus(this.panel, this.contents, this.selected, (row) => this.rows()?.focus(row));
+    const redrawn = computed(() => [this.contents(), this.full(), this.width.narrow()]);
+    followFocus(this.panel, redrawn, this.selected, (row) => this.rows()?.focus(row));
   }
 
   attach(rows: KeelAsideRows): () => void {

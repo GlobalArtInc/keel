@@ -1238,12 +1238,10 @@ export class KeelListComponent {
       const descriptor = this.descriptor();
       return {
         held: JSON.stringify([descriptor.name, columns.map(({ key, label }) => [key, label])]),
-        seen: textsOf(
-          columns,
-          descriptor.ui?.columns ?? [],
-          this.shownRows(),
-          this.i18n.messages(),
-        ),
+        seen: textsOf(columns, descriptor.ui?.columns ?? [], this.shownRows(), {
+          messages: this.i18n.messages(),
+          locale: this.dates.locale(),
+        }),
       };
     },
     computation: ({ held, seen }, previous) =>
@@ -1537,6 +1535,12 @@ export class KeelListComponent {
       principal: principal === null ? null : { level: principal.level },
       params: this.scope(),
     };
+  });
+  private readonly hrefs = computed(() => {
+    this.descriptor();
+    this.params();
+    this.rowScope();
+    return new WeakMap<Row, Map<string, string | null>>();
   });
 
   constructor() {
@@ -2218,8 +2222,22 @@ export class KeelListComponent {
   }
 
   protected linkHref(key: string, row: unknown): string | null {
-    const link = this.linkTarget(key, row);
-    return link === null ? null : this.hrefOf(screenTargetOf(link));
+    if (!isObject(row)) {
+      return null;
+    }
+    const hrefs = this.hrefs();
+    let cells = hrefs.get(row);
+    if (cells === undefined) {
+      cells = new Map();
+      hrefs.set(row, cells);
+    }
+    let href = cells.get(key);
+    if (href === undefined) {
+      const link = this.linkTarget(key, row);
+      href = link === null ? null : this.hrefOf(screenTargetOf(link));
+      cells.set(key, href);
+    }
+    return href;
   }
 
   private hrefOf(target: ScreenTarget): string {
@@ -2296,7 +2314,13 @@ export class KeelListComponent {
       this.openInBrowser(target);
       return;
     }
-    void this.aside?.open(String(row[this.key()]), target);
+    const column = this.primaryColumn();
+    const name = column === null ? null : row[column.key];
+    void this.aside?.open(
+      String(row[this.key()]),
+      target,
+      String(isBlankCell(name) ? row[this.key()] : name),
+    );
   }
 
   private openInBrowser(target: ScreenTarget): void {
