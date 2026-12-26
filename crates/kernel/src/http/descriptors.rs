@@ -106,6 +106,13 @@ impl<'a> Projection<'a> {
             }
             ui.charts.retain(|chart| self.callable(&chart.series));
             cut_layout(ui, |name| self.callable(name));
+            if ui
+                .after
+                .as_ref()
+                .is_some_and(|after| !self.callable(&after.function))
+            {
+                ui.after = None;
+            }
             ui.actions.retain(|action| {
                 action
                     .function

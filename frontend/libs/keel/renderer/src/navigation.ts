@@ -46,6 +46,11 @@ export class KeelNavigation {
     return this.child(url, label);
   }
 
+  replace(target: ScreenTarget): Promise<boolean> {
+    const url = this.url(target);
+    return this.workspace?.replace?.(url) ?? this.router.navigateByUrl(url, { replaceUrl: true });
+  }
+
   back(): void {
     this.location.back();
   }
@@ -87,6 +92,8 @@ export function screenNavigation(
       whileShown(() => navigation.screen(target), Promise.resolve(false)),
     object: (target: ScreenTarget, label: string) =>
       whileShown(() => navigation.object(target, label), Promise.resolve(false)),
+    replace: (target: ScreenTarget) =>
+      whileShown(() => navigation.replace(target), Promise.resolve(false)),
     back: () => whileShown(() => navigation.back(), undefined),
     leave: () => whileShown(() => navigation.leave(), undefined),
   });

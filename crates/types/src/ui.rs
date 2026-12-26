@@ -26,6 +26,8 @@ pub struct ScreenUi {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub invalidate_on: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paging: Option<Paging>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pages: Vec<ScreenPage>,
@@ -35,6 +37,8 @@ pub struct ScreenUi {
     pub multi: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<ScreenResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<AfterAction>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bands: Vec<Band>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -364,6 +368,17 @@ pub enum ScreenResult {
     Download,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AfterAction {
+    pub function: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Paging {
+    Scroll,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Band {
     pub id: String,
@@ -441,6 +456,32 @@ mod tests {
             serde_json::to_value(&bare).unwrap(),
             json!({ "title": "t" })
         );
+    }
+
+    #[test]
+    fn a_list_without_pages_and_a_screen_after_an_action_travel_by_their_names() {
+        let list = ScreenUi {
+            title: "t".into(),
+            paging: Some(Paging::Scroll),
+            ..Default::default()
+        };
+        let wire = serde_json::to_value(&list).unwrap();
+        assert_eq!(wire, json!({ "title": "t", "paging": "scroll" }));
+        assert_eq!(serde_json::from_value::<ScreenUi>(wire).unwrap(), list);
+        assert!(serde_json::from_value::<Paging>(json!("pages")).is_err());
+        let action = ScreenUi {
+            title: "t".into(),
+            after: Some(AfterAction {
+                function: "m.w.list".into(),
+            }),
+            ..Default::default()
+        };
+        let wire = serde_json::to_value(&action).unwrap();
+        assert_eq!(
+            wire,
+            json!({ "title": "t", "after": { "function": "m.w.list" } })
+        );
+        assert_eq!(serde_json::from_value::<ScreenUi>(wire).unwrap(), action);
     }
 
     #[test]
