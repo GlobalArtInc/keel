@@ -6,13 +6,14 @@ use serde::de::IgnoredAny;
 
 use crate::address::{Name, ObjectKind, ObjectName, Resource, group_of};
 use crate::catalog::{self, KINDS};
+use crate::events::{ListedEvent, Origin};
 use crate::history::NUMBER;
 use crate::objects::Object;
 use crate::ownership::{self, Owner};
 use crate::quantity;
 use crate::status::Facts;
 
-const ROLE_LABEL: &str = "node-role.kubernetes.io/";
+pub(crate) const ROLE_LABEL: &str = "node-role.kubernetes.io/";
 const TEMPLATE_GENERATION: &str = "deprecated.daemonset.template.generation";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -749,6 +750,30 @@ impl RawEvent {
             && uid.is_none_or(|uid| {
                 filled(&about.uid).is_none_or(|own| own == uid || own == name.as_str())
             })
+    }
+
+    pub(crate) fn listed(self) -> ListedEvent {
+        let series = self.series.as_ref();
+        let last_at = self
+            .last_timestamp
+            .or_else(|| series?.last_observed_time)
+            .or(self.event_time);
+        let version = self.involved_object.api_version.as_deref();
+        let origin = Origin {
+            uid: self.metadata.uid.clone(),
+            name: self.metadata.name.clone(),
+            namespace: self.metadata.namespace.clone(),
+            group: version
+                .filter(|version| !version.is_empty())
+                .map(|version| group_of(version).to_owned()),
+        };
+        ListedEvent::new(
+            origin,
+            Event {
+                last_at,
+                ..Event::from(self)
+            },
+        )
     }
 }
 

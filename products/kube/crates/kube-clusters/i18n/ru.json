@@ -589,6 +589,28 @@
         "title": "Endpoints"
       }
     },
+    "event": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "count": "Сколько раз",
+        "lastAt": "Последний раз",
+        "message": "Сообщение",
+        "namespace": "Пространство имён",
+        "object": "Объект",
+        "reason": "Причина",
+        "status": "Тип"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "События"
+      },
+      "status": {
+        "normal": "Обычное",
+        "warning": "Предупреждение"
+      }
+    },
     "flux": {
       "absent": {
         "text": "В этом кластере нет объектов Flux: его виды не установлены",
@@ -875,6 +897,32 @@
         "title": "Mutating Webhooks"
       }
     },
+    "namespace": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "status": "Состояние",
+        "workloads": "Нагрузки"
+      },
+      "empty": "Показывать нечего",
+      "fact": {
+        "cron_jobs": "Cron Jobs",
+        "daemon_sets": "Daemon Sets",
+        "deployments": "Deployments",
+        "jobs": "Jobs",
+        "stateful_sets": "Stateful Sets",
+        "status": "Состояние",
+        "workloads": "Нагрузки"
+      },
+      "list": {
+        "title": "Пространства имён"
+      },
+      "status": {
+        "active": "Действует",
+        "terminating": "Удаляется"
+      }
+    },
     "network_policy": {
       "action": {
         "open": "Открыть"
@@ -886,6 +934,43 @@
       "empty": "Показывать нечего",
       "list": {
         "title": "Сетевые политики"
+      }
+    },
+    "node": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "address": "Адрес",
+        "cpu": "CPU, занято / доступно",
+        "memory": "Память, занято / доступно",
+        "pods": "Поды",
+        "roles": "Роли",
+        "status": "Состояние",
+        "version": "Версия"
+      },
+      "decimal": ",",
+      "empty": "Показывать нечего",
+      "fact": {
+        "architecture": "Архитектура",
+        "cpu": "CPU",
+        "kernel": "Ядро",
+        "memory": "Память",
+        "os": "Система",
+        "pods": "Вмещает подов",
+        "runtime": "Среда контейнеров",
+        "status": "Состояние",
+        "taints": "Ограничения (taints)"
+      },
+      "list": {
+        "title": "Узлы"
+      },
+      "not_ready": "Не готовы: {count}",
+      "status": {
+        "cordoned": "Не берёт новые поды",
+        "not_ready": "Не готов",
+        "ready": "Готов",
+        "unknown": "Не отвечает"
       }
     },
     "notification": {

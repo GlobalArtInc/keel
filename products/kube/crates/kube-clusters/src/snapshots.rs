@@ -27,6 +27,7 @@ pub(crate) type Loaded = Result<Arc<Sheet>, Refusal>;
 type Tell = Arc<watch::Sender<Option<Loaded>>>;
 type Told = watch::Receiver<Option<Loaded>>;
 
+#[derive(Clone)]
 pub(crate) struct Line {
     pub kind: &'static Entry,
     pub uid: String,
@@ -93,6 +94,23 @@ impl Sheet {
             cut: cut || over.is_some(),
             missed,
             weight,
+        }
+    }
+
+    pub(crate) fn filled(&self, place: usize, cell: impl Fn(&Line) -> Option<Cell>) -> Self {
+        let filled = |line: &Line| {
+            let mut line = line.clone();
+            let found = cell(&line);
+            if let Some(empty) = line.cells.get_mut(place) {
+                *empty = found;
+            }
+            line
+        };
+        Self {
+            lines: self.lines.iter().map(filled).collect(),
+            cut: self.cut,
+            missed: self.missed.clone(),
+            weight: self.weight,
         }
     }
 

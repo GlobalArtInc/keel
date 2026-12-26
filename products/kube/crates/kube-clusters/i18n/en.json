@@ -589,6 +589,28 @@
         "title": "Endpoints"
       }
     },
+    "event": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "count": "Times",
+        "lastAt": "Last seen",
+        "message": "Message",
+        "namespace": "Namespace",
+        "object": "Object",
+        "reason": "Reason",
+        "status": "Type"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Events"
+      },
+      "status": {
+        "normal": "Normal",
+        "warning": "Warning"
+      }
+    },
     "flux": {
       "absent": {
         "text": "This cluster has no objects of Flux: its kinds are not installed",
@@ -875,6 +897,32 @@
         "title": "Mutating Webhooks"
       }
     },
+    "namespace": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "status": "State",
+        "workloads": "Workloads"
+      },
+      "empty": "Nothing to show",
+      "fact": {
+        "cron_jobs": "Cron Jobs",
+        "daemon_sets": "Daemon Sets",
+        "deployments": "Deployments",
+        "jobs": "Jobs",
+        "stateful_sets": "Stateful Sets",
+        "status": "State",
+        "workloads": "Workloads"
+      },
+      "list": {
+        "title": "Namespaces"
+      },
+      "status": {
+        "active": "Active",
+        "terminating": "Being deleted"
+      }
+    },
     "network_policy": {
       "action": {
         "open": "Open"
@@ -886,6 +934,43 @@
       "empty": "Nothing to show",
       "list": {
         "title": "Network Policies"
+      }
+    },
+    "node": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "address": "Address",
+        "cpu": "CPU, used / available",
+        "memory": "Memory, used / available",
+        "pods": "Pods",
+        "roles": "Roles",
+        "status": "State",
+        "version": "Version"
+      },
+      "decimal": ".",
+      "empty": "Nothing to show",
+      "fact": {
+        "architecture": "Architecture",
+        "cpu": "CPU",
+        "kernel": "Kernel",
+        "memory": "Memory",
+        "os": "System",
+        "pods": "Room for pods",
+        "runtime": "Runs containers with",
+        "status": "State",
+        "taints": "Taints"
+      },
+      "list": {
+        "title": "Nodes"
+      },
+      "not_ready": "Not ready: {count}",
+      "status": {
+        "cordoned": "Takes no new pods",
+        "not_ready": "Not ready",
+        "ready": "Ready",
+        "unknown": "Not answering"
       }
     },
     "notification": {

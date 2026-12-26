@@ -6,6 +6,9 @@ use crate::support::{PRODUCTION, STAGING, data, execute, names, rows, seeded};
 const RELEASES: &str = "kube/resources/helm/releases";
 const ENTRIES: &[[&str; 2]] = &[
     ["kube/resources/overview", "kube.cluster.overview"],
+    ["kube/resources/nodes", "kube.node.list"],
+    ["kube/resources/namespaces", "kube.namespace.list"],
+    ["kube/resources/events", "kube.event.list"],
     ["kube/resources/workloads/all", "kube.workload.list"],
     ["kube/resources/workloads/pods", "kube.pod.list"],
     [

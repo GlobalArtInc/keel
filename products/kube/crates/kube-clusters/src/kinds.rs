@@ -2,6 +2,9 @@ use keel::prelude::*;
 use keel_kube_client::catalog::KINDS;
 use keel_kube_client::{Kind as WorkloadKind, Shape};
 
+use crate::event_list::{self, Events};
+use crate::namespace_list::{self, Namespaces};
+use crate::node_list::{self, Nodes};
 use crate::object_list::{self, Own, Reader, Reads};
 use crate::pending_pods::{self, PendingPods};
 use crate::pod_list::{self, Pods};
@@ -41,6 +44,12 @@ const BRANCHES: [(&str, &str, &str, i32); 10] = [
     ("kube/resources/access", "kube.menu.access", "shield", 110),
 ];
 
+const ICONS: [(&str, &str); 3] = [
+    ("kube/resources/nodes", "server"),
+    ("kube/resources/namespaces", "layers"),
+    ("kube/resources/events", "history"),
+];
+
 pub struct OwnColumn {
     pub key: &'static str,
     pub from: &'static str,
@@ -60,6 +69,30 @@ const READY: OwnColumn = column("ready", "Ready", Shape::Flag);
 const MESSAGE: OwnColumn = column("message", "Status", Shape::Text);
 
 pub static SECTIONS: &[Section] = &[
+    Section {
+        function: "kube.node.list",
+        path: "kube/resources/nodes",
+        order: 20,
+        kinds: &["node"],
+        columns: node_list::COLUMNS,
+        own: Some(&Nodes),
+    },
+    Section {
+        function: "kube.namespace.list",
+        path: "kube/resources/namespaces",
+        order: 30,
+        kinds: &["namespace"],
+        columns: namespace_list::COLUMNS,
+        own: Some(&Namespaces),
+    },
+    Section {
+        function: "kube.event.list",
+        path: "kube/resources/events",
+        order: 40,
+        kinds: &["event"],
+        columns: event_list::COLUMNS,
+        own: Some(&Events),
+    },
     Section {
         function: "kube.pod.list",
         path: "kube/resources/workloads/pods",
@@ -591,6 +624,11 @@ impl Section {
         self.kinds.len() > 1
     }
 
+    fn icon(&self) -> Option<&'static str> {
+        let own = ICONS.iter().find(|(path, _)| *path == self.path);
+        own.map(|(_, icon)| *icon)
+    }
+
     pub(crate) fn reads(&self) -> Reads {
         Reads {
             section: self.function,
@@ -616,8 +654,15 @@ pub(crate) fn register(r: &mut Registrar, reader: &Reader) {
         r.section(MenuSection::new(path, label, icon).order(order));
     }
     for section in SECTIONS {
-        r.function(object_list::list(section, reader.clone()))
-            .menu(MenuNode::new(section.path, section.function).order(section.order));
+        let list = match section.own {
+            Some(own) => own.function(section, reader.clone()),
+            None => object_list::list(section, reader.clone()),
+        };
+        let mut entry = MenuNode::new(section.path, section.function).order(section.order);
+        if let Some(icon) = section.icon() {
+            entry = entry.icon(icon);
+        }
+        r.function(list).menu(entry);
     }
     r.menu(
         MenuNode::new("kube/resources/workloads/all", workloads::LIST)
@@ -645,6 +690,8 @@ mod tests {
 
     const PROVEN: &str = include_str!("../../kube-client/tests/columns.txt");
 
+    const TOP: &str = "kube/resources";
+
     #[test]
     fn a_section_reads_kinds_of_the_catalogue_and_has_its_own_place() {
         let mut places = BTreeSet::new();
@@ -653,7 +700,9 @@ mod tests {
             assert!(places.insert(section.path), "{}", section.path);
             assert_eq!(section.function, format!("{}.list", section.entity()));
             let branch = section.path.rsplit_once('/').map(|(branch, _)| branch);
-            assert!(BRANCHES.iter().any(|(path, ..)| Some(*path) == branch));
+            let is_in_a_branch = BRANCHES.iter().any(|(path, ..)| Some(*path) == branch);
+            let is_at_the_top = branch == Some(TOP) && section.icon().is_some();
+            assert!(is_in_a_branch || is_at_the_top, "{}", section.path);
             assert!(section.order > 0);
             assert!(!section.kinds.is_empty());
             for kind in section.kinds {
@@ -744,6 +793,7 @@ mod tests {
             ("", "pods"),
             ("", "configmaps"),
             ("", "services"),
+            ("", "events"),
             ("networking.k8s.io", "ingresses"),
             ("apps", "deployments"),
             ("batch", "cronjobs"),

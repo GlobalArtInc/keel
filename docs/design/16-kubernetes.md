@@ -325,6 +325,32 @@ counted from `EndpointSlice`, one pod once. A service with a selector and no suc
 `ExternalName`, one without a selector, and all of them when the slices cannot be read, show nothing
 there.
 
+Nodes, Namespaces and Events stand above the branches of the menu, each with its icon. A section of
+this sort may name its own row (`Own::function`) and a column that is counted from what the panel
+already has (`Own::tally`), which is read beside the list and never delays it for more than five
+seconds.
+
+A node is `ready`, `not_ready` or, when its `Ready` condition is absent or unknown, `unknown`; a
+ready node that takes no new pods is `cordoned`. CPU and memory are what is used of what is
+allocatable, empty without the metrics API. Its pods are counted from the snapshot of the Pods
+section, finished ones left out: no node is asked about on its own. The count is empty for an
+account that sees only some namespaces, for a list of pods that was cut and while it is still being
+read. Under the list stands the number of nodes that are `not_ready` or `unknown`. The workloads of
+a namespace are counted from the stored ones, and are empty before the first poll and outside the
+namespaces the account may read. Nodes and namespaces are listed for every account, as its manifest
+allows, and `kube-*` namespaces are not hidden in their own list.
+
+Events are read whole, 20 000 at most, and the newest come first. The time is `lastTimestamp`, then
+`series.lastObservedTime`, then `eventTime`. The message is one line of at most 512 characters. An
+event about a Secret is shown only when the switch of section 3 is on and only in the namespaces it
+covers. The row leads to its object when the kind is in the catalog; a Secret has no page. In a list
+that was cut the newest events may be among those left out, because the cluster gives them by name.
+
+The page of a node shows its state, system, kernel, runtime, architecture, capacity and taints, and
+the pods on it, asked for by `spec.nodeName`; an account that sees only some namespaces has `pods`
+in `denied`. The page of a namespace shows its state and how many workloads of each kind it has.
+Neither can be deleted or changed here.
+
 Events of an object are matched by kind, group and name, and by `uid` when it is known; an event
 that names no group or `uid` is kept, and so is one with the name in place of the `uid`, as nodes
 write it.
@@ -563,7 +589,8 @@ same reason.
 The general menu has one item, Kubernetes, which opens a menu of its own
 ([05-modules.md](05-modules.md)). On top of it stands the choice of the cluster, with the links to all
 clusters, to editing the chosen one and to connecting one; the list of clusters has no entry of its
-own. The entries are Overview and the branches of the table below. Each entry takes the chosen
+own. The entries are Overview, Nodes, Namespaces, Events
+and the branches of the table below. Each entry takes the chosen
 cluster as `cluster`. A list keeps to it, and with an id that names no cluster it is empty, not an error.
 
 A choice says how its cluster is, from what the panel has stored: green with the number of nodes,
@@ -601,6 +628,9 @@ stale counts as served.
 | Workloads | Name, Ready, Cluster, Namespace, Type, Image, Managed by, Changed |
 | Releases | Name, State, Cluster, Namespace, Chart, Version, Revision, Changed |
 | Deployments | those of Workloads without Cluster and Type |
+| Nodes | Name, State, Roles, Version, Address, CPU, Memory, Pods, Created |
+| Namespaces | Name, State, Workloads, Created |
+| Events | Type, Reason, Object, Namespace, Message, Times, Last seen |
 | Pods | Name, State, Namespace, Belongs to, Node, Restarts, CPU, Memory, Created |
 | Pending Pods | Name, State, Namespace, Reason, Message, CPU, Memory, Belongs to, Created |
 | Services | Name, Namespace, Type, Address, Ports, Leads to, Created |

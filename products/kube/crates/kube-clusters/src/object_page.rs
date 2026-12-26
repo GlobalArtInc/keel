@@ -14,10 +14,12 @@ use keel_kube_client::{
 use crate::access::{Granted, withheld};
 use crate::api::Clusters;
 use crate::managers::{Doubt, Managers};
+use crate::namespace_facts::{self, NAMESPACE};
+use crate::node_facts;
 use crate::object_actions::{DELETE, DELETED};
 use crate::object_facts::{
     self, CONFIG_MAP, ConditionView, ContainerView, FactView, Facts, INGRESS, KeyView, LabelView,
-    ManagedView, Opening, POD, PortView, RuleView, SERVICE, StatusView, TlsView,
+    ManagedView, NODE, Opening, POD, PortView, RuleView, SERVICE, StatusView, TlsView,
 };
 use crate::object_list::READ;
 use crate::object_place::{AddressKind, ERROR_ADDRESS, Gate, ObjectAddress, ObjectRow, Refusal};
@@ -168,6 +170,8 @@ struct Offer {
     reason: Option<&'static str>,
 }
 
+type Placed = (Option<Namespace>, ServicePod);
+
 struct Viewer<'c> {
     catalogue: Arc<dyn PermissionCatalogue>,
     principal: &'c Principal,
@@ -232,6 +236,16 @@ fn get() -> FunctionDef {
             };
             let now = call.require::<dyn Clock>()?.now();
             let mut shown = Shown::read(&address, &gate, &read, &viewer);
+            let (db, object) = (call.db(), &read.object);
+            match known(&address) {
+                NODE => shown.facts = node_facts::facts(object, texts.as_ref(), lang),
+                NAMESPACE => {
+                    shown.facts =
+                        namespace_facts::facts(db, &gate, &address, object, texts.as_ref(), lang)
+                            .await?;
+                }
+                _ => {}
+            }
             let owner = shown.look(&gate, &address, &read, now, until).await?;
             if let Some(owner) = owner {
                 shown.owner = Some(OwnerView {
@@ -530,7 +544,7 @@ impl Shown {
         let (status, events, pods, (owner, unowned), managed, no_edit, no_delete) = tokio::join!(
             status(client, object, pod.as_ref(), now, until),
             events(client, &reading, object, until),
-            pods(client, address, object, until),
+            pods(client, address, object, &reading, until),
             owner(client, object, pod.is_some(), until),
             managers.owner(client, object, until),
             async { edits && withholds(client, UPDATE, address, until).await },
@@ -555,6 +569,7 @@ impl Shown {
         }
         match pods {
             Ok(Some(pods)) => self.stand(address, pods),
+            Ok(None) if known(address) == NODE => self.denied.push(Part::Pods),
             Ok(None) => {}
             Err(error) => self.miss(Part::Pods, &error),
         }
@@ -577,24 +592,19 @@ impl Shown {
         self.actions.delete.close(REASON_SOURCE);
     }
 
-    fn stand(&mut self, address: &ObjectAddress, mut pods: Vec<ServicePod>) {
-        let ready = pods.iter().filter(|pod| pod.ready).count();
+    fn stand(&mut self, address: &ObjectAddress, mut pods: Vec<Placed>) {
+        let ready = pods.iter().filter(|(_, pod)| pod.ready).count();
         self.facts.push(FactView::new(
             "kube.object.fact.pods_ready",
             format!("{ready} / {}", pods.len()),
         ));
-        pods.sort_by_key(|pod| pod.ready);
+        pods.sort_by_key(|(_, pod)| pod.ready);
         self.pods = pods
             .into_iter()
             .take(PODS_CAP)
-            .map(|pod| PodView {
-                object: object_facts::neighbour(
-                    address,
-                    POD,
-                    address.namespace.as_ref(),
-                    &pod.name,
-                )
-                .map(|pod| pod.to_string()),
+            .map(|(namespace, pod)| PodView {
+                object: object_facts::neighbour(address, POD, namespace.as_ref(), &pod.name)
+                    .map(|pod| pod.to_string()),
                 name: label(&pod.name),
                 ready: pod.ready,
                 node: pod.node.as_deref().map(label),
@@ -669,12 +679,20 @@ async fn pods(
     client: &Client,
     address: &ObjectAddress,
     object: &Object,
+    reading: &Scope,
     until: Instant,
-) -> Result<Option<Vec<ServicePod>>, Error> {
-    if known(address) != SERVICE {
-        return Ok(None);
+) -> Result<Option<Vec<Placed>>, Error> {
+    match known(address) {
+        SERVICE => {
+            let found = within(until, client.service_pods(object)).await?;
+            let placed = |pod| (address.namespace.clone(), pod);
+            Ok(found.map(|pods| pods.into_iter().map(placed).collect()))
+        }
+        NODE if *reading == Scope::All => within(until, node_facts::pods(client, address))
+            .await
+            .map(Some),
+        _ => Ok(None),
     }
-    within(until, client.service_pods(object)).await
 }
 
 async fn owner(

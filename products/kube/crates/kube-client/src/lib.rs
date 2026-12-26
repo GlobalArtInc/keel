@@ -6,12 +6,14 @@ mod credential;
 mod discovery;
 mod document;
 mod error;
+mod events;
 mod flux;
 mod history;
 pub mod kubeconfig;
 mod logs;
 mod metrics;
 mod model;
+mod nodes;
 mod objects;
 pub mod ownership;
 mod pages;
@@ -36,6 +38,7 @@ pub use client::{Access, Client, FIELD_MANAGER, Version};
 pub use credential::{Credential, SecretBytes, SecretText};
 pub use discovery::{Discovery, Found, Served};
 pub use error::{Error, Field, Outcome};
+pub use events::{EventList, ListedEvent};
 pub use flux::{FluxApplied, FluxObject, FluxObjects, FluxState};
 pub use history::Revision;
 pub use logs::{LogLine, LogQuery};
@@ -44,6 +47,7 @@ pub use model::{
     Container, ContainerState, Ended, Event, Kind, NamespaceEntry, Node, Pod, RunningPods, Subject,
     Workload,
 };
+pub use nodes::{Capacity, NodeEntry, NodeList, NodeStatus};
 pub use objects::{Manager, Object, owners};
 pub use pending::{PendingPod, PendingPods, Wait, WaitState};
 pub use scalers::{Scaler, ScalerState, Scalers};
