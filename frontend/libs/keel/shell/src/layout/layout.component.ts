@@ -135,9 +135,10 @@ export function plainClick(event: MouseEvent): boolean {
             (enter)="openFirstHit()"
             (down)="focusFirstHit()"
           />
+          @let view = product.view();
           @if (searching()) {
             <keel-menu-hits [hits]="hits()" (openHit)="openHit($event)" />
-          } @else if (product.view(); as view) {
+          } @else if (view) {
             @if (view.switcher; as switcher) {
               <keel-product-head
                 [switcher]="switcher"
