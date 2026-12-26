@@ -771,6 +771,9 @@ describe('the open pages workspace', () => {
     await settle();
     expect(url()).toBe('/f/dns.zone.list?page=2');
     expect(ids()).toEqual(['/f/dns.zone.list?page=2', '/f/dns.record.list']);
+    expect(TestBed.inject(Router).lastSuccessfulNavigation?.extras.state).toEqual({
+      keelReturn: true,
+    });
   });
 
   it('replacing a child with the screen that opened it leaves one tab for that screen', async () => {

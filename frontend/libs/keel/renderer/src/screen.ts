@@ -58,7 +58,7 @@ import {
   type Observable,
 } from 'rxjs';
 import { KeelActionComponent, routeAction } from './action/action.component';
-import { openedFromInside } from './action/arrival';
+import { KeelFollowedActions, arrivalOf, type Arrival } from './action/arrival';
 import { successText } from './action/facts';
 import { labelKeyOf } from './action/runner';
 import { KEEL_SCREEN_DEPTH } from './depth';
@@ -292,7 +292,7 @@ function nestedDepth(): number {
             <keel-action
               [descriptor]="descriptor()"
               [params]="typedParams()"
-              [mayStart]="mayStart"
+              [arrival]="arrival"
               (done)="succeed($event)"
               (skipped)="goAfter()"
               (closed)="closed.emit()"
@@ -372,6 +372,7 @@ export class KeelScreenComponent {
   private readonly router = inject(Router);
   private readonly navigation = inject(KeelNavigation);
   private readonly toasts = inject(PhxToastService);
+  private readonly followed = inject(KeelFollowedActions);
   private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
   private readonly location = inject(Location);
   private readonly depth = inject(KEEL_SCREEN_DEPTH);
@@ -567,8 +568,10 @@ export class KeelScreenComponent {
     }
   }
 
-  protected readonly mayStart = (): boolean =>
-    this.afterScreen() === null || openedFromInside(this.router);
+  protected readonly arrival = (): Arrival =>
+    this.afterScreen() === null
+      ? 'run'
+      : arrivalOf(this.router, this.followed.running(this.func()));
 
   protected succeed(envelope: Saved): void {
     this.done.emit(envelope);
@@ -581,7 +584,9 @@ export class KeelScreenComponent {
       const label = this.i18n.t(labelKeyOf(descriptor, action));
       this.toasts.success(successText(this.i18n, descriptor, action, label, envelope.data));
     }
-    this.goAfter();
+    if (onceOf(descriptor, envelope.data).length === 0) {
+      this.goAfter();
+    }
   }
 
   protected goAfter(): void {

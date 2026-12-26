@@ -89,6 +89,7 @@ export class KeelTasks {
       let modal: PhxModalRef | null = null;
       let settled = false;
       let detached = false;
+      let finishing = false;
       let timer: ReturnType<typeof setTimeout> | null = null;
       const controller = new PhxProgressModalController(
         {
@@ -109,13 +110,16 @@ export class KeelTasks {
         details: this.wanted.observed ? detach : null,
       };
       const subscriptions = new Subscription();
-      const stop = (): void => {
-        settled = true;
-        subscriptions.unsubscribe();
+      const disarm = (): void => {
         if (timer !== null) {
           clearTimeout(timer);
           timer = null;
         }
+      };
+      const stop = (): void => {
+        settled = true;
+        subscriptions.unsubscribe();
+        disarm();
       };
       const settle = (outcome: Envelope<T> | null): void => {
         stop();
@@ -123,8 +127,13 @@ export class KeelTasks {
         resolve(outcome);
       };
       const finish = async (state: TaskState): Promise<void> => {
+        finishing = true;
+        disarm();
+        const detail = await this.detail(id, opener.patient === true, () => settled);
+        if (settled) {
+          return;
+        }
         stop();
-        const detail = await this.detail(id, opener.patient);
         if (!detail.ok) {
           this.fail(opener, detail.error);
           settle(detail);
@@ -152,7 +161,7 @@ export class KeelTasks {
         settle(null);
       };
       const apply = (frame: Frame): void => {
-        if (settled) {
+        if (settled || finishing) {
           return;
         }
         controller.update({
@@ -170,11 +179,12 @@ export class KeelTasks {
         timer = setTimeout(() => void poll(), TASK_POLL_MS);
       };
       const poll = async (): Promise<void> => {
-        if (settled) {
+        if (settled || finishing) {
           return;
         }
-        const detail = await this.detail(id, opener.patient);
-        if (settled) {
+        const over = (): boolean => settled || finishing;
+        const detail = await this.detail(id, opener.patient === true, over);
+        if (over()) {
           return;
         }
         if (!detail.ok) {
@@ -194,6 +204,10 @@ export class KeelTasks {
       subscriptions.add(
         controller.cancelled.subscribe(() => {
           if (settled) {
+            return;
+          }
+          if (finishing) {
+            settle(null);
             return;
           }
           stop();
@@ -227,16 +241,24 @@ export class KeelTasks {
     });
   }
 
-  private async detail(id: Id, patient = false): Promise<Envelope<TaskDetail>> {
+  private async detail(
+    id: Id,
+    patient: boolean,
+    over: () => boolean,
+  ): Promise<Envelope<TaskDetail>> {
     const since = Date.now();
     for (;;) {
       try {
         return await firstValueFrom(this.client.call<TaskDetail>(TASK_GET, { id }));
       } catch (error: unknown) {
+        const failed: Envelope<TaskDetail> = { ok: false, error: unreachable(error) };
         if (!patient || !isSilence(error) || Date.now() - since >= TASK_SILENCE_MS) {
-          return { ok: false, error: unreachable(error) };
+          return failed;
         }
         await new Promise((done) => setTimeout(done, TASK_POLL_MS));
+        if (over()) {
+          return failed;
+        }
       }
     }
   }
