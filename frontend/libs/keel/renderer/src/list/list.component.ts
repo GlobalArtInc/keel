@@ -602,8 +602,8 @@ export interface BesideTag {
             <ng-template [phxTableCell]="column.key" let-value>
               @if (momentOf(value); as moment) {
                 <keel-age class="plain" [age]="moment.age" [full]="moment.full" />
-              } @else if (emptyOf(column.key, value); as word) {
-                <span class="empty">{{ word }}</span>
+              } @else if (emptyOf(column.key, value)) {
+                <span class="empty">{{ emptyOf(column.key, value) }}</span>
               }
             </ng-template>
           }
@@ -1224,9 +1224,11 @@ export class KeelListComponent {
     const key = this.pinnedKey();
     return this.columns().find((column) => column.key === key) ?? null;
   });
-  readonly chips = computed<PhxFilterChip[]>(() =>
-    chipsOf(this.columns(), this.tableFilters(), CHIP_OPTIONS),
-  );
+  readonly chips = computed<PhxFilterChip[]>(() => {
+    const pinned = new Set(this.pills().map((pill) => pill.key));
+    const loose = this.tableFilters().filter((filter) => !pinned.has(filter.key));
+    return chipsOf(this.columns(), loose, CHIP_OPTIONS);
+  });
   readonly totals = computed<ColumnTotal[]>(() =>
     totalsOf(this.descriptor(), this.fetch().totals(), {
       messages: this.i18n.messages(),

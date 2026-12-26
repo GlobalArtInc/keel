@@ -414,7 +414,8 @@ chosen value, else the first label and the number of the others ("memo +2"). A p
 choice of values as the header of the column, `phx-column-filter` over the same filters of the table,
 so both show one state, which is kept with the tab as every filter is; its reset button clears it
 and Escape closes it with the focus back on the pill. At 640 px and below the pills take a line of
-their own under the search button. A column cut from the descriptor has no pill.
+their own under the search button. The pill stands for the chip of its filter, so there is none
+beside it. A column cut from the descriptor has no pill.
 
 A page with a `notice` draws it where the table stands: the title, search and actions of the header
 stay, and the table with its totals, footer and paginator is not shown. The panel is the one a
