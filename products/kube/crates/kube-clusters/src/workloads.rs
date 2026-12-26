@@ -6,21 +6,71 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Quer
 use keel::sdk::system::Texts;
 
 use crate::api::{CLUSTER_PARAM, scoped_cluster};
+use crate::object_list::SYSTEM;
 use crate::object_place::chosen_cluster;
 use crate::workload;
 use crate::workload_actions::{RESTART, SCALE};
 
 pub(crate) const LIST: &str = "kube.workload.list";
-pub(crate) const DEPLOYMENTS: &str = "kube.deployment.list";
-const DEPLOYMENT: &str = "Deployment";
 const READ: &str = "kube.workload.read";
 const READINESS: &str = "kube.workload.readiness";
 const NAMESPACE: &str = "namespace";
 const MAX_OPTIONS: u32 = 100;
+const DEPLOYMENT: &str = "Deployment";
+const STATEFUL_SET: &str = "StatefulSet";
+const DAEMON_SET: &str = "DaemonSet";
+const JOB: &str = "Job";
+const CRON_JOB: &str = "CronJob";
 const STATUSES: [&str; 5] = ["ready", "progress", "failed", "stopped", "unknown"];
-const KINDS: [&str; 5] = [DEPLOYMENT, "StatefulSet", "DaemonSet", "Job", "CronJob"];
+const KINDS: [&str; 5] = [DEPLOYMENT, STATEFUL_SET, DAEMON_SET, JOB, CRON_JOB];
 const MANAGERS: [(&str, &str); 2] = [("flux", "Flux"), ("argo", "Argo CD")];
 const MANAGER_HUE: u8 = 1;
+
+pub(crate) struct StoredSection {
+    pub function: &'static str,
+    pub path: &'static str,
+    pub order: i32,
+    pub kind: &'static str,
+}
+
+pub(crate) static STORED: &[StoredSection] = &[
+    StoredSection {
+        function: "kube.deployment.list",
+        path: "kube/resources/workloads/deployments",
+        order: 30,
+        kind: DEPLOYMENT,
+    },
+    StoredSection {
+        function: "kube.daemon_set.list",
+        path: "kube/resources/workloads/daemon-sets",
+        order: 40,
+        kind: DAEMON_SET,
+    },
+    StoredSection {
+        function: "kube.stateful_set.list",
+        path: "kube/resources/workloads/stateful-sets",
+        order: 50,
+        kind: STATEFUL_SET,
+    },
+    StoredSection {
+        function: "kube.job.list",
+        path: "kube/resources/workloads/jobs",
+        order: 80,
+        kind: JOB,
+    },
+    StoredSection {
+        function: "kube.cron_job.list",
+        path: "kube/resources/workloads/cron-jobs",
+        order: 90,
+        kind: CRON_JOB,
+    },
+];
+
+impl StoredSection {
+    pub(crate) fn entity(&self) -> &'static str {
+        self.function.strip_suffix(".list").unwrap_or(self.function)
+    }
+}
 
 #[derive(Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -52,14 +102,6 @@ impl ListSource for Workloads {
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
         let mut select = workload::Entity::find();
-        if !call
-            .params()
-            .filters
-            .iter()
-            .any(|filter| filter.key == NAMESPACE)
-        {
-            select = select.filter(workload::Column::System.eq(false));
-        }
         let scope = &call.params().scope;
         let cluster = match self.kind {
             Some(kind) => {
@@ -71,7 +113,18 @@ impl ListSource for Workloads {
         if let Some(cluster) = cluster {
             select = select.filter(workload::Column::ClusterId.eq(cluster));
         }
-        let page = fetch_page(select, call, spec).await?;
+        let filters = &call.params().filters;
+        let (page, hidden) = if filters.iter().any(|filter| filter.key == NAMESPACE) {
+            (fetch_page(select, call, spec).await?, 0)
+        } else {
+            let of_system = |is_system: bool| {
+                let select = select.clone();
+                select.filter(workload::Column::System.eq(is_system))
+            };
+            let page = fetch_page(of_system(false), call, spec).await?;
+            let hidden = fetch_page(of_system(true), call, spec).await?;
+            (page, hidden.total)
+        };
         let texts = call.require::<dyn Texts>()?;
         let lang = call.principal().lang.as_str();
         let data = page
@@ -105,7 +158,7 @@ impl ListSource for Workloads {
                 changed_at: row.changed_at,
             })
             .collect();
-        Ok(Page {
+        let shown = Page {
             data,
             total: page.total,
             totals: page.totals,
@@ -113,6 +166,17 @@ impl ListSource for Workloads {
             notes: page.notes,
             footer: page.footer,
             notice: page.notice,
+        };
+        if hidden == 0 {
+            return Ok(shown);
+        }
+        let told = texts
+            .text(lang, SYSTEM, &json!({ "count": hidden }))
+            .unwrap_or_else(|| SYSTEM.to_owned());
+        Ok(if shown.total == 0 {
+            shown.notes(vec![told])
+        } else {
+            shown.footer(told)
         })
     }
 }
@@ -127,25 +191,17 @@ fn shortened(image: &str) -> String {
 }
 
 pub(crate) fn list() -> FunctionDef {
-    listed(
-        LIST,
-        "kube.workload.list.title",
-        "kube.workload.empty",
-        None,
-    )
+    listed(LIST, "kube.workload", None)
 }
 
-pub(crate) fn deployments() -> FunctionDef {
-    listed(
-        DEPLOYMENTS,
-        "kube.deployment.list.title",
-        "kube.deployment.empty",
-        Some(DEPLOYMENT),
-    )
+pub(crate) fn of_kind(stored: &StoredSection) -> FunctionDef {
+    listed(stored.function, stored.entity(), Some(stored.kind))
 }
 
-fn listed(name: &'static str, title: &str, empty: &str, kind: Option<&'static str>) -> FunctionDef {
-    let mut screen = List::new(title)
+fn listed(name: &'static str, entity: &str, kind: Option<&'static str>) -> FunctionDef {
+    let restarts = !matches!(kind, Some(JOB | CRON_JOB));
+    let scales = restarts && kind != Some(DAEMON_SET);
+    let mut screen = List::new(&format!("{name}.title"))
         .scope([CLUSTER_PARAM])
         .search(["name", "namespace", "image"])
         .column(
@@ -185,40 +241,48 @@ fn listed(name: &'static str, title: &str, empty: &str, kind: Option<&'static st
                 .filter_options(KINDS),
         );
     }
+    screen = screen
+        .column(Column::new("image", ColumnType::Text))
+        .column(
+            Column::new("manager", ColumnType::Tag)
+                .hues(MANAGERS.map(|(_, name)| (name, MANAGER_HUE)))
+                .filter_options(MANAGERS.map(|(value, _)| value)),
+        )
+        .column(Column::new("changedAt", ColumnType::Datetime).sortable());
+    let mut offered = Vec::new();
+    if restarts {
+        offered.push("restart");
+        screen = screen.action(
+            Action::new("restart", ActionRole::Button)
+                .function(RESTART)
+                .params([("id", "$id")])
+                .icon("rotate-cw")
+                .confirm_with(ConfirmDetails {
+                    items: Some("name".to_owned()),
+                    ..ConfirmDetails::default()
+                })
+                .hidden_if("kind in ['Job', 'CronJob']")
+                .row_only(),
+        );
+    }
+    if scales {
+        offered.push("scale");
+        screen = screen.action(
+            Action::new("scale", ActionRole::Button)
+                .screen(SCALE)
+                .params([("id", "$id")])
+                .icon("sliders-horizontal")
+                .hidden_if("kind in ['DaemonSet', 'Job', 'CronJob']")
+                .row_only(),
+        );
+    }
     function::<ListQuery, Page<Listed>>(name)
         .kind(Kind::List)
         .access(Level::Admin, READ)
         .unowned()
         .ui(screen
-            .column(Column::new("image", ColumnType::Text))
-            .column(
-                Column::new("manager", ColumnType::Tag)
-                    .hues(MANAGERS.map(|(_, name)| (name, MANAGER_HUE)))
-                    .filter_options(MANAGERS.map(|(value, _)| value)),
-            )
-            .column(Column::new("changedAt", ColumnType::Datetime).sortable())
-            .action(
-                Action::new("restart", ActionRole::Button)
-                    .function(RESTART)
-                    .params([("id", "$id")])
-                    .icon("rotate-cw")
-                    .confirm_with(ConfirmDetails {
-                        items: Some("name".to_owned()),
-                        ..ConfirmDetails::default()
-                    })
-                    .hidden_if("kind in ['Job', 'CronJob']")
-                    .row_only(),
-            )
-            .action(
-                Action::new("scale", ActionRole::Button)
-                    .screen(SCALE)
-                    .params([("id", "$id")])
-                    .icon("sliders-horizontal")
-                    .hidden_if("kind in ['DaemonSet', 'Job', 'CronJob']")
-                    .row_only(),
-            )
-            .row_actions(["restart", "scale"])
-            .empty(empty, None)
+            .row_actions(offered)
+            .empty(&format!("{entity}.empty"), None)
             .invalidate_on(["kube.workload.*", "kube.cluster.*"]))
         .default_sort("name", SortDir::Asc)
         .source(Workloads { kind })

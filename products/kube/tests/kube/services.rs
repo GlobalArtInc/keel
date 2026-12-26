@@ -42,6 +42,10 @@ fn office(seen: &Seen) -> Answer {
                     json!({ "type": "ClusterIP", "clusterIP": "10.0.0.9" })
                 ),
                 service(
+                    "by-nobody",
+                    json!({ "type": "ClusterIP", "clusterIP": "10.0.0.5" })
+                ),
+                service(
                     "db",
                     json!({ "type": "ClusterIP", "clusterIP": "None", "selector": chosen,
                                       "ports": [{ "port": 53, "protocol": "UDP" }] })
@@ -65,6 +69,9 @@ fn office(seen: &Seen) -> Answer {
                 slice("gateway", &[("a", true), ("b", true)]),
                 slice("api", &[("a", true), ("c", false), ("d", false)]),
                 slice("db", &[("e", true)]),
+                { "metadata": { "name": "by-hand", "namespace": "shop",
+                                "labels": { "kubernetes.io/service-name": "by-hand" } },
+                  "endpoints": [{ "addresses": ["192.0.2.3"] }, { "addresses": ["192.0.2.4"] }] },
             ]))
         }
         _ => Answer::Json(404, json!({})),
@@ -91,6 +98,7 @@ async fn services_tell_no_pods_from_pods_that_are_not_theirs_to_have() {
     let partial = said("kube.service.count.partial", 1, 3);
     let one = said("kube.service.count.one", 1, 1);
     let many = said("kube.service.count.many", 2, 2);
+    let addresses = said("kube.service.addresses.many", 2, 2);
     assert_eq!(
         json!(shown),
         json!([
@@ -103,7 +111,8 @@ async fn services_tell_no_pods_from_pods_that_are_not_theirs_to_have() {
                 partial
             ],
             ["away", "ExternalName", "db.example.com", null, null, null],
-            ["by-hand", "ClusterIP", "10.0.0.9", null, null, null],
+            ["by-hand", "ClusterIP", "10.0.0.9", null, "ready", addresses],
+            ["by-nobody", "ClusterIP", "10.0.0.5", null, null, null],
             ["db", "ClusterIP", "None", "53/UDP", "ready", one],
             [
                 "gateway",
@@ -116,6 +125,7 @@ async fn services_tell_no_pods_from_pods_that_are_not_theirs_to_have() {
             ["old", "ClusterIP", "10.0.0.6", null, "none", null],
         ])
     );
+    assert!(rows(&page)[0].get("byAddress").is_none());
     assert_eq!(
         rows(&page)[0]["object"],
         json!(format!("{PRODUCTION}/service/shop/api"))
@@ -137,7 +147,7 @@ async fn services_are_listed_when_the_pods_behind_them_may_not_be_read() {
     attach(&harness, &fake, "view", "null").await;
 
     let page = list(&harness, SERVICES, json!({})).await;
-    assert_eq!((rows(&page).len(), &page["notes"]), (6, &Value::Null));
+    assert_eq!((rows(&page).len(), &page["notes"]), (7, &Value::Null));
     assert!(rows(&page).iter().all(|row| row["pods"].is_null()));
     harness.finish().await;
 }

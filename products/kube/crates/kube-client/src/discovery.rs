@@ -11,6 +11,7 @@ const SUMMARY: &str =
     "application/json;g=apidiscovery.k8s.io;v=v2;as=APIGroupDiscoveryList,application/json";
 const SUMMARY_KIND: &str = "APIGroupDiscoveryList";
 const GROUPS_KIND: &str = "APIGroupList";
+const CORE_KIND: &str = "APIVersions";
 const NAMESPACED: &str = "Namespaced";
 const STALE: &str = "Stale";
 const GROUPS_CAP: usize = 1000;
@@ -97,7 +98,7 @@ impl Resource {
 }
 
 impl Found {
-    fn read(groups: Vec<Group>) -> Result<Self, Error> {
+    fn read(groups: Vec<Group>, is_own: fn(&str) -> bool) -> Result<Self, Error> {
         let (mut versions, mut entries) = (0, 0);
         let mut resources: BTreeMap<(String, String), Served> = BTreeMap::new();
         let mut silent = BTreeSet::new();
@@ -106,7 +107,7 @@ impl Found {
         }
         for group in groups {
             let name = group.metadata.name;
-            if Name::parse(&name).is_err() {
+            if !is_own(&name) {
                 continue;
             }
             for part in group.versions.unwrap_or_default() {
@@ -140,12 +141,35 @@ impl Found {
 
 impl Client {
     pub async fn discovery(&self) -> Result<Discovery, Error> {
-        let call = Call::new(Method::GET, "get", Path::groups()).accept(SUMMARY);
+        let is_named = |name: &str| Name::parse(name).is_ok();
+        self.summary(Path::groups(), GROUPS_KIND, is_named).await
+    }
+
+    pub async fn whole_discovery(&self) -> Result<Discovery, Error> {
+        let core = self.summary(Path::core(), CORE_KIND, str::is_empty).await?;
+        let Discovery::Known(mut whole) = core else {
+            return Ok(Discovery::Unknown);
+        };
+        let Discovery::Known(groups) = self.discovery().await? else {
+            return Ok(Discovery::Unknown);
+        };
+        whole.resources.extend(groups.resources);
+        whole.silent.extend(groups.silent);
+        Ok(Discovery::Known(whole))
+    }
+
+    async fn summary(
+        &self,
+        path: Path,
+        bare: &str,
+        is_own: fn(&str) -> bool,
+    ) -> Result<Discovery, Error> {
+        let call = Call::new(Method::GET, "get", path).accept(SUMMARY);
         let answer: Answer = self.wire.decode(&self.wire.answer(call).await?)?;
         match (answer.kind.as_str(), answer.items) {
-            (GROUPS_KIND, _) => Ok(Discovery::Unknown),
+            (kind, _) if kind == bare => Ok(Discovery::Unknown),
             (SUMMARY_KIND, Some(groups)) if !groups.is_empty() => {
-                Ok(Discovery::Known(Found::read(groups)?))
+                Ok(Discovery::Known(Found::read(groups, is_own)?))
             }
             _ => Err(Error::broken("the answer is not the list of the groups")),
         }
@@ -174,13 +198,14 @@ mod tests {
     fn a_list_that_is_too_long_is_an_error_and_never_a_shorter_list() {
         let many = |count: usize| (0..count).map(|_| Group::default()).collect();
         let (whole, long) = (Ok(Found::default()), Err(Error::TooLarge));
-        assert_eq!(Found::read(many(GROUPS_CAP)), whole);
-        assert_eq!(Found::read(many(GROUPS_CAP + 1)), long);
+        let read = |groups| Found::read(groups, |_| true);
+        assert_eq!(read(many(GROUPS_CAP)), whole);
+        assert_eq!(read(many(GROUPS_CAP + 1)), long);
         let half = || group(VERSIONS_CAP / 2, 0);
-        assert_eq!(Found::read(vec![half(), half()]), whole);
-        assert_eq!(Found::read(vec![half(), half(), group(1, 0)]), long);
+        assert_eq!(read(vec![half(), half()]), whole);
+        assert_eq!(read(vec![half(), half(), group(1, 0)]), long);
         let half = || group(1, RESOURCES_CAP / 2);
-        assert_eq!(Found::read(vec![half(), half()]), whole);
-        assert_eq!(Found::read(vec![half(), half(), group(1, 1)]), long);
+        assert_eq!(read(vec![half(), half()]), whole);
+        assert_eq!(read(vec![half(), half(), group(1, 1)]), long);
     }
 }

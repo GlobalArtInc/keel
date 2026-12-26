@@ -11,6 +11,9 @@ use crate::workload_page::within;
 const PODS: &str = "pods";
 const PODS_TOTAL: &str = "podsTotal";
 const PODS_TEXT: &str = "podsText";
+const BY_ADDRESS: &str = "byAddress";
+const COUNT: &str = "kube.service.count";
+const ADDRESSES: &str = "kube.service.addresses";
 const NO_ADDRESS: &str = "None";
 const TCP: &str = "TCP";
 const MORE: &str = "…";
@@ -22,6 +25,7 @@ pub(crate) const COLUMNS: &[OwnColumn] = &[
     told("ports", Shape::Text),
     told(PODS, Shape::Number),
     told(PODS_TOTAL, Shape::Number),
+    told(BY_ADDRESS, Shape::Flag),
 ];
 
 pub(crate) struct Services;
@@ -42,10 +46,12 @@ impl Own for Services {
             .services
             .into_iter()
             .map(|service| {
-                let pods = endpoints.as_ref().and_then(|found| found.pods(&service));
+                let endpoints = endpoints.as_ref();
+                let pods = endpoints.and_then(|found| found.pods(&service));
+                let addresses = endpoints.and_then(|found| found.addresses(&service));
                 Line {
                     kind: asked.entry,
-                    cells: cells(&service, pods),
+                    cells: cells(&service, pods, addresses),
                     uid: service.uid,
                     name: service.name,
                     object: service.object,
@@ -69,7 +75,7 @@ impl Own for Services {
                     ])
                     .text_from(PODS_TEXT),
             ),
-            PODS_TOTAL => None,
+            PODS_TOTAL | BY_ADDRESS => None,
             _ => Some(plain(own)),
         }
     }
@@ -80,27 +86,33 @@ impl Own for Services {
 
     fn dress(&self, cells: &mut Cells, texts: &dyn Texts, lang: &str) {
         let total = cells.remove(PODS_TOTAL).and_then(|total| total.as_u64());
+        let is_by_address = cells.remove(BY_ADDRESS) == Some(json!(true));
         let ready = cells.get(PODS).and_then(Value::as_u64);
         let (state, said) = match ready.zip(total) {
             None => (None, None),
             Some((_, 0)) => (Some("none"), None),
-            Some((1, 1)) => (Some("ready"), Some("kube.service.count.one")),
-            Some((ready, total)) if ready == total => {
-                (Some("ready"), Some("kube.service.count.many"))
-            }
-            Some(_) => (Some("partial"), Some("kube.service.count.partial")),
+            Some((1, 1)) => (Some("ready"), Some("one")),
+            Some((ready, total)) if ready == total => (Some("ready"), Some("many")),
+            Some(_) => (Some("partial"), Some("partial")),
         };
-        let said = said.map(|key| {
+        let words = if is_by_address { ADDRESSES } else { COUNT };
+        let said = said.map(|form| {
+            let key = format!("{words}.{form}");
             texts
-                .text(lang, key, &json!({ "ready": ready, "total": total }))
-                .unwrap_or_else(|| key.to_owned())
+                .text(lang, &key, &json!({ "ready": ready, "total": total }))
+                .unwrap_or(key)
         });
         cells.insert(PODS, json!(state));
         cells.insert(PODS_TEXT, json!(said));
     }
 }
 
-fn cells(service: &Service, pods: Option<ServicePods>) -> Vec<Option<Cell>> {
+fn cells(
+    service: &Service,
+    pods: Option<ServicePods>,
+    addresses: Option<ServicePods>,
+) -> Vec<Option<Cell>> {
+    let behind = pods.or(addresses);
     let mut ports: Vec<String> = service.ports.iter().map(port).collect();
     if service.cut {
         ports.push(MORE.to_owned());
@@ -110,8 +122,9 @@ fn cells(service: &Service, pods: Option<ServicePods>) -> Vec<Option<Cell>> {
         bounded(service.kind.clone()),
         bounded(address(service)),
         bounded(ports.join(", ")),
-        pods.map(|pods| count(pods.ready)),
-        pods.map(|pods| count(pods.total)),
+        behind.map(|behind| count(behind.ready)),
+        behind.map(|behind| count(behind.total)),
+        Some(Cell::Flag(pods.is_none() && addresses.is_some())),
     ]
 }
 

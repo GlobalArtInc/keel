@@ -83,6 +83,11 @@ pub(crate) async fn execute(harness: &Harness, sql: &str) {
         .unwrap_or_else(|error| panic!("{sql}: {error}"));
 }
 
+pub(crate) async fn kinds(harness: &Harness) -> Vec<String> {
+    let kinds = "SELECT coalesce(kinds::text, '-') FROM kube_cluster ORDER BY id";
+    harness.database().rows(kinds).await
+}
+
 pub(crate) async fn seeded() -> Harness {
     planted(boot().await).await
 }

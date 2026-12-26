@@ -18,6 +18,7 @@ use keel_kube_client::{
 };
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 
+use crate::absent::{self, Turns};
 use crate::access::{self, Granted, Refused};
 use crate::address::{self, Fault};
 use crate::lanes::{Closed, Lanes, Stage};
@@ -44,6 +45,7 @@ pub(crate) struct Reading {
     pub workloads: Vec<Found>,
     pub complete: BTreeSet<Place>,
     pub applications_read: bool,
+    pub kinds: Option<BTreeSet<&'static str>>,
 }
 
 pub(crate) struct Nodes {
@@ -108,6 +110,7 @@ struct Attached {
     settings: Arc<dyn SettingsSource>,
     clock: Arc<dyn Clock>,
     components: Arc<dyn Components>,
+    turns: Turns,
 }
 
 impl Poller {
@@ -117,6 +120,7 @@ impl Poller {
             settings: ctx.require::<dyn SettingsSource>()?,
             clock: ctx.require::<dyn Clock>()?,
             components: ctx.require::<dyn Components>()?,
+            turns: Turns::default(),
         }));
         Ok(())
     }
@@ -173,6 +177,7 @@ impl Poller {
             .into_tuple()
             .all(&run.db())
             .await?;
+        attached.turns.keep(&ids);
         for id in ids {
             let (attached, run, cluster) = (Arc::clone(attached), run.clone(), id.clone());
             self.lanes.start(&id, async move {
@@ -228,20 +233,25 @@ impl Attached {
         };
         let now = self.clock.now();
         let until = Instant::now() + PER_CLUSTER;
+        let is_due = self.turns.is_due(&row, now);
         let outcome = match Granted::stored(&row) {
             Ok(granted) => {
                 let panel = address::panel(self.settings.as_ref(), db).await?;
                 let opening = access::client(&row, self.cipher.as_ref(), panel.as_ref());
                 match timeout_at(until, opening).await {
-                    Ok(Ok(client)) => read(&client, &granted, &row.id, now, until).await,
+                    Ok(Ok(client)) => read(&client, &granted, &row.id, now, until, is_due).await,
                     Ok(Err(refused)) => Err(unopened(refused)),
                     Err(_) => Err(failed(&Error::Timeout { sent: false })),
                 }
             }
             Err(refused) => Err(unopened(refused)),
         };
+        let is_asked = is_due && outcome.is_ok();
         let failure = outcome.as_ref().err().map(|failure| failure.reason.clone());
         let written = store::write(db, &row, outcome, now).await?;
+        if is_asked && written.is_some() {
+            self.turns.took(&row, now);
+        }
         Ok(match written {
             Some(changed) => Visit::Done { changed, failure },
             None => Visit::Overtaken,
@@ -300,10 +310,33 @@ async fn read(
     cluster: &str,
     now: DateTime<Utc>,
     until: Instant,
+    is_due: bool,
 ) -> std::result::Result<Reading, Failure> {
     let version = within(until, client.version())
         .await
         .map_err(|error| failed(&error))?;
+    let kinds = async {
+        if is_due {
+            absent::ask(client, cluster, until).await
+        } else {
+            None
+        }
+    };
+    let (reading, kinds) = tokio::join!(
+        gathered(client, granted, cluster, version.text, now, until),
+        kinds,
+    );
+    Ok(Reading { kinds, ..reading })
+}
+
+async fn gathered(
+    client: &Client,
+    granted: &Granted,
+    cluster: &str,
+    version: String,
+    now: DateTime<Utc>,
+    until: Instant,
+) -> Reading {
     let narrowed = match &granted.scope {
         Scope::Named(names) => Some(names),
         Scope::All => None,
@@ -369,14 +402,15 @@ async fn read(
         .into_iter()
         .map(|(workload, status, error)| found(workload, status, error.is_some(), &applications))
         .collect();
-    Ok(Reading {
-        version: version.text,
+    Reading {
+        version,
         nodes,
         usage,
         workloads,
         complete,
         applications_read,
-    })
+        kinds: None,
+    }
 }
 
 async fn list(

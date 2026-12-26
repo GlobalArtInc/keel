@@ -1,15 +1,21 @@
 import type { EnvironmentProviders } from '@angular/core';
 import { provideKeelViews, type KeelView } from '@globalart/keel/renderer';
+import { AUTOSCALING_KEYS, AUTOSCALING_OVERVIEW } from './autoscaling/autoscaling';
+import { KubeAutoscalingComponent } from './autoscaling/autoscaling.component';
 import { CLUSTER_EDIT, CLUSTER_OVERVIEW, KEYS as CLUSTER_KEYS } from './cluster/cluster';
 import { KubeClusterComponent } from './cluster/cluster.component';
 import { KubeClusterConnectComponent } from './cluster-connect/connect.component';
 import { CLUSTER_CREATE } from './cluster-connect/connect';
 import { EDIT_TITLE } from './cluster-edit/edit';
 import { KubeClusterEditComponent } from './cluster-edit/edit.component';
+import { FLUX_KEYS, FLUX_OVERVIEW } from './flux/flux';
+import { KubeFluxComponent } from './flux/flux.component';
 import { OBJECT_GET, OBJECT_KEYS } from './object/object';
 import { KubeObjectComponent } from './object/object.component';
 import { CLUSTER_RIGHTS, RIGHTS_KEYS } from './rights/rights';
 import { KubeRightsComponent } from './rights/rights.component';
+import { KubeSecretPageComponent } from './secret/page.component';
+import { SECRET_GET, SECRET_KEYS } from './secret/secret';
 import { KEYS, WORKLOAD_GET } from './workload/workload';
 import { KubeWorkloadComponent } from './workload/workload.component';
 
@@ -26,6 +32,13 @@ export const KUBE_VIEWS: readonly KeelView[] = [
   { func: WORKLOAD_GET, component: KubeWorkloadComponent, title: KEYS.title },
   { func: OBJECT_GET, component: KubeObjectComponent, title: OBJECT_KEYS.title },
   { func: CLUSTER_RIGHTS, component: KubeRightsComponent, title: RIGHTS_KEYS.title },
+  {
+    func: AUTOSCALING_OVERVIEW,
+    component: KubeAutoscalingComponent,
+    title: AUTOSCALING_KEYS.title,
+  },
+  { func: FLUX_OVERVIEW, component: KubeFluxComponent, title: FLUX_KEYS.title },
+  { func: SECRET_GET, component: KubeSecretPageComponent, title: SECRET_KEYS.title },
 ];
 
 export function provideKeelKube(): EnvironmentProviders {

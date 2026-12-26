@@ -5,7 +5,9 @@ use keel::sdk::chrono::{DateTime, Utc};
 use keel_kube_client::catalog;
 use keel_kube_client::ownership::Owner;
 use keel_kube_client::status::{self, PodStatus, Trouble};
-use keel_kube_client::{Container, ContainerState, Namespace, Object, ObjectName, Pod};
+use keel_kube_client::{
+    Container, ContainerState, Namespace, Object, ObjectName, Pod, without_logins,
+};
 
 use crate::api::CLUSTER_PARAM;
 use crate::object_place::ObjectAddress;
@@ -17,8 +19,8 @@ pub(crate) const POD: &str = "pod";
 pub(crate) const SERVICE: &str = "service";
 pub(crate) const CONFIG_MAP: &str = "config_map";
 pub(crate) const INGRESS: &str = "ingress";
-const NODE: &str = "node";
-const KEYS_CAP: usize = 1000;
+pub(crate) const NODE: &str = "node";
+pub(crate) const KEYS_CAP: usize = 1000;
 const RULES_CAP: usize = 500;
 const WORDS_CAP: usize = 32;
 const EXTERNAL_NAME: &str = "ExternalName";
@@ -180,7 +182,7 @@ pub(crate) fn moment(value: &Value, path: &str) -> Option<DateTime<Utc>> {
     text(value, path)?.parse().ok()
 }
 
-fn word(value: &Value, path: &str) -> Option<String> {
+pub(crate) fn word(value: &Value, path: &str) -> Option<String> {
     text(value, path).map(label).filter(|word| !word.is_empty())
 }
 
@@ -190,7 +192,7 @@ fn phrase(value: &Value, path: &str) -> Option<String> {
         .filter(|phrase| !phrase.is_empty())
 }
 
-fn joined<'v>(words: impl Iterator<Item = &'v str>) -> Option<String> {
+pub(crate) fn joined<'v>(words: impl Iterator<Item = &'v str>) -> Option<String> {
     let words: Vec<String> = words.take(WORDS_CAP).map(label).collect();
     Some(clean(&words.join(", "))).filter(|joined| !joined.is_empty())
 }
@@ -252,7 +254,7 @@ impl FactView {
         }
     }
 
-    fn mono(key: &'static str, value: String) -> Self {
+    pub(crate) fn mono(key: &'static str, value: String) -> Self {
         Self {
             mono: true,
             ..Self::new(key, value)
@@ -367,6 +369,7 @@ impl ManagedView {
 }
 
 pub(crate) fn conditions(object: &Object) -> Vec<ConditionView> {
+    let has_keys = catalog::has_keys_in_messages(object.kind().group());
     parts(status_of(object), "/conditions")
         .take(PARTS_CAP)
         .filter_map(|condition| {
@@ -374,7 +377,10 @@ pub(crate) fn conditions(object: &Object) -> Vec<ConditionView> {
                 r#type: word(condition, "/type")?,
                 status: word(condition, "/status").unwrap_or_default(),
                 reason: word(condition, "/reason"),
-                message: phrase(condition, "/message"),
+                message: text(condition, "/message")
+                    .filter(|_| !has_keys)
+                    .map(|message| clean(&without_logins(message)))
+                    .filter(|message| !message.is_empty()),
                 changed_at: moment(condition, "/lastTransitionTime"),
             })
         })
@@ -387,13 +393,27 @@ pub(crate) fn labels(object: &Object) -> Vec<LabelView> {
         .into_iter()
         .flatten()
         .take(PARTS_CAP)
-        .filter_map(|(name, value)| {
-            Some(LabelView {
-                name: label(name),
-                value: label(value.as_str()?),
-            })
-        })
+        .filter_map(|(name, value)| Some(LabelView::new(name, value.as_str()?)))
         .collect()
+}
+
+impl KeyView {
+    pub(crate) fn new(name: &str, bytes: usize, binary: bool) -> Self {
+        Self {
+            name: label(name),
+            bytes,
+            binary,
+        }
+    }
+}
+
+impl LabelView {
+    pub(crate) fn new(name: &str, value: &str) -> Self {
+        Self {
+            name: label(name),
+            value: label(value),
+        }
+    }
 }
 
 impl Facts {
@@ -477,11 +497,8 @@ impl Facts {
                 .take(KEYS_CAP)
                 .map(|((name, value), binary)| {
                     let value = value.as_str().unwrap_or_default();
-                    KeyView {
-                        name: label(name),
-                        bytes: if binary { unpacked(value) } else { value.len() },
-                        binary,
-                    }
+                    let bytes = if binary { unpacked(value) } else { value.len() };
+                    KeyView::new(name, bytes, binary)
                 })
                 .collect(),
             ..Self::default()

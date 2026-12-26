@@ -374,6 +374,10 @@ impl Path {
         Self::root("version")
     }
 
+    pub(crate) fn core() -> Self {
+        Self::root("api")
+    }
+
     pub(crate) fn groups() -> Self {
         Self::root("apis")
     }

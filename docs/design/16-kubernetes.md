@@ -12,9 +12,10 @@ KeelContainers ([15-containers.md](15-containers.md)). The first release is for 
 ## 1. What a connection holds
 
 A connected cluster is an address, the certificate of its authority and one credential, sealed in
-the database and never returned by any function or export. A compromised panel gets every connected
-cluster with the rights of its key, so the account a cluster is given should carry no more than is
-needed; viewing is the recommended level.
+the database and never returned by any function or export. The Secret of that account can lie in the
+cluster itself, so the values in its namespace `keel-access` are shown to nobody either (section 5).
+A compromised panel gets every connected cluster with the rights of its key, so the account a
+cluster is given should carry no more than is needed; viewing is the recommended level.
 
 The address, the keys and the kubeconfig file are typed by the administrator. The kubeconfig file
 and every answer of a cluster are treated as hostile input.
@@ -87,8 +88,17 @@ that may change it, and a test holds the roles to it: `view` may `get`, `list` a
 kind except Secrets; `work` may also create, change and delete Deployments, StatefulSets,
 DaemonSets, Jobs, CronJobs, Config Maps, Services, Ingresses, network policies, gateways and their
 routes, autoscalers, disruption budgets and volume claims, and may delete pods and replica sets.
-Nodes, namespaces, volumes, storage classes, quotas, limits, service accounts, roles, custom
-resource definitions, custom objects and the objects of Flux are changed only by `full`.
+Every other kind is changed only by `full`; the objects of Flux and KEDA and the webhook
+configurations Keel does not offer to change at any level.
+
+| Rights | Kinds of the cluster itself | Kinds of add-ons |
+|--------|-----------------------------|------------------|
+| `view`, in a namespace | Pods, Deployments, StatefulSets, DaemonSets, ReplicaSets, ReplicationControllers, Jobs, CronJobs, ConfigMaps, ResourceQuotas, LimitRanges, HorizontalPodAutoscalers, PodDisruptionBudgets, Leases, Services, EndpointSlices, Endpoints, Ingresses, NetworkPolicies, PersistentVolumeClaims, ResourceClaims and their templates, ServiceAccounts, Roles, RoleBindings, Events | VerticalPodAutoscalers, ScaledObjects, ScaledJobs, TriggerAuthentications, Gateways, routes, ListenerSets, BackendTLSPolicies, ReferenceGrants, the objects of Flux |
+| `view`, without a namespace, also with chosen namespaces | Nodes, Namespaces, StorageClasses, IngressClasses, PriorityClasses, RuntimeClasses, DeviceClasses, ResourceSlices, CustomResourceDefinitions | GatewayClasses |
+| `view`, only in the whole cluster | PersistentVolumes, ClusterRoles, ClusterRoleBindings, webhook configurations, admission policies and their bindings | ClusterTriggerAuthentications |
+
+A right on a kind the cluster does not serve does no harm, so the manifest names the kinds of add-ons
+in every cluster, and a section works as soon as its add-on is installed.
 
 No role of Keel holds `*`: the rules of Kubernetes only add, so a star would take in Secrets and
 every kind that appears later. The built-in role `view` is not used either, because other operators
@@ -100,8 +110,8 @@ controller, which is usually `cluster-admin`.
 The custom kinds of a cluster are listed by name, from what the cluster says it serves. The empty
 group, the groups of the catalog, the other groups of Kubernetes itself and of its metrics, a
 resource called `secrets` and names that are not DNS-1123 names are refused: `events.k8s.io`, say,
-would name the Secrets that events speak of. `snapshot.storage.k8s.io` and `autoscaling.k8s.io` are
-add-ons and stay custom. In a cluster connected for chosen namespaces at `view` the custom kinds are
+would name the Secrets that events speak of. `snapshot.storage.k8s.io` is an add-on and stays
+custom. In a cluster connected for chosen namespaces at `view` the custom kinds are
 read only in those namespaces.
 
 Workloads can be changed in the whole cluster or in the chosen namespaces; elsewhere Keel can only
@@ -116,9 +126,10 @@ workloads do not depend on it.
 **Secrets.** Without the separate switch "Let Keel show values of Secrets" Keel sees nothing of a
 `Secret`, not even its name: a `view` or `work` account has no right on Secrets at all, and with an
 `Everything` account, which the cluster would let read them, Keel does not ask. With the switch on
-the account may `get` and `list` Secrets, and a value is shown to a person who holds
-`kube.secret.read`. Helm releases depend on the same switch. There is no narrower right for names
-alone: `list` on Secrets returns their contents.
+the account may `get` and `list` Secrets: a person with `kube.secret.read` sees which there are and
+the names of their keys, and a value takes `kube.secret.reveal` (section 5). Helm releases depend on
+the same switch. There is no narrower right for names alone: `list` on Secrets returns their
+contents.
 
 **Whoever can change workloads can also reach the Secrets of the same namespaces through a pod.**
 A pod can also run under any service account of its namespace and, where the namespace has no Pod
@@ -128,9 +139,11 @@ cluster through a Config Map there, as Amazon EKS does with `aws-auth`. A list o
 limit against mistakes and not against a break-in. The screen says so and offers the chosen
 namespaces first.
 
-With a list of namespaces the nodes, the names of all namespaces, the storage, ingress and gateway
-classes and the custom resource definitions stay visible at every level. At `view` the volumes, the
-cluster roles and their bindings do not, because they tell about other namespaces. **At `work` and
+With a list of namespaces the nodes, the names of all namespaces, every kind of class, the resource
+slices and the custom resource definitions stay visible at every level. At `view` the volumes, the
+cluster roles and their bindings, the webhook configurations, the admission policies with their
+bindings and the cluster-wide authentications of KEDA do not, because they tell about other
+namespaces: the manifest does not ask for them and a list answers `outside`. **At `work` and
 `full` the whole cluster is read, and that takes in the Config Maps of every namespace**; the form
 says so.
 
@@ -185,7 +198,8 @@ description of the whole API, and the binary is limited in size.
   not known (`Discovery::Unknown`), which is not the same as having none: a manifest made then would
   take rights away. A group the cluster itself marks as stale is named in `silent`, and what is
   missing from it is not taken for gone. An empty list, or more than 1000 groups, 2000 versions or
-  10 000 resources, is an error and not a shorter list.
+  10 000 resources, is an error and not a shorter list. The built-in kinds without a group, such as
+  Pods, are not in `/apis` but in the same kind of answer from `/api`; `whole_discovery` reads both.
 - Errors are unreachable, timeout, certificate, unauthorized, forbidden (what and where), not found,
   conflict (with the other field managers), invalid (with fields), too large and broken. Cluster
   text is cut to 500 characters.
@@ -212,8 +226,9 @@ in `unread`, and the rest is shown. When the cluster does not answer, `silent` h
 the page shows what is stored. Running pods are counted in the whole cluster by the table of the
 pods, which names the node of each without its whole object, so an account that sees only some
 namespaces has no count, and it reads events only in those namespaces: `denied` names the events
-when every namespace refuses them, `unread` when only a part was read. A problem is a workload that
-failed or has fewer ready pods than it should, a node that is not ready, a node whose CPU or memory
+when every namespace refuses them, `unread` when only a part was read. An event about a Secret is
+left out by the rule of the list of Events, before the last ten are taken. A problem is a workload
+that failed or has fewer ready pods than it should, a node that is not ready, a node whose CPU or memory
 is more than 85 % full, or an authority that ends within 30 days; at most 20 are shown. A `Job` or a
 `CronJob` is a problem only when it failed, not when its pods are not ready. Stopped workloads are
 left out of the counts. Every reason is a key of what happened, and the same key with `.advice` says
@@ -232,8 +247,9 @@ what an earlier one gave. `see` is asked where Keel reads: in the whole cluster 
 `full`, whatever namespaces were chosen. The others are asked in the whole cluster or in every
 chosen namespace. A manifest binds one role to all of them, so the whole list is asked in the first
 namespace and one question for each right in every other: `list pods`, `patch deployments` (`*` on
-`*` at `full`) and `list secrets`. A chosen right is `true` only when every place has it; one that
-was not chosen is `true` when any place still has it. `null` means that it was not asked or not
+`*` at `full`) and `list secrets`. A kind without a namespace is asked once, without one, and at
+`view` with chosen namespaces only when section 3 gives it. A chosen right is `true` only when every
+place has it; one that was not chosen is `true` when any place still has it. `null` means that it was not asked or not
 answered, never yes or no, and `unread` then names `rights`. A right is not asked in more than 20
 namespaces, and one page asks at most 200 questions: `change` comes first, then `secrets`, then
 `see`, and what does not fit is `null`. Former rights in a namespace that is no longer chosen are
@@ -250,23 +266,44 @@ of text are taken out, and an array or an object in a cell is dropped. A row who
 part of an address, or would be shown other than it is, has no link and no actions. When the limit of
 bytes ends a list, what was read is shown and the answer says that there is more.
 
+A column says what it holds, and a cell that does not fit is empty. A number may come as text, as
+the least number of pods of an autoscaler does. Yes and no come as such or as the words of a
+condition, `True` and `False`; `Unknown` is empty, because it is neither. `<none>`, `<unset>` and
+`N/A` are empty too. The host names of a route come as an array written in text and are shown one
+after another. The address of a source of Flux, `Endpoint` for a `Bucket`, is shown without a login
+and a password. A capacity is sorted by its bytes, and one that cannot be read comes last. Older
+versions of the image controllers of Flux are read too, but their tables have no `Ready` and
+`Status`, so these two are empty.
+
+The address of a `Provider` of Flux and the path of a `Receiver` are as good as a key: whoever knows
+them may post in its name. No list and no page has them, nor `caBundle` of a webhook; they are seen
+only in the YAML, which takes `kube.object.edit`. The controller of notifications also writes them
+into the messages of its conditions and events, so the messages of the group
+`notification.toolkit.fluxcd.io` are dropped wherever they would be shown, and the reason stays. Any
+other text a controller writes (a cell, an event, a condition, the message of Flux or of an
+autoscaler) loses the login, the query and the fragment of every address `scheme://…` in it, and an
+address that cannot be read is replaced with `…`. A connection string without a scheme is not
+recognised.
+
 The panel keeps such a list for a moment instead of asking the cluster for every page, search and
 sort. The key of a snapshot is the cluster, a digest of its stored connection and rights, the
 section, and the kinds and namespaces that are read, so a change of the cluster takes effect with
 the next call. Viewers of one key share one load, two at once for a cluster and eight in all; it
 runs on its own and goes on when they leave, but one that nobody waits for any more when its turn
 comes is not begun. A snapshot lives four times as long as its load took, from 5 to 30 seconds. A
-load takes at most 15 seconds, the wait for its turn included, 20 000 rows and 24 MiB; when there
-are more, the list says so and asks for a namespace. All snapshots together hold at most 48 MiB, and
-the oldest leaves first. An own action that reached the cluster, or may have, drops the snapshots of
-its kind, and of Pods after an action on a workload, together with the loads begun before it, so the
-next list is read anew. Refusals are not kept, and a snapshot that lacks a kind for a refusal lives
-5 seconds. Up to 20 chosen namespaces are read alone, unless a whole snapshot is at hand; more of
-them are picked from a list of the whole cluster if the account may read it; without a choice the
-namespaces `kube-*` are left out.
+load takes at most 15 seconds from the moment its turn comes, 20 000 rows and 24 MiB; when there are
+more, the list says so and asks for a namespace. The wait for the turn ends after 15 seconds of its
+own. All snapshots together hold at most 48 MiB, and the oldest leaves first. An own action that
+reached the cluster, or may have, drops the snapshots of its kind, and of Pods after an action on a
+workload, together with the loads begun before it, so the next list is read anew. Refusals are not
+kept, and a snapshot that lacks a kind for a refusal lives 5 seconds. Up to 20 chosen namespaces are
+read alone, unless a whole snapshot is at hand; more of them are picked from a list of the whole
+cluster if the account may read it; without a choice the namespaces `kube-*` are left out, and the
+list says how many rows that pass its search and filters are hidden so.
 
 A section of several kinds shows the kinds that were read and says of each other one why it is not
-shown; it is closed only when every kind is refused. A kind the cluster does not serve is not
+shown; it is closed only when every kind is refused. Its column Kind holds the name the API gives
+the kind and can be filtered. A kind the cluster does not serve is not
 mentioned while another one is shown. The kinds are read one after another, and one that hangs takes
 only its share of the time. A kind without a namespace is not read while namespaces are chosen.
 
@@ -297,9 +334,39 @@ Jobs are read once, and only when a pod of the list has one; if they cannot be r
 its `Job`.
 
 Services are read whole, because their table has no target ports, and the pods they lead to are
-counted from `EndpointSlice`, one pod once. A service with a selector and no such pods says so; an
-`ExternalName`, one without a selector, and all of them when the slices cannot be read, show nothing
-there.
+counted from `EndpointSlice`, one pod once. A service with a selector and no such pods says so; one
+without a selector shows the addresses its own slices hold, and nothing when there are none. An
+`ExternalName`, and all of them when the slices cannot be read, show nothing there.
+
+Nodes, Namespaces and Events stand above the branches of the menu, each with its icon. A section of
+this sort may name its own row (`Own::function`) and a column that is counted from what the panel
+already has (`Own::tally`), which is read beside the list and never delays it for more than five
+seconds.
+
+A node is `ready`, `not_ready` or, when its `Ready` condition is absent or unknown, `unknown`; a
+ready node that takes no new pods is `cordoned`. CPU and memory are what is used of what is
+allocatable, empty without the metrics API. Its pods are counted from the snapshot of the Pods
+section, finished ones left out: no node is asked about on its own. The count is empty for an
+account that sees only some namespaces, for a list of pods that was cut and while it is still being
+read. Under the list stands the number of nodes that are `not_ready` or `unknown`. The workloads of
+a namespace are counted from the stored ones, and are empty outside the namespaces the account may
+read and wherever the last poll that got an answer did not read all five kinds: before the first
+one, without the right to a kind, or when a kind did not fit into it. Nodes and namespaces are
+listed for every account, as its manifest allows, and `kube-*` namespaces are not hidden in their
+own list.
+
+Events are read whole, 20 000 at most, and the newest come first. The time is `lastTimestamp`, then
+`series.lastObservedTime`, then `eventTime`. The message is one line of at most 512 characters. An
+event about a Secret is shown only when the switch of section 3 is on and only in the namespaces it
+covers. The row leads to its object when the kind is in the catalog; a Secret has no page. In a list
+that was cut the newest events may be among those left out, because the cluster gives them by name;
+the list says so.
+
+The page of a node shows its state, system, kernel, runtime, architecture, allocatable CPU and
+memory, the number of pods it can hold and its taints, and the pods on it with their namespaces,
+asked for by `spec.nodeName`; an account that sees only some namespaces has `pods` in `denied`. The
+page of a namespace shows its state and how many workloads of each kind it has. Neither can be
+deleted or changed here.
 
 Events of an object are matched by kind, group and name, and by `uid` when it is known; an event
 that names no group or `uid` is kept, and so is one with the name in place of the `uid`, as nodes
@@ -336,8 +403,92 @@ and `since` for what came after a moment, at most 5000 lines of it. `previous` i
 are named in the audit when they open, look at the stored connection every 3 seconds and close when
 its address, key, rights or namespaces have changed or cannot be checked.
 
-With the switch of section 3 on, Secrets are listed by metadata only and the value of one Secret is
-read by a separate call.
+**Secrets** have three functions of their own in `secrets.rs`, and nothing else shows them. The menu
+entry is always there; with the switch of section 3 off each of the three answers `secrets_off`
+before anything is sent to the cluster.
+
+`kube.secret.list` is a list like the others, without a deletion. A cluster that refuses tables gives
+names without types and numbers of keys.
+
+`kube.secret.get` is the page of one Secret: its type, manager, owner, labels, events and keys with
+their sizes. The values are read to be measured and are erased; the last applied configuration, which
+repeats them, is not kept even for that. An answer with another kind, name or namespace is refused.
+The manager is told by the marks on the Secret alone, because the lists of the applications of
+Argo CD leave Secrets out.
+
+`kube.secret.reveal` gives one value by the `id` of the page and a key. A Secret whose `uid` is not
+the one of the `id` is refused, and so is a token that may only read. A value that is not text, or
+has control characters other than tabs and line ends, is not given and `binary` says so; text over
+256 KiB is refused. A Secret of the namespace `keel-access`, where the key of Keel itself lies, is
+refused at every level and with any switches before the cluster is asked; the refusal goes to the
+audit as a failed call, and the page says why the values stay closed. The rights are read once more
+after the cluster has answered. The audit then gets who asked, the cluster, the namespace, the name
+and the key, never the value or its size, and when it does not take the record, the value is not
+given. The panel stores nothing of the answer: the call only reads, and the value is marked `once`.
+What the cluster says in an error about Secrets is dropped in the client, because it could repeat a
+value.
+
+### Flux: Overview
+
+`kube.flux.overview`, the first entry of the branch Flux, takes `kube.object.read` and answers for
+one cluster how many objects of Flux are ready, failed, progressing and suspended, with the newest
+50 failures, 50 suspended objects and the last 10 changes. It covers every kind of the catalog whose
+group ends with `.toolkit.fluxcd.io`, counted in five families: `Kustomization`, `HelmRelease`,
+sources, image automation and notifications. It offers no actions: Keel does not ask for the right
+to write objects of Flux.
+
+All kinds are read at once, whole and not as tables, because a table has no conditions, within one
+limit of 15 seconds. The answer is kept as a snapshot, like a list. What is suspended is only that.
+Of the rest, an object with `Ready=False` that is not reconciling has failed, and so has one that
+reconciles with the reason `ProgressingWithRetry`, which is how the controllers of Flux mark a
+failure they will try again. One that is reconciling for another reason, whose `Ready` is unknown or
+whose `observedGeneration` is behind is progressing; an object without `Ready` is ready. A digest in
+a revision is cut to seven signs. The time of the last change is that of the last success in
+`status.history`: `lastDeployed` of a `HelmRelease`, and `firstReconciled` of a `Kustomization`,
+whose `lastReconciled` moves with every planned pass. A `Kustomization` that goes back to manifests
+it had before therefore keeps the time they were first applied. A `HelmRelease` without a history
+has the moment it became `Ready`. For a `Kustomization` that moment moves with every pass too, so
+one that Flux before 2.7 applied, without a history, is not among the changes, and `appliedUnknown`
+says that there is such a one.
+
+A kind the cluster does not serve is left out, and with none at all the page is refused as `absent`.
+Without the right to a kind the cluster answers the same whether it has it or not, so the list of
+served kinds is asked for, as in section 7: a kind it lacks is absent, any other is named in
+`denied`. A kind that was not read, or not to its end, is named in `unread`.
+
+`spec.address` of a `Provider` and `status.webhookPath` of a `Receiver` are keys. The client has no
+fields for them, and since their controllers repeat both in the messages of conditions, the message
+of a failed object of notifications is not shown, only its reason.
+
+### Autoscaling
+
+`kube.pending_pod.list` lists the pods whose phase is `Pending`, the oldest first. The cluster picks
+them (`fieldSelector`), and they are read whole, because the table names neither the reason nor what
+a pod asks for. The state is one of four: `unscheduled` (no node yet; the reason and the words come
+from the condition `PodScheduled`), `failed`, `image` and `waiting`. The last three come from the
+containers, the worst one first, by the words of the list of Pods. The words a container left when it
+ended are not shown: they may be the end of its log. CPU and memory are the requests as the scheduler
+adds them: the main containers and the init containers that keep running, or the largest init
+container with those started before it when that is more; requests of the pod itself come before
+those of its containers, and the overhead is added.
+
+`kube.autoscaling.overview` counts the autoscalers of a cluster by kind: `HorizontalPodAutoscaler`,
+`VerticalPodAutoscaler`, and `ScaledObject` and `ScaledJob` of KEDA. `limited` has as many replicas
+as its maximum allows and the condition `ScalingLimited` with the reason `TooManyReplicas`; `broken`
+has `AbleToScale` at `False` (its target is gone or cannot be read, and the other conditions are then
+old), `ScalingActive` at `False`, or `Ready` at `False` in KEDA; `paused` has the reason
+`ScalingDisabled` or a pause annotation of KEDA. A `VerticalPodAutoscaler` is only counted. An
+autoscaler that KEDA made is counted once, at its `ScaledObject`, which takes its replicas and its
+trouble; scaled to nothing is not a pause there. If that `ScaledObject` was not read, the autoscaler
+is counted as an own one.
+
+Up to 50 autoscalers are named, the broken ones first, and the 20 oldest pending pods. The pods come
+from the snapshot of the list, and every kind has its own, so one that cannot be read hides nothing
+else: `denied` and `unread` name `horizontal`, `vertical`, `scaled_object`, `scaled_job` and
+`pods`. A list that was cut is named in `unread` too, because its counts are not whole. A kind the
+cluster does not serve has no count, and one that is refused is looked for in the list of served
+kinds, as in the overview of Flux: a kind it lacks is not in `denied` either. `refusal` is there only
+when nothing could be read. System namespaces are counted here, and left out of the list until they are chosen.
 
 ## 6. Changing
 
@@ -447,30 +598,33 @@ All clusters are in one list, and one that does not answer does not hinder the o
 
 | Crate | Module | Functions | `requires` |
 |-------|--------|-----------|------------|
-| `kube-clusters` | `kube` | `kube.cluster.*`, `kube.workload.*`, `kube.deployment.*`, `kube.pod.*`, `kube.service.*`, `kube.config_map.*`, `kube.ingress.*`, `kube.namespace.*`, `kube.object.*` | `cron` |
+| `kube-clusters` | `kube` | `kube.cluster.*`, `kube.workload.*`, `kube.pod.*`, `kube.namespace.*`, `kube.object.*`, `kube.secret.*`, `kube.flux.*`, `kube.autoscaling.*` and `kube.<kind>.list` of every section | `cron` |
 | `kube-releases` | `kube_release` | `kube.release.*` | `kube`, `cron` |
 
 `kube-client` is a library without a module. Rows of a cluster go with it (`ON DELETE CASCADE`).
 
 | Table | Columns that matter |
 |-------|---------------------|
-| `kube_cluster` | unique `name`, `server` (`https://…`), `authority` (PEM), `credential_sealed` (never returned), `access` (`view`, `work`, `full`), `namespaces` (null: all), `state`, `error`, `version`, `nodes`, `nodes_ready`, CPU and memory totals and use, `problems`, `seen_at` |
+| `kube_cluster` | unique `name`, `server` (`https://…`), `authority` (PEM), `credential_sealed` (never returned), `access` (`view`, `work`, `full`), `namespaces` (null: all), `state`, `error`, `version`, `nodes`, `nodes_ready`, CPU and memory totals and use, `problems`, `kinds` (ids of the catalog the cluster serves, null: not known), `workloads_read` (where the last poll read all five kinds of workloads: `true` for everywhere, or namespaces, null: nowhere; cleared together with `kinds`), `seen_at` |
 | `kube_cluster_load` | `cluster_id`, `at` (the start of five minutes; unique together), `cpu`, `memory` (0 to 1, null: not known), `cpu_samples`, `memory_samples` |
 | `kube_workload` | `cluster_id`, `namespace`, `kind`, `name` (unique together), `uid`, `ready`, `wanted`, `status`, `image`, `images`, `manager` (`flux`, `argo`), `manager_name`, `image_updater`, `system` (namespaces such as `kube-*`), `changed_at`, `seen_at` |
 | `kube_release` | `cluster_id`, `namespace`, `name` (unique together), `chart`, `chart_version`, `app_version`, `revision`, `status`, `changed_at`, `seen_at` |
 
 The read functions are `kube.cluster.list`, `kube.cluster.options`, `kube.cluster.overview`,
 `kube.cluster.load`, `kube.workload.list` and `kube.release.list`. Lists can be searched, sorted and
-filtered by cluster, namespace, type, state and manager; system namespaces are left out by default.
-`kube.pod.list`, `kube.service.list`, `kube.config_map.list`, `kube.ingress.list` and
+filtered by cluster, namespace, type, state and manager; system namespaces are left out by default,
+and the lists of workloads say how many rows are hidden so. The lists of the sections and
 `kube.namespace.options` read one cluster, the one in `scope.cluster`: a call without it is refused,
 and an id that names no cluster gives nothing. The sections of this sort are one table, `SECTIONS`
-in `kinds.rs`. `kube.deployment.list` needs `scope.cluster` as well, but its rows are the stored
-workloads of one kind: they open `kube.workload.get` and have the actions of the workload list.
+in `kinds.rs`: a kind takes a line in `catalog.rs`, a line there and its words.
+`kube.deployment.list`, `kube.stateful_set.list`, `kube.daemon_set.list`, `kube.job.list` and
+`kube.cron_job.list` need `scope.cluster` as well, but their rows are the stored workloads of one
+kind (`STORED` in `workloads.rs`): they open `kube.workload.get` and have those actions of the
+workload list the kind takes. Secrets stand apart from the table: they have functions of their own.
 
 Permissions, all of level `admin`: `kube.cluster.read` and `.manage`, `kube.workload.read`,
-`.operate`, `.edit` and `.logs`, `kube.object.read`, `.edit` and `.delete`, `kube.secret.read`,
-`kube.release.read`.
+`.operate`, `.edit` and `.logs`, `kube.object.read`, `.edit` and `.delete`, `kube.secret.read` and
+`.reveal`, `kube.release.read`.
 
 Two components can be turned off. `kube.cluster` closes everything of this product that names a
 cluster: its lists, the pages, the YAML, the logs and the actions on objects of any kind.
@@ -483,14 +637,38 @@ same reason.
 The general menu has one item, Kubernetes, which opens a menu of its own
 ([05-modules.md](05-modules.md)). On top of it stands the choice of the cluster, with the links to all
 clusters, to editing the chosen one and to connecting one; the list of clusters has no entry of its
-own. The entries are Overview and four branches: Workloads (All workloads, Pods, Deployments), Config
-(Config Maps), Network (Services, Ingresses) and Helm (Releases). Each entry takes the chosen cluster
-as `cluster`. A list keeps to it, and with an id that names no cluster it is empty, not an error.
+own. The entries are Overview, Nodes, Namespaces, Events
+and the branches of the table below. Each entry takes the chosen
+cluster as `cluster`. A list keeps to it, and with an id that names no cluster it is empty, not an error.
 
 A choice says how its cluster is, from what the panel has stored: green with the number of nodes,
 yellow with the number of problems or when the cluster does not answer, red when it refuses or
 fails, grey while it is new. Without the right to read Secrets its menu has no Releases, and so no
 Helm.
+
+| Branch | Entries |
+|--------|---------|
+| Workloads | All workloads, Pods, Deployments, Daemon Sets, Stateful Sets, Replica Sets, Replication Controllers, Jobs, Cron Jobs |
+| Config | Config Maps, Secrets, Resource Quotas, Limit Ranges, Horizontal Pod Autoscalers, Vertical Pod Autoscalers, Pod Disruption Budgets, Priority Classes, Runtime Classes, Leases, Mutating Webhooks, Validating Webhooks, Admission Policies |
+| Autoscaling | Overview, Pending Pods, Scaled Objects, Scaled Jobs, Trigger Authentications |
+| Network | Services, Endpoint Slices, Endpoints, Ingresses, Ingress Classes, Network Policies |
+| Gateway API | Gateway Classes, Gateways, HTTP Routes, gRPC Routes, TLS Routes, TCP Routes, UDP Routes, Listener Sets, Backend TLS Policies, Reference Grants |
+| Storage | Persistent Volume Claims, Persistent Volumes, Storage Classes |
+| Device Resources | Resource Claims, Resource Claim Templates, Device Classes, Resource Slices |
+| Helm | Releases |
+| Flux | Overview, Kustomizations, Helm Releases, Sources, Image Automation, Notifications |
+| Access | Service Accounts, Roles, Cluster Roles, Role Bindings, Cluster Role Bindings |
+
+What a cluster does not serve is not in its menu either: an entry is left out when the cluster has
+none of its kinds, and a branch when all its entries are. The poll asks which kinds of the catalog
+the cluster serves at its first turn after the cluster is connected or its connection or rights
+change, and then every ten minutes, within 10 seconds of its own, so a slow answer does not fail the
+poll. The answer is stored in `kinds` with the rest of the poll under the same check that the
+connection is still the one that was asked, and a new set is announced as `kube.cluster.polled`. As
+long as the kinds are not known, nothing is left out: before the first answer, and after a new
+address or key, which clears `kinds`. An error, a cluster that does not name its kinds in one answer
+and an answer without Pods change nothing that is stored, and a kind of a group the cluster marks as
+stale counts as served.
 
 | List | Columns, in order |
 |------|-------------------|
@@ -498,10 +676,52 @@ Helm.
 | Workloads | Name, Ready, Cluster, Namespace, Type, Image, Managed by, Changed |
 | Releases | Name, State, Cluster, Namespace, Chart, Version, Revision, Changed |
 | Deployments | those of Workloads without Cluster and Type |
+| Nodes | Name, State, Roles, Version, Address, CPU, Memory, Pods, Created |
+| Namespaces | Name, State, Workloads, Created |
+| Events | Type, Reason, Object, Namespace, Message, Times, Last seen |
 | Pods | Name, State, Namespace, Belongs to, Node, Restarts, CPU, Memory, Created |
+| Pending Pods | Name, State, Namespace, Reason, Message, CPU, Memory, Belongs to, Created |
 | Services | Name, Namespace, Type, Address, Ports, Leads to, Created |
 | Config Maps | Name, Namespace, Keys, Created |
+| Secrets | Name, Namespace, Type, Keys, Created |
 | Ingresses | Name, Namespace, Class, Hosts, Address, Ports, Created |
+| Stateful Sets, Daemon Sets, Jobs, Cron Jobs | those of Deployments |
+| Replica Sets | Name, Namespace, Desired, Ready, Created |
+| Replication Controllers | Name, Namespace, Desired, Ready, Created |
+| Resource Quotas | Name, Namespace, Requests, Limits, Created |
+| Horizontal Pod Autoscalers | Name, Namespace, Target, Metrics, Min, Max, Pods, Created |
+| Vertical Pod Autoscalers | Name, Namespace, Mode, CPU, Memory, Recommendation, Created |
+| Pod Disruption Budgets | Name, Namespace, Min available, Max unavailable, Allowed disruptions, Created |
+| Priority Classes | Name, Value, Default, Created |
+| Runtime Classes | Name, Handler, Created |
+| Leases | Name, Namespace, Holder, Created |
+| Mutating Webhooks | Name, Webhooks, Created |
+| Validating Webhooks | Name, Webhooks, Created |
+| Admission Policies | Name, Kind, Parameter kind, Policy, Created |
+| Scaled Objects | Name, Namespace, Target, Min, Max, Ready, Active, Paused, Created |
+| Scaled Jobs | Name, Namespace, Min, Max, Ready, Active, Paused, Created |
+| Trigger Authentications | Name, Namespace, Kind, Created |
+| Endpoint Slices | Name, Namespace, Address type, Ports, Endpoints, Created |
+| Endpoints | Name, Namespace, Endpoints, Created |
+| Ingress Classes | Name, Controller, Created |
+| Network Policies | Name, Namespace, Pod selector, Created |
+| Gateway Classes | Name, Controller, Accepted, Created |
+| Gateways | Name, Namespace, Class, Address, Programmed, Created |
+| HTTP Routes | Name, Namespace, Hostnames, Created |
+| gRPC Routes | Name, Namespace, Hostnames, Created |
+| Persistent Volume Claims | Name, Status, Namespace, Volume, Capacity, Access modes, Class, Created |
+| Persistent Volumes | Name, Status, Capacity, Access modes, Reclaim policy, Claim, Class, Created |
+| Storage Classes | Name, Provisioner, Reclaim policy, Binding mode, Can grow, Created |
+| Resource Claims | Name, Namespace, State, Created |
+| Resource Slices | Name, Node, Driver, Pool, Created |
+| Kustomizations | Name, Namespace, Ready, Status, Created |
+| Helm Releases | Name, Namespace, Ready, Status, Created |
+| Sources | Name, Namespace, Kind, Address, Ready, Status, Created |
+| Image Automation | Name, Namespace, Kind, Ready, Status, Created |
+| Notifications | Name, Namespace, Kind, Ready, Created |
+| Role Bindings | Name, Namespace, Role, Created |
+| Cluster Role Bindings | Name, Role, Created |
+| the others | Name, Namespace where the kind has one, Created |
 
 ## 11. What is not done, and why
 
@@ -521,4 +741,6 @@ the catalog except Secrets and cannot change anything, working edits a Config Ma
 and does not see Secrets, the kinds of the catalog are the ones the cluster serves, a manifest
 applied over an earlier one gives its rights, a custom kind is read once it is listed, a write over a
 parallel change is a conflict, a lower level takes the earlier rights away, an object with a Flux
-label can be edited, logs are read and a rollback works.
+label can be edited, logs are read and a rollback works. The table of every built-in kind
+has the columns the sections take from it (`tests/columns.txt`, which a test holds to `SECTIONS`).
+The columns of add-ons come from their published definitions and are not proven there.

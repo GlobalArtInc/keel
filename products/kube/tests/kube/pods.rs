@@ -134,7 +134,8 @@ async fn pods_show_their_state_owner_and_load() {
         ])
     );
     let unready = words(&harness, "kube.pod.not_ready", &json!({ "count": 5 }));
-    assert_eq!(page["footer"], json!(unready));
+    let hidden = words(&harness, "kube.object.system", &json!({ "count": 1 }));
+    assert_eq!(page["footer"], json!(format!("{unready}. {hidden}")));
     assert_eq!(
         rows(&page)[7]["object"],
         json!(format!("{PRODUCTION}/pod/shop/web"))

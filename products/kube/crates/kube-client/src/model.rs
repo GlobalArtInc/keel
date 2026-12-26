@@ -5,13 +5,16 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use crate::address::{Name, ObjectKind, ObjectName, Resource, group_of};
+use crate::catalog::{self, KINDS};
+use crate::events::{ListedEvent, Origin};
 use crate::history::NUMBER;
 use crate::objects::Object;
 use crate::ownership::{self, Owner};
 use crate::quantity;
+use crate::source::without_logins;
 use crate::status::Facts;
 
-const ROLE_LABEL: &str = "node-role.kubernetes.io/";
+pub(crate) const ROLE_LABEL: &str = "node-role.kubernetes.io/";
 const TEMPLATE_GENERATION: &str = "deprecated.daemonset.template.generation";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -618,7 +621,7 @@ impl ContainerStatus {
                         .unwrap_or_default();
                     ContainerState::Waiting {
                         reason: reason.unwrap_or_default(),
-                        text: say(&message.unwrap_or_default()),
+                        text: say(&without_logins(&message.unwrap_or_default())),
                     }
                 }
             },
@@ -726,6 +729,18 @@ struct Series {
     last_observed_time: Option<DateTime<Utc>>,
 }
 
+impl Involved {
+    fn has_keys_in_messages(&self) -> bool {
+        let version = self.api_version.as_deref().unwrap_or_default();
+        if !version.is_empty() {
+            return catalog::has_keys_in_messages(group_of(version));
+        }
+        KINDS.iter().any(|entry| {
+            catalog::has_keys_in_messages(entry.group) && self.kind.as_deref() == Some(entry.kind)
+        })
+    }
+}
+
 impl RawEvent {
     pub(crate) fn is_about(&self, kind: &ObjectKind, name: &ObjectName, uid: Option<&str>) -> bool {
         let about = &self.involved_object;
@@ -736,6 +751,30 @@ impl RawEvent {
             && uid.is_none_or(|uid| {
                 filled(&about.uid).is_none_or(|own| own == uid || own == name.as_str())
             })
+    }
+
+    pub(crate) fn listed(self) -> ListedEvent {
+        let series = self.series.as_ref();
+        let last_at = self
+            .last_timestamp
+            .or_else(|| series?.last_observed_time)
+            .or(self.event_time);
+        let version = self.involved_object.api_version.as_deref();
+        let origin = Origin {
+            uid: self.metadata.uid.clone(),
+            name: self.metadata.name.clone(),
+            namespace: self.metadata.namespace.clone(),
+            group: version
+                .filter(|version| !version.is_empty())
+                .map(|version| group_of(version).to_owned()),
+        };
+        ListedEvent::new(
+            origin,
+            Event {
+                last_at,
+                ..Event::from(self)
+            },
+        )
     }
 }
 
@@ -749,6 +788,9 @@ impl From<RawEvent> for Event {
             .first_timestamp
             .or(raw.event_time)
             .or(raw.metadata.creation_timestamp);
+        let text = raw
+            .message
+            .filter(|_| !raw.involved_object.has_keys_in_messages());
         Self {
             kind: raw.involved_object.kind.unwrap_or_default(),
             name: raw.involved_object.name.unwrap_or_default(),
@@ -758,7 +800,7 @@ impl From<RawEvent> for Event {
                 .filter(|namespace| !namespace.is_empty()),
             warning: raw.r#type.as_deref() == Some("Warning"),
             reason: raw.reason.unwrap_or_default(),
-            text: raw.message.unwrap_or_default(),
+            text: without_logins(&text.unwrap_or_default()).into_owned(),
             count: count(repeats.or(raw.count)).max(1),
             first_at: first,
             last_at: seen.or(raw.last_timestamp).or(first),

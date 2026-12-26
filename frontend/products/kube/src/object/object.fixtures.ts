@@ -9,6 +9,7 @@ import {
   OBJECT_GET,
   OBJECT_YAML,
   POD_LOG,
+  type Fact,
   type ObjectPage,
   type Offer,
   type Refusal,
@@ -149,11 +150,12 @@ export const SERVICE = objectPage('service', 'Service', 'checkout', {
   pods: [
     {
       name: 'checkout-6d9f7c-p7d5s',
+      namespace: 'shop',
       ready: false,
       node: 'eu-3',
       object: addressOf('pod', 'shop', 'checkout-6d9f7c-p7d5s'),
     },
-    { name: 'checkout-6d9f7c-4kqzt', ready: true, node: 'eu-2', object: null },
+    { name: 'checkout-6d9f7c-4kqzt', namespace: 'shop', ready: true, node: 'eu-2', object: null },
   ],
 });
 
@@ -191,6 +193,102 @@ export const EMPTY = objectPage('backups.example.com', 'Backup', 'nightly', {
     delete: closed(KIND_REASON),
     logs: closed(KIND_REASON),
   },
+});
+
+function wholePage(
+  of: string,
+  kind: string,
+  name: string,
+  change: Partial<ObjectPage> = {},
+): ObjectPage {
+  const object = addressOf(of, '', name);
+  return objectPage(of, kind, name, {
+    id: `${object}/uid-${name}`,
+    object,
+    namespace: null,
+    actions: {
+      yaml: OPEN,
+      edit: closed(KIND_REASON),
+      delete: closed(KIND_REASON),
+      logs: closed(KIND_REASON),
+    },
+    ...change,
+  });
+}
+
+function fact(key: string, value: string, mono = false): Fact {
+  return { key, value, mono, open: null };
+}
+
+export const NODE = wholePage('node', 'Node', 'eu-3', {
+  facts: [
+    fact('kube.node.fact.status', 'Takes no new pods'),
+    fact('kube.node.fact.os', 'Debian GNU/Linux 13 (trixie)'),
+    fact('kube.node.fact.kernel', '6.12.57+deb13-cloud-amd64'),
+    fact('kube.node.fact.runtime', 'containerd://2.1.4'),
+    fact('kube.node.fact.architecture', 'amd64'),
+    fact('kube.node.fact.cpu', '7.50'),
+    fact('kube.node.fact.memory', '31.3 GiB'),
+    fact('kube.node.fact.pods', '110'),
+    fact(
+      'kube.node.fact.taints',
+      `node.kubernetes.io/unschedulable:NoSchedule, example.com/${'dedicated-'.repeat(12)}pool=batch:NoExecute`,
+      true,
+    ),
+    fact('kube.object.fact.pods_ready', '1 / 2'),
+  ],
+  pods: [
+    {
+      name: 'checkout-6d9f7c-p7d5s',
+      namespace: 'shop',
+      ready: false,
+      node: 'eu-3',
+      object: addressOf('pod', 'shop', 'checkout-6d9f7c-p7d5s'),
+    },
+    {
+      name: 'coredns-7f8d9c-x2lqv',
+      namespace: 'kube-system',
+      ready: true,
+      node: 'eu-3',
+      object: addressOf('pod', 'kube-system', 'coredns-7f8d9c-x2lqv'),
+    },
+  ],
+  conditions: [
+    {
+      type: 'Ready',
+      status: 'True',
+      reason: 'KubeletReady',
+      message: 'kubelet is posting ready status',
+      changedAt: '2026-12-22T10:05:00Z',
+    },
+  ],
+  labels: [{ name: 'kubernetes.io/hostname', value: 'eu-3' }],
+});
+
+export const BARE_NODE = wholePage('node', 'Node', 'eu-9', {
+  createdAt: null,
+  facts: [
+    fact('kube.node.fact.status', 'Not answering'),
+    fact('kube.object.fact.pods_ready', '0 / 0'),
+  ],
+});
+
+export const NAMESPACE = wholePage('namespace', 'Namespace', 'shop', {
+  facts: [
+    fact('kube.namespace.fact.status', 'Active'),
+    fact('kube.namespace.fact.workloads', '14'),
+    fact('kube.namespace.fact.deployments', '8'),
+    fact('kube.namespace.fact.stateful_sets', '2'),
+    fact('kube.namespace.fact.daemon_sets', '1'),
+    fact('kube.namespace.fact.jobs', '1'),
+    fact('kube.namespace.fact.cron_jobs', '2'),
+  ],
+  labels: [{ name: 'kubernetes.io/metadata.name', value: 'shop' }],
+});
+
+export const BARE_NAMESPACE = wholePage('namespace', 'Namespace', 'sandbox', {
+  createdAt: null,
+  facts: [fact('kube.namespace.fact.workloads', '—')],
 });
 
 const LONG_NAME = `checkout-${'very-long-name-'.repeat(14)}end`;

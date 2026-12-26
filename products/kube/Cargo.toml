@@ -20,3 +20,5 @@ keel-system = { workspace = true, features = ["audit", "cron"] }
 keel-testkit = { workspace = true }
 rcgen = { workspace = true }
 rustls = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

@@ -9,7 +9,9 @@ use keel_kube_clusters::api::{Clusters, Scope};
 use keel_testkit::{ErrorCode, Harness, Who, tokio};
 
 use crate::fake::{Answer, Authority, Fake, TOKEN, packed, well};
-use crate::support::{PRODUCTION, STAGING, boot, data, execute, journal, sealed_token, seeded};
+use crate::support::{
+    PRODUCTION, STAGING, boot, data, execute, journal, kinds, sealed_token, seeded,
+};
 
 const CREATE: &str = "kube.cluster.create";
 const CHECK: &str = "kube.cluster.check";
@@ -555,6 +557,7 @@ async fn a_changed_access_names_its_scope_and_the_address_moves_only_with_a_key(
     let (first, second) = (Fake::start(well), Fake::start(well));
     let harness = connected(&first).await;
     let kept = sealed(&harness).await;
+    execute(&harness, "UPDATE kube_cluster SET kinds = '[\"pod\"]'").await;
     let params = work_in_shop();
     for name in ["access", "scope", "secrets"] {
         let (path, _) = refused(&harness, ACCESS, without(params.clone(), name)).await;
@@ -579,6 +582,7 @@ async fn a_changed_access_names_its_scope_and_the_address_moves_only_with_a_key(
     let repeated = harness.call(Who::Admin, ACCESS, params.clone()).await;
     assert_eq!(told(data(&repeated)), None);
     assert_eq!(sealed(&harness).await, kept);
+    assert_eq!(kinds(&harness).await, [r#"["pod"]"#]);
     assert!(first.seen().is_empty());
     let read = harness
         .call(Who::Admin, GET, json!({ "id": PRODUCTION }))
@@ -624,6 +628,7 @@ async fn a_changed_access_names_its_scope_and_the_address_moves_only_with_a_key(
         )]
     );
     assert_ne!(sealed(&harness).await, kept);
+    assert_eq!(kinds(&harness).await, ["-"]);
     let events = journal();
     let audited = events
         .iter()

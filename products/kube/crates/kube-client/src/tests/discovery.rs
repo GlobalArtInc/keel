@@ -128,3 +128,55 @@ async fn an_answer_without_the_kinds_is_never_a_cluster_that_has_none() {
         assert_eq!(cluster.seen().len(), 1);
     }
 }
+
+#[tokio::test]
+async fn the_whole_answer_has_the_core_kinds_too_and_is_known_only_when_both_halves_are() {
+    let half = |group: &str, plural: &str, kind: &str| {
+        summary(&json!([
+            { "metadata": { "name": group }, "versions": [
+                { "version": "v1", "resources": [summed(plural, kind, "Namespaced", &VERBS)] },
+            ] },
+        ]))
+    };
+    let whole = Ok(Discovery::Known(Found {
+        resources: vec![
+            served("", "pods", "Pod", &["v1"], true),
+            served("apps", "deployments", "Deployment", &["v1"], true),
+        ],
+        silent: Vec::new(),
+    }));
+    let unnamed = summary(&json!([
+        { "metadata": {}, "versions": [
+            { "version": "v1", "resources": [summed("pods", "Pod", "Namespaced", &VERBS)] },
+        ] },
+    ]));
+    let core = || half("", "pods", "Pod");
+    let groups = || half("apps", "deployments", "Deployment");
+    let bare = |kind: &str| json!({ "kind": kind, "versions": ["v1"], "groups": [] });
+    let foreign = Ok(Discovery::Known(Found {
+        resources: vec![served("apps", "deployments", "Deployment", &["v1"], true)],
+        silent: Vec::new(),
+    }));
+    for (core, groups, expected) in [
+        (core(), groups(), whole.clone()),
+        (unnamed, groups(), whole),
+        (half("example.com", "pods", "Pod"), groups(), foreign),
+        (bare("APIVersions"), groups(), Ok(Discovery::Unknown)),
+        (core(), bare("APIGroupList"), Ok(Discovery::Unknown)),
+        (
+            json!({ "kind": "Status" }),
+            groups(),
+            Err(Error::broken("the answer is not the list of the groups")),
+        ),
+    ] {
+        let cluster = Cluster::start(move |seen| {
+            let body = if seen.target == "/api" {
+                &core
+            } else {
+                &groups
+            };
+            Reply::Json(200, body.clone())
+        });
+        assert_eq!(cluster.client().whole_discovery().await, expected);
+    }
+}

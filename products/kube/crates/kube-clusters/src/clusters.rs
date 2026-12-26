@@ -5,6 +5,7 @@ use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use keel::sdk::system::Texts;
 
+use crate::absent;
 use crate::api::{CLUSTER_PARAM, RELEASES_PATH};
 use crate::cluster;
 use crate::cluster_page::OVERVIEW;
@@ -198,7 +199,10 @@ fn standing(row: &cluster::Model) -> (Tone, Option<(&'static str, i32)>) {
 
 fn choice(row: cluster::Model, texts: &dyn Texts, lang: &str) -> Choice {
     let (tone, hint) = standing(&row);
-    let absent = (!row.secrets).then_some(RELEASES_PATH);
+    let absent = (!row.secrets)
+        .then_some(RELEASES_PATH)
+        .into_iter()
+        .chain(absent::paths(row.kinds.as_ref()));
     let choice = Choice::new(row.id, row.name).tone(tone).absent(absent);
     match hint {
         Some((key, count)) => choice.hint(

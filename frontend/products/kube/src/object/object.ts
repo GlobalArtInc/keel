@@ -130,6 +130,7 @@ export interface Port {
 
 export interface ServicePod {
   name: string;
+  namespace: string;
   ready: boolean;
   node: string | null;
   object: string | null;
@@ -217,16 +218,92 @@ export interface Deleted {
   notices: string[];
 }
 
-const LISTED_KINDS: readonly string[] = ['pod', 'config_map', 'service', 'ingress'];
+const OWN_LIST_KINDS: readonly string[] = [
+  'node',
+  'namespace',
+  'event',
+  'pod',
+  'deployment',
+  'stateful_set',
+  'daemon_set',
+  'replica_set',
+  'replication_controller',
+  'job',
+  'cron_job',
+  'config_map',
+  'secret',
+  'autoscaler',
+  'vertical_autoscaler',
+  'quota',
+  'limit_range',
+  'disruption_budget',
+  'priority_class',
+  'runtime_class',
+  'lease',
+  'mutating_webhook',
+  'validating_webhook',
+  'scaled_object',
+  'scaled_job',
+  'service',
+  'endpoint',
+  'endpoints',
+  'ingress',
+  'ingress_class',
+  'network_policy',
+  'gateway_class',
+  'gateway',
+  'http_route',
+  'grpc_route',
+  'tls_route',
+  'tcp_route',
+  'udp_route',
+  'listener_set',
+  'backend_tls_policy',
+  'reference_grant',
+  'volume_claim',
+  'volume',
+  'storage_class',
+  'resource_claim',
+  'resource_claim_template',
+  'device_class',
+  'resource_slice',
+  'kustomization',
+  'helm_release',
+  'service_account',
+  'role',
+  'cluster_role',
+  'role_binding',
+  'cluster_role_binding',
+];
 
-export function listOf(address: string): string {
-  return `kube.${address.split('/')[1]}.list`;
+const SHARED_LIST_KINDS: Readonly<Record<string, readonly string[]>> = {
+  admission_policy: [
+    'validating_admission_policy',
+    'validating_admission_policy_binding',
+    'mutating_admission_policy',
+    'mutating_admission_policy_binding',
+  ],
+  trigger_authentication: ['trigger_authentication', 'cluster_trigger_authentication'],
+  flux_source: ['git_repository', 'oci_repository', 'helm_repository', 'helm_chart', 'bucket'],
+  image_automation: ['image_repository', 'image_policy', 'image_update_automation'],
+  notification: ['alert', 'provider', 'receiver'],
+};
+
+export const KIND_LISTS: ReadonlyMap<string, string> = new Map([
+  ...OWN_LIST_KINDS.map((kind) => [kind, `kube.${kind}.list`] as const),
+  ...Object.entries(SHARED_LIST_KINDS).flatMap(([section, kinds]) =>
+    kinds.map((kind) => [kind, `kube.${section}.list`] as const),
+  ),
+]);
+
+export function listOf(address: string): string | null {
+  return KIND_LISTS.get(address.split('/')[1] ?? '') ?? null;
 }
 
 export function elsewhere({ id, cluster }: ObjectPick): Opening | null {
-  const [held, kind = ''] = id.split('/');
-  return cluster && cluster !== held && LISTED_KINDS.includes(kind)
-    ? { screen: listOf(id), params: { cluster } }
+  const list = listOf(id);
+  return cluster && cluster !== id.split('/')[0] && list !== null
+    ? { screen: list, params: { cluster } }
     : null;
 }
 

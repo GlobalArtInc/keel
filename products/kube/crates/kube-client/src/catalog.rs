@@ -19,15 +19,25 @@ pub struct Entry {
 }
 
 const CORE: &str = "";
+const ADMISSION: &str = "admissionregistration.k8s.io";
 const APPS: &str = "apps";
 const BATCH: &str = "batch";
+const DEVICES: &str = "resource.k8s.io";
 const GATEWAY: &str = "gateway.networking.k8s.io";
+const IMAGE: &str = "image.toolkit.fluxcd.io";
+const KEDA: &str = "keda.sh";
 const NETWORKING: &str = "networking.k8s.io";
+const NOTIFICATION: &str = "notification.toolkit.fluxcd.io";
 const SOURCE: &str = "source.toolkit.fluxcd.io";
 const RBAC: &str = "rbac.authorization.k8s.io";
 const V1: &[&str] = &["v1"];
+const DEVICES_V1: &[&str] = &["v1", "v1beta2", "v1beta1"];
 const FLUX_V1: &[&str] = &["v1", "v1beta2"];
 const GATEWAY_V1: &[&str] = &["v1", "v1beta1"];
+const IMAGE_V1: &[&str] = &["v1", "v1beta2", "v1beta1"];
+const KEDA_V1: &[&str] = &["v1alpha1"];
+const MUTATING_V1: &[&str] = &["v1", "v1beta1", "v1alpha1"];
+const NOTIFICATION_V1: &[&str] = &["v1", "v1beta3", "v1beta2"];
 
 pub static KINDS: &[Entry] = &[
     whole("node", "Node", CORE, V1, "nodes", Full),
@@ -45,6 +55,14 @@ pub static KINDS: &[Entry] = &[
     ),
     placed("daemon_set", "DaemonSet", APPS, V1, "daemonsets", Work),
     placed("replica_set", "ReplicaSet", APPS, V1, "replicasets", Never),
+    placed(
+        "replication_controller",
+        "ReplicationController",
+        CORE,
+        V1,
+        "replicationcontrollers",
+        Full,
+    ),
     placed("job", "Job", BATCH, V1, "jobs", Work),
     placed("cron_job", "CronJob", BATCH, V1, "cronjobs", Work),
     placed("config_map", "ConfigMap", CORE, V1, "configmaps", Work),
@@ -57,6 +75,14 @@ pub static KINDS: &[Entry] = &[
         "horizontalpodautoscalers",
         Work,
     ),
+    placed(
+        "vertical_autoscaler",
+        "VerticalPodAutoscaler",
+        "autoscaling.k8s.io",
+        V1,
+        "verticalpodautoscalers",
+        Full,
+    ),
     placed("quota", "ResourceQuota", CORE, V1, "resourcequotas", Full),
     placed("limit_range", "LimitRange", CORE, V1, "limitranges", Full),
     placed(
@@ -67,6 +93,103 @@ pub static KINDS: &[Entry] = &[
         "poddisruptionbudgets",
         Work,
     ),
+    whole(
+        "priority_class",
+        "PriorityClass",
+        "scheduling.k8s.io",
+        V1,
+        "priorityclasses",
+        Full,
+    ),
+    whole(
+        "runtime_class",
+        "RuntimeClass",
+        "node.k8s.io",
+        V1,
+        "runtimeclasses",
+        Full,
+    ),
+    placed("lease", "Lease", "coordination.k8s.io", V1, "leases", Never),
+    whole(
+        "mutating_webhook",
+        "MutatingWebhookConfiguration",
+        ADMISSION,
+        V1,
+        "mutatingwebhookconfigurations",
+        Never,
+    ),
+    whole(
+        "validating_webhook",
+        "ValidatingWebhookConfiguration",
+        ADMISSION,
+        V1,
+        "validatingwebhookconfigurations",
+        Never,
+    ),
+    whole(
+        "validating_admission_policy",
+        "ValidatingAdmissionPolicy",
+        ADMISSION,
+        V1,
+        "validatingadmissionpolicies",
+        Full,
+    ),
+    whole(
+        "validating_admission_policy_binding",
+        "ValidatingAdmissionPolicyBinding",
+        ADMISSION,
+        V1,
+        "validatingadmissionpolicybindings",
+        Full,
+    ),
+    whole(
+        "mutating_admission_policy",
+        "MutatingAdmissionPolicy",
+        ADMISSION,
+        MUTATING_V1,
+        "mutatingadmissionpolicies",
+        Full,
+    ),
+    whole(
+        "mutating_admission_policy_binding",
+        "MutatingAdmissionPolicyBinding",
+        ADMISSION,
+        MUTATING_V1,
+        "mutatingadmissionpolicybindings",
+        Full,
+    ),
+    placed(
+        "scaled_object",
+        "ScaledObject",
+        KEDA,
+        KEDA_V1,
+        "scaledobjects",
+        Never,
+    ),
+    placed(
+        "scaled_job",
+        "ScaledJob",
+        KEDA,
+        KEDA_V1,
+        "scaledjobs",
+        Never,
+    ),
+    placed(
+        "trigger_authentication",
+        "TriggerAuthentication",
+        KEDA,
+        KEDA_V1,
+        "triggerauthentications",
+        Never,
+    ),
+    whole(
+        "cluster_trigger_authentication",
+        "ClusterTriggerAuthentication",
+        KEDA,
+        KEDA_V1,
+        "clustertriggerauthentications",
+        Never,
+    ),
     placed("service", "Service", CORE, V1, "services", Work),
     placed(
         "endpoint",
@@ -76,7 +199,24 @@ pub static KINDS: &[Entry] = &[
         "endpointslices",
         Never,
     ),
+    placed("endpoints", "Endpoints", CORE, V1, "endpoints", Never),
     placed("ingress", "Ingress", NETWORKING, V1, "ingresses", Work),
+    whole(
+        "ingress_class",
+        "IngressClass",
+        NETWORKING,
+        V1,
+        "ingressclasses",
+        Full,
+    ),
+    whole(
+        "gateway_class",
+        "GatewayClass",
+        GATEWAY,
+        GATEWAY_V1,
+        "gatewayclasses",
+        Full,
+    ),
     placed("gateway", "Gateway", GATEWAY, GATEWAY_V1, "gateways", Work),
     placed(
         "http_route",
@@ -101,6 +241,46 @@ pub static KINDS: &[Entry] = &[
         &["v1", "v1alpha3", "v1alpha2"],
         "tlsroutes",
         Work,
+    ),
+    placed(
+        "tcp_route",
+        "TCPRoute",
+        GATEWAY,
+        &["v1", "v1alpha2"],
+        "tcproutes",
+        Full,
+    ),
+    placed(
+        "udp_route",
+        "UDPRoute",
+        GATEWAY,
+        &["v1", "v1alpha2"],
+        "udproutes",
+        Full,
+    ),
+    placed(
+        "listener_set",
+        "ListenerSet",
+        GATEWAY,
+        V1,
+        "listenersets",
+        Full,
+    ),
+    placed(
+        "backend_tls_policy",
+        "BackendTLSPolicy",
+        GATEWAY,
+        &["v1", "v1alpha3"],
+        "backendtlspolicies",
+        Full,
+    ),
+    placed(
+        "reference_grant",
+        "ReferenceGrant",
+        GATEWAY,
+        GATEWAY_V1,
+        "referencegrants",
+        Full,
     ),
     placed(
         "network_policy",
@@ -135,12 +315,44 @@ pub static KINDS: &[Entry] = &[
         Full,
     ),
     placed(
+        "resource_claim",
+        "ResourceClaim",
+        DEVICES,
+        DEVICES_V1,
+        "resourceclaims",
+        Full,
+    ),
+    placed(
+        "resource_claim_template",
+        "ResourceClaimTemplate",
+        DEVICES,
+        DEVICES_V1,
+        "resourceclaimtemplates",
+        Full,
+    ),
+    whole(
+        "device_class",
+        "DeviceClass",
+        DEVICES,
+        DEVICES_V1,
+        "deviceclasses",
+        Full,
+    ),
+    whole(
+        "resource_slice",
+        "ResourceSlice",
+        DEVICES,
+        DEVICES_V1,
+        "resourceslices",
+        Never,
+    ),
+    placed(
         "kustomization",
         "Kustomization",
         "kustomize.toolkit.fluxcd.io",
         FLUX_V1,
         "kustomizations",
-        Full,
+        Never,
     ),
     placed(
         "helm_release",
@@ -148,7 +360,7 @@ pub static KINDS: &[Entry] = &[
         "helm.toolkit.fluxcd.io",
         &["v2", "v2beta2", "v2beta1"],
         "helmreleases",
-        Full,
+        Never,
     ),
     placed(
         "git_repository",
@@ -156,7 +368,7 @@ pub static KINDS: &[Entry] = &[
         SOURCE,
         FLUX_V1,
         "gitrepositories",
-        Full,
+        Never,
     ),
     placed(
         "oci_repository",
@@ -164,7 +376,7 @@ pub static KINDS: &[Entry] = &[
         SOURCE,
         FLUX_V1,
         "ocirepositories",
-        Full,
+        Never,
     ),
     placed(
         "helm_repository",
@@ -172,7 +384,7 @@ pub static KINDS: &[Entry] = &[
         SOURCE,
         FLUX_V1,
         "helmrepositories",
-        Full,
+        Never,
     ),
     placed(
         "helm_chart",
@@ -180,9 +392,50 @@ pub static KINDS: &[Entry] = &[
         SOURCE,
         FLUX_V1,
         "helmcharts",
-        Full,
+        Never,
     ),
-    placed("bucket", "Bucket", SOURCE, FLUX_V1, "buckets", Full),
+    placed("bucket", "Bucket", SOURCE, FLUX_V1, "buckets", Never),
+    placed(
+        "image_repository",
+        "ImageRepository",
+        IMAGE,
+        IMAGE_V1,
+        "imagerepositories",
+        Never,
+    ),
+    placed(
+        "image_policy",
+        "ImagePolicy",
+        IMAGE,
+        IMAGE_V1,
+        "imagepolicies",
+        Never,
+    ),
+    placed(
+        "image_update_automation",
+        "ImageUpdateAutomation",
+        IMAGE,
+        IMAGE_V1,
+        "imageupdateautomations",
+        Never,
+    ),
+    placed(
+        "alert",
+        "Alert",
+        NOTIFICATION,
+        NOTIFICATION_V1,
+        "alerts",
+        Never,
+    ),
+    placed(
+        "provider",
+        "Provider",
+        NOTIFICATION,
+        NOTIFICATION_V1,
+        "providers",
+        Never,
+    ),
+    placed("receiver", "Receiver", NOTIFICATION, V1, "receivers", Never),
     placed(
         "service_account",
         "ServiceAccount",
@@ -238,6 +491,10 @@ pub fn by_kind(group: &str, kind: &str) -> Option<&'static Entry> {
 
 pub fn has_group(group: &str) -> bool {
     KINDS.iter().any(|entry| entry.group == group)
+}
+
+pub fn has_keys_in_messages(group: &str) -> bool {
+    group == NOTIFICATION
 }
 
 const fn placed(

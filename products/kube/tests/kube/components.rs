@@ -48,20 +48,32 @@ async fn nothing_of_a_cluster_is_answered_when_the_clusters_are_turned_off() {
         .filter(|name| name.starts_with("kube.") && !name.starts_with("kube.release."))
         .collect();
     for expected in [
+        "kube.autoscaling.overview",
         "kube.cluster.rights",
         "kube.config_map.list",
+        "kube.cron_job.list",
         "kube.deployment.list",
+        "kube.event.list",
+        "kube.flux.overview",
+        "kube.flux_source.list",
         "kube.ingress.list",
+        "kube.namespace.list",
         "kube.namespace.options",
+        "kube.node.list",
         "kube.object.delete",
         "kube.object.delete.preview",
         "kube.object.get",
         "kube.object.yaml",
         "kube.object.yaml.apply",
         "kube.object.yaml.check",
+        "kube.pending_pod.list",
         "kube.pod.list",
         "kube.pod.log",
+        "kube.secret.get",
+        "kube.secret.list",
+        "kube.secret.reveal",
         "kube.service.list",
+        "kube.stateful_set.list",
     ] {
         assert!(functions.iter().any(|name| name == expected), "{expected}");
     }

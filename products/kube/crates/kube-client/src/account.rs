@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 
 use crate::address::{Name, Scope, is_label};
-use crate::catalog;
+use crate::catalog::{self, Entry};
 use crate::credential::{Bearer, Credential, SecretText};
 use crate::discovery::Found;
 use crate::document::{self, Fault, Node, decoded};
@@ -33,11 +33,12 @@ const SECRETS: &str = "secrets";
 const SEE: &[&str] = &["get", "list", "watch"];
 const LOOK: &[&str] = &["get", "list"];
 const CHANGE: &[&str] = &["create", "delete", "patch", "update"];
-const VIEW_RULES: [Rule; 17] = [
+const VIEW_RULES: [Rule; 26] = [
     (
         "",
         &[
             "configmaps",
+            "endpoints",
             "events",
             "limitranges",
             "namespaces",
@@ -45,6 +46,7 @@ const VIEW_RULES: [Rule; 17] = [
             "persistentvolumeclaims",
             "persistentvolumes",
             "pods",
+            "replicationcontrollers",
             "resourcequotas",
             "serviceaccounts",
             "services",
@@ -52,6 +54,18 @@ const VIEW_RULES: [Rule; 17] = [
         SEE,
     ),
     ("", &["pods/log"], &["get"]),
+    (
+        "admissionregistration.k8s.io",
+        &[
+            "mutatingadmissionpolicies",
+            "mutatingadmissionpolicybindings",
+            "mutatingwebhookconfigurations",
+            "validatingadmissionpolicies",
+            "validatingadmissionpolicybindings",
+            "validatingwebhookconfigurations",
+        ],
+        SEE,
+    ),
     ("apiextensions.k8s.io", &["customresourcedefinitions"], SEE),
     (
         "apps",
@@ -66,25 +80,57 @@ const VIEW_RULES: [Rule; 17] = [
     ),
     ("argoproj.io", &["applications"], SEE),
     ("autoscaling", &["horizontalpodautoscalers"], SEE),
+    ("autoscaling.k8s.io", &["verticalpodautoscalers"], SEE),
     ("batch", &["cronjobs", "jobs"], SEE),
+    ("coordination.k8s.io", &["leases"], SEE),
     ("discovery.k8s.io", &["endpointslices"], SEE),
     (
         "gateway.networking.k8s.io",
         &[
+            "backendtlspolicies",
             "gatewayclasses",
             "gateways",
             "grpcroutes",
             "httproutes",
+            "listenersets",
+            "referencegrants",
+            "tcproutes",
             "tlsroutes",
+            "udproutes",
         ],
         SEE,
     ),
     ("helm.toolkit.fluxcd.io", &["helmreleases"], SEE),
+    (
+        "image.toolkit.fluxcd.io",
+        &[
+            "imagepolicies",
+            "imagerepositories",
+            "imageupdateautomations",
+        ],
+        SEE,
+    ),
+    (
+        "keda.sh",
+        &[
+            "clustertriggerauthentications",
+            "scaledjobs",
+            "scaledobjects",
+            "triggerauthentications",
+        ],
+        SEE,
+    ),
     ("kustomize.toolkit.fluxcd.io", &["kustomizations"], SEE),
     ("metrics.k8s.io", &["nodes", "pods"], LOOK),
     (
         "networking.k8s.io",
         &["ingressclasses", "ingresses", "networkpolicies"],
+        SEE,
+    ),
+    ("node.k8s.io", &["runtimeclasses"], SEE),
+    (
+        "notification.toolkit.fluxcd.io",
+        &["alerts", "providers", "receivers"],
         SEE,
     ),
     ("policy", &["poddisruptionbudgets"], SEE),
@@ -98,6 +144,17 @@ const VIEW_RULES: [Rule; 17] = [
         ],
         SEE,
     ),
+    (
+        "resource.k8s.io",
+        &[
+            "deviceclasses",
+            "resourceclaims",
+            "resourceclaimtemplates",
+            "resourceslices",
+        ],
+        SEE,
+    ),
+    ("scheduling.k8s.io", &["priorityclasses"], SEE),
     (
         "source.toolkit.fluxcd.io",
         &[
@@ -143,22 +200,23 @@ const WORK_RULES: [Rule; 10] = [
     ),
     ("policy", &["poddisruptionbudgets"], CHANGE),
 ];
-const CLUSTER_RULES: [Rule; 6] = [
+const CLUSTER_RULES: [Rule; 9] = [
     ("", &["namespaces", "nodes"], SEE),
     ("apiextensions.k8s.io", &["customresourcedefinitions"], SEE),
     ("gateway.networking.k8s.io", &["gatewayclasses"], SEE),
     ("metrics.k8s.io", &["nodes"], LOOK),
     ("networking.k8s.io", &["ingressclasses"], SEE),
+    ("node.k8s.io", &["runtimeclasses"], SEE),
+    ("resource.k8s.io", &["deviceclasses", "resourceslices"], SEE),
+    ("scheduling.k8s.io", &["priorityclasses"], SEE),
     ("storage.k8s.io", &["storageclasses"], SEE),
 ];
 const SECRET_RULES: [Rule; 1] = [("", &[SECRETS], LOOK)];
-const BUILT_IN: [&str; 17] = [
-    "admissionregistration.k8s.io",
+const BUILT_IN: [&str; 12] = [
     "apiregistration.k8s.io",
     "authentication.k8s.io",
     "authorization.k8s.io",
     "certificates.k8s.io",
-    "coordination.k8s.io",
     "custom.metrics.k8s.io",
     "events.k8s.io",
     "external.metrics.k8s.io",
@@ -166,9 +224,6 @@ const BUILT_IN: [&str; 17] = [
     "internal.apiserver.k8s.io",
     "lifecycle.k8s.io",
     "metrics.k8s.io",
-    "node.k8s.io",
-    "resource.k8s.io",
-    "scheduling.k8s.io",
     "storagemigration.k8s.io",
 ];
 const SPECIAL: [&str; 9] = ["y", "n", "yes", "no", "on", "off", "true", "false", "null"];
@@ -236,6 +291,12 @@ pub fn custom(found: &Found) -> Custom {
         .cloned()
         .collect();
     Custom { kinds, silent }
+}
+
+pub fn is_seen_from_namespaces(kind: &Entry) -> bool {
+    CLUSTER_RULES
+        .iter()
+        .any(|(group, resources, _)| *group == kind.group && resources.contains(&kind.plural))
 }
 
 fn is_known(group: &str) -> bool {
@@ -585,13 +646,27 @@ mod tests {
         let hidden: Vec<&str> = KINDS
             .iter()
             .filter(|entry| {
-                let seen = !verbs(&CLUSTER_RULES, entry.group, entry.plural).is_empty();
+                let seen = is_seen_from_namespaces(entry);
                 assert!(!seen || !entry.namespaced, "{entry:?}");
                 !seen && !entry.namespaced
             })
             .map(|entry| entry.id)
             .collect();
-        assert_eq!(hidden, ["volume", "cluster_role", "cluster_role_binding"]);
+        assert_eq!(
+            hidden,
+            [
+                "mutating_webhook",
+                "validating_webhook",
+                "validating_admission_policy",
+                "validating_admission_policy_binding",
+                "mutating_admission_policy",
+                "mutating_admission_policy_binding",
+                "cluster_trigger_authentication",
+                "volume",
+                "cluster_role",
+                "cluster_role_binding",
+            ]
+        );
     }
 
     #[test]
@@ -710,7 +785,6 @@ mod tests {
         assert_eq!(
             custom.kinds,
             [
-                ("autoscaling.k8s.io", "verticalpodautoscalers"),
                 ("example.com", "backups"),
                 ("snapshot.storage.k8s.io", "volumesnapshots"),
             ]

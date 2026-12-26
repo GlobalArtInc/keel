@@ -1,5 +1,100 @@
 {
   "kube": {
+    "admission_policy": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "kind": "Kind",
+        "paramKind": "Parameter kind",
+        "policy": "Policy"
+      },
+      "empty": "Nothing to show",
+      "kind": {
+        "MutatingAdmissionPolicy": "MutatingAdmissionPolicy",
+        "MutatingAdmissionPolicyBinding": "MutatingAdmissionPolicyBinding",
+        "ValidatingAdmissionPolicy": "ValidatingAdmissionPolicy",
+        "ValidatingAdmissionPolicyBinding": "ValidatingAdmissionPolicyBinding"
+      },
+      "list": {
+        "title": "Admission Policies"
+      }
+    },
+    "autoscaler": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "max": "Max",
+        "min": "Min",
+        "namespace": "Namespace",
+        "reference": "Target",
+        "replicas": "Pods",
+        "targets": "Metrics"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Horizontal Pod Autoscalers"
+      }
+    },
+    "autoscaling": {
+      "view": {
+        "attention": {
+          "none": "Nothing needs attention",
+          "object": "Object",
+          "of": "{current} of {max}",
+          "replicas": "Replicas",
+          "state": "State",
+          "target": "Scales",
+          "title": "Needs attention"
+        },
+        "count": {
+          "broken": "Not working: {count}",
+          "limited": "At the limit: {count}",
+          "paused": "Paused: {count}"
+        },
+        "kind": {
+          "horizontal": "Horizontal Pod Autoscalers",
+          "scaled_job": "Scaled Jobs",
+          "scaled_object": "Scaled Objects",
+          "vertical": "Vertical Pod Autoscalers"
+        },
+        "pending": {
+          "all": "All pending pods",
+          "cpu": "CPU asked",
+          "memory": "Memory asked",
+          "none": "No pods are waiting",
+          "pod": "Pod",
+          "reason": "Reason",
+          "summary": "Waiting: {total}. Without a node: {unscheduled}",
+          "title": "Pending pods",
+          "waiting": "Waiting for"
+        },
+        "state": {
+          "broken": "Not working",
+          "limited": "At the limit",
+          "paused": "Paused"
+        },
+        "title": "Autoscaling",
+        "waited": {
+          "days": "{count} d",
+          "hours": "{count} h",
+          "minutes": "{count} min"
+        }
+      }
+    },
+    "backend_tls_policy": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "namespace": "Namespace"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Backend TLS Policies"
+      }
+    },
     "cluster": {
       "access": "Rights",
       "access.full": "Everything",
@@ -312,6 +407,27 @@
       "way.account": "Service account",
       "way.kubeconfig": "kubeconfig file"
     },
+    "cluster_role": {
+      "action": {
+        "open": "Open"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Cluster Roles"
+      }
+    },
+    "cluster_role_binding": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "role": "Role"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Cluster Role Bindings"
+      }
+    },
     "config_map": {
       "action": {
         "delete": "Delete",
@@ -324,6 +440,60 @@
       "empty": "Nothing to show",
       "list": {
         "title": "Config Maps"
+      }
+    },
+    "cron_job": {
+      "column": {
+        "changedAt": "Changed",
+        "image": "Image",
+        "manager": "Managed by",
+        "namespace": "Namespace",
+        "status": "Ready"
+      },
+      "empty": "No Cron Jobs yet",
+      "list": {
+        "title": "Cron Jobs"
+      },
+      "manager": {
+        "argo": "Argo CD",
+        "flux": "Flux"
+      },
+      "status": {
+        "failed": "Failed",
+        "progress": "In progress",
+        "ready": "Ready",
+        "stopped": "Turned off",
+        "unknown": "Unknown"
+      }
+    },
+    "daemon_set": {
+      "action": {
+        "restart": "Restart"
+      },
+      "column": {
+        "changedAt": "Changed",
+        "image": "Image",
+        "manager": "Managed by",
+        "namespace": "Namespace",
+        "status": "Ready"
+      },
+      "confirm": {
+        "restart": "The pods are replaced with new ones in the order the workload sets."
+      },
+      "empty": "No Daemon Sets yet",
+      "list": {
+        "title": "Daemon Sets"
+      },
+      "manager": {
+        "argo": "Argo CD",
+        "flux": "Flux"
+      },
+      "status": {
+        "failed": "Failed",
+        "progress": "In progress",
+        "ready": "Ready",
+        "stopped": "Turned off",
+        "unknown": "Unknown"
       }
     },
     "deployment": {
@@ -357,6 +527,30 @@
         "unknown": "Unknown"
       }
     },
+    "device_class": {
+      "action": {
+        "open": "Open"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Device Classes"
+      }
+    },
+    "disruption_budget": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "allowed": "Allowed disruptions",
+        "maxUnavailable": "Max unavailable",
+        "minAvailable": "Min available",
+        "namespace": "Namespace"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Pod Disruption Budgets"
+      }
+    },
     "edit": {
       "done": "Done",
       "leaveConfirm": "Discard",
@@ -366,6 +560,209 @@
       "removeOld": "Remove the old access",
       "saved": "Saved. Finish the change in the cluster",
       "scopeNamed": "In chosen namespaces"
+    },
+    "endpoint": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "addressType": "Address type",
+        "endpoints": "Endpoints",
+        "namespace": "Namespace",
+        "ports": "Ports"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Endpoint Slices"
+      }
+    },
+    "endpoints": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "endpoints": "Endpoints",
+        "namespace": "Namespace"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Endpoints"
+      }
+    },
+    "event": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "count": "Times",
+        "lastAt": "Last seen",
+        "message": "Message",
+        "namespace": "Namespace",
+        "object": "Object",
+        "reason": "Reason",
+        "status": "Type"
+      },
+      "cut": "Only {limit} events were read, and they may not be the newest ones. Choose a namespace to see the rest",
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Events"
+      },
+      "status": {
+        "normal": "Normal",
+        "warning": "Warning"
+      }
+    },
+    "flux": {
+      "absent": {
+        "text": "This cluster has no objects of Flux: its kinds are not installed",
+        "title": "No Flux here"
+      },
+      "view": {
+        "column": {
+          "applied": "Applied",
+          "object": "Object",
+          "reason": "Reason",
+          "revision": "Revision",
+          "since": "Since"
+        },
+        "count": {
+          "failed": "Failing: {count}",
+          "progressing": "In progress: {count}",
+          "suspended": "Suspended: {count}"
+        },
+        "failures": {
+          "none": "Nothing is failing",
+          "title": "Failures"
+        },
+        "kind": {
+          "helm_release": "Helm Releases",
+          "image": "Image Automation",
+          "kustomization": "Kustomizations",
+          "notification": "Notifications",
+          "source": "Sources"
+        },
+        "latest": {
+          "none": "Nothing has been applied yet",
+          "title": "Latest changes",
+          "unknown": "Flux has not kept when some Kustomizations changed"
+        },
+        "suspended": {
+          "none": "Nothing is suspended",
+          "title": "Suspended"
+        },
+        "title": "Flux"
+      }
+    },
+    "flux_source": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "kind": "Kind",
+        "message": "Status",
+        "namespace": "Namespace",
+        "ready": "Ready",
+        "url": "Address"
+      },
+      "empty": "Nothing to show",
+      "kind": {
+        "Bucket": "Bucket",
+        "GitRepository": "GitRepository",
+        "HelmChart": "HelmChart",
+        "HelmRepository": "HelmRepository",
+        "OCIRepository": "OCIRepository"
+      },
+      "list": {
+        "title": "Sources"
+      }
+    },
+    "gateway": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "address": "Address",
+        "class": "Class",
+        "namespace": "Namespace",
+        "programmed": "Programmed"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Gateways"
+      }
+    },
+    "gateway_class": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "accepted": "Accepted",
+        "controller": "Controller"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Gateway Classes"
+      }
+    },
+    "grpc_route": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "hostnames": "Hostnames",
+        "namespace": "Namespace"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "gRPC Routes"
+      }
+    },
+    "helm_release": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "message": "Status",
+        "namespace": "Namespace",
+        "ready": "Ready"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Helm Releases"
+      }
+    },
+    "http_route": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "hostnames": "Hostnames",
+        "namespace": "Namespace"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "HTTP Routes"
+      }
+    },
+    "image_automation": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "kind": "Kind",
+        "message": "Status",
+        "namespace": "Namespace",
+        "ready": "Ready"
+      },
+      "empty": "Nothing to show",
+      "kind": {
+        "ImagePolicy": "ImagePolicy",
+        "ImageRepository": "ImageRepository",
+        "ImageUpdateAutomation": "ImageUpdateAutomation"
+      },
+      "list": {
+        "title": "Image Automation"
+      }
     },
     "ingress": {
       "action": {
@@ -384,18 +781,218 @@
         "title": "Ingresses"
       }
     },
+    "ingress_class": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "controller": "Controller"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Ingress Classes"
+      }
+    },
+    "job": {
+      "column": {
+        "changedAt": "Changed",
+        "image": "Image",
+        "manager": "Managed by",
+        "namespace": "Namespace",
+        "status": "Ready"
+      },
+      "empty": "No Jobs yet",
+      "list": {
+        "title": "Jobs"
+      },
+      "manager": {
+        "argo": "Argo CD",
+        "flux": "Flux"
+      },
+      "status": {
+        "failed": "Failed",
+        "progress": "In progress",
+        "ready": "Ready",
+        "stopped": "Turned off",
+        "unknown": "Unknown"
+      }
+    },
+    "kustomization": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "message": "Status",
+        "namespace": "Namespace",
+        "ready": "Ready"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Kustomizations"
+      }
+    },
+    "lease": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "holder": "Holder",
+        "namespace": "Namespace"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Leases"
+      }
+    },
+    "limit_range": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "namespace": "Namespace"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Limit Ranges"
+      }
+    },
+    "listener_set": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "namespace": "Namespace"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Listener Sets"
+      }
+    },
     "menu": {
+      "access": "Access",
       "all_clusters": "All clusters",
       "all_workloads": "All workloads",
+      "autoscaling": "Autoscaling",
       "cluster": "Cluster",
       "config": "Config",
       "connect_cluster": "Connect a cluster",
+      "devices": "Device Resources",
       "edit_cluster": "Edit {name}",
+      "flux": "Flux",
+      "gateway": "Gateway API",
       "helm": "Helm",
       "network": "Network",
       "overview": "Overview",
+      "storage": "Storage",
       "title": "Kubernetes",
       "workloads": "Workloads"
+    },
+    "mutating_webhook": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "webhooks": "Webhooks"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Mutating Webhooks"
+      }
+    },
+    "namespace": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "status": "State",
+        "workloads": "Workloads"
+      },
+      "empty": "Nothing to show",
+      "fact": {
+        "cron_jobs": "Cron Jobs",
+        "daemon_sets": "Daemon Sets",
+        "deployments": "Deployments",
+        "jobs": "Jobs",
+        "stateful_sets": "Stateful Sets",
+        "status": "State",
+        "workloads": "Workloads"
+      },
+      "list": {
+        "title": "Namespaces"
+      },
+      "status": {
+        "active": "Active",
+        "terminating": "Being deleted"
+      }
+    },
+    "network_policy": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "namespace": "Namespace",
+        "podSelector": "Pod selector"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Network Policies"
+      }
+    },
+    "node": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "address": "Address",
+        "cpu": "CPU, used / available",
+        "memory": "Memory, used / available",
+        "pods": "Pods",
+        "roles": "Roles",
+        "status": "State",
+        "version": "Version"
+      },
+      "decimal": ".",
+      "empty": "Nothing to show",
+      "fact": {
+        "architecture": "Architecture",
+        "cpu": "CPU",
+        "kernel": "Kernel",
+        "memory": "Memory",
+        "os": "System",
+        "pods": "Room for pods",
+        "runtime": "Runs containers with",
+        "status": "State",
+        "taints": "Taints"
+      },
+      "list": {
+        "title": "Nodes"
+      },
+      "not_ready": "Not ready: {count}",
+      "status": {
+        "cordoned": "Takes no new pods",
+        "not_ready": "Not ready",
+        "ready": "Ready",
+        "unknown": "Not answering"
+      }
+    },
+    "notification": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "kind": "Kind",
+        "namespace": "Namespace",
+        "ready": "Ready"
+      },
+      "empty": "Nothing to show",
+      "kind": {
+        "Alert": "Alert",
+        "Provider": "Provider",
+        "Receiver": "Receiver"
+      },
+      "list": {
+        "title": "Notifications"
+      }
     },
     "object": {
       "action": {
@@ -483,10 +1080,11 @@
           "title": "Secrets are closed"
         },
         "silent": {
-          "text": "{reason}. Refresh the list to try again",
-          "title": "The cluster gave no list"
+          "text": "{reason}. Try again in a moment",
+          "title": "The cluster could not be read"
         }
       },
+      "system": "In system namespaces (kube-*), not shown: {count}. Choose one in the Namespace filter to see them",
       "view": {
         "about": "Details",
         "age": {
@@ -622,9 +1220,11 @@
       "notAnswering": "Not answering",
       "part": {
         "denied": "The account of Keel has no right to read this",
+        "deniedNamed": "No right to see: {parts}",
         "deniedShort": "No right to see",
         "silent": "No data while the cluster does not answer",
-        "unread": "Could not be read just now"
+        "unread": "Could not be read just now",
+        "unreadNamed": "Could not be read just now: {parts}"
       },
       "problems": {
         "none": "No problems",
@@ -634,7 +1234,33 @@
       "problemsCount": "{count} problems",
       "problemsOne": "1 problem",
       "recheck": "Check again",
+      "refresh": "Refresh",
       "title": "Overview"
+    },
+    "pending_pod": {
+      "action": {
+        "delete": "Delete",
+        "open": "Open"
+      },
+      "column": {
+        "cpu": "CPU requested",
+        "memory": "Memory requested",
+        "message": "Message",
+        "namespace": "Namespace",
+        "owner": "Belongs to",
+        "reason": "Reason",
+        "status": "State"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Pending Pods"
+      },
+      "status": {
+        "failed": "Failed",
+        "image": "Image not pulled",
+        "unscheduled": "No node yet",
+        "waiting": "Waiting"
+      }
     },
     "pod": {
       "action": {
@@ -668,10 +1294,230 @@
         "unknown": "Unknown"
       }
     },
+    "priority_class": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "globalDefault": "Default",
+        "value": "Value"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Priority Classes"
+      }
+    },
+    "quota": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "limit": "Limits",
+        "namespace": "Namespace",
+        "request": "Requests"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Resource Quotas"
+      }
+    },
+    "reference_grant": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "namespace": "Namespace"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Reference Grants"
+      }
+    },
+    "replica_set": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "desired": "Desired",
+        "namespace": "Namespace",
+        "ready": "Ready"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Replica Sets"
+      }
+    },
+    "replication_controller": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "desired": "Desired",
+        "namespace": "Namespace",
+        "ready": "Ready"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Replication Controllers"
+      }
+    },
+    "resource_claim": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "namespace": "Namespace",
+        "state": "State"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Resource Claims"
+      }
+    },
+    "resource_claim_template": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "namespace": "Namespace"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Resource Claim Templates"
+      }
+    },
+    "resource_slice": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "driver": "Driver",
+        "node": "Node",
+        "pool": "Pool"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Resource Slices"
+      }
+    },
+    "role": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "namespace": "Namespace"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Roles"
+      }
+    },
+    "role_binding": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "namespace": "Namespace",
+        "role": "Role"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Role Bindings"
+      }
+    },
+    "runtime_class": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "handler": "Handler"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Runtime Classes"
+      }
+    },
+    "scaled_job": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "active": "Active",
+        "max": "Max",
+        "min": "Min",
+        "namespace": "Namespace",
+        "paused": "Paused",
+        "ready": "Ready"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Scaled Jobs"
+      }
+    },
+    "scaled_object": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "active": "Active",
+        "max": "Max",
+        "min": "Min",
+        "namespace": "Namespace",
+        "paused": "Paused",
+        "ready": "Ready",
+        "target": "Target"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Scaled Objects"
+      }
+    },
+    "secret": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "keys": "Keys",
+        "namespace": "Namespace",
+        "type": "Type"
+      },
+      "empty": "Nothing to show",
+      "error": {
+        "key": "This Secret has no such key",
+        "own": "This Secret lies in the namespace of Keel itself, and its values are not shown to anyone",
+        "replaced": "Another Secret has taken this name since the page was read. No value is shown; open the page again",
+        "too_large": "The value is longer than {limit} KiB and is not shown here",
+        "unrecorded": "The panel could not write this to the audit trail, so the value is not shown"
+      },
+      "list": {
+        "title": "Secrets"
+      },
+      "view": {
+        "copied": "Copied",
+        "copy": "Copy",
+        "copyFailed": "Could not copy the value",
+        "hide": "Hide",
+        "hideKey": "Hide the value of {key}",
+        "immutable": "Immutable",
+        "no": "No",
+        "noKeys": "This Secret has no keys",
+        "show": "Show",
+        "showKey": "Show the value of {key}",
+        "title": "Secret",
+        "type": "Type",
+        "valueOf": "Value of {key}",
+        "yes": "Yes"
+      }
+    },
     "service": {
       "action": {
         "delete": "Delete",
         "open": "Open"
+      },
+      "addresses": {
+        "many": "{total} addresses",
+        "one": "1 address",
+        "partial": "{ready} of {total} addresses ready"
       },
       "column": {
         "address": "Address",
@@ -693,6 +1539,179 @@
         "none": "No pods",
         "partial": "Not all ready",
         "ready": "Ready"
+      }
+    },
+    "service_account": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "namespace": "Namespace"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Service Accounts"
+      }
+    },
+    "stateful_set": {
+      "action": {
+        "restart": "Restart",
+        "scale": "Set the number of pods"
+      },
+      "column": {
+        "changedAt": "Changed",
+        "image": "Image",
+        "manager": "Managed by",
+        "namespace": "Namespace",
+        "status": "Ready"
+      },
+      "confirm": {
+        "restart": "The pods are replaced with new ones in the order the workload sets."
+      },
+      "empty": "No Stateful Sets yet",
+      "list": {
+        "title": "Stateful Sets"
+      },
+      "manager": {
+        "argo": "Argo CD",
+        "flux": "Flux"
+      },
+      "status": {
+        "failed": "Failed",
+        "progress": "In progress",
+        "ready": "Ready",
+        "stopped": "Turned off",
+        "unknown": "Unknown"
+      }
+    },
+    "storage_class": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "bindingMode": "Binding mode",
+        "expansion": "Can grow",
+        "provisioner": "Provisioner",
+        "reclaimPolicy": "Reclaim policy"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Storage Classes"
+      }
+    },
+    "tcp_route": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "namespace": "Namespace"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "TCP Routes"
+      }
+    },
+    "tls_route": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "namespace": "Namespace"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "TLS Routes"
+      }
+    },
+    "trigger_authentication": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "kind": "Kind",
+        "namespace": "Namespace"
+      },
+      "empty": "Nothing to show",
+      "kind": {
+        "ClusterTriggerAuthentication": "ClusterTriggerAuthentication",
+        "TriggerAuthentication": "TriggerAuthentication"
+      },
+      "list": {
+        "title": "Trigger Authentications"
+      }
+    },
+    "udp_route": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "namespace": "Namespace"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "UDP Routes"
+      }
+    },
+    "validating_webhook": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "webhooks": "Webhooks"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Validating Webhooks"
+      }
+    },
+    "vertical_autoscaler": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "cpu": "CPU",
+        "memory": "Memory",
+        "mode": "Mode",
+        "namespace": "Namespace",
+        "provided": "Recommendation"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Vertical Pod Autoscalers"
+      }
+    },
+    "volume": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "accessModes": "Access modes",
+        "capacity": "Capacity",
+        "claim": "Claim",
+        "class": "Class",
+        "reclaimPolicy": "Reclaim policy",
+        "status": "Status"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Persistent Volumes"
+      }
+    },
+    "volume_claim": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "accessModes": "Access modes",
+        "capacity": "Capacity",
+        "class": "Class",
+        "namespace": "Namespace",
+        "status": "Status",
+        "volume": "Volume"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Persistent Volume Claims"
       }
     },
     "workload": {

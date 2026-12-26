@@ -69,10 +69,22 @@ pub struct ServicePod {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Endpoints(BTreeMap<Place, ServicePods>);
+pub struct Endpoints(BTreeMap<Place, Counts>);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Counts {
+    pods: ServicePods,
+    addresses: ServicePods,
+}
 
 type Place = (Namespace, ObjectName);
-type Behind = BTreeMap<Place, BTreeMap<String, Seat>>;
+type Behind = BTreeMap<Place, Ends>;
+
+#[derive(Default)]
+struct Ends {
+    pods: BTreeMap<String, Seat>,
+    others: BTreeMap<String, bool>,
+}
 
 #[derive(Default)]
 struct Seat {
@@ -138,6 +150,7 @@ struct RawSlice {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawEndpoint {
+    addresses: Option<Vec<String>>,
     conditions: Option<RawConditions>,
     node_name: Option<String>,
     target_ref: Option<RawTarget>,
@@ -157,6 +170,7 @@ struct RawTarget {
 struct Slice {
     service: Option<Place>,
     pods: Vec<(String, Seat)>,
+    others: Vec<(String, bool)>,
 }
 
 impl Client {
@@ -195,7 +209,7 @@ impl Client {
             .behind(&scope, &format!("{SERVICE_NAME}={name}"))
             .await?;
         let place = (namespace.clone(), service.name().clone());
-        let pods = behind.remove(&place).unwrap_or_default();
+        let Ends { pods, .. } = behind.remove(&place).unwrap_or_default();
         Ok(Some(
             pods.into_iter()
                 .map(|(name, Seat { ready, node })| ServicePod { name, ready, node })
@@ -226,11 +240,14 @@ fn merged(slices: Vec<Slice>) -> Behind {
         let Some(service) = slice.service else {
             continue;
         };
-        let pods = behind.entry(service).or_default();
+        let ends = behind.entry(service).or_default();
         for (pod, seat) in slice.pods {
-            let own = pods.entry(pod).or_default();
+            let own = ends.pods.entry(pod).or_default();
             own.ready |= seat.ready;
             own.node = own.node.take().or(seat.node);
+        }
+        for (address, ready) in slice.others {
+            *ends.others.entry(address).or_default() |= ready;
         }
     }
     behind
@@ -241,12 +258,16 @@ impl Endpoints {
         Self(
             behind
                 .into_iter()
-                .map(|(service, pods)| {
-                    let count = ServicePods {
+                .map(|(service, Ends { pods, others })| {
+                    let pods = ServicePods {
                         ready: pods.values().filter(|pod| pod.ready).count(),
                         total: pods.len(),
                     };
-                    (service, count)
+                    let addresses = ServicePods {
+                        ready: pods.ready + others.values().filter(|ready| **ready).count(),
+                        total: pods.total + others.len(),
+                    };
+                    (service, Counts { pods, addresses })
                 })
                 .collect(),
         )
@@ -256,6 +277,18 @@ impl Endpoints {
         if !service.selects {
             return None;
         }
+        self.counts(service).map(|counts| counts.pods)
+    }
+
+    pub fn addresses(&self, service: &Service) -> Option<ServicePods> {
+        if service.selects || service.kind == EXTERNAL_NAME {
+            return None;
+        }
+        let Counts { addresses, .. } = self.counts(service)?;
+        (addresses.total > 0).then_some(addresses)
+    }
+
+    fn counts(&self, service: &Service) -> Option<Counts> {
         let place = (service.namespace.clone()?, service.object.clone()?);
         Some(self.0.get(&place).copied().unwrap_or_default())
     }
@@ -269,23 +302,26 @@ impl RawSlice {
             .as_ref()
             .and_then(|labels| labels.get(SERVICE_NAME))
             .and_then(|service| ObjectName::parse(service).ok());
-        let pods = self
-            .endpoints
-            .into_iter()
-            .flatten()
-            .filter_map(|endpoint| {
-                let ready = endpoint.conditions.and_then(|conditions| conditions.ready);
-                let target = endpoint.target_ref?;
-                let seat = Seat {
-                    ready: ready != Some(false),
-                    node: endpoint.node_name,
-                };
-                (target.kind.as_deref() == Some("Pod")).then_some((target.name?, seat))
-            })
-            .collect();
+        let (mut pods, mut others) = (Vec::new(), Vec::new());
+        for endpoint in self.endpoints.into_iter().flatten() {
+            let ready = endpoint.conditions.and_then(|conditions| conditions.ready);
+            let ready = ready != Some(false);
+            let pod = endpoint
+                .target_ref
+                .filter(|target| target.kind.as_deref() == Some("Pod"))
+                .and_then(|target| target.name);
+            if let Some(pod) = pod {
+                let node = endpoint.node_name;
+                pods.push((pod, Seat { ready, node }));
+            } else {
+                let addresses = endpoint.addresses.into_iter().flatten();
+                others.extend(addresses.map(|address| (address, ready)));
+            }
+        }
         Slice {
             service: head.read(true).namespace.zip(service),
             pods,
+            others,
         }
     }
 }
