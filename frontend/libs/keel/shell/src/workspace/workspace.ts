@@ -1,10 +1,13 @@
+import { DOCUMENT } from '@angular/common';
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   NavigationCancel,
+  NavigationCancellationCode,
   NavigationEnd,
   NavigationError,
   NavigationSkipped,
+  NavigationStart,
   PRIMARY_OUTLET,
   Router,
   type Event as RouterEvent,
@@ -18,14 +21,22 @@ import {
   SCREEN_PATH,
   TAB_PARAM,
   titleKeyOf,
+  type KeelScreenComponent,
   type KeelWorkspaceHost,
   type WorkspaceListState,
 } from '@globalart/keel/renderer';
-import { PhxTabsService, type PhxIconName, type PhxTab } from '@globalart/phoenix-ui';
-import { Subject, filter, type Observable } from 'rxjs';
+import {
+  PhxConfirmService,
+  PhxTabsService,
+  type PhxConfirmRef,
+  type PhxIconName,
+  type PhxTab,
+} from '@globalart/phoenix-ui';
+import { Subject, filter, fromEvent, type Observable } from 'rxjs';
 import { HOME_URL, hasDashboard } from '../guard';
 import { screenFunc, sectionOf, type MenuEntry } from '../layout/sidebar';
 import { blockOf, blocksOf, fromInBlock, nextInBlock, previousInBlock } from './blocks';
+import { KeelKeptScreens } from './reuse';
 import {
   WORKSPACE_VERSION,
   emptyState,
@@ -44,6 +55,11 @@ const LOADING_KEY = 'keel.shell.loading';
 const WORKSPACE_STORAGE_PREFIX = 'keel.workspace.v2.';
 const HOME_ICON: PhxIconName = 'layout-dashboard';
 const SELECTED_PARAM = 'selected';
+const UNSAVED_TITLE_KEY = 'keel.shell.unsaved.title';
+const UNSAVED_TEXT_KEY = 'keel.shell.unsaved.text';
+const UNSAVED_TEXT_MANY_KEY = 'keel.shell.unsaved.text_many';
+const UNSAVED_LEAVE_KEY = 'keel.shell.unsaved.leave';
+const UNSAVED_STAY_KEY = 'keel.shell.unsaved.stay';
 
 interface PendingTab {
   opener: string | null;
@@ -62,6 +78,11 @@ interface Landing {
 interface Place {
   id: string;
   func: string | null;
+}
+
+interface ShownScreen {
+  tab: string;
+  url: string;
 }
 
 function readState(key: string): WorkspaceState {
@@ -145,6 +166,8 @@ export class KeelWorkspace implements KeelWorkspaceHost {
   private readonly descriptors = inject(KeelDescriptors);
   private readonly i18n = inject(KeelI18n);
   private readonly tabs = inject(PhxTabsService);
+  private readonly kept = inject(KeelKeptScreens);
+  private readonly confirms = inject(PhxConfirmService);
   private readonly lists = signal<Record<string, WorkspaceListState>>({});
   private readonly refreshed = new Subject<void>();
   private readonly untitled = new Set<string>();
@@ -155,6 +178,11 @@ export class KeelWorkspace implements KeelWorkspaceHost {
   private loaded: string | null = null;
   private pending = false;
   private expected: PendingTab | null = null;
+  private shown: ShownScreen | null = null;
+  private stale: KeelScreenComponent | null = null;
+  private agreed: string | null = null;
+  private consented: KeelScreenComponent | null = null;
+  private question: PhxConfirmRef | null = null;
 
   readonly refreshes: Observable<void> = this.refreshed.asObservable();
 
@@ -162,6 +190,11 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     effect(() => {
       const key = this.storageKey();
       untracked(() => this.hydrate(key));
+    });
+    const meta = computed(() => this.boot.payload()?.meta ?? null);
+    effect(() => {
+      meta();
+      untracked(() => this.kept.clear());
     });
     effect(() => {
       if (this.i18n.lang() !== null) {
@@ -179,10 +212,33 @@ export class KeelWorkspace implements KeelWorkspaceHost {
         filter((event): event is NavigationEnd => event instanceof NavigationEnd),
         takeUntilDestroyed(),
       )
-      .subscribe((event) => this.arrive(event.urlAfterRedirects, this.takeExpectation()));
-    this.router.events.pipe(filter(isAbandoned), takeUntilDestroyed()).subscribe(() => {
+      .subscribe((event) => {
+        this.stale = null;
+        this.forgetConsent();
+        this.arrive(event.urlAfterRedirects, this.takeExpectation());
+      });
+    this.router.events.pipe(filter(isAbandoned), takeUntilDestroyed()).subscribe((event) => {
       this.expected = null;
+      if (!isContinued(event)) {
+        this.forgetConsent();
+      }
     });
+    this.router.events
+      .pipe(
+        filter((event) => event instanceof NavigationStart),
+        takeUntilDestroyed(),
+      )
+      .subscribe(() => this.kept.settle());
+    const view = inject(DOCUMENT).defaultView;
+    if (view !== null) {
+      fromEvent(view, 'beforeunload')
+        .pipe(takeUntilDestroyed())
+        .subscribe((event) => {
+          if (this.tabs.tabs().some((tab) => this.holdsInput(tab.id))) {
+            event.preventDefault();
+          }
+        });
+    }
   }
 
   openFunc(entry: MenuEntry): Promise<boolean> {
@@ -249,6 +305,10 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     if (tab.pinned) {
       return;
     }
+    this.unlessUnsaved(fromInBlock(this.tabs.tabs(), tab.id), () => this.shut(tab));
+  }
+
+  private shut(tab: PhxTab): void {
     const routed = this.routedTab()?.id ?? null;
     const closing = fromInBlock(this.tabs.tabs(), tab.id);
     const previous = previousInBlock(this.tabs.tabs(), tab.id);
@@ -259,16 +319,22 @@ export class KeelWorkspace implements KeelWorkspaceHost {
   }
 
   closeOthers(tab: PhxTab): void {
-    const kept = new Set(blockOf(this.tabs.tabs(), tab.id).map((item) => item.id));
-    this.drop(this.tabs.tabs().filter((item) => !item.pinned && !kept.has(item.id)));
-    this.tabs.activate(tab.id);
-    void this.activate(tab);
+    const spared = new Set(blockOf(this.tabs.tabs(), tab.id).map((item) => item.id));
+    const others = this.tabs.tabs().filter((item) => !item.pinned && !spared.has(item.id));
+    this.unlessUnsaved(others, () => {
+      this.drop(others);
+      this.tabs.activate(tab.id);
+      void this.activate(tab);
+    });
   }
 
   closeAll(): void {
-    this.tabs.closeAll();
-    this.prune();
-    this.leave();
+    const closing = this.tabs.tabs().filter((tab) => !tab.pinned);
+    this.unlessUnsaved(closing, () => {
+      this.tabs.closeAll();
+      this.prune();
+      this.leave();
+    });
   }
 
   refresh(): void {
@@ -311,6 +377,12 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     if (tab === null) {
       return false;
     }
+    const behind = fromInBlock(this.tabs.tabs(), tab.id).filter((item) => item.id !== tab.id);
+    this.unlessUnsaved(behind, () => this.retreatFrom(tab));
+    return true;
+  }
+
+  private retreatFrom(tab: PhxTab): void {
     const opener = openerOf(tab);
     const closing = fromInBlock(this.tabs.tabs(), tab.id);
     const target =
@@ -318,7 +390,57 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       previousInBlock(this.tabs.tabs(), tab.id);
     this.drop(closing);
     this.retreat(target);
-    return true;
+  }
+
+  agree(): void {
+    this.agreed = this.shown?.url ?? null;
+  }
+
+  allowsLeaving(screen: KeelScreenComponent, next: string): boolean | Promise<boolean> {
+    const shown = this.shown;
+    if (
+      shown === null ||
+      screen === this.stale ||
+      !this.sessionHolds() ||
+      !this.tabs.has(shown.tab) ||
+      this.agreed === shown.url ||
+      !screen.unsaved()
+    ) {
+      return true;
+    }
+    const target = this.locate(next, this.expected)?.id ?? null;
+    if (target !== null && target !== shown.tab) {
+      this.kept.depart(shown.tab, shown.url);
+      return true;
+    }
+    if (next === shown.url || this.consented === screen) {
+      return true;
+    }
+    return this.ask(1).then((leave) => {
+      if (leave) {
+        this.consented = screen;
+      }
+      return leave;
+    });
+  }
+
+  allowsEntering(url: string): boolean | Promise<boolean> {
+    if (!this.sessionHolds()) {
+      return true;
+    }
+    const place = this.locate(url, this.expected);
+    if (place === null || place.func === null) {
+      return true;
+    }
+    const asked = this.router.getCurrentNavigation()?.id;
+    const enter = (): true => {
+      if (this.router.getCurrentNavigation()?.id === asked) {
+        this.kept.expect(place.id, url);
+      }
+      return true;
+    };
+    const lost = this.lostOnArrival(place.id, url).filter((tab) => this.holdsInput(tab.id));
+    return lost.length === 0 ? enter() : this.ask(lost.length).then((leave) => leave && enter());
   }
 
   listState(tab: string, func: string): WorkspaceListState | null {
@@ -327,6 +449,70 @@ export class KeelWorkspace implements KeelWorkspaceHost {
 
   saveListState(tab: string, func: string, state: WorkspaceListState): void {
     this.lists.update((lists) => ({ ...lists, [listKey(tab, func)]: state }));
+  }
+
+  private sessionHolds(): boolean {
+    const key = this.storageKey();
+    return key !== null && key === this.loaded;
+  }
+
+  private forgetConsent(): void {
+    this.agreed = null;
+    this.consented = null;
+  }
+
+  private holdsInput(id: string): boolean {
+    if (this.kept.unsaved(id)) {
+      return true;
+    }
+    if (this.shown?.tab !== id) {
+      return false;
+    }
+    const screen = this.kept.current();
+    return screen !== null && screen !== this.stale && screen.unsaved();
+  }
+
+  private lostOnArrival(id: string, url: string): PhxTab[] {
+    const held = this.tabs.tabs().find((tab) => tab.id === id);
+    if (held !== undefined) {
+      const kept = this.kept.urlOf(id);
+      return kept !== null && kept !== url ? [held] : [];
+    }
+    const expected = this.expected;
+    const opener = expected?.opener === id ? null : (expected?.opener ?? null);
+    const parent = this.parentFor(opener ?? undefined);
+    const tabs = this.tabs.tabs();
+    if (parent === null) {
+      return this.evicted(tabs, expected?.after ?? null);
+    }
+    const replaced = this.replacedBy(parent);
+    const left = tabs.filter((tab) => !replaced.includes(tab));
+    return [...replaced, ...this.evicted(left, parent)];
+  }
+
+  private unlessUnsaved(closing: readonly PhxTab[], action: () => void): void {
+    const unsaved = closing.filter((tab) => this.holdsInput(tab.id)).length;
+    if (unsaved === 0) {
+      action();
+      return;
+    }
+    void this.ask(unsaved).then((leave) => {
+      if (leave) {
+        action();
+      }
+    });
+  }
+
+  private ask(count: number): Promise<boolean> {
+    this.question = this.confirms.open({
+      title: this.i18n.t(UNSAVED_TITLE_KEY),
+      text:
+        count > 1 ? this.i18n.t(UNSAVED_TEXT_MANY_KEY, { count }) : this.i18n.t(UNSAVED_TEXT_KEY),
+      confirmLabel: this.i18n.t(UNSAVED_LEAVE_KEY),
+      cancelLabel: this.i18n.t(UNSAVED_STAY_KEY),
+      destructive: true,
+    });
+    return this.question.afterClosed.then((result) => result.confirmed);
   }
 
   private takeExpectation(): PendingTab | null {
@@ -350,9 +536,11 @@ export class KeelWorkspace implements KeelWorkspaceHost {
 
   private arrive(url: string, expected: PendingTab | null): void {
     const place = this.locate(url, expected);
+    this.shown = place === null ? null : { tab: place.id, url };
     if (place === null) {
       return;
     }
+    this.kept.discard(place.id);
     const now = Date.now();
     if (place.func === null) {
       if (hasDashboard(this.boot.payload())) {
@@ -437,11 +625,13 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     return tab === undefined || tab.pinned ? null : tab.id;
   }
 
-  private adopt(opener: string, child: WorkspaceTab): void {
+  private replacedBy(opener: string): PhxTab[] {
     const replaced = nextInBlock(this.tabs.tabs(), opener);
-    if (replaced !== null) {
-      this.drop(fromInBlock(this.tabs.tabs(), replaced.id));
-    }
+    return replaced === null ? [] : fromInBlock(this.tabs.tabs(), replaced.id);
+  }
+
+  private adopt(opener: string, child: WorkspaceTab): void {
+    this.drop(this.replacedBy(opener));
     this.makeRoom(opener);
     const group = this.tabs.tabs().find((tab) => tab.id === opener)?.group ?? opener;
     this.tabs.update(opener, { group });
@@ -449,18 +639,30 @@ export class KeelWorkspace implements KeelWorkspaceHost {
   }
 
   private makeRoom(keep: string | null): void {
-    const kept = [this.tabs.activeId(), keep];
-    while (this.tabs.tabs().filter((tab) => !tab.pinned).length >= WORKSPACE_LIMIT) {
-      const [victim] = blocksOf(this.tabs.tabs())
-        .filter((block) => !block.some((tab) => kept.includes(tab.id)))
+    this.drop(this.evicted(this.tabs.tabs(), keep));
+  }
+
+  private evicted(tabs: readonly PhxTab[], keep: string | null): PhxTab[] {
+    const spared = [this.tabs.activeId(), keep];
+    const holds = (block: readonly PhxTab[]): number =>
+      Number(block.some((tab) => this.holdsInput(tab.id)));
+    const evicted: PhxTab[] = [];
+    let left = tabs;
+    while (left.filter((tab) => !tab.pinned).length >= WORKSPACE_LIMIT) {
+      const [victim] = blocksOf(left)
+        .filter((block) => !block.some((tab) => spared.includes(tab.id)))
         .map((block) => block.filter((tab) => !tab.pinned))
         .filter((block) => block.length > 0)
-        .sort((first, second) => recencyOf(first) - recencyOf(second));
+        .sort(
+          (first, second) => holds(first) - holds(second) || recencyOf(first) - recencyOf(second),
+        );
       if (victim === undefined) {
-        return;
+        break;
       }
-      this.drop(victim);
+      evicted.push(...victim);
+      left = left.filter((tab) => !victim.includes(tab));
     }
+    return evicted;
   }
 
   private drop(tabs: readonly PhxTab[]): void {
@@ -670,6 +872,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
 
   private prune(): void {
     const ids = new Set(this.tabs.tabs().map((tab) => tab.id));
+    this.kept.retain(ids);
     this.lists.update((lists) =>
       Object.fromEntries(Object.entries(lists).filter(([key]) => ids.has(tabOfListKey(key)))),
     );
@@ -680,6 +883,11 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       return;
     }
     this.flush();
+    if (this.loaded !== null) {
+      this.stale = this.kept.current();
+      this.kept.clear();
+      this.question?.cancel();
+    }
     this.loaded = key;
     const state = key === null ? emptyState() : readState(key);
     this.tabs.tabs.set(this.dressed(state.tabs));
@@ -757,5 +965,13 @@ function isAbandoned(event: RouterEvent): boolean {
     event instanceof NavigationCancel ||
     event instanceof NavigationError ||
     event instanceof NavigationSkipped
+  );
+}
+
+function isContinued(event: RouterEvent): boolean {
+  return (
+    event instanceof NavigationCancel &&
+    (event.code === NavigationCancellationCode.Redirect ||
+      event.code === NavigationCancellationCode.SupersededByNewNavigation)
   );
 }
