@@ -80,7 +80,7 @@ interface AreaRow {
       display: flex;
       flex-direction: column;
       flex-shrink: 0;
-      width: 82px;
+      width: 100px;
       height: 100%;
       min-height: 0;
       padding: 12px 4px 14px;
@@ -141,9 +141,9 @@ interface AreaRow {
       gap: 3px;
       align-items: center;
       justify-content: center;
-      height: 48px;
-      font: 400 12px / 14px var(--phx-font-sans);
-      color: var(--phx-ink-muted);
+      height: 54px;
+      font: 500 14px / 18px var(--phx-font-sans);
+      color: color-mix(in srgb, var(--phx-ink) 82%, var(--phx-ink-muted));
       text-decoration: none;
       border-radius: calc(var(--phx-radius-large) - 2px);
       outline: none;
@@ -173,7 +173,7 @@ interface AreaRow {
     .count {
       position: absolute;
       top: 3px;
-      left: 42px;
+      left: calc(50% + 5px);
       box-sizing: border-box;
       min-width: 16px;
       height: 16px;
@@ -186,7 +186,7 @@ interface AreaRow {
     }
     :host(.mobile) {
       visibility: hidden;
-      width: 82px;
+      width: 100px;
       padding-top: 16px;
       border-right: 1px solid var(--phx-line);
       transform: translateX(-100%);
@@ -201,7 +201,7 @@ interface AreaRow {
       transition-delay: 0ms;
     }
     :host(.mobile) .area {
-      height: 54px;
+      height: 58px;
     }
   `,
   host: {

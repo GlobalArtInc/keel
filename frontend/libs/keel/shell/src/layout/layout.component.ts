@@ -275,8 +275,8 @@ export function plainClick(event: MouseEvent): boolean {
       --phx-rail-width: 56px;
     }
     phx-layout.striped {
-      --phx-sidebar-width: 282px;
-      --phx-sidebar-width-collapsed: 82px;
+      --phx-sidebar-width: 300px;
+      --phx-sidebar-width-collapsed: 100px;
     }
     .side {
       height: 100%;
@@ -285,23 +285,23 @@ export function plainClick(event: MouseEvent): boolean {
     .side.striped {
       display: grid;
       grid-template-rows: minmax(0, 1fr);
-      grid-template-columns: 82px auto;
+      grid-template-columns: 100px auto;
     }
     .side.striped phx-sidebar {
       --phx-sidebar-width: 200px;
       --phx-sidebar-width-collapsed: 0px;
     }
     phx-layout.mobile .side.striped {
-      grid-template-columns: 82px auto;
+      grid-template-columns: 100px auto;
     }
     phx-layout.mobile .side.striped phx-sidebar {
       --phx-sidebar-width: 240px;
     }
     phx-layout.mobile .side.striped keel-areas:not(.open) {
-      transform: translateX(-322px);
+      transform: translateX(-340px);
     }
     phx-layout.mobile .side.striped phx-sidebar:not(.open) ::ng-deep .panel {
-      transform: translateX(calc(-100% - 82px));
+      transform: translateX(calc(-100% - 100px));
     }
     phx-sidebar.dense ::ng-deep .panel > .header {
       display: flex;
