@@ -60,6 +60,7 @@ async function render(
   descriptor: Descriptor = PODS,
   answers: Envelope | Envelope[] = page(ROWS),
   providers: Provider[] = [],
+  params: Record<string, unknown> = {},
 ): Promise<ComponentFixture<KeelListComponent>> {
   TestBed.configureTestingModule({
     imports: [KeelListComponent],
@@ -86,6 +87,7 @@ async function render(
   await TestBed.inject(KeelI18n).load('en');
   const fixture = TestBed.createComponent(KeelListComponent);
   fixture.componentRef.setInput('descriptor', descriptor);
+  fixture.componentRef.setInput('params', params);
   fixture.detectChanges();
   await settle(fixture);
   await settle(fixture);
@@ -147,8 +149,9 @@ async function beside(
   aside: StubAside,
   descriptor: Descriptor = detailed({ id: '$id' }),
   answers: Envelope | Envelope[] = page(ROWS),
+  params: Record<string, unknown> = {},
 ): Promise<ComponentFixture<KeelListComponent>> {
-  return render(descriptor, answers, [{ provide: KeelAside, useValue: aside }]);
+  return render(descriptor, answers, [{ provide: KeelAside, useValue: aside }], params);
 }
 
 function rowsOf(fixture: ComponentFixture<unknown>): HTMLElement[] {
@@ -259,9 +262,8 @@ describe('a list with a panel beside it', () => {
   it('fills the detail from the key, the screen and a field, and has none while the field is empty', async () => {
     const aside = new StubAside();
     const descriptor = detailed({ id: '$node', cluster: '$screen.params.cluster', of: '$id' });
-    const fixture = await beside(aside, descriptor, page([ROWS[0], { id: 'p2', name: 'beta' }]));
-    fixture.componentRef.setInput('params', { cluster: 'c1' });
-    await settle(fixture);
+    const rows = page([ROWS[0], { id: 'p2', name: 'beta' }]);
+    const fixture = await beside(aside, descriptor, rows, { cluster: 'c1' });
 
     expect(aside.attached().target('p1')).toEqual({
       screen: POD,
@@ -270,6 +272,26 @@ describe('a list with a panel beside it', () => {
     expect(aside.attached().target('p2')).toBeNull();
     rowsOf(fixture)[1].click();
     expect(aside.opened).toEqual([]);
+  });
+
+  it('shows a row without a target as closed and walks past it, to another page if need be', async () => {
+    const aside = new StubAside();
+    const first = page([ROWS[0], { id: 'p2', name: 'beta' }], 27);
+    const second = page(
+      [
+        { id: 'p3', name: 'gamma' },
+        { id: 'p4', name: 'delta', node: 'n4' },
+      ],
+      27,
+    );
+    const fixture = await beside(aside, detailed({ id: '$node' }), [first, second, first]);
+    const rows = aside.attached();
+
+    expect(rowsOf(fixture).map((row) => row.hasAttribute('data-closed'))).toEqual([false, true]);
+    expect(rows.has('p1', 1)).toBe(true);
+    expect(await rows.beside('p1', 1)).toBe('p4');
+    await settle(fixture);
+    expect(await rows.beside('p4', -1)).toBe('p1');
   });
 
   it('stays as it was without a panel to stand in', async () => {
