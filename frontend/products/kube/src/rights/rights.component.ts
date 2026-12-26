@@ -99,6 +99,17 @@ import { CLUSTER_RIGHTS, RIGHTS_KEYS, type ClusterRights, type Rechecked } from 
               {{ t(keys.customUnknown) }}
             </phx-banner>
           }
+          @if (rights.cleanupCommand; as command) {
+            <keel-kube-card class="cleanup" [heading]="t(keys.cleanup)">
+              <p class="why hint">{{ t(keys.cleanupHint) }}</p>
+              <keel-kube-command
+                class="cleanup-command"
+                [text]="command"
+                [label]="t(keys.cleanup)"
+                [copyLabel]="t(connect.copyCommand)"
+              />
+            </keel-kube-card>
+          }
           <keel-kube-card class="file" [heading]="t(connect.file)">
             <keel-kube-manifest [control]="manifest" [fresh]="true" />
           </keel-kube-card>

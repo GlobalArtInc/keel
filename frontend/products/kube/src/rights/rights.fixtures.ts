@@ -5,6 +5,8 @@ export const OWN: ClusterRights = {
   own: true,
   manifest: 'apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: keel\n',
   applyCommand: 'kubectl apply -f keel-access.yaml',
+  cleanupCommand:
+    'kubectl delete rolebindings.rbac.authorization.k8s.io --all-namespaces -l app.kubernetes.io/managed-by=keel',
   customKnown: true,
 };
 
@@ -15,5 +17,6 @@ export const FILE_ACCOUNT: ClusterRights = {
   own: false,
   manifest: null,
   applyCommand: null,
+  cleanupCommand: null,
   customKnown: false,
 };

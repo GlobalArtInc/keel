@@ -23,6 +23,7 @@ import {
   CLUSTER_RECHECK,
   LOAD_EVERY_MS,
   type AccessLevel,
+  type AccountView,
   type ClusterPage,
 } from './cluster/cluster';
 import { KubeClusterComponent } from './cluster/cluster.component';
@@ -34,10 +35,14 @@ import {
   LOAD,
   NO_METRICS,
   PROBLEM_TEXTS,
+  REFUSED_FILE,
   SILENT,
+  UNCHECKED,
+  WAITING,
   node,
 } from './cluster/cluster.fixtures';
-import { accessRows, measured } from './cluster/format';
+import { accessRows, accessState, measured, type AccessState } from './cluster/format';
+import { CLUSTER_RIGHTS } from './rights/rights';
 import { DATE, TIME } from './shared/time';
 
 const EN = resolve(__dirname, '../../../../products/kube/crates/kube-clusters/i18n/en.json');
@@ -47,6 +52,20 @@ function ok(data: unknown): Envelope {
 }
 
 type RightsCase = [AccessLevel, string[], boolean, string[]];
+
+type StateCase = [boolean, boolean | null | undefined, boolean, AccessState];
+
+const STATES: StateCase[] = [
+  [true, true, true, 'yes'],
+  [true, false, true, 'waiting'],
+  [true, false, false, 'refused'],
+  [true, null, true, 'unchecked'],
+  [true, undefined, false, 'unchecked'],
+  [false, true, true, 'extra'],
+  [false, true, false, 'extra'],
+  [false, false, true, 'no'],
+  [false, null, true, 'no'],
+];
 
 const RIGHTS: RightsCase[] = [
   ['view', [], false, ['see:yes', 'change:no', 'secrets:no']],
@@ -385,10 +404,65 @@ describe('the page of a cluster', () => {
     expect(text('.ready')).toBe('2 problems');
   });
 
-  it.each(RIGHTS)('lists the rights of %s in %j', (access, namespaces, secrets, expected) => {
-    const account = { own: true, access, namespaces, secrets };
-    const rows = accessRows(account, 'en', (key) => key);
+  const listed = (account: AccountView) =>
+    accessRows(account, 'en', (key) => key).map((row) => `${row.id}:${row.state}`);
 
-    expect(rows.map((row) => `${row.id}:${row.allowed ? 'yes' : 'no'}`)).toEqual(expected);
+  it.each(RIGHTS)('lists the rights of %s in %j', (access, namespaces, secrets, expected) => {
+    const granted = { see: true, change: access !== 'view', secrets };
+
+    expect(listed({ own: true, access, namespaces, secrets, granted })).toEqual(expected);
+  });
+
+  it.each(STATES)(
+    'tells chosen %s with granted %s of own account %s as %s',
+    (chosen, granted, own, expected) => {
+      expect(accessState(chosen, granted, own)).toBe(expected);
+    },
+  );
+
+  it('claims no right of a server that does not tell what is granted', () => {
+    const account: AccountView = { own: true, access: 'work', namespaces: [], secrets: true };
+
+    expect(listed(account)).toEqual(['see:unchecked', 'change:unchecked', 'secrets:unchecked']);
+  });
+
+  it('does not warn of Secrets that the full level opens anyway', () => {
+    const granted = { see: true, change: true, secrets: true };
+
+    expect(listed({ own: true, access: 'full', namespaces: [], secrets: false, granted })).toEqual([
+      'see:yes',
+      'change:yes',
+      'secrets:no',
+    ]);
+  });
+
+  it('leads to the rights screen while the cluster lags and reads the card again', async () => {
+    const { fixture, find, text, screen, component } = await render(WAITING, {
+      answers: {
+        [CLUSTER_OVERVIEW]: [ok(WAITING), ok(FULL)],
+        [CLUSTER_RECHECK]: ok({}),
+      },
+    });
+
+    expect(text('.may [data-row="change"]')).toContain('Waiting to be applied in the cluster');
+    find<HTMLButtonElement>('.may button.update-rights')?.click();
+    expect(screen).toHaveBeenCalledWith({ screen: CLUSTER_RIGHTS, params: { cluster: 'kc_1' } });
+
+    await component.recheck();
+    await settle(fixture);
+
+    expect(text('.may [data-row="change"]')).toContain('Yes');
+    expect(find('.may .outdated')).toBeNull();
+  });
+
+  it('offers no update of the rights of a kubeconfig account or of an unchecked one', async () => {
+    const file = await render(REFUSED_FILE);
+    expect(file.text('.may [data-row="change"]')).toContain('The cluster does not allow it');
+    expect(file.find('.may .outdated')).toBeNull();
+    TestBed.resetTestingModule();
+
+    const unchecked = await render(UNCHECKED);
+    expect(unchecked.text('.may [data-row="change"]')).toContain('Chosen, not checked');
+    expect(unchecked.find('.may .outdated')).toBeNull();
   });
 });

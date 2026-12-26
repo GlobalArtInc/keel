@@ -57,6 +57,8 @@ describe('the screen of the rights in a cluster', () => {
     expect(client.callsOf(CLUSTER_RIGHTS)[0].params).toEqual({ cluster: 'kc_1' });
     expect(find('.place')?.textContent?.trim()).toBe(OWN.name);
     expect(find('.apply-command code')?.textContent).toBe(OWN.applyCommand);
+    expect(find('.cleanup-command code')?.textContent).toBe(OWN.cleanupCommand);
+    expect(find('.cleanup .hint')?.textContent).toContain('kube.cluster.rights.cleanup_hint');
     expect(screen.manifest.value).toBe(OWN.manifest);
     expect(find('.custom-unknown')).toBeNull();
   });
@@ -72,6 +74,7 @@ describe('the screen of the rights in a cluster', () => {
 
     expect(find('.foreign')?.textContent).toContain('kube.cluster.rights.foreign');
     expect(find('.apply-command')).toBeNull();
+    expect(find('.cleanup-command')).toBeNull();
     expect(find('keel-kube-manifest')).toBeNull();
     expect(find('button.recheck')).not.toBeNull();
   });

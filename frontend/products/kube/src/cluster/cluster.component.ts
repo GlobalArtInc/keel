@@ -41,6 +41,7 @@ import {
   PhxPanelComponent,
 } from '@globalart/phoenix-ui';
 import { Subject, firstValueFrom, fromEvent, interval, startWith, switchMap } from 'rxjs';
+import { CLUSTER_RIGHTS } from '../rights/rights';
 import { EVENT_MASKS, callErrorOf } from '../shared/call';
 import { KubeCardComponent } from '../shared/card.component';
 import { KubeEventTableComponent, type EventRow } from '../shared/event-table.component';
@@ -259,7 +260,9 @@ type Acting = 'recheck' | 'disconnect';
                 <keel-kube-access
                   [account]="page.account"
                   [change]="can(accessForm)"
+                  [rights]="can(rightsScreen)"
                   (accessOpened)="openAccess()"
+                  (rightsOpened)="openList(rightsScreen)"
                 />
               </keel-kube-card>
               <keel-kube-card class="events" [heading]="t(keys.events)">
@@ -373,6 +376,7 @@ export class KubeClusterComponent {
   protected readonly retry = RETRY_KEY;
   protected readonly workloadGet = WORKLOAD_GET;
   protected readonly accessForm = CLUSTER_ACCESS;
+  protected readonly rightsScreen = CLUSTER_RIGHTS;
   protected readonly nodeList = NODE_LIST;
   protected readonly eventList = EVENT_LIST;
 

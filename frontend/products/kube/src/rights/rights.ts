@@ -8,6 +8,8 @@ export const RIGHTS_KEYS = {
   foreign: `${WORDS}.foreign`,
   checked: `${WORDS}.checked`,
   customUnknown: `${WORDS}.custom_unknown`,
+  cleanup: `${WORDS}.cleanup`,
+  cleanupHint: `${WORDS}.cleanup_hint`,
 } as const;
 
 export interface ClusterRights {
@@ -15,6 +17,7 @@ export interface ClusterRights {
   own: boolean;
   manifest: string | null;
   applyCommand: string | null;
+  cleanupCommand?: string | null;
   customKnown: boolean;
 }
 
