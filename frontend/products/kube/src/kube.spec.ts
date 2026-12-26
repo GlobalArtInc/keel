@@ -23,6 +23,9 @@ describe('@globalart/keel-kube', () => {
       'kube.workload.get',
       'kube.object.get',
       'kube.cluster.rights',
+      'kube.autoscaling.overview',
+      'kube.flux.overview',
+      'kube.secret.get',
     ]);
     expect(KUBE_VIEWS.map((view) => view.func)).toEqual(listed);
     TestBed.configureTestingModule({ providers: [provideKeelKube()] });

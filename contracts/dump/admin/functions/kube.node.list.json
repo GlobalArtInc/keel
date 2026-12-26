@@ -1,0 +1,276 @@
+{
+  "keel": 1,
+  "name": "kube.node.list",
+  "module": "kube",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.object.read"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_KubeObjectRow",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeObjectRow"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notice": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Notice"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "KubeObjectRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": true
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "kube.node.list.title",
+    "search": [
+      "name",
+      "roles",
+      "version",
+      "address"
+    ],
+    "scope": [
+      "cluster"
+    ],
+    "columns": [
+      {
+        "key": "name",
+        "type": "text",
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "status",
+        "type": "status",
+        "sortable": true,
+        "map": {
+          "cordoned": "warning",
+          "not_ready": "danger",
+          "ready": "success",
+          "unknown": "danger"
+        },
+        "filter": {
+          "options": [
+            "ready",
+            "cordoned",
+            "not_ready",
+            "unknown"
+          ]
+        }
+      },
+      {
+        "key": "roles",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "version",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "address",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "cpu",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "memory",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "pods",
+        "type": "number",
+        "sortable": true
+      },
+      {
+        "key": "createdAt",
+        "type": "datetime",
+        "sortable": true
+      }
+    ],
+    "actions": [
+      {
+        "id": "open",
+        "role": "child",
+        "screen": "kube.object.get",
+        "icon": "folder-open",
+        "default": true,
+        "params": {
+          "id": "$object",
+          "cluster": "$screen.params.cluster"
+        },
+        "hidden_if": {
+          "eq": [
+            "object",
+            null
+          ]
+        },
+        "row_only": true
+      }
+    ],
+    "row_actions": [
+      "open"
+    ],
+    "empty": {
+      "title": "kube.node.empty"
+    },
+    "invalidate_on": [
+      "kube.object.*",
+      "kube.workload.*",
+      "kube.cluster.*"
+    ]
+  }
+}

@@ -2,10 +2,13 @@ use keel::prelude::*;
 use keel_testkit::{Who, tokio};
 
 use crate::object_yaml::key;
+use crate::objects::words;
 use crate::support::{CREDENTIAL, PRODUCTION, data, execute, names, rows, seeded};
 
 const EXPORT: &str = "/api/v1/x/keel/export";
 const DEPLOYMENTS: &str = "kube.deployment.list";
+const STATEFUL_SETS: &str = "kube.stateful_set.list";
+const JOBS: &str = "kube.job.list";
 
 #[tokio::test]
 async fn the_lists_answer_the_stored_rows_in_the_words_of_the_screens() {
@@ -67,7 +70,7 @@ async fn the_name_of_a_workload_opens_its_page() {
 }
 
 #[tokio::test]
-async fn deployments_are_the_workloads_of_one_kind_in_one_cluster() {
+async fn a_list_of_one_kind_holds_its_workloads_in_one_cluster_and_the_actions_they_take() {
     let harness = seeded().await;
     execute(
         &harness,
@@ -84,8 +87,12 @@ async fn deployments_are_the_workloads_of_one_kind_in_one_cluster() {
     let chosen = json!({ "scope": { "cluster": PRODUCTION } });
     let workloads = rows(&harness, "kube.workload.list", chosen.clone()).await;
     assert_eq!(names(&workloads), ["checkout", "db"]);
-    let deployments = rows(&harness, DEPLOYMENTS, chosen).await;
+    let deployments = rows(&harness, DEPLOYMENTS, chosen.clone()).await;
     assert_eq!(deployments, workloads[..1]);
+    let sets = rows(&harness, STATEFUL_SETS, chosen.clone()).await;
+    assert_eq!(sets, workloads[1..]);
+    let jobs = rows(&harness, JOBS, chosen).await;
+    assert_eq!(jobs, Vec::<Value>::new());
     let bare = harness.call(Who::Admin, DEPLOYMENTS, json!({})).await;
     assert_eq!(key(&bare), "kube.object.error.cluster");
 
@@ -105,7 +112,16 @@ async fn deployments_are_the_workloads_of_one_kind_in_one_cluster() {
         json!("kube.workload.get")
     );
     assert_eq!(own["actions"], all["actions"]);
-    assert_eq!(own["row_actions"], json!(["restart", "scale"]));
+    for (function, offered) in [
+        (DEPLOYMENTS, json!(["restart", "scale"])),
+        (STATEFUL_SETS, json!(["restart", "scale"])),
+        ("kube.daemon_set.list", json!(["restart"])),
+        (JOBS, Value::Null),
+        ("kube.cron_job.list", Value::Null),
+    ] {
+        let drawn = http.get(Who::Admin, &ui(function)).await.json()["ui"].clone();
+        assert_eq!(drawn["row_actions"], offered, "{function}");
+    }
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }
@@ -159,8 +175,65 @@ async fn a_row_of_a_cluster_opens_and_offers_its_actions() {
 async fn workloads_of_system_namespaces_stay_out_until_a_namespace_is_asked_for() {
     let harness = seeded().await;
 
-    let found = rows(&harness, "kube.workload.list", json!({ "search": "kube" })).await;
-    assert!(found.is_empty(), "{found:?}");
+    let hidden = json!(words(
+        &harness,
+        "kube.object.system",
+        &json!({ "count": 1 })
+    ));
+    let scope = json!({ "cluster": PRODUCTION });
+    let system = json!([{ "key": "namespace", "value": "kube-system" }]);
+    for (function, params, total, notes, footer) in [
+        (
+            "kube.workload.list",
+            json!({}),
+            2,
+            Value::Null,
+            hidden.clone(),
+        ),
+        (
+            "kube.workload.list",
+            json!({ "search": "kube" }),
+            0,
+            json!([hidden]),
+            Value::Null,
+        ),
+        (
+            "kube.workload.list",
+            json!({ "search": "checkout" }),
+            1,
+            Value::Null,
+            Value::Null,
+        ),
+        (
+            "kube.daemon_set.list",
+            json!({ "scope": scope }),
+            0,
+            json!([hidden]),
+            Value::Null,
+        ),
+        (
+            DEPLOYMENTS,
+            json!({ "scope": scope }),
+            1,
+            Value::Null,
+            Value::Null,
+        ),
+        (
+            "kube.daemon_set.list",
+            json!({ "scope": scope, "filters": system }),
+            1,
+            Value::Null,
+            Value::Null,
+        ),
+    ] {
+        let reply = harness.call(Who::Admin, function, params.clone()).await;
+        let page = data(&reply);
+        assert_eq!(
+            (&page["total"], &page["notes"], &page["footer"]),
+            (&json!(total), &notes, &footer),
+            "{function} {params}"
+        );
+    }
     let asked = rows(
         &harness,
         "kube.workload.list",
@@ -237,6 +310,7 @@ async fn a_reseller_and_a_user_are_refused_every_function() {
             "kube.cluster.recheck",
             "kube.cluster.rights",
             "kube.cluster.delete",
+            "kube.flux.overview",
             "kube.workload.list",
             "kube.deployment.list",
             "kube.workload.namespaces",

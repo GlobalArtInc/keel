@@ -72,7 +72,7 @@ async fn cells_are_found_by_the_name_of_their_column_and_bounded() {
         ],
         "rows": [
             {
-                "cells": ["web", 2, true, " a\u{0007}b\u{202e}c "],
+                "cells": ["web", 2, true, " a\u{0007}b\u{202e}c oci://robot:hunter2@example.com/a "],
                 "object": { "metadata": {
                     "name": "web", "namespace": "shop", "uid": "u-1",
                     "creationTimestamp": "2026-12-25T15:20:00Z",
@@ -128,7 +128,10 @@ async fn cells_are_found_by_the_name_of_their_column_and_bounded() {
     let cell = |place: usize, column: &str| found.cell(&found.rows[place], column).cloned();
     assert_eq!(cell(0, "Ready"), Some(Cell::Number(2.0)));
     assert_eq!(cell(0, "Bound"), Some(Cell::Flag(true)));
-    assert_eq!(cell(0, "Note"), Some(Cell::Text("a bc".to_owned())));
+    assert_eq!(
+        cell(0, "Note"),
+        Some(Cell::Text("a bc oci://example.com/a".to_owned()))
+    );
     assert_eq!(cell(0, "Unknown"), None);
     assert_eq!(cell(1, "Ready"), None);
     assert_eq!((cell(2, "Ready"), cell(2, "Bound")), (None, None));
@@ -232,6 +235,13 @@ async fn secrets_are_taken_only_as_a_table_and_never_read_as_objects() {
     assert!(matches!(refused, Error::Broken { .. }));
     assert!(!format!("{refused:?}").contains("aHVudGVyMg"));
     assert_eq!(cluster.seen()[0].header("accept"), Some(ONLY_TABLE));
+
+    let talkative = Cluster::start(|_| Reply::Json(500, json!({ "message": "hunter2" })));
+    for (kind, is_told) in [(SECRETS, false), (CONFIG_MAPS, true)] {
+        let refused = read(&talkative.client(), &kind, 20).await.unwrap_err();
+        assert_eq!(refused.status(), Some(500));
+        assert_eq!(format!("{refused:?}").contains("hunter2"), is_told);
+    }
 
     let (home, db) = (shop(), ObjectName::from(&name("db")));
     let read = client.object(&SECRETS, Some(&home), &db).await.err();
@@ -721,7 +731,8 @@ async fn services_show_their_ports_and_count_a_pod_once() {
         ),
     ]);
     let end = |pod: &str, ready: Value| json!({ "conditions": { "ready": ready }, "targetRef": { "kind": "Pod", "name": pod } });
-    let slice = |ends: Value| json!({ "metadata": { "name": "s", "namespace": "shop", "labels": { "kubernetes.io/service-name": "web" } }, "endpoints": ends });
+    let slice_of = |service: &str, ends: Value| json!({ "metadata": { "name": "s", "namespace": "shop", "labels": { "kubernetes.io/service-name": service } }, "endpoints": ends });
+    let slice = |ends: Value| slice_of("web", ends);
     let bare = json!({ "addresses": ["192.0.2.3"] });
     let slices = json!([
         slice(json!([
@@ -734,6 +745,14 @@ async fn services_show_their_ports_and_count_a_pod_once() {
             end("web-3", Value::Null)
         ])),
         slice(Value::Null),
+        slice_of(
+            "manual",
+            json!([
+                { "addresses": ["192.0.2.4"] },
+                { "addresses": ["192.0.2.4"], "conditions": { "ready": false } },
+                { "addresses": ["192.0.2.5"], "conditions": { "ready": false } },
+            ])
+        ),
     ]);
     let cluster = Cluster::start(move |seen| match path(seen) {
         "/api/v1/services" => Reply::Json(200, json!({ "items": services })),
@@ -778,6 +797,9 @@ async fn services_show_their_ports_and_count_a_pod_once() {
             None,
         ]
     );
+    let counts = [web, idle, manual, away].map(|service| endpoints.addresses(service));
+    let two = ServicePods { ready: 1, total: 2 };
+    assert_eq!(counts, [None, None, Some(two), None]);
     let ports: Vec<Value> = (1..=33).map(|port| json!({ "port": port })).collect();
     let addresses: Vec<String> = (1..=33).map(|last| format!("192.0.2.{last}")).collect();
     let many = json!([

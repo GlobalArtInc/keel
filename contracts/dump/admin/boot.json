@@ -213,6 +213,33 @@
               "scoped": true
             },
             {
+              "path": "kube/resources/nodes",
+              "label": "kube.node.list.title",
+              "func": "kube.node.list",
+              "kind": "list",
+              "icon": "server",
+              "order": 20,
+              "scoped": true
+            },
+            {
+              "path": "kube/resources/namespaces",
+              "label": "kube.namespace.list.title",
+              "func": "kube.namespace.list",
+              "kind": "list",
+              "icon": "layers",
+              "order": 30,
+              "scoped": true
+            },
+            {
+              "path": "kube/resources/events",
+              "label": "kube.event.list.title",
+              "func": "kube.event.list",
+              "kind": "list",
+              "icon": "history",
+              "order": 40,
+              "scoped": true
+            },
+            {
               "path": "kube/resources/workloads",
               "label": "kube.menu.workloads",
               "func": "kube.workload.list",
@@ -243,6 +270,54 @@
                   "kind": "list",
                   "order": 30,
                   "scoped": true
+                },
+                {
+                  "path": "kube/resources/workloads/daemon-sets",
+                  "label": "kube.daemon_set.list.title",
+                  "func": "kube.daemon_set.list",
+                  "kind": "list",
+                  "order": 40,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/workloads/stateful-sets",
+                  "label": "kube.stateful_set.list.title",
+                  "func": "kube.stateful_set.list",
+                  "kind": "list",
+                  "order": 50,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/workloads/replica-sets",
+                  "label": "kube.replica_set.list.title",
+                  "func": "kube.replica_set.list",
+                  "kind": "list",
+                  "order": 60,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/workloads/replication-controllers",
+                  "label": "kube.replication_controller.list.title",
+                  "func": "kube.replication_controller.list",
+                  "kind": "list",
+                  "order": 70,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/workloads/jobs",
+                  "label": "kube.job.list.title",
+                  "func": "kube.job.list",
+                  "kind": "list",
+                  "order": 80,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/workloads/cron-jobs",
+                  "label": "kube.cron_job.list.title",
+                  "func": "kube.cron_job.list",
+                  "kind": "list",
+                  "order": 90,
+                  "scoped": true
                 }
               ]
             },
@@ -260,6 +335,152 @@
                   "func": "kube.config_map.list",
                   "kind": "list",
                   "order": 10,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/config/secrets",
+                  "label": "kube.secret.list.title",
+                  "func": "kube.secret.list",
+                  "kind": "list",
+                  "order": 20,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/config/quotas",
+                  "label": "kube.quota.list.title",
+                  "func": "kube.quota.list",
+                  "kind": "list",
+                  "order": 30,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/config/limits",
+                  "label": "kube.limit_range.list.title",
+                  "func": "kube.limit_range.list",
+                  "kind": "list",
+                  "order": 40,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/config/autoscalers",
+                  "label": "kube.autoscaler.list.title",
+                  "func": "kube.autoscaler.list",
+                  "kind": "list",
+                  "order": 50,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/config/vertical-autoscalers",
+                  "label": "kube.vertical_autoscaler.list.title",
+                  "func": "kube.vertical_autoscaler.list",
+                  "kind": "list",
+                  "order": 60,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/config/disruption-budgets",
+                  "label": "kube.disruption_budget.list.title",
+                  "func": "kube.disruption_budget.list",
+                  "kind": "list",
+                  "order": 70,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/config/priority-classes",
+                  "label": "kube.priority_class.list.title",
+                  "func": "kube.priority_class.list",
+                  "kind": "list",
+                  "order": 80,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/config/runtime-classes",
+                  "label": "kube.runtime_class.list.title",
+                  "func": "kube.runtime_class.list",
+                  "kind": "list",
+                  "order": 90,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/config/leases",
+                  "label": "kube.lease.list.title",
+                  "func": "kube.lease.list",
+                  "kind": "list",
+                  "order": 100,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/config/mutating-webhooks",
+                  "label": "kube.mutating_webhook.list.title",
+                  "func": "kube.mutating_webhook.list",
+                  "kind": "list",
+                  "order": 110,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/config/validating-webhooks",
+                  "label": "kube.validating_webhook.list.title",
+                  "func": "kube.validating_webhook.list",
+                  "kind": "list",
+                  "order": 120,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/config/admission-policies",
+                  "label": "kube.admission_policy.list.title",
+                  "func": "kube.admission_policy.list",
+                  "kind": "list",
+                  "order": 130,
+                  "scoped": true
+                }
+              ]
+            },
+            {
+              "path": "kube/resources/autoscaling",
+              "label": "kube.menu.autoscaling",
+              "func": "kube.autoscaling.overview",
+              "kind": "get",
+              "icon": "chevrons-up-down",
+              "order": 65,
+              "children": [
+                {
+                  "path": "kube/resources/autoscaling/overview",
+                  "label": "kube.menu.overview",
+                  "func": "kube.autoscaling.overview",
+                  "kind": "get",
+                  "order": 10,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/autoscaling/pending-pods",
+                  "label": "kube.pending_pod.list.title",
+                  "func": "kube.pending_pod.list",
+                  "kind": "list",
+                  "order": 20,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/autoscaling/scaled-objects",
+                  "label": "kube.scaled_object.list.title",
+                  "func": "kube.scaled_object.list",
+                  "kind": "list",
+                  "order": 30,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/autoscaling/scaled-jobs",
+                  "label": "kube.scaled_job.list.title",
+                  "func": "kube.scaled_job.list",
+                  "kind": "list",
+                  "order": 40,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/autoscaling/trigger-authentications",
+                  "label": "kube.trigger_authentication.list.title",
+                  "func": "kube.trigger_authentication.list",
+                  "kind": "list",
+                  "order": 50,
                   "scoped": true
                 }
               ]
@@ -281,11 +502,209 @@
                   "scoped": true
                 },
                 {
+                  "path": "kube/resources/network/endpoint-slices",
+                  "label": "kube.endpoint.list.title",
+                  "func": "kube.endpoint.list",
+                  "kind": "list",
+                  "order": 20,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/network/endpoints",
+                  "label": "kube.endpoints.list.title",
+                  "func": "kube.endpoints.list",
+                  "kind": "list",
+                  "order": 25,
+                  "scoped": true
+                },
+                {
                   "path": "kube/resources/network/ingresses",
                   "label": "kube.ingress.list.title",
                   "func": "kube.ingress.list",
                   "kind": "list",
                   "order": 30,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/network/ingress-classes",
+                  "label": "kube.ingress_class.list.title",
+                  "func": "kube.ingress_class.list",
+                  "kind": "list",
+                  "order": 40,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/network/policies",
+                  "label": "kube.network_policy.list.title",
+                  "func": "kube.network_policy.list",
+                  "kind": "list",
+                  "order": 50,
+                  "scoped": true
+                }
+              ]
+            },
+            {
+              "path": "kube/resources/gateway",
+              "label": "kube.menu.gateway",
+              "func": "kube.gateway_class.list",
+              "kind": "list",
+              "icon": "globe",
+              "order": 75,
+              "children": [
+                {
+                  "path": "kube/resources/gateway/classes",
+                  "label": "kube.gateway_class.list.title",
+                  "func": "kube.gateway_class.list",
+                  "kind": "list",
+                  "order": 10,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/gateway/gateways",
+                  "label": "kube.gateway.list.title",
+                  "func": "kube.gateway.list",
+                  "kind": "list",
+                  "order": 20,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/gateway/http-routes",
+                  "label": "kube.http_route.list.title",
+                  "func": "kube.http_route.list",
+                  "kind": "list",
+                  "order": 30,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/gateway/grpc-routes",
+                  "label": "kube.grpc_route.list.title",
+                  "func": "kube.grpc_route.list",
+                  "kind": "list",
+                  "order": 40,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/gateway/tls-routes",
+                  "label": "kube.tls_route.list.title",
+                  "func": "kube.tls_route.list",
+                  "kind": "list",
+                  "order": 50,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/gateway/tcp-routes",
+                  "label": "kube.tcp_route.list.title",
+                  "func": "kube.tcp_route.list",
+                  "kind": "list",
+                  "order": 60,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/gateway/udp-routes",
+                  "label": "kube.udp_route.list.title",
+                  "func": "kube.udp_route.list",
+                  "kind": "list",
+                  "order": 70,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/gateway/listener-sets",
+                  "label": "kube.listener_set.list.title",
+                  "func": "kube.listener_set.list",
+                  "kind": "list",
+                  "order": 80,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/gateway/backend-tls-policies",
+                  "label": "kube.backend_tls_policy.list.title",
+                  "func": "kube.backend_tls_policy.list",
+                  "kind": "list",
+                  "order": 90,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/gateway/reference-grants",
+                  "label": "kube.reference_grant.list.title",
+                  "func": "kube.reference_grant.list",
+                  "kind": "list",
+                  "order": 100,
+                  "scoped": true
+                }
+              ]
+            },
+            {
+              "path": "kube/resources/storage",
+              "label": "kube.menu.storage",
+              "func": "kube.volume_claim.list",
+              "kind": "list",
+              "icon": "hard-drive",
+              "order": 80,
+              "children": [
+                {
+                  "path": "kube/resources/storage/volume-claims",
+                  "label": "kube.volume_claim.list.title",
+                  "func": "kube.volume_claim.list",
+                  "kind": "list",
+                  "order": 10,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/storage/volumes",
+                  "label": "kube.volume.list.title",
+                  "func": "kube.volume.list",
+                  "kind": "list",
+                  "order": 20,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/storage/storage-classes",
+                  "label": "kube.storage_class.list.title",
+                  "func": "kube.storage_class.list",
+                  "kind": "list",
+                  "order": 30,
+                  "scoped": true
+                }
+              ]
+            },
+            {
+              "path": "kube/resources/devices",
+              "label": "kube.menu.devices",
+              "func": "kube.resource_claim.list",
+              "kind": "list",
+              "icon": "cpu",
+              "order": 85,
+              "children": [
+                {
+                  "path": "kube/resources/devices/resource-claims",
+                  "label": "kube.resource_claim.list.title",
+                  "func": "kube.resource_claim.list",
+                  "kind": "list",
+                  "order": 10,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/devices/resource-claim-templates",
+                  "label": "kube.resource_claim_template.list.title",
+                  "func": "kube.resource_claim_template.list",
+                  "kind": "list",
+                  "order": 20,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/devices/device-classes",
+                  "label": "kube.device_class.list.title",
+                  "func": "kube.device_class.list",
+                  "kind": "list",
+                  "order": 30,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/devices/resource-slices",
+                  "label": "kube.resource_slice.list.title",
+                  "func": "kube.resource_slice.list",
+                  "kind": "list",
+                  "order": 40,
                   "scoped": true
                 }
               ]
@@ -304,6 +723,114 @@
                   "func": "kube.release.list",
                   "kind": "list",
                   "order": 10,
+                  "scoped": true
+                }
+              ]
+            },
+            {
+              "path": "kube/resources/flux",
+              "label": "kube.menu.flux",
+              "func": "kube.flux.overview",
+              "kind": "get",
+              "icon": "git-branch",
+              "order": 100,
+              "children": [
+                {
+                  "path": "kube/resources/flux/overview",
+                  "label": "kube.menu.overview",
+                  "func": "kube.flux.overview",
+                  "kind": "get",
+                  "order": 10,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/flux/kustomizations",
+                  "label": "kube.kustomization.list.title",
+                  "func": "kube.kustomization.list",
+                  "kind": "list",
+                  "order": 20,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/flux/helm-releases",
+                  "label": "kube.helm_release.list.title",
+                  "func": "kube.helm_release.list",
+                  "kind": "list",
+                  "order": 30,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/flux/sources",
+                  "label": "kube.flux_source.list.title",
+                  "func": "kube.flux_source.list",
+                  "kind": "list",
+                  "order": 40,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/flux/image-automation",
+                  "label": "kube.image_automation.list.title",
+                  "func": "kube.image_automation.list",
+                  "kind": "list",
+                  "order": 50,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/flux/notifications",
+                  "label": "kube.notification.list.title",
+                  "func": "kube.notification.list",
+                  "kind": "list",
+                  "order": 60,
+                  "scoped": true
+                }
+              ]
+            },
+            {
+              "path": "kube/resources/access",
+              "label": "kube.menu.access",
+              "func": "kube.service_account.list",
+              "kind": "list",
+              "icon": "shield",
+              "order": 110,
+              "children": [
+                {
+                  "path": "kube/resources/access/service-accounts",
+                  "label": "kube.service_account.list.title",
+                  "func": "kube.service_account.list",
+                  "kind": "list",
+                  "order": 10,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/access/roles",
+                  "label": "kube.role.list.title",
+                  "func": "kube.role.list",
+                  "kind": "list",
+                  "order": 20,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/access/cluster-roles",
+                  "label": "kube.cluster_role.list.title",
+                  "func": "kube.cluster_role.list",
+                  "kind": "list",
+                  "order": 30,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/access/role-bindings",
+                  "label": "kube.role_binding.list.title",
+                  "func": "kube.role_binding.list",
+                  "kind": "list",
+                  "order": 40,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/access/cluster-role-bindings",
+                  "label": "kube.cluster_role_binding.list.title",
+                  "func": "kube.cluster_role_binding.list",
+                  "kind": "list",
+                  "order": 50,
                   "scoped": true
                 }
               ]

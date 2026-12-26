@@ -1,0 +1,88 @@
+import { KEEL_VIEW_CONTEXT, KeelScreenComponent } from '@globalart/keel/renderer';
+import { okEnvelope, withKeel } from '@globalart/keel/testing';
+import { applicationConfig, moduleMetadata, type Meta, type StoryObj } from '@storybook/angular';
+import {
+  CLUSTER,
+  CLUSTER_OPTIONS,
+  CONFIG_MAPS,
+  DEPLOYMENTS,
+  EVENTS,
+  GATEWAYS,
+  HTTP_ROUTES,
+  KUSTOMIZATIONS,
+  NAMESPACE_OPTIONS,
+  NAMESPACES,
+  NODES,
+  PODS,
+  ROLE_BINDINGS,
+  SECRETS,
+  SERVICES,
+  STORAGE_CLASSES,
+  VOLUME_CLAIMS,
+} from './lists.fixtures';
+
+interface ListArgs {
+  func: string;
+}
+
+const meta: Meta<ListArgs> = {
+  title: 'Kube/Lists',
+  decorators: [
+    moduleMetadata({ imports: [KeelScreenComponent] }),
+    applicationConfig({
+      providers: [{ provide: KEEL_VIEW_CONTEXT, useValue: { params: { cluster: CLUSTER } } }],
+    }),
+  ],
+  parameters: { layout: 'padded' },
+  argTypes: { func: { control: false } },
+  render: (args) => ({
+    props: args,
+    template: '<keel-screen [func]="func" />',
+  }),
+};
+
+export default meta;
+type Story = StoryObj<ListArgs>;
+
+function listed(func: string, rows: readonly object[]): Story {
+  return {
+    args: { func },
+    decorators: [
+      withKeel({
+        calls: {
+          [func]: okEnvelope({ data: [...rows], total: rows.length }),
+          'kube.cluster.options': okEnvelope(CLUSTER_OPTIONS),
+          'kube.namespace.options': okEnvelope(NAMESPACE_OPTIONS),
+        },
+      }),
+    ],
+  };
+}
+
+export const Nodes: Story = listed('kube.node.list', NODES);
+
+export const Namespaces: Story = listed('kube.namespace.list', NAMESPACES);
+
+export const Events: Story = listed('kube.event.list', EVENTS);
+
+export const Pods: Story = listed('kube.pod.list', PODS);
+
+export const Deployments: Story = listed('kube.deployment.list', DEPLOYMENTS);
+
+export const ConfigMaps: Story = listed('kube.config_map.list', CONFIG_MAPS);
+
+export const Secrets: Story = listed('kube.secret.list', SECRETS);
+
+export const Services: Story = listed('kube.service.list', SERVICES);
+
+export const Gateways: Story = listed('kube.gateway.list', GATEWAYS);
+
+export const HttpRoutes: Story = listed('kube.http_route.list', HTTP_ROUTES);
+
+export const VolumeClaims: Story = listed('kube.volume_claim.list', VOLUME_CLAIMS);
+
+export const StorageClasses: Story = listed('kube.storage_class.list', STORAGE_CLASSES);
+
+export const Kustomizations: Story = listed('kube.kustomization.list', KUSTOMIZATIONS);
+
+export const RoleBindings: Story = listed('kube.role_binding.list', ROLE_BINDINGS);

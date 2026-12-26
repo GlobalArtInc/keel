@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output } f
 import { KeelDates, KeelI18n } from '@globalart/keel/client';
 import { PhxPanelComponent } from '@globalart/phoenix-ui';
 import { KubeUnavailableComponent } from '../cluster/unavailable.component';
+import { KubeAboutComponent } from '../shared/about.component';
 import { KubeCardComponent } from '../shared/card.component';
 import { factLines, sectionsOf, type Linked } from './format';
 import { OBJECT_KEYS, type ObjectPage, type Opening } from './object';
@@ -10,6 +11,7 @@ import { KubeObjectTableComponent } from './table.component';
 @Component({
   selector: 'keel-kube-object-overview',
   imports: [
+    KubeAboutComponent,
     KubeCardComponent,
     KubeObjectTableComponent,
     KubeUnavailableComponent,
@@ -36,39 +38,12 @@ import { KubeObjectTableComponent } from './table.component';
         </div>
       }
       @if (facts().length || page().labels.length) {
-        <div class="column">
-          @if (facts().length) {
-            <keel-kube-card data-section="facts" [heading]="t(keys.about)">
-              <dl class="facts">
-                @for (line of facts(); track line.id) {
-                  <dt>{{ line.label }}</dt>
-                  <dd [attr.data-row]="line.id">
-                    @if (line.open; as open) {
-                      <button type="button" class="link" (click)="opened.emit(open)">
-                        {{ line.text }}
-                      </button>
-                    } @else {
-                      <span [class.mono]="line.mono">{{ line.text }}</span>
-                    }
-                    @if (line.missing; as why) {
-                      <keel-kube-unavailable [why]="why" />
-                    }
-                  </dd>
-                }
-              </dl>
-            </keel-kube-card>
-          }
-          @if (page().labels.length) {
-            <keel-kube-card data-section="labels" [heading]="t(keys.labels)">
-              <dl class="facts">
-                @for (label of page().labels; track $index) {
-                  <dt>{{ label.name }}</dt>
-                  <dd>{{ label.value }}</dd>
-                }
-              </dl>
-            </keel-kube-card>
-          }
-        </div>
+        <keel-kube-about
+          class="column"
+          [lines]="facts()"
+          [labels]="page().labels"
+          (opened)="opened.emit($event)"
+        />
       }
       @if (!sections().length && !facts().length && !page().labels.length) {
         <div class="column">
@@ -84,34 +59,13 @@ import { KubeObjectTableComponent } from './table.component';
       display: block;
       container: kube-object / inline-size;
     }
-    .facts {
-      font: var(--phx-text-14);
-      overflow-wrap: anywhere;
-    }
-    .link {
-      align-self: flex-start;
-      padding: 0;
-      font: inherit;
-      color: var(--phx-accent-text);
-      text-align: left;
-      overflow-wrap: anywhere;
-      cursor: pointer;
-      background: none;
-      border: 0;
-    }
-    .link:focus-visible {
-      outline: var(--phx-focus-ring);
-    }
-    .mono {
-      font-family: var(--phx-font-mono);
-    }
     .empty {
       margin: 0;
       font: var(--phx-text-14);
       color: var(--phx-ink-muted);
     }
   `,
-  styleUrls: ['../shared/columns.css', '../shared/facts.css'],
+  styleUrl: '../shared/columns.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class KubeObjectOverviewComponent {

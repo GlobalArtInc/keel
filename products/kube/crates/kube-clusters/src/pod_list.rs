@@ -14,6 +14,9 @@ use crate::object_list::{Asked, Cells, Lines, Own, fitting, plain, table};
 use crate::snapshots::Line;
 use crate::workload_page::within;
 
+pub(crate) const LIST: &str = "kube.pod.list";
+pub(crate) const STATUS_PLACE: usize = 0;
+pub(crate) const NODE_PLACE: usize = 3;
 const STATUS: &str = "status";
 const STATUS_TEXT: &str = "statusText";
 const CPU: &str = "cpu";
@@ -56,6 +59,12 @@ impl Places {
 
 pub(crate) fn printed(table: &Table) -> Option<(PodStatus, Option<&str>)> {
     state(table.rows.first()?, &Places::of(&table.columns))
+}
+
+pub(crate) fn states(table: &Table) -> Vec<Option<PodStatus>> {
+    let places = Places::of(&table.columns);
+    let status = |pod: &Row| state(pod, &places).map(|(status, _)| status);
+    table.rows.iter().map(status).collect()
 }
 
 fn state<'r>(pod: &'r Row, places: &Places) -> Option<(PodStatus, Option<&'r str>)> {
@@ -172,7 +181,7 @@ async fn usage(asked: Asked<'_>) -> Vec<PodUsage> {
     }
 }
 
-async fn run_owners(asked: Asked<'_>, runs: &[Row]) -> Vec<Option<Parent>> {
+pub(crate) async fn run_owners(asked: Asked<'_>, runs: &[Row]) -> Vec<Option<Parent>> {
     let read = async { Ok(asked.client.pod_owners(asked.scope, runs).await) };
     let PodOwners { owners, unread } =
         within(asked.until, read)

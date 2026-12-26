@@ -5,12 +5,15 @@ use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::serde_json;
 use keel::sdk::system::Texts;
-use keel::sdk::tokio::time::{Instant, timeout};
+use keel::sdk::tokio;
+use keel::sdk::tokio::time::{Instant, timeout, timeout_at};
 use keel::types::{Filter, FilterOp, FilterValue};
 use keel_kube_client::catalog::{self, Entry};
 use keel_kube_client::{
-    Cell, Client, Error, Namespace, ObjectKind, Row, Scope, Shape, Table, TableQuery,
+    Cell, Client, Error, Namespace, ObjectKind, Row, Scope, Shape, Table, TableQuery, quantity,
+    shown_address, shown_host,
 };
 
 use crate::api::{CLUSTER_PARAM, Stored};
@@ -24,14 +27,17 @@ use crate::snapshots::{Key, Line, Missed, ROWS, Sheet, Sheets, unanswered};
 
 pub(crate) const READ: &str = "kube.object.read";
 const CUT: &str = "kube.object.cut";
+pub(crate) const SYSTEM: &str = "kube.object.system";
 const MISSED: &str = "kube.object.missed";
 const NAME: &str = "name";
 const NAMESPACE: &str = "namespace";
+const KIND: &str = "kind";
 const CREATED_AT: &str = "createdAt";
 const STATUS: &str = "status";
 const OPEN: &str = "open";
 const REMOVE: &str = "delete";
-const NOTHING: &str = "<none>";
+const SECRET: &str = "secret";
+const NOTHING: [&str; 3] = ["<none>", "<unset>", "N/A"];
 const WHOLE_NUMBERS: f64 = 9_007_199_254_740_992.0;
 const BESIDE: Duration = Duration::from_secs(1);
 
@@ -49,12 +55,37 @@ pub(crate) struct Asked<'r> {
     pub cluster: &'r str,
     pub entry: &'static Entry,
     pub scope: &'r Scope,
+    pub secrets: Option<&'r Scope>,
     pub rows: usize,
     pub until: Instant,
 }
 
 pub(crate) type Lines = (Vec<Line>, bool);
 pub(crate) type Cells = BTreeMap<&'static str, Value>;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Around<'r> {
+    pub db: &'r Db,
+    pub gate: &'r Gate,
+    pub reader: &'r Reader,
+}
+
+pub(crate) struct Tally {
+    pub place: usize,
+    pub counts: BTreeMap<String, usize>,
+    pub among: Scope,
+}
+
+impl Tally {
+    fn of(&self, line: &Line) -> Option<Cell> {
+        let is_among = match &self.among {
+            Scope::All => true,
+            Scope::Named(names) => names.iter().any(|own| own.as_str() == line.name),
+        };
+        let count = self.counts.get(&line.name).copied().unwrap_or_default();
+        is_among.then_some(Cell::Number(count as f64))
+    }
+}
 
 #[async_trait]
 pub(crate) trait Own: Send + Sync {
@@ -64,10 +95,26 @@ pub(crate) trait Own: Send + Sync {
 
     fn search(&self) -> &'static [&'static str];
 
+    fn sort(&self) -> (&'static str, SortDir) {
+        (NAME, SortDir::Asc)
+    }
+
     fn dress(&self, cells: &mut Cells, texts: &dyn Texts, lang: &str);
 
     fn footer(&self, _: &[(usize, &Line)], _: &dyn Texts, _: &str) -> Option<String> {
         None
+    }
+
+    fn cut(&self) -> &'static str {
+        CUT
+    }
+
+    async fn tally(&self, _: Around<'_>) -> Result<Option<Tally>> {
+        Ok(None)
+    }
+
+    fn function(&self, section: &'static Section, reader: Reader) -> FunctionDef {
+        list(section, reader)
     }
 }
 
@@ -132,6 +179,19 @@ impl Found {
 impl Reader {
     pub(crate) fn new(stored: Arc<Stored>, sheets: Arc<Sheets>) -> Self {
         Self { stored, sheets }
+    }
+
+    pub(crate) async fn client(
+        &self,
+        db: &Db,
+        gate: &Gate,
+        until: Instant,
+    ) -> Result<Result<Client, Refusal>> {
+        let opening = self.stored.opening(db, gate.row().clone()).await?;
+        Ok(match timeout_at(until, opening.client()).await {
+            Ok(client) => client.map_err(Refusal::from),
+            Err(_) => Err(unanswered()),
+        })
     }
 
     pub(crate) async fn sheet(
@@ -224,11 +284,14 @@ async fn part(
     until: Instant,
 ) -> Part {
     let cluster = gate.row().id.as_str();
+    let secrets =
+        catalog::by_id(SECRET).and_then(|secret| gate.list(secret, &BTreeSet::new()).ok());
     let asked = Asked {
         client,
         cluster,
         entry,
         scope: &scope,
+        secrets: secrets.as_ref(),
         rows,
         until: until - BESIDE,
     };
@@ -237,16 +300,20 @@ async fn part(
         None => tabled(asked, reads.columns).await,
     };
     read.map_err(|error| {
-        tracing::warn!(cluster, section = reads.section, kind = entry.id, error = %error, "a kind of a section of a cluster was not read");
-        gate.refusal(&error)
+        let refusal = gate.refusal(&error);
+        if refusal != Refusal::Absent {
+            tracing::warn!(cluster, section = reads.section, kind = entry.id, error = %error, "a kind of a section of a cluster was not read");
+        }
+        refusal
     })
 }
 
 async fn tabled(asked: Asked<'_>, columns: &[OwnColumn]) -> Result<Lines, Error> {
     let table = table(asked).await?;
+    let place = |name: &str| table.columns.iter().position(|sent| sent.name == name);
     let places: Vec<Option<usize>> = columns
         .iter()
-        .map(|own| table.columns.iter().position(|sent| sent.name == own.from))
+        .map(|own| place(own.from).or_else(|| place(own.other?)))
         .collect();
     let lines = table
         .rows
@@ -287,11 +354,37 @@ pub(crate) async fn table(asked: Asked<'_>) -> Result<Table, Error> {
 pub(crate) fn fitting(shape: Shape, cell: &Cell) -> Option<Cell> {
     match (shape, cell) {
         (Shape::Number, Cell::Number(_)) | (Shape::Flag, Cell::Flag(_)) => Some(cell.clone()),
-        (Shape::Text, Cell::Text(text)) if text == NOTHING => None,
-        (Shape::Text, Cell::Text(_)) => Some(cell.clone()),
-        (Shape::Text, Cell::Number(number)) => Some(Cell::Text(number.to_string())),
+        (_, Cell::Text(text)) if NOTHING.contains(&text.as_str()) => None,
+        (Shape::Number, Cell::Text(text)) => {
+            let number: u32 = text.parse().ok()?;
+            Some(Cell::Number(f64::from(number)))
+        }
+        (Shape::Flag, Cell::Text(text)) => {
+            let flag = text.to_ascii_lowercase().parse().ok()?;
+            Some(Cell::Flag(flag))
+        }
+        (Shape::Words, Cell::Text(text)) => joined(text).map(Cell::Text),
+        (Shape::Address, Cell::Text(text)) if text.contains("://") => {
+            shown_address(text).map(Cell::Text)
+        }
+        (Shape::Address, Cell::Text(text)) => shown_host(text).map(Cell::Text),
+        (Shape::Text | Shape::Size, Cell::Text(_)) => Some(cell.clone()),
+        (Shape::Text | Shape::Size, Cell::Number(number)) => Some(Cell::Text(number.to_string())),
         (Shape::Text, Cell::Flag(flag)) => Some(Cell::Text(flag.to_string())),
-        (Shape::Number | Shape::Flag, _) => None,
+        (_, _) => None,
+    }
+}
+
+fn joined(text: &str) -> Option<String> {
+    let words = serde_json::from_str::<Vec<String>>(text)
+        .map_or_else(|_| text.to_owned(), |words| words.join(", "));
+    (!words.is_empty()).then_some(words)
+}
+
+fn holds_text(shape: Shape) -> bool {
+    match shape {
+        Shape::Text | Shape::Words | Shape::Address | Shape::Size => true,
+        Shape::Number | Shape::Flag => false,
     }
 }
 
@@ -310,6 +403,7 @@ fn shown(cell: &Cell) -> Value {
 enum Field {
     Name,
     Namespace,
+    Kind,
     CreatedAt,
     Own(usize),
 }
@@ -319,6 +413,7 @@ impl Field {
         match key {
             NAME => Some(Self::Name),
             NAMESPACE => Some(Self::Namespace),
+            KIND => Some(Self::Kind),
             CREATED_AT => Some(Self::CreatedAt),
             key => columns.iter().position(|own| own.key == key).map(Self::Own),
         }
@@ -366,6 +461,7 @@ impl Line {
         match field {
             Field::Name => Some(&self.name),
             Field::Namespace => self.namespace.as_ref().map(Namespace::as_str),
+            Field::Kind => Some(self.kind.kind),
             Field::CreatedAt => None,
             Field::Own(place) => match self.cell(place)? {
                 Cell::Text(text) => Some(text),
@@ -374,7 +470,12 @@ impl Line {
         }
     }
 
-    fn rank(&self, field: Field) -> Option<Rank> {
+    fn rank(&self, field: Field, columns: &[OwnColumn]) -> Option<Rank> {
+        if let Field::Own(place) = field
+            && let Some(Shape::Size) = columns.get(place).map(|own| own.shape)
+        {
+            return quantity::parse(self.text(field)?).map(Rank::Number);
+        }
         if let Some(text) = self.text(field) {
             return Some(Rank::Text(text.to_lowercase()));
         }
@@ -387,7 +488,7 @@ impl Line {
                 Cell::Flag(flag) => Some(Rank::Number(f64::from(u8::from(*flag)))),
                 Cell::Text(_) => None,
             },
-            Field::Name | Field::Namespace => None,
+            Field::Name | Field::Namespace | Field::Kind => None,
         }
     }
 
@@ -411,9 +512,9 @@ impl<'q> Sieve<'q> {
         };
         let field = Field::of(&filter.key, columns)
             .filter(|field| match field {
-                Field::Name | Field::Namespace => true,
+                Field::Name | Field::Namespace | Field::Kind => true,
                 Field::CreatedAt => false,
-                Field::Own(place) => columns[*place].shape == Shape::Text,
+                Field::Own(place) => holds_text(columns[*place].shape),
             })
             .ok_or_else(refused)?;
         let keeps = match filter.op {
@@ -463,12 +564,17 @@ fn asked(filters: &[Filter]) -> Result<BTreeSet<Namespace>> {
         .collect()
 }
 
+struct Chosen<'s> {
+    lines: Vec<(usize, &'s Line)>,
+    hidden: usize,
+}
+
 fn chosen<'s>(
     sheet: &'s Sheet,
     query: &ListQuery,
     search: &[String],
     columns: &[OwnColumn],
-) -> Result<Vec<(usize, &'s Line)>> {
+) -> Result<Chosen<'s>> {
     let sieves: Vec<Sieve<'_>> = query
         .filters
         .iter()
@@ -488,7 +594,7 @@ fn chosen<'s>(
                     .is_some_and(|text| text.to_lowercase().contains(&needle))
             })
     };
-    let hidden = |line: &Line| {
+    let is_hidden = |line: &Line| {
         !shows_system
             && line
                 .namespace
@@ -506,15 +612,18 @@ fn chosen<'s>(
             (field, sort.dir == SortDir::Desc)
         }
     };
-    let mut found: Vec<(Option<Rank>, usize, &Line)> = sheet
-        .lines
-        .iter()
-        .enumerate()
-        .filter(|(_, line)| {
-            !hidden(line) && matches(line) && sieves.iter().all(|sieve| sieve.passes(line))
-        })
-        .map(|(place, line)| (line.rank(field), place, line))
-        .collect();
+    let mut hidden = 0;
+    let mut found: Vec<(Option<Rank>, usize, &Line)> = Vec::new();
+    for (place, line) in sheet.lines.iter().enumerate() {
+        if !matches(line) || !sieves.iter().all(|sieve| sieve.passes(line)) {
+            continue;
+        }
+        if is_hidden(line) {
+            hidden += 1;
+        } else {
+            found.push((line.rank(field, columns), place, line));
+        }
+    }
     found.sort_by(|(one, _, line), (other, _, next)| {
         let ranked = match (one, other) {
             (Some(one), Some(other)) if down => other.order(one),
@@ -525,10 +634,11 @@ fn chosen<'s>(
         };
         ranked.then_with(|| line.place().cmp(&next.place()))
     });
-    Ok(found
-        .into_iter()
-        .map(|(_, place, line)| (place, line))
-        .collect())
+    let lines = found.into_iter().map(|(_, place, line)| (place, line));
+    Ok(Chosen {
+        lines: lines.collect(),
+        hidden,
+    })
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -538,14 +648,14 @@ fn chosen<'s>(
     rename = "KubeObjectRow",
     rename_all = "camelCase"
 )]
-struct Listed {
-    id: String,
-    object: Option<String>,
-    name: String,
-    namespace: Option<String>,
+pub(crate) struct Listed {
+    pub id: String,
+    pub object: Option<String>,
+    pub name: String,
+    pub namespace: Option<String>,
     created_at: Option<DateTime<Utc>>,
     #[serde(flatten)]
-    cells: Cells,
+    pub cells: Cells,
 }
 
 impl Listed {
@@ -571,9 +681,9 @@ impl Listed {
     }
 }
 
-struct Objects {
-    section: &'static Section,
-    reader: Reader,
+pub(crate) struct Objects {
+    pub section: &'static Section,
+    pub reader: Reader,
 }
 
 #[async_trait]
@@ -587,18 +697,37 @@ impl ListSource for Objects {
         let Some((cluster, gate)) = Gate::chosen(call.db(), &query.scope).await? else {
             return Ok(Page::new(Vec::new(), 0));
         };
-        let read = self
-            .reader
-            .sheet(call.db(), &gate, self.section.reads(), &asked)
-            .await?;
+        let own = self.section.own;
+        let around = Around {
+            db: call.db(),
+            gate: &gate,
+            reader: &self.reader,
+        };
+        let (read, tally) = tokio::try_join!(
+            self.reader
+                .sheet(call.db(), &gate, self.section.reads(), &asked),
+            async {
+                match own {
+                    Some(own) => own.tally(around).await,
+                    None => Ok(None),
+                }
+            },
+        )?;
         let texts = call.require::<dyn Texts>()?;
         let lang = call.principal().lang.as_str();
         let Found { sheet, missed } = match read {
             Ok(found) => found,
             Err(refusal) => return Ok(refused(&refusal, texts.as_ref(), lang)),
         };
+        let sheet = match tally {
+            Some(tally) => Arc::new(sheet.filled(tally.place, |line| tally.of(line))),
+            None => sheet,
+        };
         let mut notes = unseen(&missed, texts.as_ref(), lang);
-        let found = chosen(&sheet, query, &spec.search, columns)?;
+        let Chosen {
+            lines: found,
+            hidden,
+        } = chosen(&sheet, query, &spec.search, columns)?;
         let size = query.page_size as usize;
         let passed = (query.page as usize).saturating_sub(1).saturating_mul(size);
         let data = found
@@ -607,27 +736,36 @@ impl ListSource for Objects {
             .take(size)
             .map(|(place, line)| {
                 let mut row = Listed::of(cluster, *place, line, columns);
-                if let Some(own) = self.section.own {
+                if self.section.is_mixed() {
+                    row.cells.insert(KIND, json!(line.kind.kind));
+                }
+                if let Some(own) = own {
                     own.dress(&mut row.cells, texts.as_ref(), lang);
                 }
                 row
             })
             .collect();
         let page = Page::new(data, found.len() as u64);
-        let own = self.section.own;
         let mut said: Vec<String> = own
             .and_then(|own| own.footer(&found, texts.as_ref(), lang))
             .into_iter()
             .collect();
-        if sheet.cut {
-            let cut = texts
-                .text(lang, CUT, &json!({ "limit": sheet.lines.len() }))
-                .unwrap_or_else(|| CUT.to_owned());
-            if found.is_empty() {
-                notes.push(cut);
-            } else {
-                said.push(cut);
-            }
+        let left_out = [
+            sheet.cut.then(|| {
+                let key = own.map_or(CUT, |own| own.cut());
+                (key, json!({ "limit": sheet.lines.len() }))
+            }),
+            (hidden > 0).then(|| (SYSTEM, json!({ "count": hidden }))),
+        ];
+        let left_out = left_out.into_iter().flatten().map(|(key, params)| {
+            texts
+                .text(lang, key, &params)
+                .unwrap_or_else(|| key.to_owned())
+        });
+        if found.is_empty() {
+            notes.extend(left_out);
+        } else {
+            said.extend(left_out);
         }
         let page = page.notes(notes);
         Ok(if said.is_empty() {
@@ -658,25 +796,31 @@ pub(crate) fn plain(own: &OwnColumn) -> Column {
     let kind = match own.shape {
         Shape::Number => ColumnType::Number,
         Shape::Flag => ColumnType::Boolean,
-        Shape::Text => ColumnType::Text,
+        Shape::Text | Shape::Words | Shape::Address | Shape::Size => ColumnType::Text,
     };
     Column::new(own.key, kind).sortable()
 }
 
 pub(crate) fn list(section: &'static Section, reader: Reader) -> FunctionDef {
+    listed(section, reader, READ, GET)
+}
+
+pub(crate) fn listed(
+    section: &'static Section,
+    reader: Reader,
+    right: &str,
+    page: &str,
+) -> FunctionDef {
     let entity = section.entity();
-    let is_placed = section
-        .kinds
-        .iter()
-        .filter_map(|kind| catalog::by_id(kind))
-        .any(|entry| entry.namespaced);
+    let entries = || section.kinds.iter().filter_map(|kind| catalog::by_id(kind));
+    let is_placed = entries().any(|entry| entry.namespaced);
     let namespace = is_placed.then_some(NAMESPACE);
     let searched: Vec<&str> = match section.own {
         Some(own) => own.search().to_vec(),
         None => section
             .columns
             .iter()
-            .filter(|own| own.shape == Shape::Text)
+            .filter(|own| holds_text(own.shape))
             .map(|own| own.key)
             .collect(),
     };
@@ -700,6 +844,13 @@ pub(crate) fn list(section: &'static Section, reader: Reader) -> FunctionDef {
                 .filter_remote(namespaces::OPTIONS),
         );
     }
+    if section.is_mixed() {
+        screen = screen.column(
+            Column::new(KIND, ColumnType::Text)
+                .sortable()
+                .filter_options(entries().map(|entry| entry.kind)),
+        );
+    }
     for column in others.into_iter().filter_map(drawn) {
         screen = screen.column(column);
     }
@@ -707,7 +858,7 @@ pub(crate) fn list(section: &'static Section, reader: Reader) -> FunctionDef {
         .column(Column::new(CREATED_AT, ColumnType::Datetime).sortable())
         .action(
             Action::new(OPEN, ActionRole::Child)
-                .screen(GET)
+                .screen(page)
                 .params([("id", "$object"), (CLUSTER_PARAM, "$screen.params.cluster")])
                 .icon("folder-open")
                 .hidden_if("object == null")
@@ -732,14 +883,15 @@ pub(crate) fn list(section: &'static Section, reader: Reader) -> FunctionDef {
     } else {
         screen.row_actions([OPEN])
     };
+    let (sorted, dir) = section.own.map_or((NAME, SortDir::Asc), |own| own.sort());
     function::<ListQuery, Page<Listed>>(section.function)
         .kind(Kind::List)
-        .access(Level::Admin, READ)
+        .access(Level::Admin, right)
         .unowned()
         .ui(screen
             .empty(&format!("{entity}.empty"), None)
             .invalidate_on(["kube.object.*", "kube.workload.*", "kube.cluster.*"]))
-        .default_sort(NAME, SortDir::Asc)
+        .default_sort(sorted, dir)
         .source(Objects { section, reader })
 }
 
@@ -756,11 +908,13 @@ mod tests {
         OwnColumn {
             key: "keys",
             from: "Data",
+            other: None,
             shape: Shape::Number,
         },
         OwnColumn {
             key: "class",
             from: "Class",
+            other: None,
             shape: Shape::Text,
         },
     ];
@@ -805,9 +959,47 @@ mod tests {
         let sheet = sheet();
         let found = chosen(&sheet, &query, &search, COLUMNS)?;
         Ok(found
+            .lines
             .into_iter()
             .map(|(_, line)| format!("{}/{}", line.place().1.expect("a namespace"), line.name))
             .collect())
+    }
+
+    #[test]
+    fn a_printed_word_becomes_what_its_column_holds_or_nothing() {
+        let some = |text: &str| Some(Cell::Text(text.to_owned()));
+        for (shape, printed, expected) in [
+            (Shape::Flag, "True", Some(Cell::Flag(true))),
+            (Shape::Flag, "false", Some(Cell::Flag(false))),
+            (Shape::Flag, "Unknown", None),
+            (Shape::Number, "2", number(2.0)),
+            (Shape::Number, "<unset>", None),
+            (Shape::Number, "2 of 3", None),
+            (Shape::Text, "N/A", None),
+            (Shape::Text, "50%", some("50%")),
+            (
+                Shape::Words,
+                r#"["a.example.com","b.example.com"]"#,
+                some("a.example.com, b.example.com"),
+            ),
+            (Shape::Words, "[]", None),
+            (Shape::Words, r#"["cut.exam"#, some(r#"["cut.exam"#)),
+            (
+                Shape::Address,
+                "https://robot:hunter2@git.example.com/apps",
+                some("https://git.example.com/apps"),
+            ),
+            (Shape::Address, "file:///etc/passwd", None),
+            (
+                Shape::Address,
+                "robot:hunter2@minio:9000",
+                some("minio:9000"),
+            ),
+        ] {
+            let cell = Cell::Text(printed.to_owned());
+            assert_eq!(fitting(shape, &cell), expected, "{shape:?} {printed}");
+        }
+        assert_eq!(fitting(Shape::Address, &Cell::Number(1.0)), None);
     }
 
     #[test]
@@ -831,6 +1023,36 @@ mod tests {
             sorted("class", "desc"),
             ["front/alpha", "shop/Zeta", "shop/alpha"]
         );
+    }
+
+    #[test]
+    fn sizes_are_ordered_by_their_bytes_and_one_that_is_not_read_comes_last() {
+        let columns = [OwnColumn {
+            key: "capacity",
+            from: "Capacity",
+            other: None,
+            shape: Shape::Size,
+        }];
+        let sized = |size: &str| Line {
+            cells: vec![fitting(Shape::Size, &Cell::Text(size.to_owned()))],
+            ..line("shop", size, [None, None])
+        };
+        let lines = ["9Gi", "big", "10Gi", "500M", "1Ti"].map(sized);
+        let sheet = Sheet::new(lines.into(), false, Vec::new());
+        for (dir, expected) in [
+            ("asc", ["500M", "9Gi", "10Gi", "1Ti", "big"]),
+            ("desc", ["1Ti", "10Gi", "9Gi", "500M", "big"]),
+        ] {
+            let query = json!({ "sort": { "key": "capacity", "dir": dir } });
+            let query: ListQuery = keel::sdk::serde_json::from_value(query).expect("a query");
+            let found = chosen(&sheet, &query, &[], &columns).expect("the rows");
+            let names: Vec<&str> = found
+                .lines
+                .iter()
+                .map(|(_, line)| line.name.as_str())
+                .collect();
+            assert_eq!(names, expected, "{dir}");
+        }
     }
 
     #[test]
@@ -955,6 +1177,23 @@ mod tests {
                 "kube.object.missed {\"kind\":\"ClusterRole\",\"text\":\"kube.object.refusal.outside.text {}\"}"
             ]
         );
+    }
+
+    #[test]
+    fn what_names_other_namespaces_is_closed_while_the_rest_of_its_section_is_read() {
+        let narrow = Gate::of(cluster::Model {
+            namespaces: Some(json!(["shop"])),
+            ..cluster::sample("view")
+        });
+        let kinds = ["trigger_authentication", "cluster_trigger_authentication"];
+        let steps = Steps::of(&narrow, &kinds, &BTreeSet::new());
+        let read: Vec<_> = steps.open.iter().map(|(entry, _)| entry.id).collect();
+        assert_eq!(read, ["trigger_authentication"]);
+        let closed = Missed {
+            kind: "ClusterTriggerAuthentication",
+            refusal: Refusal::Outside,
+        };
+        assert_eq!(steps.closed, [closed]);
     }
 
     #[test]

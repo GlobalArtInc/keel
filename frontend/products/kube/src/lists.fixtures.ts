@@ -1,0 +1,1188 @@
+export const CLUSTER = 'production';
+
+export const CLUSTER_OPTIONS = {
+  data: [
+    { value: CLUSTER, label: 'production' },
+    { value: 'staging', label: 'staging' },
+  ],
+  more: false,
+};
+
+export const NAMESPACE_OPTIONS = {
+  data: [
+    { value: 'billing-prod', label: 'billing-prod' },
+    { value: 'data', label: 'data' },
+    { value: 'monitoring', label: 'monitoring' },
+    { value: 'shop-prod', label: 'shop-prod' },
+  ],
+  more: false,
+};
+
+export type NodeStatus = 'cordoned' | 'not_ready' | 'ready' | 'unknown';
+export type NamespaceStatus = 'active' | 'terminating';
+export type EventStatus = 'normal' | 'warning';
+export type PodStatus =
+  | 'crashing'
+  | 'failed'
+  | 'finished'
+  | 'image'
+  | 'not_ready'
+  | 'out_of_memory'
+  | 'running'
+  | 'starting'
+  | 'stopping'
+  | 'unknown';
+export type DeploymentStatus = 'failed' | 'progress' | 'ready' | 'stopped' | 'unknown';
+export type ServicePods = 'none' | 'partial' | 'ready';
+
+export interface NodeRow {
+  id: string;
+  name: string;
+  status: NodeStatus;
+  roles: string;
+  version: string;
+  address: string;
+  cpu: string;
+  memory: string;
+  pods: number;
+  createdAt: string;
+}
+
+export interface NamespaceRow {
+  id: string;
+  name: string;
+  status: NamespaceStatus;
+  workloads: number;
+  createdAt: string;
+}
+
+export interface EventRow {
+  id: string;
+  status: EventStatus;
+  reason: string;
+  object: string;
+  namespace: string;
+  message: string;
+  count: number;
+  lastAt: string;
+}
+
+export interface PodRow {
+  id: string;
+  name: string;
+  status: PodStatus;
+  namespace: string;
+  owner: string;
+  node: string | null;
+  restarts: number;
+  cpu: string | null;
+  memory: number | null;
+  createdAt: string;
+}
+
+export interface DeploymentRow {
+  id: string;
+  name: string;
+  status: DeploymentStatus;
+  namespace: string;
+  image: string;
+  manager: string | null;
+  changedAt: string;
+}
+
+export interface ConfigMapRow {
+  id: string;
+  name: string;
+  namespace: string;
+  keys: number;
+  createdAt: string;
+}
+
+export interface SecretRow {
+  id: string;
+  name: string;
+  namespace: string;
+  type: string;
+  keys: number;
+  createdAt: string;
+}
+
+export interface ServiceRow {
+  id: string;
+  name: string;
+  namespace: string;
+  type: string;
+  address: string | null;
+  ports: string;
+  pods: ServicePods;
+  createdAt: string;
+}
+
+export interface GatewayRow {
+  id: string;
+  name: string;
+  namespace: string;
+  class: string;
+  address: string | null;
+  programmed: boolean;
+  createdAt: string;
+}
+
+export interface HttpRouteRow {
+  id: string;
+  name: string;
+  namespace: string;
+  hostnames: string;
+  createdAt: string;
+}
+
+export interface VolumeClaimRow {
+  id: string;
+  name: string;
+  status: string;
+  namespace: string;
+  volume: string | null;
+  capacity: string | null;
+  accessModes: string;
+  class: string | null;
+  createdAt: string;
+}
+
+export interface StorageClassRow {
+  id: string;
+  name: string;
+  provisioner: string;
+  reclaimPolicy: string;
+  bindingMode: string;
+  expansion: boolean;
+  createdAt: string;
+}
+
+export interface KustomizationRow {
+  id: string;
+  name: string;
+  namespace: string;
+  ready: boolean;
+  message: string;
+  createdAt: string;
+}
+
+export interface RoleBindingRow {
+  id: string;
+  name: string;
+  namespace: string;
+  role: string;
+  createdAt: string;
+}
+
+export const NODES: NodeRow[] = [
+  {
+    id: 'node-eu-1',
+    name: 'eu-1',
+    status: 'ready',
+    roles: 'control-plane',
+    version: 'v1.33.2',
+    address: '10.20.0.11',
+    cpu: '1410 / 4000 m',
+    memory: '6.2 / 15.6 Gi',
+    pods: 28,
+    createdAt: '2026-10-02T08:11:00Z',
+  },
+  {
+    id: 'node-eu-2',
+    name: 'eu-2',
+    status: 'ready',
+    roles: 'worker',
+    version: 'v1.33.2',
+    address: '10.20.0.12',
+    cpu: '2630 / 4000 m',
+    memory: '11.8 / 15.6 Gi',
+    pods: 41,
+    createdAt: '2026-10-02T08:14:00Z',
+  },
+  {
+    id: 'node-eu-4',
+    name: 'eu-4',
+    status: 'cordoned',
+    roles: 'worker',
+    version: 'v1.33.2',
+    address: '10.20.0.14',
+    cpu: '380 / 4000 m',
+    memory: '3.1 / 15.6 Gi',
+    pods: 9,
+    createdAt: '2026-10-02T08:20:00Z',
+  },
+  {
+    id: 'node-eu-3',
+    name: 'eu-3',
+    status: 'not_ready',
+    roles: 'worker',
+    version: 'v1.32.6',
+    address: '10.20.0.13',
+    cpu: '0 / 4000 m',
+    memory: '0.0 / 15.6 Gi',
+    pods: 0,
+    createdAt: '2026-10-02T08:17:00Z',
+  },
+];
+
+export const NAMESPACES: NamespaceRow[] = [
+  {
+    id: 'ns-kube-system',
+    name: 'kube-system',
+    status: 'active',
+    workloads: 14,
+    createdAt: '2026-09-28T10:00:00Z',
+  },
+  {
+    id: 'ns-flux-system',
+    name: 'flux-system',
+    status: 'active',
+    workloads: 9,
+    createdAt: '2026-09-28T10:02:00Z',
+  },
+  {
+    id: 'ns-cert-manager',
+    name: 'cert-manager',
+    status: 'active',
+    workloads: 3,
+    createdAt: '2026-09-28T10:05:00Z',
+  },
+  {
+    id: 'ns-shop-prod',
+    name: 'shop-prod',
+    status: 'active',
+    workloads: 23,
+    createdAt: '2026-09-29T12:30:00Z',
+  },
+  {
+    id: 'ns-ingress',
+    name: 'ingress',
+    status: 'active',
+    workloads: 4,
+    createdAt: '2026-09-28T10:07:00Z',
+  },
+  {
+    id: 'ns-billing-prod',
+    name: 'billing-prod',
+    status: 'terminating',
+    workloads: 0,
+    createdAt: '2026-10-11T09:00:00Z',
+  },
+  {
+    id: 'ns-data',
+    name: 'data',
+    status: 'active',
+    workloads: 12,
+    createdAt: '2026-10-04T14:20:00Z',
+  },
+  {
+    id: 'ns-monitoring',
+    name: 'monitoring',
+    status: 'active',
+    workloads: 17,
+    createdAt: '2026-09-28T10:10:00Z',
+  },
+];
+
+export const EVENTS: EventRow[] = [
+  {
+    id: 'event-1',
+    status: 'warning',
+    reason: 'BackOff',
+    object: 'Pod checkout-7d9f8c-x2k4p',
+    namespace: 'shop-prod',
+    message: 'Back-off restarting failed container checkout',
+    count: 14,
+    lastAt: '2026-12-26T09:41:00Z',
+  },
+  {
+    id: 'event-2',
+    status: 'normal',
+    reason: 'Pulled',
+    object: 'Pod checkout-7d9f8c-b8mqz',
+    namespace: 'shop-prod',
+    message: 'Container image already present on machine',
+    count: 1,
+    lastAt: '2026-12-26T09:30:00Z',
+  },
+  {
+    id: 'event-3',
+    status: 'warning',
+    reason: 'FailedScheduling',
+    object: 'Pod reports-5c4b7f-9hxd2',
+    namespace: 'data',
+    message: '0/4 nodes are available: 1 node is cordoned, 1 node is not ready',
+    count: 3,
+    lastAt: '2026-12-26T08:55:00Z',
+  },
+  {
+    id: 'event-4',
+    status: 'normal',
+    reason: 'Scheduled',
+    object: 'Pod metrics-agent-q7w2e',
+    namespace: 'monitoring',
+    message: 'Successfully assigned monitoring/metrics-agent-q7w2e to eu-3',
+    count: 1,
+    lastAt: '2026-12-25T22:10:00Z',
+  },
+  {
+    id: 'event-5',
+    status: 'warning',
+    reason: 'OOMKilling',
+    object: 'Pod billing-worker-6b5d9-44kqp',
+    namespace: 'billing-prod',
+    message: 'Memory cgroup out of memory: Killed process worker',
+    count: 2,
+    lastAt: '2026-12-26T07:12:00Z',
+  },
+  {
+    id: 'event-6',
+    status: 'normal',
+    reason: 'ScalingReplicaSet',
+    object: 'Deployment checkout',
+    namespace: 'shop-prod',
+    message: 'Scaled up replica set checkout-7d9f8c to 3',
+    count: 1,
+    lastAt: '2026-12-26T06:45:00Z',
+  },
+  {
+    id: 'event-7',
+    status: 'warning',
+    reason: 'Unhealthy',
+    object: 'Pod grafana-6f8d7c-lm4vz',
+    namespace: 'monitoring',
+    message: 'Readiness probe failed: HTTP probe failed with statuscode: 503',
+    count: 5,
+    lastAt: '2026-12-26T05:30:00Z',
+  },
+  {
+    id: 'event-8',
+    status: 'normal',
+    reason: 'Created',
+    object: 'Service checkout',
+    namespace: 'shop-prod',
+    message: 'Created service checkout',
+    count: 1,
+    lastAt: '2026-12-24T18:02:00Z',
+  },
+  {
+    id: 'event-9',
+    status: 'normal',
+    reason: 'Synced',
+    object: 'Kustomization apps',
+    namespace: 'flux-system',
+    message: 'Applied revision: main@sha1:3f9c2a1',
+    count: 1,
+    lastAt: '2026-12-26T04:00:00Z',
+  },
+];
+
+export const PODS: PodRow[] = [
+  {
+    id: 'pod-checkout-x2k4p',
+    name: 'checkout-7d9f8c-x2k4p',
+    status: 'running',
+    namespace: 'shop-prod',
+    owner: 'ReplicaSet checkout-7d9f8c',
+    node: 'eu-1',
+    restarts: 0,
+    cpu: '120 m',
+    memory: 268435456,
+    createdAt: '2026-12-20T07:12:00Z',
+  },
+  {
+    id: 'pod-checkout-b8mqz',
+    name: 'checkout-7d9f8c-b8mqz',
+    status: 'crashing',
+    namespace: 'shop-prod',
+    owner: 'ReplicaSet checkout-7d9f8c',
+    node: 'eu-2',
+    restarts: 14,
+    cpu: '4 m',
+    memory: 83886080,
+    createdAt: '2026-12-20T07:12:00Z',
+  },
+  {
+    id: 'pod-billing-worker-44kqp',
+    name: 'billing-worker-6b5d9-44kqp',
+    status: 'out_of_memory',
+    namespace: 'billing-prod',
+    owner: 'ReplicaSet billing-worker-6b5d9',
+    node: 'eu-2',
+    restarts: 3,
+    cpu: '310 m',
+    memory: 1073741824,
+    createdAt: '2026-12-18T15:40:00Z',
+  },
+  {
+    id: 'pod-reports-9hxd2',
+    name: 'reports-5c4b7f-9hxd2',
+    status: 'starting',
+    namespace: 'data',
+    owner: 'ReplicaSet reports-5c4b7f',
+    node: null,
+    restarts: 0,
+    cpu: null,
+    memory: null,
+    createdAt: '2026-12-26T08:55:00Z',
+  },
+  {
+    id: 'pod-metrics-agent-q7w2e',
+    name: 'metrics-agent-q7w2e',
+    status: 'running',
+    namespace: 'monitoring',
+    owner: 'DaemonSet metrics-agent',
+    node: 'eu-3',
+    restarts: 0,
+    cpu: '45 m',
+    memory: 134217728,
+    createdAt: '2026-10-02T08:30:00Z',
+  },
+  {
+    id: 'pod-grafana-lm4vz',
+    name: 'grafana-6f8d7c-lm4vz',
+    status: 'not_ready',
+    namespace: 'monitoring',
+    owner: 'ReplicaSet grafana-6f8d7c',
+    node: 'eu-1',
+    restarts: 2,
+    cpu: '18 m',
+    memory: 201326592,
+    createdAt: '2026-11-14T11:05:00Z',
+  },
+  {
+    id: 'pod-migrate-jq8tn',
+    name: 'migrate-schema-jq8tn',
+    status: 'finished',
+    namespace: 'shop-prod',
+    owner: 'Job migrate-schema',
+    node: 'eu-4',
+    restarts: 0,
+    cpu: '0 m',
+    memory: 52428800,
+    createdAt: '2026-12-24T03:00:00Z',
+  },
+  {
+    id: 'pod-ingest-p3vrk',
+    name: 'ingest-api-64c9d-p3vrk',
+    status: 'image',
+    namespace: 'data',
+    owner: 'ReplicaSet ingest-api-64c9d',
+    node: null,
+    restarts: 0,
+    cpu: null,
+    memory: null,
+    createdAt: '2026-12-26T06:20:00Z',
+  },
+];
+
+export const DEPLOYMENTS: DeploymentRow[] = [
+  {
+    id: 'deploy-checkout',
+    name: 'checkout',
+    status: 'ready',
+    namespace: 'shop-prod',
+    image: '…/shop/checkout:3.8.1',
+    manager: 'Flux',
+    changedAt: '2026-12-19T16:20:00Z',
+  },
+  {
+    id: 'deploy-billing-worker',
+    name: 'billing-worker',
+    status: 'progress',
+    namespace: 'billing-prod',
+    image: '…/billing/worker:2.4.0',
+    manager: 'Flux',
+    changedAt: '2026-12-26T06:40:00Z',
+  },
+  {
+    id: 'deploy-grafana',
+    name: 'grafana',
+    status: 'stopped',
+    namespace: 'monitoring',
+    image: '…/ops/grafana:11.2.0',
+    manager: 'Argo',
+    changedAt: '2026-11-30T10:00:00Z',
+  },
+  {
+    id: 'deploy-reports',
+    name: 'reports',
+    status: 'failed',
+    namespace: 'data',
+    image: '…/data/reports:0.9.2',
+    manager: null,
+    changedAt: '2026-12-24T11:05:00Z',
+  },
+  {
+    id: 'deploy-cart',
+    name: 'cart',
+    status: 'ready',
+    namespace: 'shop-prod',
+    image: '…/shop/cart:5.1.0',
+    manager: 'Flux',
+    changedAt: '2026-12-10T09:15:00Z',
+  },
+  {
+    id: 'deploy-ingest-api',
+    name: 'ingest-api',
+    status: 'unknown',
+    namespace: 'data',
+    image: '…/data/ingest-api:1.7.3',
+    manager: null,
+    changedAt: '2026-12-26T06:20:00Z',
+  },
+  {
+    id: 'deploy-cert-issuer',
+    name: 'cert-issuer',
+    status: 'ready',
+    namespace: 'cert-manager',
+    image: '…/ops/cert-issuer:0.4.1',
+    manager: 'Flux',
+    changedAt: '2026-09-28T10:06:00Z',
+  },
+  {
+    id: 'deploy-invoice',
+    name: 'invoice',
+    status: 'ready',
+    namespace: 'billing-prod',
+    image: '…/billing/invoice:4.0.2',
+    manager: 'Argo',
+    changedAt: '2026-12-01T13:45:00Z',
+  },
+];
+
+export const CONFIG_MAPS: ConfigMapRow[] = [
+  {
+    id: 'cm-checkout-config',
+    name: 'checkout-config',
+    namespace: 'shop-prod',
+    keys: 6,
+    createdAt: '2026-12-10T09:10:00Z',
+  },
+  {
+    id: 'cm-reports-queries',
+    name: 'reports-queries',
+    namespace: 'data',
+    keys: 2,
+    createdAt: '2026-10-04T14:25:00Z',
+  },
+  {
+    id: 'cm-kube-root',
+    name: 'kube-root-ca.crt',
+    namespace: 'kube-system',
+    keys: 1,
+    createdAt: '2026-09-28T10:00:00Z',
+  },
+  {
+    id: 'cm-invoice-template',
+    name: 'invoice-template',
+    namespace: 'billing-prod',
+    keys: 3,
+    createdAt: '2026-12-01T13:40:00Z',
+  },
+  {
+    id: 'cm-grafana-dashboards',
+    name: 'grafana-dashboards',
+    namespace: 'monitoring',
+    keys: 11,
+    createdAt: '2026-11-14T11:00:00Z',
+  },
+  {
+    id: 'cm-flux-sources',
+    name: 'flux-sources',
+    namespace: 'flux-system',
+    keys: 4,
+    createdAt: '2026-09-28T10:03:00Z',
+  },
+  {
+    id: 'cm-cart-features',
+    name: 'cart-features',
+    namespace: 'shop-prod',
+    keys: 1,
+    createdAt: '2026-12-02T08:00:00Z',
+  },
+  {
+    id: 'cm-ingest-schema',
+    name: 'ingest-schema',
+    namespace: 'data',
+    keys: 2,
+    createdAt: '2026-11-20T17:30:00Z',
+  },
+];
+
+export const SECRETS: SecretRow[] = [
+  {
+    id: 'secret-checkout-tls',
+    name: 'checkout-tls',
+    namespace: 'shop-prod',
+    type: 'kubernetes.io/tls',
+    keys: 2,
+    createdAt: '2026-12-10T09:12:00Z',
+  },
+  {
+    id: 'secret-billing-db',
+    name: 'billing-db',
+    namespace: 'billing-prod',
+    type: 'Opaque',
+    keys: 4,
+    createdAt: '2026-10-11T09:05:00Z',
+  },
+  {
+    id: 'secret-registry-pull',
+    name: 'registry-pull',
+    namespace: 'shop-prod',
+    type: 'kubernetes.io/dockerconfigjson',
+    keys: 1,
+    createdAt: '2026-09-29T12:35:00Z',
+  },
+  {
+    id: 'secret-reports-token',
+    name: 'reports-token',
+    namespace: 'data',
+    type: 'Opaque',
+    keys: 1,
+    createdAt: '2026-10-04T14:30:00Z',
+  },
+  {
+    id: 'secret-grafana-admin',
+    name: 'grafana-admin',
+    namespace: 'monitoring',
+    type: 'Opaque',
+    keys: 2,
+    createdAt: '2026-09-28T10:11:00Z',
+  },
+  {
+    id: 'secret-wildcard-tls',
+    name: 'wildcard-tls',
+    namespace: 'ingress',
+    type: 'kubernetes.io/tls',
+    keys: 2,
+    createdAt: '2026-11-05T06:00:00Z',
+  },
+  {
+    id: 'secret-flux-git',
+    name: 'flux-git',
+    namespace: 'flux-system',
+    type: 'Opaque',
+    keys: 3,
+    createdAt: '2026-09-28T10:04:00Z',
+  },
+  {
+    id: 'secret-cart-cache',
+    name: 'cart-cache',
+    namespace: 'shop-prod',
+    type: 'Opaque',
+    keys: 1,
+    createdAt: '2026-12-02T08:05:00Z',
+  },
+];
+
+export const SERVICES: ServiceRow[] = [
+  {
+    id: 'svc-checkout',
+    name: 'checkout',
+    namespace: 'shop-prod',
+    type: 'ClusterIP',
+    address: '10.96.14.7',
+    ports: '80/TCP → 8080',
+    pods: 'ready',
+    createdAt: '2026-12-10T09:14:00Z',
+  },
+  {
+    id: 'svc-billing-worker',
+    name: 'billing-worker',
+    namespace: 'billing-prod',
+    type: 'ClusterIP',
+    address: '10.96.22.3',
+    ports: '9090/TCP',
+    pods: 'partial',
+    createdAt: '2026-12-01T13:50:00Z',
+  },
+  {
+    id: 'svc-ingress-nginx',
+    name: 'ingress-nginx',
+    namespace: 'ingress',
+    type: 'LoadBalancer',
+    address: '198.51.100.20',
+    ports: '443/TCP → 8443',
+    pods: 'ready',
+    createdAt: '2026-09-28T10:08:00Z',
+  },
+  {
+    id: 'svc-reports',
+    name: 'reports',
+    namespace: 'data',
+    type: 'ClusterIP',
+    address: '10.96.31.9',
+    ports: '8080/TCP',
+    pods: 'none',
+    createdAt: '2026-10-04T14:35:00Z',
+  },
+  {
+    id: 'svc-grafana',
+    name: 'grafana',
+    namespace: 'monitoring',
+    type: 'NodePort',
+    address: '10.96.40.12',
+    ports: '3000/TCP → 3000, 30300/TCP',
+    pods: 'partial',
+    createdAt: '2026-11-14T11:02:00Z',
+  },
+  {
+    id: 'svc-external-db',
+    name: 'external-db',
+    namespace: 'billing-prod',
+    type: 'ExternalName',
+    address: null,
+    ports: '5432/TCP',
+    pods: 'none',
+    createdAt: '2026-10-11T09:10:00Z',
+  },
+  {
+    id: 'svc-cart',
+    name: 'cart',
+    namespace: 'shop-prod',
+    type: 'ClusterIP',
+    address: '10.96.14.21',
+    ports: '80/TCP → 8080',
+    pods: 'ready',
+    createdAt: '2026-12-02T08:10:00Z',
+  },
+  {
+    id: 'svc-kube-dns',
+    name: 'kube-dns',
+    namespace: 'kube-system',
+    type: 'ClusterIP',
+    address: '10.96.0.10',
+    ports: '53/UDP, 53/TCP',
+    pods: 'ready',
+    createdAt: '2026-09-28T10:00:30Z',
+  },
+];
+
+export const GATEWAYS: GatewayRow[] = [
+  {
+    id: 'gw-public',
+    name: 'public',
+    namespace: 'ingress',
+    class: 'envoy',
+    address: '203.0.113.10',
+    programmed: true,
+    createdAt: '2026-11-05T06:10:00Z',
+  },
+  {
+    id: 'gw-internal',
+    name: 'internal',
+    namespace: 'ingress',
+    class: 'envoy',
+    address: '10.20.0.50',
+    programmed: true,
+    createdAt: '2026-11-05T06:12:00Z',
+  },
+  {
+    id: 'gw-partners',
+    name: 'partners',
+    namespace: 'ingress',
+    class: 'envoy',
+    address: null,
+    programmed: false,
+    createdAt: '2026-12-22T10:00:00Z',
+  },
+  {
+    id: 'gw-billing',
+    name: 'billing',
+    namespace: 'billing-prod',
+    class: 'envoy',
+    address: '198.51.100.31',
+    programmed: true,
+    createdAt: '2026-12-01T13:55:00Z',
+  },
+  {
+    id: 'gw-data-api',
+    name: 'data-api',
+    namespace: 'data',
+    class: 'envoy',
+    address: '10.20.0.61',
+    programmed: true,
+    createdAt: '2026-10-04T14:40:00Z',
+  },
+  {
+    id: 'gw-grafana',
+    name: 'grafana',
+    namespace: 'monitoring',
+    class: 'envoy',
+    address: '10.20.0.70',
+    programmed: true,
+    createdAt: '2026-11-14T11:08:00Z',
+  },
+  {
+    id: 'gw-shop-preview',
+    name: 'shop-preview',
+    namespace: 'shop-prod',
+    class: 'nginx',
+    address: '203.0.113.44',
+    programmed: false,
+    createdAt: '2026-12-15T09:00:00Z',
+  },
+  {
+    id: 'gw-cert-solver',
+    name: 'cert-solver',
+    namespace: 'cert-manager',
+    class: 'envoy',
+    address: null,
+    programmed: false,
+    createdAt: '2026-12-20T12:00:00Z',
+  },
+];
+
+export const HTTP_ROUTES: HttpRouteRow[] = [
+  {
+    id: 'route-checkout',
+    name: 'checkout',
+    namespace: 'shop-prod',
+    hostnames: 'shop.example.com, www.shop.example.com',
+    createdAt: '2026-12-10T09:20:00Z',
+  },
+  {
+    id: 'route-cart',
+    name: 'cart',
+    namespace: 'shop-prod',
+    hostnames: 'cart.example.com',
+    createdAt: '2026-12-02T08:20:00Z',
+  },
+  {
+    id: 'route-invoice',
+    name: 'invoice',
+    namespace: 'billing-prod',
+    hostnames: 'invoice.example.com',
+    createdAt: '2026-12-01T14:00:00Z',
+  },
+  {
+    id: 'route-grafana',
+    name: 'grafana',
+    namespace: 'monitoring',
+    hostnames: 'grafana.example.com',
+    createdAt: '2026-11-14T11:10:00Z',
+  },
+  {
+    id: 'route-reports',
+    name: 'reports',
+    namespace: 'data',
+    hostnames: '',
+    createdAt: '2026-10-04T14:45:00Z',
+  },
+  {
+    id: 'route-billing-api',
+    name: 'billing-api',
+    namespace: 'billing-prod',
+    hostnames: 'billing-api.example.com',
+    createdAt: '2026-12-01T14:05:00Z',
+  },
+  {
+    id: 'route-ingest',
+    name: 'ingest',
+    namespace: 'data',
+    hostnames: 'ingest.example.com, ingest-eu.example.com',
+    createdAt: '2026-11-20T17:40:00Z',
+  },
+  {
+    id: 'route-status',
+    name: 'status',
+    namespace: 'ingress',
+    hostnames: 'status.example.com',
+    createdAt: '2026-09-28T10:09:00Z',
+  },
+];
+
+export const VOLUME_CLAIMS: VolumeClaimRow[] = [
+  {
+    id: 'pvc-data-reports',
+    name: 'reports-data',
+    status: 'Bound',
+    namespace: 'data',
+    volume: 'pvc-7c1e2f40',
+    capacity: '50Gi',
+    accessModes: 'ReadWriteOnce',
+    class: 'fast-ssd',
+    createdAt: '2026-10-04T14:50:00Z',
+  },
+  {
+    id: 'pvc-prometheus',
+    name: 'prometheus-data',
+    status: 'Bound',
+    namespace: 'monitoring',
+    volume: 'pvc-19a3b8d2',
+    capacity: '200Gi',
+    accessModes: 'ReadWriteOnce',
+    class: 'local-path',
+    createdAt: '2026-09-28T10:12:00Z',
+  },
+  {
+    id: 'pvc-billing-db',
+    name: 'billing-db-0',
+    status: 'Bound',
+    namespace: 'billing-prod',
+    volume: 'pvc-4e8d0a71',
+    capacity: '100Gi',
+    accessModes: 'ReadWriteOnce',
+    class: 'fast-ssd',
+    createdAt: '2026-10-11T09:20:00Z',
+  },
+  {
+    id: 'pvc-ingest-buffer',
+    name: 'ingest-buffer',
+    status: 'Pending',
+    namespace: 'data',
+    volume: null,
+    capacity: '20Gi',
+    accessModes: 'ReadWriteMany',
+    class: 'shared-nfs',
+    createdAt: '2026-12-26T06:25:00Z',
+  },
+  {
+    id: 'pvc-grafana',
+    name: 'grafana-storage',
+    status: 'Bound',
+    namespace: 'monitoring',
+    volume: 'pvc-5b92c6e0',
+    capacity: '10Gi',
+    accessModes: 'ReadWriteOnce',
+    class: 'local-path',
+    createdAt: '2026-11-14T11:00:00Z',
+  },
+  {
+    id: 'pvc-shop-uploads',
+    name: 'uploads',
+    status: 'Bound',
+    namespace: 'shop-prod',
+    volume: 'pvc-d0e4f9a3',
+    capacity: '30Gi',
+    accessModes: 'ReadWriteMany',
+    class: 'shared-nfs',
+    createdAt: '2026-09-29T12:40:00Z',
+  },
+  {
+    id: 'pvc-old-logs',
+    name: 'old-logs',
+    status: 'Lost',
+    namespace: 'monitoring',
+    volume: 'pvc-88f0c1b5',
+    capacity: null,
+    accessModes: 'ReadWriteOnce',
+    class: null,
+    createdAt: '2026-06-03T08:00:00Z',
+  },
+  {
+    id: 'pvc-cart-cache',
+    name: 'cart-cache',
+    status: 'Bound',
+    namespace: 'shop-prod',
+    volume: 'pvc-62a7d3e8',
+    capacity: '5Gi',
+    accessModes: 'ReadWriteOnce',
+    class: 'fast-ssd',
+    createdAt: '2026-12-02T08:30:00Z',
+  },
+];
+
+export const STORAGE_CLASSES: StorageClassRow[] = [
+  {
+    id: 'sc-fast-ssd',
+    name: 'fast-ssd',
+    provisioner: 'csi.example.com',
+    reclaimPolicy: 'Delete',
+    bindingMode: 'WaitForFirstConsumer',
+    expansion: true,
+    createdAt: '2026-09-28T10:00:00Z',
+  },
+  {
+    id: 'sc-local-path',
+    name: 'local-path',
+    provisioner: 'rancher.io/local-path',
+    reclaimPolicy: 'Delete',
+    bindingMode: 'WaitForFirstConsumer',
+    expansion: false,
+    createdAt: '2026-09-28T10:00:10Z',
+  },
+  {
+    id: 'sc-shared-nfs',
+    name: 'shared-nfs',
+    provisioner: 'nfs.csi.example.com',
+    reclaimPolicy: 'Retain',
+    bindingMode: 'Immediate',
+    expansion: true,
+    createdAt: '2026-10-15T12:00:00Z',
+  },
+  {
+    id: 'sc-archive',
+    name: 'archive',
+    provisioner: 'csi.example.com',
+    reclaimPolicy: 'Retain',
+    bindingMode: 'Immediate',
+    expansion: false,
+    createdAt: '2026-11-01T09:00:00Z',
+  },
+  {
+    id: 'sc-standard',
+    name: 'standard',
+    provisioner: 'rancher.io/local-path',
+    reclaimPolicy: 'Delete',
+    bindingMode: 'Immediate',
+    expansion: false,
+    createdAt: '2026-09-28T10:00:20Z',
+  },
+  {
+    id: 'sc-bulk',
+    name: 'bulk-hdd',
+    provisioner: 'csi.example.com',
+    reclaimPolicy: 'Delete',
+    bindingMode: 'WaitForFirstConsumer',
+    expansion: true,
+    createdAt: '2026-12-05T11:30:00Z',
+  },
+  {
+    id: 'sc-backup',
+    name: 'backup',
+    provisioner: 'backup.csi.example.com',
+    reclaimPolicy: 'Retain',
+    bindingMode: 'Immediate',
+    expansion: false,
+    createdAt: '2026-10-20T16:00:00Z',
+  },
+  {
+    id: 'sc-fast-legacy',
+    name: 'fast-legacy',
+    provisioner: 'csi.example.com',
+    reclaimPolicy: 'Delete',
+    bindingMode: 'Immediate',
+    expansion: false,
+    createdAt: '2026-03-14T10:00:00Z',
+  },
+];
+
+export const KUSTOMIZATIONS: KustomizationRow[] = [
+  {
+    id: 'ks-apps',
+    name: 'apps',
+    namespace: 'flux-system',
+    ready: true,
+    message: 'Applied revision: main@sha1:3f9c2a1',
+    createdAt: '2026-09-28T10:02:30Z',
+  },
+  {
+    id: 'ks-infra',
+    name: 'infrastructure',
+    namespace: 'flux-system',
+    ready: true,
+    message: 'Applied revision: main@sha1:3f9c2a1',
+    createdAt: '2026-09-28T10:02:00Z',
+  },
+  {
+    id: 'ks-shop',
+    name: 'shop',
+    namespace: 'flux-system',
+    ready: false,
+    message: 'Reconciliation failed: dependency infrastructure is not ready',
+    createdAt: '2026-12-10T09:00:00Z',
+  },
+  {
+    id: 'ks-billing',
+    name: 'billing',
+    namespace: 'flux-system',
+    ready: true,
+    message: 'Applied revision: main@sha1:9d1e4b7',
+    createdAt: '2026-12-01T13:30:00Z',
+  },
+  {
+    id: 'ks-monitoring',
+    name: 'monitoring',
+    namespace: 'flux-system',
+    ready: true,
+    message: 'Applied revision: main@sha1:c4a0f18',
+    createdAt: '2026-11-14T10:55:00Z',
+  },
+  {
+    id: 'ks-data',
+    name: 'data',
+    namespace: 'flux-system',
+    ready: false,
+    message: 'Health check failed for Deployment reports',
+    createdAt: '2026-10-04T14:10:00Z',
+  },
+  {
+    id: 'ks-cert',
+    name: 'certificates',
+    namespace: 'flux-system',
+    ready: true,
+    message: 'Applied revision: main@sha1:7e2b9c0',
+    createdAt: '2026-09-28T10:04:30Z',
+  },
+  {
+    id: 'ks-ingress',
+    name: 'ingress',
+    namespace: 'flux-system',
+    ready: true,
+    message: 'Applied revision: main@sha1:3f9c2a1',
+    createdAt: '2026-09-28T10:06:30Z',
+  },
+];
+
+export const ROLE_BINDINGS: RoleBindingRow[] = [
+  {
+    id: 'rb-shop-deployers',
+    name: 'shop-deployers',
+    namespace: 'shop-prod',
+    role: 'ClusterRole/edit',
+    createdAt: '2026-09-29T12:45:00Z',
+  },
+  {
+    id: 'rb-billing-viewers',
+    name: 'billing-viewers',
+    namespace: 'billing-prod',
+    role: 'ClusterRole/view',
+    createdAt: '2026-10-11T09:30:00Z',
+  },
+  {
+    id: 'rb-data-admins',
+    name: 'data-admins',
+    namespace: 'data',
+    role: 'Role/admin',
+    createdAt: '2026-10-04T14:55:00Z',
+  },
+  {
+    id: 'rb-monitoring-readers',
+    name: 'monitoring-readers',
+    namespace: 'monitoring',
+    role: 'ClusterRole/view',
+    createdAt: '2026-09-28T10:10:30Z',
+  },
+  {
+    id: 'rb-flux-controller',
+    name: 'flux-controller',
+    namespace: 'flux-system',
+    role: 'ClusterRole/cluster-admin',
+    createdAt: '2026-09-28T10:02:10Z',
+  },
+  {
+    id: 'rb-ingress-controller',
+    name: 'ingress-controller',
+    namespace: 'ingress',
+    role: 'ClusterRole/ingress-nginx',
+    createdAt: '2026-09-28T10:07:30Z',
+  },
+  {
+    id: 'rb-cert-manager',
+    name: 'cert-manager',
+    namespace: 'cert-manager',
+    role: 'ClusterRole/cert-manager-controller',
+    createdAt: '2026-09-28T10:05:30Z',
+  },
+  {
+    id: 'rb-shop-cart',
+    name: 'cart-readers',
+    namespace: 'shop-prod',
+    role: 'Role/reader',
+    createdAt: '2026-12-02T08:40:00Z',
+  },
+];

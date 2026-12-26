@@ -15,7 +15,9 @@ use crate::connect::{
     with, without,
 };
 use crate::fake::{Authority, Fake, TOKEN, packed, well};
-use crate::support::{PRODUCTION, booted, data, execute, journal, planted, sealed_token, seeded};
+use crate::support::{
+    PRODUCTION, booted, data, execute, journal, kinds, planted, sealed_token, seeded,
+};
 
 const EDIT: &str = "kube.cluster.edit";
 const CHECK: &str = "kube.cluster.edit.check";
@@ -79,6 +81,7 @@ async fn the_stored_key_follows_the_address_only_under_the_stored_authority() {
     let misnamed = Fake::under(&first.authority, &["10.0.0.9", API[1]], well);
     let public = Fake::under(&first.authority, &[HERE], well);
     let harness = attached(&first).await;
+    execute(&harness, "UPDATE kube_cluster SET kinds = '[\"pod\"]'").await;
     let (key, before) = (sealed(&harness).await, stored(&harness).await);
 
     for (fake, reason) in [
@@ -103,6 +106,7 @@ async fn the_stored_key_follows_the_address_only_under_the_stored_authority() {
         );
     }
     assert_eq!(stored(&harness).await, before);
+    assert_eq!(kinds(&harness).await, [r#"["pod"]"#]);
 
     let moved = harness.call(Who::Admin, EDIT, kept(&second.address)).await;
     let moved = data(&moved);
@@ -110,6 +114,7 @@ async fn the_stored_key_follows_the_address_only_under_the_stored_authority() {
     assert_eq!(moved["version"], json!("1.33.6"));
     assert_eq!(told(moved), None);
     assert_eq!(sealed(&harness).await, key);
+    assert_eq!(kinds(&harness).await, ["-"]);
     let seen = second.seen();
     assert!(!seen.is_empty() && seen.iter().all(|seen| seen.bearer));
     assert!(first.seen().is_empty());

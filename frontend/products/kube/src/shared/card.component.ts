@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input, model } from '@angular/core';
 import { PhxContentToggleComponent, PhxPanelComponent } from '@globalart/phoenix-ui';
 
 @Component({
@@ -53,5 +53,5 @@ import { PhxContentToggleComponent, PhxPanelComponent } from '@globalart/phoenix
 export class KubeCardComponent {
   readonly heading = input.required<string>();
 
-  protected readonly open = signal(true);
+  readonly open = model(true);
 }

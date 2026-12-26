@@ -1,0 +1,208 @@
+use keel::prelude::*;
+use keel_testkit::{Harness, Who, tokio};
+
+use crate::fake::{Answer, Fake, Seen};
+use crate::flux::discovered;
+use crate::objects::{list, rows};
+use crate::support::{PRODUCTION, attach, data, names, seeded};
+
+const OVERVIEW: &str = "kube.autoscaling.overview";
+const PENDING: &str = "kube.pending_pod.list";
+const PODS: &str = "/api/v1/pods";
+const HORIZONTAL: &str = "/apis/autoscaling/v2/horizontalpodautoscalers";
+const NO_ROOM: &str = "0/3 nodes are available: 3 Insufficient cpu.";
+
+fn pod(namespace: &str, name: &str, day: u32, spec: Value, status: Value) -> Value {
+    json!({
+        "metadata": {
+            "name": name, "namespace": namespace, "uid": format!("u-{name}"),
+            "creationTimestamp": format!("2026-12-{day:02}T15:20:00Z"),
+            "labels": { "pod-template-hash": "6d9f7c" },
+            "ownerReferences": [{
+                "apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "web-6d9f7c",
+                "uid": "o", "controller": true,
+            }],
+        },
+        "spec": spec,
+        "status": status,
+    })
+}
+
+fn office(seen: &Seen) -> Answer {
+    let items = |items: Value| Answer::Json(200, json!({ "items": items }));
+    match seen.path.as_str() {
+        PODS if seen.query.contains("fieldSelector=status.phase%3DPending") => {
+            let asks = json!({ "resources": { "requests": { "cpu": "250m", "memory": "128Mi" } } });
+            let pulling = json!({ "containerStatuses": [
+                { "state": { "waiting": { "reason": "ImagePullBackOff", "message": "Back-off" } } },
+            ] });
+            let homeless = json!({ "conditions": [{
+                "type": "PodScheduled", "status": "False", "reason": "Unschedulable",
+                "message": NO_ROOM,
+            }] });
+            items(json!([
+                pod("shop", "young", 25, json!({ "nodeName": "eu-1" }), pulling),
+                pod(
+                    "shop",
+                    "old",
+                    20,
+                    json!({ "containers": [asks, asks] }),
+                    homeless.clone()
+                ),
+                pod("kube-system", "dns", 22, json!({}), homeless),
+            ]))
+        }
+        HORIZONTAL => items(json!([
+            {
+                "metadata": { "name": "web", "namespace": "shop", "uid": "h" },
+                "spec": { "scaleTargetRef": { "kind": "Deployment", "name": "web" }, "maxReplicas": 5 },
+                "status": { "currentReplicas": 5, "conditions": [{
+                    "type": "ScalingLimited", "status": "True", "reason": "TooManyReplicas",
+                    "message": "the desired replica count is more than the maximum",
+                }] },
+            },
+            { "metadata": { "name": "calm", "namespace": "shop", "uid": "c" },
+              "spec": { "maxReplicas": 5 }, "status": { "currentReplicas": 1 } },
+        ])),
+        _ => Answer::Json(404, json!({ "message": "not found" })),
+    }
+}
+
+async fn page(harness: &Harness) -> Value {
+    let reply = harness
+        .call(Who::Admin, OVERVIEW, json!({ "cluster": PRODUCTION }))
+        .await;
+    data(&reply).clone()
+}
+
+#[tokio::test]
+async fn the_overview_and_the_list_tell_of_the_same_pods_from_one_reading() {
+    let fake = Fake::start(office);
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+
+    let page = page(&harness).await;
+    assert_eq!(
+        page["cluster"],
+        json!({ "id": PRODUCTION, "name": "production" })
+    );
+    assert_eq!(page["refusal"], Value::Null, "{page}");
+    assert_eq!(
+        (&page["denied"], &page["unread"]),
+        (&json!([]), &json!([])),
+        "{page}"
+    );
+    let counts = page["counts"].as_array().expect("the counts");
+    assert_eq!(counts.len(), 1, "{page}");
+    let counted = ["kind", "total", "limited", "broken", "paused"].map(|key| &counts[0][key]);
+    assert_eq!(json!(counted), json!(["horizontal", 2, 1, 0, 0]));
+    assert_eq!(
+        page["attention"],
+        json!([{
+            "kind": "horizontal", "name": "web", "namespace": "shop",
+            "object": format!("{PRODUCTION}/autoscaler/shop/web"), "target": "Deployment web",
+            "state": "limited", "text": "the desired replica count is more than the maximum",
+            "current": 5, "max": 5,
+        }])
+    );
+    assert_eq!(page["pending"]["total"], json!(3));
+    assert_eq!(page["pending"]["unscheduled"], json!(2));
+    let pending = page["pending"]["rows"].as_array().expect("the pods");
+    assert_eq!(names(pending), ["old", "dns", "young"]);
+    assert_eq!(
+        pending[0],
+        json!({
+            "name": "old", "namespace": "shop", "object": format!("{PRODUCTION}/pod/shop/old"),
+            "reason": "Unschedulable", "message": NO_ROOM, "cpu": 0.5, "memory": 268_435_456,
+            "since": "2026-12-20T15:20:00Z",
+        })
+    );
+
+    let listed = list(&harness, PENDING, json!({})).await;
+    assert_eq!(names(rows(&listed)), ["old", "young"]);
+    let shown = |row: &Value| {
+        json!(
+            [
+                "status", "reason", "message", "cpu", "memory", "owner", "object"
+            ]
+            .map(|key| row[key].clone())
+        )
+    };
+    assert_eq!(
+        shown(&rows(&listed)[0]),
+        json!([
+            "unscheduled",
+            "Unschedulable",
+            NO_ROOM,
+            "500 m",
+            268_435_456,
+            "Deployment web",
+            format!("{PRODUCTION}/pod/shop/old"),
+        ])
+    );
+    assert_eq!(
+        shown(&rows(&listed)[1]),
+        json!([
+            "image",
+            "ImagePullBackOff",
+            "Back-off",
+            null,
+            null,
+            "Deployment web",
+            format!("{PRODUCTION}/pod/shop/young"),
+        ])
+    );
+    let asked = fake.seen().iter().filter(|seen| seen.path == PODS).count();
+    assert_eq!(asked, 1);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn refused_pods_leave_the_counts_and_a_refusal_of_everything_closes_the_page() {
+    let harness = seeded().await;
+    let partly = Fake::start(|seen| match seen.path.as_str() {
+        PODS => Answer::Json(403, json!({ "message": "no" })),
+        _ => office(seen),
+    });
+    attach(&harness, &partly, "view", "null").await;
+    let part = page(&harness).await;
+    assert_eq!(part["refusal"], Value::Null, "{part}");
+    assert_eq!(part["denied"], json!(["pods"]));
+    assert_eq!(part["counts"][0]["total"], json!(2));
+    assert_eq!(
+        part["pending"],
+        json!({ "total": 0, "unscheduled": 0, "rows": [] })
+    );
+
+    let closed = Fake::start(|_| Answer::Json(403, json!({ "message": "no" })));
+    attach(&harness, &closed, "view", "null").await;
+    let whole = page(&harness).await;
+    assert_eq!(whole["refusal"]["reason"], json!("foreign"), "{whole}");
+    assert_eq!(whole["counts"], json!([]));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_refused_kind_the_cluster_does_not_serve_is_not_named() {
+    let harness = seeded().await;
+    let fake = Fake::start(|seen| match seen.path.as_str() {
+        "/apis" => discovered("keda.sh", "scaledobjects", "ScaledObject"),
+        path if path.contains("/keda.sh/") || path.contains("/autoscaling.k8s.io/") => {
+            Answer::Json(403, json!({ "message": "no" }))
+        }
+        _ => office(seen),
+    });
+    attach(&harness, &fake, "view", "null").await;
+
+    let page = page(&harness).await;
+    assert_eq!(page["denied"], json!(["scaled_object"]), "{page}");
+    assert_eq!(page["unread"], json!([]));
+    assert_eq!(page["refusal"], Value::Null);
+    let asked = fake
+        .seen()
+        .iter()
+        .filter(|seen| seen.path == "/apis")
+        .count();
+    assert_eq!(asked, 1);
+    harness.finish().await;
+}

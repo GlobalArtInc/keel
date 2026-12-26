@@ -1,0 +1,16 @@
+.age {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--phx-control-height);
+  font: var(--phx-text-14);
+  color: var(--phx-ink-muted);
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  phx-page-header ::ng-deep .heading {
+    flex-wrap: wrap;
+  }
+  .place {
+    flex-basis: 100%;
+  }
+}

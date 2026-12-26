@@ -1,32 +1,43 @@
+mod absent;
 mod access;
 mod address;
 pub mod api;
 mod assigned;
+mod autoscaling;
 mod cluster;
 mod cluster_page;
 mod clusters;
 mod component;
 mod connect;
 mod edit;
+mod event_list;
+mod flux_page;
 mod given;
 mod kinds;
 mod lanes;
 mod load;
 mod log_tail;
 mod managers;
+mod namespace_facts;
+mod namespace_list;
 mod namespaces;
+mod node_facts;
+mod node_list;
 mod object_actions;
 mod object_facts;
 mod object_list;
 mod object_page;
 mod object_place;
 mod object_yaml;
+mod pending_pods;
 mod pod_list;
 mod pod_log;
 mod poll;
 mod probe;
 mod recheck;
 mod rights;
+mod secrets;
+mod served;
 mod service_list;
 mod snapshot;
 mod snapshots;
@@ -64,6 +75,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let (polling, stopping) = (Arc::clone(&poller), Arc::clone(&poller));
     let opening = Arc::clone(&stored);
     let reader = object_list::Reader::new(Arc::clone(&stored), poller.sheets());
+    let flux = flux_page::Flux::new(Arc::clone(&stored), poller.sheets());
     let lanes = Arc::new(workload_actions::Lanes::new(poller.sheets()));
     r.require::<dyn SecretCipher>()
         .require::<dyn Components>()
@@ -102,7 +114,6 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(cluster_page::overview())
         .function(load::get())
         .function(workloads::list())
-        .function(workloads::deployments())
         .function(workloads::namespaces())
         .function(workload_page::get())
         .function(workload_actions::restart(&lanes))
@@ -146,6 +157,9 @@ fn init(r: &mut Registrar) -> Result<()> {
     object_yaml::register(r, &lanes);
     object_actions::register(r, &lanes);
     kinds::register(r, &reader);
+    secrets::register(r, &reader);
+    flux_page::register(r, flux);
+    autoscaling::register(r, reader);
     rights::register(r);
     Ok(())
 }

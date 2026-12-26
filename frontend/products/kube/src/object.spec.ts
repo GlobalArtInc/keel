@@ -18,6 +18,7 @@ import {
 } from '@globalart/phoenix-ui';
 import { Subject } from 'rxjs';
 import {
+  KIND_LISTS,
   OBJECT_DELETE,
   OBJECT_DELETE_PREVIEW,
   OBJECT_GET,
@@ -25,6 +26,7 @@ import {
   OBJECT_YAML_APPLY,
   OBJECT_YAML_CHECK,
   POD_LOG,
+  listOf,
   type ObjectPage,
   type Opening,
 } from './object/object';
@@ -39,6 +41,7 @@ import {
   INGRESS,
   MANAGED_CONFIG_MAP,
   MANAGED_PREVIEW,
+  NODE,
   OBJECT_FUNCTIONS,
   OPENED_OBJECT,
   OUTDATED,
@@ -175,6 +178,33 @@ describe('the page of an object', () => {
     });
   });
 
+  it('names the namespace of every pod on a node instead of the node and opens one', async () => {
+    const { element, find, text, screens } = await render(NODE);
+    const headings = [...element.querySelectorAll('[data-section="pods"] th')];
+
+    expect(headings.map((heading) => heading.textContent?.trim())).toEqual([
+      'kube.workload.view.pods.pod',
+      'kube.pod.column.namespace',
+      'kube.workload.view.pods.state',
+    ]);
+    expect(text('[data-row="kube-system/coredns-7f8d9c-x2lqv"]')).toContain('kube-system');
+    find<HTMLButtonElement>('[data-row="shop/checkout-6d9f7c-p7d5s"] button.link')?.click();
+    expect(screens).toHaveBeenCalledWith({
+      screen: OBJECT_GET,
+      params: { id: NODE.pods[0].object, cluster: NODE.cluster.id },
+    });
+  });
+
+  it('leads from every kind of the table to its list', () => {
+    for (const [kind, list] of KIND_LISTS) {
+      expect(list).toMatch(/^kube\.[a-z_]+\.list$/);
+      expect(listOf(`cluster/${kind}/shop/name`)).toBe(list);
+    }
+    expect(listOf('cluster/node//eu-3')).toBe('kube.node.list');
+    expect(listOf('cluster/bucket/shop/static')).toBe('kube.flux_source.list');
+    expect(listOf('cluster/backups.example.com/shop/nightly')).toBeNull();
+  });
+
   it('shows the keys of a config map with their sizes and no values', async () => {
     const { text, sections } = await render(CONFIG_MAP);
 
@@ -211,7 +241,7 @@ describe('the page of an object', () => {
 
   it.each([
     [OUTDATED, 'button.update-rights'],
-    [FOREIGN, null],
+    [FOREIGN, 'button.open-rights'],
     [OUTSIDE, 'button.edit-cluster'],
     [SECRETS_OFF, 'button.edit-cluster'],
     [ABSENT, null],
@@ -222,7 +252,12 @@ describe('the page of an object', () => {
     expect(find('.refusal')?.textContent).toContain(page.refusal?.title);
     expect(find('.refusal')?.textContent).toContain(page.refusal?.text);
     expect(find('[role="tab"]')).toBeNull();
-    for (const other of ['button.update-rights', 'button.edit-cluster', 'button.retry']) {
+    for (const other of [
+      'button.update-rights',
+      'button.open-rights',
+      'button.edit-cluster',
+      'button.retry',
+    ]) {
       expect(find(other) !== null).toBe(other === action);
     }
   });

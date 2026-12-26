@@ -486,6 +486,9 @@
           "name": {
             "type": "string"
           },
+          "namespace": {
+            "type": "string"
+          },
           "ready": {
             "type": "boolean"
           },
@@ -504,6 +507,7 @@
         },
         "required": [
           "name",
+          "namespace",
           "ready"
         ]
       },

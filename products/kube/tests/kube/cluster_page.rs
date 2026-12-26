@@ -281,6 +281,14 @@ async fn what_the_cluster_allows_is_told_whatever_was_chosen() {
     let answer = granted(&harness, &whole, "work", "null").await;
     assert_eq!(answer, told(true, true, false), "chosen and granted");
 
+    let homeless = granting(|_, resource, _| resource != "nodes");
+    let answer = granted(&harness, &homeless, "view", "null").await;
+    assert_eq!(
+        answer,
+        told(false, true, true),
+        "a kind without a namespace"
+    );
+
     let former = granting(|_, _, _| true);
     let answer = granted(&harness, &former, "view", "null").await;
     assert_eq!(answer, told(true, true, true), "former rights remained");
@@ -388,6 +396,33 @@ async fn what_the_account_may_not_read_differs_from_what_was_not_read() {
     assert_eq!(partly["events"][0]["object"]["name"], json!("checkout-1"));
     assert!(!asked(&fake, "/api/v1/pods"));
     assert!(!asked(&fake, "/api/v1/events"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_event_about_a_secret_takes_the_switch_and_no_place_of_another() {
+    let fake = Fake::start(|seen| match seen.path.as_str() {
+        "/api/v1/events" => {
+            let mut events: Vec<Value> = (0..12).map(event).collect();
+            for about in &mut events[2..] {
+                about["involvedObject"]["kind"] = json!("Secret");
+            }
+            Answer::Json(200, json!({ "items": events }))
+        }
+        _ => office(seen),
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+    let told = async || {
+        let page = page(&harness).await;
+        let events = page["events"].as_array().expect("the events");
+        let name = |event: &Value| event["object"]["name"].clone();
+        events.iter().map(name).collect::<Vec<_>>()
+    };
+    assert_eq!(told().await, ["checkout-1", "checkout-0"]);
+    execute(&harness, "UPDATE kube_cluster SET secrets = true").await;
+    let shown = told().await;
+    assert_eq!((shown.len(), &shown[0]), (10, &json!("checkout-11")));
     harness.finish().await;
 }
 
