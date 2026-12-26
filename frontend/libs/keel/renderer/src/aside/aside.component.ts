@@ -580,7 +580,8 @@ export class KeelAsideComponent implements KeelAside {
       });
     });
     this.width.follow(this.host.nativeElement, this.layer);
-    followFocus(this.panel, this.contents, this.selected, (row) => this.rows()?.focus(row));
+    const redrawn = computed(() => [this.contents(), this.full(), this.width.narrow()]);
+    followFocus(this.panel, redrawn, this.selected, (row) => this.rows()?.focus(row));
   }
 
   attach(rows: KeelAsideRows): () => void {

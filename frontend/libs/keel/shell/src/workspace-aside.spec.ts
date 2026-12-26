@@ -1031,6 +1031,17 @@ describe('a panel beside a list', () => {
       expect(find('.to-list')).toBeNull();
       expect(find('keel-aside-edge')).not.toBeNull();
       expect(made).toHaveLength(1);
+
+      for (const lost of ['keel-aside-edge', '.width']) {
+        element(lost).focus();
+        lay(900);
+        seen.forEach((change) => change());
+        await settle();
+        expect(document.activeElement).toBe(element('.layer > .panel'));
+        lay(1440);
+        seen.forEach((change) => change());
+        await settle();
+      }
     } finally {
       globalThis.ResizeObserver = observed;
     }

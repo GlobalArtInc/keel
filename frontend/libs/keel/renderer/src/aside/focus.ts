@@ -6,7 +6,7 @@ const MODAL = '.cdk-overlay-container [aria-modal="true"]';
 
 export function followFocus(
   panel: Signal<ElementRef<HTMLElement> | undefined>,
-  content: Signal<unknown>,
+  redrawn: Signal<unknown>,
   row: Signal<string | null>,
   giveBack: (row: string) => void,
 ): void {
@@ -15,7 +15,7 @@ export function followFocus(
   afterRenderEffect(() => {
     const element = panel()?.nativeElement;
     const current = row();
-    content();
+    redrawn();
     untracked(() => {
       const active = document.activeElement;
       const lost = active === null || active === document.body;
