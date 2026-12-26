@@ -1572,11 +1572,11 @@
           "add_volume": "Добавить том",
           "appears": "На этом сервере появятся:",
           "cancel": "Отмена",
-          "cores": "ядер",
-          "cpu": "Процессор",
+          "cpu": "Ядра процессора",
           "error": {
             "nameless": "Укажите имя",
-            "volume": "Выберите том или введите новое имя"
+            "volume": "Выберите том или введите новое имя",
+            "paste": "Ничего не вставлено: в строке {line} нет вида ИМЯ=значение с допустимым именем или не закрыта кавычка"
           },
           "item": {
             "container": "контейнер {name}",
@@ -1584,6 +1584,20 @@
             "network_maybe": "сеть {name}, если её ещё нет",
             "volume": "том {name}",
             "volume_maybe": "том {name}, если его ещё нет"
+          },
+          "label": {
+            "hide_secret": "Скрыть секрет {number}",
+            "remove_secret": "Убрать секрет {number}",
+            "remove_variable": "Убрать переменную {number}",
+            "remove_volume": "Убрать том {number}",
+            "secret_name": "Секрет {number}: имя",
+            "secret_value": "Секрет {number}: значение",
+            "show_secret": "Показать секрет {number}",
+            "variable_name": "Переменная {number}: имя",
+            "variable_value": "Переменная {number}: значение",
+            "volume_name": "Том {number}",
+            "volume_read_only": "Том {number}: только чтение",
+            "volume_target": "Том {number}: путь внутри"
           },
           "leave": {
             "confirm": "Уйти",
@@ -1597,9 +1611,7 @@
           "networks_unlisted": "Не удалось прочитать список сетей: {reason}. Контейнер всё равно может получить свою сеть",
           "own_network": "Своя сеть",
           "port_local": "Открыть опубликованный порт может только сам сервер, снаружи он не виден",
-          "remove_row": "Убрать строку",
-          "volume_choose": "Выберите или введите новое имя",
-          "volume_new": "Новый том",
+          "several_lines": "Несколько строк",
           "volumes_unlisted": "Не удалось прочитать список томов: {reason}. Введите имя тома"
         },
         "not_published": "Не опубликован",

@@ -1572,11 +1572,11 @@
           "add_volume": "Add a volume",
           "appears": "On this server:",
           "cancel": "Cancel",
-          "cores": "cores",
-          "cpu": "CPU",
+          "cpu": "CPU cores",
           "error": {
             "nameless": "Give a name",
-            "volume": "Choose a volume or type a new name"
+            "volume": "Choose a volume or type a new name",
+            "paste": "Nothing was pasted: line {line} is not NAME=value with a valid name, or its quote is not closed"
           },
           "item": {
             "container": "the container {name}",
@@ -1584,6 +1584,20 @@
             "network_maybe": "the network {name}, if there is none yet",
             "volume": "the volume {name}",
             "volume_maybe": "the volume {name}, if there is none yet"
+          },
+          "label": {
+            "hide_secret": "Hide secret {number}",
+            "remove_secret": "Remove secret {number}",
+            "remove_variable": "Remove variable {number}",
+            "remove_volume": "Remove volume {number}",
+            "secret_name": "Secret {number}: name",
+            "secret_value": "Secret {number}: value",
+            "show_secret": "Show secret {number}",
+            "variable_name": "Variable {number}: name",
+            "variable_value": "Variable {number}: value",
+            "volume_name": "Volume {number}",
+            "volume_read_only": "Volume {number}: read-only",
+            "volume_target": "Volume {number}: path inside"
           },
           "leave": {
             "confirm": "Leave",
@@ -1597,9 +1611,7 @@
           "networks_unlisted": "The list of networks could not be read: {reason}. The container can still get a network of its own",
           "own_network": "A network of its own",
           "port_local": "Only this server can open the published port, it is not reachable from outside",
-          "remove_row": "Remove the row",
-          "volume_choose": "Choose or type a new name",
-          "volume_new": "New volume",
+          "several_lines": "Several lines",
           "volumes_unlisted": "The list of volumes could not be read: {reason}. Type the name of a volume"
         },
         "not_published": "Not published",
