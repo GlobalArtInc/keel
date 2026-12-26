@@ -5,7 +5,13 @@ import { Component, DestroyRef, getDebugNode, inject } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { RouteReuseStrategy, Router, provideRouter, type Routes } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
+import {
+  KeelBoot,
+  KeelCallError,
+  KeelClient,
+  KeelDescriptors,
+  KeelI18n,
+} from '@globalart/keel/client';
 import type { Boot, BootMenuGroup, Descriptor, Envelope } from '@globalart/keel/meta';
 import {
   KEEL_WORKSPACE,
@@ -89,6 +95,7 @@ const made: ObjectComponent[] = [];
 })
 class ObjectComponent implements KeelUnsaved {
   readonly navigation = inject(KeelNavigation);
+  readonly aside = inject(KeelAside, { optional: true });
   readonly id = String(injectKeelViewContext().params['id']);
   destroyed = false;
   private text = '';
@@ -157,10 +164,10 @@ function configure(params: Record<string, string>, menu = MENU): void {
       provideRouter(ROUTES, ...keelRouterFeatures()),
       { provide: RouteReuseStrategy, useClass: KeelRouteReuse },
       provideKeelViews(
-        funcs.map((func) => ({
+        [...funcs, 'demo.hidden.get'].map((func) => ({
           func,
           component: ObjectComponent,
-          aside: func === 'demo.object.get',
+          aside: func === 'demo.object.get' || func === 'demo.hidden.get',
         })),
       ),
       { provide: KeelClient, useValue: client },
@@ -352,6 +359,19 @@ async function mouse(type: string, clientX: number): Promise<void> {
 async function key(selector: string, name: string): Promise<void> {
   element(selector).dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true }));
   await settle();
+}
+
+function describing(answers: Record<string, () => Promise<Descriptor>>): void {
+  const descriptors = TestBed.inject(KeelDescriptors);
+  const get = descriptors.get.bind(descriptors);
+  jest
+    .spyOn(descriptors, 'get')
+    .mockImplementation((func) => (func in answers ? answers[func]() : get(func)));
+}
+
+function threeRows(): KeelAsideRows {
+  const ids = [ONE, TWO, THREE];
+  return stubRows((row, step) => Promise.resolve(ids[ids.indexOf(row) + step] ?? null));
 }
 
 function tabIds(): string[] {
@@ -568,6 +588,143 @@ describe('a panel beside a list', () => {
 
     expect(page).toBe(1);
     expect(url()).toBe(ZONES);
+  });
+
+  it('keeps the draft in the panel over a visit to another tab', async () => {
+    await start();
+    await go(ZONES);
+    await open(ONE);
+    await TestBed.inject(Router).navigateByUrl(`${url()}#yaml`, { replaceUrl: true });
+    await settle();
+    await type('draft');
+    const held = current();
+
+    await go('/f/demo.other.get?id=else');
+    await go(`${ZONES}?selected=${ONE}`);
+
+    expect(questions()).toBe(0);
+    expect(held.destroyed).toBe(false);
+    expect(element<HTMLInputElement>('.layer input').value).toBe('draft');
+  });
+
+  it('builds one screen for arrows pressed in a row', async () => {
+    await start();
+    await go(ZONES);
+    await open(ONE);
+    await attach(threeRows());
+
+    await press('.next');
+    await press('.next');
+    await paused();
+
+    expect(shown()).toBe(THREE);
+    expect(made).toHaveLength(2);
+  });
+
+  it('ignores the navigation and the name of a content that is gone', async () => {
+    await start();
+    await go(ZONES);
+    await open(ONE);
+    await attach(stubRows());
+    const gone = current();
+    await press('.next');
+    await paused();
+
+    await expect(gone.navigation.screen(object('child'))).resolves.toBe(false);
+    await expect(gone.navigation.object(object('child'), 'edge-1')).resolves.toBe(false);
+    await expect(gone.navigation.replace(object('child'))).resolves.toBe(false);
+    gone.navigation.leave();
+    gone.aside?.about?.('gone', 'Gone');
+    await settle();
+
+    expect(url()).toBe(`${ZONES}?selected=${TWO}`);
+    expect(shown()).toBe(TWO);
+    expect(element('.layer > .panel').getAttribute('aria-label')).not.toContain('gone');
+  });
+
+  it('says what the screen calls itself in the header, the region and the crumb', async () => {
+    await start();
+    await go(ZONES);
+    await open(ONE);
+    current().aside?.about?.('checkout', 'Service in shop-prod');
+    await settle();
+
+    expect(element('.kind').textContent?.trim()).toBe('Service in shop-prod');
+    expect(element('.layer > .panel').getAttribute('aria-label')).toBe(
+      'checkout, Service in shop-prod',
+    );
+    expect(element('.said').textContent).toBe('Opened: checkout, Service in shop-prod');
+
+    await current().navigation.screen(object('child'));
+    await settle();
+    expect(element('.crumbs .crumb').textContent?.trim()).toBe('checkout');
+    expect(element('.layer > .panel').getAttribute('aria-label')).not.toContain('checkout');
+  });
+
+  it('gives an action a tab and drops a screen the person may not see', async () => {
+    await start();
+    await go(ZONES);
+    describing({
+      'demo.zone.restart': () =>
+        Promise.resolve({ name: 'demo.zone.restart', kind: 'action' } as Descriptor),
+      'demo.zone.secret': () =>
+        Promise.reject(new KeelCallError({ code: 'forbidden', key: 'keel.error.forbidden' })),
+    });
+    const opened = jest.spyOn(TestBed.inject(KeelNavigation), 'screen').mockResolvedValue(true);
+
+    for (const screen of ['demo.zone.restart', 'demo.zone.secret', 'demo.hidden.get']) {
+      await go(`${ZONES}?selected=${ONE}&_at=${encodeURIComponent(`${screen}?id=1`)}`);
+      expect(url()).toBe(ZONES);
+
+      await open(ONE, object('row', screen));
+      expect(opened).toHaveBeenLastCalledWith(object('row', screen));
+      expect(find('.layer')).toBeNull();
+    }
+  });
+
+  it('does nothing for a row once the place is off the screen', async () => {
+    await start();
+    await go(ZONES);
+    let arrive = (): void => undefined;
+    describing({
+      'demo.zone.restart': () =>
+        new Promise((done) => {
+          arrive = () => done({ name: 'demo.zone.restart', kind: 'action' } as Descriptor);
+        }),
+    });
+
+    const opening = seam().open(ONE, object('x', 'demo.zone.restart'));
+    await go('/f/demo.other.get?id=else');
+    arrive();
+    await expect(opening).resolves.toBe(true);
+    await settle();
+
+    expect(url()).toBe('/f/demo.other.get?id=else');
+  });
+
+  it('carries the tab of the screen into the tab it opens', async () => {
+    await start();
+    await go(ZONES);
+    await open(ONE);
+    await TestBed.inject(Router).navigateByUrl(`${url()}#yaml`, { replaceUrl: true });
+    await settle();
+
+    await press('.open-tab');
+
+    expect(url()).toBe(`/f/demo.object.get?id=${ONE}#yaml`);
+  });
+
+  it('names after the row the tab of a screen that cannot stand beside', async () => {
+    await start();
+    await go(ZONES);
+
+    await seam().open(ONE, object('row', 'demo.plain.get'), 'edge-1');
+    await settle();
+
+    const labels = TestBed.inject(PhxTabsService)
+      .tabs()
+      .map((tab) => tab.label);
+    expect(labels).toContain('edge-1');
   });
 
   it('takes the focus into the panel and gives it back to the row', async () => {

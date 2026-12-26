@@ -721,30 +721,35 @@ before the panel does not read a `detail` that comes without a `layout` and open
 page.
 
 The panel is the place a list is handed through `inject(KeelAside, { optional: true })`. The list
-gives it `KeelAsideRows` with `attach` and calls `open(row, target)` for a link of a row. A core
-screen of a descriptor other than a list stands beside, and so does a custom view registered with
-`aside: true`; `open` for any other target opens a tab, as `KeelNavigation.object` does. `open`
-answers `false` only when the person chose "Stay". The arrows of the header walk the rows: `has`
-answers without a request, `beside` may load another page, and `null` from it keeps the row and
-turns that arrow off until the row changes.
+gives it `KeelAsideRows` with `attach` and calls `open(row, target, label?)` for a link of a row. A
+core screen of a `get` or a `form` descriptor stands beside, and so does a custom view registered
+with `aside: true`; an action, or any other target, gets a tab named `label`. `open` answers `false`
+only when the person chose "Stay". The arrows of the header walk the rows: `has` answers without a
+request, `beside` may load another page, and `null` from it keeps the row and turns that arrow off
+until the row changes. When the walk ends without a new row, on "Stay" for one, the list goes back
+to the page it was on. A screen inside the panel may say what it shows with `about(name, kind)`: the
+header then shows the kind, and the region, the announcement and the crumb take the name, until the
+row or the step changes.
 
 The address has `_at`, `function?params`, when the panel shows something else than the row gives by
 default. When `ui.detail.params` name a field of the row the address always has it, so a reload or a
 link needs no list; without it the panel waits for the list and drops `selected` when the row is not
-there. `_at` is external input: a name that is not a function, a screen that does not exist or cannot
-stand beside, or a blank param taken from the row drops `selected` and `_at`. Neither of the two is a
-param of a function, a part of the id of a tab, or a reason to take a kept screen for another one.
+there. `_at` is external input: a name that is not a function, more than 2048 characters, a screen
+that does not exist, is not open to the person or cannot stand beside, or a blank param taken from
+the row drops `selected` and `_at`. Neither of the two is a param of a function, a part of the id of
+a tab, or a reason to take a kept screen for another one.
 
 Inside the panel `KeelNavigation` is its own. `screen` and `object` to a screen that stands beside
-are a step, anything else is a tab. `leave` goes a step back or closes. `replace` changes the current
-step without a history entry, and closes the panel and opens a tab when the target cannot stand
-beside. A screen may move between its own tabs by the fragment with no `state`: the panel puts its
-own back.
+are a step, anything else is a tab. `leave` goes a step back or closes. `replace` changes the
+current step without a history entry, and closes the panel and opens a tab when the target cannot
+stand beside. These calls from a content the panel no longer shows do nothing. A screen may move
+between its own tabs by the fragment with no `state`: the panel puts its own back.
 
-Opening and stepping push a history entry, another row replaces it, so Back closes the panel from the
-first level and returns from a step. The cross unwinds the entries the panel pushed, and replaces the
-address of a panel opened by a link. The path of steps and the full width live in `history.state`: a
-reload keeps them and a link does not carry them.
+Opening and stepping push a history entry, another row replaces it, so Back closes the panel from
+the first level and returns from a step. The cross unwinds the entries the panel pushed, and
+replaces the address of a panel opened by a link. The path of steps and the full width live in
+`history.state`: a reload keeps them and a link does not carry them. Leaving to another tab of the
+workspace and coming back keeps `_at` but neither the path of steps nor the full width.
 
 While the panel lives the list is neither made nor loaded again, and it is `inert` under the veil.
 Another row, a step, a step back, the cross, Escape, a click on the veil, "open in a tab", the
