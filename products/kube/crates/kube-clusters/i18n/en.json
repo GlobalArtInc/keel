@@ -1199,6 +1199,7 @@
           "minutes": "Age: {count} min"
         },
         "allEvents": "All {count}",
+        "allEventsLabel": "All {count} events",
         "anyHost": "Any",
         "binary": "Not text",
         "column": {
@@ -1208,9 +1209,12 @@
           "host": "Host name",
           "hosts": "Host names",
           "key": "Key",
+          "name": "Name",
           "nodePort": "Port on the node",
           "path": "Path",
+          "podPort": "Pod port",
           "port": "Port",
+          "protocol": "Protocol",
           "secret": "Certificate in Secret",
           "service": "Service",
           "size": "Size",

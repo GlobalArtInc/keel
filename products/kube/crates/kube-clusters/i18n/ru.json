@@ -1199,6 +1199,7 @@
           "minutes": "Возраст: {count} мин"
         },
         "allEvents": "Все {count}",
+        "allEventsLabel": "Все события: {count}",
         "anyHost": "Любое",
         "binary": "Не текст",
         "column": {
@@ -1208,9 +1209,12 @@
           "host": "Доменное имя",
           "hosts": "Доменные имена",
           "key": "Ключ",
+          "name": "Имя",
           "nodePort": "Порт на узле",
           "path": "Путь",
+          "podPort": "Порт пода",
           "port": "Порт",
+          "protocol": "Протокол",
           "secret": "Сертификат в Secret",
           "service": "Сервис",
           "size": "Размер",
