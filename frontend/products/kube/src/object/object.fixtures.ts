@@ -378,6 +378,19 @@ export const LONG: ObjectPage = {
   labels: [{ name: `app.kubernetes.io/${'part-'.repeat(12)}of`, value: LONG_NAME }],
 };
 
+export const SERVICE_OF_MANY_PORTS: ObjectPage = {
+  ...SERVICE,
+  name: `checkout-${'very-long-name-'.repeat(3)}end`,
+  namespace: 'shop-production-europe-west-payments-and-checkout-team-space',
+  ports: [80, 443, 3000, 5432, 6379, 8080, 9090, 9100, 9200].map((port) => ({
+    name: null,
+    port,
+    target: null,
+    protocol: 'TCP',
+    node: null,
+  })),
+};
+
 export const PARTIAL: ObjectPage = {
   ...SERVICE,
   owner: { kind: 'Application', name: 'shop', open: null },

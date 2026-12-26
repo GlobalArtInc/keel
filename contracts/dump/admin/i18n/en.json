@@ -79,7 +79,8 @@
         "note_lost": "Done, but its note could not be loaded: {reason}",
         "refresh": "Refresh",
         "retry": "Retry",
-        "save": "Save"
+        "save": "Save",
+        "too_many": "{chosen} chosen, at most {max} at once. Clear some of them."
       },
       "aside": {
         "back": "Back",
@@ -3947,6 +3948,10 @@
           "containers": "Containers",
           "editCluster": "Edit the cluster",
           "empty": "There is nothing more to show about this object",
+          "forward": {
+            "note": "Needs kubectl and your own access to the cluster. The service answers at localhost while the command runs.",
+            "title": "Open on your computer"
+          },
           "init": "Runs before the others",
           "keys": "Keys",
           "kindIn": "{kind} in {namespace}",

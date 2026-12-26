@@ -862,6 +862,7 @@ describe('the list renderer', () => {
       rows: ZONES,
       screen: {},
     });
+    await settle(fixture);
     expect(texts(overlay('phx-confirm .item'))).toEqual(['a.org', 'b.org']);
     const input = must(overlay('phx-confirm phx-input input')[0] as HTMLInputElement, 'count');
     input.value = '2';
