@@ -13,6 +13,7 @@ mod edit;
 mod event_list;
 mod flux_page;
 mod given;
+mod helm;
 mod kinds;
 mod lanes;
 mod load;

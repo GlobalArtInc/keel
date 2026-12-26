@@ -32,7 +32,7 @@ async fn the_lists_answer_the_stored_rows_in_the_words_of_the_screens() {
 
     let releases = rows(&harness, "kube.release.list", json!({})).await;
     assert_eq!(names(&releases), ["traefik"]);
-    assert_eq!(releases[0]["chartVersion"], json!("37.1.0"));
+    assert_eq!(releases[0]["version"], json!("37.1.0"));
 
     let options = harness
         .call(
@@ -322,6 +322,14 @@ async fn a_reseller_and_a_user_are_refused_every_function() {
             "kube.workload.log",
             "kube.release.list",
             "kube.release.namespaces",
+            "kube.chart.list",
+            "kube.chart.repository.list",
+            "kube.chart.repository.options",
+            "kube.chart.repository.get",
+            "kube.chart.repository.create",
+            "kube.chart.repository.edit",
+            "kube.chart.repository.refresh",
+            "kube.chart.repository.delete",
         ] {
             let reply = harness.call(who, function, json!({})).await;
             let error = reply

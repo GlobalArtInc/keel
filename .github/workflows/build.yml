@@ -141,7 +141,7 @@ jobs:
           cargo run -p keel-dev -- i18n pull --out .
           git diff --exit-code -- crates/kernel/i18n crates/host/i18n crates/dbclient/i18n crates/system/i18n products/demo/i18n \
             products/dns/i18n products/dns/crates/dns-zones/i18n products/dns/crates/dns-records/i18n products/dns/crates/dns-templates/i18n \
-            products/kube/i18n products/kube/crates/kube-clusters/i18n products/kube/crates/kube-releases/i18n \
+            products/kube/i18n products/kube/crates/kube-clusters/i18n products/kube/crates/kube-releases/i18n products/kube/crates/kube-chart-store/i18n \
             products/panel/i18n products/panel/crates/hosting-users/i18n products/panel/crates/hosting-web/i18n products/panel/crates/hosting-db/i18n \
             products/panel/crates/hosting-mail/i18n products/panel/crates/hosting-ftp/i18n products/panel/crates/hosting-backup/i18n \
             products/panel/crates/hosting-services/i18n products/panel/crates/hosting-ssl/i18n products/panel/crates/dns-peer/i18n \

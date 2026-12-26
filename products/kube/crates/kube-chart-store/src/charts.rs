@@ -1,0 +1,234 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::sea_orm::EntityTrait;
+use keel::sdk::system::PermissionCatalogue;
+use keel_kube_clusters::api::{CLUSTER_PARAM, InstalledRelease, Newest, Releases, scoped_cluster};
+
+use crate::change::CREATE;
+use crate::entity::listed;
+use crate::repositories::{CLUSTER_CONTEXT, OPTIONS, READ, Standing};
+use crate::verdict::{judged, offers};
+use crate::words::Words;
+
+pub(crate) const LIST: &str = "kube.chart.list";
+const RELEASES: &str = "kube.release.list";
+const READ_RELEASES: &str = "kube.release.read";
+const DEPRECATED: &str = "deprecated";
+const NEWEST: &str = "newest";
+const OUTDATED: &str = "outdated";
+const UNKNOWN: &str = "unknown";
+const DAY: &str = "%Y-%m-%d %H:%M";
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "KubeChart",
+    rename_all = "camelCase"
+)]
+struct Listed {
+    id: String,
+    name: String,
+    state: Option<String>,
+    description: Option<String>,
+    version: String,
+    app_version: Option<String>,
+    repository_id: String,
+    installed: Option<String>,
+    installed_text: Option<String>,
+    changed_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Used {
+    version: String,
+    state: &'static str,
+}
+
+fn state_of(newest: &Newest) -> &'static str {
+    match newest {
+        Newest::Installed => NEWEST,
+        Newest::Newer(_) => OUTDATED,
+        Newest::Unknown => UNKNOWN,
+    }
+}
+
+async fn installed(call: &Call<ListQuery>) -> Result<Vec<InstalledRelease>> {
+    let Ok(releases) = call.require::<dyn Releases>() else {
+        return Ok(Vec::new());
+    };
+    let is_open = call.require::<dyn Components>()?.shown(RELEASES)
+        && call
+            .require::<dyn PermissionCatalogue>()?
+            .holds(call.principal(), READ_RELEASES);
+    if !is_open {
+        return Ok(Vec::new());
+    }
+    let cluster = scoped_cluster(&call.params().scope);
+    releases.installed(call.db(), cluster.as_deref()).await
+}
+
+async fn used(call: &Call<ListQuery>) -> Result<BTreeMap<String, Vec<Used>>> {
+    let installed = installed(call).await?;
+    let names: BTreeSet<&str> = installed.iter().map(|one| one.chart.as_str()).collect();
+    let offers = offers(call.db(), names).await?;
+    let mut used: BTreeMap<String, Vec<Used>> = BTreeMap::new();
+    for release in &installed {
+        let judged = judged(&offers, &release.chart, &release.version);
+        for offer in judged.offers {
+            used.entry(offer.chart_id.clone()).or_default().push(Used {
+                version: release.version.clone(),
+                state: state_of(&judged.newest),
+            });
+        }
+    }
+    Ok(used)
+}
+
+fn summary(used: &[Used], words: &Words) -> Option<(&'static str, String)> {
+    let (first, others) = used.split_first()?;
+    let outdated = used.iter().filter(|one| one.state == OUTDATED).count();
+    let state = if outdated > 0 {
+        OUTDATED
+    } else if used.iter().any(|one| one.state == UNKNOWN) {
+        UNKNOWN
+    } else {
+        NEWEST
+    };
+    let text = match (others.is_empty(), outdated) {
+        (true, 0) => first.version.clone(),
+        (true, _) => words.say(
+            "kube.chart.uses.outdated",
+            json!({ "version": first.version }),
+        ),
+        (false, 0) => words.say("kube.chart.uses.several", json!({ "count": used.len() })),
+        (false, _) => words.say(
+            "kube.chart.uses.several_outdated",
+            json!({ "count": used.len(), "outdated": outdated }),
+        ),
+    };
+    Some((state, text))
+}
+
+fn said(call: &Call<ListQuery>, standing: &[Standing], words: &Words) -> Vec<String> {
+    let mut said = Vec::new();
+    for one in standing {
+        match (&one.reason, one.read_at) {
+            (Some(reason), Some(at)) => said.push(words.say(
+                "kube.chart.footer.former",
+                json!({
+                    "name": one.name,
+                    "at": at.with_timezone(&call.tz()).format(DAY).to_string(),
+                    "reason": reason,
+                }),
+            )),
+            (Some(reason), None) => said.push(words.say(
+                "kube.chart.footer.unread",
+                json!({ "name": one.name, "reason": reason }),
+            )),
+            (None, None) => {
+                said.push(words.say("kube.chart.footer.waiting", json!({ "name": one.name })))
+            }
+            (None, Some(_)) => {}
+        }
+        if one.is_cut {
+            said.push(words.say(
+                "kube.chart.repository.footer.cut",
+                json!({ "name": one.name }),
+            ));
+        }
+    }
+    said
+}
+
+struct Listing;
+
+#[async_trait]
+impl ListSource for Listing {
+    type Row = Listed;
+
+    async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
+        let page = fetch_page(listed::Entity::find(), call, spec).await?;
+        let words = Words::of(call)?;
+        let used = used(call).await?;
+        let mut said = said(call, &Standing::all(call.db(), &words).await?, &words);
+        let data = page
+            .data
+            .into_iter()
+            .map(|row| {
+                let summed = used
+                    .get(&row.id)
+                    .and_then(|used| summary(used, &words))
+                    .map(|(state, text)| (state.to_owned(), text));
+                let (installed, installed_text) = summed.unzip();
+                Listed {
+                    id: row.id,
+                    name: row.name,
+                    state: row.deprecated.then(|| DEPRECATED.to_owned()),
+                    description: row.description,
+                    version: row.version,
+                    app_version: row.app_version,
+                    repository_id: row.repository_id,
+                    installed,
+                    installed_text,
+                    changed_at: row.changed_at,
+                }
+            })
+            .collect();
+        let shown = Page::new(data, page.total);
+        if page.total == 0 {
+            return Ok(shown.notes(said));
+        }
+        said.insert(
+            0,
+            words.say(
+                "kube.chart.footer.installed",
+                json!({ "count": used.len() }),
+            ),
+        );
+        said.push(words.say("kube.chart.footer.safety", json!({})));
+        Ok(shown.footer(said.join(" ")))
+    }
+}
+
+pub(crate) fn list() -> FunctionDef {
+    function::<ListQuery, Page<Listed>>(LIST)
+        .kind(Kind::List)
+        .access(Level::Admin, READ)
+        .unowned()
+        .ui(List::new("kube.chart.list.title")
+            .scope([CLUSTER_PARAM])
+            .search(["name", "description"])
+            .column(Column::new("name", ColumnType::Text).sortable().primary())
+            .column(
+                Column::new("state", ColumnType::Status)
+                    .map([(DEPRECATED, Tone::Warning)])
+                    .beside(),
+            )
+            .column(Column::new("description", ColumnType::Text))
+            .column(Column::new("version", ColumnType::Text))
+            .column(Column::new("appVersion", ColumnType::Text))
+            .column(Column::new("repositoryId", ColumnType::Text).filter_remote(OPTIONS))
+            .column(
+                Column::new("installed", ColumnType::Status)
+                    .map([
+                        (NEWEST, Tone::Success),
+                        (OUTDATED, Tone::Warning),
+                        (UNKNOWN, Tone::Neutral),
+                    ])
+                    .text_from("installedText"),
+            )
+            .column(Column::new("changedAt", ColumnType::Datetime).sortable())
+            .action(
+                Action::new("repository", ActionRole::New)
+                    .screen(CREATE)
+                    .params([(CLUSTER_PARAM, CLUSTER_CONTEXT)])
+                    .icon("plus"),
+            )
+            .empty("kube.chart.empty", Some("repository"))
+            .invalidate_on(["kube.chart.*", "kube.release.*", "kube.cluster.*"]))
+        .default_sort("name", SortDir::Asc)
+        .source(Listing)
+}

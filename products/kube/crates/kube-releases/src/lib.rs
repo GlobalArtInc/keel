@@ -1,12 +1,13 @@
 mod charts;
 mod component;
+mod installed;
 mod poll;
 mod release;
 mod releases;
 
 use keel::prelude::*;
-use keel::sdk::system::Texts;
-use keel_kube_clusters::api::{Clusters, RELEASES_PATH};
+use keel::sdk::system::{PermissionCatalogue, Texts};
+use keel_kube_clusters::api::{Clusters, RELEASES_PATH, Releases};
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations").table("keel_migration_kube_release");
@@ -26,7 +27,9 @@ fn init(r: &mut Registrar) -> Result<()> {
     r.require::<dyn Clusters>()
         .require::<dyn Components>()
         .require::<dyn Texts>()
+        .require::<dyn PermissionCatalogue>()
         .provide::<poll::Poller>(Arc::clone(&poller))
+        .provide::<dyn Releases>(Arc::new(installed::Installed))
         .function(poll::polled())
         .contribute(poller.job())
         .attach(move |ctx| async move { polling.attach(&ctx) })

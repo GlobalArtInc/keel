@@ -147,6 +147,11 @@ const ENTRIES: &[[&str; 2]] = &[
         "kube.resource_slice.list",
     ],
     [RELEASES, "kube.release.list"],
+    ["kube/resources/helm/charts", "kube.chart.list"],
+    [
+        "kube/resources/helm/repositories",
+        "kube.chart.repository.list",
+    ],
     ["kube/resources/flux/overview", "kube.flux.overview"],
     [
         "kube/resources/flux/kustomizations",

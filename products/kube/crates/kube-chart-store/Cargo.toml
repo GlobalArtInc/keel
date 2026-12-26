@@ -1,0 +1,19 @@
+[package]
+name = "keel-kube-chart-store"
+description = "The kube-chart module of KeelKube: chart repositories, their charts and what the releases of the clusters could move to"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]
+keel = { workspace = true }
+keel-kube-charts = { workspace = true }
+keel-kube-clusters = { workspace = true }
+keel-registry = { workspace = true }
+keel-system = { workspace = true, features = ["cron"] }
+tracing = { workspace = true }
+url = { workspace = true }

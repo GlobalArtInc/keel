@@ -32,6 +32,7 @@ async fn a_turned_off_part_closes_its_lists_and_releases_go_with_the_clusters() 
     assert!(refused(&harness, "kube.cluster.list").await);
     assert!(refused(&harness, "kube.workload.list").await);
     assert!(refused(&harness, "kube.release.list").await);
+    assert!(refused(&harness, "kube.chart.list").await);
     harness.finish().await;
 }
 
@@ -45,7 +46,12 @@ async fn nothing_of_a_cluster_is_answered_when_the_clusters_are_turned_off() {
         .functions()
         .filter(|function| !function.def().is_internal())
         .map(|function| function.name().to_owned())
-        .filter(|name| name.starts_with("kube.") && !name.starts_with("kube.release."))
+        .filter(|name| name.starts_with("kube."))
+        .filter(|name| {
+            !["kube.release.", "kube.chart."]
+                .iter()
+                .any(|own| name.starts_with(own))
+        })
         .collect();
     for expected in [
         "kube.autoscaling.overview",

@@ -1,0 +1,571 @@
+use std::collections::BTreeMap;
+use std::sync::{LazyLock, Mutex, PoisonError};
+
+use keel::prelude::*;
+use keel::sdk::chrono::TimeDelta;
+use keel_kube_chart_store::api::{ChartFiles, Fetched, FileFault, Login};
+use keel_testkit::{Harness, Who, tokio};
+use tokio::sync::Semaphore;
+
+use crate::poll::{eventually, run};
+use crate::support::{
+    JOURNALIST, PRODUCTION, STAGING, booted_with, data, execute, journal, names, planted, rows,
+};
+
+const CREATE: &str = "kube.chart.repository.create";
+const EDIT: &str = "kube.chart.repository.edit";
+const REFRESH: &str = "kube.chart.repository.refresh";
+const DELETE: &str = "kube.chart.repository.delete";
+const GET: &str = "kube.chart.repository.get";
+const REPOSITORIES: &str = "kube.chart.repository.list";
+const CHARTS: &str = "kube.chart.list";
+const RELEASES: &str = "kube.release.list";
+const JOB: &str = "kube.chart.refresh";
+const EXPORT: &str = "/api/v1/x/keel/export";
+const PASSWORD: &str = "hunter2-of-the-charts";
+const ETAG: &str = "\"first\"";
+
+static SHELF: LazyLock<Arc<Shelf>> = LazyLock::new(Arc::default);
+static GATE: Semaphore = Semaphore::const_new(0);
+
+static LIBRARIAN: ModuleDef = ModuleDef {
+    id: "librarian",
+    version: "0.1.0",
+    sdk: VERSION,
+    requires: &[],
+    migrations: None,
+    init: |r| {
+        r.provide::<dyn ChartFiles>(SHELF.clone());
+        Ok(())
+    },
+};
+
+#[derive(Clone)]
+enum Kept {
+    Index(String),
+    Held(String),
+    Same,
+    Fault(FileFault),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Asked {
+    etag: Option<String>,
+    login: Option<(String, String)>,
+}
+
+#[derive(Default)]
+struct Shelf {
+    kept: Mutex<BTreeMap<String, Kept>>,
+    asked: Mutex<Vec<(String, Asked)>>,
+}
+
+#[async_trait]
+impl ChartFiles for Shelf {
+    async fn admits(&self, url: &str) -> Result<(), FileFault> {
+        if url.starts_with("https://closed.") {
+            Err(FileFault::Forbidden)
+        } else if url.starts_with("https://silent.") {
+            Err(FileFault::Unreachable)
+        } else {
+            Ok(())
+        }
+    }
+
+    async fn file(
+        &self,
+        url: &str,
+        etag: Option<&str>,
+        login: Option<&Login>,
+    ) -> Result<Fetched, FileFault> {
+        let asked = Asked {
+            etag: etag.map(str::to_owned),
+            login: login.map(|login| (login.user().to_owned(), login.password().to_owned())),
+        };
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((url.to_owned(), asked));
+        let kept = self
+            .kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(url)
+            .cloned();
+        let text = match kept {
+            Some(Kept::Index(text)) => text,
+            Some(Kept::Held(text)) => {
+                GATE.acquire().await.expect("the gate").forget();
+                text
+            }
+            Some(Kept::Same) => return Ok(Fetched::NotModified),
+            Some(Kept::Fault(fault)) => return Err(fault),
+            None => return Err(FileFault::NotFound),
+        };
+        let path = std::env::temp_dir().join(Id::generate().to_string());
+        std::fs::write(&path, text).expect("the index is written");
+        let body = std::fs::File::open(&path).expect("the index is opened");
+        std::fs::remove_file(&path).expect("the index is unlinked");
+        Ok(Fetched::File {
+            etag: Some(ETAG.to_owned()),
+            body,
+        })
+    }
+}
+
+fn keeps(url: &str, kept: Kept) {
+    SHELF
+        .kept
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(format!("{url}/index.yaml"), kept);
+}
+
+fn asked(url: &str) -> Vec<Asked> {
+    let url = format!("{url}/index.yaml");
+    SHELF
+        .asked
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter(|(place, _)| *place == url)
+        .map(|(_, asked)| asked.clone())
+        .collect()
+}
+
+fn index(charts: &[(&str, &[&str])]) -> Kept {
+    Kept::Index(text(charts))
+}
+
+fn text(charts: &[(&str, &[&str])]) -> String {
+    let mut text = "apiVersion: v1\nentries:\n".to_owned();
+    for (name, versions) in charts {
+        text.push_str(&format!("  {name}:\n"));
+        for version in *versions {
+            text.push_str(&format!(
+                "    - version: {version}\n      created: \"2026-12-01T10:00:00Z\"\n"
+            ));
+        }
+    }
+    text
+}
+
+fn opened(name: &str, url: &str) -> Value {
+    json!({ "name": name, "kind": "index", "url": url })
+}
+
+async fn shelved() -> Harness {
+    booted_with([&JOURNALIST, &LIBRARIAN]).await
+}
+
+async fn added(harness: &Harness, name: &str, url: &str, kept: Kept) -> String {
+    keeps(url, kept);
+    let id = saved(harness, CREATE, opened(name, url)).await;
+    settled(harness).await;
+    id
+}
+
+async fn saved(harness: &Harness, func: &str, params: Value) -> String {
+    let reply = harness.call(Who::Admin, func, params).await;
+    data(&reply)["id"].as_str().expect("an id").to_owned()
+}
+
+async fn settled(harness: &Harness) {
+    eventually("the queue is empty", async || {
+        let queued = "SELECT id FROM kube_chart_repository WHERE queued_at IS NOT NULL";
+        harness.database().rows(queued).await.is_empty()
+    })
+    .await;
+}
+
+async fn refused(harness: &Harness, func: &str, params: Value) -> (String, String) {
+    let reply = harness.call(Who::Admin, func, params).await;
+    let error = reply
+        .error()
+        .unwrap_or_else(|| panic!("{func} answered {:?}", reply.data()));
+    let said = format!("{error:?}");
+    assert!(!said.contains(PASSWORD), "{said}");
+    match error.fields.as_slice() {
+        [field] => (field.path.clone(), field.key.clone().unwrap_or_default()),
+        _ => (String::new(), error.key.clone()),
+    }
+}
+
+fn at(field: &str, key: &str) -> (String, String) {
+    (
+        field.to_owned(),
+        format!("kube.chart.repository.error.{key}"),
+    )
+}
+
+async fn standing(harness: &Harness) -> Vec<String> {
+    let standing = "SELECT concat_ws('|', name, state, coalesce(error, '-'), charts)
+        FROM kube_chart_repository ORDER BY name";
+    harness.database().rows(standing).await
+}
+
+async fn stored(harness: &Harness) -> Vec<String> {
+    let stored = "SELECT concat_ws('|', name, version, jsonb_array_length(versions))
+        FROM kube_chart ORDER BY name";
+    harness.database().rows(stored).await
+}
+
+#[tokio::test]
+async fn a_repository_is_read_when_it_is_added_and_only_it_is_told_the_password() {
+    let harness = shelved().await;
+    let url = "https://told.example.com/stable";
+    keeps(url, index(&[("shop", &["1.0.0", "1.1.0"])]));
+    let mut given = opened("partner", &format!("{url}/"));
+    given["login"] = json!("ci");
+    given["password"] = json!(PASSWORD);
+    let id = saved(&harness, CREATE, given).await;
+    settled(&harness).await;
+    assert_eq!(standing(&harness).await, ["partner|ready|-|1"]);
+    assert_eq!(stored(&harness).await, ["shop|1.1.0|2"]);
+    let login = Some(("ci".to_owned(), PASSWORD.to_owned()));
+    assert_eq!(asked(url), [Asked { etag: None, login }]);
+
+    let form = harness
+        .call(Who::Admin, GET, json!({ "id": id.as_str() }))
+        .await;
+    let form = data(&form).clone();
+    assert_eq!(
+        form,
+        json!({ "id": id, "name": "partner", "kind": "index", "url": url, "login": "ci",
+                "hasPassword": true })
+    );
+    let mut said = vec![form.to_string(), format!("{:?}", journal())];
+    let http = harness.http().await;
+    for format in ["csv", "json"] {
+        let body = json!({ "func": REPOSITORIES, "format": format });
+        let exported = http.post(Who::Admin, EXPORT, &body).await;
+        assert!(exported.body.contains(url), "{exported:?}");
+        said.push(exported.body);
+    }
+    http.stop().await.expect("the server stops");
+    let sealed = harness
+        .database()
+        .rows("SELECT password_sealed FROM kube_chart_repository")
+        .await
+        .remove(0);
+    for text in said {
+        assert!(!text.contains(PASSWORD), "{text}");
+        assert!(!text.contains(&sealed), "{text}");
+    }
+    assert!(!sealed.contains(PASSWORD));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn what_a_repository_may_not_be_is_said_by_its_field() {
+    let harness = shelved().await;
+    let url = "https://refused.example.com";
+    added(&harness, "known", url, index(&[])).await;
+    let with = |changes: Value| {
+        let mut params = opened("other", "https://other.example.com");
+        for (name, value) in changes.as_object().expect("an object") {
+            params[name] = value.clone();
+        }
+        params
+    };
+    for (changes, expected) in [
+        (
+            json!({ "kind": "oci", "url": "oci://other.example.com/shop" }),
+            at("kind", "oci"),
+        ),
+        (json!({ "name": " " }), at("name", "name")),
+        (json!({ "name": "known" }), at("name", "name_taken")),
+        (
+            json!({ "url": "http://other.example.com" }),
+            at("url", "url"),
+        ),
+        (
+            json!({ "url": "https://ci:key@other.example.com" }),
+            at("url", "url"),
+        ),
+        (json!({ "url": format!("{url}/") }), at("url", "url_taken")),
+        (
+            json!({ "url": "https://closed.example.com" }),
+            at("url", "forbidden"),
+        ),
+        (json!({ "login": "ci" }), at("password", "password")),
+        (json!({ "password": PASSWORD }), at("login", "login")),
+        (
+            json!({ "login": "c:i", "password": PASSWORD }),
+            at("login", "login"),
+        ),
+    ] {
+        let answer = refused(&harness, CREATE, with(changes.clone())).await;
+        assert_eq!(answer, expected, "{changes}");
+    }
+    saved(
+        &harness,
+        CREATE,
+        opened("silent", "https://silent.example.com"),
+    )
+    .await;
+    execute(
+        &harness,
+        "INSERT INTO kube_chart_repository (id, name, kind, url, state, created_at, updated_at)
+         SELECT 'filler-' || n, 'filler-' || n, 'index', 'https://filler.example.com/' || n, 'new', now(), now()
+         FROM generate_series(3, 20) AS n",
+    )
+    .await;
+    assert_eq!(
+        refused(&harness, CREATE, with(json!({}))).await,
+        at("", "full")
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn another_host_takes_the_password_anew_and_another_address_forgets_the_etag() {
+    let harness = shelved().await;
+    let url = "https://moved.example.com/a";
+    keeps(url, index(&[("shop", &["1.0.0"])]));
+    let mut given = opened("moved", url);
+    given["login"] = json!("ci");
+    given["password"] = json!(PASSWORD);
+    let id = saved(&harness, CREATE, given).await;
+    settled(&harness).await;
+    let edited =
+        |name: &str, url: &str| json!({ "id": id, "name": name, "url": url, "login": "ci" });
+
+    saved(&harness, EDIT, edited("renamed", url)).await;
+    settled(&harness).await;
+    assert_eq!(asked(url).len(), 1);
+
+    keeps(url, Kept::Same);
+    saved(&harness, REFRESH, json!({ "id": id })).await;
+    settled(&harness).await;
+    assert_eq!(asked(url)[1].etag.as_deref(), Some(ETAG));
+    assert_eq!(stored(&harness).await, ["shop|1.0.0|1"]);
+
+    for elsewhere in [
+        "https://else.example.com/a",
+        "https://moved.example.com:8443/a",
+    ] {
+        assert_eq!(
+            refused(&harness, EDIT, edited("renamed", elsewhere)).await,
+            at("password", "retype"),
+            "{elsewhere}"
+        );
+    }
+
+    let beside = "https://moved.example.com/b";
+    keeps(beside, index(&[("shop", &["2.0.0"])]));
+    saved(&harness, EDIT, edited("renamed", beside)).await;
+    settled(&harness).await;
+    let login = Some(("ci".to_owned(), PASSWORD.to_owned()));
+    assert_eq!(asked(beside), [Asked { etag: None, login }]);
+    assert_eq!(stored(&harness).await, ["shop|2.0.0|1"]);
+
+    let mut open = edited("renamed", beside);
+    open["login"] = json!("");
+    saved(&harness, EDIT, open).await;
+    settled(&harness).await;
+    let bare = Asked {
+        etag: None,
+        login: None,
+    };
+    assert_eq!(asked(beside)[1], bare);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_new_index_replaces_the_former_charts_and_a_failure_keeps_them() {
+    let harness = shelved().await;
+    let url = "https://replaced.example.com";
+    let id = added(
+        &harness,
+        "replaced",
+        url,
+        index(&[("gone", &["1.0.0"]), ("stays", &["1.0.0"])]),
+    )
+    .await;
+    let kept = "SELECT id FROM kube_chart WHERE name = 'stays'";
+    let known = harness.database().rows(kept).await;
+
+    for (kept, state) in [
+        (Kept::Fault(FileFault::LoginWrong), "login_wrong"),
+        (Kept::Index("just text".to_owned()), "not_index"),
+    ] {
+        keeps(url, kept);
+        saved(&harness, REFRESH, json!({ "id": id })).await;
+        settled(&harness).await;
+        assert_eq!(
+            standing(&harness).await,
+            [format!("replaced|error|{state}|2")]
+        );
+        assert_eq!(stored(&harness).await, ["gone|1.0.0|1", "stays|1.0.0|1"]);
+    }
+
+    keeps(url, index(&[("stays", &["1.0.0", "1.2.0"])]));
+    saved(&harness, REFRESH, json!({ "id": id })).await;
+    settled(&harness).await;
+    assert_eq!(standing(&harness).await, ["replaced|ready|-|1"]);
+    assert_eq!(stored(&harness).await, ["stays|1.2.0|2"]);
+    assert_eq!(harness.database().rows(kept).await, known);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn what_comes_for_a_deleted_or_a_moved_repository_is_not_written() {
+    let harness = shelved().await;
+    let [gone, left, new] =
+        ["gone", "left", "new"].map(|place| format!("https://held.example.com/{place}"));
+    keeps(&gone, Kept::Held(text(&[("gone", &["1.0.0"])])));
+    keeps(&left, Kept::Held(text(&[("left", &["1.0.0"])])));
+    keeps(&new, index(&[("new", &["1.0.0"])]));
+
+    let id = saved(&harness, CREATE, opened("gone", &gone)).await;
+    eventually("the first one is asked", async || asked(&gone).len() == 1).await;
+    let reply = harness
+        .call(Who::Admin, DELETE, json!({ "ids": [id] }))
+        .await;
+    assert_eq!(data(&reply)["deleted"], json!(1));
+    let id = saved(&harness, CREATE, opened("moved", &left)).await;
+    GATE.add_permits(1);
+
+    eventually("the second one is asked", async || asked(&left).len() == 1).await;
+    assert_eq!(stored(&harness).await, Vec::<String>::new());
+    let params = json!({ "id": id, "name": "moved", "url": new });
+    saved(&harness, EDIT, params).await;
+    GATE.add_permits(1);
+    settled(&harness).await;
+    assert_eq!(standing(&harness).await, ["moved|ready|-|1"]);
+    assert_eq!(stored(&harness).await, ["new|1.0.0|1"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn every_hour_the_repositories_read_six_hours_ago_are_read_again() {
+    let harness = shelved().await;
+    let url = "https://hourly.example.com";
+    added(&harness, "hourly", url, index(&[("shop", &["1.0.0"])])).await;
+    for (hours, times) in [(5, 1), (2, 2)] {
+        harness.clock().advance(TimeDelta::hours(hours));
+        run(&harness, JOB).await;
+        settled(&harness).await;
+        assert_eq!(asked(url).len(), times, "after {hours} hours more");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_charts_say_where_they_are_installed_and_which_repository_was_not_read() {
+    let harness = planted(shelved().await).await;
+    execute(
+        &harness,
+        &format!(
+            "INSERT INTO kube_release (id, cluster_id, namespace, name, chart, chart_version, revision, status, seen_at)
+             VALUES ('00000000000000000000000022', '{STAGING}', 'edge', 'edge', 'traefik', '38.0.0', 1, 'deployed', now()),
+                    ('00000000000000000000000023', '{PRODUCTION}', 'shop', 'odd', 'odd', '7.0.0', 1, 'deployed', now())"
+        ),
+    )
+    .await;
+    let charts: &[(&str, &[&str])] = &[
+        ("odd", &["1.0.0"]),
+        ("spare", &["1.0.0"]),
+        ("traefik", &["37.1.0", "38.0.0"]),
+    ];
+    let url = "https://installed.example.com";
+    let id = added(&harness, "traefik", url, index(charts)).await;
+    added(
+        &harness,
+        "partner",
+        "https://denied.example.com",
+        Kept::Fault(FileFault::LoginWrong),
+    )
+    .await;
+
+    let installed = async |scope: Value| {
+        let found = rows(&harness, CHARTS, json!({ "scope": scope })).await;
+        assert_eq!(names(&found), ["odd", "spare", "traefik"]);
+        assert!(found.iter().all(|row| row["repositoryId"] == json!(id)));
+        found
+            .iter()
+            .map(|row| json!([row["installed"], row["installedText"]]))
+            .collect::<Vec<_>>()
+    };
+    let nowhere = json!([null, null]);
+    assert_eq!(
+        installed(json!({ "cluster": PRODUCTION })).await,
+        [
+            json!(["unknown", "7.0.0"]),
+            nowhere.clone(),
+            json!(["outdated", "37.1.0, outdated"]),
+        ]
+    );
+    assert_eq!(
+        installed(json!({ "cluster": STAGING })).await,
+        [
+            nowhere.clone(),
+            nowhere.clone(),
+            json!(["newest", "38.0.0"])
+        ]
+    );
+    assert_eq!(
+        installed(json!({})).await[2],
+        json!(["outdated", "2 releases, 1 outdated"])
+    );
+    let reply = harness.call(Who::Admin, CHARTS, json!({})).await;
+    let footer = data(&reply)["footer"]
+        .as_str()
+        .expect("a footer")
+        .to_owned();
+    assert!(footer.contains("Installed: 2."), "{footer}");
+    assert!(footer.contains("partner: Login not accepted."), "{footer}");
+    let failed = rows(&harness, REPOSITORIES, json!({})).await;
+    assert_eq!(failed[0]["stateText"], json!("Login not accepted"));
+
+    let off = json!({ "ids": ["kube.release"] });
+    data(&harness.call(Who::Admin, "keel.component.off", off).await);
+    assert_eq!(installed(json!({})).await, [&nowhere; 3].map(Value::clone));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_release_names_its_newer_version_when_the_repositories_agree() {
+    let harness = planted(shelved().await).await;
+    let newer = async || {
+        let row = rows(&harness, RELEASES, json!({})).await.remove(0);
+        (row["newVersion"].clone(), row["chartId"].is_string())
+    };
+    assert_eq!(newer().await, (Value::Null, false));
+
+    let first = "https://first.example.com";
+    let id = added(&harness, "first", first, index(&[("traefik", &["37.1.0"])])).await;
+    assert_eq!(newer().await, (json!("Newest"), true));
+
+    keeps(first, index(&[("traefik", &["37.1.0", "38.0.0"])]));
+    saved(&harness, REFRESH, json!({ "id": id })).await;
+    settled(&harness).await;
+    assert_eq!(newer().await, (json!("38.0.0"), true));
+    execute(&harness, "UPDATE kube_release SET managed_by = 'flux'").await;
+    assert_eq!(
+        newer().await,
+        (json!("38.0.0, change the version in Git"), true)
+    );
+
+    let namesake = index(&[("traefik", &["99.0.0"])]);
+    added(
+        &harness,
+        "namesake",
+        "https://namesake.example.com",
+        namesake,
+    )
+    .await;
+    assert_eq!(
+        newer().await,
+        (json!("38.0.0, change the version in Git"), true)
+    );
+    let differs = index(&[("traefik", &["37.1.0", "39.0.0"])]);
+    added(&harness, "second", "https://second.example.com", differs).await;
+    assert_eq!(newer().await, (Value::Null, true));
+
+    let off = json!({ "ids": ["kube.chart"] });
+    data(&harness.call(Who::Admin, "keel.component.off", off).await);
+    assert_eq!(newer().await, (Value::Null, false));
+    harness.finish().await;
+}

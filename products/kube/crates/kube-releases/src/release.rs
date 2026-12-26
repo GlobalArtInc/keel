@@ -1,15 +1,7 @@
-use keel::sdk::schemars::JsonSchema;
 use keel::sdk::sea_orm;
 use keel::sdk::sea_orm::entity::prelude::*;
-use keel::sdk::serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
-#[schemars(
-    crate = "keel::sdk::schemars",
-    rename = "Release",
-    rename_all = "camelCase"
-)]
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "kube_release")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
@@ -22,6 +14,7 @@ pub struct Model {
     pub app_version: Option<String>,
     pub revision: i32,
     pub status: String,
+    pub managed_by: Option<String>,
     pub changed_at: Option<DateTimeUtc>,
     pub seen_at: DateTimeUtc,
 }

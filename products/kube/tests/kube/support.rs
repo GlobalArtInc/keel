@@ -13,7 +13,7 @@ pub(crate) const CREDENTIAL: &str = "sealed-credential-of-production";
 
 static JOURNAL: LazyLock<Arc<Journal>> = LazyLock::new(Arc::default);
 
-static JOURNALIST: ModuleDef = ModuleDef {
+pub(crate) static JOURNALIST: ModuleDef = ModuleDef {
     id: "journalist",
     version: "0.1.0",
     sdk: VERSION,
@@ -50,15 +50,20 @@ pub(crate) async fn boot() -> Harness {
 }
 
 pub(crate) async fn booted(audit: Option<&'static ModuleDef>) -> Harness {
-    let harness = Harness::new()
-        .product(&keel_kube::MANIFEST)
-        .module(&keel_system::cron::MODULE);
-    match audit {
-        Some(audit) => harness.module(audit),
-        None => harness,
-    }
-    .boot()
-    .await
+    booted_with(audit).await
+}
+
+pub(crate) async fn booted_with(modules: impl IntoIterator<Item = &'static ModuleDef>) -> Harness {
+    modules
+        .into_iter()
+        .fold(
+            Harness::new()
+                .product(&keel_kube::MANIFEST)
+                .module(&keel_system::cron::MODULE),
+            |harness, module| harness.module(module),
+        )
+        .boot()
+        .await
 }
 
 pub(crate) fn sealed_token(harness: &Harness, token: &str) -> String {

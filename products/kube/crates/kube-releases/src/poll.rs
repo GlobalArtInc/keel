@@ -11,7 +11,7 @@ use keel::sdk::sea_orm::{
 };
 use keel::sdk::system::Texts;
 use keel::sdk::tokio::time::{Instant, timeout_at};
-use keel_kube_client::{Error, Name, Namespace, ReleaseEntry, Scope};
+use keel_kube_client::{Client, Error, Name, Namespace, ReleaseEntry, Scope};
 use keel_kube_clusters::api::{Clusters, Connected, Lanes, Snapshot, scoped_cluster, snapshots};
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 
@@ -30,6 +30,9 @@ const MISSING: &str = "keel.error.service_missing";
 const UNKNOWN: &str = "unknown";
 const BATCH: usize = 500;
 const PER_CLUSTER: Duration = Duration::from_secs(45);
+const FLUX_WAIT: Duration = Duration::from_secs(10);
+const FLUX_MOST: usize = 5000;
+pub(crate) const FLUX: &str = "flux";
 
 type Place = Option<String>;
 
@@ -72,6 +75,25 @@ struct Listing {
     answered: bool,
     refused: bool,
     charts: Charts,
+    flux: Flux,
+}
+
+#[derive(Default)]
+struct Flux {
+    names: BTreeSet<Key>,
+    is_complete: bool,
+}
+
+impl Flux {
+    fn manager(&self, key: &Key, old: Option<&release::Model>) -> Option<String> {
+        if self.names.contains(key) {
+            Some(FLUX.to_owned())
+        } else if self.is_complete {
+            None
+        } else {
+            old.and_then(|old| old.managed_by.clone())
+        }
+    }
 }
 
 impl Poller {
@@ -238,9 +260,35 @@ impl Attached {
                 }
             }
         }
+        if !listing.found.is_empty() {
+            listing.flux = flux(&client, cluster, scope, until).await;
+        }
         let (wanted, missed) = known.wanted(&latest(&listing.found));
         listing.charts = charts::read(&client, cluster, wanted, missed, until).await;
         listing
+    }
+}
+
+async fn flux(client: &Client, cluster: &str, scope: &Scope, until: Instant) -> Flux {
+    let until = until.min(Instant::now() + FLUX_WAIT);
+    let read = timeout_at(until, client.flux_releases(scope, FLUX_MOST))
+        .await
+        .unwrap_or(Err(Error::Timeout { sent: true }));
+    match read {
+        Ok(found) => Flux {
+            names: found
+                .releases
+                .into_iter()
+                .map(|release| (release.namespace, release.name))
+                .collect(),
+            is_complete: !found.cut,
+        },
+        Err(error) => {
+            if !matches!(error.cause(), Error::Forbidden { .. }) {
+                tracing::warn!(cluster, error = %error, "it was not read which releases Flux manages");
+            }
+            Flux::default()
+        }
     }
 }
 
@@ -378,6 +426,7 @@ async fn store<C: ConnectionTrait>(
             app_version,
             revision: entry.revision,
             status: status.to_owned(),
+            managed_by: listing.flux.manager(&key, old.as_ref()),
             changed_at: entry.created_at,
             seen_at: now,
         };
@@ -409,6 +458,7 @@ async fn store<C: ConnectionTrait>(
                     release::Column::AppVersion,
                     release::Column::Revision,
                     release::Column::Status,
+                    release::Column::ManagedBy,
                     release::Column::ChangedAt,
                     release::Column::SeenAt,
                 ])

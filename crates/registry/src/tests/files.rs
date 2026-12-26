@@ -241,6 +241,27 @@ async fn an_address_is_https_open_and_holds_no_login() {
 }
 
 #[tokio::test]
+async fn an_address_is_judged_without_being_asked() {
+    let fake = Fake::start(|_| plain("index"));
+    let client = Fake::guarded_client(&[&fake]);
+    assert_eq!(client.admits(&at(&fake, "/index.yaml")).await, Ok(()));
+    assert!(fake.seen().is_empty());
+    for (url, fault) in [
+        ("http://charts.example.com/index.yaml", FileFault::Address),
+        (
+            "https://ci:key@charts.example.com/index.yaml",
+            FileFault::Address,
+        ),
+        ("https://localhost/index.yaml", FileFault::Forbidden),
+        ("https://127.0.0.2/index.yaml", FileFault::Forbidden),
+        ("https://169.254.169.254/index.yaml", FileFault::Forbidden),
+        ("https://100.100.100.200/index.yaml", FileFault::Forbidden),
+    ] {
+        assert_eq!(client.admits(url).await, Err(fault), "{url}");
+    }
+}
+
+#[tokio::test]
 async fn a_byte_over_the_limit_is_an_error() {
     let fake = Fake::start(|seen| match seen.target.as_str() {
         "/fits" => plain("0123456789"),

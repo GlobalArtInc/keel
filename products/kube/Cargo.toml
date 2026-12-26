@@ -11,6 +11,7 @@ repository.workspace = true
 
 [dependencies]
 keel = { workspace = true }
+keel-kube-chart-store = { workspace = true }
 keel-kube-clusters = { workspace = true }
 keel-kube-releases = { workspace = true }
 

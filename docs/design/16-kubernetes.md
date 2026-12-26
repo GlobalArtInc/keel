@@ -598,6 +598,44 @@ Whoever can write a Secret in the cluster writes this text, so at most 1 MiB is 
 reads at most 20 charts of a cluster, four at once, and leaves the rest to the next one. A release
 whose chart could not be read is listed without it and is tried again after ten minutes.
 
+The poll also reads the `HelmRelease` objects of Flux, within 10 seconds of its own, and marks the
+releases they manage (`managed_by`). One that deploys to another cluster (`spec.kubeConfig`) is left
+out. When they cannot be read, the former mark stays.
+
+### Chart repositories
+
+Keel keeps a list of chart repositories for the whole installation: at most 20, each with a name, an
+address and, if the repository is closed, a login. A repository is an `index.yaml` over https; the
+kind `oci` is reserved and refused for now. The password is sealed like the other secrets of the
+panel, never returned and not written to the audit. A change of the host or the port asks for it
+again, and a change of the address, the login or the password forgets the ETag.
+
+The address is `https://`, without a login, a query or a fragment. Loopback, link-local and metadata
+addresses are closed, private networks are open. This is judged when the repository is saved and
+again on every download and redirect, by the addresses the name leads to at that moment. A
+repository that does not answer when it is saved is saved, and its state says why it was not read.
+
+Every hour the repositories last read more than 6 hours ago are put into a queue, `queued_at`.
+Adding a repository, changing its address or login and `kube.chart.repository.refresh` put it there
+too. One worker reads the queue, one repository at a time in the whole installation: processes on
+one database share an advisory lock. A download takes at most 60 seconds and 64 MB, and at most
+64 MB come out of a compressed index. Of an index Keel keeps 2000 charts and the newest 1000
+versions of each, 100,000 versions in all, and says when something was left out.
+
+The new charts replace the former ones in one transaction. An error writes a code into `error` and
+leaves the former charts, which the lists then say. What was read for a repository that has meanwhile
+been deleted, or whose address or login has changed, is thrown away. A process that stops in the
+middle leaves the repository in the queue, and the next start reads it.
+
+The text of an index is foreign: names, descriptions and versions are cleaned and cut, a home page is
+kept only if it is https, and none of it reaches an error or the log.
+
+A release is matched by the name of its chart, since Helm does not store where a chart came from.
+Only repositories that hold the installed version count. When they name different newest versions, or
+none holds the installed one, nothing is said. A preview is offered only over a preview. The two
+modules see each other through the traits `Releases` and `Charts` of `kube-clusters`: either works
+without the other, and neither shows what its reader has no right to.
+
 ## 9. Several clusters
 
 All clusters are in one list, and one that does not answer does not hinder the others. A cluster is
@@ -609,18 +647,22 @@ All clusters are in one list, and one that does not answer does not hinder the o
 |-------|--------|-----------|------------|
 | `kube-clusters` | `kube` | `kube.cluster.*`, `kube.workload.*`, `kube.pod.*`, `kube.namespace.*`, `kube.object.*`, `kube.secret.*`, `kube.flux.*`, `kube.autoscaling.*` and `kube.<kind>.list` of every section | `cron` |
 | `kube-releases` | `kube_release` | `kube.release.*` | `kube`, `cron` |
+| `kube-chart-store` | `kube_chart` | `kube.chart.*` | `kube`, `cron` |
 
-`kube-client` is a library without a module. Rows of a cluster go with it (`ON DELETE CASCADE`).
+`kube-client` and `kube-charts`, the reader of an index, are libraries without a module. Rows of a cluster go with it (`ON DELETE CASCADE`).
 
 | Table | Columns that matter |
 |-------|---------------------|
 | `kube_cluster` | unique `name`, `server` (`https://…`), `authority` (PEM), `credential_sealed` (never returned), `access` (`view`, `work`, `full`), `namespaces` (null: all), `state`, `error`, `version`, `nodes`, `nodes_ready`, CPU and memory totals and use, `problems`, `kinds` (ids of the catalog the cluster serves, null: not known), `workloads_read` (where the last poll read all five kinds of workloads: `true` for everywhere, or namespaces, null: nowhere; cleared together with `kinds`), `seen_at` |
 | `kube_cluster_load` | `cluster_id`, `at` (the start of five minutes; unique together), `cpu`, `memory` (0 to 1, null: not known), `cpu_samples`, `memory_samples` |
 | `kube_workload` | `cluster_id`, `namespace`, `kind`, `name` (unique together), `uid`, `ready`, `wanted`, `status`, `image`, `images`, `manager` (`flux`, `argo`), `manager_name`, `image_updater`, `system` (namespaces such as `kube-*`), `changed_at`, `seen_at` |
-| `kube_release` | `cluster_id`, `namespace`, `name` (unique together), `chart`, `chart_version`, `app_version`, `revision`, `status`, `changed_at`, `seen_at` |
+| `kube_release` | `cluster_id`, `namespace`, `name` (unique together), `chart`, `chart_version`, `app_version`, `revision`, `status`, `managed_by` (`flux`, null: nobody known), `changed_at`, `seen_at` |
+| `kube_chart_repository` | unique `name` and `url`, `kind` (`index`, `oci`), `login`, `password_sealed` (never returned), `etag`, `state` (`new`, `ready`, `error`), `error` (a code), `charts`, `is_cut`, `queued_at` (null: not in the queue), `read_at` (the last success) |
+| `kube_chart` | `repository_id`, `name` (unique together), the newest `version`, `app_version`, `description`, `home`, `kube_version`, `deprecated`, `versions` (`version`, `appVersion`, `createdAt`, the newest first), `changed_at` |
 
 The read functions are `kube.cluster.list`, `kube.cluster.options`, `kube.cluster.overview`,
-`kube.cluster.load`, `kube.workload.list` and `kube.release.list`. Lists can be searched, sorted and
+`kube.cluster.load`, `kube.workload.list`, `kube.release.list`, `kube.chart.list` and
+`kube.chart.repository.list`. Lists can be searched, sorted and
 filtered by cluster, namespace, type, state and manager; system namespaces are left out by default,
 and the lists of workloads say how many rows are hidden so. The lists of the sections and
 `kube.namespace.options` read one cluster, the one in `scope.cluster`: a call without it is refused,
@@ -633,11 +675,12 @@ workload list the kind takes. Secrets stand apart from the table: they have func
 
 Permissions, all of level `admin`: `kube.cluster.read` and `.manage`, `kube.workload.read`,
 `.operate`, `.edit` and `.logs`, `kube.object.read`, `.edit` and `.delete`, `kube.secret.read` and
-`.reveal`, `kube.release.read`.
+`.reveal`, `kube.release.read`, `kube.chart.read` and `.manage`.
 
-Two components can be turned off. `kube.cluster` closes everything of this product that names a
+Three components can be turned off. `kube.cluster` closes everything of this product that names a
 cluster: its lists, the pages, the YAML, the logs and the actions on objects of any kind.
-`kube.release` closes the releases and is off whenever the first one is.
+`kube.release` closes the releases, `kube.chart` closes the charts and their repositories and stops
+reading them, and both are off whenever the first one is.
 
 Reading the YAML of a workload takes `kube.workload.edit`, not `.read`: the text holds the values of
 `env`, which the workload page does not show. `kube.object.yaml` takes `kube.object.edit` for the
@@ -652,8 +695,7 @@ cluster as `cluster`. A list keeps to it, and with an id that names no cluster i
 
 A choice says how its cluster is, from what the panel has stored: green with the number of nodes,
 yellow with the number of problems or when the cluster does not answer, red when it refuses or
-fails, grey while it is new. Without the right to read Secrets its menu has no Releases, and so no
-Helm.
+fails, grey while it is new. Without the right to read Secrets its menu has no Releases.
 
 | Branch | Entries |
 |--------|---------|
@@ -664,7 +706,7 @@ Helm.
 | Gateway API | Gateway Classes, Gateways, HTTP Routes, gRPC Routes, TLS Routes, TCP Routes, UDP Routes, Listener Sets, Backend TLS Policies, Reference Grants |
 | Storage | Persistent Volume Claims, Persistent Volumes, Storage Classes |
 | Device Resources | Resource Claims, Resource Claim Templates, Device Classes, Resource Slices |
-| Helm | Releases |
+| Helm | Releases, Charts, Repositories |
 | Flux | Overview, Kustomizations, Helm Releases, Sources, Image Automation, Notifications |
 | Access | Service Accounts, Roles, Cluster Roles, Role Bindings, Cluster Role Bindings |
 
@@ -738,6 +780,7 @@ stale counts as served.
 |----------|-----|
 | creating clusters | a later step, on KeelVM machines: it needs a private network, a stable address, copies of etcd and an upgrade node by node. Making a cluster is easy, answering for its recovery is hard |
 | installing Helm releases | needs another program beside the panel |
+| charts in a registry (`oci`) | reserved in the table, refused by the form for now |
 | a program inside the cluster that connects out, for clusters behind NAT | later; a VPN or a Keel next to the cluster for now |
 | namespaces for customers, with an account of their own | later; the first release is for `admin` |
 | an agent or `kubectl` on a server | the panel speaks to the API itself |

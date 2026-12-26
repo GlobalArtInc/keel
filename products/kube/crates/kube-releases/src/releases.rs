@@ -1,15 +1,24 @@
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::escape_like;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
-use keel_kube_clusters::api::{CLUSTER_PARAM, scoped_cluster};
+use keel::sdk::system::{PermissionCatalogue, Texts};
+use keel_kube_clusters::api::{
+    CLUSTER_PARAM, ChartUse, ChartVerdict, Charts, Newest, scoped_cluster,
+};
 
 use crate::{poll, release};
 
 const READ: &str = "kube.release.read";
+const CHARTS: &str = "kube.chart.list";
+const READ_CHARTS: &str = "kube.chart.read";
+const NEWEST: &str = "kube.release.newest";
+const IN_GIT: &str = "kube.release.in_git";
 const NAMESPACE: &str = "namespace";
 const MAX_OPTIONS: u32 = 100;
+const MANAGERS: [&str; 1] = [poll::FLUX];
 pub(crate) const STATUSES: [(&str, Tone); 9] = [
     ("deployed", Tone::Success),
     ("failed", Tone::Danger),
@@ -22,24 +31,112 @@ pub(crate) const STATUSES: [(&str, Tone); 9] = [
     ("unknown", Tone::Neutral),
 ];
 
-struct Releases;
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "Release",
+    rename_all = "camelCase"
+)]
+struct Listed {
+    id: String,
+    cluster_id: String,
+    namespace: String,
+    name: String,
+    status: String,
+    chart: String,
+    chart_id: Option<String>,
+    version: String,
+    app_version: Option<String>,
+    new_version: Option<String>,
+    managed_by: Option<String>,
+    revision: i32,
+    changed_at: Option<DateTime<Utc>>,
+}
+
+struct Listing;
+
+async fn verdicts(call: &Call<ListQuery>, rows: &[release::Model]) -> Result<Vec<ChartVerdict>> {
+    let unknown = || rows.iter().map(|_| ChartVerdict::default()).collect();
+    let Ok(charts) = call.require::<dyn Charts>() else {
+        return Ok(unknown());
+    };
+    let is_open = call.require::<dyn Components>()?.shown(CHARTS)
+        && call
+            .require::<dyn PermissionCatalogue>()?
+            .holds(call.principal(), READ_CHARTS);
+    if !is_open {
+        return Ok(unknown());
+    }
+    let used: Vec<ChartUse> = rows
+        .iter()
+        .map(|row| ChartUse {
+            chart: row.chart.clone(),
+            version: row.chart_version.clone(),
+        })
+        .collect();
+    charts.verdicts(call.db(), &used).await
+}
+
+fn new_version(
+    newest: Newest,
+    row: &release::Model,
+    words: impl Fn(&str, Value) -> String,
+) -> Option<String> {
+    match newest {
+        Newest::Unknown => None,
+        Newest::Installed => Some(words(NEWEST, json!({}))),
+        Newest::Newer(version) if row.managed_by.as_deref() == Some(poll::FLUX) => {
+            Some(words(IN_GIT, json!({ "version": version })))
+        }
+        Newest::Newer(version) => Some(version),
+    }
+}
 
 #[async_trait]
-impl ListSource for Releases {
-    type Row = release::Model;
+impl ListSource for Listing {
+    type Row = Listed;
 
-    async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<release::Model>> {
+    async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
         let mut select = release::Entity::find();
         if let Some(cluster) = scoped_cluster(&call.params().scope) {
             select = select.filter(release::Column::ClusterId.eq(cluster));
         }
         let page = fetch_page(select, call, spec).await?;
-        Ok(page.notes(poll::notes(call).await?))
+        let verdicts = verdicts(call, &page.data).await?;
+        let texts = call.require::<dyn Texts>()?;
+        let lang = call.principal().lang.as_str();
+        let words = |key: &str, params: Value| {
+            texts
+                .text(lang, key, &params)
+                .unwrap_or_else(|| key.to_owned())
+        };
+        let data = page
+            .data
+            .into_iter()
+            .zip(verdicts)
+            .map(|(row, verdict)| Listed {
+                new_version: new_version(verdict.newest, &row, words),
+                chart_id: verdict.chart_id,
+                id: row.id,
+                cluster_id: row.cluster_id,
+                namespace: row.namespace,
+                name: row.name,
+                status: row.status,
+                chart: row.chart,
+                version: row.chart_version,
+                app_version: row.app_version,
+                managed_by: row.managed_by,
+                revision: row.revision,
+                changed_at: row.changed_at,
+            })
+            .collect();
+        Ok(Page::new(data, page.total).notes(poll::notes(call).await?))
     }
 }
 
 pub(crate) fn list() -> FunctionDef {
-    function::<ListQuery, Page<release::Model>>("kube.release.list")
+    function::<ListQuery, Page<Listed>>("kube.release.list")
         .kind(Kind::List)
         .access(Level::Admin, READ)
         .unowned()
@@ -63,13 +160,19 @@ pub(crate) fn list() -> FunctionDef {
                     .filter_remote("kube.release.namespaces"),
             )
             .column(Column::new("chart", ColumnType::Text).sortable())
-            .column(Column::new("chartVersion", ColumnType::Text))
+            .column(Column::new("version", ColumnType::Text))
+            .column(Column::new("newVersion", ColumnType::Text))
+            .column(
+                Column::new("managedBy", ColumnType::Status)
+                    .map(MANAGERS.map(|manager| (manager, Tone::Neutral)))
+                    .filter_options(MANAGERS),
+            )
             .column(Column::new("revision", ColumnType::Number).sortable())
             .column(Column::new("changedAt", ColumnType::Datetime).sortable())
             .empty("kube.release.empty", None)
-            .invalidate_on(["kube.release.*", "kube.cluster.*"]))
+            .invalidate_on(["kube.release.*", "kube.cluster.*", "kube.chart.*"]))
         .default_sort("name", SortDir::Asc)
-        .source(Releases)
+        .source(Listing)
 }
 
 pub(crate) fn namespaces() -> FunctionDef {

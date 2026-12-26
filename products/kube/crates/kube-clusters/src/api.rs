@@ -9,6 +9,7 @@ use crate::access::{self, Granted, Refused};
 use crate::address::{self, Address};
 use crate::cluster;
 
+pub use crate::helm::{ChartUse, ChartVerdict, Charts, InstalledRelease, Newest, Releases};
 pub use crate::kinds::{OwnColumn, SECTIONS, Section};
 pub use crate::lanes::Lanes;
 pub use crate::object_place::{AddressKind, Gate, ObjectAddress, ObjectRow, Refusal};
@@ -18,6 +19,8 @@ pub use keel_kube_client::{Client, Scope};
 
 pub const CLUSTER_PARAM: &str = "cluster";
 pub const RELEASES_PATH: &str = "kube/resources/helm/releases";
+pub const CHARTS_PATH: &str = "kube/resources/helm/charts";
+pub const REPOSITORIES_PATH: &str = "kube/resources/helm/repositories";
 
 const CONNECTED: &str = "connected";
 

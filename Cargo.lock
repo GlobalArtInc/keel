@@ -2808,6 +2808,7 @@ dependencies = [
  "base64 0.22.1",
  "flate2",
  "keel",
+ "keel-kube-chart-store",
  "keel-kube-clusters",
  "keel-kube-releases",
  "keel-system",
@@ -2816,6 +2817,19 @@ dependencies = [
  "rustls",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "keel-kube-chart-store"
+version = "0.8.0-rc.15"
+dependencies = [
+ "keel",
+ "keel-kube-charts",
+ "keel-kube-clusters",
+ "keel-registry",
+ "keel-system",
+ "tracing",
+ "url",
 ]
 
 [[package]]

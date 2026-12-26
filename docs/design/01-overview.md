@@ -25,7 +25,7 @@ one update. Installing a product means enabling its bundle on that installation
 | KeelDNS        | `dns`        | `dns-zones`, `dns-records`, `dns-templates`                  | `keel-dns-*`                        |
 | KeelPanel      | `panel`      | `hosting-*`, `dns-local`, `dns-peer`                         | `keel-panel-*`                      |
 | KeelContainers | `containers` | `containers-servers`, `containers-core`, `containers-stacks` | `keel-containers-*`                 |
-| KeelKube       | `kube`       | `kube-clusters`, `kube-releases`                             | none: no host access                |
+| KeelKube       | `kube`       | `kube-clusters`, `kube-releases`, `kube-chart-store`         | none: no host access                |
 | KeelBill       | `bill`       | later                                                        | none: no host access                |
 
 KeelContainers is specified in [15-containers.md](15-containers.md) and KeelKube in

@@ -25,6 +25,7 @@ use crate::support::{PRODUCTION, boot, data, execute, kinds, sealed_token};
 
 const CLUSTERS: &str = "kube.cluster.poll";
 const RELEASES: &str = "kube.release.poll";
+const FLUX_RELEASES: &str = "/apis/helm.toolkit.fluxcd.io/v2/helmreleases";
 const RECHECK: &str = "kube.cluster.recheck";
 const TOKEN: &str = "eyJhbGciOiJSUzI1NiJ9.c2VjcmV0LWtleQ.signature_of-the.key";
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -73,6 +74,8 @@ enum Mood {
     NoCharts,
     Upgraded,
     Fleet,
+    Flux,
+    NoFlux,
     Named,
     NamedMore,
     NamedWithoutPods,
@@ -303,6 +306,11 @@ fn answer(path: &str, mood: Mood) -> Answer {
             release("traefik", "1", "superseded"),
             release("traefik", "2", "deployed")
         ])),
+        FLUX_RELEASES if mood == Mood::Flux => list(json!([{
+            "metadata": { "name": "edge", "namespace": "ingress" },
+            "spec": { "releaseName": "traefik" },
+        }])),
+        FLUX_RELEASES if mood == Mood::NoFlux => refused(500),
         path if path.starts_with(RELEASE_SECRETS) => release_secret(&packed_release()),
         _ => Answer::Json(404, json!({ "message": "not found" })),
     }
@@ -441,7 +449,7 @@ async fn seeded_cluster(harness: Harness, state: &str) -> (Harness, Fake) {
     (harness, fake)
 }
 
-async fn run(harness: &Harness, job: &str) {
+pub(crate) async fn run(harness: &Harness, job: &str) {
     let scheduler = harness
         .registry()
         .services()
@@ -463,7 +471,7 @@ async fn run(harness: &Harness, job: &str) {
         .expect("the outcome is read");
 }
 
-async fn eventually<F>(what: &str, mut done: F)
+pub(crate) async fn eventually<F>(what: &str, mut done: F)
 where
     F: AsyncFnMut() -> bool,
 {
@@ -868,6 +876,23 @@ async fn a_release_whose_secret_may_not_be_read_stays_without_a_chart() {
     released(&harness).await;
     assert_eq!(rows(&harness, CHARTS).await, ["traefik|2||"]);
     assert_eq!(rows(&harness, RELEASED).await, ["ingress|traefik|deployed"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_release_of_flux_is_marked_and_a_failed_reading_keeps_the_mark() {
+    let (harness, fake) = connected("connected").await;
+    let managed = "SELECT concat_ws('|', name, coalesce(managed_by, '-')) FROM kube_release";
+    for (mood, marked) in [
+        (Mood::NoFlux, "traefik|-"),
+        (Mood::Flux, "traefik|flux"),
+        (Mood::NoFlux, "traefik|flux"),
+        (Mood::Well, "traefik|-"),
+    ] {
+        fake.becomes(mood);
+        released(&harness).await;
+        assert_eq!(rows(&harness, managed).await, [marked]);
+    }
     harness.finish().await;
 }
 

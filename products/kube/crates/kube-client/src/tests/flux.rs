@@ -202,3 +202,69 @@ async fn the_address_of_a_provider_and_the_path_of_a_receiver_are_never_told() {
         assert!(!format!("{found:?}").contains(KEY));
     }
 }
+
+#[tokio::test]
+async fn a_release_of_flux_is_named_as_helm_stores_it() {
+    let history = |name: &str| json!({ "history": [{ "name": name }, { "name": "former" }] });
+    let items = [
+        (json!({}), json!({}), Some(("shop", "web"))),
+        (
+            json!({ "targetNamespace": "edge" }),
+            json!({}),
+            Some(("shop", "edge-web")),
+        ),
+        (
+            json!({ "releaseName": "front", "storageNamespace": "store", "targetNamespace": "edge" }),
+            json!({}),
+            Some(("store", "front")),
+        ),
+        (
+            json!({ "releaseName": "front" }),
+            json!({ "storageNamespace": "kept", "history": [{ "name": "short" }] }),
+            Some(("kept", "short")),
+        ),
+        (
+            json!({ "releaseName": "front" }),
+            history("web-1"),
+            Some(("shop", "web-1")),
+        ),
+        (
+            json!({ "kubeConfig": { "secretRef": { "name": "far" } } }),
+            json!({}),
+            None,
+        ),
+    ];
+    let expected: Vec<(String, String)> = items
+        .iter()
+        .filter_map(|(_, _, named)| *named)
+        .map(|(namespace, name)| (namespace.to_owned(), name.to_owned()))
+        .collect();
+    let listed: Vec<Value> = items
+        .iter()
+        .map(|(spec, status, _)| object("web", spec, status))
+        .collect();
+    let cluster = Cluster::start(move |seen| {
+        if seen.target.contains("/v2beta2/") {
+            Reply::Json(200, json!({ "items": listed }))
+        } else {
+            Reply::Json(404, json!({ "message": "not found" }))
+        }
+    });
+
+    let found = cluster
+        .client()
+        .flux_releases(&Scope::All, 20)
+        .await
+        .unwrap();
+
+    let found: Vec<(String, String)> = found
+        .releases
+        .into_iter()
+        .map(|release| (release.namespace, release.name))
+        .collect();
+    assert_eq!(found, expected);
+
+    let bare = Cluster::start(|_| Reply::Json(404, json!({ "message": "not found" })));
+    let found = bare.client().flux_releases(&Scope::All, 20).await.unwrap();
+    assert!(found.releases.is_empty() && !found.cut);
+}

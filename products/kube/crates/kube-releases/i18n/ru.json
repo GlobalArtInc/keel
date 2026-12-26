@@ -4,11 +4,13 @@
       "column": {
         "changedAt": "Изменён",
         "chart": "Чарт",
-        "chartVersion": "Версия",
         "clusterId": "Кластер",
+        "managedBy": "Управляет",
         "namespace": "Пространство имён",
+        "newVersion": "Новая версия",
         "revision": "Ревизия",
-        "status": "Состояние"
+        "status": "Состояние",
+        "version": "Версия"
       },
       "component": {
         "releases": "Релизов: {count}",
@@ -20,9 +22,14 @@
       "error": {
         "detached": "Опрос релизов не запущен"
       },
+      "in_git": "{version}, смените версию в Git",
       "list": {
         "title": "Релизы"
       },
+      "managedBy": {
+        "flux": "Flux"
+      },
+      "newest": "Новейшая",
       "note": {
         "secrets": "Keel не видит Secrets в кластерах {clusters}, поэтому релизы там не читает",
         "unread": "Релизы в кластерах {clusters} не читаются, поэтому их состояние неизвестно"

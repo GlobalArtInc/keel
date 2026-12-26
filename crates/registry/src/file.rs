@@ -33,6 +33,17 @@ pub enum Fetched {
 }
 
 impl Client {
+    pub async fn admits(&self, url: &str) -> Result<(), FileFault> {
+        let url = Url::parse(url)
+            .ok()
+            .filter(is_usable)
+            .ok_or(FileFault::Address)?;
+        match timeout(self.limit, self.file_places(&url)).await {
+            Ok(places) => places.map(drop).map_err(FileFault::from),
+            Err(_) => Err(FileFault::Slow),
+        }
+    }
+
     pub async fn file(
         &self,
         url: &str,

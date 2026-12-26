@@ -4,11 +4,13 @@
       "column": {
         "changedAt": "Changed",
         "chart": "Chart",
-        "chartVersion": "Version",
         "clusterId": "Cluster",
+        "managedBy": "Managed by",
         "namespace": "Namespace",
+        "newVersion": "New version",
         "revision": "Revision",
-        "status": "State"
+        "status": "State",
+        "version": "Version"
       },
       "component": {
         "releases": "{count} releases",
@@ -20,9 +22,14 @@
       "error": {
         "detached": "The poll of the releases has not started"
       },
+      "in_git": "{version}, change the version in Git",
       "list": {
         "title": "Releases"
       },
+      "managedBy": {
+        "flux": "Flux"
+      },
+      "newest": "Newest",
       "note": {
         "secrets": "Keel may not see Secrets on {clusters}, so it does not read the releases there",
         "unread": "The releases on {clusters} could not be read, so their state is unknown"

@@ -13,7 +13,11 @@ pub static MANIFEST: ProductManifest = ProductManifest {
         hue: 264,
         chroma: 0.18,
     },
-    modules: &[&keel_kube_clusters::MODULE, &keel_kube_releases::MODULE],
+    modules: &[
+        &keel_kube_clusters::MODULE,
+        &keel_kube_releases::MODULE,
+        &keel_kube_chart_store::MODULE,
+    ],
     companion: true,
     bridges: &[],
     menu: &[MenuGroup {
@@ -54,12 +58,12 @@ mod tests {
     const PLATFORM_FILL: &str = "#3a69e4";
 
     #[test]
-    fn the_bundle_names_its_two_modules_without_host_and_one_group() {
+    fn the_bundle_names_its_three_modules_without_host_and_one_group() {
         assert_eq!(MANIFEST.id, "kube");
         assert!(MANIFEST.companion);
         assert_eq!(
             MANIFEST.module_ids().collect::<Vec<_>>(),
-            ["kube", "kube_release"]
+            ["kube", "kube_release", "kube_chart"]
         );
         assert_eq!(MANIFEST.menu.len(), 1);
         assert_eq!(MANIFEST.menu[0].id, "kube");
