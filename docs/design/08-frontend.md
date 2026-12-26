@@ -765,6 +765,73 @@ view is judged by `/boot.views`: a link to a view that is not listed asks for it
 shows the same refusal, and an open view is checked again when the refetched boot stops or starts
 listing it; unsaved input inside a view is not kept.
 
+#### Beside a list
+
+A list whose descriptor has `ui.detail` and no `ui.layout` (`List::aside`) opens the object of a row
+in a panel over itself. The panel lies over the right part of the working area; the list under it is
+dimmed and does not work, and so are the tabs of a section and the line of the namespaces shown,
+while the menu, the header with its tabs and the right rail stay live. The query parameter
+`selected` holds the key of the chosen row and `_at` the step shown inside the panel. A shell built
+before the panel does not read a `detail` that comes without a `layout` and opens the object as a
+page.
+
+The panel is the place a list is handed through `inject(KeelAside, { optional: true })`. The list
+gives it `KeelAsideRows` with `attach` and calls `open(row, target, label?)` for a link of a row. A
+core screen of a `get` or a `form` descriptor stands beside, and so does a custom view registered
+with `aside: true`; an action, or any other target, gets a tab named `label`. `open` answers `false`
+only when the person chose "Stay". The arrows of the header walk the rows: `has` answers without a
+request, `beside` may load another page, and `null` from it keeps the row and turns that arrow off
+until the row changes. When the walk ends without a new row, on "Stay" for one, the list goes back
+to the page it was on. A screen inside the panel may say what it shows with `about(name, kind)`: the
+header then shows the kind, and the region, the announcement and the crumb take the name, until the
+row or the step changes.
+
+The address has `_at`, `function?params`, when the panel shows something else than the row gives by
+default. When `ui.detail.params` name a field of the row the address always has it, so a reload or a
+link needs no list; without it the panel waits for the list and drops `selected` when the row is not
+there. `_at` is external input: a name that is not a function, more than 2048 characters, a screen
+that does not exist, is not open to the person or cannot stand beside, or a blank param taken from
+the row drops `selected` and `_at`. Neither of the two is a param of a function, a part of the id of
+a tab, or a reason to take a kept screen for another one.
+
+Inside the panel `KeelNavigation` is its own. `screen` and `object` to a screen that stands beside
+are a step, anything else is a tab. `leave` goes a step back or closes. `replace` changes the
+current step without a history entry, and closes the panel and opens a tab when the target cannot
+stand beside. These calls from a content the panel no longer shows do nothing. A screen may move
+between its own tabs by the fragment with no `state`: the panel puts its own back.
+
+Opening and stepping push a history entry, another row replaces it, so Back closes the panel from
+the first level and returns from a step. The cross unwinds the entries the panel pushed, and
+replaces the address of a panel opened by a link. The path of steps and the full width live in
+`history.state`: a reload keeps them and a link does not carry them. The screen of a list without
+unsaved input is not kept over another tab of the workspace: coming back finds `_at`, without the
+path of steps and the full width.
+
+While the panel lives the list is neither made nor loaded again, and it is `inert` under the veil.
+Another row, a step, a step back, the cross, Escape, a click on the veil, "open in a tab", the
+browser's Back, the menu entry of the list and other namespaces in the menu ask the question of
+unsaved input, once. Another tab of the workspace asks nothing and keeps the screen with the panel.
+Another row makes the content anew, 250 ms after the last turn, and closing destroys it. Other
+namespaces close the panel as another cluster does; after "Stay" the menu keeps the old choice.
+
+The panel takes 53% of the working area, from 560 to 880 px. Its edge is a separator that the mouse
+drags and the arrow keys move, and Home and End take to its narrowest and widest; it keeps the panel
+at 480 px or more and 440 px of the list in sight, and a double click gives the usual width back. The
+chosen share of the area is one for every panel of a person, in other tabs of the browser too, and is
+stored under `keel.aside.v1.<principal>` as `{ "share": 0.53 }`; anything else there means the usual
+width.
+"Full width", and `KeelAside.widen()`, give the panel the whole area with a link back to the list in
+its header, and do not make the content anew. A working area under 1010 px is taken whole in the same
+way, with nothing to drag; the area is measured, not the window.
+
+Opening moves the focus into the panel and closing gives it back to the row with
+`KeelAsideRows.focus`, unless the person has put it elsewhere. Escape belongs first to a field, a
+menu or a dialog inside, and closes the panel only when none of them has taken it. The panel is a
+region named by the label of the step and the title of the screen, or by the title alone, and says
+once that it has opened when the screen is named. Its header shows the same title, with the icon of
+the menu entry of the list, until there are steps. It appears with a short movement, which
+`prefers-reduced-motion` turns off.
+
 ### `/log`, `/diff` and `/terminal`
 
 Three widgets that know nothing about a product. Containers, Kubernetes and the console of a virtual
@@ -865,8 +932,9 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   to the platform key.
 - The workspace of open pages is `KeelWorkspace` over `PhxTabsService`, the source of truth of the
   tab strip (`phx-tab-bar`). Every `NavigationEnd` on `/f/:func` opens or activates a tab whose id
-  is the path and the query parameters sorted by key, without `selected` (that is the master-detail
-  choice, not another page); the full last URL, `selected` included, is the tab's `url`. The root
+  is the path and the query parameters sorted by key, without `selected` and `_at` (the choice of a
+  row and the step beside it, not another page); the full last URL, both included, is the tab's
+  `url`. The root
   `/` with widgets is a pinned `home` tab, and the login, logout and unknown routes, the modals and
   the drawers create none. A tab is titled by its menu entry; a function of a menu section, a tab of
   it, an entry at any depth of its own menu or the `all` list of its switcher, lives in one workspace

@@ -13,4 +13,5 @@ export abstract class KeelAside {
   abstract open(row: string, target: ScreenTarget, label?: string): Promise<boolean>;
   abstract attach(rows: KeelAsideRows): () => void;
   widen?(): void;
+  about?(name: string, kind: string): void;
 }

@@ -79,6 +79,18 @@
       "retry": "Retry",
       "save": "Save"
     },
+    "aside": {
+      "back": "Back",
+      "close": "Close",
+      "narrow": "Usual width",
+      "next": "Next row",
+      "open_tab": "Open in a tab",
+      "opened": "Opened: {name}",
+      "previous": "Previous row",
+      "region": "Details",
+      "resize": "Panel width",
+      "widen": "Full width"
+    },
     "brand": "Keel",
     "check": {
       "caa": "Enter the flags, the tag and the quoted value, as in 0 issue \"example.org\"",
