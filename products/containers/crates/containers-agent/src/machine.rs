@@ -17,6 +17,9 @@ const LISTENERS: [(&str, Protocol, &str, bool); 4] = [
     ("udp6", Protocol::Udp, "07", false),
 ];
 const NO_TABLE: &str = "No such file or directory";
+const RESTARTS_OF_PODMAN: &str = "podman-restart.service";
+const NO_UNIT: &str =
+    "Failed to get unit file state for podman-restart.service: No such file or directory";
 
 #[derive(Clone, Debug)]
 pub struct Machine {
@@ -103,6 +106,20 @@ impl System for Machine {
         let args = ["is-active", unit_of(engine)];
         let answer = self.programs.run(Program::Systemctl, &args, None)?;
         Ok(matches!(answer.out.trim(), "active" | "reloading"))
+    }
+
+    fn restarts_at_boot(&self) -> Result<bool, String> {
+        let args = ["is-enabled", RESTARTS_OF_PODMAN];
+        let answer = self.programs.run(Program::Systemctl, &args, None)?;
+        match answer.out.trim() {
+            "enabled" => Ok(true),
+            "disabled" | "enabled-runtime" | "masked" | "not-found" => Ok(false),
+            "" if answer.err.contains(NO_UNIT) => Ok(false),
+            said => Err(format!(
+                "systemctl says about {RESTARTS_OF_PODMAN}: {said} {}",
+                answer.err.trim()
+            )),
+        }
     }
 
     fn is_going_down(&self, engine: Kind) -> Result<bool, String> {

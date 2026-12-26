@@ -7,14 +7,17 @@ use keel::sdk::system::Texts;
 use crate::actions::{REMOVE, RESTART, REVERT, START, STOP, UPDATE};
 use crate::api::Projects;
 use crate::busy::{Busy, of_container};
+use crate::create::CREATE;
 use crate::entity::{Reasons, container};
 use crate::offers::{self, Offers};
+use crate::page;
 use crate::text::{notes, on_row, removing, say};
 
 const LIST: &str = "containers.container.list";
-const READ: &str = "containers.container.read";
+pub(crate) const READ: &str = "containers.container.read";
 const SERVERS: &str = "containers.server.options";
 const FOREIGN_NOTE: &str = "containers.container.foreign";
+const COUNTING: &str = "…";
 
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -73,14 +76,7 @@ impl ListSource for Containers {
                 can_update: may.update,
                 can_revert: may.revert,
                 note: note(&row, texts.as_ref(), lang),
-                cpu: row.cpu.map(|cpu| {
-                    say(
-                        texts.as_ref(),
-                        lang,
-                        "containers.container.percent",
-                        json!({ "value": format!("{cpu:.0}") }),
-                    )
-                }),
+                cpu: load(&row, texts.as_ref(), lang),
                 id: row.id,
                 name: row.name,
                 status: row.status,
@@ -103,7 +99,16 @@ impl ListSource for Containers {
     }
 }
 
-fn note(row: &container::Model, texts: &dyn Texts, lang: &str) -> Option<String> {
+fn load(row: &container::Model, texts: &dyn Texts, lang: &str) -> Option<String> {
+    let Some(cpu) = row.cpu else {
+        let is_counting = row.running && row.memory_used.is_some();
+        return is_counting.then(|| COUNTING.to_owned());
+    };
+    let value = json!({ "value": format!("{cpu:.0}") });
+    Some(say(texts, lang, "containers.container.percent", value))
+}
+
+pub(crate) fn note(row: &container::Model, texts: &dyn Texts, lang: &str) -> Option<String> {
     let spoken = |reasons: &Reasons| {
         let told: Vec<String> = reasons
             .0
@@ -136,7 +141,12 @@ pub(crate) fn list() -> FunctionDef {
         .unowned()
         .ui(List::new("containers.container.list.title")
             .search(["name", "image", "project"])
-            .column(Column::new("name", ColumnType::Text).sortable().primary())
+            .column(
+                Column::new("name", ColumnType::Link)
+                    .to(page::GET, [("id", "$id")])
+                    .sortable()
+                    .primary(),
+            )
             .column(
                 Column::new("status", ColumnType::Status)
                     .map([
@@ -178,6 +188,11 @@ pub(crate) fn list() -> FunctionDef {
                     .sortable(),
             )
             .column(Column::new("updateTag", ColumnType::Tag).sortable())
+            .action(
+                Action::new("create", ActionRole::New)
+                    .screen(CREATE)
+                    .icon("plus"),
+            )
             .action(on_row("start", START, "play", "!canStart"))
             .action(on_row("stop", STOP, "power", "!canStop").confirm())
             .action(on_row("restart", RESTART, "rotate-cw", "!canRestart").confirm())
@@ -188,7 +203,7 @@ pub(crate) fn list() -> FunctionDef {
                     .confirm_with(removing("name", false)),
             )
             .row_actions(["restart", "start", "stop", "update", "revert", "remove"])
-            .empty("containers.container.empty", None)
+            .empty("containers.container.empty", Some("create"))
             .invalidate_on(["containers.container.*"]))
         .default_sort("name", SortDir::Asc)
         .source(Containers)

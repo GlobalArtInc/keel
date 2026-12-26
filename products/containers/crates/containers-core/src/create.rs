@@ -1,0 +1,476 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::{IpAddr, Ipv4Addr};
+use std::num::NonZeroU16;
+
+use keel::prelude::*;
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use keel::sdk::serde_json;
+use keel::sdk::system::SecretCipher;
+use keel_containers_rules::names::{
+    AdoptedName, ContainerPath, ImageRef, Name, TEXT_LIMIT, Text, VariableName,
+};
+use keel_containers_rules::policy::RESERVED_NETWORKS;
+use keel_containers_rules::ports::{Port, Protocol, is_closed};
+use keel_containers_rules::spec::{Image, Network, Restart, Spec, Variable, VolumeMount};
+use keel_containers_servers::api::Servers;
+
+use crate::actions::{
+    ERROR_NETWORK_ID, ERROR_NETWORK_NAME, ERROR_REFERENCE, ERROR_SERVER, ERROR_VOLUME_NAME, MANAGE,
+    NAME_MAX, REFERENCE_MAX, local, whole,
+};
+use crate::busy::{Busy, IN_PROGRESS, of_network, of_new, of_volume};
+use crate::entity::{container, network, operation as orders, volume};
+use crate::network::OPTIONS as NETWORKS;
+use crate::operation::{self, Accepted, Order, State};
+use crate::ops;
+
+pub(crate) const CREATE: &str = "containers.container.create";
+const ERROR_NAME: &str = "containers.container.error.name";
+const ERROR_TAKEN: &str = "containers.container.error.taken";
+const ERROR_VARIABLE: &str = "containers.container.error.variable";
+const ERROR_VALUE: &str = "containers.container.error.value";
+const ERROR_REPEATED: &str = "containers.container.error.repeated";
+const ERROR_TARGET: &str = "containers.container.error.target";
+const ERROR_PORT_INSIDE: &str = "containers.container.error.port_inside";
+const ERROR_NETWORK_FOREIGN: &str = "containers.container.error.network_foreign";
+const ERROR_NAME_RESERVED: &str = "containers.container.error.name_reserved";
+const ERROR_TOO_MANY: &str = "containers.container.error.too_many";
+const PORT_CLOSED: &str = "containers.refusal.port_closed";
+const TARGET_TWICE: &str = "containers.refusal.target_twice";
+const SECRETS: &str = "secrets";
+const NUMBER_MAX: usize = 256;
+const PATH_MAX: usize = 1024;
+const VARIABLE_MAX: usize = 128;
+const ABOVE_CLOSED: u16 = 8000;
+const MIB: u64 = 1 << 20;
+const MEMORY_MIN: u64 = 6;
+const MEMORY_MAX: u64 = 1 << 24;
+const CPU_MIN: f64 = 0.01;
+const CPU_MAX: f64 = 1024.0;
+const MILLIS: f64 = 1000.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "kebab-case")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ContainersRestartWhen",
+    rename_all = "kebab-case"
+)]
+enum RestartWhen {
+    #[default]
+    Always,
+    OnFailure,
+    No,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
+#[schemars(crate = "keel::sdk::schemars", rename = "ContainersNewVariable")]
+struct NewVariable {
+    #[schemars(length(min = 1, max = VARIABLE_MAX))]
+    name: String,
+    #[serde(default)]
+    #[schemars(length(max = TEXT_LIMIT), extend("x-keel" = json!({ "secret": true })))]
+    value: String,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
+#[schemars(crate = "keel::sdk::schemars", rename = "ContainersNewSecret")]
+struct NewSecret {
+    #[schemars(length(min = 1, max = VARIABLE_MAX))]
+    name: String,
+    #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password" }), "maxLength" = TEXT_LIMIT))]
+    value: Secret,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(
+    crate = "keel::sdk::serde",
+    rename_all = "camelCase",
+    deny_unknown_fields
+)]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ContainersNewMount",
+    rename_all = "camelCase"
+)]
+struct NewMount {
+    #[schemars(length(min = 1, max = NAME_MAX))]
+    name: String,
+    #[schemars(length(min = 1, max = PATH_MAX))]
+    target: String,
+    #[serde(default)]
+    read_only: bool,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(
+    crate = "keel::sdk::serde",
+    rename_all = "camelCase",
+    deny_unknown_fields
+)]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ContainersContainerCreate",
+    rename_all = "camelCase"
+)]
+struct NewContainer {
+    #[schemars(length(min = 1, max = REFERENCE_MAX), extend("x-ui" = json!({ "help": "containers.image.hint.reference" })))]
+    image: String,
+    #[schemars(length(min = 1, max = NAME_MAX), extend("x-ui" = json!({ "help": "containers.container.hint.name" })))]
+    name: String,
+    #[serde(default)]
+    #[schemars(length(min = 1, max = NAME_MAX), extend("x-keel" = json!({ "options": NETWORKS }), "x-ui" = json!({ "help": "containers.container.hint.network" })))]
+    network: Option<String>,
+    #[serde(default)]
+    #[schemars(range(min = 1, max = 65_535), extend("x-ui" = json!({ "unlimited": false, "help": "containers.container.hint.port" })))]
+    port: Option<u16>,
+    #[serde(default)]
+    #[schemars(range(min = 1024, max = 65_535), extend("x-ui" = json!({ "unlimited": false, "help": "containers.container.hint.server_port" })))]
+    server_port: Option<u16>,
+    #[serde(default)]
+    #[schemars(length(max = NUMBER_MAX), extend("x-ui" = json!({ "control": "list", "help": "containers.container.hint.variables" })))]
+    variables: Vec<NewVariable>,
+    #[serde(default)]
+    #[schemars(length(max = NUMBER_MAX), extend("x-ui" = json!({ "control": "list", "help": "containers.container.hint.secrets" })))]
+    secrets: Vec<NewSecret>,
+    #[serde(default)]
+    #[schemars(length(max = NUMBER_MAX), extend("x-ui" = json!({ "control": "list", "help": "containers.container.hint.volumes" })))]
+    volumes: Vec<NewMount>,
+    #[serde(default)]
+    #[schemars(range(min = MEMORY_MIN, max = MEMORY_MAX), extend("x-ui" = json!({ "help": "containers.container.hint.memory" })))]
+    memory: Option<u64>,
+    #[serde(default)]
+    #[schemars(range(min = CPU_MIN, max = CPU_MAX), extend("x-ui" = json!({ "help": "containers.container.hint.cpu" })))]
+    cpu: Option<f64>,
+    #[serde(default)]
+    restart: RestartWhen,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct Fresh {
+    pub(crate) op: String,
+    pub(crate) name: Name,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct Creation {
+    pub(crate) pull: String,
+    pub(crate) volumes: Vec<Fresh>,
+    pub(crate) network: Option<Fresh>,
+    pub(crate) spec: Spec,
+}
+
+pub(crate) fn create() -> FunctionDef {
+    function::<NewContainer, Accepted>(CREATE)
+        .kind(Kind::Form)
+        .access(Level::Admin, MANAGE)
+        .unowned()
+        .ui(Form::new("containers.container.create.title")
+            .submit("containers.container.create.submit")
+            .page("container", ["image", "name"])
+            .page("access", ["network", "port", "serverPort"])
+            .page("settings", ["variables", "secrets"])
+            .page("files", ["volumes"])
+            .page("limits", ["memory", "cpu", "restart"])
+            .field("serverPort")
+            .show_if("port"))
+        .audit_result()
+        .handler(|call: Call<NewContainer>| async move {
+            let mut spec = described(call.params())?;
+            let values = values(call.params())?;
+            let server = local(&call).await?;
+            let tx = call.tx()?;
+            if !call.require::<dyn Servers>()?.lock(tx, &server.id).await? {
+                return Err(KeelError::not_found(ERROR_SERVER));
+            }
+            let busy = Busy::now(&call).await?;
+            let object = of_new(spec.name.as_str());
+            if busy.holds(&server.id, &object) || is_taken(tx, &server.id, &spec.name).await? {
+                return Err(KeelError::conflict(ERROR_TAKEN)
+                    .field("name")
+                    .param("name", spec.name.as_str()));
+            }
+            let volumes = missing(tx, &server.id, &busy, &spec.volumes).await?;
+            let chosen = call.params().network.as_deref();
+            let (joined, network) = joined(tx, &server.id, &busy, chosen, &spec.name).await?;
+            spec.networks = vec![Network {
+                name: joined,
+                aliases: Vec::new(),
+            }];
+            let sealed = call
+                .require::<dyn SecretCipher>()?
+                .seal(&serde_json::to_vec(&values)?)?;
+            let creation = Creation {
+                pull: Id::generate().to_string(),
+                volumes,
+                network,
+                spec,
+            };
+            operation::start_with(
+                &call,
+                Order {
+                    server,
+                    function: CREATE,
+                    objects: vec![object],
+                    name: creation.spec.name.to_string(),
+                    op: ops::CREATE,
+                    args: serde_json::to_value(&creation)?,
+                },
+                Some(sealed),
+            )
+            .await
+        })
+}
+
+pub(crate) fn opened(cipher: &dyn SecretCipher, sealed: Option<&str>) -> Option<Vec<Variable>> {
+    let plain = cipher.open(sealed?).ok()?;
+    serde_json::from_slice(&plain).ok()
+}
+
+async fn is_taken(tx: &Db, server: &str, name: &Name) -> Result<bool> {
+    let row = container::Entity::find()
+        .filter(container::Column::ServerId.eq(server))
+        .filter(container::Column::Name.eq(name.as_str()))
+        .one(tx)
+        .await?;
+    if row.is_some() {
+        return Ok(true);
+    }
+    let polled = network::Entity::find()
+        .filter(network::Column::ServerId.eq(server))
+        .order_by_desc(network::Column::SeenAt)
+        .one(tx)
+        .await?;
+    let Some(polled) = polled else {
+        return Ok(false);
+    };
+    let ended = [State::Done, State::Failed, State::Lost].map(State::as_str);
+    let unseen = orders::Entity::find()
+        .filter(orders::Column::ServerId.eq(server))
+        .filter(orders::Column::Function.eq(CREATE))
+        .filter(orders::Column::Name.eq(name.as_str()))
+        .filter(orders::Column::State.is_in(ended))
+        .filter(orders::Column::UpdatedAt.gt(polled.seen_at))
+        .one(tx)
+        .await?;
+    Ok(unseen.is_some())
+}
+
+async fn missing(tx: &Db, server: &str, busy: &Busy, wanted: &[VolumeMount]) -> Result<Vec<Fresh>> {
+    let known: BTreeSet<String> = volume::Entity::find()
+        .filter(volume::Column::ServerId.eq(server))
+        .filter(volume::Column::Name.is_in(wanted.iter().map(|one| one.name.as_str())))
+        .all(tx)
+        .await?
+        .into_iter()
+        .map(|row| row.name)
+        .collect();
+    let mut fresh = BTreeMap::new();
+    for (place, mount) in wanted.iter().enumerate() {
+        let name = mount.name.as_str();
+        let field = format!("volumes[{place}].name");
+        if busy.holds(server, &of_volume(name)) {
+            return Err(KeelError::conflict(IN_PROGRESS).field(field));
+        }
+        if !known.contains(name) {
+            let name = Name::new(name)
+                .map_err(|_| KeelError::validation(ERROR_VOLUME_NAME).field(field))?;
+            fresh.insert(name, Id::generate().to_string());
+        }
+    }
+    Ok(fresh
+        .into_iter()
+        .map(|(name, op)| Fresh { op, name })
+        .collect())
+}
+
+async fn joined(
+    tx: &Db,
+    server: &str,
+    busy: &Busy,
+    chosen: Option<&str>,
+    container: &Name,
+) -> Result<(Name, Option<Fresh>)> {
+    let on_field = |error: KeelError| error.field("network");
+    let name = match chosen {
+        None if RESERVED_NETWORKS.contains(&container.as_str()) => {
+            return Err(KeelError::validation(ERROR_NAME_RESERVED)
+                .field("name")
+                .param("name", container.as_str()));
+        }
+        None => container.clone(),
+        Some(id) => {
+            let row = network::Entity::find_by_id(id)
+                .filter(network::Column::ServerId.eq(server))
+                .filter(network::Column::Own.eq(true))
+                .one(tx)
+                .await?
+                .ok_or_else(|| on_field(KeelError::validation(ERROR_NETWORK_ID)))?;
+            Name::new(&row.name).map_err(|_| on_field(KeelError::validation(ERROR_NETWORK_NAME)))?
+        }
+    };
+    if busy.holds(server, &of_network(name.as_str())) {
+        return Err(on_field(KeelError::conflict(IN_PROGRESS)));
+    }
+    let known = network::Entity::find()
+        .filter(network::Column::ServerId.eq(server))
+        .filter(network::Column::Name.eq(name.as_str()))
+        .all(tx)
+        .await?;
+    if known.iter().any(|row| !row.own) {
+        let error = KeelError::conflict(ERROR_NETWORK_FOREIGN);
+        return Err(on_field(error).param("name", name.as_str()));
+    }
+    let fresh = known.is_empty().then(|| Fresh {
+        op: Id::generate().to_string(),
+        name: name.clone(),
+    });
+    Ok((name, fresh))
+}
+
+fn described(asked: &NewContainer) -> Result<Spec> {
+    let reference = ImageRef::new(whole(&asked.image))
+        .map_err(|_| KeelError::validation(ERROR_REFERENCE).field("image"))?;
+    let name = Name::new(asked.name.trim())
+        .map_err(|_| KeelError::validation(ERROR_NAME).field("name"))?;
+    Ok(Spec {
+        name,
+        image: Image {
+            reference,
+            digest: None,
+        },
+        entrypoint: Vec::new(),
+        command: Vec::new(),
+        variables: Vec::new(),
+        secrets: Vec::new(),
+        files: Vec::new(),
+        volumes: mounts(&asked.volumes)?,
+        folders: Vec::new(),
+        tmpfs: Vec::new(),
+        ports: ports(asked)?,
+        networks: Vec::new(),
+        memory: asked.memory.map(|memory| memory.saturating_mul(MIB)),
+        cpu_millis: asked.cpu.map(|cpu| (cpu * MILLIS).round() as u32),
+        processes: None,
+        user: None,
+        working_dir: None,
+        hostname: None,
+        health: None,
+        init: false,
+        read_only: false,
+        stop_grace_period: None,
+        restart: match asked.restart {
+            RestartWhen::Always => Restart::Always,
+            RestartWhen::OnFailure => Restart::OnFailure,
+            RestartWhen::No => Restart::No,
+        },
+        capabilities: Vec::new(),
+        cap_drop: Vec::new(),
+        shm_size: None,
+        ulimits: Vec::new(),
+        labels: Vec::new(),
+    })
+}
+
+fn ports(asked: &NewContainer) -> Result<Vec<Port>> {
+    let Some(inside) = asked.port else {
+        return if asked.server_port.is_some() {
+            Err(no_port())
+        } else {
+            Ok(Vec::new())
+        };
+    };
+    let server = asked.server_port.unwrap_or_else(|| usual_port(inside));
+    if is_closed(server) {
+        return Err(KeelError::validation(PORT_CLOSED).field("serverPort"));
+    }
+    Ok(vec![Port {
+        address: Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        server_port: NonZeroU16::new(server).ok_or_else(no_port)?,
+        container_port: NonZeroU16::new(inside).ok_or_else(no_port)?,
+        protocol: Protocol::Tcp,
+    }])
+}
+
+fn no_port() -> KeelError {
+    KeelError::validation(ERROR_PORT_INSIDE).field("port")
+}
+
+fn usual_port(inside: u16) -> u16 {
+    if is_closed(inside) {
+        inside + ABOVE_CLOSED
+    } else {
+        inside
+    }
+}
+
+fn mounts(asked: &[NewMount]) -> Result<Vec<VolumeMount>> {
+    let mut targets = BTreeSet::new();
+    let mut mounts = Vec::new();
+    for (place, one) in asked.iter().enumerate() {
+        let field = |part: &str| format!("volumes[{place}].{part}");
+        let name = AdoptedName::new(one.name.trim())
+            .map_err(|_| KeelError::validation(ERROR_VOLUME_NAME).field(field("name")))?;
+        let target = ContainerPath::new(one.target.trim())
+            .map_err(|_| KeelError::validation(ERROR_TARGET).field(field("target")))?;
+        if !targets.insert(target.clone()) {
+            return Err(KeelError::validation(TARGET_TWICE)
+                .field(field("target"))
+                .param("target", target.as_str()));
+        }
+        mounts.push(VolumeMount {
+            name,
+            target,
+            read_only: one.read_only,
+        });
+    }
+    Ok(mounts)
+}
+
+fn values(asked: &NewContainer) -> Result<Vec<Variable>> {
+    if asked.variables.len() + asked.secrets.len() > NUMBER_MAX {
+        return Err(KeelError::validation(ERROR_TOO_MANY)
+            .field(SECRETS)
+            .param("most", NUMBER_MAX));
+    }
+    let open = asked.variables.iter().enumerate();
+    let open = open.map(|(place, one)| ("variables", place, &one.name, one.value.as_str()));
+    let hidden = asked.secrets.iter().enumerate();
+    let hidden = hidden.map(|(place, one)| (SECRETS, place, &one.name, one.value.expose()));
+    let mut names = BTreeSet::new();
+    let mut values = Vec::new();
+    for (list, place, name, value) in open.chain(hidden) {
+        let field = |part: &str| format!("{list}[{place}].{part}");
+        let name = VariableName::new(name.trim())
+            .map_err(|_| KeelError::validation(ERROR_VARIABLE).field(field("name")))?;
+        let value = Text::new(value)
+            .map_err(|_| KeelError::validation(ERROR_VALUE).field(field("value")))?;
+        if !names.insert(name.clone()) {
+            return Err(KeelError::validation(ERROR_REPEATED)
+                .field(field("name"))
+                .param("name", name.as_str()));
+        }
+        values.push(Variable {
+            name,
+            value,
+            secret: list == SECRETS,
+        });
+    }
+    Ok(values)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_closed_port_gets_a_number_eight_thousand_above_it() {
+        for (inside, expected) in [(80, 8080), (443, 8443), (1024, 1024), (5432, 13_432)] {
+            assert_eq!(usual_port(inside), expected);
+        }
+    }
+}

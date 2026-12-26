@@ -19,7 +19,7 @@ use crate::error::Error;
 use crate::look::{Look, Watched};
 use crate::operations::Failure;
 use crate::refused::Refused;
-use crate::server::{Held, Server};
+use crate::server::{ENGINE_STOPPED, Held, Server};
 use crate::store::Entry;
 use crate::stored;
 
@@ -29,6 +29,7 @@ const BOOT: &str = "proc/sys/kernel/random/boot_id";
 pub(crate) const PASS: Duration = Duration::from_secs(30);
 pub(crate) const AGAIN: Duration = Duration::from_secs(5);
 const GAP: Duration = Duration::from_secs(1);
+const RISING: Duration = Duration::from_secs(2 * 60);
 const PAUSES: [Duration; 5] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
@@ -198,7 +199,11 @@ impl Keeper {
                 None
             }
             Err(refused) => {
-                tracing::warn!(%refused, "no container is started");
+                if is_rising(&refused, self.passed()) {
+                    tracing::info!(%refused, "no container is started yet, the engine is still coming up");
+                } else {
+                    tracing::warn!(%refused, "no container is started");
+                }
                 (!refused.is_passing()).then(|| refused.failure())
             }
         };
@@ -542,6 +547,10 @@ pub(crate) fn pause_after(failures: usize) -> Duration {
     PAUSES[place]
 }
 
+pub(crate) fn is_rising(refused: &Refused, passed: Duration) -> bool {
+    passed < RISING && refused.key() == ENGINE_STOPPED
+}
+
 fn of_the_server(failure: Failure) -> Problem {
     Problem {
         container: None,
@@ -608,5 +617,20 @@ fn matters(event: &EngineEvent) -> bool {
     match event {
         EngineEvent::Opened | EngineEvent::Skipped => true,
         EngineEvent::Container(event) => event.action == ContainerAction::Die,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stopped_engine_is_no_alarm_only_in_the_first_two_minutes() {
+        let stopped = Refused::new(ENGINE_STOPPED);
+        assert!(is_rising(&stopped, Duration::ZERO));
+        assert!(is_rising(&stopped, RISING - Duration::from_secs(1)));
+        assert!(!is_rising(&stopped, RISING));
+        let absent = Refused::new("containers.failed.no_engine");
+        assert!(!is_rising(&absent, Duration::ZERO));
     }
 }

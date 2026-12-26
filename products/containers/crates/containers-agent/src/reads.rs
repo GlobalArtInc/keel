@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 
-use keel_containers_engine::{Stats, Usage};
+use keel_containers_engine::{Kind as EngineKind, Stats, Usage};
 use keel_containers_rules::gate::{self, EngineOperation, Operation as Wanted};
 use keel_containers_rules::images::label_is_open;
 use keel_containers_rules::kind::{Kind, Reason};
 use keel_containers_rules::names::{AdoptedName, ContainerId, Digest, ImageRef, OperationId};
+use keel_containers_rules::ports::Published;
 use keel_containers_rules::spec::RecordedSpec;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,6 +21,9 @@ use crate::server::{READING, Server, name_of};
 use crate::steps::goes_on;
 
 const MOST_SAMPLES: usize = 256;
+const RESTART_POLICY: &str = "/HostConfig/RestartPolicy/Name";
+const UNIT_LABEL: &str = "PODMAN_SYSTEMD_UNIT";
+const NO_RESTARTS: [&str; 2] = ["", "no"];
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct EngineView {
@@ -108,6 +112,9 @@ pub struct Detail {
     pub previous: Option<RecordedSpec>,
     pub files: Vec<FileView>,
     pub mounts: Vec<MountView>,
+    pub published: Vec<Published>,
+    pub restart_policy: Option<String>,
+    pub restarts_at_boot: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -317,10 +324,20 @@ impl Server {
         self.may_read(&look, container, Wanted::Get)?;
         let recorded = look.recorded(&container.seen.id);
         let files = recorded.map(|(_, made)| made.files.as_slice());
-        let mounts = match container.seen.verdict.kind {
-            Kind::Violator => Vec::new(),
-            Kind::Own | Kind::Foreign => self.mounts(&container.inspect.raw),
+        let published = match (container.seen.verdict.kind, recorded) {
+            (Kind::Own, Some((_, made))) => made.published.clone(),
+            _ => Vec::new(),
         };
+        let restart_policy = restart_policy_of(&container.inspect.raw);
+        let is_left_to_podman = restart_policy.is_some()
+            && container.seen.verdict.kind != Kind::Own
+            && look.client.kind() == EngineKind::Podman
+            && !container
+                .inspect
+                .typed
+                .config
+                .labels
+                .contains_key(UNIT_LABEL);
         Ok(Detail {
             view: self.view(&look, container),
             spec: recorded.map(|(_, made)| made.spec.clone()),
@@ -328,8 +345,23 @@ impl Server {
                 .and_then(|(entry, _)| entry.container.previous.as_ref())
                 .map(|made| made.spec.clone()),
             files: files.unwrap_or_default().iter().map(file_view).collect(),
-            mounts,
+            mounts: self.mounts(&container.inspect.raw),
+            published,
+            restart_policy,
+            restarts_at_boot: is_left_to_podman.then(|| self.restarts_at_boot()).flatten(),
         })
+    }
+
+    fn restarts_at_boot(&self) -> Option<bool> {
+        self.system
+            .restarts_at_boot()
+            .inspect_err(|error| {
+                tracing::warn!(
+                    %error,
+                    "it is not known whether Podman starts containers with the server"
+                );
+            })
+            .ok()
     }
 
     pub fn samples(&self, request: &Samples) -> Result<BTreeMap<String, SampleView>, Refused> {
@@ -519,6 +551,11 @@ impl Server {
 fn names_of(look: &Look, is_used: impl Fn(&Watched) -> bool) -> Vec<String> {
     let containers = look.containers.iter().filter(|one| is_used(one));
     containers.map(|one| one.seen.name.clone()).collect()
+}
+
+fn restart_policy_of(inspect: &Value) -> Option<String> {
+    let name = inspect.pointer(RESTART_POLICY)?.as_str()?;
+    (!NO_RESTARTS.contains(&name)).then(|| name.to_owned())
 }
 
 fn networks_of(inspect: &Value) -> Vec<String> {

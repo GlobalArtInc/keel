@@ -6004,6 +6004,453 @@
         }
       }
     },
+    "/api/v1/call/containers.container.create": {
+      "post": {
+        "operationId": "containers.container.create",
+        "tags": [
+          "containers"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "containers.container.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ContainersContainerCreate",
+                "type": "object",
+                "properties": {
+                  "image": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "x-ui": {
+                      "help": "containers.image.hint.reference"
+                    }
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63,
+                    "x-ui": {
+                      "help": "containers.container.hint.name"
+                    }
+                  },
+                  "network": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 63,
+                    "default": null,
+                    "x-keel": {
+                      "options": "containers.network.options"
+                    },
+                    "x-ui": {
+                      "help": "containers.container.hint.network"
+                    }
+                  },
+                  "port": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint16",
+                    "minimum": 1,
+                    "maximum": 65535,
+                    "default": null,
+                    "x-ui": {
+                      "unlimited": false,
+                      "help": "containers.container.hint.port"
+                    }
+                  },
+                  "serverPort": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint16",
+                    "minimum": 1024,
+                    "maximum": 65535,
+                    "default": null,
+                    "x-ui": {
+                      "unlimited": false,
+                      "help": "containers.container.hint.server_port"
+                    }
+                  },
+                  "variables": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ContainersNewVariable"
+                    },
+                    "maxItems": 256,
+                    "default": [],
+                    "x-ui": {
+                      "control": "list",
+                      "help": "containers.container.hint.variables"
+                    }
+                  },
+                  "secrets": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ContainersNewSecret"
+                    },
+                    "maxItems": 256,
+                    "default": [],
+                    "x-ui": {
+                      "control": "list",
+                      "help": "containers.container.hint.secrets"
+                    }
+                  },
+                  "volumes": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ContainersNewMount"
+                    },
+                    "maxItems": 256,
+                    "default": [],
+                    "x-ui": {
+                      "control": "list",
+                      "help": "containers.container.hint.volumes"
+                    }
+                  },
+                  "memory": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint64",
+                    "minimum": 6,
+                    "maximum": 16777216,
+                    "default": null,
+                    "x-ui": {
+                      "help": "containers.container.hint.memory"
+                    }
+                  },
+                  "cpu": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "format": "double",
+                    "minimum": 0.01,
+                    "maximum": 1024.0,
+                    "default": null,
+                    "x-ui": {
+                      "help": "containers.container.hint.cpu"
+                    }
+                  },
+                  "restart": {
+                    "$ref": "#/components/schemas/ContainersRestartWhen",
+                    "default": "always"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "image",
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ContainersAccepted",
+                      "type": "object",
+                      "properties": {
+                        "task": {
+                          "$ref": "#/components/schemas/TaskLink"
+                        },
+                        "operation": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "server": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "task",
+                        "operation",
+                        "name",
+                        "server"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/containers.container.get": {
+      "post": {
+        "operationId": "containers.container.get",
+        "tags": [
+          "containers"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "containers.container.read"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ContainersContainerPick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ContainersContainerPage",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "engineId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "isRunning": {
+                          "type": "boolean"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "server": {
+                          "type": "string"
+                        },
+                        "project": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "note": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "isStale": {
+                          "type": "boolean"
+                        },
+                        "seenAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "reason": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "canStart": {
+                          "type": "boolean"
+                        },
+                        "canStop": {
+                          "type": "boolean"
+                        },
+                        "canRestart": {
+                          "type": "boolean"
+                        },
+                        "canRemove": {
+                          "type": "boolean"
+                        },
+                        "canUpdate": {
+                          "type": "boolean"
+                        },
+                        "canRevert": {
+                          "type": "boolean"
+                        },
+                        "image": {
+                          "$ref": "#/components/schemas/ContainersContainerImage"
+                        },
+                        "cpu": {
+                          "type": [
+                            "number",
+                            "null"
+                          ],
+                          "format": "double"
+                        },
+                        "cpuLimit": {
+                          "type": [
+                            "number",
+                            "null"
+                          ],
+                          "format": "double"
+                        },
+                        "memoryUsed": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int64"
+                        },
+                        "memoryLimit": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int64"
+                        },
+                        "restartsAfterFailure": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ]
+                        },
+                        "startsWithServer": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ]
+                        },
+                        "ports": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ContainersContainerPort"
+                          }
+                        },
+                        "health": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/ContainersContainerHealth"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "volumes": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ContainersContainerVolume"
+                          }
+                        },
+                        "variables": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ContainersContainerVariable"
+                          }
+                        },
+                        "secrets": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ContainersContainerSecret"
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "isRunning",
+                        "name",
+                        "status",
+                        "kind",
+                        "server",
+                        "isStale",
+                        "canStart",
+                        "canStop",
+                        "canRestart",
+                        "canRemove",
+                        "canUpdate",
+                        "canRevert",
+                        "image",
+                        "ports",
+                        "volumes",
+                        "variables",
+                        "secrets"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/containers.container.list": {
       "post": {
         "operationId": "containers.container.list",
@@ -6094,6 +6541,100 @@
                     "data",
                     "meta"
                   ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/x/containers/container.logs": {
+      "get": {
+        "operationId": "containers.container.logs",
+        "tags": [
+          "containers"
+        ],
+        "x-keel": {
+          "kind": "stream",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "containers.container.read"
+          },
+          "result": {
+            "title": "LogLine",
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "level": {
+                "$ref": "#/components/schemas/LogLevel"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "level",
+              "text"
+            ]
+          }
+        },
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "The parameters as one JSON object; bare pairs of the query are accepted instead.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "ContainersContainerLog",
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "tail": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint32",
+                      "minimum": 1,
+                      "maximum": 5000
+                    },
+                    "since": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-sent events: a line event per line, shaped by the result schema, and a final end event naming its reason.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -7084,6 +7625,108 @@
                       "required": [
                         "data",
                         "total"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/containers.network.options": {
+      "post": {
+        "operationId": "containers.network.options",
+        "tags": [
+          "containers"
+        ],
+        "x-keel": {
+          "kind": "options",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "containers.network.read"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "OptionsQuery",
+                "type": "object",
+                "properties": {
+                  "search": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "default": 20
+                  },
+                  "cursor": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Choices",
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Choice"
+                          }
+                        },
+                        "more": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "more"
                       ]
                     },
                     "meta": {
@@ -45174,6 +45817,102 @@
           "content"
         ]
       },
+      "ContainersContainerHealth": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "intervalSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "retries": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          }
+        }
+      },
+      "ContainersContainerImage": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "digest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updateTag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "previous": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "ContainersContainerPort": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "serverPort": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "containerPort": {
+            "type": "string"
+          },
+          "reach": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "address",
+          "serverPort",
+          "containerPort"
+        ]
+      },
       "ContainersContainerRow": {
         "type": "object",
         "properties": {
@@ -45260,6 +45999,68 @@
           "canRemove",
           "canUpdate",
           "canRevert"
+        ]
+      },
+      "ContainersContainerSecret": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "ContainersContainerVariable": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ]
+      },
+      "ContainersContainerVolume": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "readOnly": {
+            "type": "boolean"
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "path",
+          "readOnly"
         ]
       },
       "ContainersImageRow": {
@@ -45351,6 +46152,77 @@
           "canRemove"
         ]
       },
+      "ContainersNewMount": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "readOnly": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "target"
+        ]
+      },
+      "ContainersNewSecret": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "value": {
+            "$ref": "#/components/schemas/Secret",
+            "x-keel": {
+              "secret": true
+            },
+            "x-ui": {
+              "control": "password"
+            },
+            "maxLength": 32768
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "value"
+        ]
+      },
+      "ContainersNewVariable": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 32768,
+            "default": "",
+            "x-keel": {
+              "secret": true
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ]
+      },
       "ContainersRegistryRow": {
         "type": "object",
         "properties": {
@@ -45403,6 +46275,14 @@
           "host",
           "createdAt",
           "updatedAt"
+        ]
+      },
+      "ContainersRestartWhen": {
+        "type": "string",
+        "enum": [
+          "always",
+          "on-failure",
+          "no"
         ]
       },
       "ContainersServerRow": {

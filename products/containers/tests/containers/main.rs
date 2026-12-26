@@ -1,3 +1,5 @@
+mod create;
+mod page;
 mod panel;
 mod poll;
 mod registries;
@@ -21,6 +23,7 @@ const LISTS: [&str; 7] = [
     "containers.registry.list",
 ];
 const OPTIONS: &str = "containers.server.options";
+const NETWORK_OPTIONS: &str = "containers.network.options";
 const OFF: &str = "keel.component.off";
 const ALL_OF_THEM: usize = 100;
 const TABLES: [&str; 10] = [
@@ -55,7 +58,9 @@ fn composed() -> Builder {
 }
 
 async fn boot() -> Harness {
-    composed().boot().await
+    let harness = composed().boot().await;
+    support::first_polled(&harness, "0").await;
+    harness
 }
 
 async fn run(db: &DatabaseConnection, sql: &str) {
@@ -222,7 +227,7 @@ async fn the_lists_show_what_is_recorded_and_narrow_to_a_server() {
 async fn a_reseller_and_a_user_are_refused() {
     let harness = boot().await;
     for who in [Who::Reseller, Who::A1] {
-        for func in LISTS.into_iter().chain([OPTIONS]) {
+        for func in LISTS.into_iter().chain([OPTIONS, NETWORK_OPTIONS]) {
             let error = refusal(&harness, who, func).await;
             assert_eq!(error.code, ErrorCode::Forbidden, "{func}: {error:?}");
         }
@@ -245,6 +250,7 @@ async fn a_turned_off_component_closes_its_lists_and_leaves_the_others() {
                 "containers.volume.list",
                 "containers.network.list",
                 OPTIONS,
+                NETWORK_OPTIONS,
             ],
         ),
     ] {
@@ -256,7 +262,7 @@ async fn a_turned_off_component_closes_its_lists_and_leaves_the_others() {
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        for func in LISTS.into_iter().chain([OPTIONS]) {
+        for func in LISTS.into_iter().chain([OPTIONS, NETWORK_OPTIONS]) {
             let reply = harness.call(Who::Admin, func, json!({})).await;
             let key = reply.error().map(|error| error.key.as_str());
             let expected = closed.contains(&func).then_some("keel.error.component_off");

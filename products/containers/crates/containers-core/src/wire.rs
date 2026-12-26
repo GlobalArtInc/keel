@@ -2,6 +2,9 @@ use std::collections::BTreeMap;
 
 use keel::prelude::*;
 use keel::sdk::serde_json::{self, Map};
+use keel_containers_rules::names::Folder;
+use keel_containers_rules::ports::Published;
+use keel_containers_rules::spec::RecordedSpec;
 
 use crate::words::Reason;
 
@@ -133,6 +136,50 @@ pub(crate) struct Record {
     pub(crate) reference: String,
     pub(crate) image: String,
     pub(crate) has_previous: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct ContainerDetail {
+    #[serde(flatten)]
+    pub(crate) view: Container,
+    pub(crate) spec: Option<RecordedSpec>,
+    pub(crate) previous: Option<RecordedSpec>,
+    pub(crate) mounts: Vec<Mount>,
+    #[serde(default)]
+    pub(crate) published: Vec<Published>,
+    #[serde(default)]
+    pub(crate) restart_policy: Option<String>,
+    #[serde(default)]
+    pub(crate) restarts_at_boot: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct Mount {
+    pub(crate) kind: String,
+    pub(crate) source: String,
+    pub(crate) folder: Option<Folder>,
+    pub(crate) path: String,
+    pub(crate) read_only: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct LogPage {
+    pub(crate) lines: Vec<LogChunk>,
+    pub(crate) after: Option<String>,
+    pub(crate) has_more: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct LogChunk {
+    pub(crate) at: Option<String>,
+    pub(crate) is_error: bool,
+    pub(crate) text: String,
+    pub(crate) is_cut: bool,
+    pub(crate) is_continued: bool,
 }
 
 #[derive(Debug, Deserialize)]

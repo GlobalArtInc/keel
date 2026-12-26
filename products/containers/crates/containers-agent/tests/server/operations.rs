@@ -10,12 +10,12 @@ use keel_containers_engine::Kind;
 use keel_containers_rules::names::{ContainerId, Name};
 use keel_containers_rules::taint::{HostPath, Uses};
 use nix::unistd::{getegid, geteuid};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::fake::{Cut, DIGESTS, REPOSITORY, mounted, set_running};
 use super::{
     Room, SECRET, STACKS, alone, asked, create, hold_the_socket, hold_the_socket_and_the_volume,
-    id, key, op, own, plain, shop,
+    id, key, op, own, plain, shop, shop_on_podman, spec,
 };
 
 type Call = fn(&Server, usize, &ContainerId) -> String;
@@ -175,6 +175,188 @@ fn nothing_starts_beside_a_violator_that_shares_its_volume() {
     assert_eq!(key(server.start(&asked(start))), "denied.reached_volume");
     assert_eq!(key(server.create(&create(5))), "denied.neighbour_volume");
     assert!(room.fake.world().running().is_empty());
+}
+
+#[test]
+fn a_container_is_not_made_in_the_network_of_a_violator_unless_root_trusts_it() {
+    let room = shop();
+    let back = "e".repeat(64);
+    room.fake.world().networks.insert("back".to_owned(), back);
+    let mut request = create(1);
+    let mut beside = spec();
+    beside["networks"] = json!([{ "name": "back" }]);
+    request.spec = asked(beside);
+    request.start = false;
+    let server = room.server();
+    let own = server.create(&request).unwrap().id.unwrap();
+    room.fake.world().put("runner", |inspect| {
+        hold_the_socket(inspect);
+        inspect["HostConfig"]["NetworkMode"] = json!("shop");
+        let shop = json!({ "shop": { "NetworkID": "a".repeat(64) } });
+        inspect["NetworkSettings"]["Networks"] = shop;
+    });
+    let refused = server.create(&create(2)).unwrap_err();
+    assert_eq!(refused.key(), "containers.denied.neighbour_network");
+    assert_eq!(refused.params()["neighbour"], "runner");
+    let recreate = json!({ "op": op(3), "id": own, "spec": spec() });
+    let refused = server.recreate(&asked(recreate)).unwrap_err();
+    assert_eq!(refused.key(), "containers.denied.neighbour_network");
+    assert_eq!(room.fake.world().containers.len(), 2);
+    let policy = json!({ "engine": "docker", "trusted_networks": ["shop"] });
+    assert_eq!(key(room.server_with(policy).create(&create(4))), "yes");
+}
+
+fn framed(stream: u8, record: &str) -> String {
+    let length = u32::try_from(record.len()).unwrap().to_be_bytes();
+    let head = [vec![stream, 0, 0, 0], length.to_vec()].concat();
+    String::from_utf8(head).unwrap() + record
+}
+
+#[test]
+fn the_rest_of_a_short_line_of_podman_comes_with_the_next_page() {
+    let room = shop_on_podman();
+    let own = own(&room);
+    let server = room.server();
+    let read = |after: &Value| {
+        let page = server.logs(&asked(json!({ "id": own, "after": after })));
+        let page = page.unwrap();
+        assert!(!page.has_more && page.lines.iter().all(|line| !line.is_cut));
+        let texts = page.lines.iter().map(|line| line.text.clone());
+        (texts.collect::<Vec<_>>(), json!(page.after))
+    };
+    room.fake.world().log = [
+        framed(1, "2026-12-25T18:25:05.1Z load"),
+        framed(2, "2026-12-25T18:25:05.2Z error\n"),
+    ]
+    .concat();
+    let (first, after) = read(&Value::Null);
+    assert_eq!(first, ["error", "load"]);
+    assert_eq!(read(&after), (Vec::new(), after.clone()));
+    room.fake.world().log += &framed(1, "2026-12-25T18:25:05.3Z ed\n");
+    let (second, after) = read(&after);
+    assert_eq!(second, ["ed"]);
+    assert_eq!(read(&after), (Vec::new(), after.clone()));
+}
+
+#[test]
+fn the_unfinished_last_line_of_a_stopped_container_is_shown_once_and_unmarked() {
+    let room = shop_on_podman();
+    let own = own(&room);
+    let server = room.server();
+    let stop = json!({ "op": op(2), "id": own });
+    assert_eq!(key(server.stop(&asked(stop))), "yes");
+    room.fake.world().log = [
+        framed(1, "2026-12-25T18:25:05Z bye"),
+        framed(2, "2026-12-25T18:35:05Z late\n"),
+    ]
+    .concat();
+    let first = server.logs(&asked(json!({ "id": own }))).unwrap();
+    let texts: Vec<&str> = first.lines.iter().map(|line| line.text.as_str()).collect();
+    assert_eq!(texts, ["late", "bye"]);
+    assert!(!first.has_more && first.lines.iter().all(|line| !line.is_cut));
+    let next = server.logs(&asked(json!({ "id": own, "after": first.after })));
+    let next = next.unwrap();
+    assert!(next.lines.is_empty() && !next.has_more);
+}
+
+#[test]
+fn the_rest_of_a_line_that_was_not_finished_comes_with_the_next_page() {
+    const TIME: &str = "2026-12-25T18:25:05.116066785Z ";
+    let (start, rest) = ("a".repeat(16 * 1024), "b".repeat(64));
+    for (is_podman, tty, stream) in [
+        (false, false, 1),
+        (false, false, 2),
+        (false, true, 1),
+        (true, false, 1),
+        (true, true, 1),
+    ] {
+        let room = match is_podman {
+            true => shop_on_podman(),
+            false => shop(),
+        };
+        let own = own(&room);
+        let server = room.server();
+        let write = |text: &str| {
+            let record = format!("{TIME}{text}");
+            room.fake.world().log += &match is_podman || !tty {
+                true => framed(stream, &record),
+                false => record,
+            };
+        };
+        let read = |after: &Value| {
+            let page = server.logs(&asked(json!({ "id": own, "after": after })));
+            let page = page.unwrap();
+            assert!(!page.has_more && page.lines.iter().all(|line| !line.is_cut));
+            let texts = page.lines.iter().map(|line| line.text.clone());
+            (texts.collect::<Vec<_>>(), json!(page.after))
+        };
+        let mut world = room.fake.world();
+        world.containers.get_mut(own.as_str()).unwrap()["Config"]["Tty"] = json!(tty);
+        drop(world);
+        write(&start);
+        let (first, after) = read(&Value::Null);
+        assert_eq!(first.concat(), start);
+        assert_eq!(read(&after), (Vec::new(), after.clone()));
+        write(&format!("{rest}\n"));
+        write("next\n");
+        let (second, after) = read(&after);
+        assert_eq!(second, [rest.as_str(), "next"]);
+        assert_eq!(read(&after), (Vec::new(), after.clone()));
+    }
+}
+
+#[test]
+fn an_own_container_tells_who_sees_its_ports_and_a_violator_what_it_mounts() {
+    let room = shop();
+    let server = room.server_with(json!({
+        "engine": "docker", "site_address": "10.20.0.5", "panel_addresses": ["10.20.0.1"],
+    }));
+    let own = server.create(&create(1)).unwrap().id.unwrap();
+    let shown = server.get(&asked(json!({ "id": own }))).unwrap();
+    let port = json!([{
+        "address": "10.20.0.5", "server_port": 18080, "container_port": 80,
+        "protocol": "tcp", "panel_only": true, "open": false,
+    }]);
+    assert_eq!(json!(shown.published), port);
+    let runner = room.fake.world().put("runner", |inspect| {
+        hold_the_socket(inspect);
+        let places = json!([{ "HostIp": "", "HostPort": "9000" }]);
+        inspect["HostConfig"]["PortBindings"] = json!({ "9000/tcp": places });
+    });
+    let shown = server.get(&asked(json!({ "id": runner }))).unwrap();
+    assert_eq!((shown.view.ports.len(), shown.published.len()), (1, 0));
+    assert_eq!(shown.mounts.len(), 1);
+    assert_eq!(shown.mounts[0].source, "/run/docker.sock");
+}
+
+#[test]
+fn a_restart_policy_is_told_and_only_podman_is_asked_whether_it_works_at_boot() {
+    for (room, at_boot) in [
+        (shop(), [None; 2]),
+        (shop_on_podman(), [Some(false), Some(true)]),
+    ] {
+        let id = own(&room);
+        let server = room.server();
+        let told = || {
+            let shown = server.get(&asked(json!({ "id": id }))).unwrap();
+            (shown.restart_policy, shown.restarts_at_boot)
+        };
+        assert_eq!(told(), (None, None));
+        let policy = json!({ "Name": "always", "MaximumRetryCount": 0 });
+        let place = id.to_string();
+        room.fake.world().containers.get_mut(&place).unwrap()["HostConfig"]["RestartPolicy"] =
+            policy;
+        for (is_restarting, expected) in [false, true].into_iter().zip(at_boot) {
+            room.ports
+                .is_restarting
+                .store(is_restarting, Ordering::SeqCst);
+            assert_eq!(told(), (Some("always".to_owned()), expected));
+        }
+        room.ports.is_restarting.store(false, Ordering::SeqCst);
+        room.fake.world().containers.get_mut(&place).unwrap()["Config"]["Labels"]["PODMAN_SYSTEMD_UNIT"] =
+            json!("web.service");
+        assert_eq!(told(), (Some("always".to_owned()), None));
+    }
 }
 
 #[test]

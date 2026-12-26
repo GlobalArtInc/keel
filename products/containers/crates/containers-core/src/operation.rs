@@ -1,3 +1,4 @@
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use keel::prelude::*;
@@ -5,24 +6,28 @@ use keel::sdk::TaskHandle;
 use keel::sdk::chrono::{DateTime, TimeDelta, Utc};
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
+use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json::{self, Map};
-use keel::sdk::system::{Caller, TaskRunner, TaskSpec, Texts};
+use keel::sdk::system::{Caller, SecretCipher, TaskRunner, TaskSpec, Texts};
 use keel::sdk::tokio::time::{Instant, sleep};
 use keel::types::{ErrorCode, Scope, TaskLink};
+use keel_containers_rules::names::{Digest, ImageRef, Name};
 use keel_containers_servers::api::{STATE_CONNECTED, Server, Servers, is_agent_answering};
 use keel_host::api::{Host, HostExecutor, Origin};
 use keel_system::tasks::api::Drain;
 
 use crate::actions::{ERROR_ID as NO_CONTAINER, ERROR_OFFER, ERROR_SERVER};
 use crate::busy::{self, FRESH};
+use crate::create::{Creation, opened};
 use crate::entity::{container, operation};
-use crate::jobs::BUSY;
+use crate::jobs::{BUSY, OTHER};
 use crate::ops;
 use crate::poll::{NOT_STARTED, POLLED, PRODUCT, Poller, Voice};
 use crate::read::ask;
+use crate::registry::login::{Access, credentials};
 use crate::text::say;
 use crate::wire::{Outcome, Told, Underway, Work};
-use crate::words::Reason;
+use crate::words::{Reason, SEVERAL};
 
 pub(crate) const RUN: &str = "containers.container.operation.run";
 pub(crate) const CLOSE: &str = "containers.container.operation.close";
@@ -39,13 +44,34 @@ const UNRECORDED: &str = "containers.container.error.unrecorded";
 const ROLLED_BACK: &str = "containers.container.error.rolled_back";
 const NOT_REVERTED: &str = "containers.container.error.not_reverted";
 const NONE_RUNS: &str = "containers.container.error.none_runs";
+const LOGIN_CHANGED: &str = "containers.container.error.login_changed";
+const NO_VALUES: &str = "containers.container.error.no_values";
+const LEFT: &str = "containers.container.error.left";
+const LEFT_VOLUME: &str = "containers.container.left.volume";
+const LEFT_NETWORK: &str = "containers.container.left.network";
+const LEFT_CONTAINER: &str = "containers.container.left.container";
 const LOOK: &str = "systemctl status keel-containers.service";
 const PULLING: &str = "containers.container.progress.pull";
+const MAKING_VOLUMES: &str = "containers.container.progress.volumes";
+const MAKING_NETWORK: &str = "containers.container.progress.network";
+const MAKING: &str = "containers.container.progress.create";
 const SAME: &str = "containers.container.progress.same";
 const UNDOING: &str = "containers.container.progress.undo";
 const NOT_UNDONE: &str = "containers.container.progress.stuck";
 const NOT_RECORDED: &str = "containers.container.progress.unrecorded";
 const NOT_FOUND: &str = "containers.failed.not_found";
+const EXISTS: &str = "containers.failed.exists";
+const ENGINE_REFUSED: &str = "containers.failed.engine_refused";
+const FAILED: &str = "containers.failed.";
+const BEFORE_MADE: [&str; 7] = [
+    EXISTS,
+    SEVERAL,
+    "containers.failed.image_volume",
+    "containers.failed.no_image",
+    "containers.failed.no_volume",
+    "containers.failed.user_numbers",
+    "containers.failed.volume_not_local",
+];
 const NOT_A_CHANGE: &str = "containers.failed.not_a_change";
 const NOT_RETURNED: &str = "containers.failed.not_returned";
 const INTERRUPTED: &str = "containers.failed.interrupted";
@@ -60,7 +86,7 @@ const PASSING: [&str; 4] = [
 const STEPS: [(&str, u64, &str); 6] = [
     ("stop", 0, "containers.container.progress.stop"),
     ("rename", 1, "containers.container.progress.stop"),
-    ("create", 2, "containers.container.progress.create"),
+    ("create", 2, MAKING),
     ("start", 3, "containers.container.progress.start"),
     ("check", 4, "containers.container.progress.check"),
     (COMMIT, 5, "containers.container.progress.check"),
@@ -80,6 +106,7 @@ const STILL_FOR: TimeDelta = TimeDelta::minutes(16);
 const KEPT_FOR: TimeDelta = TimeDelta::days(30);
 const SHOWN_DIGITS: usize = 12;
 const PRESENT: &str = "present";
+const CREDENTIALS: &str = "credentials";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
@@ -178,9 +205,15 @@ struct Closed {
 #[serde(crate = "keel::sdk::serde")]
 struct Update {
     id: String,
-    reference: String,
+    reference: ImageRef,
     former: Option<String>,
     pull: String,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct Pull {
+    reference: ImageRef,
 }
 
 enum Ending {
@@ -194,14 +227,22 @@ enum Ending {
     Left,
 }
 
+enum Hidden<'a> {
+    Nothing,
+    Login(&'a ImageRef, &'a OnceLock<Access>),
+    Values(Option<&'a str>),
+}
+
 struct Errand<'a> {
     op: &'a str,
     number: &'a str,
     args: Value,
     patience: Duration,
+    hidden: Hidden<'a>,
 }
 
 struct Courier<'a> {
+    call: &'a Call<Chosen>,
     host: Host<'a>,
     task: Option<&'a TaskHandle>,
     drain: &'a Drain,
@@ -242,6 +283,14 @@ fn is_open_to(order: &Order) -> Result<()> {
 }
 
 pub(crate) async fn start<P>(call: &Call<P>, order: Order) -> Result<Accepted> {
+    start_with(call, order, None).await
+}
+
+pub(crate) async fn start_with<P>(
+    call: &Call<P>,
+    order: Order,
+    values_sealed: Option<String>,
+) -> Result<Accepted> {
     is_open_to(&order)?;
     let tx = call.tx()?;
     let now = call.require::<dyn Clock>()?.now();
@@ -255,6 +304,7 @@ pub(crate) async fn start<P>(call: &Call<P>, order: Order) -> Result<Accepted> {
         .filter(operation::Column::CreatedAt.lt(now - KEPT_FOR))
         .exec(tx)
         .await?;
+    forget_values(tx, now).await?;
     let id = Id::generate().to_string();
     let mut principal = call.principal().clone();
     principal.scope = Scope::Functions([RUN, CLOSE, POLLED].map(str::to_owned).into());
@@ -286,6 +336,7 @@ pub(crate) async fn start<P>(call: &Call<P>, order: Order) -> Result<Accepted> {
         updated_at: Set(now),
         object: Set(order.objects.into_iter().next()),
         task: Set(Some(task.to_string())),
+        values_sealed: Set(values_sealed),
     }
     .insert(tx)
     .await?;
@@ -297,6 +348,19 @@ pub(crate) async fn start<P>(call: &Call<P>, order: Order) -> Result<Accepted> {
         name: order.name,
         server: order.server.name,
     })
+}
+
+pub(crate) async fn forget_values(db: &Db, now: DateTime<Utc>) -> Result<()> {
+    operation::Entity::update_many()
+        .col_expr(
+            operation::Column::ValuesSealed,
+            Expr::value(Option::<String>::None),
+        )
+        .filter(operation::Column::ValuesSealed.is_not_null())
+        .filter(operation::Column::CreatedAt.lt(now - FRESH))
+        .exec(db)
+        .await?;
+    Ok(())
 }
 
 fn event_of(function: &str) -> String {
@@ -376,6 +440,7 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
     }
     let executor = call.require::<dyn HostExecutor>()?;
     let courier = Courier {
+        call,
         host: executor.on(Origin::new(PRODUCT, call.principal(), call.request_id())),
         task: call.task(),
         drain: &drain,
@@ -385,7 +450,8 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
         is_sent,
         is_fresh,
     };
-    let ending = courier.fulfil(&row).await;
+    let mut left = Vec::new();
+    let ending = courier.fulfil(&row, &mut left).await;
     let named = |key: &str, more: &[(&str, &str)]| {
         let params = [("name", row.name.as_str())].into_iter();
         let params = params.chain(more.iter().copied());
@@ -425,6 +491,23 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
             (State::Lost, named(key, &more))
         }
     };
+    let reason = reason.map(|reason| {
+        if left.is_empty() {
+            return reason;
+        }
+        let cause = reason.spoken(texts.as_ref(), lang);
+        let left: Vec<String> = left
+            .iter()
+            .map(|one| one.spoken(texts.as_ref(), lang))
+            .collect();
+        Reason {
+            key: LEFT.to_owned(),
+            params: Map::from_iter([
+                ("cause".to_owned(), json!(cause)),
+                ("left".to_owned(), json!(left.join(", "))),
+            ]),
+        }
+    });
     close(&voice, &row, state, reason.clone(), made).await?;
     if state == State::Cancelled {
         return Err(cut_short(call));
@@ -517,72 +600,161 @@ fn made_by(row: &operation::Model, answer: Value) -> Option<Made> {
     }
 }
 
-impl Courier<'_> {
-    async fn fulfil(&self, row: &operation::Model) -> Ending {
-        if row.op == ops::UPDATE_START {
-            return self.update(row).await;
-        }
-        let errand = Errand {
-            op: &row.op,
-            number: &row.id,
-            args: row.args.clone(),
-            patience: if row.op == ops::IMAGE_PULL {
-                PULL_PATIENCE
-            } else {
-                PATIENCE
-            },
-        };
-        if row.op == ops::UPDATE_REVERT {
-            return self
-                .change(&Errand {
-                    args: json!({ "op": row.id, "id": row.args["id"] }),
-                    ..errand
-                })
-                .await;
-        }
-        match self.carry(&errand).await {
-            Ok(answer) => Ending::Done(answer),
-            Err(ending) => ending,
-        }
-    }
+fn written<T: DeserializeOwned>(row: &operation::Model) -> Result<T, Ending> {
+    serde_json::from_value(row.args.clone()).map_err(|error| {
+        tracing::error!(operation = row.id, %error, "an operation is not written as it should be");
+        Ending::Refused(Told::plain(ops::BAD_ANSWER))
+    })
+}
 
-    async fn update(&self, row: &operation::Model) -> Ending {
-        let asked: Update = match serde_json::from_value(row.args.clone()) {
-            Ok(asked) => asked,
-            Err(error) => {
-                tracing::error!(operation = row.id, %error, "an update is not written as it should be");
-                return Ending::Refused(Told::plain(ops::BAD_ANSWER));
+fn errand_of(row: &operation::Model, args: Value) -> Errand<'_> {
+    Errand {
+        op: &row.op,
+        number: &row.id,
+        args,
+        patience: PATIENCE,
+        hidden: Hidden::Nothing,
+    }
+}
+
+fn kept(key: &str, name: &Name) -> Reason {
+    Reason {
+        key: key.to_owned(),
+        params: Map::from_iter([("name".to_owned(), json!(name))]),
+    }
+}
+
+impl Courier<'_> {
+    async fn fulfil(&self, row: &operation::Model, left: &mut Vec<Reason>) -> Ending {
+        let ending = match row.op.as_str() {
+            ops::IMAGE_PULL => self.pull_alone(row).await,
+            ops::UPDATE_START => self.update(row).await,
+            ops::CREATE => self.create(row, left).await,
+            ops::UPDATE_REVERT => {
+                let args = json!({ "op": row.id, "id": row.args["id"] });
+                Ok(self.change(&errand_of(row, args)).await)
+            }
+            _ => {
+                let errand = errand_of(row, row.args.clone());
+                self.carry(&errand).await.map(Ending::Done)
             }
         };
-        let pull = Errand {
-            op: ops::IMAGE_PULL,
-            number: &asked.pull,
-            args: json!({ "op": asked.pull, "reference": asked.reference, "credentials": null }),
-            patience: PULL_PATIENCE,
-        };
-        let pulled = match self.carry(&pull).await {
-            Ok(pulled) => pulled,
-            Err(ending) => return ending,
-        };
-        let Some(digest) = pulled.get("image").and_then(Value::as_str) else {
-            tracing::error!(operation = row.id, "an image is pulled without a digest");
-            return Ending::Refused(Told::plain(ops::BAD_ANSWER));
-        };
-        if asked.former.as_deref() == Some(digest) {
-            return Ending::Same;
+        ending.unwrap_or_else(|ending| ending)
+    }
+
+    async fn pull_alone(&self, row: &operation::Model) -> Result<Ending, Ending> {
+        let asked: Pull = written(row)?;
+        self.pull(&row.id, &asked.reference).await.map(Ending::Done)
+    }
+
+    async fn update(&self, row: &operation::Model) -> Result<Ending, Ending> {
+        let asked: Update = written(row)?;
+        let digest = self.pulled(row, &asked.pull, &asked.reference).await?;
+        if asked.former.as_deref() == Some(digest.as_str()) {
+            return Ok(Ending::Same);
         }
-        self.change(&Errand {
-            op: ops::UPDATE_START,
-            number: &row.id,
-            args: json!({
-                "op": row.id,
-                "id": asked.id,
-                "reference": asked.reference,
-                "digest": digest,
-            }),
+        let args = json!({
+            "op": row.id,
+            "id": asked.id,
+            "reference": asked.reference,
+            "digest": digest,
+        });
+        Ok(self.change(&errand_of(row, args)).await)
+    }
+
+    async fn create(
+        &self,
+        row: &operation::Model,
+        left: &mut Vec<Reason>,
+    ) -> Result<Ending, Ending> {
+        let mut asked: Creation = written(row)?;
+        let reference = &asked.spec.image.reference;
+        let digest = self.pulled(row, &asked.pull, reference).await?;
+        asked.spec.image.digest = Some(digest);
+        for volume in &asked.volumes {
+            self.report(0, None, MAKING_VOLUMES).await;
+            let args = json!({ "op": volume.op, "name": volume.name });
+            match self.make(ops::VOLUME_CREATE, &volume.op, args).await {
+                Ok(_) => left.push(kept(LEFT_VOLUME, &volume.name)),
+                Err(Ending::Refused(told)) if told.key == EXISTS => {}
+                Err(ending) => return Err(ending),
+            }
+        }
+        if let Some(network) = &asked.network {
+            self.report(0, None, MAKING_NETWORK).await;
+            let args = json!({ "op": network.op, "name": network.name, "internal": false });
+            self.make(ops::NETWORK_CREATE, &network.op, args).await?;
+            left.push(kept(LEFT_NETWORK, &network.name));
+        }
+        self.report(0, None, MAKING).await;
+        let args = json!({
+            "op": row.id,
+            "stack": null,
+            "service": null,
+            "spec": asked.spec,
+            "files": [],
+            "start": true,
+        });
+        let made = self
+            .carry(&Errand {
+                hidden: Hidden::Values(row.values_sealed.as_deref()),
+                ..errand_of(row, args)
+            })
+            .await;
+        if made.as_ref().is_err_and(may_leave_a_container) {
+            left.push(kept(LEFT_CONTAINER, &asked.spec.name));
+        }
+        made.map(Ending::Done)
+    }
+
+    async fn make(&self, op: &str, number: &str, args: Value) -> Result<Value, Ending> {
+        self.carry(&Errand {
+            op,
+            number,
+            args,
             patience: PATIENCE,
+            hidden: Hidden::Nothing,
         })
         .await
+    }
+
+    async fn pulled(
+        &self,
+        row: &operation::Model,
+        number: &str,
+        reference: &ImageRef,
+    ) -> Result<Digest, Ending> {
+        let answer = self.pull(number, reference).await?;
+        let digest = answer.get("image").and_then(Value::as_str);
+        digest
+            .and_then(|digest| Digest::new(digest).ok())
+            .ok_or_else(|| {
+                tracing::error!(operation = row.id, "an image is pulled without a digest");
+                Ending::Refused(Told::plain(ops::BAD_ANSWER))
+            })
+    }
+
+    async fn pull(&self, number: &str, reference: &ImageRef) -> Result<Value, Ending> {
+        let access = OnceLock::new();
+        let errand = Errand {
+            op: ops::IMAGE_PULL,
+            number,
+            args: json!({ "op": number, "reference": reference, CREDENTIALS: null }),
+            patience: PULL_PATIENCE,
+            hidden: Hidden::Login(reference, &access),
+        };
+        self.carry(&errand).await.map_err(|ending| match ending {
+            Ending::Refused(told) if told.key == OTHER => Ending::Refused(Told {
+                key: LOGIN_CHANGED.to_owned(),
+                params: Map::from_iter([("registry".to_owned(), json!(reference.registry()))]),
+                refusals: Vec::new(),
+            }),
+            Ending::Refused(told) if [ENGINE_REFUSED, NOT_FOUND].contains(&told.key.as_str()) => {
+                let doubt = access.get().and_then(|access| access.doubt);
+                Ending::Refused(doubt.map_or(told, Told::plain))
+            }
+            ending => ending,
+        })
     }
 
     async fn change(&self, errand: &Errand<'_>) -> Ending {
@@ -672,7 +844,8 @@ impl Courier<'_> {
             let answer = if is_sent {
                 ask::<Work>(&self.host, ops::OP_WAIT, json!({ "op": errand.number })).await
             } else {
-                self.send(errand).await
+                let args = self.filled(errand).await.map_err(Ending::Refused)?;
+                self.send(errand.op, args).await
             };
             let is_over = Instant::now() >= until;
             match answer {
@@ -744,12 +917,43 @@ impl Courier<'_> {
         }
     }
 
-    async fn send(&self, errand: &Errand<'_>) -> Result<Work> {
-        let args = errand.args.clone();
-        if ops::is_in_the_background(errand.op) {
-            ask::<Work>(&self.host, errand.op, args).await
+    async fn filled(&self, errand: &Errand<'_>) -> Result<Value, Told> {
+        let mut args = errand.args.clone();
+        match errand.hidden {
+            Hidden::Nothing => {}
+            Hidden::Login(reference, access) => {
+                let access = match access.get() {
+                    Some(access) => access,
+                    None => {
+                        let found = credentials(self.call, reference).await?;
+                        access.get_or_init(|| found)
+                    }
+                };
+                args[CREDENTIALS] = access.credentials.clone();
+            }
+            Hidden::Values(sealed) => {
+                let cipher = self.call.require::<dyn SecretCipher>();
+                let values = cipher
+                    .ok()
+                    .and_then(|cipher| opened(cipher.as_ref(), sealed));
+                let Some(values) = values else {
+                    tracing::warn!(
+                        operation = errand.number,
+                        "the values of the variables are not opened"
+                    );
+                    return Err(Told::plain(NO_VALUES));
+                };
+                args["spec"]["variables"] = json!(values);
+            }
+        }
+        Ok(args)
+    }
+
+    async fn send(&self, op: &str, args: Value) -> Result<Work> {
+        if ops::is_in_the_background(op) {
+            ask::<Work>(&self.host, op, args).await
         } else {
-            let answer = ask::<Value>(&self.host, errand.op, args).await?;
+            let answer = ask::<Value>(&self.host, op, args).await?;
             Ok(Work::Done { answer })
         }
     }
@@ -852,6 +1056,16 @@ fn settled(outcome: Outcome) -> Ending {
     }
 }
 
+fn may_leave_a_container(ending: &Ending) -> bool {
+    match ending {
+        Ending::Refused(told) => {
+            told.key.starts_with(FAILED) && !BEFORE_MADE.contains(&told.key.as_str())
+        }
+        Ending::Lost => true,
+        _ => false,
+    }
+}
+
 fn is_passing(told: &Told) -> bool {
     PASSING.contains(&told.key.as_str())
 }
@@ -941,6 +1155,7 @@ pub(crate) fn closed() -> FunctionDef {
                 state: Set(params.outcome.as_str().to_owned()),
                 error: Set(reason),
                 updated_at: Set(call.require::<dyn Clock>()?.now()),
+                values_sealed: Set(None),
                 ..Default::default()
             }
             .update(tx)

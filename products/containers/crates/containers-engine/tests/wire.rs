@@ -633,7 +633,10 @@ fn log_frames_are_put_together_however_they_are_cut() {
                 line(LogStream::Stdout, "one"),
                 line(LogStream::Stderr, "bad\u{fffd}\u{1b}[0m"),
                 line(LogStream::Stdout, "two"),
-                line(LogStream::Stdout, "last"),
+                LogLine {
+                    cut: true,
+                    ..line(LogStream::Stdout, "last")
+                },
             ]
         );
         fake.request();
@@ -747,6 +750,53 @@ fn the_time_is_only_at_the_start_of_a_line_that_comes_in_records() {
             assert!(lines.iter().skip(1).all(|line| line.continued));
             let whole: String = lines.iter().map(|line| line.text.as_str()).collect();
             assert!(whole == format!("{FIRST}{}{}{own}", part("a"), part("b")));
+        }
+    }
+}
+
+#[test]
+fn the_end_of_a_long_line_that_is_not_written_yet_is_marked_as_cut() {
+    const TIME: &str = "2026-12-25T18:25:05.116066785Z ";
+    let query = LogQuery {
+        timestamps: true,
+        ..LogQuery::default()
+    };
+    let head = b"HTTP/1.1 200 OK\r\n\r\n";
+    for (tty, podman, channel, stream) in [
+        (false, false, 1, LogStream::Stdout),
+        (false, false, 2, LogStream::Stderr),
+        (true, false, 1, LogStream::Stdout),
+        (false, true, 1, LogStream::Stdout),
+        (true, true, 1, LogStream::Stdout),
+    ] {
+        for broken in [b"".as_slice(), b"\xd1"] {
+            let mut said = format!("{TIME}{}", "a".repeat(16 * 1024 - broken.len())).into_bytes();
+            said.extend(broken);
+            let said = match tty && !podman {
+                true => said,
+                false => frame(channel, &said),
+            };
+            let replies = vec![
+                container(tty),
+                Reply::Pieces(vec![[head.as_slice(), &said].concat()]),
+            ];
+            let (_fake, engine) = match podman {
+                true => Fake::podman(replies),
+                false => Fake::docker(replies),
+            };
+            let mut logs = engine.containers(QUICK).logs(ID, &query).expect("the log");
+            let first = logs.next_line().expect("a piece").expect("a piece");
+            assert_eq!(
+                (first.stream, first.cut, first.continued),
+                (stream, true, false)
+            );
+            let last = logs.next_line().expect("a piece").expect("a piece");
+            assert_eq!(
+                (last.stream, last.cut, last.continued),
+                (stream, true, true)
+            );
+            assert_eq!(last.text, "a".repeat(TIME.len() - broken.len()));
+            assert_eq!(logs.next_line(), Ok(None));
         }
     }
 }

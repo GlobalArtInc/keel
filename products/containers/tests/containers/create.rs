@@ -1,0 +1,657 @@
+use keel::prelude::*;
+use keel::sdk::chrono::TimeDelta;
+use keel::sdk::sea_orm::ConnectionTrait;
+use keel::sdk::serde_json;
+use keel::sdk::system::SecretCipher;
+use keel::types::CallError;
+use keel_containers_core::api::{Fault, Host, Login, Refused, RegistryProbe};
+use keel_system::audit::api::Flush;
+use keel_system::tasks::api::Drain;
+use keel_testkit::{Harness, TestDatabase, Who, tokio};
+
+use crate::support::{Agent, Answer, done, eventually, failed, hex, id_of, polled, rows, running};
+
+const CREATE: &str = "containers.container.create";
+const PULL: &str = "containers.image.pull";
+const VOLUME: &str = "containers.volume.create";
+const NETWORK: &str = "containers.network.create";
+const NETWORKS: &str = "containers.network.list";
+const MAKE: &str = "containers.create";
+const WAIT: &str = "containers.op.wait";
+const STEPS: [&str; 4] = [PULL, VOLUME, NETWORK, MAKE];
+const PASSWORD: &str = "hunter2-of-the-registry";
+const OPEN_VALUE: &str = "https-of-the-magazine";
+const SECRET: &str = "correct-horse-battery";
+const LOGIN_HOST: &str = "auth.example.net";
+const SEALED: &str = "SELECT coalesce(values_sealed, '-') FROM containers_operation";
+const LAST: &str =
+    "SELECT concat_ws('|', function, state) FROM containers_operation ORDER BY id DESC LIMIT 1";
+const REASON: &str = "SELECT error FROM containers_operation ORDER BY id DESC LIMIT 1";
+const WRITTEN: [&str; 5] = [
+    "containers_operation",
+    "task_job",
+    "audit_call",
+    "keel_outbox",
+    "keel_idempotency",
+];
+
+struct Gate;
+
+static PROBER: ModuleDef = ModuleDef {
+    id: "prober",
+    version: "0.1.0",
+    sdk: VERSION,
+    requires: &[],
+    migrations: None,
+    init: |r| {
+        r.provide::<dyn RegistryProbe>(Arc::new(Gate));
+        Ok(())
+    },
+};
+
+#[async_trait]
+impl RegistryProbe for Gate {
+    async fn check(
+        &self,
+        host: &Host,
+        _: Option<&Host>,
+        login: Option<&Login>,
+    ) -> Result<(), Fault> {
+        assert_eq!(login.map(Login::password), Some(PASSWORD));
+        if host.as_str().starts_with("silent.") {
+            return Err(Fault::Unreachable);
+        }
+        if host.as_str().starts_with("foreign.") {
+            let place = Host::parse(LOGIN_HOST).expect("a host");
+            return Err(Fault::LoginRefused(Refused::Elsewhere(place)));
+        }
+        Ok(())
+    }
+}
+
+async fn booted(agent: &Agent) -> Harness {
+    let harness = agent.boot_with(&PROBER).await;
+    polled(&harness).await;
+    harness
+}
+
+async fn keep_login(harness: &Harness, host: &str) {
+    let cipher = harness.registry().services().get::<dyn SecretCipher>();
+    let cipher = cipher.expect("the kernel provides the cipher");
+    let sealed = cipher.seal(PASSWORD.as_bytes()).expect("a sealed password");
+    harness
+        .db()
+        .execute_unprepared(&format!(
+            "INSERT INTO containers_registry (id, name, host, login, password_sealed, created_at, updated_at) VALUES ('{host}', 'Own', '{host}', 'ci', '{sealed}', now(), now())"
+        ))
+        .await
+        .expect("the registry");
+}
+
+async fn ended(harness: &Harness, function: &str, state: &str) {
+    eventually("the operation ends", async || {
+        let tasks = rows(harness, "SELECT state FROM task_job").await;
+        !tasks.is_empty()
+            && tasks
+                .iter()
+                .all(|state| ["done", "failed", "cancelled"].contains(&state.as_str()))
+    })
+    .await;
+    assert_eq!(
+        rows(harness, LAST).await,
+        [format!("{function}|{state}")],
+        "{:?}",
+        rows(harness, REASON).await
+    );
+}
+
+async fn nowhere(harness: &Harness, values: &[&str]) {
+    harness
+        .registry()
+        .services()
+        .get::<Flush>()
+        .expect("the audit module provides the flush")
+        .flush()
+        .await
+        .expect("the audit is written");
+    let audited = rows(
+        harness,
+        "SELECT function FROM audit_call WHERE function LIKE 'containers.%'",
+    )
+    .await;
+    assert!(!audited.is_empty());
+    for table in WRITTEN {
+        let written = rows(harness, &format!("SELECT to_jsonb(t)::text FROM {table} t")).await;
+        for value in values {
+            assert!(
+                written.iter().all(|row| !row.contains(value)),
+                "{value} is in {table}"
+            );
+        }
+    }
+}
+
+async fn reason(harness: &Harness) -> Value {
+    let found = rows(harness, REASON).await;
+    serde_json::from_str(&found[0]).expect("a reason")
+}
+
+async fn refused_on_the_network(harness: &Harness, params: Value) -> String {
+    let reply = harness.call(Who::Admin, CREATE, params).await;
+    let error = reply.error().expect("a refusal");
+    on_field(error, "network").to_owned()
+}
+
+fn on_field<'a>(error: &'a CallError, path: &str) -> &'a str {
+    assert_eq!(error.fields.len(), 1, "{error:?}");
+    assert_eq!(error.fields[0].path, path);
+    error.fields[0].key.as_deref().expect("a key")
+}
+
+async fn stopped_halfway(harness: Harness) -> TestDatabase {
+    let drain = harness.registry().services().get::<Drain>();
+    let drain = drain.expect("the tasks module provides the drain");
+    drain.quiesce(Id::generate()).await.expect("a quiet panel");
+    harness.stop().await
+}
+
+fn many(prefix: &str, number: usize) -> Value {
+    (0..number)
+        .map(|place| json!({ "name": format!("{prefix}_{place}"), "value": "a" }))
+        .collect()
+}
+
+fn new_digest() -> String {
+    format!("sha256:{}", hex('9'))
+}
+
+fn magazine() -> Value {
+    json!({
+        "image": "ghost:6", "name": "magazine", "port": 80,
+        "variables": [{ "name": "url", "value": OPEN_VALUE }],
+        "secrets": [{ "name": "mail__auth__pass", "value": SECRET }],
+        "volumes": [
+            { "name": "data", "target": "/data", "readOnly": true },
+            { "name": "fresh", "target": "/var/lib/ghost" },
+        ],
+        "memory": 512, "cpu": 0.5,
+    })
+}
+
+fn ready(agent: &Agent) {
+    agent.answers(PULL, done(json!({ "image": new_digest() })));
+    agent.answers(VOLUME, Answer::Gives(json!({ "container": null })));
+    agent.answers(NETWORK, Answer::Gives(json!({ "container": null })));
+    agent.answers(MAKE, running());
+}
+
+#[tokio::test]
+async fn the_login_of_a_registry_goes_to_the_agent_and_is_written_nowhere() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    keep_login(&harness, "docker.io").await;
+    ready(&agent);
+    agent.answers("containers.update.start", running());
+    agent.answers(
+        "containers.update.state",
+        Answer::Gives(json!({ "step": "commit", "outcome": { "done": { "container": 1 } } })),
+    );
+
+    crate::data(&harness, PULL, json!({ "reference": "nginx:1.29" })).await;
+    ended(&harness, PULL, "done").await;
+    let id = id_of(&harness, "container", "web").await;
+    let update = "containers.container.update";
+    crate::data(&harness, update, json!({ "id": id })).await;
+    ended(&harness, update, "done").await;
+
+    let asked = agent.asked(PULL);
+    assert_eq!(asked.len(), 2);
+    for pull in asked {
+        assert_eq!(
+            pull["credentials"],
+            json!({ "username": "ci", "password": PASSWORD })
+        );
+    }
+    nowhere(&harness, &[PASSWORD]).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_registry_that_sends_logins_elsewhere_gets_no_password_and_no_pull() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    keep_login(&harness, "foreign.example.com").await;
+    ready(&agent);
+
+    let reference = json!({ "reference": "foreign.example.com/shop:3" });
+    crate::data(&harness, PULL, reference).await;
+    ended(&harness, PULL, "failed").await;
+    assert!(agent.asked(PULL).is_empty());
+    assert_eq!(
+        reason(&harness).await,
+        json!({ "key": "containers.registry.error.login_host", "params": { "host": LOGIN_HOST } })
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_registry_the_panel_cannot_reach_is_asked_without_the_login() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    keep_login(&harness, "silent.example.com").await;
+    ready(&agent);
+    let reference = json!({ "reference": "silent.example.com/shop:3" });
+
+    crate::data(&harness, PULL, reference.clone()).await;
+    ended(&harness, PULL, "done").await;
+    agent.answers(PULL, failed("containers.failed.engine_refused", json!({})));
+    crate::data(&harness, PULL, reference).await;
+    ended(&harness, PULL, "failed").await;
+    assert_eq!(
+        reason(&harness).await["key"],
+        json!("containers.registry.error.unreachable")
+    );
+    let asked = agent.asked(PULL);
+    assert_eq!(asked.len(), 2);
+    assert!(asked.iter().all(|pull| pull["credentials"].is_null()));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_volume_that_appeared_meanwhile_is_used() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    ready(&agent);
+    let exists = Answer::Refuses("containers.failed.exists", json!({ "name": "fresh" }));
+    agent.answers(VOLUME, exists);
+
+    crate::data(&harness, CREATE, magazine()).await;
+    ended(&harness, CREATE, "done").await;
+    assert_eq!(agent.order(&STEPS), STEPS);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_login_changed_under_a_repeated_pull_is_told_in_words() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    keep_login(&harness, "docker.io").await;
+    agent.answers(
+        PULL,
+        Answer::Refuses("containers.failed.other_arguments", json!({})),
+    );
+
+    crate::data(&harness, PULL, json!({ "reference": "nginx:1.29" })).await;
+    ended(&harness, PULL, "failed").await;
+    assert_eq!(agent.asked(PULL).len(), 1);
+    assert_eq!(
+        reason(&harness).await,
+        json!({
+            "key": "containers.container.error.login_changed",
+            "params": { "registry": "docker.io" },
+        })
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_container_is_made_step_by_step_and_its_values_are_forgotten() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    ready(&agent);
+    agent.answers(WAIT, running());
+
+    let accepted = crate::data(&harness, CREATE, magazine()).await;
+    eventually("the container is being made", async || {
+        !agent.asked(MAKE).is_empty()
+    })
+    .await;
+    let sealed = rows(&harness, SEALED).await;
+    assert_ne!(sealed, ["-"]);
+    nowhere(&harness, &[OPEN_VALUE, SECRET]).await;
+    for name in ["magazine", "web"] {
+        let again = json!({ "image": "nginx", "name": name });
+        let reply = harness.call(Who::Admin, CREATE, again).await;
+        let error = reply.error().expect("a refusal");
+        assert_eq!(on_field(error, "name"), "containers.container.error.taken");
+    }
+
+    agent.answers(WAIT, done(json!({ "container": 4, "id": hex('9') })));
+    ended(&harness, CREATE, "done").await;
+    assert_eq!(rows(&harness, SEALED).await, ["-"]);
+    nowhere(&harness, &[OPEN_VALUE, SECRET, &sealed[0]]).await;
+
+    assert_eq!(agent.order(&STEPS), STEPS);
+    let volume = agent.asked(VOLUME).remove(0);
+    let pull = agent.asked(PULL).remove(0);
+    assert_eq!(volume["name"], json!("fresh"));
+    assert_ne!(volume["op"], pull["op"]);
+    let network = agent.asked(NETWORK).remove(0);
+    assert_eq!(network["name"], json!("magazine"));
+    assert_eq!(network["internal"], json!(false));
+    assert!(![&volume["op"], &pull["op"], &accepted["operation"]].contains(&&network["op"]));
+    assert_eq!(
+        agent.asked(MAKE),
+        [json!({
+            "op": accepted["operation"], "stack": null, "service": null, "files": [], "start": true,
+            "spec": {
+                "name": "magazine",
+                "image": { "reference": "docker.io/library/ghost:6", "digest": new_digest() },
+                "variables": [
+                    { "name": "url", "value": OPEN_VALUE, "secret": false },
+                    { "name": "mail__auth__pass", "value": SECRET, "secret": true },
+                ],
+                "volumes": [
+                    { "name": "data", "target": "/data", "read_only": true },
+                    { "name": "fresh", "target": "/var/lib/ghost", "read_only": false },
+                ],
+                "ports": [{
+                    "address": "127.0.0.1", "server_port": 8080, "container_port": 80,
+                    "protocol": "tcp",
+                }],
+                "networks": [{ "name": "magazine" }],
+                "memory": 536_870_912, "cpu_millis": 500,
+                "init": false, "read_only": false, "restart": "always",
+            },
+        })]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_network_of_keel_is_joined_and_not_made_again() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    ready(&agent);
+    let site = id_of(&harness, "network", "site").await;
+    let chosen = json!({ "image": "nginx", "name": "shop", "network": site });
+
+    let remove = "containers.network.remove";
+    agent.answers(remove, Answer::Silent);
+    agent.answers(WAIT, running());
+    crate::data(&harness, remove, json!({ "id": site })).await;
+    let refused = refused_on_the_network(&harness, chosen.clone()).await;
+    assert_eq!(refused, "containers.failed.in_progress");
+    agent.answers(WAIT, done(json!({ "container": 4 })));
+    ended(&harness, remove, "done").await;
+
+    crate::data(&harness, CREATE, chosen).await;
+    ended(&harness, CREATE, "done").await;
+    let same_name = json!({ "image": "nginx", "name": "site" });
+    crate::data(&harness, CREATE, same_name).await;
+    ended(&harness, CREATE, "done").await;
+    assert!(agent.asked(NETWORK).is_empty());
+    let made = agent.asked(MAKE);
+    assert_eq!(made.len(), 2);
+    for made in made {
+        assert_eq!(made["spec"]["networks"], json!([{ "name": "site" }]));
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_network_that_keel_did_not_make_is_neither_offered_nor_joined() {
+    let agent = Agent::start();
+    let network = |digit: char, name: &str, is_ours: bool| {
+        json!({
+            "id": hex(digit), "name": name, "driver": "bridge", "is_ours": is_ours, "used_by": [],
+        })
+    };
+    let networks = json!([network('e', "shop", false), network('f', "site", true)]);
+    agent.answers(NETWORKS, Answer::Gives(networks));
+    let harness = booted(&agent).await;
+
+    let choices = crate::data(&harness, crate::NETWORK_OPTIONS, json!({ "search": "s" })).await;
+    let site = id_of(&harness, "network", "site").await;
+    assert_eq!(choices["data"], json!([{ "value": site, "label": "site" }]));
+    let foreign = id_of(&harness, "network", "shop").await;
+    for (params, key) in [
+        (
+            json!({ "image": "nginx", "name": "shop" }),
+            "containers.container.error.network_foreign",
+        ),
+        (
+            json!({ "image": "nginx", "name": "fresh", "network": foreign }),
+            "containers.network.error.id",
+        ),
+    ] {
+        assert_eq!(refused_on_the_network(&harness, params).await, key);
+    }
+    assert!(rows(&harness, LAST).await.is_empty());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_creation_that_failed_names_what_stays_and_forgets_the_values() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    ready(&agent);
+    for (key, params, left) in [
+        (
+            "containers.failed.exists",
+            json!({ "name": "magazine" }),
+            "volume fresh, network magazine",
+        ),
+        (
+            "containers.failed.exited",
+            json!({ "code": 1 }),
+            "volume fresh, network magazine, possibly the container magazine itself, stopped in the list, with its name taken",
+        ),
+    ] {
+        agent.answers(MAKE, failed(key, params));
+        crate::data(&harness, CREATE, magazine()).await;
+        ended(&harness, CREATE, "failed").await;
+        let reason = reason(&harness).await;
+        assert_eq!(reason["key"], json!("containers.container.error.left"));
+        assert_eq!(reason["params"]["left"], json!(left));
+    }
+    assert_eq!(rows(&harness, SEALED).await, ["-", "-"]);
+    nowhere(&harness, &[OPEN_VALUE, SECRET]).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_creation_cancelled_while_the_image_is_pulled_makes_nothing() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    ready(&agent);
+    agent.answers(PULL, running());
+    agent.answers(WAIT, running());
+    agent.answers("containers.op.cancel", running());
+
+    let accepted = crate::data(&harness, CREATE, magazine()).await;
+    eventually("the pull is asked about", async || {
+        !agent.asked(WAIT).is_empty()
+    })
+    .await;
+    let task = json!({ "id": accepted["task"]["id"] });
+    crate::data(&harness, "task.cancel", task).await;
+    eventually("the agent is told to stop", async || {
+        !agent.asked("containers.op.cancel").is_empty()
+    })
+    .await;
+    agent.answers(WAIT, failed("containers.failed.interrupted", json!({})));
+    ended(&harness, CREATE, "cancelled").await;
+    assert_eq!(agent.order(&STEPS), [PULL]);
+    assert_eq!(rows(&harness, SEALED).await, ["-"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_creation_cut_short_goes_on_without_doing_anything_twice() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    ready(&agent);
+    agent.answers(WAIT, running());
+    crate::data(&harness, CREATE, magazine()).await;
+    eventually("the container is being made", async || {
+        !agent.asked(WAIT).is_empty()
+    })
+    .await;
+    let database = stopped_halfway(harness).await;
+
+    agent.answers(WAIT, done(json!({ "image": new_digest() })));
+    let harness = agent.boot_on(database).await;
+    ended(&harness, CREATE, "done").await;
+    assert_eq!(agent.order(&STEPS), STEPS);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_creation_cut_short_while_the_image_is_pulled_still_gives_its_values() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    ready(&agent);
+    agent.answers(PULL, running());
+    agent.answers(WAIT, running());
+    crate::data(&harness, CREATE, magazine()).await;
+    eventually("the pull is asked about", async || {
+        !agent.asked(WAIT).is_empty()
+    })
+    .await;
+    let database = stopped_halfway(harness).await;
+    assert_eq!(agent.order(&STEPS), [PULL]);
+
+    agent.answers_next(WAIT, done(json!({ "image": new_digest() })));
+    for _ in [VOLUME, NETWORK, MAKE] {
+        let unknown = Answer::Refuses("containers.failed.not_found", json!({}));
+        agent.answers_next(WAIT, unknown);
+    }
+    agent.answers(WAIT, done(json!({ "container": 4 })));
+    let harness = agent.boot_on(database).await;
+    ended(&harness, CREATE, "done").await;
+    assert_eq!(agent.order(&STEPS), STEPS);
+    assert_eq!(
+        agent.asked(MAKE)[0]["spec"]["variables"],
+        json!([
+            { "name": "url", "value": OPEN_VALUE, "secret": false },
+            { "name": "mail__auth__pass", "value": SECRET, "secret": true },
+        ])
+    );
+    assert_eq!(rows(&harness, SEALED).await, ["-"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_values_of_a_creation_are_forgotten_an_hour_after_it_was_asked_for() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    ready(&agent);
+    agent.answers(WAIT, running());
+    crate::data(&harness, CREATE, magazine()).await;
+    eventually("the container is being made", async || {
+        !agent.asked(MAKE).is_empty()
+    })
+    .await;
+    polled(&harness).await;
+    assert_ne!(rows(&harness, SEALED).await, ["-"]);
+
+    harness
+        .db()
+        .execute_unprepared(
+            "UPDATE containers_operation SET created_at = created_at - interval '61 minutes'",
+        )
+        .await
+        .expect("an older operation");
+    polled(&harness).await;
+    assert_eq!(rows(&harness, SEALED).await, ["-"]);
+    agent.answers(WAIT, done(json!({ "container": 4 })));
+    ended(&harness, CREATE, "done").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_name_stays_taken_until_the_made_container_is_seen() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    ready(&agent);
+    harness.clock().advance(TimeDelta::seconds(1));
+    agent.answers(
+        "containers.list",
+        Answer::Fails("containers.failed.engine_off"),
+    );
+    crate::data(&harness, CREATE, magazine()).await;
+    ended(&harness, CREATE, "done").await;
+
+    let reply = harness.call(Who::Admin, CREATE, magazine()).await;
+    let error = reply.error().expect("a refusal");
+    assert_eq!(on_field(error, "name"), "containers.container.error.taken");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_wrong_value_is_refused_on_its_field_before_anything_is_asked() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    let twice = json!({
+        "variables": [{ "name": "TOKEN", "value": "a" }],
+        "secrets": [{ "name": "TOKEN", "value": SECRET }],
+    });
+    for (change, field, key) in [
+        (
+            json!({ "image": "No such image" }),
+            "image",
+            "containers.image.error.reference",
+        ),
+        (
+            json!({ "name": "Magazine" }),
+            "name",
+            "containers.container.error.name",
+        ),
+        (
+            twice,
+            "secrets[0].name",
+            "containers.container.error.repeated",
+        ),
+        (
+            json!({ "variables": [{ "name": "1st", "value": "a" }] }),
+            "variables[0].name",
+            "containers.container.error.variable",
+        ),
+        (
+            json!({ "volumes": [{ "name": "Fresh", "target": "/data" }] }),
+            "volumes[0].name",
+            "containers.volume.error.name",
+        ),
+        (
+            json!({ "volumes": [{ "name": "fresh", "target": "/proc/a" }] }),
+            "volumes[0].target",
+            "containers.container.error.target",
+        ),
+        (
+            json!({ "port": 80, "serverPort": 2375 }),
+            "serverPort",
+            "containers.refusal.port_closed",
+        ),
+        (
+            json!({ "name": "host" }),
+            "name",
+            "containers.container.error.name_reserved",
+        ),
+        (
+            json!({ "variables": many("OPEN", 200), "secrets": many("HIDDEN", 57) }),
+            "secrets",
+            "containers.container.error.too_many",
+        ),
+    ] {
+        let mut params = json!({ "image": "nginx", "name": "fresh" });
+        for (name, value) in change.as_object().expect("an object") {
+            params[name] = value.clone();
+        }
+        let reply = harness.call(Who::Admin, CREATE, params).await;
+        let error = reply.error().expect("a refusal");
+        let told: Vec<(&str, Option<&str>)> = error
+            .fields
+            .iter()
+            .map(|field| (field.path.as_str(), field.key.as_deref()))
+            .collect();
+        assert_eq!(told, [(field, Some(key))]);
+        assert!(
+            !serde_json::to_string(error)
+                .expect("the error")
+                .contains(SECRET)
+        );
+    }
+    assert!(rows(&harness, LAST).await.is_empty());
+    harness.finish().await;
+}

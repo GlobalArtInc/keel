@@ -407,7 +407,12 @@ It, and not the restart policy of the engine, decides what starts after a reboot
   engine (`/events`) and starts what failed with `want: running` through the check, after pauses of
   1, 2, 5, 10 and 30 seconds; the pass every 30 seconds remains as a backstop. The service carries
   out the `restart` field of the description (`no`, `on-failure`, `always`). Foreign policies are
-  not changed.
+  not changed. Docker carries them out itself. Podman has nobody to do it after a reboot unless
+  `podman-restart.service` is enabled, so `containers.get` tells the policy (`restart_policy`) and,
+  for a container of Podman that is not own and has one, whether that service is enabled
+  (`restarts_at_boot`, null when systemd did not say or when the label `PODMAN_SYSTEMD_UNIT` tells
+  that a unit of systemd brings the container up). The page of a container without a record says
+  that it will not start by itself only when the answer is certainly no.
 - After a reboot of the server the containers with `want: running` are started, except those with
   `restart: no`: they stay down, their record becomes `want: stopped`, and that is no problem. A
   restart of the engine does not bring them back either. A reboot is recognised by the `boot_id` of
@@ -429,7 +434,8 @@ It, and not the restart policy of the engine, decides what starts after a reboot
   early only when the engine does not answer or the state stays locked.
 - While `docker.service` or `keel-podman.service` is not active the service does not connect:
   `docker.socket` would bring back a Docker that a person has stopped. No container is touched and
-  the server has the problem `containers.failed.engine_stopped`.
+  the server has the problem `containers.failed.engine_stopped`. In the first two minutes of the
+  service the log says so without a warning: after a boot the engine comes up later than the service.
 - When `nft` refuses the rules, the service does not report ready and containers with ports do not
   start. A record that cannot be read leaves the table in place as it is.
 - While the server shuts down or the engine is being stopped, nothing is started.
@@ -511,8 +517,14 @@ or of the access rules.
 - A registry password travels only in `X-Registry-Auth` and reaches neither debug output nor errors.
 - Errors distinguish a request that was not sent from an answer lost after sending. The text of the
   engine is cut to 500 characters.
-- A log frame over 1 MiB is an error, a line over 16 KiB is cut and marked. An error inside the
-  stream of `pull` fails the call although the status is 200.
+- A log frame over 1 MiB is an error, a line over 16 KiB comes in pieces. An error inside the stream
+  of `pull` fails the call although the status is 200.
+- A page of a log may end inside a line, or before its end is written. The place the page gives keeps
+  how much of that line was shown, one line for each of the two streams, and the next page goes on
+  from there. While the container runs, the rest is given up, and the line marked as cut, when the
+  other stream is more than a minute ahead of it. The last line of a stopped container is shown as it
+  is, with or without a line break. When the first page begins in the middle of an unfinished line,
+  the next one may repeat a part of its text.
 
 ## 13. Limits of a server
 
@@ -634,6 +646,9 @@ compares it with the one on the screen before confirming the server.
   authority and the registry passwords are sealed in the database of the panel. After a break-in
   into the panel the authority is replaced and the servers are connected again. After a break-in
   into a server it is revoked and the passwords that were sent to it are changed.
+- **The poll.** The job `containers.container.poll` reads a server every minute, and once right after
+  the panel has started. The start does not wait for it, and two runs never overlap. The load of a
+  processor needs two readings: until the second one a running container shows `…`.
 - **No connection.** Containers keep running. The panel shows the last snapshot marked with its
   time, actions are closed, and commands are not queued for later.
 - **A lost answer** leaves the state "outcome unknown" with no blind retry. When the connection is
@@ -739,6 +754,15 @@ The crates `containers-engine` (the client), `containers-rules` (pure functions:
 description, request body, kinds, taint, the table of section 5, port rules) and
 `containers-compose` (the reader of section 17) are libraries without modules. The bridge to
 KeelPanel is part of the product; `containers_account` comes with the second release.
+
+`containers.container.create` is one task: it downloads the image, makes the missing volumes, the
+network if there is none yet, then the container. The values of variables and secrets wait for it in
+`containers_operation.values_sealed`, sealed, and are erased when the operation ends, however it
+ends, or an hour after it was asked for. The login of a registry is put into `image.pull` only when
+it is sent to the agent, after the same check as `containers.registry.check`. If the panel cannot
+reach the registry, the image is asked for without the login. The right
+`containers.container.manage` is enough for all of it, the kept login, the new volumes and the new
+network included.
 
 Every table that belongs to a server has `server_id` from the first day, so remote servers arrive
 without rebuilding tables. Rows of a server go with it (`ON DELETE CASCADE`). Migrations only add.

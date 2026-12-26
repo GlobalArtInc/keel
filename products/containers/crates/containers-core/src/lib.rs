@@ -3,13 +3,16 @@ pub mod api;
 mod busy;
 mod component;
 mod container;
+mod create;
 mod entity;
 mod image;
 mod jobs;
+mod logs;
 mod network;
 mod offers;
 mod operation;
 mod ops;
+mod page;
 mod poll;
 mod read;
 mod registry;
@@ -23,6 +26,7 @@ use keel::prelude::*;
 use keel::sdk::system::{Caller, SecretCipher, TaskRunner, Texts};
 use keel_containers_servers::api::Servers;
 use keel_host::api::HostExecutor;
+use keel_system::cron::api::Scheduler;
 use keel_system::tasks::api::Drain;
 
 use container::Lookup;
@@ -59,14 +63,18 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn SecretCipher>()
         .require::<dyn Servers>()
         .require::<dyn TaskRunner>()
+        .require::<Scheduler>()
         .require::<Drain>()
         .provide::<dyn api::Projects>(Arc::new(Lookup))
         .provide::<dyn api::Registries>(kept)
         .attach(move |ctx| async move { opening.attach(&ctx) })
         .function(container::list())
+        .function(create::create())
+        .function(page::get())
         .function(image::list())
         .function(volume::list())
         .function(network::list())
+        .function(network::options())
         .function(registry::list())
         .function(operation::run(&poller))
         .function(operation::closed())
@@ -128,6 +136,11 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(poller.job())
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
-        .start(move |ctx| async move { started.attach(&ctx) });
+        .start(move |ctx| async move { started.attach(&ctx) })
+        .ready(|ctx| async move {
+            ctx.spawn(poll::first(ctx.require::<Scheduler>()?));
+            Ok(())
+        });
+    logs::register(r);
     Ok(())
 }

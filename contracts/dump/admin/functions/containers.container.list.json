@@ -157,7 +157,13 @@
     "columns": [
       {
         "key": "name",
-        "type": "text",
+        "type": "link",
+        "to": {
+          "screen": "containers.container.get",
+          "params": {
+            "id": "$id"
+          }
+        },
         "sortable": true,
         "primary": true
       },
@@ -235,6 +241,12 @@
       }
     ],
     "actions": [
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "containers.container.create",
+        "icon": "plus"
+      },
       {
         "id": "start",
         "role": "button",
@@ -337,7 +349,8 @@
       "remove"
     ],
     "empty": {
-      "title": "containers.container.empty"
+      "title": "containers.container.empty",
+      "action": "create"
     },
     "invalidate_on": [
       "containers.container.*"
