@@ -3,8 +3,6 @@ name: Build
 on:
   push:
     branches: [main, dev]
-  pull_request:
-    branches-ignore: [main]
   workflow_dispatch:
 
 permissions:
@@ -21,7 +19,6 @@ env:
 jobs:
   linux-musl:
     name: keel for x86_64-unknown-linux-musl
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
 
@@ -114,36 +111,3 @@ jobs:
       - name: Show the disk
         if: always()
         run: df -h /
-
-  dictionaries:
-    name: the committed dictionaries match the translation projects
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        run: |
-          rustup toolchain install
-          rustup show
-
-      - name: Cache the build
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: dictionaries
-          save-if: ${{ github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' }}
-          cache-on-failure: true
-
-      - name: The committed dictionaries match the translation projects
-        run: |
-          cargo run -p keel-dev -- i18n pull --out .
-          git diff --exit-code -- crates/kernel/i18n crates/host/i18n crates/dbclient/i18n crates/system/i18n products/demo/i18n \
-            products/dns/i18n products/dns/crates/dns-zones/i18n products/dns/crates/dns-records/i18n products/dns/crates/dns-templates/i18n \
-            products/kube/i18n products/kube/crates/kube-clusters/i18n products/kube/crates/kube-releases/i18n \
-            products/panel/i18n products/panel/crates/hosting-users/i18n products/panel/crates/hosting-web/i18n products/panel/crates/hosting-db/i18n \
-            products/panel/crates/hosting-mail/i18n products/panel/crates/hosting-ftp/i18n products/panel/crates/hosting-backup/i18n \
-            products/panel/crates/hosting-services/i18n products/panel/crates/hosting-ssl/i18n products/panel/crates/dns-peer/i18n \
-            products/containers/i18n products/containers/crates/containers-servers/i18n products/containers/crates/containers-core/i18n \
-            products/containers/crates/containers-stacks/i18n

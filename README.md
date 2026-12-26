@@ -203,8 +203,7 @@ every integration test of the crate is a module of the one test binary `tests/sy
 with `#[cfg(feature = ...)]` on the modules it needs, so a test is skipped when they are off. The
 job `rehearsal` proves that the `dns` module crates build and pass their tests when `bin/keel` takes
 them from a git revision instead of the workspace, and that a module crate reaching another
-workspace path is refused. The Build workflow compares the committed dictionaries with the
-translation projects on every pull request and every push to `dev` or `main`; on a push it also
+workspace path is refused. On a push to `dev` or `main` the Build workflow
 builds the musl release of the binary with the frontend, measures it with `hack/check-size.sh` against the cap of 45,000,000 bytes in
 `hack/size-cap` after `hack/check-size-test.sh` has proven the check, and uploads it as an artifact, after `keel-dev i18n pull` has
 refreshed the dictionaries when the translation token is present; `release.yml` publishes an
