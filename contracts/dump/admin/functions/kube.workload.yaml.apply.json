@@ -19,7 +19,7 @@
       "version": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 128
+        "maxLength": 64
       },
       "text": {
         "$ref": "#/$defs/Secret",
