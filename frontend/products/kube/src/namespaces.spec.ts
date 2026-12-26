@@ -144,12 +144,33 @@ describe('the choice of namespaces', () => {
   });
 
   it('draws only a window of five hundred names', () => {
-    const { element } = render(500);
-    expect(element.querySelector('cdk-virtual-scroll-viewport')).not.toBeNull();
+    const { element, input } = render(500);
+    const lists = element.querySelectorAll('[role="listbox"]');
+    expect(lists).toHaveLength(1);
+    expect(lists[0].tagName).toBe('CDK-VIRTUAL-SCROLL-VIEWPORT');
+    expect(lists[0].getAttribute('tabindex')).toBe('0');
+    expect(input()?.getAttribute('aria-controls')).toBe(lists[0].id);
     expect(element.querySelectorAll('[role="option"]').length).toBeLessThan(100);
     expect(element.querySelector('.footer .count')?.textContent).toContain(
       'kube.cluster.picker.chosenOf',
     );
+  });
+
+  it.each([5, 500])('is worked from the keyboard of the list of %i names', (count) => {
+    const { fixture, element, changed } = render(count);
+    const list = element.querySelector<HTMLElement>('[role="listbox"]');
+    const press = (key: string) => {
+      list?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      fixture.detectChanges();
+    };
+
+    const second = fixture.componentInstance.rows()[1].name;
+
+    press('ArrowDown');
+    press('Enter');
+
+    expect(changed).toHaveBeenLastCalledWith([second]);
+    expect(list?.getAttribute('aria-activedescendant')).toContain(second);
   });
 
   it('falls back to a field of tags that takes a pasted list', () => {
@@ -159,6 +180,9 @@ describe('the choice of namespaces', () => {
     fixture.detectChanges();
 
     expect(element.querySelector('.reason')?.textContent).toContain('no right');
+    expect(element.querySelector('phx-tags-field input')?.getAttribute('placeholder')).toBe(
+      'kube.cluster.reads.namespaces',
+    );
     paste(element.querySelector('phx-tags-field input'), 'namespace/shop\nnamespace/data');
     expect(changed).toHaveBeenLastCalledWith(['shop', 'data']);
   });

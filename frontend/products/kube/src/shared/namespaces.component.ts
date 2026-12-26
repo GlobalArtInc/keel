@@ -28,6 +28,7 @@ import {
 } from '@globalart/phoenix-ui';
 import {
   PICKER_KEYS,
+  READS_KEYS,
   isPastedList,
   joinedNames,
   pastedNames,
@@ -102,38 +103,49 @@ let lists = 0;
             {{ t(keys.selectAll, { count: matched().length }) }}
           </button>
         }
-        <div
-          #list
-          class="list"
-          role="listbox"
-          aria-multiselectable="true"
-          tabindex="0"
-          [class.virtual]="virtual()"
-          [id]="listId"
-          [attr.aria-label]="label()"
-          [attr.aria-activedescendant]="activeId()"
-          (click)="clicked($event)"
-          (keydown)="listKey($event)"
-        >
-          @if (virtual()) {
-            <cdk-virtual-scroll-viewport class="viewport" tabindex="-1" [itemSize]="rowHeight">
-              <div
-                *cdkVirtualFor="let row of rows(); let index = index; trackBy: trackRow"
-                class="option"
-                role="option"
-                [id]="rowId(row)"
-                [class.selected]="row.selected"
-                [class.active]="index === active()"
-                [attr.data-index]="index"
-                [attr.data-name]="row.name"
-                [attr.aria-selected]="row.selected"
-                [attr.aria-posinset]="index + 1"
-                [attr.aria-setsize]="rows().length"
-              >
-                <ng-container *ngTemplateOutlet="line; context: { $implicit: row }" />
-              </div>
-            </cdk-virtual-scroll-viewport>
-          } @else {
+        @if (virtual()) {
+          <cdk-virtual-scroll-viewport
+            #list
+            class="list viewport"
+            role="listbox"
+            aria-multiselectable="true"
+            tabindex="0"
+            [itemSize]="rowHeight"
+            [id]="listId"
+            [attr.aria-label]="label()"
+            [attr.aria-activedescendant]="activeId()"
+            (click)="clicked($event)"
+            (keydown)="listKey($event)"
+          >
+            <div
+              *cdkVirtualFor="let row of rows(); let index = index; trackBy: trackRow"
+              class="option"
+              role="option"
+              [id]="rowId(row)"
+              [class.selected]="row.selected"
+              [class.active]="index === active()"
+              [attr.data-index]="index"
+              [attr.data-name]="row.name"
+              [attr.aria-selected]="row.selected"
+              [attr.aria-posinset]="index + 1"
+              [attr.aria-setsize]="rows().length"
+            >
+              <ng-container *ngTemplateOutlet="line; context: { $implicit: row }" />
+            </div>
+          </cdk-virtual-scroll-viewport>
+        } @else {
+          <div
+            #list
+            class="list"
+            role="listbox"
+            aria-multiselectable="true"
+            tabindex="0"
+            [id]="listId"
+            [attr.aria-label]="label()"
+            [attr.aria-activedescendant]="activeId()"
+            (click)="clicked($event)"
+            (keydown)="listKey($event)"
+          >
             @for (row of rows(); track row.kind + row.name; let index = $index) {
               <div
                 class="option"
@@ -148,8 +160,8 @@ let lists = 0;
                 <ng-container *ngTemplateOutlet="line; context: { $implicit: row }" />
               </div>
             }
-          }
-        </div>
+          </div>
+        }
         @if (!rows().length) {
           <p class="none">{{ t(keys.none) }}</p>
         }
@@ -173,6 +185,7 @@ let lists = 0;
     } @else {
       <phx-tags-field
         [value]="held()"
+        [placeholder]="t(fieldName)"
         [disabled]="disabled()"
         [error]="error()"
         width="full"
@@ -264,14 +277,11 @@ let lists = 0;
       overflow-y: auto;
       overscroll-behavior: contain;
     }
-    .list.virtual {
-      overflow: hidden;
-    }
     .list:focus-visible {
       outline: var(--phx-focus-ring);
       outline-offset: -2px;
     }
-    .viewport {
+    .list.viewport {
       width: 100%;
       height: 288px;
     }
@@ -357,8 +367,9 @@ export class KubeNamespacesComponent implements ControlValueAccessor {
 
   private readonly i18n = inject(KeelI18n);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
-  private readonly list = viewChild<ElementRef<HTMLElement>>('list');
-  private readonly viewport = viewChild(CdkVirtualScrollViewport);
+  private readonly list = viewChild<string, ElementRef<HTMLElement>>('list', {
+    read: ElementRef,
+  });
 
   private readonly heldValue = signal<string[]>([]);
   private readonly pinned = signal<string[]>([]);
@@ -370,6 +381,7 @@ export class KubeNamespacesComponent implements ControlValueAccessor {
   private onTouched: () => void = () => undefined;
 
   protected readonly keys = PICKER_KEYS;
+  protected readonly fieldName = READS_KEYS.namespaces;
   protected readonly rowHeight = ROW_HEIGHT;
   protected readonly listId = `kube-namespaces-${++lists}`;
 
@@ -553,7 +565,7 @@ export class KubeNamespacesComponent implements ControlValueAccessor {
   private move(index: number): void {
     const next = Math.max(0, Math.min(index, this.rows().length - 1));
     this.heldActive.set(next);
-    const scroller = this.viewport()?.elementRef.nativeElement ?? this.list()?.nativeElement;
+    const scroller = this.list()?.nativeElement;
     if (scroller === undefined) {
       return;
     }
