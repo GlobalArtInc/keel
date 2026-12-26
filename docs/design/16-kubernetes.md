@@ -1216,3 +1216,9 @@ and the token command the product gives: the list and the page hold no value, a 
 in its answer and in no table, event or log, a value that is not text or is over 256 KiB is not
 given, a deleted or replaced Secret and one of `keel-access` are refused, and with the switch off no
 connection to the cluster is opened although the account may still read.
+
+The terminal of a pod is proven there the whole way too, on a cluster connected with the switch of
+the terminal on: a command runs and answers, `auto` falls to `sh` where the image has no bash, a new
+size of the window reaches the shell, the code of the end and a missing shell are named, and once
+the manifest without the terminal is applied the opening says that the right is gone. What was typed
+is in no table and in no log.
