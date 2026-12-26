@@ -28,6 +28,12 @@ pub(crate) async fn interrupted(ctx: &Context) -> Result<()> {
     Ok(())
 }
 
+pub(crate) async fn unfinished(ctx: Context) -> Result<()> {
+    let effects = Effects::started(&ctx)?;
+    ctx.spawn(effects.follow(ctx.db()));
+    Ok(())
+}
+
 pub(crate) fn contribution() -> AccountLifecycle {
     AccountLifecycle::new()
         .on_suspend(suspend)

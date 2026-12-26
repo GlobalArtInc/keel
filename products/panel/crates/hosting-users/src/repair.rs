@@ -7,6 +7,7 @@ use keel_host::api::{AccountState as Held, UserCheck};
 use crate::asked::{self, Asked};
 use crate::functions::{MANAGE, Pick, ask_host, refusal};
 use crate::host::{EXISTS, Effects};
+use crate::making::Making;
 use crate::user;
 
 pub(crate) const REPAIR: &str = "hosting.user.repair";
@@ -38,7 +39,11 @@ pub(crate) async fn check(call: Call<Value>, asked: Arc<Asked>) -> Result<Before
     else {
         return Ok(Before::Proceed);
     };
-    if row.state != user::STATE_ERROR {
+    if !user::waits_for_retry(&row, call.require::<dyn Clock>()?.now()) {
+        return Ok(Before::Proceed);
+    }
+    if row.state == user::STATE_PENDING && call.require::<Making>()?.in_hand(&row.id) {
+        asked.note(&call, &asked::row(&row.id));
         return Ok(Before::Proceed);
     }
     let check = ask_host(&call, &row.name).await?;
@@ -62,7 +67,8 @@ async fn retry(call: &Call<Pick>, asked: &Asked) -> Result<user::Model> {
         .one(tx)
         .await?
         .ok_or_else(|| KeelError::not_found("keel.error.not_found"))?;
-    if row.state != user::STATE_ERROR {
+    let now = call.require::<dyn Clock>()?.now();
+    if !user::waits_for_retry(&row, now) {
         return Err(KeelError::conflict(NOT_FAILED)
             .param("name", row.name.as_str())
             .param("state", row.state.as_str()));
@@ -76,7 +82,6 @@ async fn retry(call: &Call<Pick>, asked: &Asked) -> Result<user::Model> {
     if !asked.take(call, &asked::row(&row.id)) {
         return Err(KeelError::conflict(UNCHECKED).param("name", row.name.as_str()));
     }
-    let now = call.require::<dyn Clock>()?.now();
     let retried = user::ActiveModel {
         id: Set(row.id.clone()),
         state: Set(user::STATE_PENDING.to_owned()),

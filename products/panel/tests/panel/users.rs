@@ -1,4 +1,7 @@
+use std::fs;
+
 use keel::prelude::*;
+use keel::sdk::chrono::TimeDelta;
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
 use keel::types::{ErrorCode, TaskState};
 use keel_system::tasks::api::Drain;
@@ -7,6 +10,67 @@ use keel_testkit::{Harness, Who, tokio};
 use crate::support::{
     FIRST_UID, LAST_UID, PATIENCE, Site, create, data, eventually, panel, rows, state_becomes,
 };
+
+const REFUSE: &str = "
+CREATE SEQUENCE refusals;
+CREATE FUNCTION refuse_active() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.state = 'active' THEN
+        PERFORM nextval('refusals');
+        RAISE EXCEPTION 'the outcome is lost';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER refuse_active BEFORE UPDATE ON hosting_user FOR EACH ROW EXECUTE FUNCTION refuse_active();
+";
+const REFUSALS: &str =
+    "SELECT (CASE WHEN is_called THEN last_value ELSE 0 END)::text FROM refusals";
+
+async fn left_pending(harness: &Harness, name: &str) -> String {
+    harness
+        .db()
+        .execute_unprepared(REFUSE)
+        .await
+        .expect("the database refuses the outcome of a creation");
+    let id = create(harness, Who::A1, name).await;
+    eventually("the outcome of the creation is refused", async || {
+        rows(harness, REFUSALS).await == ["1"]
+    })
+    .await;
+    assert_eq!(outcome(harness, &id).await, ["pending - unknown"]);
+    id
+}
+
+async fn accept_again(harness: &Harness) {
+    harness
+        .db()
+        .execute_unprepared("DROP TRIGGER refuse_active ON hosting_user")
+        .await
+        .expect("the database takes the outcome again");
+}
+
+async fn outcome(harness: &Harness, id: &str) -> Vec<String> {
+    rows(
+        harness,
+        &format!("SELECT state || ' ' || coalesce(error, '-') || ' ' || coalesce(on_host::text, 'unknown') FROM hosting_user WHERE id = '{id}'"),
+    )
+    .await
+}
+
+async fn in_time(harness: &Harness, id: &str, expected: &str) {
+    eventually(&format!("{expected} without a person"), async || {
+        harness.clock().advance(TimeDelta::minutes(2));
+        outcome(harness, id).await == [expected]
+    })
+    .await;
+}
+
+fn accounts_made(site: &Site, name: &str) -> usize {
+    site.calls()
+        .iter()
+        .filter(|call| call.starts_with("useradd ") && call.ends_with(&format!(" {name}")))
+        .count()
+}
 
 async fn account(harness: &Harness, verb: &str, account: Id) {
     let reply = harness
@@ -305,5 +369,117 @@ async fn deleting_a_login_leaves_its_hosting_user_without_a_sign_in() {
         ["hosting_user n"],
         "a product table that names a login empties the column by itself or contributes a lifecycle"
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_user_whose_outcome_the_database_lost_becomes_active_by_itself_with_the_account_it_made()
+{
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let id = left_pending(&harness, "late").await;
+    let line = site.passwd_line("hp_late").expect("the account is made");
+    accept_again(&harness).await;
+    in_time(&harness, &id, "active - true").await;
+    assert_eq!(
+        rows(
+            &harness,
+            &format!("SELECT uid::text FROM hosting_user WHERE id = '{id}'")
+        )
+        .await,
+        [line.split(':').nth(2).expect("a uid")]
+    );
+    assert_eq!(accounts_made(&site, "hp_late"), 1);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_retry_never_takes_another_account_that_came_under_the_name_meanwhile() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let id = left_pending(&harness, "swap").await;
+    for file in ["passwd", "group"] {
+        let kept: String = fs::read_to_string(site.path(file))
+            .expect("the account file")
+            .lines()
+            .filter(|line| !line.starts_with("hp_swap:"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        fs::write(site.path(file), kept).expect("the account file is written");
+    }
+    site.add_account("hp_swap", FIRST_UID + 5, &site.home("swap"));
+    let theirs = site.passwd_line("hp_swap");
+    accept_again(&harness).await;
+    in_time(&harness, &id, "error hosting.user.error.exists false").await;
+    let deleted = harness
+        .call(Who::A1, "hosting.user.delete", json!({ "ids": [id] }))
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(1));
+    assert_eq!(site.passwd_line("hp_swap"), theirs);
+    assert!(!site.calls().iter().any(|call| call.starts_with("userdel ")));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_user_whose_outcome_is_lost_every_time_ends_in_error_after_five_retries() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let id = left_pending(&harness, "stuck").await;
+    in_time(&harness, &id, "error hosting.user.error.unfinished true").await;
+    assert_eq!(rows(&harness, REFUSALS).await, ["6"]);
+    assert_eq!(accounts_made(&site, "hp_stuck"), 1);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_user_deleted_before_its_lost_outcome_is_retried_leaves_no_account_on_the_host() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let id = left_pending(&harness, "gone").await;
+    let deleted = harness
+        .call(Who::A1, "hosting.user.delete", json!({ "ids": [id] }))
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(1));
+    assert!(site.passwd_line("hp_gone").is_some());
+    eventually("the account of the deleted user is removed", async || {
+        harness.clock().advance(TimeDelta::minutes(2));
+        site.passwd_line("hp_gone").is_none()
+    })
+    .await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_person_retries_a_user_pending_for_over_a_minute_and_not_a_fresh_one() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let a1 = harness.fixtures().accounts.a1;
+    let id = Id::generate().to_string();
+    harness
+        .db()
+        .execute(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO hosting_user (id, account_id, name, shell, state, created_at, updated_at) VALUES ($1, $2, 'hp_idle', false, 'pending', $3, $3)",
+            [
+                id.as_str().into(),
+                a1.to_string().into(),
+                harness.clock().now().into(),
+            ],
+        ))
+        .await
+        .expect("a pending row nobody creates");
+    let fresh = harness
+        .call(Who::A1, "hosting.user.repair", json!({ "id": id }))
+        .await;
+    assert_eq!(
+        fresh.error().expect("refused").key,
+        "hosting.user.error.not_failed"
+    );
+    harness.clock().advance(TimeDelta::minutes(1));
+    let old = harness
+        .call(Who::A1, "hosting.user.repair", json!({ "id": id }))
+        .await;
+    assert_eq!(data(&old)["state"], json!("pending"));
+    state_becomes(&harness, &id, "active").await;
     harness.finish().await;
 }

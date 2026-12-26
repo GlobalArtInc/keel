@@ -4,15 +4,16 @@ use std::time::Duration;
 use keel::prelude::*;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{
-    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QuerySelect, Statement,
-    TransactionTrait, UpdateMany,
+    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    Statement, TransactionTrait, UpdateMany,
 };
 use keel::sdk::system::AccountSource;
 use keel::sdk::tokio;
-use keel::types::AccountState;
-use keel_host::api::{Created, Dest, HostExecutor, Origin, Removed, User};
+use keel::types::{AccountState, ErrorCode};
+use keel_host::api::{Created, Dest, HostExecutor, Origin, Removed, User, Users};
 
 use crate::api::{HostNaming, Naming};
+use crate::making::{Making, STALE, Told};
 use crate::{PRODUCT, user};
 
 const HOME_ROOT: &str = "www";
@@ -24,6 +25,9 @@ const HOST_EXISTS: &str = "host.error.exists";
 const HOST_POLICY: &str = "host.error.policy";
 const DELETE_ATTEMPTS: usize = 6;
 const DELETE_PAUSE: Duration = Duration::from_secs(2);
+const LOOK: Duration = Duration::from_secs(60);
+const LOOK_AGAIN: Duration = Duration::from_secs(1);
+const UNFINISHED: &str = "hosting.user.error.unfinished";
 const MISSING: &str = "keel.error.service_missing";
 const SHARED: &str = "hosting.user.error.shared";
 const NAMED: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1 || $2, 0))";
@@ -35,6 +39,7 @@ pub(crate) struct Effects {
     clock: Arc<dyn Clock>,
     naming: Arc<dyn HostNaming>,
     accounts: Arc<dyn AccountSource>,
+    making: Arc<Making>,
 }
 
 struct Settled {
@@ -43,8 +48,15 @@ struct Settled {
 }
 
 enum Recorded {
-    Made,
-    Gone,
+    Made(User),
+    Gone(User),
+    Refused(KeelError),
+}
+
+enum Outcome {
+    Over,
+    Made(Settled),
+    Gone(User),
     Refused(KeelError),
 }
 
@@ -61,49 +73,210 @@ impl Effects {
             clock: call.require::<dyn Clock>()?,
             naming: call.require::<dyn HostNaming>()?,
             accounts: call.require::<dyn AccountSource>()?,
+            making: call.require::<Making>()?,
+        })
+    }
+
+    pub(crate) fn started(ctx: &Context) -> Result<Self> {
+        Ok(Self {
+            host: ctx.require::<dyn HostExecutor>()?,
+            clock: ctx.require::<dyn Clock>()?,
+            naming: ctx.require::<dyn HostNaming>()?,
+            accounts: ctx.require::<dyn AccountSource>()?,
+            making: ctx.require::<Making>()?,
         })
     }
 
     pub(crate) async fn create(&self, ctx: &AfterContext, id: &str) -> Result<()> {
         let db = ctx.db()?;
+        let origin = origin(ctx);
+        let _turn = self.making.turn(id).lock_owned().await;
+        match self.make(db, &origin, id).await {
+            Ok(outcome) => {
+                self.making.forget(id);
+                self.close(db, &origin, id, outcome).await
+            }
+            Err(error) => {
+                self.making.leave(id, self.clock.now());
+                Err(error)
+            }
+        }
+    }
+
+    pub(crate) async fn follow(self, db: Db) {
+        loop {
+            let pause = if self.making.waiting() {
+                LOOK_AGAIN
+            } else {
+                LOOK
+            };
+            let _ = tokio::time::timeout(pause, self.making.woken()).await;
+            if let Err(error) = self.look(&db).await {
+                tracing::error!(
+                    error = %error,
+                    "the hosting users left half created could not be read"
+                );
+                tokio::time::sleep(LOOK).await;
+            }
+        }
+    }
+
+    async fn look(&self, db: &Db) -> Result<()> {
+        let now = self.clock.now();
+        let stale: Vec<String> = user::Entity::find()
+            .select_only()
+            .column(user::Column::Id)
+            .filter(user::Column::State.eq(user::STATE_PENDING))
+            .filter(user::Column::UpdatedAt.lte(now - STALE))
+            .order_by_asc(user::Column::Id)
+            .into_tuple()
+            .all(db)
+            .await?;
+        let mut ids = self.making.due(now);
+        ids.extend(stale.into_iter().filter(|id| !self.making.known(id)));
+        for id in ids {
+            self.retry(db, &id).await;
+        }
+        Ok(())
+    }
+
+    async fn retry(&self, db: &Db, id: &str) {
+        let Ok(_turn) = self.making.turn(id).try_lock_owned() else {
+            return;
+        };
+        if !self.making.spent(id) {
+            let request = Id::generate().to_string();
+            let origin = Origin::installation(PRODUCT, &request);
+            match self.make(db, &origin, id).await {
+                Ok(outcome) => {
+                    self.making.forget(id);
+                    if let Err(error) = self.close(db, &origin, id, outcome).await {
+                        tracing::error!(
+                            id,
+                            error = %error,
+                            "a hosting user left half created was tried again and refused"
+                        );
+                    }
+                    return;
+                }
+                Err(error) => {
+                    self.making.again(id, self.clock.now());
+                    tracing::warn!(
+                        id,
+                        error = %error,
+                        "a hosting user left half created could not be brought to an end"
+                    );
+                }
+            }
+            if !self.making.spent(id) {
+                return;
+            }
+        }
+        if let Err(error) = self.give_up(db, id).await {
+            self.making.again(id, self.clock.now());
+            tracing::error!(
+                id,
+                error = %error,
+                "a hosting user left half created could not be marked as failed"
+            );
+        }
+    }
+
+    async fn give_up(&self, db: &Db, id: &str) -> Result<()> {
+        let made = matches!(self.making.told(id), Some(Told::Made(_)));
+        let update = user::Entity::update_many()
+            .col_expr(user::Column::UpdatedAt, Expr::value(self.clock.now()))
+            .filter(user::Column::Id.eq(id))
+            .filter(user::Column::State.eq(user::STATE_PENDING));
+        let marked = failed(update, UNFINISHED, made.then_some(true))
+            .exec(db)
+            .await?
+            .rows_affected;
+        self.making.forget(id);
+        tracing::error!(
+            id,
+            made,
+            marked,
+            "a hosting user left half created is not tried again by itself"
+        );
+        Ok(())
+    }
+
+    async fn make(&self, db: &Db, origin: &Origin, id: &str) -> Result<Outcome> {
+        let told = self.making.told(id);
         let Some(row) = user::Entity::find_by_id(id).one(db).await? else {
-            return Ok(());
+            return Ok(match told {
+                Some(Told::Made(made)) => Outcome::Gone(made),
+                Some(Told::Lost(..)) | None => Outcome::Over,
+            });
         };
         if row.state != user::STATE_PENDING {
-            return Ok(());
+            return match told {
+                Some(Told::Made(made)) if user::usable(&row) => {
+                    Ok(Outcome::Made(self.settle(db, id, &made.shell).await?))
+                }
+                _ => Ok(Outcome::Over),
+            };
         }
         let naming = self.naming.naming().await;
         let home = home_of(&naming, &row.name);
         let tx = begin(db).await?;
         hold_name(&tx, &row.name).await?;
-        let made = self
-            .host
-            .on(origin(ctx))
-            .users()
-            .create(&row.name, Some(shell_of(row.shell)), Some(&home))
-            .await;
+        let host = self.host.on(origin.clone());
+        let users = host.users();
+        let asked = users.create(&row.name, Some(shell_of(row.shell)), Some(&home));
+        let made = match told {
+            Some(Told::Lost(code, key)) => Err(KeelError::with_key(code, key)),
+            Some(Told::Made(before)) => match asked.await {
+                Ok(answer) => Ok(Created {
+                    created: answer.created || same(&before, &answer.item),
+                    item: answer.item,
+                }),
+                Err(error) if refused_as(error.key()).is_none() => return Err(error),
+                Err(error) => Err(error),
+            },
+            None => asked.await,
+        };
+        match &made {
+            Ok(answer) if answer.created => {
+                self.making.tell(id, Told::Made(answer.item.clone()));
+            }
+            Err(error) if refused_as(error.key()).is_none() => {
+                self.making
+                    .tell(id, Told::Lost(error.code(), error.key().to_owned()));
+            }
+            _ => {}
+        }
         let recorded = self.record(&tx, id, &row.name, made).await?;
         commit(tx).await?;
-        match recorded {
-            Recorded::Refused(error) => Err(error),
-            Recorded::Gone => {
+        Ok(match recorded {
+            Recorded::Refused(error) => Outcome::Refused(error),
+            Recorded::Gone(made) => Outcome::Gone(made),
+            Recorded::Made(made) => Outcome::Made(self.settle(db, id, &made.shell).await?),
+        })
+    }
+
+    async fn close(&self, db: &Db, origin: &Origin, id: &str, outcome: Outcome) -> Result<()> {
+        match outcome {
+            Outcome::Over => Ok(()),
+            Outcome::Refused(error) => Err(error),
+            Outcome::Gone(made) => {
                 tracing::warn!(
-                    user = row.name.as_str(),
+                    user = made.name.as_str(),
                     "the hosting user was deleted while the host agent made its account; the account is removed again"
                 );
-                self.remove(ctx, std::slice::from_ref(&row.name)).await
+                self.remove_one(db, origin, &made.name, Some(&made)).await
             }
-            Recorded::Made => {
-                let made = self.settle(db, id, row.shell).await?;
+            Outcome::Made(made) => {
                 if made.locked {
                     tracing::info!(
-                        user = row.name.as_str(),
+                        id,
                         "the account of the hosting user was suspended while the host agent made it; the new account is locked"
                     );
-                    self.touch(ctx, id, Touch::State).await?;
+                    self.touch(db, origin, id, Touch::State).await?;
                 }
                 if made.shell {
-                    self.touch(ctx, id, Touch::Shell).await?;
+                    self.touch(db, origin, id, Touch::Shell).await?;
                 }
                 Ok(())
             }
@@ -126,16 +299,16 @@ impl Effects {
                 let updated = update
                     .col_expr(user::Column::State, Expr::value(user::STATE_ACTIVE))
                     .col_expr(user::Column::Uid, Expr::value(i64::from(created.item.uid)))
-                    .col_expr(user::Column::Home, Expr::value(created.item.home))
+                    .col_expr(user::Column::Home, Expr::value(created.item.home.clone()))
                     .col_expr(user::Column::Error, Expr::value(Option::<String>::None))
                     .col_expr(user::Column::OnHost, Expr::value(Some(true)))
                     .exec(tx)
                     .await?
                     .rows_affected;
                 Ok(if updated == 0 {
-                    Recorded::Gone
+                    Recorded::Gone(created.item)
                 } else {
-                    Recorded::Made
+                    Recorded::Made(created.item)
                 })
             }
             Ok(created) => {
@@ -172,14 +345,14 @@ impl Effects {
         }
     }
 
-    async fn settle(&self, db: &Db, id: &str, sent: bool) -> Result<Settled> {
+    async fn settle(&self, db: &Db, id: &str, sent: &str) -> Result<Settled> {
         let tx = begin(db).await?;
         let settled = self.settled(&tx, id, sent).await?;
         commit(tx).await?;
         Ok(settled)
     }
 
-    async fn settled(&self, tx: &Db, id: &str, sent: bool) -> Result<Settled> {
+    async fn settled(&self, tx: &Db, id: &str, sent: &str) -> Result<Settled> {
         let Some(row) = user::Entity::find_by_id(id)
             .lock_exclusive()
             .one(tx)
@@ -211,30 +384,32 @@ impl Effects {
         }
         Ok(Settled {
             locked,
-            shell: row.shell != sent,
+            shell: shell_of(row.shell) != sent,
         })
     }
 
     pub(crate) async fn shell(&self, ctx: &AfterContext, id: &str) -> Result<()> {
-        self.touch(ctx, id, Touch::Shell).await
+        self.touch(ctx.db()?, &origin(ctx), id, Touch::Shell).await
     }
 
     pub(crate) async fn align(&self, ctx: &AfterContext, ids: &[String]) -> Result<()> {
+        let db = ctx.db()?;
+        let origin = origin(ctx);
         for id in ids {
-            self.touch(ctx, id, Touch::State).await?;
+            self.touch(db, &origin, id, Touch::State).await?;
         }
         Ok(())
     }
 
-    async fn touch(&self, ctx: &AfterContext, id: &str, touch: Touch) -> Result<()> {
-        let tx = begin(ctx.db()?).await?;
+    async fn touch(&self, db: &Db, origin: &Origin, id: &str, touch: Touch) -> Result<()> {
+        let tx = begin(db).await?;
         let Some(row) = user::Entity::find_by_id(id).lock_shared().one(&tx).await? else {
             return commit(tx).await;
         };
         if !user::usable(&row) {
             return commit(tx).await;
         }
-        let host = self.host.on(origin(ctx));
+        let host = self.host.on(origin.clone());
         let users = host.users();
         let name = row.name.as_str();
         let sent = match touch {
@@ -247,43 +422,85 @@ impl Effects {
 
     pub(crate) async fn remove(&self, ctx: &AfterContext, names: &[String]) -> Result<()> {
         let db = ctx.db()?;
-        let host = self.host.on(origin(ctx));
-        let users = host.users();
+        let origin = origin(ctx);
         for name in names {
-            let tx = begin(db).await?;
-            hold_name(&tx, name).await?;
-            let taken = user::Entity::find()
-                .filter(user::Column::Name.eq(name.as_str()))
-                .one(&tx)
-                .await?;
-            if taken.as_ref().is_some_and(user::made) {
-                tracing::warn!(
-                    user = name.as_str(),
-                    "another hosting user made an account of this name before the removal came; it is not removed"
-                );
-                commit(tx).await?;
-                continue;
-            }
-            let removed = delete_with_retry(
-                || users.remove(name, true),
-                name,
-                DELETE_ATTEMPTS,
-                DELETE_PAUSE,
-            )
-            .await;
-            let left = removed
-                .as_ref()
-                .is_ok_and(|removed| removed.home_removed == Some(false));
-            finish(tx, removed.map(drop)).await?;
-            if left {
-                tracing::warn!(
-                    user = name.as_str(),
-                    "the account is removed but the host agent left its home in place; an administrator removes it on the host"
-                );
-            }
+            self.remove_one(db, &origin, name, None).await?;
         }
         Ok(())
     }
+
+    async fn remove_one(
+        &self,
+        db: &Db,
+        origin: &Origin,
+        name: &str,
+        made: Option<&User>,
+    ) -> Result<()> {
+        let host = self.host.on(origin.clone());
+        let users = host.users();
+        let tx = begin(db).await?;
+        hold_name(&tx, name).await?;
+        let taken = user::Entity::find()
+            .filter(user::Column::Name.eq(name))
+            .one(&tx)
+            .await?;
+        if taken.as_ref().is_some_and(user::made) {
+            tracing::warn!(
+                user = name,
+                "another hosting user made an account of this name before the removal came; it is not removed"
+            );
+            return commit(tx).await;
+        }
+        let removed = delete_with_retry(
+            || take_away(&users, name, made),
+            name,
+            DELETE_ATTEMPTS,
+            DELETE_PAUSE,
+        )
+        .await;
+        let left = removed
+            .as_ref()
+            .is_ok_and(|removed| removed.home_removed == Some(false));
+        finish(tx, removed.map(drop)).await?;
+        if left {
+            tracing::warn!(
+                user = name,
+                "the account is removed but the host agent left its home in place; an administrator removes it on the host"
+            );
+        }
+        Ok(())
+    }
+}
+
+async fn take_away(users: &Users<'_>, name: &str, made: Option<&User>) -> Result<Removed> {
+    if let Some(made) = made {
+        let absent = Removed {
+            removed: false,
+            home_removed: None,
+        };
+        match users.get(name).await {
+            Ok(found) if same(made, &found) => {}
+            Ok(found) => {
+                tracing::warn!(
+                    user = name,
+                    made = made.uid,
+                    found = found.uid,
+                    "the host holds another account of that name than the one made for the deleted hosting user; it is not removed"
+                );
+                return Ok(absent);
+            }
+            Err(error) if error.code() == ErrorCode::NotFound => return Ok(absent),
+            Err(error) => return Err(error),
+        }
+    }
+    users.remove(name, true).await
+}
+
+fn same(made: &User, found: &User) -> bool {
+    made.name == found.name
+        && made.uid == found.uid
+        && made.gid == found.gid
+        && made.home == found.home
 }
 
 async fn begin(db: &Db) -> Result<Db> {
