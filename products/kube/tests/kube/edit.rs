@@ -59,7 +59,7 @@ fn kept(server: &str) -> Value {
     })
 }
 
-async fn audited(server: &str) -> AuditEvent {
+pub(crate) async fn audited(server: &str) -> AuditEvent {
     for _ in 0..100 {
         let found = journal().into_iter().find(|event| {
             event.function == EDIT

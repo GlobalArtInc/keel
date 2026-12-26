@@ -20,7 +20,10 @@ fn office(seen: &Seen) -> Answer {
     };
     match seen.path.as_str() {
         "/version" => Answer::Json(200, json!({ "gitVersion": "v1.34.2" })),
-        REVIEWS => reviewed(seen.body["spec"]["resourceAttributes"]["resource"] != "secrets"),
+        REVIEWS => {
+            let asked = &seen.body["spec"]["resourceAttributes"];
+            reviewed(asked["resource"] != "secrets" && asked["subresource"] != "exec")
+        }
         "/api/v1/nodes" => list(json!([
             node("eu-3", "True", ""),
             node("eu-1", "True", "control-plane"),
@@ -150,7 +153,8 @@ async fn the_page_of_a_cluster_shows_it_whole_with_every_kind_of_problem_and_wit
     assert_eq!(
         page["account"],
         json!({ "own": false, "access": "work", "namespaces": ["shop"], "secrets": false,
-                "granted": { "see": true, "change": true, "secrets": false } })
+                "terminal": false,
+                "granted": { "see": true, "change": true, "secrets": false, "terminal": false } })
     );
     assert_eq!(
         page["nodes"],
@@ -451,9 +455,13 @@ fn granting(grants: impl Fn(&str, &str, &str) -> bool + Send + Sync + 'static) -
             return office(seen);
         }
         let asked = &seen.body["spec"]["resourceAttributes"];
-        let [verb, resource, namespace] =
-            ["verb", "resource", "namespace"].map(|part| asked[part].as_str().unwrap_or_default());
-        reviewed(grants(verb, resource, namespace))
+        let [verb, resource, part, namespace] = ["verb", "resource", "subresource", "namespace"]
+            .map(|part| asked[part].as_str().unwrap_or_default());
+        let resource = match part {
+            "" => resource.to_owned(),
+            part => format!("{resource}/{part}"),
+        };
+        reviewed(grants(verb, &resource, namespace))
     })
 }
 
@@ -466,37 +474,46 @@ async fn granted(harness: &Harness, fake: &Fake, access: &str, namespaces: &str)
 #[tokio::test]
 async fn what_the_cluster_allows_is_told_whatever_was_chosen() {
     let harness = seeded().await;
-    let told = |see: bool, change: bool, secrets: bool| {
-        let granted = json!({ "see": see, "change": change, "secrets": secrets });
+    let told = |see: bool, change: bool, secrets: bool, terminal: bool| {
+        let granted =
+            json!({ "see": see, "change": change, "secrets": secrets, "terminal": terminal });
         json!([granted, []])
     };
 
     let waiting = granting(|verb, resource, _| {
-        (verb, resource) != ("update", "services") && resource != "secrets"
+        (verb, resource) != ("update", "services") && !["secrets", "pods/exec"].contains(&resource)
     });
     let answer = granted(&harness, &waiting, "work", "[\"shop\"]").await;
-    assert_eq!(answer, told(true, false, false), "chosen and not granted");
+    assert_eq!(
+        answer,
+        told(true, false, false, false),
+        "chosen and not granted"
+    );
 
     let whole = granting(|_, resource, _| resource != "secrets");
     let answer = granted(&harness, &whole, "work", "null").await;
-    assert_eq!(answer, told(true, true, false), "chosen and granted");
+    assert_eq!(answer, told(true, true, false, true), "chosen and granted");
 
     let homeless = granting(|_, resource, _| resource != "nodes");
     let answer = granted(&harness, &homeless, "view", "null").await;
     assert_eq!(
         answer,
-        told(false, true, true),
+        told(false, true, true, true),
         "a kind without a namespace"
     );
 
     let former = granting(|_, _, _| true);
     let answer = granted(&harness, &former, "view", "null").await;
-    assert_eq!(answer, told(true, true, true), "former rights remained");
+    assert_eq!(
+        answer,
+        told(true, true, true, true),
+        "former rights remained"
+    );
 
     let second = granting(|_, _, namespace| namespace == "shop");
     for (access, expected) in [
-        ("work", told(false, false, true)),
-        ("view", told(false, true, true)),
+        ("work", told(false, false, true, true)),
+        ("view", told(false, true, true, true)),
     ] {
         let answer = granted(&harness, &second, access, "[\"blog\", \"shop\"]").await;
         assert_eq!(
@@ -507,7 +524,17 @@ async fn what_the_cluster_allows_is_told_whatever_was_chosen() {
 
     let any = granting(|verb, resource, _| (verb, resource) == ("*", "*"));
     let answer = granted(&harness, &any, "full", "null").await;
-    assert_eq!(answer, told(false, true, false), "everything is one right");
+    assert_eq!(
+        answer,
+        told(false, true, false, false),
+        "everything is one right"
+    );
+
+    execute(&harness, "UPDATE kube_cluster SET terminal = true").await;
+    for (fake, is_held) in [(&second, false), (&former, true)] {
+        let answer = granted(&harness, fake, "view", "[\"blog\", \"shop\"]").await;
+        assert_eq!(answer[0]["terminal"], json!(is_held), "a chosen terminal");
+    }
     harness.finish().await;
 }
 
@@ -523,13 +550,13 @@ async fn a_right_the_cluster_did_not_tell_of_is_neither_given_nor_refused() {
     });
     assert_eq!(
         granted(&harness, &silent, "work", "null").await,
-        json!([{ "see": true, "change": true, "secrets": null }, ["rights"]])
+        json!([{ "see": true, "change": true, "secrets": null, "terminal": false }, ["rights"]])
     );
 
     let fake = Fake::start(office);
     assert_eq!(
         granted(&harness, &fake, "work", &namespaces(21)).await,
-        json!([{ "see": true, "change": null, "secrets": null }, ["rights"]])
+        json!([{ "see": true, "change": null, "secrets": null, "terminal": null }, ["rights"]])
     );
     harness.finish().await;
 }
@@ -545,7 +572,7 @@ async fn reading_is_asked_of_the_whole_cluster_and_every_namespace_takes_one_que
     let fake = Fake::start(office);
     assert_eq!(
         granted(&harness, &fake, "work", &namespaces(20)).await,
-        json!([{ "see": true, "change": true, "secrets": false }, []])
+        json!([{ "see": true, "change": true, "secrets": false, "terminal": false }, []])
     );
     let mut reviews = fake.seen();
     reviews.retain(|seen| seen.path == REVIEWS);

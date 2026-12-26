@@ -33,9 +33,11 @@ pub(crate) const DELETE: &str = "delete";
 const CHANGE: [&str; 2] = ["patch", UPDATE];
 const LOOK: [&str; 2] = ["get", "list"];
 const LIST: [&str; 1] = ["list"];
+const ENTER: [&str; 2] = ["create", "get"];
 const ANY: [&str; 1] = ["*"];
 const EVERYTHING: [(&str, &str); 1] = [("*", "*")];
 const SECRETS: [(&str, &str); 1] = [("", "secrets")];
+const TERMINAL: [(&str, &str); 1] = [("", "pods/exec")];
 const WORKLOADS: [(&str, &str); 1] = [("apps", "deployments")];
 const SETTINGS: [(&str, &str); 3] = [
     ("", "configmaps"),
@@ -45,6 +47,7 @@ const SETTINGS: [(&str, &str); 3] = [
 const SEES: (&str, (&str, &str)) = ("list", ("", "pods"));
 const CHANGES: (&str, (&str, &str)) = ("patch", ("apps", "deployments"));
 const OPENS: (&str, (&str, &str)) = ("list", ("", "secrets"));
+const ENTERS: (&str, (&str, &str)) = ("create", ("", "pods/exec"));
 const HOLDS_ALL: (&str, (&str, &str)) = ("*", ("*", "*"));
 const RIGHT: &str = "kube.cluster.error.right";
 const METRICS: &str = "kube.cluster.error.metrics";
@@ -64,6 +67,7 @@ enum Subject {
     Certificate,
     Change,
     Secrets,
+    Terminal,
     Metrics,
 }
 
@@ -144,6 +148,7 @@ pub(crate) struct Held {
     pub see: Judged,
     pub change: Judged,
     pub secrets: Judged,
+    pub terminal: Judged,
 }
 
 struct Right {
@@ -322,9 +327,10 @@ pub(crate) async fn examine(
         Ok(version) => version,
         Err(error) => return Ok((refused(granted, &error), None)),
     };
-    let (changes, secrets, metrics, found, namespaces) = tokio::join!(
+    let (changes, secrets, terminal, metrics, found, namespaces) = tokio::join!(
         changes(&client, granted, until),
         secrets(&client, granted, until),
+        terminal(&client, granted, until),
         metrics(&client, until),
         found(&client, granted, until),
         namespaces(&client, granted, until),
@@ -338,6 +344,7 @@ pub(crate) async fn examine(
     let mut rows = vec![answers, CheckRow::new(Subject::Certificate, Verdict::Yes)];
     rows.extend(changes);
     rows.push(secrets);
+    rows.extend(terminal);
     rows.push(metrics);
     Ok((rows, Some(found)))
 }
@@ -384,6 +391,9 @@ fn unasked(granted: &Granted, reason: &str) -> Vec<CheckRow> {
     } else {
         CheckRow::new(Subject::Secrets, Verdict::AsChosen)
     });
+    if granted.terminal {
+        rows.push(unknown(Subject::Terminal));
+    }
     rows.push(unknown(Subject::Metrics));
     rows
 }
@@ -402,11 +412,18 @@ fn placed(question: Question, place: Option<&Namespace>) -> Question {
     }
 }
 
+fn question(verb: &str, group: &str, resource: &str) -> Question {
+    match resource.split_once('/') {
+        Some((resource, part)) => Question::new(verb, group, resource).subresource(part),
+        None => Question::new(verb, group, resource),
+    }
+}
+
 fn asking(verbs: &[&str], resources: &[(&str, &str)], place: Option<&Namespace>) -> Vec<Question> {
     let mut questions = Vec::with_capacity(verbs.len() * resources.len());
     for (group, resource) in resources {
         for verb in verbs {
-            questions.push(placed(Question::new(verb, group, resource), place));
+            questions.push(placed(question(verb, group, resource), place));
         }
     }
     questions
@@ -476,11 +493,29 @@ async fn secrets(client: &Client, granted: &Granted, until: Instant) -> CheckRow
     if !granted.secrets {
         return CheckRow::new(Subject::Secrets, Verdict::AsChosen);
     }
-    let places = places(&granted.scope);
-    let answer = allowed(client, &LOOK, &SECRETS, &places, until)
-        .await
-        .map(|answers| answers.iter().all(|allowed| *allowed));
+    let answer = everywhere(client, &LOOK, &SECRETS, granted, until).await;
     CheckRow::judged(Subject::Secrets, &answer, RIGHT)
+}
+
+async fn terminal(client: &Client, granted: &Granted, until: Instant) -> Option<CheckRow> {
+    if !granted.terminal {
+        return None;
+    }
+    let answer = everywhere(client, &ENTER, &TERMINAL, granted, until).await;
+    Some(CheckRow::judged(Subject::Terminal, &answer, RIGHT))
+}
+
+async fn everywhere(
+    client: &Client,
+    verbs: &[&str],
+    resources: &[(&str, &str)],
+    granted: &Granted,
+    until: Instant,
+) -> Result<bool, Error> {
+    let places = places(&granted.scope);
+    allowed(client, verbs, resources, &places, until)
+        .await
+        .map(|answers| answers.iter().all(|allowed| *allowed))
 }
 
 impl Right {
@@ -525,7 +560,7 @@ impl Right {
     }
 }
 
-fn rights(granted: &Granted, kinds: &Resources) -> [Right; 3] {
+fn rights(granted: &Granted, kinds: &Resources) -> [Right; 4] {
     let scope = &granted.scope;
     let changed = [&WORKLOADS[..], &SETTINGS[..]].concat();
     let change = match granted.rights {
@@ -536,11 +571,12 @@ fn rights(granted: &Granted, kinds: &Resources) -> [Right; 3] {
     [
         change,
         Right::new(granted.secrets, scope, &LOOK, &SECRETS, OPENS),
+        Right::new(granted.terminal, scope, &ENTER, &TERMINAL, ENTERS),
         Right::new(true, &granted.permitted(), &LIST, &kinds.placed, SEES).with_whole(&kinds.whole),
     ]
 }
 
-fn fitting(rights: [Right; 3]) -> [Option<Right>; 3] {
+fn fitting(rights: [Right; 4]) -> [Option<Right>; 4] {
     let mut left = QUESTIONS_CAP;
     rights.map(|right| {
         let count = right.questions.len();
@@ -559,16 +595,19 @@ async fn judged(client: &Client, right: Option<Right>, until: Instant) -> Judged
 }
 
 pub(crate) async fn held(client: &Client, granted: &Granted, until: Instant) -> Held {
-    let [change, secrets, see] = fitting(rights(granted, &kinds::resources(&granted.permitted())));
-    let (change, secrets, see) = tokio::join!(
+    let [change, secrets, terminal, see] =
+        fitting(rights(granted, &kinds::resources(&granted.permitted())));
+    let (change, secrets, terminal, see) = tokio::join!(
         judged(client, change, until),
         judged(client, secrets, until),
+        judged(client, terminal, until),
         judged(client, see, until),
     );
     Held {
         see,
         change,
         secrets,
+        terminal,
     }
 }
 
@@ -778,6 +817,7 @@ mod tests {
             rights,
             scope: Scope::Named((0..namespaces).map(name).collect()),
             secrets: false,
+            terminal: false,
             reads: Scope::All,
         }
     }
@@ -785,13 +825,13 @@ mod tests {
     #[test]
     fn a_right_that_does_not_fit_the_limits_is_not_asked() {
         for (rights, namespaces, kinds, expected) in [
-            (Rights::View, 20, 70, [true, true, true]),
-            (Rights::Work, 20, 70, [true, true, true]),
-            (Rights::Full, 20, 70, [true, true, true]),
-            (Rights::Work, 21, 70, [false, false, true]),
-            (Rights::View, 21, 70, [false, false, false]),
-            (Rights::View, 1, 201, [true, true, false]),
-            (Rights::View, 0, 70, [false, false, false]),
+            (Rights::View, 20, 70, [true, true, true, true]),
+            (Rights::Work, 20, 70, [true, true, true, true]),
+            (Rights::Full, 20, 70, [true, true, true, true]),
+            (Rights::Work, 21, 70, [false, false, false, true]),
+            (Rights::View, 21, 70, [false, false, false, false]),
+            (Rights::View, 1, 201, [true, true, true, false]),
+            (Rights::View, 0, 70, [false, false, false, false]),
         ] {
             let resources = Resources {
                 placed: vec![("", "pods"); kinds],
@@ -821,6 +861,39 @@ mod tests {
             assert_eq!(places("persistentvolumes").len(), outside, "{rights:?}");
             assert!(fitting(asked).iter().all(Option::is_some), "{rights:?}");
         }
+    }
+
+    #[test]
+    fn a_terminal_is_asked_of_a_part_of_a_pod_in_every_chosen_namespace() {
+        let [_, _, terminal, _] = super::rights(&granted(Rights::View, 2), &Resources::default());
+        let asked: Vec<_> = terminal
+            .questions
+            .iter()
+            .map(|asked| {
+                let Question {
+                    verb,
+                    resource,
+                    subresource,
+                    namespace,
+                    ..
+                } = asked;
+                let namespace = namespace.as_ref().map(Namespace::as_str);
+                (
+                    verb.as_str(),
+                    resource.as_str(),
+                    subresource.as_deref(),
+                    namespace,
+                )
+            })
+            .collect();
+        assert_eq!(
+            asked,
+            [
+                ("create", "pods", Some("exec"), Some("n0")),
+                ("get", "pods", Some("exec"), Some("n0")),
+                ("create", "pods", Some("exec"), Some("n1")),
+            ]
+        );
     }
 
     #[test]

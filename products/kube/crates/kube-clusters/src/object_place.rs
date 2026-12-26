@@ -15,13 +15,14 @@ use crate::cluster_page::{OVERVIEW, key_alone};
 use crate::custom_kinds::Declared;
 use crate::edit::EDIT;
 use crate::namespace_facts::NAMESPACE;
-use crate::object_facts::NODE;
+use crate::object_facts::{NODE, POD};
 use crate::rights::RIGHTS;
 use crate::showing::Showing;
 use crate::{cluster, probe};
 
 pub(crate) const ERROR_ADDRESS: &str = "kube.object.error.address";
 pub(crate) const ERROR_KIND: &str = "kube.custom.error.kind";
+pub(crate) const REASON_KIND: &str = "kube.object.action.kind";
 const ERROR_CLUSTER: &str = "kube.object.error.cluster";
 const UNCHECKED: &str = "kube.cluster.error.polling";
 const REFUSAL: &str = "kube.object.refusal";
@@ -81,6 +82,10 @@ impl AddressKind {
 
     fn is_secret(&self) -> bool {
         matches!(self, Self::Known(entry) if entry.id == SECRET)
+    }
+
+    fn is_pod(&self) -> bool {
+        matches!(self, Self::Known(entry) if entry.id == POD)
     }
 
     fn is_namespace(&self) -> bool {
@@ -167,8 +172,11 @@ impl ObjectAddress {
     }
 
     pub(crate) fn is_secret_of_keel(&self) -> bool {
-        let namespace = self.namespace.as_ref().map(Namespace::as_str);
-        self.kind.is_secret() && namespace == Some(account::NAMESPACE)
+        self.kind.is_secret() && self.is_beside_the_key_of_keel()
+    }
+
+    fn is_beside_the_key_of_keel(&self) -> bool {
+        self.namespace.as_ref().map(Namespace::as_str) == Some(account::NAMESPACE)
     }
 
     fn read(text: &str) -> Option<Self> {
@@ -269,6 +277,9 @@ pub enum Refusal {
     LeftOut,
     NothingRead,
     SecretsOff,
+    TerminalOff,
+    TerminalOwn,
+    Kind,
     Closed,
     Absent,
     Silent(String),
@@ -283,9 +294,19 @@ impl Refusal {
             Self::LeftOut => LEFT_OUT,
             Self::NothingRead => "nothing_read",
             Self::SecretsOff => "secrets_off",
+            Self::TerminalOff => "terminal_off",
+            Self::TerminalOwn => "terminal_own",
+            Self::Kind => "kind",
             Self::Closed => "closed",
             Self::Absent => "absent",
             Self::Silent(_) => "silent",
+        }
+    }
+
+    fn text_key(&self) -> String {
+        match self {
+            Self::Kind => REASON_KIND.to_owned(),
+            _ => format!("{REFUSAL}.{}.text", self.reason()),
         }
     }
 
@@ -320,8 +341,8 @@ impl Refusal {
         if let Self::Silent(reason) = self {
             params["reason"] = json!(said(reason, &json!({})));
         }
-        let reason = self.reason();
-        ["title", "text"].map(|part| said(&format!("{REFUSAL}.{reason}.{part}"), &params))
+        let title = format!("{REFUSAL}.{}.title", self.reason());
+        [title, self.text_key()].map(|key| said(&key, &params))
     }
 
     pub(crate) fn is_chosen(&self) -> bool {
@@ -332,12 +353,17 @@ impl Refusal {
         let [title, text] = self.words(texts, lang);
         let (label, screen, param) = match self {
             Self::Outdated => (UPDATE_RIGHTS, RIGHTS, CLUSTER_PARAM),
-            Self::Outside | Self::LeftOut | Self::NothingRead | Self::SecretsOff => {
-                (EDIT_CLUSTER, EDIT, "id")
-            }
-            Self::Foreign { .. } | Self::Closed | Self::Absent | Self::Silent(_) => {
-                (OPEN_CLUSTER, OVERVIEW, CLUSTER_PARAM)
-            }
+            Self::Outside
+            | Self::LeftOut
+            | Self::NothingRead
+            | Self::SecretsOff
+            | Self::TerminalOff => (EDIT_CLUSTER, EDIT, "id"),
+            Self::Foreign { .. }
+            | Self::TerminalOwn
+            | Self::Kind
+            | Self::Closed
+            | Self::Absent
+            | Self::Silent(_) => (OPEN_CLUSTER, OVERVIEW, CLUSTER_PARAM),
         };
         let tone = match self {
             Self::Absent => NoticeTone::Info,
@@ -365,11 +391,15 @@ impl From<Refusal> for KeelError {
         if let Refusal::Silent(reason) = refusal {
             return KeelError::unavailable(reason);
         }
-        let key = format!("{REFUSAL}.{}.text", refusal.reason());
+        let key = refusal.text_key();
         let error = match refusal {
-            Refusal::Outside | Refusal::LeftOut | Refusal::NothingRead | Refusal::Closed => {
-                KeelError::forbidden(key)
-            }
+            Refusal::Outside
+            | Refusal::LeftOut
+            | Refusal::NothingRead
+            | Refusal::TerminalOff
+            | Refusal::TerminalOwn
+            | Refusal::Closed => KeelError::forbidden(key),
+            Refusal::Kind => KeelError::validation(key),
             _ => KeelError::unavailable(key),
         };
         refusal
@@ -601,6 +631,20 @@ impl Gate {
             None => Ok(read),
             Some(asked) => narrowed(&self.granted()?.scope, read, asked),
         }
+    }
+
+    pub(crate) fn terminal(&self, pod: &ObjectAddress) -> Result<Scope, Refusal> {
+        if !pod.kind.is_pod() {
+            return Err(Refusal::Kind);
+        }
+        if pod.is_beside_the_key_of_keel() {
+            return Err(Refusal::TerminalOwn);
+        }
+        let granted = self.granted()?;
+        let given = granted.terminal().ok_or(Refusal::TerminalOff)?;
+        let namespace = pod.namespace.as_ref().ok_or(Refusal::Outside)?;
+        placed(&granted.scope, &granted.reads, namespace)?;
+        Ok(given)
     }
 
     fn granted(&self) -> Result<&Granted, Refusal> {
@@ -928,6 +972,68 @@ mod tests {
     }
 
     #[test]
+    fn a_terminal_takes_its_own_switch_at_every_level_and_never_leaves_the_given_namespaces() {
+        let terminal = |gate: &Gate, namespace: &str| {
+            let address = format!("{HOME}/pod/{namespace}/web-1");
+            gate.terminal(&ObjectAddress::parse(&address).expect("an address"))
+        };
+        for access in ["view", "work", "full"] {
+            let closed = choosing(access, &["bank", "shop"], "except", &["bank"]);
+            for namespace in ["shop", "bank", "blog"] {
+                let refused = terminal(&closed, namespace);
+                assert_eq!(refused, Err(Refusal::TerminalOff), "{access} {namespace}");
+            }
+            let open = |gate: Gate| {
+                Gate::of(cluster::Model {
+                    secrets: false,
+                    terminal: true,
+                    ..gate.row
+                })
+            };
+            let narrow = open(closed);
+            let shop = Scope::Named(named(&["shop"]));
+            assert_eq!(terminal(&narrow, "shop"), Ok(shop), "{access}");
+            assert_eq!(terminal(&narrow, "bank"), Err(Refusal::LeftOut), "{access}");
+            assert_eq!(terminal(&narrow, "blog"), Err(Refusal::Outside), "{access}");
+            let whole = open(gate(access, &[]));
+            assert_eq!(terminal(&whole, "blog"), Ok(Scope::All), "{access}");
+        }
+        let unread = Gate::of(cluster::Model {
+            terminal: true,
+            ..cluster::sample("root")
+        });
+        assert!(matches!(terminal(&unread, "shop"), Err(Refusal::Silent(_))));
+    }
+
+    #[test]
+    fn a_terminal_opens_only_in_a_pod_and_never_beside_the_key_of_keel() {
+        let whole: &[&str] = &[];
+        for access in ["view", "work", "full"] {
+            for namespaces in [whole, &["keel-access", "shop"]] {
+                for terminal in [false, true] {
+                    let gate = Gate::of(cluster::Model {
+                        secrets: true,
+                        terminal,
+                        ..gate(access, namespaces).row
+                    });
+                    for (text, expected) in [
+                        ("pod/keel-access/web-1", Refusal::TerminalOwn),
+                        ("deployment/shop/web", Refusal::Kind),
+                        ("config_map/keel-access/web", Refusal::Kind),
+                        ("node//one", Refusal::Kind),
+                        ("pods.example.com/shop/web-1", Refusal::Kind),
+                    ] {
+                        let address = format!("{HOME}/{text}");
+                        let address = ObjectAddress::parse(&address).expect("an address");
+                        let refused = gate.terminal(&address);
+                        assert_eq!(refused, Err(expected), "{access} {terminal} {text}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn an_object_outside_the_given_namespaces_is_not_seen() {
         let sees = |gate: &Gate, text: &str| {
             gate.sees(&ObjectAddress::parse(&format!("{HOME}/{text}")).expect("an address"))
@@ -1066,6 +1172,8 @@ mod tests {
             (Refusal::LeftOut, "left_out", json!({})),
             (Refusal::NothingRead, "nothing_read", json!({})),
             (Refusal::SecretsOff, "secrets_off", json!({})),
+            (Refusal::TerminalOff, "terminal_off", json!({})),
+            (Refusal::TerminalOwn, "terminal_own", json!({})),
             (own.refusal(&missing), "absent", json!({})),
             (
                 own.refusal(&Error::Timeout { sent: true }),
@@ -1079,6 +1187,13 @@ mod tests {
                 ["title", "text"].map(|part| format!("{REFUSAL}.{reason}.{part} {params}"))
             );
         }
+        assert_eq!(
+            words(Refusal::Kind),
+            [
+                format!("{REFUSAL}.kind.title {{}}"),
+                format!("{REASON_KIND} {{}}")
+            ]
+        );
     }
 
     #[test]
@@ -1111,8 +1226,21 @@ mod tests {
         for error in [error, silent] {
             assert_eq!(error.code(), ErrorCode::Unavailable);
         }
-        for refusal in [Refusal::Outside, Refusal::LeftOut, Refusal::NothingRead] {
+        for refusal in [
+            Refusal::Outside,
+            Refusal::LeftOut,
+            Refusal::NothingRead,
+            Refusal::TerminalOff,
+            Refusal::TerminalOwn,
+        ] {
             assert_eq!(KeelError::from(refusal).code(), ErrorCode::Forbidden);
         }
+        let closed = KeelError::from(Refusal::SecretsOff);
+        assert_eq!(closed.code(), ErrorCode::Unavailable);
+        let unfit = KeelError::from(Refusal::Kind);
+        assert_eq!(
+            (unfit.key(), unfit.code()),
+            (REASON_KIND, ErrorCode::Validation)
+        );
     }
 }

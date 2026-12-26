@@ -105,7 +105,7 @@ fn drawn(granted: &Granted, custom: &[CustomKind]) -> String {
     account::manifest(
         granted.rights.account(),
         &granted.scope,
-        granted.secrets,
+        granted.switches(),
         custom,
     )
 }

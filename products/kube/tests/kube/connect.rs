@@ -69,6 +69,7 @@ fn filed(name: &str, file: &str) -> Value {
         "access": "work",
         "namespaces": ["shop", "blog"],
         "secrets": true,
+        "terminal": true,
     })
 }
 
@@ -281,6 +282,8 @@ async fn a_kubeconfig_connects_by_the_chosen_context_to_the_address_of_the_file(
     assert_eq!(data(&checked)["server"], json!(fake.address));
     let created = harness.call(Who::Admin, CREATE, params).await;
     assert_eq!(data(&created)["server"], json!(fake.address));
+    let switches = "SELECT concat_ws('|', secrets, terminal) FROM kube_cluster";
+    assert_eq!(harness.database().rows(switches).await, ["t|t"]);
     let event = journaled(CREATE, "filed").await;
     assert_eq!(event.params["server"], json!(fake.address));
     assert!(
@@ -510,6 +513,11 @@ async fn the_check_answers_row_by_row_and_a_missing_right_does_not_hinder() {
             .iter()
             .any(|seen| seen.body["spec"]["resourceAttributes"]["resource"] == "secrets")
     );
+    assert!(
+        !asked
+            .iter()
+            .any(|seen| seen.body["spec"]["resourceAttributes"]["subresource"] == "exec")
+    );
     assert!(stored(&harness).await.is_empty());
 
     let asked = asked.len();
@@ -606,6 +614,7 @@ async fn a_changed_access_names_its_scope_and_the_address_moves_only_with_a_key(
             "scope": "named",
             "namespaces": ["shop"],
             "secrets": false,
+            "terminal": false,
             "reads": { "mode": "all", "namespaces": [] },
             "namespacesRead": null,
             "namespacesTotal": null,
@@ -734,6 +743,7 @@ async fn the_manifest_carries_the_chosen_rights_and_the_two_commands() {
     let manifest = answer["manifest"].as_str().expect("the text");
     assert!(manifest.contains("namespace: shop"), "{manifest}");
     assert!(manifest.contains("- secrets"), "{manifest}");
+    assert!(!manifest.contains("pods/exec"), "{manifest}");
     assert_eq!(
         answer["applyCommand"],
         json!("kubectl apply -f keel-access.yaml")

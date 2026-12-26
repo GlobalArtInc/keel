@@ -121,6 +121,7 @@ struct AccountView {
     access: Rights,
     namespaces: Option<Vec<String>>,
     secrets: bool,
+    terminal: bool,
     granted: GrantedView,
 }
 
@@ -131,6 +132,7 @@ struct GrantedView {
     see: Option<bool>,
     change: Option<bool>,
     secrets: Option<bool>,
+    terminal: Option<bool>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -502,7 +504,7 @@ impl Shown {
     }
 
     fn weigh(&mut self, held: Held) {
-        let answers = [&held.see, &held.change, &held.secrets];
+        let answers = [&held.see, &held.change, &held.secrets, &held.terminal];
         let failed = answers
             .into_iter()
             .flatten()
@@ -518,6 +520,7 @@ impl Shown {
                 see: told(held.see),
                 change: told(held.change),
                 secrets: told(held.secrets),
+                terminal: told(held.terminal),
             };
         }
     }
@@ -561,6 +564,7 @@ impl AccountView {
                 Scope::Named(_) | Scope::Except(_) => Some(granted.namespaces()),
             },
             secrets: granted.secrets,
+            terminal: granted.terminal,
             granted: GrantedView::default(),
         }
     }

@@ -577,7 +577,7 @@ mod tests {
         assert!(own != of(&row, &except));
         assert!(of(&row, &named) != of(&row, &except));
         assert!(own != Key::new(&row, "s", [("ingress", &Scope::All)].into_iter()));
-        let changes: [fn(&mut cluster::Model); 8] = [
+        let changes: [fn(&mut cluster::Model); 9] = [
             |row| row.id = "2".to_owned(),
             |row| row.server = "https://10.0.0.8:6443".to_owned(),
             |row| row.authority = "PEM".to_owned(),
@@ -585,6 +585,7 @@ mod tests {
             |row| row.access = "work".to_owned(),
             |row| row.namespaces = Some(json!(["shop"])),
             |row| row.secrets = true,
+            |row| row.terminal = true,
             |row| row.reads = Some(json!({ "mode": "except", "namespaces": ["shop"] })),
         ];
         for (place, change) in changes.into_iter().enumerate() {
