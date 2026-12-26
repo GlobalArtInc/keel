@@ -80,10 +80,10 @@ interface AreaRow {
       display: flex;
       flex-direction: column;
       flex-shrink: 0;
-      width: 78px;
+      width: 82px;
       height: 100%;
       min-height: 0;
-      padding: 12px 5px 14px 7px;
+      padding: 12px 4px 14px;
       background-color: var(--phx-ground);
     }
     .sign {
@@ -173,7 +173,7 @@ interface AreaRow {
     .count {
       position: absolute;
       top: 3px;
-      left: 38px;
+      left: 42px;
       box-sizing: border-box;
       min-width: 16px;
       height: 16px;
@@ -186,7 +186,7 @@ interface AreaRow {
     }
     :host(.mobile) {
       visibility: hidden;
-      width: 80px;
+      width: 82px;
       padding-top: 16px;
       border-right: 1px solid var(--phx-line);
       transform: translateX(-100%);

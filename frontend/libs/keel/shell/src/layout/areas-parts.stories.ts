@@ -83,7 +83,7 @@ const PHONE = `
       <div phxSidebar style="display: flex; height: 100%">
         <keel-areas [areas]="areas" [brand]="brand" [home]="home" />
         <div
-          style="width: 242px; padding: 16px 12px; pointer-events: auto; background: var(--phx-ground)"
+          style="width: 240px; padding: 16px 12px; pointer-events: auto; background: var(--phx-ground)"
         >
           <keel-menu-head [name]="name" [brand]="brand" />
         </div>

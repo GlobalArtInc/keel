@@ -1151,12 +1151,12 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   drops the choice from the address and the memory and moves the focus to the second choice in the
   menu, or to the active workspace tab when the menu is collapsed or hidden.
 - The sidebar is compact (`density="compact"`, rows of 32 px, item text of 14 px). With a strip it is
-  278 px wide, 78 of the strip and 200 of the menu; without one it is 264 px. The width cannot be
+  282 px wide, 82 of the strip and 200 of the menu; without one it is 264 px. The width cannot be
   changed, and only the pin is remembered, in `localStorage['keel-sidebar-collapsed']`. With the pin
-  taken out, as on a screen of 900 px, the strip stands alone at 78 px and the menu takes no width: it
+  taken out, as on a screen of 900 px, the strip stands alone at 82 px and the menu takes no width: it
   slides over the page while the pointer is on the strip or on the menu, or the focus comes into it
   with Tab, and a press outside closes it, a tablet having no hover. Without a strip the collapsed
-  sidebar is the rail of 56 px. On a phone both columns are in the sliding menu, 80 and 242 px: a tap
+  sidebar is the rail of 56 px. On a phone both columns are in the sliding menu, 82 and 240 px: a tap
   on an area keeps it open, a tap on an entry, a result, the sign or the name closes it, a branch and
   the switcher leave it open. While a card covers the page the wrapper of the two columns is `inert`.
   At this width the list of a switcher is as wide as its button.
