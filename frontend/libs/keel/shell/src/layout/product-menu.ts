@@ -133,12 +133,16 @@ export function productEntries(
   absent: readonly string[],
   scope: Scope | null,
 ): ProductEntry[] {
+  let pending = false;
   return items.flatMap((item): ProductEntry[] => {
     const children = item.children ?? [];
     const tabs = productEntries(children, label, absent, scope);
+    const divided = pending || item.divided === true;
     if (isAbsent(item.path, absent) || (children.length > 0 && tabs.length === 0)) {
+      pending = divided;
       return [];
     }
+    pending = false;
     const bound = item.scoped === true ? scope : null;
     return menuEntries([{ ...item, children: [] }], label).map((entry): ProductEntry => ({
       ...entry,
@@ -147,7 +151,7 @@ export function productEntries(
           ? entry.url
           : scopedUrl(entry.url, bound.param, bound.value),
       path: item.path,
-      divided: item.divided === true,
+      divided,
       scoped: bound !== null,
       disabled: bound !== null && bound.value === null,
       tabs,
@@ -182,6 +186,15 @@ function mayExist(list: ChoiceList | null, value: string): boolean {
   return list === null || !list.complete || list.choices.some((choice) => choice.value === value);
 }
 
+export function firstKnown(
+  candidates: readonly (string | null)[],
+  list: ChoiceList | null,
+): string | null {
+  return (
+    candidates.find((value): value is string => value !== null && mayExist(list, value)) ?? null
+  );
+}
+
 export function pickValue(
   address: string | null,
   remembered: string | null,
@@ -204,6 +217,9 @@ export function settledValue(
   remembered: string | null,
   list: ChoiceList | null,
 ): string | null {
+  if (list === null || (list.failure !== null && list.choices.length === 0)) {
+    return remembered;
+  }
   if (address !== null && mayExist(list, address)) {
     return address;
   }

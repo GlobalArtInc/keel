@@ -1,13 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { NavigationStart, Router } from '@angular/router';
 import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
-import type { Boot, BootMenuItem, BootSwitcher, Choice } from '@globalart/keel/meta';
+import type { Boot, BootMenuItem, BootSwitcher, Choice, Envelope } from '@globalart/keel/meta';
 import { KeelLayoutComponent, KeelWorkspace, keelProviders } from '@globalart/keel/shell';
-import { KeelMockClient, okEnvelope } from '@globalart/keel/testing';
-import { PhxTabsService } from '@globalart/phoenix-ui';
-import { filter } from 'rxjs';
+import { KeelMockClient, errorEnvelope, okEnvelope } from '@globalart/keel/testing';
+import { PhxSidebarComponent, PhxTabsService } from '@globalart/phoenix-ui';
+import { NEVER, Subject, filter, of, type Observable } from 'rxjs';
 
 const BOOT = resolve(__dirname, '../../../../../../contracts/fixtures/boot.json');
 const OPTIONS = 'kube.cluster.options';
@@ -77,6 +78,20 @@ function clusterBoot(switcher: BootSwitcher): Boot {
 
 function storageKey(boot: Boot): string {
   return `keel.menu.v1.${boot.principal?.id}`;
+}
+
+function remember(boot: Boot, value: string): void {
+  const sections = { 'kube/resources': { value, branches: {} } };
+  localStorage.setItem(storageKey(boot), JSON.stringify({ v: 1, sections }));
+}
+
+function holdOptions(client: KeelMockClient, answer: Observable<Envelope<unknown>>): void {
+  const call = client.call.bind(client);
+  jest
+    .spyOn(client, 'call')
+    .mockImplementation((func, params, options) =>
+      func === OPTIONS ? answer : call(func, params, options),
+    );
 }
 
 function remembered(boot: Boot): string | null {
@@ -196,10 +211,7 @@ describe('the menu of a product', () => {
 
   it('drops a remembered value that is no longer a choice', async () => {
     const boot = clusterBoot(SWITCHER);
-    localStorage.setItem(
-      storageKey(boot),
-      JSON.stringify({ v: 1, sections: { 'kube/resources': { value: 'gone', branches: {} } } }),
-    );
+    remember(boot, 'gone');
     const { fixture } = await render();
     await go(fixture, '/f/kube.node.list');
     expect(chosen(fixture)).toBe('production');
@@ -297,13 +309,86 @@ describe('the menu of a product', () => {
     expect(find(fixture, 'keel-product-head')).not.toBeNull();
   });
 
-  it('keeps a branch as the person left it', async () => {
+  it('keeps a branch as the person left it, in a fresh layout over the same storage', async () => {
+    const before = await render();
+    await go(before.fixture, '/f/kube.node.list');
+    expect(branch(before.fixture)?.getAttribute('aria-expanded')).toBe('false');
+    await click(before.fixture, branch(before.fixture));
+    TestBed.resetTestingModule();
+
     const { fixture } = await render();
-    await go(fixture, '/f/kube.pod.list');
-    await click(fixture, branch(fixture));
-    expect(branch(fixture)?.getAttribute('aria-expanded')).toBe('false');
-    await click(fixture, find(fixture, 'keel-product-head .back'));
+    await go(fixture, '/f/kube.node.list');
+    expect(branch(fixture)?.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('lets a second tab of the product keep its own value on a screen without it', async () => {
+    const { fixture } = await render();
+    await go(fixture, '/f/kube.node.list?cluster=c1');
+    await go(fixture, '/f/kube.node.list?cluster=c2&_tab=2');
+    await go(fixture, '/f/kube.cluster.list?_tab=2');
+    await go(fixture, '/f/kube.node.list?cluster=c1');
+    await go(fixture, '/f/kube.cluster.list?_tab=2');
+    expect(tabIds()).toEqual(['/kube/resources', '/kube/resources?_tab=2']);
+    expect(chosen(fixture)).toBe('staging');
+  });
+
+  it('opens the list of all when the choices cannot be read and nothing is remembered', async () => {
+    const { fixture, client } = await render();
+    client.answer(
+      OPTIONS,
+      errorEnvelope({ code: 'not_found', key: 'keel.error.function_not_found' }),
+    );
+    await go(fixture, '/f/hosting.site.list');
     await click(fixture, link(fixture, 'kube.node.list'));
-    expect(branch(fixture)?.getAttribute('aria-expanded')).toBe('false');
+    expect(TestBed.inject(Router).url).toBe('/f/kube.cluster.list');
+  });
+
+  it('opens a product at once with the remembered value while the choices are on their way', async () => {
+    const boot = clusterBoot(SWITCHER);
+    remember(boot, 'c2');
+    const { fixture, client } = await render();
+    holdOptions(client, NEVER);
+    await go(fixture, '/f/hosting.site.list');
+    await click(fixture, link(fixture, 'kube.node.list'));
+    expect(TestBed.inject(Router).url).toBe('/f/kube.node.list?cluster=c2');
+  });
+
+  it('stays where the person went while the choices were being read', async () => {
+    const { fixture, client } = await render();
+    const slow = new Subject<Envelope<unknown>>();
+    holdOptions(client, slow);
+    await go(fixture, '/f/hosting.site.list');
+    await click(fixture, link(fixture, 'kube.node.list'));
+    await go(fixture, '/f/dns.zone.list');
+    slow.next(okEnvelope({ data: CLUSTERS, more: false }));
+    await settle(fixture);
+    expect(TestBed.inject(Router).url).toBe('/f/dns.zone.list');
+  });
+
+  it('reads the memory of the person who is now signed in', async () => {
+    const { fixture, client, boot } = await render();
+    await go(fixture, '/f/kube.node.list?cluster=c2');
+    await go(fixture, '/f/hosting.site.list');
+    const principal = boot.principal && { ...boot.principal, id: 'other' };
+    const other: Boot = { ...boot, principal };
+    remember(other, 'c1');
+    jest.spyOn(client, 'boot').mockReturnValue(of({ body: other, etag: '"other"' }));
+    await TestBed.inject(KeelBoot).refresh();
+    await settle(fixture);
+    await click(fixture, link(fixture, 'kube.node.list'));
+    expect(TestBed.inject(Router).url).toBe('/f/kube.node.list?cluster=c1');
+    expect(remembered(boot)).toBe('c2');
+  });
+
+  it('forgets the search of the menu when another menu is shown', async () => {
+    const { fixture } = await render();
+    await go(fixture, '/f/hosting.site.list');
+    const sidebar = fixture.debugElement.query(By.directive(PhxSidebarComponent))
+      .componentInstance as PhxSidebarComponent;
+    sidebar.query.set('kube');
+    await settle(fixture);
+    await click(fixture, link(fixture, 'kube.node.list'));
+    expect(find(fixture, 'keel-product-head')).not.toBeNull();
+    expect(sidebar.query()).toBe('');
   });
 });
