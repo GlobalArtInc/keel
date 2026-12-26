@@ -1,3 +1,4 @@
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use keel::prelude::*;
@@ -23,10 +24,10 @@ use crate::jobs::{BUSY, OTHER};
 use crate::ops;
 use crate::poll::{NOT_STARTED, POLLED, PRODUCT, Poller, Voice};
 use crate::read::ask;
-use crate::registry::login::credentials;
+use crate::registry::login::{Access, credentials};
 use crate::text::say;
 use crate::wire::{Outcome, Told, Underway, Work};
-use crate::words::Reason;
+use crate::words::{Reason, SEVERAL};
 
 pub(crate) const RUN: &str = "containers.container.operation.run";
 pub(crate) const CLOSE: &str = "containers.container.operation.close";
@@ -48,6 +49,7 @@ const NO_VALUES: &str = "containers.container.error.no_values";
 const LEFT: &str = "containers.container.error.left";
 const LEFT_VOLUME: &str = "containers.container.left.volume";
 const LEFT_NETWORK: &str = "containers.container.left.network";
+const LEFT_CONTAINER: &str = "containers.container.left.container";
 const LOOK: &str = "systemctl status keel-containers.service";
 const PULLING: &str = "containers.container.progress.pull";
 const MAKING_VOLUMES: &str = "containers.container.progress.volumes";
@@ -59,6 +61,17 @@ const NOT_UNDONE: &str = "containers.container.progress.stuck";
 const NOT_RECORDED: &str = "containers.container.progress.unrecorded";
 const NOT_FOUND: &str = "containers.failed.not_found";
 const EXISTS: &str = "containers.failed.exists";
+const ENGINE_REFUSED: &str = "containers.failed.engine_refused";
+const FAILED: &str = "containers.failed.";
+const BEFORE_MADE: [&str; 7] = [
+    EXISTS,
+    SEVERAL,
+    "containers.failed.image_volume",
+    "containers.failed.no_image",
+    "containers.failed.no_volume",
+    "containers.failed.user_numbers",
+    "containers.failed.volume_not_local",
+];
 const NOT_A_CHANGE: &str = "containers.failed.not_a_change";
 const NOT_RETURNED: &str = "containers.failed.not_returned";
 const INTERRUPTED: &str = "containers.failed.interrupted";
@@ -216,7 +229,7 @@ enum Ending {
 
 enum Hidden<'a> {
     Nothing,
-    Login(&'a ImageRef),
+    Login(&'a ImageRef, &'a OnceLock<Access>),
     Values(Option<&'a str>),
 }
 
@@ -682,12 +695,16 @@ impl Courier<'_> {
             "files": [],
             "start": true,
         });
-        self.carry(&Errand {
-            hidden: Hidden::Values(row.values_sealed.as_deref()),
-            ..errand_of(row, args)
-        })
-        .await
-        .map(Ending::Done)
+        let made = self
+            .carry(&Errand {
+                hidden: Hidden::Values(row.values_sealed.as_deref()),
+                ..errand_of(row, args)
+            })
+            .await;
+        if made.as_ref().is_err_and(may_leave_a_container) {
+            left.push(kept(LEFT_CONTAINER, &asked.spec.name));
+        }
+        made.map(Ending::Done)
     }
 
     async fn make(&self, op: &str, number: &str, args: Value) -> Result<Value, Ending> {
@@ -718,12 +735,13 @@ impl Courier<'_> {
     }
 
     async fn pull(&self, number: &str, reference: &ImageRef) -> Result<Value, Ending> {
+        let access = OnceLock::new();
         let errand = Errand {
             op: ops::IMAGE_PULL,
             number,
             args: json!({ "op": number, "reference": reference, CREDENTIALS: null }),
             patience: PULL_PATIENCE,
-            hidden: Hidden::Login(reference),
+            hidden: Hidden::Login(reference, &access),
         };
         self.carry(&errand).await.map_err(|ending| match ending {
             Ending::Refused(told) if told.key == OTHER => Ending::Refused(Told {
@@ -731,6 +749,10 @@ impl Courier<'_> {
                 params: Map::from_iter([("registry".to_owned(), json!(reference.registry()))]),
                 refusals: Vec::new(),
             }),
+            Ending::Refused(told) if [ENGINE_REFUSED, NOT_FOUND].contains(&told.key.as_str()) => {
+                let doubt = access.get().and_then(|access| access.doubt);
+                Ending::Refused(doubt.map_or(told, Told::plain))
+            }
             ending => ending,
         })
     }
@@ -899,8 +921,15 @@ impl Courier<'_> {
         let mut args = errand.args.clone();
         match errand.hidden {
             Hidden::Nothing => {}
-            Hidden::Login(reference) => {
-                args[CREDENTIALS] = credentials(self.call, reference).await?;
+            Hidden::Login(reference, access) => {
+                let access = match access.get() {
+                    Some(access) => access,
+                    None => {
+                        let found = credentials(self.call, reference).await?;
+                        access.get_or_init(|| found)
+                    }
+                };
+                args[CREDENTIALS] = access.credentials.clone();
             }
             Hidden::Values(sealed) => {
                 let cipher = self.call.require::<dyn SecretCipher>();
@@ -1024,6 +1053,16 @@ fn settled(outcome: Outcome) -> Ending {
             done: None,
             failed: None,
         } => Ending::Refused(Told::plain(ops::BAD_ANSWER)),
+    }
+}
+
+fn may_leave_a_container(ending: &Ending) -> bool {
+    match ending {
+        Ending::Refused(told) => {
+            told.key.starts_with(FAILED) && !BEFORE_MADE.contains(&told.key.as_str())
+        }
+        Ending::Lost => true,
+        _ => false,
     }
 }
 

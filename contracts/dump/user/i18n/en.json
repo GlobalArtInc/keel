@@ -1475,6 +1475,7 @@
       },
       "container": {
         "action": {
+          "create": "New container",
           "remove": "Delete",
           "restart": "Restart",
           "revert": "Return the previous version",
@@ -1503,30 +1504,65 @@
           "stop": "The container stops and stays stopped until it is started again.",
           "update": "The newest image with the same tag is downloaded and the container is made again with the same settings. It does not answer while it is being replaced. If the new version does not come up, the previous one returns by itself. What the new version changes in volumes and folders is not undone."
         },
+        "cpu": "CPU, cores",
+        "create": {
+          "submit": "Create",
+          "title": "New container"
+        },
         "empty": "No containers yet",
         "error": {
           "cancelled": "Cancelled before the server was asked",
           "expired": "The action waited too long and was not performed. Start it again if it is still needed.",
           "id": "There is no such container",
+          "left": "Created for this container and still there: {left}. What happened: {cause}",
+          "login_changed": "The login of the registry {registry} was changed while the image was being downloaded. Start this again",
           "lost": "{name}: the server did not say how it ended. Look at the list before trying again.",
+          "name": "A name of up to 63 lowercase letters, digits, dots, dashes and underscores",
+          "network_foreign": "The network {name} was not created by Keel. Choose another network or give the container another name",
           "no_image_name": "The name of the image of {name} is not known, so there is nothing to look for a new version by",
+          "no_values": "The panel no longer keeps the variables and secrets of this container. Create it again",
           "none_runs": "No version works now. The previous one did not come up, and {present}, which worked before, could not be started again: {why}",
           "not_offered": "This cannot be done with {name} in its present state",
           "not_reverted": "The previous version did not come up. The container is left on the one it had before: {present}. The reason: {cause}",
           "not_started": "The containers module has not started yet",
           "operation": "There is no operation {id}",
           "other": "The server refused for a reason without a description: {key}",
+          "port_inside": "Enter the port inside the container",
+          "repeated": "{name} is given twice",
           "rolled_back": "The new version was not kept, the former one is put back. The reason: {cause}",
           "server": "The server is no longer in the list",
           "stalled": "{name}: nothing has moved for 16 minutes. The service keel-containers on the server may not be working. Run on the server as root: {command}. The action is not cancelled, the list will show how it ends.",
           "stopped": "Stopped at your request",
           "stuck": "{name}: the former version is not back yet. The reason: {cause}. The service keel-containers on the server keeps trying. To see how it goes, run on the server as root: {command}",
-          "unrecorded": "{name}: the chosen version is in place, but the outcome could not be written down. The reason: {cause}. The service keel-containers on the server keeps trying. To see how it goes, run on the server as root: {command}"
+          "taken": "There is already a container named {name}, or it is being created",
+          "target": "A full path inside the container, such as /var/lib/app, outside /proc, /sys and /dev",
+          "unrecorded": "{name}: the chosen version is in place, but the outcome could not be written down. The reason: {cause}. The service keel-containers on the server keeps trying. To see how it goes, run on the server as root: {command}",
+          "value": "The value is longer than 32 KiB",
+          "variable": "A name starts with a letter or an underscore and holds letters, digits, dots, dashes and underscores"
         },
         "foreign": "Not created by Keel",
+        "hint": {
+          "cpu": "A part of a core is possible, such as 0.5",
+          "memory": "Above it the container is restarted",
+          "name": "Lowercase letters, digits, dots, dashes and underscores",
+          "network": "Containers in one network find each other by name. Empty: a network of its own",
+          "port": "The port the app listens on inside the container",
+          "secrets": "The panel keeps them encrypted until the container is created, then erases them",
+          "server_port": "Empty takes the same number from 1024 up, and 8000 more below it: 80 becomes 8080. The port is closed to other machines. A site that passes requests to this port opens the app on a domain",
+          "variables": "Anyone who can open the container sees them",
+          "volumes": "Stay when the container is updated or deleted. A volume that does not exist yet is created"
+        },
+        "image": "Image",
+        "left": {
+          "network": "network {name}",
+          "volume": "volume {name}"
+        },
         "list": {
           "title": "Containers"
         },
+        "memory": "Memory, MiB",
+        "name": "Name",
+        "network": "Network",
         "not_published": "Not published",
         "operation": {
           "close": {
@@ -1536,21 +1572,39 @@
             "title": "Action with containers"
           }
         },
+        "page": {
+          "access": "Access",
+          "container": "Container",
+          "files": "Files",
+          "limits": "Limits",
+          "settings": "Settings of the app"
+        },
         "percent": "{value} %",
         "polled": {
           "title": "The state of containers has changed"
         },
+        "port": "Port inside",
         "progress": {
           "check": "Checking that the new container works",
           "create": "Creating the new container",
+          "network": "Creating the network",
           "pull": "Downloading the image",
           "same": "There is no newer image, the container is left as it is",
           "start": "Starting the new container",
           "stop": "Stopping the present version",
           "stuck": "The former version is not back yet, it is being tried again. The reason: {cause}",
           "undo": "Putting the former version back",
-          "unrecorded": "The chosen version is in place, but the outcome could not be written down yet, it is being tried again. The reason: {cause}"
+          "unrecorded": "The chosen version is in place, but the outcome could not be written down yet, it is being tried again. The reason: {cause}",
+          "volumes": "Creating the volumes"
         },
+        "restart": "Restart",
+        "restart.always": "After a failure and with the server",
+        "restart.no": "Never",
+        "restart.on-failure": "After a failure",
+        "secrets": "Secrets",
+        "secrets.name": "Name",
+        "secrets.value": "Value",
+        "serverPort": "Port on the server",
         "status": {
           "created": "Created",
           "failed": "Failed",
@@ -1560,7 +1614,14 @@
           "stopped": "Stopped",
           "unknown": "Outcome unknown",
           "violates": "Breaks the policy"
-        }
+        },
+        "variables": "Variables",
+        "variables.name": "Name",
+        "variables.value": "Value",
+        "volumes": "Volumes",
+        "volumes.name": "Volume",
+        "volumes.readOnly": "Read-only",
+        "volumes.target": "Path inside"
       },
       "denied": {
         "adopt_first": "The container was not created by Keel. Take it under management first.",

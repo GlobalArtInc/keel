@@ -1,11 +1,13 @@
 use keel::prelude::*;
+use keel::sdk::chrono::TimeDelta;
 use keel::sdk::sea_orm::ConnectionTrait;
 use keel::sdk::serde_json;
 use keel::sdk::system::SecretCipher;
+use keel::types::CallError;
 use keel_containers_core::api::{Fault, Host, Login, Refused, RegistryProbe};
 use keel_system::audit::api::Flush;
 use keel_system::tasks::api::Drain;
-use keel_testkit::{Harness, Who, tokio};
+use keel_testkit::{Harness, TestDatabase, Who, tokio};
 
 use crate::support::{Agent, Answer, done, eventually, failed, hex, id_of, polled, rows, running};
 
@@ -56,6 +58,9 @@ impl RegistryProbe for Gate {
         login: Option<&Login>,
     ) -> Result<(), Fault> {
         assert_eq!(login.map(Login::password), Some(PASSWORD));
+        if host.as_str().starts_with("silent.") {
+            return Err(Fault::Unreachable);
+        }
         if host.as_str().starts_with("foreign.") {
             let place = Host::parse(LOGIN_HOST).expect("a host");
             return Err(Fault::LoginRefused(Refused::Elsewhere(place)));
@@ -134,8 +139,26 @@ async fn reason(harness: &Harness) -> Value {
 async fn refused_on_the_network(harness: &Harness, params: Value) -> String {
     let reply = harness.call(Who::Admin, CREATE, params).await;
     let error = reply.error().expect("a refusal");
-    assert_eq!(error.fields[0].path, "network");
-    error.key.clone()
+    on_field(error, "network").to_owned()
+}
+
+fn on_field<'a>(error: &'a CallError, path: &str) -> &'a str {
+    assert_eq!(error.fields.len(), 1, "{error:?}");
+    assert_eq!(error.fields[0].path, path);
+    error.fields[0].key.as_deref().expect("a key")
+}
+
+async fn stopped_halfway(harness: Harness) -> TestDatabase {
+    let drain = harness.registry().services().get::<Drain>();
+    let drain = drain.expect("the tasks module provides the drain");
+    drain.quiesce(Id::generate()).await.expect("a quiet panel");
+    harness.stop().await
+}
+
+fn many(prefix: &str, number: usize) -> Value {
+    (0..number)
+        .map(|place| json!({ "name": format!("{prefix}_{place}"), "value": "a" }))
+        .collect()
 }
 
 fn new_digest() -> String {
@@ -212,6 +235,43 @@ async fn a_registry_that_sends_logins_elsewhere_gets_no_password_and_no_pull() {
 }
 
 #[tokio::test]
+async fn a_registry_the_panel_cannot_reach_is_asked_without_the_login() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    keep_login(&harness, "silent.example.com").await;
+    ready(&agent);
+    let reference = json!({ "reference": "silent.example.com/shop:3" });
+
+    crate::data(&harness, PULL, reference.clone()).await;
+    ended(&harness, PULL, "done").await;
+    agent.answers(PULL, failed("containers.failed.engine_refused", json!({})));
+    crate::data(&harness, PULL, reference).await;
+    ended(&harness, PULL, "failed").await;
+    assert_eq!(
+        reason(&harness).await["key"],
+        json!("containers.registry.error.unreachable")
+    );
+    let asked = agent.asked(PULL);
+    assert_eq!(asked.len(), 2);
+    assert!(asked.iter().all(|pull| pull["credentials"].is_null()));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_volume_that_appeared_meanwhile_is_used() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    ready(&agent);
+    let exists = Answer::Refuses("containers.failed.exists", json!({ "name": "fresh" }));
+    agent.answers(VOLUME, exists);
+
+    crate::data(&harness, CREATE, magazine()).await;
+    ended(&harness, CREATE, "done").await;
+    assert_eq!(agent.order(&STEPS), STEPS);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_login_changed_under_a_repeated_pull_is_told_in_words() {
     let agent = Agent::start();
     let harness = booted(&agent).await;
@@ -253,8 +313,7 @@ async fn a_container_is_made_step_by_step_and_its_values_are_forgotten() {
         let again = json!({ "image": "nginx", "name": name });
         let reply = harness.call(Who::Admin, CREATE, again).await;
         let error = reply.error().expect("a refusal");
-        assert_eq!(error.key, "containers.container.error.taken");
-        assert_eq!(error.fields[0].path, "name");
+        assert_eq!(on_field(error, "name"), "containers.container.error.taken");
     }
 
     agent.answers(WAIT, done(json!({ "container": 4, "id": hex('9') })));
@@ -367,20 +426,26 @@ async fn a_creation_that_failed_names_what_stays_and_forgets_the_values() {
     let agent = Agent::start();
     let harness = booted(&agent).await;
     ready(&agent);
-    agent.answers(
-        MAKE,
-        failed("containers.failed.exists", json!({ "name": "magazine" })),
-    );
-
-    crate::data(&harness, CREATE, magazine()).await;
-    ended(&harness, CREATE, "failed").await;
-    let reason = reason(&harness).await;
-    assert_eq!(reason["key"], json!("containers.container.error.left"));
-    assert_eq!(
-        reason["params"]["left"],
-        json!("volume fresh, network magazine")
-    );
-    assert_eq!(rows(&harness, SEALED).await, ["-"]);
+    for (key, params, left) in [
+        (
+            "containers.failed.exists",
+            json!({ "name": "magazine" }),
+            "volume fresh, network magazine",
+        ),
+        (
+            "containers.failed.exited",
+            json!({ "code": 1 }),
+            "volume fresh, network magazine, possibly the container magazine itself, stopped in the list, with its name taken",
+        ),
+    ] {
+        agent.answers(MAKE, failed(key, params));
+        crate::data(&harness, CREATE, magazine()).await;
+        ended(&harness, CREATE, "failed").await;
+        let reason = reason(&harness).await;
+        assert_eq!(reason["key"], json!("containers.container.error.left"));
+        assert_eq!(reason["params"]["left"], json!(left));
+    }
+    assert_eq!(rows(&harness, SEALED).await, ["-", "-"]);
     nowhere(&harness, &[OPEN_VALUE, SECRET]).await;
     harness.finish().await;
 }
@@ -423,15 +488,94 @@ async fn a_creation_cut_short_goes_on_without_doing_anything_twice() {
         !agent.asked(WAIT).is_empty()
     })
     .await;
-    let drain = harness.registry().services().get::<Drain>();
-    let drain = drain.expect("the tasks module provides the drain");
-    drain.quiesce(Id::generate()).await.expect("a quiet panel");
-    let database = harness.stop().await;
+    let database = stopped_halfway(harness).await;
 
     agent.answers(WAIT, done(json!({ "image": new_digest() })));
     let harness = agent.boot_on(database).await;
     ended(&harness, CREATE, "done").await;
     assert_eq!(agent.order(&STEPS), STEPS);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_creation_cut_short_while_the_image_is_pulled_still_gives_its_values() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    ready(&agent);
+    agent.answers(PULL, running());
+    agent.answers(WAIT, running());
+    crate::data(&harness, CREATE, magazine()).await;
+    eventually("the pull is asked about", async || {
+        !agent.asked(WAIT).is_empty()
+    })
+    .await;
+    let database = stopped_halfway(harness).await;
+    assert_eq!(agent.order(&STEPS), [PULL]);
+
+    agent.answers_next(WAIT, done(json!({ "image": new_digest() })));
+    for _ in [VOLUME, NETWORK, MAKE] {
+        let unknown = Answer::Refuses("containers.failed.not_found", json!({}));
+        agent.answers_next(WAIT, unknown);
+    }
+    agent.answers(WAIT, done(json!({ "container": 4 })));
+    let harness = agent.boot_on(database).await;
+    ended(&harness, CREATE, "done").await;
+    assert_eq!(agent.order(&STEPS), STEPS);
+    assert_eq!(
+        agent.asked(MAKE)[0]["spec"]["variables"],
+        json!([
+            { "name": "url", "value": OPEN_VALUE, "secret": false },
+            { "name": "mail__auth__pass", "value": SECRET, "secret": true },
+        ])
+    );
+    assert_eq!(rows(&harness, SEALED).await, ["-"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_values_of_a_creation_are_forgotten_an_hour_after_it_was_asked_for() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    ready(&agent);
+    agent.answers(WAIT, running());
+    crate::data(&harness, CREATE, magazine()).await;
+    eventually("the container is being made", async || {
+        !agent.asked(MAKE).is_empty()
+    })
+    .await;
+    polled(&harness).await;
+    assert_ne!(rows(&harness, SEALED).await, ["-"]);
+
+    harness
+        .db()
+        .execute_unprepared(
+            "UPDATE containers_operation SET created_at = created_at - interval '61 minutes'",
+        )
+        .await
+        .expect("an older operation");
+    polled(&harness).await;
+    assert_eq!(rows(&harness, SEALED).await, ["-"]);
+    agent.answers(WAIT, done(json!({ "container": 4 })));
+    ended(&harness, CREATE, "done").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_name_stays_taken_until_the_made_container_is_seen() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    ready(&agent);
+    harness.clock().advance(TimeDelta::seconds(1));
+    agent.answers(
+        "containers.list",
+        Answer::Fails("containers.failed.engine_off"),
+    );
+    crate::data(&harness, CREATE, magazine()).await;
+    ended(&harness, CREATE, "done").await;
+
+    let reply = harness.call(Who::Admin, CREATE, magazine()).await;
+    let error = reply.error().expect("a refusal");
+    assert_eq!(on_field(error, "name"), "containers.container.error.taken");
     harness.finish().await;
 }
 
@@ -480,14 +624,14 @@ async fn a_wrong_value_is_refused_on_its_field_before_anything_is_asked() {
             "containers.refusal.port_closed",
         ),
         (
-            json!({ "port": 5432 }),
-            "serverPort",
-            "containers.refusal.port_closed",
+            json!({ "name": "host" }),
+            "name",
+            "containers.container.error.name_reserved",
         ),
         (
-            json!({ "name": "host" }),
-            "network",
-            "containers.refusal.network_reserved",
+            json!({ "variables": many("OPEN", 200), "secrets": many("HIDDEN", 57) }),
+            "secrets",
+            "containers.container.error.too_many",
         ),
     ] {
         let mut params = json!({ "image": "nginx", "name": "fresh" });

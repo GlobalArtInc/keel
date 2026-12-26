@@ -236,6 +236,12 @@
     ],
     "actions": [
       {
+        "id": "create",
+        "role": "new",
+        "screen": "containers.container.create",
+        "icon": "plus"
+      },
+      {
         "id": "start",
         "role": "button",
         "function": "containers.container.start",
@@ -337,7 +343,8 @@
       "remove"
     ],
     "empty": {
-      "title": "containers.container.empty"
+      "title": "containers.container.empty",
+      "action": "create"
     },
     "invalidate_on": [
       "containers.container.*"

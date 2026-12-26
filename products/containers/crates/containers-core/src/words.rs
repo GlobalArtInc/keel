@@ -6,7 +6,7 @@ use keel::types::ErrorCode;
 use crate::text::say;
 use crate::wire::Told;
 
-const SEVERAL: &str = "containers.failed.refused";
+pub(crate) const SEVERAL: &str = "containers.failed.refused";
 const NO_WORDS: &str = "containers.container.error.other";
 const KEYS_INSIDE: [&str; 3] = ["why", "denied", "cause"];
 

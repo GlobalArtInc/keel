@@ -8,10 +8,15 @@ use super::keep::ERROR_HOST;
 use crate::api::Registries;
 use crate::wire::Told;
 
+pub(crate) struct Access {
+    pub(crate) credentials: Value,
+    pub(crate) doubt: Option<&'static str>,
+}
+
 pub(crate) async fn credentials<P>(
     call: &Call<P>,
     reference: &ImageRef,
-) -> std::result::Result<Value, Told> {
+) -> std::result::Result<Access, Told> {
     let registry = reference.registry();
     let kept = match call.require::<dyn Registries>() {
         Ok(registries) => registries.login_for(call.db(), registry.as_str()).await,
@@ -26,22 +31,34 @@ pub(crate) async fn credentials<P>(
         }
     })?;
     let Some(kept) = kept else {
-        return Ok(Value::Null);
+        return Ok(Access {
+            credentials: Value::Null,
+            doubt: None,
+        });
     };
     let host = Host::parse(registry.as_str()).map_err(|_| Told::plain(ERROR_HOST))?;
-    probe(call, &host, kept.login_host.as_ref(), Some(&kept.login))
-        .await
-        .map_err(|fault| of_fault(&fault))?;
-    Ok(json!({ "username": kept.login.user(), "password": kept.login.password() }))
-}
-
-fn of_fault(fault: &Fault) -> Told {
-    match fault {
-        Fault::LoginRefused(Refused::Elsewhere(place)) => Told {
+    match probe(call, &host, kept.login_host.as_ref(), Some(&kept.login)).await {
+        Ok(()) => Ok(Access {
+            credentials: json!({
+                "username": kept.login.user(),
+                "password": kept.login.password(),
+            }),
+            doubt: None,
+        }),
+        Err(Fault::LoginRefused(Refused::Elsewhere(place))) => Err(Told {
             key: ERROR_LOGIN_HOST.to_owned(),
             params: Map::from_iter([("host".to_owned(), json!(place.as_str()))]),
             refusals: Vec::new(),
-        },
-        _ => Told::plain(key_of(fault)),
+        }),
+        Err(fault @ Fault::LoginRefused(Refused::Wrong | Refused::Realm)) => {
+            Err(Told::plain(key_of(&fault)))
+        }
+        Err(fault) => {
+            tracing::warn!(%registry, %fault, "a registry is not checked, its login is not sent");
+            Ok(Access {
+                credentials: Value::Null,
+                doubt: Some(key_of(&fault)),
+            })
+        }
     }
 }

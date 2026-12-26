@@ -3,7 +3,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::num::NonZeroU16;
 
 use keel::prelude::*;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel::sdk::serde_json;
 use keel::sdk::system::SecretCipher;
 use keel_containers_rules::names::{
@@ -19,9 +19,9 @@ use crate::actions::{
     NAME_MAX, REFERENCE_MAX, local, whole,
 };
 use crate::busy::{Busy, IN_PROGRESS, of_network, of_new, of_volume};
-use crate::entity::{container, network, volume};
+use crate::entity::{container, network, operation as orders, volume};
 use crate::network::OPTIONS as NETWORKS;
-use crate::operation::{self, Accepted, Order};
+use crate::operation::{self, Accepted, Order, State};
 use crate::ops;
 
 pub(crate) const CREATE: &str = "containers.container.create";
@@ -33,14 +33,14 @@ const ERROR_REPEATED: &str = "containers.container.error.repeated";
 const ERROR_TARGET: &str = "containers.container.error.target";
 const ERROR_PORT_INSIDE: &str = "containers.container.error.port_inside";
 const ERROR_NETWORK_FOREIGN: &str = "containers.container.error.network_foreign";
-const NETWORK_RESERVED: &str = "containers.refusal.network_reserved";
+const ERROR_NAME_RESERVED: &str = "containers.container.error.name_reserved";
+const ERROR_TOO_MANY: &str = "containers.container.error.too_many";
 const PORT_CLOSED: &str = "containers.refusal.port_closed";
 const TARGET_TWICE: &str = "containers.refusal.target_twice";
 const SECRETS: &str = "secrets";
 const NUMBER_MAX: usize = 256;
 const PATH_MAX: usize = 1024;
 const VARIABLE_MAX: usize = 128;
-const FIRST_OPEN_PORT: u16 = 1024;
 const ABOVE_CLOSED: u16 = 8000;
 const MIB: u64 = 1 << 20;
 const MEMORY_MIN: u64 = 6;
@@ -237,7 +237,27 @@ async fn is_taken(tx: &Db, server: &str, name: &Name) -> Result<bool> {
         .filter(container::Column::Name.eq(name.as_str()))
         .one(tx)
         .await?;
-    Ok(row.is_some())
+    if row.is_some() {
+        return Ok(true);
+    }
+    let polled = network::Entity::find()
+        .filter(network::Column::ServerId.eq(server))
+        .order_by_desc(network::Column::SeenAt)
+        .one(tx)
+        .await?;
+    let Some(polled) = polled else {
+        return Ok(false);
+    };
+    let ended = [State::Done, State::Failed, State::Lost].map(State::as_str);
+    let unseen = orders::Entity::find()
+        .filter(orders::Column::ServerId.eq(server))
+        .filter(orders::Column::Function.eq(CREATE))
+        .filter(orders::Column::Name.eq(name.as_str()))
+        .filter(orders::Column::State.is_in(ended))
+        .filter(orders::Column::UpdatedAt.gt(polled.seen_at))
+        .one(tx)
+        .await?;
+    Ok(unseen.is_some())
 }
 
 async fn missing(tx: &Db, server: &str, busy: &Busy, wanted: &[VolumeMount]) -> Result<Vec<Fresh>> {
@@ -277,6 +297,11 @@ async fn joined(
 ) -> Result<(Name, Option<Fresh>)> {
     let on_field = |error: KeelError| error.field("network");
     let name = match chosen {
+        None if RESERVED_NETWORKS.contains(&container.as_str()) => {
+            return Err(KeelError::validation(ERROR_NAME_RESERVED)
+                .field("name")
+                .param("name", container.as_str()));
+        }
         None => container.clone(),
         Some(id) => {
             let row = network::Entity::find_by_id(id)
@@ -288,10 +313,6 @@ async fn joined(
             Name::new(&row.name).map_err(|_| on_field(KeelError::validation(ERROR_NETWORK_NAME)))?
         }
     };
-    if RESERVED_NETWORKS.contains(&name.as_str()) {
-        let error = KeelError::validation(NETWORK_RESERVED);
-        return Err(on_field(error).param("network", name.as_str()));
-    }
     if busy.holds(server, &of_network(name.as_str())) {
         return Err(on_field(KeelError::conflict(IN_PROGRESS)));
     }
@@ -380,7 +401,7 @@ fn no_port() -> KeelError {
 }
 
 fn usual_port(inside: u16) -> u16 {
-    if inside < FIRST_OPEN_PORT {
+    if is_closed(inside) {
         inside + ABOVE_CLOSED
     } else {
         inside
@@ -411,6 +432,11 @@ fn mounts(asked: &[NewMount]) -> Result<Vec<VolumeMount>> {
 }
 
 fn values(asked: &NewContainer) -> Result<Vec<Variable>> {
+    if asked.variables.len() + asked.secrets.len() > NUMBER_MAX {
+        return Err(KeelError::validation(ERROR_TOO_MANY)
+            .field(SECRETS)
+            .param("most", NUMBER_MAX));
+    }
     let open = asked.variables.iter().enumerate();
     let open = open.map(|(place, one)| ("variables", place, &one.name, one.value.as_str()));
     let hidden = asked.secrets.iter().enumerate();
@@ -443,7 +469,7 @@ mod tests {
 
     #[test]
     fn a_closed_port_gets_a_number_eight_thousand_above_it() {
-        for (inside, expected) in [(80, 8080), (443, 8443), (1023, 9023), (1024, 1024)] {
+        for (inside, expected) in [(80, 8080), (443, 8443), (1024, 1024), (5432, 13_432)] {
             assert_eq!(usual_port(inside), expected);
         }
     }
