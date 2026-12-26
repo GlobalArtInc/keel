@@ -104,6 +104,7 @@ import {
 import { withFacts } from '../action/facts';
 import {
   KeelActionRunner,
+  idsLimitOf,
   idsOf,
   keyOf,
   labelKeyOf,
@@ -248,6 +249,7 @@ const OPEN_WINDOWS =
   '[aria-modal="true"], dialog[open], phx-drawer, ' +
   '.cdk-overlay-container [role="dialog"], .cdk-overlay-container [role="menu"]';
 const OUT_OF_REACH = '[hidden], [inert]';
+const LIST_TABLE = 'phx-data-table [role="table"]';
 
 export interface Moment {
   age: string;
@@ -2225,10 +2227,14 @@ export class KeelListComponent {
       return;
     }
     const ids = idsOf(this.descriptor(), this.selectedRows());
+    const title = this.i18n.t(MULTI_TITLE_KEY, { count: ids.length });
+    if (this.runner.refusesCount(ids.length, idsLimitOf(form), title)) {
+      return;
+    }
     const outcome = await openMultiForm(this.modals, this.injector, {
       descriptor: form,
       ids,
-      title: this.i18n.t(MULTI_TITLE_KEY, { count: ids.length }),
+      title,
     });
     if (outcome !== undefined) {
       this.clearSelection();
@@ -2466,13 +2472,11 @@ export class KeelListComponent {
       return this.rowFurther(key, step);
     }
     const start = this.shownPage();
-    let turned = false;
     while (this.hasPage(step)) {
       const rows = await this.turnPage(step);
       if (rows === null) {
         return null;
       }
-      turned = true;
       const found = this.openableFrom(rows, step > 0 ? 0 : rows.length - 1, step);
       if (found !== null) {
         return found;
@@ -2481,8 +2485,8 @@ export class KeelListComponent {
         break;
       }
     }
-    if (turned) {
-      this.table()?.goTo(start);
+    if (this.shownPage() !== start) {
+      await this.showPage(start);
     }
     return null;
   }
@@ -2526,8 +2530,11 @@ export class KeelListComponent {
     return step < 0 ? page > 1 : page * table.pageSize() < table.total();
   }
 
-  private async turnPage(step: 1 | -1): Promise<readonly Row[] | null> {
-    const page = this.shownPage() + step;
+  private turnPage(step: 1 | -1): Promise<readonly Row[] | null> {
+    return this.showPage(this.shownPage() + step);
+  }
+
+  private async showPage(page: number): Promise<readonly Row[] | null> {
     const arrival = firstValueFrom(this.arrivals.pipe(take(1)), { defaultValue: null });
     this.table()?.goTo(page);
     return (await arrival) === page ? this.shownRows() : null;
@@ -2538,7 +2545,13 @@ export class KeelListComponent {
     const target = row?.hasAttribute('tabindex')
       ? row
       : row?.querySelector<HTMLElement>('.card__primary[tabindex]');
-    target?.focus();
+    (target ?? this.focusableTable())?.focus();
+  }
+
+  private focusableTable(): HTMLElement | null {
+    const table = this.host.nativeElement.querySelector<HTMLElement>(LIST_TABLE);
+    table?.setAttribute('tabindex', '-1');
+    return table;
   }
 
   private markBeside(): void {

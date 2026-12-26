@@ -15,6 +15,7 @@ export const BACK_KEY = 'keel.action.back';
 export const NEXT_KEY = 'keel.action.next';
 export const FINISH_KEY = 'keel.action.finish';
 export const NOTE_LOST_KEY = 'keel.action.note_lost';
+export const TOO_MANY_KEY = 'keel.action.too_many';
 export const REQUEST_KEY = 'keel.error.request';
 export const NOT_FOUND_KEY = 'keel.error.not_found';
 export const FORBIDDEN_TITLE_KEY = 'keel.screen.forbidden';

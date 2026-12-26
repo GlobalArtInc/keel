@@ -66,7 +66,7 @@ jobs:
             ($crates | split(" ")) as $changed
             | any(.packages[];
                 (.name as $name | $changed | index($name))
-                and (.name == "keel-testkit" or .name == "keel-dbclient" or any(.dependencies[]; .name == "keel-testkit")))
+                and (.name == "keel-testkit" or .name == "keel-dbclient" or .name == "keel-sdk" or any(.dependencies[]; .name == "keel-testkit")))
           ' <<<"$metadata")
           shell=false
           if [[ " $crates " == *" keel-bin "* ]]; then shell=true; fi

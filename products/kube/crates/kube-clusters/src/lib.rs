@@ -142,7 +142,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .permission("kube.workload.logs", &[])
         .permission("kube.secret.read", &[])
         .section(
-            MenuSection::new("kube/resources", "kube.menu.title", "cloud")
+            MenuSection::new("kube/resources", "kube.menu.title", "ship-wheel")
                 .order(10)
                 .own_menu()
                 .switcher(

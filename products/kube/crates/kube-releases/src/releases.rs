@@ -131,9 +131,7 @@ async fn new_versions(
                     .add(release::Column::ChartVersion.eq(used.version.as_str())),
             )
         });
-        count += fetch_page(visible.clone().filter(any), call, spec)
-            .await?
-            .total;
+        count += count_rows(visible.clone().filter(any), call, spec).await?;
     }
     Ok(count)
 }
@@ -191,8 +189,8 @@ impl ListSource for Listing {
         } else {
             let ordinary = release::Column::Namespace.not_like(OF_SYSTEM);
             let of_system = release::Column::Namespace.like(OF_SYSTEM);
-            let hidden = fetch_page(select.clone().filter(of_system), call, &spec).await?;
-            (select.filter(ordinary), hidden.total)
+            let hidden = count_rows(select.clone().filter(of_system), call, &spec).await?;
+            (select.filter(ordinary), hidden)
         };
         let page = fetch_page(visible.clone(), call, &spec).await?;
         let verdicts = verdicts(call, &visible).await?;

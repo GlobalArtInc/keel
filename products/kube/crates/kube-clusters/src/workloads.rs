@@ -158,8 +158,8 @@ impl ListSource for Workloads {
                 select.filter(workload::Column::System.eq(is_system))
             };
             let page = fetch_page(of_system(false), call, spec).await?;
-            let hidden = fetch_page(of_system(true), call, spec).await?;
-            (page, hidden.total)
+            let hidden = count_rows(of_system(true), call, spec).await?;
+            (page, hidden)
         };
         let data = page
             .data

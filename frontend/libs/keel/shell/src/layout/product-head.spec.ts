@@ -77,7 +77,7 @@ function node(path: string, func: string, extra: Partial<BootMenuItem> = {}): Bo
 function section(switcher: BootSwitcher): BootMenuItem {
   return node('kube/resources', 'kube.node.list', {
     label: 'kube.menu.title',
-    icon: 'cloud',
+    icon: 'ship-wheel',
     own_menu: true,
     switcher,
     children: [
@@ -104,7 +104,7 @@ function clusterBoot(switcher: BootSwitcher): Boot {
     id: 'kube',
     product: 'kube',
     label: 'kube.menu.title',
-    icon: 'cloud',
+    icon: 'ship-wheel',
     items: [section(switcher)],
   });
   return boot;

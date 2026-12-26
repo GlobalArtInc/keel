@@ -162,6 +162,13 @@ impl Fake {
         let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         seen.iter().filter(|seen| seen.as_str() == path).count()
     }
+
+    fn listings(&self) -> usize {
+        let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        seen.iter()
+            .filter(|seen| seen.ends_with("/secrets"))
+            .count()
+    }
 }
 
 fn serve(
@@ -508,9 +515,38 @@ async fn rows(harness: &Harness, sql: &str) -> Vec<String> {
     harness.database().rows(sql).await
 }
 
-async fn released(harness: &Harness) {
+async fn shows(harness: &Harness, sql: &str, expected: &[&str]) {
+    eventually(&format!("{expected:?} from {sql}"), async || {
+        rows(harness, sql).await == expected
+    })
+    .await;
+}
+
+async fn attempted(harness: &Harness) {
     run(harness, RELEASES).await;
     tokio::time::sleep(PAUSE).await;
+}
+
+async fn released(harness: &Harness, fake: &Fake) {
+    let before = fake.listings();
+    eventually("the releases are asked for", async || {
+        if fake.listings() == before {
+            attempted(harness).await;
+        }
+        fake.listings() > before
+    })
+    .await;
+}
+
+async fn released_until<F>(harness: &Harness, what: &str, mut done: F)
+where
+    F: AsyncFnMut() -> bool,
+{
+    eventually(what, async || {
+        attempted(harness).await;
+        done().await
+    })
+    .await;
 }
 
 async fn polled_again(harness: &Harness) {
@@ -535,7 +571,7 @@ async fn filled(harness: &Harness) {
 
 #[tokio::test]
 async fn a_poll_fills_the_cluster_its_workloads_and_releases_and_announces_only_changes() {
-    let (harness, _fake) = connected("new").await;
+    let (harness, fake) = connected("new").await;
 
     assert_eq!(rows(&harness, COUNTED).await, ["-"]);
     filled(&harness).await;
@@ -557,7 +593,11 @@ async fn a_poll_fills_the_cluster_its_workloads_and_releases_and_announces_only_
         ["kube.cluster.polled", "kube.workload.polled"]
     );
 
-    released(&harness).await;
+    released(&harness, &fake).await;
+    eventually("the releases are announced", async || {
+        rows(&harness, EVENTS).await.len() == 3
+    })
+    .await;
     assert_eq!(
         rows(
             &harness,
@@ -614,7 +654,7 @@ async fn the_kinds_are_asked_for_every_ten_minutes_and_only_a_new_set_is_announc
     .await;
     polled_again(&harness).await;
     assert_eq!(kinds(&harness).await, [r#"["ingress", "pod", "service"]"#]);
-    assert_eq!(rows(&harness, ANNOUNCED).await, ["2"]);
+    shows(&harness, ANNOUNCED, &["2"]).await;
     harness.finish().await;
 }
 
@@ -635,8 +675,8 @@ async fn the_kinds_of_a_cluster_that_moved_or_left_meanwhile_are_not_written() {
         )
         .await;
         fake.lets_through(false);
-        run(&harness, CLUSTERS).await;
         eventually("the kinds are asked for", async || {
+            run(&harness, CLUSTERS).await;
             fake.asked("/apis") == asked
         })
         .await;
@@ -669,8 +709,11 @@ async fn a_new_load_alone_is_stored_without_an_audit_record() {
         .get::<Flush>()
         .expect("the audit module provides the flush");
     filled(&harness).await;
-    trail.flush().await.expect("the trail is written");
-    assert_eq!(rows(&harness, AUDITED).await, ["kube.cluster.polled"]);
+    eventually("the first poll is audited", async || {
+        trail.flush().await.expect("the trail is written");
+        rows(&harness, AUDITED).await == ["kube.cluster.polled"]
+    })
+    .await;
 
     fake.becomes(Mood::Busier);
     eventually("the new load is stored", async || {
@@ -737,8 +780,8 @@ async fn a_gone_workload_is_removed_and_a_refused_kind_keeps_its_rows_as_unknown
     filled(&harness).await;
 
     fake.becomes(Mood::Changed);
-    run(&harness, CLUSTERS).await;
     eventually("the gone workload leaves", async || {
+        run(&harness, CLUSTERS).await;
         rows(&harness, WORKLOADS).await.len() == 2
     })
     .await;
@@ -757,7 +800,8 @@ async fn a_gone_workload_is_removed_and_a_refused_kind_keeps_its_rows_as_unknown
 async fn one_silent_poll_changes_no_state_and_the_second_keeps_the_rows_as_unknown() {
     let (harness, fake) = connected("new").await;
     filled(&harness).await;
-    released(&harness).await;
+    released(&harness, &fake).await;
+    shows(&harness, RELEASED, &["ingress|traefik|deployed"]).await;
     let seen = rows(&harness, SEEN).await;
     let workloads = rows(&harness, WORKLOADS).await;
 
@@ -768,7 +812,7 @@ async fn one_silent_poll_changes_no_state_and_the_second_keeps_the_rows_as_unkno
     })
     .await;
     tokio::time::sleep(PAUSE).await;
-    released(&harness).await;
+    released(&harness, &fake).await;
     assert_eq!(rows(&harness, STATE).await, ["connected"]);
     assert_eq!(rows(&harness, WORKLOADS).await, workloads);
     assert_eq!(rows(&harness, LOAD).await, ["1|4294967296"]);
@@ -789,8 +833,10 @@ async fn one_silent_poll_changes_no_state_and_the_second_keeps_the_rows_as_unkno
     );
     assert_eq!(rows(&harness, SEEN).await, seen);
     assert_eq!(rows(&harness, LOAD).await, [""]);
-    released(&harness).await;
-    assert_eq!(rows(&harness, RELEASED).await, ["ingress|traefik|unknown"]);
+    released_until(&harness, "the releases are unknown", async || {
+        rows(&harness, RELEASED).await == ["ingress|traefik|unknown"]
+    })
+    .await;
     harness.finish().await;
 }
 
@@ -861,8 +907,9 @@ async fn a_cluster_whose_poll_is_still_going_is_not_asked_again() {
 #[tokio::test]
 async fn the_chart_of_a_revision_is_read_once_and_a_failed_reading_waits_ten_minutes() {
     let (harness, fake) = connected("connected").await;
-    released(&harness).await;
-    released(&harness).await;
+    released(&harness, &fake).await;
+    shows(&harness, CHARTS, &["traefik|2|traefik|37.1.0|v3.5.0"]).await;
+    released(&harness, &fake).await;
     assert_eq!(
         rows(&harness, CHARTS).await,
         ["traefik|2|traefik|37.1.0|v3.5.0"]
@@ -870,21 +917,23 @@ async fn the_chart_of_a_revision_is_read_once_and_a_failed_reading_waits_ten_min
     assert_eq!(fake.asked(SECOND), 1);
 
     fake.becomes(Mood::Upgraded);
-    released(&harness).await;
-    released(&harness).await;
+    released(&harness, &fake).await;
+    shows(&harness, CHARTS, &["traefik|3||"]).await;
+    released(&harness, &fake).await;
     assert_eq!(rows(&harness, CHARTS).await, ["traefik|3||"]);
     assert_eq!(fake.asked(THIRD), 1);
 
     harness.clock().advance(TimeDelta::minutes(10));
-    released(&harness).await;
+    released(&harness, &fake).await;
+    eventually("the chart is asked for again", async || {
+        fake.asked(THIRD) > 1
+    })
+    .await;
     assert_eq!(fake.asked(THIRD), 2);
 
     fake.becomes(Mood::Well);
-    released(&harness).await;
-    assert_eq!(
-        rows(&harness, CHARTS).await,
-        ["traefik|2|traefik|37.1.0|v3.5.0"]
-    );
+    released(&harness, &fake).await;
+    shows(&harness, CHARTS, &["traefik|2|traefik|37.1.0|v3.5.0"]).await;
     harness.finish().await;
 }
 
@@ -892,8 +941,8 @@ async fn the_chart_of_a_revision_is_read_once_and_a_failed_reading_waits_ten_min
 async fn a_release_whose_secret_may_not_be_read_stays_without_a_chart() {
     let (harness, fake) = connected("connected").await;
     fake.becomes(Mood::NoCharts);
-    released(&harness).await;
-    assert_eq!(rows(&harness, CHARTS).await, ["traefik|2||"]);
+    released(&harness, &fake).await;
+    shows(&harness, CHARTS, &["traefik|2||"]).await;
     assert_eq!(rows(&harness, RELEASED).await, ["ingress|traefik|deployed"]);
     harness.finish().await;
 }
@@ -909,8 +958,8 @@ async fn a_release_of_flux_is_marked_and_a_failed_reading_keeps_the_mark() {
         (Mood::Well, "traefik|-"),
     ] {
         fake.becomes(mood);
-        released(&harness).await;
-        assert_eq!(rows(&harness, managed).await, [marked]);
+        released(&harness, &fake).await;
+        shows(&harness, managed, &[marked]).await;
     }
     harness.finish().await;
 }
@@ -920,8 +969,8 @@ async fn a_mark_of_flux_stays_when_only_some_namespaces_are_read() {
     let (harness, fake) = connected("connected").await;
     let managed = "SELECT concat_ws('|', status, coalesce(managed_by, '-')) FROM kube_release";
     fake.becomes(Mood::Flux);
-    released(&harness).await;
-    assert_eq!(rows(&harness, managed).await, ["deployed|flux"]);
+    released(&harness, &fake).await;
+    shows(&harness, managed, &["deployed|flux"]).await;
 
     fake.becomes(Mood::Well);
     execute(
@@ -929,9 +978,9 @@ async fn a_mark_of_flux_stays_when_only_some_namespaces_are_read() {
         r#"UPDATE kube_cluster SET namespaces = '["ingress"]'; UPDATE kube_release SET status = 'unknown'"#,
     )
     .await;
-    released(&harness).await;
+    released(&harness, &fake).await;
+    shows(&harness, managed, &["deployed|flux"]).await;
     assert_eq!(fake.asked(INGRESS_SECRETS), 1);
-    assert_eq!(rows(&harness, managed).await, ["deployed|flux"]);
     harness.finish().await;
 }
 
@@ -958,11 +1007,21 @@ async fn one_poll_reads_twenty_charts_and_the_next_one_the_rest() {
 #[tokio::test]
 async fn without_a_right_to_secrets_the_releases_are_empty_and_the_list_says_why() {
     let (harness, fake) = connected("connected").await;
-    released(&harness).await;
-    assert_eq!(rows(&harness, RELEASED).await, ["ingress|traefik|deployed"]);
+    released(&harness, &fake).await;
+    shows(&harness, RELEASED, &["ingress|traefik|deployed"]).await;
 
     fake.becomes(Mood::NoSecrets);
-    released(&harness).await;
+    released(&harness, &fake).await;
+    eventually("the refusal is told", async || {
+        let reply = harness
+            .call(Who::Admin, "kube.release.list", json!({}))
+            .await;
+        data(&reply)["notes"]
+            == json!([
+                "Keel may not see Secrets on production, so it does not read the releases there"
+            ])
+    })
+    .await;
     let reply = harness
         .call(Who::Admin, "kube.release.list", json!({}))
         .await;
@@ -973,7 +1032,7 @@ async fn without_a_right_to_secrets_the_releases_are_empty_and_the_list_says_why
     );
 
     fake.becomes(Mood::Silent);
-    released(&harness).await;
+    released(&harness, &fake).await;
     let reply = harness
         .call(Who::Admin, "kube.release.list", json!({}))
         .await;
@@ -987,15 +1046,18 @@ async fn without_a_right_to_secrets_the_releases_are_empty_and_the_list_says_why
 #[tokio::test]
 async fn with_secrets_switched_off_they_are_not_asked_for_at_any_level() {
     let (harness, fake) = connected("connected").await;
-    released(&harness).await;
-    assert_eq!(rows(&harness, RELEASED).await, ["ingress|traefik|deployed"]);
+    released(&harness, &fake).await;
+    shows(&harness, RELEASED, &["ingress|traefik|deployed"]).await;
     execute(
         &harness,
         "UPDATE kube_cluster SET secrets = false, access = 'full', state = 'silent'",
     )
     .await;
 
-    released(&harness).await;
+    released_until(&harness, "the releases leave", async || {
+        rows(&harness, RELEASED).await.is_empty()
+    })
+    .await;
     let reply = harness
         .call(Who::Admin, "kube.release.list", json!({}))
         .await;
@@ -1018,7 +1080,8 @@ async fn rows_outside_the_listed_namespaces_leave_even_when_the_cluster_does_not
     ] {
         let (harness, fake) = connected("new").await;
         filled(&harness).await;
-        released(&harness).await;
+        released(&harness, &fake).await;
+        shows(&harness, RELEASED, &["ingress|traefik|deployed"]).await;
 
         fake.becomes(Mood::Silent);
         execute(
@@ -1031,13 +1094,15 @@ async fn rows_outside_the_listed_namespaces_leave_even_when_the_cluster_does_not
             rows(&harness, NOTED).await != ["-"]
         })
         .await;
-        released(&harness).await;
-
-        let left = (
-            rows(&harness, WORKLOADS).await.len(),
-            rows(&harness, RELEASED).await.len(),
-        );
-        assert_eq!(left, (workloads, releases), "{access} {namespaces}");
+        let what = format!("{access} {namespaces} leaves {workloads} and {releases}");
+        released_until(&harness, &what, async || {
+            let left = (
+                rows(&harness, WORKLOADS).await.len(),
+                rows(&harness, RELEASED).await.len(),
+            );
+            left == (workloads, releases)
+        })
+        .await;
         harness.finish().await;
     }
 }
@@ -1053,8 +1118,8 @@ async fn what_was_read_under_a_former_access_or_of_a_deleted_cluster_is_not_writ
         (3, "DELETE FROM kube_cluster"),
     ] {
         fake.lets_through(false);
-        run(&harness, RELEASES).await;
         eventually("the releases are asked for", async || {
+            run(&harness, RELEASES).await;
             fake.asked("/api/v1/secrets") == asked
         })
         .await;
@@ -1105,8 +1170,8 @@ async fn a_cluster_poll_that_waited_through_a_change_of_access_or_a_deletion_wri
         (3, "DELETE FROM kube_cluster"),
     ] {
         fake.lets_through(false);
-        run(&harness, CLUSTERS).await;
         eventually("the workloads are asked for", async || {
+            run(&harness, CLUSTERS).await;
             fake.asked("/apis/apps/v1/deployments") == asked
         })
         .await;
@@ -1187,14 +1252,23 @@ async fn a_kind_that_does_not_fit_into_one_poll_keeps_its_rows_as_unknown() {
 #[tokio::test]
 async fn releases_that_fail_twice_in_a_row_are_unknown_and_the_list_says_so() {
     let (harness, fake) = connected("connected").await;
-    released(&harness).await;
+    released(&harness, &fake).await;
+    shows(&harness, RELEASED, &["ingress|traefik|deployed"]).await;
 
     fake.becomes(Mood::NoReleases);
-    released(&harness).await;
+    released(&harness, &fake).await;
     assert_eq!(rows(&harness, RELEASED).await, ["ingress|traefik|deployed"]);
 
-    released(&harness).await;
-    assert_eq!(rows(&harness, RELEASED).await, ["ingress|traefik|unknown"]);
+    released(&harness, &fake).await;
+    shows(&harness, RELEASED, &["ingress|traefik|unknown"]).await;
+    eventually("the unread releases are told", async || {
+        let reply = harness
+            .call(Who::Admin, "kube.release.list", json!({}))
+            .await;
+        data(&reply)["notes"]
+            == json!(["The releases on production could not be read, so their state is unknown"])
+    })
+    .await;
     let reply = harness
         .call(Who::Admin, "kube.release.list", json!({}))
         .await;
@@ -1210,8 +1284,8 @@ async fn releases_that_fail_twice_in_a_row_are_unknown_and_the_list_says_so() {
     assert_eq!(data(&narrow)["notes"][0], data(&reply)["notes"][0]);
 
     fake.becomes(Mood::Well);
-    released(&harness).await;
-    assert_eq!(rows(&harness, RELEASED).await, ["ingress|traefik|deployed"]);
+    released(&harness, &fake).await;
+    shows(&harness, RELEASED, &["ingress|traefik|deployed"]).await;
     harness.finish().await;
 }
 
@@ -1235,12 +1309,14 @@ async fn no_releases_in_a_chosen_namespace_are_told_only_after_they_were_read() 
         (Mood::Well, nothing),
     ] {
         fake.becomes(mood);
-        released(&harness).await;
-        assert_eq!(told().await, json!(expected));
+        released(&harness, &fake).await;
+        eventually(expected, async || told().await == json!(expected)).await;
     }
     execute(&harness, "UPDATE kube_cluster SET state = 'silent'").await;
-    released(&harness).await;
-    assert_eq!(told().await, json!(unread), "of a silent cluster");
+    released_until(&harness, "a silent cluster is told as unread", async || {
+        told().await == json!(unread)
+    })
+    .await;
     harness.finish().await;
 }
 
@@ -1258,7 +1334,7 @@ async fn a_turned_off_part_is_not_polled() {
     );
 
     run(&harness, CLUSTERS).await;
-    released(&harness).await;
+    attempted(&harness).await;
     assert_eq!(fake.asked("/version"), 0);
     assert_eq!(fake.asked("/api/v1/secrets"), 0);
     harness.finish().await;
@@ -1417,8 +1493,11 @@ async fn releases_are_kept_only_where_keel_reads_even_when_the_cluster_sends_mor
     {
         let sql = format!("UPDATE kube_cluster SET reads = '{chosen}'");
         execute(&harness, &sql).await;
-        released(&harness).await;
-        assert_eq!(rows(&harness, RELEASED).await.len(), expected, "{chosen}");
+        released(&harness, &fake).await;
+        eventually(&format!("{expected} releases of {chosen}"), async || {
+            rows(&harness, RELEASED).await.len() == expected
+        })
+        .await;
         assert_eq!(fake.asked("/api/v1/secrets"), asked, "{chosen}");
         assert_eq!(fake.asked(SECOND), charts, "{chosen}");
     }
@@ -1442,8 +1521,8 @@ async fn flux_marks_a_release_from_any_namespace_and_its_own_object_is_named_now
         fake.becomes(mood);
         let sql = format!("UPDATE kube_cluster SET reads = '{chosen}'");
         execute(&harness, &sql).await;
-        released(&harness).await;
-        assert_eq!(rows(&harness, managed).await, [marked], "{chosen}");
+        released(&harness, &fake).await;
+        shows(&harness, managed, &[marked]).await;
         let reply = harness
             .call(Who::Admin, "kube.release.list", json!({}))
             .await;
@@ -1466,9 +1545,9 @@ async fn a_cluster_that_has_no_helm_releases_is_not_asked_for_them() {
     ] {
         let sql = format!("UPDATE kube_cluster SET kinds = nullif('{kinds}', 'null')::jsonb");
         execute(&harness, &sql).await;
-        released(&harness).await;
+        released(&harness, &fake).await;
+        shows(&harness, managed, &[marked]).await;
         assert_eq!(fake.asked(FLUX_RELEASES), asked, "{kinds}");
-        assert_eq!(rows(&harness, managed).await, [marked], "{kinds}");
     }
     harness.finish().await;
 }

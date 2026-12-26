@@ -79,7 +79,8 @@
         "note_lost": "Done, but its note could not be loaded: {reason}",
         "refresh": "Refresh",
         "retry": "Retry",
-        "save": "Save"
+        "save": "Save",
+        "too_many": "{chosen} chosen, at most {max} at once. Clear some of them."
       },
       "aside": {
         "back": "Back",
@@ -1088,12 +1089,18 @@
     },
     "audit": {
       "column": {
+        "accountId": "Account id",
         "actorLogin": "Actor",
+        "actorPrincipalId": "Actor id",
+        "after": "Response",
         "at": "When",
         "elapsedMs": "Duration, ms",
+        "errorCode": "Error code",
         "errorKey": "Error",
         "function": "Function",
         "ip": "Address",
+        "module": "Module",
+        "paramsRedacted": "Parameters",
         "principalId": "User id",
         "principalLogin": "User",
         "requestId": "Request",

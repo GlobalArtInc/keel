@@ -215,13 +215,13 @@ const BRANCHED_MESSAGES = {
 const BRANCHED_MENU: BootMenuGroup = {
   id: 'story',
   label: 'story.menu.title',
-  icon: 'cloud',
+  icon: 'ship-wheel',
   items: [
     {
       path: 'story/area',
       label: 'story.menu.title',
       func: 'note.list',
-      icon: 'cloud',
+      icon: 'ship-wheel',
       own_menu: true,
       children: [
         { path: 'story/area/notes', label: 'story.menu.notes', func: 'note.list' },

@@ -15,6 +15,7 @@ import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
 import { providePhoenixIcons } from '@globalart/phoenix-ui';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { delay } from 'rxjs';
 
 const FIXTURES = resolve(__dirname, '../../../../../../contracts/fixtures');
 const BOOT = JSON.parse(readFileSync(join(FIXTURES, 'boot.json'), 'utf8')) as Boot;
@@ -274,6 +275,35 @@ describe('a list with a panel beside it', () => {
     expect(rows.has('p3', 1)).toBe(false);
     expect(await rows.beside('p3', 1)).toBeNull();
     expect(await rows.beside('p3', -1)).toBe('p2');
+  });
+
+  it('says there is no neighbour only once the page it left is back', async () => {
+    const aside = new StubAside();
+    const first = page([ROWS[0], { id: 'p2', name: 'beta' }], 27);
+    const second = page([{ id: 'p3', name: 'gamma' }], 27);
+    await beside(aside, detailed({ id: '$node' }), [first, second, first]);
+    const client = TestBed.inject(KeelClient);
+    const answer = client.call.bind(client);
+    jest
+      .spyOn(client, 'call')
+      .mockImplementation((func, params, options) => answer(func, params, options).pipe(delay(0)));
+    const rows = aside.attached();
+
+    expect(await rows.beside('p1', 1)).toBeNull();
+    expect(rows.has('p1', 1)).toBe(true);
+  });
+
+  it('gives the focus to the table when the row to give it back to is gone', async () => {
+    const aside = new StubAside();
+    const fixture = await beside(aside, detailed({ id: '$id' }), [page(ROWS), page([ROWS[1]])]);
+    fixture.componentInstance.refresh();
+    await settle(fixture);
+
+    aside.attached().focus('p1');
+
+    const table = (fixture.nativeElement as HTMLElement).querySelector('[role="table"]');
+    expect(table).not.toBeNull();
+    expect(document.activeElement).toBe(table);
   });
 
   it('has no neighbour for a row that left the list', async () => {

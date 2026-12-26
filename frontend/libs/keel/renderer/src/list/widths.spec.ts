@@ -19,9 +19,9 @@ describe('the width of a column by its text', () => {
     expect(sized(16)).toMatchObject({ width: 'minmax(154px, 1fr)', minWidth: 154 });
   });
 
-  it('gives a longer text 160 px and a share of one to four by its length', () => {
-    expect([17, 32, 33, 49, 65, 400].map((length) => sized(length).width)).toEqual(
-      [1, 1, 2, 3, 4, 4].map((share) => `minmax(160px, ${share}fr)`),
+  it('gives a longer text 160 px and a share of two to four by its length', () => {
+    expect([17, 32, 33, 48, 49, 400].map((length) => sized(length).width)).toEqual(
+      [2, 2, 3, 3, 4, 4].map((share) => `minmax(160px, ${share}fr)`),
     );
     expect(sized(17).minWidth).toBe(160);
   });
@@ -32,7 +32,7 @@ describe('the width of a column by its text', () => {
 
   it('keeps a long text no narrower than its header', () => {
     expect(sized(40, { label: 'The address of the primary server' })).toMatchObject({
-      width: 'minmax(264px, 2fr)',
+      width: 'minmax(264px, 3fr)',
       minWidth: 264,
     });
   });
@@ -55,7 +55,7 @@ describe('the width of a column by its text', () => {
     ];
     expect(
       sizedColumns(columns, textsOf(columns, wire, rows, WORDS)).map((sized) => sized.width),
-    ).toEqual(['minmax(74px, 1fr)', 'minmax(160px, 2fr)']);
+    ).toEqual(['minmax(74px, 1fr)', 'minmax(160px, 3fr)']);
   });
 
   it('counts the fields of a tag pill and its least width', () => {

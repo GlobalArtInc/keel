@@ -44,7 +44,12 @@ const ZONES: Row[] = [
 
 const MESSAGES = {
   keel: {
-    action: { delete: 'Delete', retry: 'Retry', done: '{action} completed' },
+    action: {
+      delete: 'Delete',
+      retry: 'Retry',
+      done: '{action} completed',
+      too_many: '{chosen} chosen, at most {max} at once. Clear some of them.',
+    },
     confirm: {
       one: 'Continue with {action}?',
       many: 'Continue with {action} for {count} items?',
@@ -154,6 +159,7 @@ describe('the action runner', () => {
       action: action('delete'),
       rows: ZONES,
     });
+    await settle();
     tick();
     const open = dialog();
     expect(open.querySelector('.title')?.textContent).toBe('Delete');
@@ -289,6 +295,7 @@ describe('the action runner', () => {
     expect(client.calls[0].params).toEqual({ ids: ['z1'] });
 
     const many = service.run({ descriptor: LIST, action: named, rows: ZONES });
+    await settle();
     tick();
     expect(dialog().querySelector('phx-input .frame__label')?.textContent?.trim()).toBe(
       'Type 2 to confirm',
@@ -547,6 +554,62 @@ describe('the action runner', () => {
     expect(dialogs()).toHaveLength(1);
     cancelButton().click();
     await expect(first).resolves.toBeNull();
+  });
+
+  function taking(name: string, maxItems: number): Descriptor {
+    const params = { type: 'object', properties: { ids: { type: 'array', maxItems } } };
+    return { ...ZONE_DELETE, name, params };
+  }
+
+  async function deleting(
+    own: number,
+    previewed: number,
+  ): Promise<{ client: KeelMockClient; run: () => Promise<ActionOutcome> }> {
+    const client = new KeelMockClient({
+      boot: BOOT,
+      descriptors: [taking('dns.zone.delete', own), taking('dns.zone.preview', previewed)],
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: { 'dns.zone.preview': ok(preview), 'dns.zone.delete': ok({ deleted: 2 }) },
+    });
+    const service = await runner(client);
+    const previewing: Action = { ...action('delete'), confirm: { from: 'dns.zone.preview' } };
+    return {
+      client,
+      run: () => service.run({ descriptor: LIST, action: previewing, rows: ZONES }),
+    };
+  }
+
+  it('more rows than one call takes say so and ask neither the preview nor the delete', async () => {
+    for (const [own, previewed] of [
+      [1, 50],
+      [50, 1],
+    ]) {
+      const { client, run } = await deleting(own, previewed);
+      await expect(run()).resolves.toBeNull();
+      expect(dialogs()).toHaveLength(0);
+      expect(client.calls).toHaveLength(0);
+      expect(TestBed.inject(PhxToastService).toasts()).toEqual([
+        expect.objectContaining({
+          status: 'danger',
+          title: 'Delete',
+          text: '2 chosen, at most 1 at once. Clear some of them.',
+        }),
+      ]);
+      TestBed.inject(PhxToastService).closeAll();
+      TestBed.resetTestingModule();
+    }
+  });
+
+  it('as many rows as one call takes pass, and a second click while the limit is read opens no second dialog', async () => {
+    const { client, run } = await deleting(2, 2);
+    const first = run();
+    await expect(run()).resolves.toBeNull();
+    await settle();
+    tick();
+    expect(dialogs()).toHaveLength(1);
+    confirmButton().click();
+    expect((await first)?.ok).toBe(true);
+    expect(client.calls.map((call) => call.func)).toEqual(['dns.zone.preview', 'dns.zone.delete']);
   });
 
   it('a failure shows a toast with the message and the request id', async () => {
