@@ -39,6 +39,9 @@ describe('the products of the shell application', () => {
         'kube.autoscaling.overview',
         'kube.flux.overview',
         'kube.secret.get',
+        'kube.chart.get',
+        'kube.chart.repository.create',
+        'kube.chart.repository.edit',
       ],
       ['hosting.file-manager', 'hosting.site.config-editor'],
       [

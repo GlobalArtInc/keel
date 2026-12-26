@@ -1,0 +1,57 @@
+import { KeelClient } from '@globalart/keel/client';
+import { KEEL_VIEW_CONTEXT } from '@globalart/keel/renderer';
+import { keelStoryClient, okEnvelope, withKeel } from '@globalart/keel/testing';
+import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
+import { of } from 'rxjs';
+import en from '../../../../../products/kube/crates/kube-clusters/i18n/en.json';
+import { CHART_GET, type ChartPage } from './chart';
+import {
+  CHART,
+  CHART_FUNCTIONS,
+  DEPRECATED_CHART,
+  LONG_CHART,
+  NOT_INSTALLED_CHART,
+  REFUSED_CHART,
+} from './chart.fixtures';
+import { KubeChartPageComponent } from './page.component';
+
+const meta: Meta<KubeChartPageComponent> = {
+  title: 'Kube/Chart',
+  component: KubeChartPageComponent,
+};
+
+export default meta;
+type Story = StoryObj<KubeChartPageComponent>;
+
+function shown(page: ChartPage): Story {
+  const given = { messages: en, calls: { [CHART_GET]: okEnvelope(page) } };
+  const client = (): KeelClient => {
+    const mock = keelStoryClient(given);
+    mock.descriptors = () => of(CHART_FUNCTIONS);
+    return mock;
+  };
+  return {
+    decorators: [
+      applicationConfig({
+        providers: [
+          { provide: KeelClient, useFactory: client },
+          {
+            provide: KEEL_VIEW_CONTEXT,
+            useValue: { params: { id: page.chart.id, cluster: page.cluster?.id } },
+          },
+        ],
+      }),
+      withKeel(given),
+    ],
+  };
+}
+
+export const Full: Story = shown(CHART);
+
+export const Deprecated: Story = shown(DEPRECATED_CHART);
+
+export const NotInstalled: Story = shown(NOT_INSTALLED_CHART);
+
+export const Refused: Story = shown(REFUSED_CHART);
+
+export const LongNames: Story = shown(LONG_CHART);
