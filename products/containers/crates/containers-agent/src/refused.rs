@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt;
+use std::net::SocketAddr;
 
 use keel_containers_engine::Error as EngineError;
 use keel_containers_rules::gate::Denied;
@@ -12,6 +13,9 @@ use crate::operations::Failure;
 use crate::secrets::Secrets;
 
 const BUSY: &str = "containers.failed.busy";
+const NAMES_FAILED: &str = "aardvark-dns failed to start";
+const NAMES_LISTENER: &str = "listener on ";
+const ADDRESS_TAKEN: &str = "Address already in use";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Refused {
@@ -30,6 +34,10 @@ impl Refused {
     pub(crate) fn with(mut self, name: &str, value: impl ToString) -> Self {
         self.failure.add(name, &value.to_string());
         self
+    }
+
+    fn by_engine(message: &str) -> Self {
+        Self::new("containers.failed.engine_refused").with("message", message)
     }
 
     pub(crate) fn because(self, reasons: &[Reason]) -> Self {
@@ -146,9 +154,13 @@ impl From<EngineError> for Refused {
             EngineError::Conflict { message } => {
                 Self::new("containers.failed.engine_conflict").with("message", message)
             }
-            EngineError::Denied { message } | EngineError::Refused { message, .. } => {
-                Self::new("containers.failed.engine_refused").with("message", message)
-            }
+            EngineError::Denied { message } => Self::by_engine(message),
+            EngineError::Refused { message, .. } => match address_of_names(message) {
+                Some(address) => Self::new("containers.failed.name_server")
+                    .with("address", address)
+                    .with("message", message),
+                None => Self::by_engine(message),
+            },
             EngineError::TooOld { version } => {
                 Self::new("containers.failed.engine_old").with("version", version)
             }
@@ -204,9 +216,52 @@ impl From<Error> for Refused {
     }
 }
 
+fn address_of_names(message: &str) -> Option<SocketAddr> {
+    let (_, reason) = message.split_once(NAMES_FAILED)?;
+    let (_, listener) = reason.split_once(NAMES_LISTENER)?;
+    let (address, why) = listener.split_once(": ")?;
+    let address = address.parse().ok()?;
+    why.contains(ADDRESS_TAKEN).then_some(address)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_taken_from_the_name_server_is_named() {
+        let of = |message: &str| {
+            let message = message.to_owned();
+            Refused::from(EngineError::Refused {
+                status: 500,
+                message,
+            })
+        };
+        let udp = "netavark: error while applying dns entries: IO error: aardvark-dns failed to start: Error from child process Error starting server failed to bind udp listener on 10.89.0.1:53: IO error: Address already in use (os error 98)";
+        let broken = udp.replace("process Error", "process\nError");
+        let tcp = udp.replace(
+            "udp listener on 10.89.0.1:53",
+            "tcp listener on [fd00::1]:53",
+        );
+        for (said, address) in [
+            (udp.to_owned(), "10.89.0.1:53"),
+            (broken, "10.89.0.1:53"),
+            (tcp, "[fd00::1]:53"),
+        ] {
+            let refused = of(&said);
+            assert_eq!(refused.key(), "containers.failed.name_server");
+            assert_eq!(refused.params()["address"], address);
+            assert_eq!(refused.params()["message"], said);
+        }
+        for other in [
+            "rootlessport listen tcp 10.0.0.1:8080: bind: Address already in use",
+            "aardvark-dns failed to start: failed to bind udp listener on 10.89.0.1:53: Permission denied",
+            "failed to bind udp listener on 10.89.0.1:53: IO error: Address already in use",
+            "aardvark-dns failed to start: failed to bind udp listener on shop: Address already in use",
+        ] {
+            assert_eq!(of(other).key(), "containers.failed.engine_refused");
+        }
+    }
 
     #[test]
     fn a_refusal_hides_the_secrets_in_every_text_it_carries() {

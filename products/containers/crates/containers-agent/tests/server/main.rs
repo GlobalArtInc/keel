@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use fake::{DIGESTS, Fake, REMAP, REPOSITORY};
-use keel_containers_agent::{BusyPorts, Create, Paths, Refused, Server, System};
+use keel_containers_agent::{BusyPorts, Create, NameServer, Paths, Refused, Server, System};
 use keel_containers_engine::Kind;
 use keel_containers_rules::names::{ContainerId, OperationId};
 use keel_containers_rules::policy::{Policy, Span};
@@ -34,6 +34,7 @@ struct Ports {
     is_off: Arc<AtomicBool>,
     is_restarting: Arc<AtomicBool>,
     restarted: Arc<Mutex<Vec<Kind>>>,
+    refreshed: Arc<Mutex<Vec<Kind>>>,
 }
 
 impl System for Ports {
@@ -58,6 +59,11 @@ impl System for Ports {
 
     fn restart_engine(&self, engine: Kind) -> Result<(), String> {
         self.restarted.lock().unwrap().push(engine);
+        Ok(())
+    }
+
+    fn refresh_engine(&self, engine: Kind) -> Result<(), String> {
+        self.refreshed.lock().unwrap().push(engine);
         Ok(())
     }
 
@@ -274,6 +280,18 @@ fn hold_the_socket_and_the_volume(inspect: &mut Value) {
     let volume = json!({ "Type": "volume", "Source": "content", "Target": "/x" });
     let mounts = inspect["Mounts"].as_array_mut().unwrap();
     mounts.push(fake::mounted(&volume));
+}
+
+#[test]
+fn a_new_port_of_the_name_server_restarts_podman_once_and_leaves_docker_alone() {
+    for (room, expected) in [(shop_on_podman(), vec![Kind::Podman]), (shop(), vec![])] {
+        let file = NameServer::under(room.base()).file();
+        for _ in 0..2 {
+            room.server().move_name_server();
+            assert_eq!(*room.ports.refreshed.lock().unwrap(), expected);
+            assert_eq!(file.exists(), !expected.is_empty());
+        }
+    }
 }
 
 #[test]

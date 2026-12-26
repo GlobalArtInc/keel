@@ -40,6 +40,7 @@ pub(crate) fn serve(path: &Path) -> Result<(), Fault> {
     let machine = Machine::new(policy.clone(), "/");
     let server = Server::open(policy, uids, Paths::default(), Box::new(machine));
     let server = Arc::new(server.map_err(Fault::Refused)?);
+    server.move_name_server();
     let keeper = Keeper::begin(server, Moment::clock()).map_err(Fault::Refused)?;
     ready().map_err(Fault::Notify)?;
     Err(Fault::Refused(keeper.run()))

@@ -414,8 +414,9 @@ mod tests {
 
     use super::*;
 
-    const NOT_FOR_THE_PANEL: [&str; 7] = [
+    const NOT_FOR_THE_PANEL: [&str; 8] = [
         "advance",
+        "move_name_server",
         "open",
         "recover",
         "settle",

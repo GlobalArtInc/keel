@@ -18,6 +18,10 @@ pub trait System: Send + Sync {
 
     fn restart_engine(&self, engine: Kind) -> Result<(), String>;
 
+    fn refresh_engine(&self, _engine: Kind) -> Result<(), String> {
+        Err("nobody asks systemd to restart the engine".to_owned())
+    }
+
     fn has_guards(&self) -> Result<bool, String> {
         Ok(false)
     }

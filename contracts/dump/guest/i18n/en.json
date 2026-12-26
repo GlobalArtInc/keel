@@ -1821,6 +1821,7 @@
         "limit": "A limit of the server on containers is reached",
         "missing": "A file of the containers on the server is missing",
         "mount_left": "The container has {source} mounted at {path}, and the new description does not have it. Add it to the description, or the data would be left behind.",
+        "name_server": "The name server of Podman did not start: {address} is taken by another program on the server.",
         "network_gone": "The network {network} is gone",
         "no_container": "There is no such container on the server any more",
         "no_digest": "The image {image} has no digest",

@@ -91,7 +91,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [podman, docker]
+        engine: [podman, podman-bind, docker]
 
     env:
       STAND_CACHE: ${{ github.workspace }}/.image-cache

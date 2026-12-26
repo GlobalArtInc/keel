@@ -15,6 +15,7 @@ CONTAINER_SLICE=keel-containers.slice
 CONTAINER_CGROUP=/sys/fs/cgroup/keel.slice/keel-containers.slice
 CONTAINER_TABLE=keel_containers
 CONTAINER_LIB=/var/lib/keel-containers
+CONTAINER_NAMES=/etc/containers/containers.conf.d/10-keel.conf
 SOCKETS=("$RUN/agent.sock" "$RUN/core.sock")
 LINK=/usr/local/bin/keel
 PG_SOCKET_DIR=/run/postgresql
@@ -42,6 +43,8 @@ runs and removes ${CONTAINER_UNITS[*]}
 and, last, the nftables table $CONTAINER_TABLE. The containers, their images and
 volumes, $CONTAINER_LIB and the container engine stay with and
 without --purge; the commands that remove them are printed at the end.
+$CONTAINER_NAMES stays as well: it names the port of
+the name server of Podman, and the containers left depend on it.
 
 With --purge: also removes $ETC, $LIB, $SOFTWARE, $RUN,
 the unix user and group keel, and drops the database keel and the role keel
@@ -303,6 +306,10 @@ report_containers() {
   say "The containers of keel, their images and volumes are kept, and so are"
   say "$CONTAINER_LIB, which holds their settings and secrets, and the directories of the"
   say "stacks, /srv/containers unless agent.yaml names another place."
+  if [ -f "$CONTAINER_NAMES" ]; then
+    say "$CONTAINER_NAMES is kept as well: Podman takes the port of its"
+    say "name server from it, and without it the containers left do not find each other by name."
+  fi
   say "A container whose engine did not answer is not listed. What removes them:"
   local line
   for line in "${container_leftovers[@]}"; do
