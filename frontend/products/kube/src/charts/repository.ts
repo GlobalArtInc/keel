@@ -30,7 +30,6 @@ export const REPOSITORY_KEYS = {
   add: `${VIEW}.add`,
   save: `${VIEW}.save`,
   flux: `${VIEW}.flux`,
-  fluxHere: `${VIEW}.fluxHere`,
   fluxFailed: `${VIEW}.fluxFailed`,
   namespace: `${VIEW}.namespace`,
   added: `${VIEW}.added`,
@@ -49,17 +48,26 @@ export interface StoredRepository {
   login: string | null;
 }
 
+export interface FluxCluster {
+  id: string;
+  name: string;
+}
+
 export interface FluxRepository {
   name: string;
   namespace: string;
+  object: string;
   kind: RepositoryKind;
   url: string;
   added: boolean;
 }
 
 export interface FluxRepositories {
+  cluster: FluxCluster;
   refusal: Refusal | null;
   items: FluxRepository[];
+  total: number;
+  more: boolean;
 }
 
 export const CREATE_PLACES = ['kind', 'name', 'url', 'login', 'password'] as const;

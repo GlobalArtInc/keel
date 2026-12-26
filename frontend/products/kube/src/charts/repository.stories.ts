@@ -3,10 +3,9 @@ import { KEEL_VIEW_CONTEXT } from '@globalart/keel/renderer';
 import { errorEnvelope, okEnvelope, withKeel } from '@globalart/keel/testing';
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
 import en from '../../../../../products/kube/crates/kube-clusters/i18n/en.json';
-import { CLUSTER_GET } from '../cluster-edit/edit';
 import { CHART_FLUX, REPOSITORY_CREATE, REPOSITORY_GET, type FluxRepositories } from './repository';
 import { KubeChartRepositoryComponent } from './repository.component';
-import { FLUX_CLUSTER, FLUX_REPOSITORIES, STORED_REPOSITORY } from './repository.fixtures';
+import { FLUX_CLUSTER, FLUX_REPOSITORIES, NO_FLUX, STORED_REPOSITORY } from './repository.fixtures';
 
 const meta: Meta<KubeChartRepositoryComponent> = {
   title: 'Kube/Chart repository',
@@ -43,7 +42,6 @@ function story(
     messages: en,
     calls: {
       [CHART_FLUX]: okEnvelope(flux),
-      [CLUSTER_GET]: okEnvelope({ name: 'production' }),
       [REPOSITORY_GET]: okEnvelope(STORED_REPOSITORY),
       ...calls,
     },
@@ -63,10 +61,15 @@ function story(
 export const Index: Story = story({ cluster: FLUX_CLUSTER });
 
 export const Oci: Story = story({ cluster: FLUX_CLUSTER }, FLUX_REPOSITORIES, {}, async (root) => {
-  (await found(root, '[data-flux="shop"] button.take')).click();
+  (await found(root, '[data-flux="OCIRepository shop/shop"] button.take')).click();
 });
 
-export const FluxEmpty: Story = story({ cluster: FLUX_CLUSTER }, { refusal: null, items: [] });
+export const FluxEmpty: Story = story({ cluster: FLUX_CLUSTER }, NO_FLUX);
+
+export const FluxCut: Story = story(
+  { cluster: FLUX_CLUSTER },
+  { ...FLUX_REPOSITORIES, total: 5000, more: true },
+);
 
 export const FieldErrors: Story = story(
   { cluster: FLUX_CLUSTER },

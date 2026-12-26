@@ -12,9 +12,7 @@ use keel::sdk::sea_orm::{
 use keel::sdk::system::Texts;
 use keel::sdk::tokio::time::{Instant, timeout_at};
 use keel_kube_client::{Client, Error, Name, Namespace, ReleaseEntry, Scope};
-use keel_kube_clusters::api::{
-    Clusters, Connected, Lanes, Snapshot, outside, scoped_cluster, snapshots,
-};
+use keel_kube_clusters::api::{Clusters, Connected, Lanes, Snapshot, outside, snapshots};
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 
 use crate::charts::{self, Charts, Key, Known, Latest, Misses};
@@ -120,11 +118,14 @@ impl Poller {
         })
     }
 
-    async fn start(&self, run: JobRun) -> Result<()> {
-        let attached = self
-            .attached
+    fn attached(&self) -> Result<&Arc<Attached>> {
+        self.attached
             .get()
-            .ok_or_else(|| KeelError::unavailable(NOT_STARTED))?;
+            .ok_or_else(|| KeelError::unavailable(NOT_STARTED))
+    }
+
+    async fn start(&self, run: JobRun) -> Result<()> {
+        let attached = self.attached()?;
         if !attached.components.shown(JOB) {
             return Ok(());
         }
@@ -151,6 +152,37 @@ impl Poller {
 
     pub(crate) fn trouble(&self, id: &str) -> Trouble {
         trouble(&self.troubles, id)
+    }
+
+    pub(crate) async fn notes(
+        &self,
+        db: &Db,
+        chosen: Option<&str>,
+        texts: &dyn Texts,
+        lang: &str,
+    ) -> Result<Vec<String>> {
+        let mut denied = Vec::new();
+        let mut unread = Vec::new();
+        for cluster in self.attached()?.clusters.connected(db).await? {
+            if chosen.is_some_and(|chosen| chosen != cluster.id) {
+                continue;
+            }
+            let trouble = self.trouble(&cluster.id);
+            if cluster.secrets.is_none() || trouble.denied {
+                denied.push(cluster.name);
+            } else if trouble.stale {
+                unread.push(cluster.name);
+            }
+        }
+        Ok([(NOTE, denied), (UNREAD_NOTE, unread)]
+            .into_iter()
+            .filter(|(_, names)| !names.is_empty())
+            .map(|(key, names)| {
+                texts
+                    .text(lang, key, &json!({ "clusters": names.join(", ") }))
+                    .unwrap_or_else(|| key.to_owned())
+            })
+            .collect())
     }
 }
 
@@ -220,20 +252,16 @@ impl Attached {
             missed: missed.clone(),
             now: self.clock.now(),
         };
-        let whole = if cluster.at_once { &Scope::All } else { scope };
-        Ok(Seen::Listed(
-            self.list(db, &cluster.id, scope, whole, &known).await,
-        ))
+        Ok(Seen::Listed(self.list(db, cluster, scope, &known).await))
     }
 
-    async fn list(
-        &self,
-        db: &Db,
-        cluster: &str,
-        wanted: &Scope,
-        scope: &Scope,
-        known: &Known,
-    ) -> Listing {
+    async fn list(&self, db: &Db, connected: &Connected, wanted: &Scope, known: &Known) -> Listing {
+        let cluster = connected.id.as_str();
+        let scope = if connected.at_once {
+            &Scope::All
+        } else {
+            wanted
+        };
         let places: Vec<Option<&Namespace>> = match scope {
             Scope::All | Scope::Except(_) => vec![None],
             Scope::Named(namespaces) => namespaces.iter().map(Some).collect(),
@@ -282,7 +310,7 @@ impl Attached {
             Namespace::parse(&entry.namespace).is_ok_and(|home| wanted.covers(&home))
         });
         if !listing.found.is_empty() {
-            listing.flux = flux(&client, cluster, wanted, scope, until).await;
+            listing.flux = flux(&client, connected, until).await;
         }
         let (wanted, missed) = known.wanted(&latest(&listing.found));
         listing.charts = charts::read(&client, cluster, wanted, missed, until).await;
@@ -290,13 +318,13 @@ impl Attached {
     }
 }
 
-async fn flux(
-    client: &Client,
-    cluster: &str,
-    wanted: &Scope,
-    scope: &Scope,
-    until: Instant,
-) -> Flux {
+async fn flux(client: &Client, cluster: &Connected, until: Instant) -> Flux {
+    let Some(scope) = &cluster.flux else {
+        return Flux {
+            names: BTreeSet::new(),
+            is_complete: true,
+        };
+    };
     let until = until.min(Instant::now() + FLUX_WAIT);
     let read = timeout_at(until, client.flux_releases(scope, FLUX_MOST))
         .await
@@ -306,14 +334,13 @@ async fn flux(
             names: found
                 .releases
                 .into_iter()
-                .filter(|release| wanted.keeps(release.home.as_ref()))
                 .map(|release| (release.namespace, release.name))
                 .collect(),
-            is_complete: matches!(wanted, Scope::All) && !found.cut,
+            is_complete: *scope == Scope::All && !found.cut,
         },
         Err(error) => {
             if !matches!(error.cause(), Error::Forbidden { .. }) {
-                tracing::warn!(cluster, error = %error, "it was not read which releases Flux manages");
+                tracing::warn!(cluster = cluster.id, error = %error, "it was not read which releases Flux manages");
             }
             Flux::default()
         }
@@ -519,36 +546,6 @@ async fn store<C: ConnectionTrait>(
             .await?;
     }
     Ok(changed)
-}
-
-pub(crate) async fn notes(call: &Call<ListQuery>) -> Result<Vec<String>> {
-    let clusters = call.require::<dyn Clusters>()?;
-    let poller = call.require::<Poller>()?;
-    let mut denied = Vec::new();
-    let mut unread = Vec::new();
-    let chosen = scoped_cluster(&call.params().scope);
-    for cluster in clusters.connected(call.db()).await? {
-        if chosen.as_ref().is_some_and(|chosen| *chosen != cluster.id) {
-            continue;
-        }
-        let trouble = poller.trouble(&cluster.id);
-        if cluster.secrets.is_none() || trouble.denied {
-            denied.push(cluster.name);
-        } else if trouble.stale {
-            unread.push(cluster.name);
-        }
-    }
-    let texts = call.require::<dyn Texts>()?;
-    let language = call.principal().lang.as_str();
-    Ok([(NOTE, denied), (UNREAD_NOTE, unread)]
-        .into_iter()
-        .filter(|(_, names)| !names.is_empty())
-        .map(|(key, names)| {
-            texts
-                .text(language, key, &json!({ "clusters": names.join(", ") }))
-                .unwrap_or_else(|| key.to_owned())
-        })
-        .collect())
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]

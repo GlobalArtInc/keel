@@ -17,6 +17,9 @@ export const CHART_KEYS = {
   deprecated: `${VIEW}.deprecated`,
   installed: `${VIEW}.installed`,
   notInstalled: `${VIEW}.notInstalled`,
+  notInstalledWhereRead: `${VIEW}.notInstalledWhereRead`,
+  unread: `${VIEW}.unread`,
+  unreadOne: `${VIEW}.unreadOne`,
   release: `${VIEW}.release`,
   namespace: `${VIEW}.namespace`,
   version: `${VIEW}.version`,
@@ -71,6 +74,7 @@ export interface ChartVersion {
 }
 
 export interface InstalledRelease {
+  title: string;
   release: string;
   namespace: string;
   version: string | null;
@@ -87,6 +91,8 @@ export interface ChartPage {
   cluster: ChartCluster | null;
   refusal: Refusal | null;
   installed: InstalledRelease[];
+  unread: number;
+  everywhere: boolean;
   command: string;
 }
 

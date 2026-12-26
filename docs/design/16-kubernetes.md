@@ -682,10 +682,18 @@ whose chart could not be read is listed without it and is tried again after ten 
 opened in a namespace that is not read, even when the list of the whole cluster names it.
 
 The poll also reads the `HelmRelease` objects of Flux, within 10 seconds of its own, and marks the
-releases they manage (`managed_by`). One that deploys to another cluster (`spec.kubeConfig`) is left
-out, and so is one that stands in a namespace that is not read. When they cannot be read, the former
-mark stays. It also stays when Keel reads only some namespaces of the cluster: the `HelmRelease` may
-stand in another one, so its absence proves nothing.
+releases they manage (`managed_by`). They are read wherever the account may look, a namespace that is
+not chosen included: otherwise the advice to change the version in Git would be lost. The name and the
+namespace of such an object are shown nowhere, and the releases themselves are listed only where Keel
+reads. One that deploys to another cluster (`spec.kubeConfig`) is left out. When they cannot be read,
+the former mark stays. It also stays when the account sees only some namespaces of the cluster: the
+`HelmRelease` may stand in another one, so its absence proves nothing. A cluster whose stored kinds
+hold no `HelmRelease` is not asked for them.
+
+The column `New version` has a yellow dot beside a newer version and a green one beside the newest. The
+line under the list counts the releases with a newer version over all its pages, as far as the search
+and the filters go, and says what a dash means. Both need `kube.chart.read` and a token that reaches
+`kube.chart.list`; without them the column is empty and the line is not there.
 
 ### Chart repositories
 
@@ -771,7 +779,15 @@ with the state of each. Without a cluster, or for a reader or a token that may n
 may read Secrets now and Keel is set to read, not as far as the last poll did, and the list of charts
 counts them the same way. When not one release of the chart is known and
 the releases of the cluster are closed, denied or not read, `refusal` says so in place of "not
-installed"; releases that are known are shown even while the cluster is silent.
+installed"; releases that are known are shown even while the cluster is silent. `unread` counts the
+releases Keel sees whose chart it has not read: while there are any, the page says how many and does
+not call the chart absent. `everywhere` is false when Keel reads only some namespaces, by its rights or
+by the choice, and then the page speaks of those namespaces and not of the cluster. Releases of one
+name are told apart as `namespace/name`.
+
+The line under the list of charts counts the installed charts, one in several repositories once. It
+also names the clusters whose Secrets are closed or not read, in the words of the list of releases, and
+the number of releases whose chart is not read, so that a dash is not taken for an answer.
 
 The page also gives a `helm upgrade --install` command, for Keel installs nothing itself. The chart,
 the address and the version in it are foreign text, so whatever is more than letters, digits and a
@@ -781,13 +797,14 @@ in a registry by its `oci://` address alone. The release and the namespace take 
 chart, made to fit Kubernetes. The login of the repository is not in the command.
 
 `kube.chart.flux` tells the form of a new repository what the Flux of a cluster reads: its
-`HelmRepository` and `OCIRepository` objects with the name, the namespace and the address, and
+`HelmRepository` and `OCIRepository` objects with the kind, the name, the namespace and the address, and
 whether Keel already has that address or, for a registry, a chart below it. Choosing one only fills
 in the form. The login and the query are cut out of the address, and the name of the Secret beside
 it is not even read. Keel never goes to such an address by itself: otherwise whoever may write
 objects in a cluster could send the panel anywhere. An object whose address is neither a site nor a
 registry, or is longer than 2048 signs, is passed over, and so is one in a namespace that is not
-read. At most 500 of a kind are read. It takes
+read. The first 500 of the rest by name are shown, with `total` beside them; at most 5000 of a kind are
+read, and `more` says that there are others. It takes
 `kube.chart.manage` and `kube.object.read`, and a token that reaches `kube.flux_source.list`. When
 one of the two kinds cannot be read, the objects of the other are shown; when nothing is known,
 `refusal` says why. The objects come through the trait `HelmSources` of `kube-clusters`.

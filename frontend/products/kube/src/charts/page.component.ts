@@ -70,7 +70,12 @@ import { KubeChartVersionsComponent } from './versions.component';
                     />
                   </div>
                 } @else {
-                  <keel-kube-chart-installed [releases]="page.installed" [label]="heading" />
+                  <keel-kube-chart-installed
+                    [releases]="page.installed"
+                    [unread]="page.unread"
+                    [everywhere]="page.everywhere"
+                    [label]="heading"
+                  />
                 }
               </keel-kube-card>
             }

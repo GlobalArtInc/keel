@@ -1,10 +1,12 @@
+use std::collections::BTreeMap;
+
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::escape_like;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
 use keel::sdk::sea_orm::{
-    ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select,
 };
 use keel::sdk::system::{PermissionCatalogue, Texts};
 use keel_kube_clusters::api::{
@@ -18,8 +20,13 @@ const READ: &str = "kube.release.read";
 const CHARTS: &str = "kube.chart.list";
 const CHART: &str = "kube.chart.get";
 const READ_CHARTS: &str = "kube.chart.read";
-const NEWEST: &str = "kube.release.newest";
+const NEWEST: &str = "newest";
+const OUTDATED: &str = "outdated";
+const NEWEST_TEXT: &str = "kube.release.newVersion.newest";
 const IN_GIT: &str = "kube.release.in_git";
+const NEW_VERSIONS: &str = "kube.release.footer.new_versions";
+const DASH: &str = "kube.release.footer.dash";
+const BATCH: usize = 500;
 const NAMESPACE: &str = "namespace";
 const MAX_OPTIONS: u32 = 100;
 const MANAGERS: [&str; 1] = [poll::FLUX];
@@ -57,7 +64,8 @@ struct Listed {
     chart_id: Option<String>,
     version: String,
     app_version: Option<String>,
-    new_version: Option<String>,
+    new_version: Option<&'static str>,
+    new_version_text: Option<String>,
     managed_by: Option<String>,
     revision: i32,
     changed_at: Option<DateTime<Utc>>,
@@ -65,40 +73,80 @@ struct Listed {
 
 struct Listing;
 
-async fn verdicts(call: &Call<ListQuery>, rows: &[release::Model]) -> Result<Vec<ChartVerdict>> {
-    let unknown = || rows.iter().map(|_| ChartVerdict::default()).collect();
+type Verdicts = BTreeMap<ChartUse, ChartVerdict>;
+
+async fn verdicts(
+    call: &Call<ListQuery>,
+    visible: &Select<release::Entity>,
+) -> Result<Option<Verdicts>> {
     let Ok(charts) = call.require::<dyn Charts>() else {
-        return Ok(unknown());
+        return Ok(None);
     };
+    let principal = call.principal();
     let is_open = call.require::<dyn Components>()?.shown(CHARTS)
+        && principal.scope.admits(CHARTS)
         && call
             .require::<dyn PermissionCatalogue>()?
-            .holds(call.principal(), READ_CHARTS);
+            .holds(principal, READ_CHARTS);
     if !is_open {
-        return Ok(unknown());
+        return Ok(None);
     }
-    let used: Vec<ChartUse> = rows
-        .iter()
-        .map(|row| ChartUse {
-            chart: row.chart.clone(),
-            version: row.chart_version.clone(),
-        })
+    let used: Vec<ChartUse> = visible
+        .clone()
+        .select_only()
+        .column(release::Column::Chart)
+        .column(release::Column::ChartVersion)
+        .filter(release::Column::Chart.ne(""))
+        .distinct()
+        .into_tuple::<(String, String)>()
+        .all(call.db())
+        .await?
+        .into_iter()
+        .map(|(chart, version)| ChartUse { chart, version })
         .collect();
-    charts.verdicts(call.db(), &used).await
+    let verdicts = charts.verdicts(call.db(), &used).await?;
+    Ok(Some(used.into_iter().zip(verdicts).collect()))
+}
+
+async fn new_versions(
+    call: &Call<ListQuery>,
+    spec: &ListSpec,
+    visible: &Select<release::Entity>,
+    verdicts: &Verdicts,
+) -> Result<u64> {
+    let outdated: Vec<&ChartUse> = verdicts
+        .iter()
+        .filter(|(_, verdict)| matches!(verdict.newest, Newest::Newer(_)))
+        .map(|(used, _)| used)
+        .collect();
+    let mut count = 0;
+    for batch in outdated.chunks(BATCH) {
+        let any = batch.iter().fold(Condition::any(), |any, used| {
+            any.add(
+                Condition::all()
+                    .add(release::Column::Chart.eq(used.chart.as_str()))
+                    .add(release::Column::ChartVersion.eq(used.version.as_str())),
+            )
+        });
+        count += fetch_page(visible.clone().filter(any), call, spec)
+            .await?
+            .total;
+    }
+    Ok(count)
 }
 
 fn new_version(
-    newest: Newest,
+    newest: &Newest,
     row: &release::Model,
     words: impl Fn(&str, Value) -> String,
-) -> Option<String> {
+) -> Option<(&'static str, String)> {
     match newest {
         Newest::Unknown => None,
-        Newest::Installed => Some(words(NEWEST, json!({}))),
+        Newest::Installed => Some((NEWEST, words(NEWEST_TEXT, json!({})))),
         Newest::Newer(version) if row.managed_by.as_deref() == Some(poll::FLUX) => {
-            Some(words(IN_GIT, json!({ "version": version })))
+            Some((OUTDATED, words(IN_GIT, json!({ "version": version }))))
         }
-        Newest::Newer(version) => Some(version),
+        Newest::Newer(version) => Some((OUTDATED, version.clone())),
     }
 }
 
@@ -123,11 +171,12 @@ impl ListSource for Listing {
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
         let mut select = release::Entity::find().filter(readable(call.db()).await?);
-        if let Some(cluster) = scoped_cluster(&call.params().scope) {
-            select = select.filter(release::Column::ClusterId.eq(cluster));
+        let chosen = scoped_cluster(&call.params().scope);
+        if let Some(cluster) = &chosen {
+            select = select.filter(release::Column::ClusterId.eq(cluster.as_str()));
         }
-        let page = fetch_page(select, call, spec).await?;
-        let verdicts = verdicts(call, &page.data).await?;
+        let page = fetch_page(select.clone(), call, spec).await?;
+        let verdicts = verdicts(call, &select).await?;
         let texts = call.require::<dyn Texts>()?;
         let lang = call.principal().lang.as_str();
         let words = |key: &str, params: Value| {
@@ -138,29 +187,50 @@ impl ListSource for Listing {
         let data = page
             .data
             .into_iter()
-            .zip(verdicts)
-            .map(|(row, verdict)| Listed {
-                new_version: new_version(verdict.newest, &row, words),
-                chart_id: verdict.chart_id,
-                id: row.id,
-                cluster_id: row.cluster_id,
-                namespace: row.namespace,
-                name: row.name,
-                status: row.status,
-                chart: row.chart,
-                version: row.chart_version,
-                app_version: row.app_version,
-                managed_by: row.managed_by,
-                revision: row.revision,
-                changed_at: row.changed_at,
+            .map(|row| {
+                let used = ChartUse {
+                    chart: row.chart.clone(),
+                    version: row.chart_version.clone(),
+                };
+                let verdict = verdicts
+                    .as_ref()
+                    .and_then(|verdicts| verdicts.get(&used))
+                    .cloned()
+                    .unwrap_or_default();
+                let (new_version, new_version_text) =
+                    new_version(&verdict.newest, &row, words).unzip();
+                Listed {
+                    new_version,
+                    new_version_text,
+                    chart_id: verdict.chart_id,
+                    id: row.id,
+                    cluster_id: row.cluster_id,
+                    namespace: row.namespace,
+                    name: row.name,
+                    status: row.status,
+                    chart: row.chart,
+                    version: row.chart_version,
+                    app_version: row.app_version,
+                    managed_by: row.managed_by,
+                    revision: row.revision,
+                    changed_at: row.changed_at,
+                }
             })
             .collect();
-        let page = Page::new(data, page.total);
-        let notes = poll::notes(call).await?;
+        let mut page = Page::new(data, page.total);
+        if let Some(verdicts) = verdicts.as_ref().filter(|_| page.total > 0) {
+            let count = new_versions(call, spec, &select, verdicts).await?;
+            let counted = words(NEW_VERSIONS, json!({ "count": count }));
+            page = page.footer(format!("{counted} {}", words(DASH, json!({}))));
+        }
+        let notes = call
+            .require::<poll::Poller>()?
+            .notes(call.db(), chosen.as_deref(), texts.as_ref(), lang)
+            .await?;
         let query = call.params();
         let is_narrowed = !query.search.trim().is_empty() || !query.filters.is_empty();
         let keeps_table = page.total > 0 || is_narrowed || notes.is_empty();
-        match scoped_cluster(&query.scope).filter(|_| !keeps_table) {
+        match chosen.filter(|_| !keeps_table) {
             Some(chosen) => Ok(page.notice(closed(call, chosen, &notes).await?)),
             None => Ok(page.notes(notes)),
         }
@@ -223,7 +293,11 @@ pub(crate) fn list() -> FunctionDef {
                     .sortable(),
             )
             .column(Column::new("version", ColumnType::Text))
-            .column(Column::new("newVersion", ColumnType::Text))
+            .column(
+                Column::new("newVersion", ColumnType::Status)
+                    .map([(NEWEST, Tone::Success), (OUTDATED, Tone::Warning)])
+                    .text_from("newVersionText"),
+            )
             .column(
                 Column::new("managedBy", ColumnType::Status)
                     .map(MANAGERS.map(|manager| (manager, Tone::Neutral)))

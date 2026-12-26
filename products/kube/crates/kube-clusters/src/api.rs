@@ -7,11 +7,12 @@ use keel::sdk::system::SecretCipher;
 
 use crate::access::{self, Granted, Refused};
 use crate::address::{self, Address};
-use crate::cluster;
 use crate::object_place::is_wide;
+use crate::{absent, cluster};
 
 pub use crate::helm::{
-    ChartUse, ChartVerdict, Charts, HelmSource, HelmSources, InstalledRelease, Newest, Releases,
+    ChartUse, ChartVerdict, Charts, FoundSources, HelmSource, HelmSources, InstalledRelease,
+    InstalledReleases, Newest, Releases,
 };
 pub use crate::kinds::{OwnColumn, SECTIONS, Section};
 pub use crate::lanes::Lanes;
@@ -26,6 +27,7 @@ pub const CHARTS_PATH: &str = "kube/resources/helm/charts";
 pub const REPOSITORIES_PATH: &str = "kube/resources/helm/repositories";
 
 pub(crate) const CONNECTED: &str = "connected";
+const HELM_RELEASE: &str = "helm_release";
 
 pub fn scoped_cluster(scope: &Map<String, Value>) -> Option<String> {
     scope.get(CLUSTER_PARAM).map(|given| {
@@ -44,6 +46,7 @@ pub struct Connected {
     pub reachable: bool,
     pub secrets: Option<Scope>,
     pub at_once: bool,
+    pub flux: Option<Scope>,
 }
 
 #[async_trait]
@@ -114,6 +117,8 @@ impl Clusters for Stored {
                         at_once: secrets
                             .as_ref()
                             .is_some_and(|wanted| is_wide(&granted.scope, wanted)),
+                        flux: absent::may_have(row.kinds.as_ref(), HELM_RELEASE)
+                            .then(|| granted.permitted()),
                         secrets,
                         id: row.id,
                         name: row.name,

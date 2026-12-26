@@ -53,15 +53,23 @@ import { CHART_KEYS, type InstalledRelease } from './chart';
       @if (underFlux()) {
         <p class="none flux-note">{{ t(keys.fluxNote, { releases: underFlux() }) }}</p>
       }
-    } @else {
-      <p class="none">{{ t(keys.notInstalled) }}</p>
+    } @else if (unread() === 0) {
+      <p class="none absent">
+        {{ t(everywhere() ? keys.notInstalled : keys.notInstalledWhereRead) }}
+      </p>
+    }
+    @if (unread() > 0) {
+      <p class="none unread">
+        {{ t(unread() === 1 ? keys.unreadOne : keys.unread, { count: unread() }) }}
+      </p>
     }
   `,
   styles: `
     phx-badge {
       font: var(--phx-text-14);
     }
-    .flux-note {
+    .flux-note,
+    table ~ .unread {
       margin-top: 12px;
     }
   `,
@@ -70,6 +78,8 @@ import { CHART_KEYS, type InstalledRelease } from './chart';
 })
 export class KubeChartInstalledComponent {
   readonly releases = input.required<readonly InstalledRelease[]>();
+  readonly unread = input.required<number>();
+  readonly everywhere = input.required<boolean>();
   readonly label = input.required<string>();
 
   private readonly i18n = inject(KeelI18n);
@@ -81,7 +91,7 @@ export class KubeChartInstalledComponent {
   protected readonly underFlux = computed(() =>
     this.releases()
       .filter((row) => row.managedBy === 'flux' && row.state === 'outdated')
-      .map((row) => row.release)
+      .map((row) => row.title)
       .join(', '),
   );
 

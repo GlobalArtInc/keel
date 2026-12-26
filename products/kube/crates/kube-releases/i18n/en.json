@@ -23,6 +23,10 @@
         "detached": "The poll of the releases has not started",
         "unread": "The list of releases was not read"
       },
+      "footer": {
+        "dash": "A dash in New version: none of your repositories has this chart in the installed version, or they differ on the newest one.",
+        "new_versions": "New versions: {count}."
+      },
       "in_git": "{version}, change the version in Git",
       "list": {
         "title": "Releases"
@@ -30,7 +34,10 @@
       "managedBy": {
         "flux": "Flux"
       },
-      "newest": "Newest",
+      "newVersion": {
+        "newest": "Newest",
+        "outdated": "Outdated"
+      },
       "note": {
         "secrets": "Keel may not see Secrets on {clusters}, so it does not read the releases there",
         "unread": "The releases on {clusters} could not be read, so their state is unknown"

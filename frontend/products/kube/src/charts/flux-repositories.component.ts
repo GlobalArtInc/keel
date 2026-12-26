@@ -1,7 +1,6 @@
 import {
   ChangeDetectionStrategy,
   Component,
-  DestroyRef,
   computed,
   inject,
   input,
@@ -9,12 +8,12 @@ import {
   signal,
   type OnInit,
 } from '@angular/core';
-import { KeelClient, KeelI18n } from '@globalart/keel/client';
+import { KeelClient, KeelDates, KeelI18n } from '@globalart/keel/client';
 import type { CallError } from '@globalart/keel/meta';
 import { describeError } from '@globalart/keel/renderer';
 import { PhxButtonComponent } from '@globalart/phoenix-ui';
 import { ask, callErrorOf } from '../cluster-connect/connect';
-import { CLUSTER_GET } from '../cluster-edit/edit';
+import { OVERVIEW_KEYS } from '../shared/overview';
 import {
   CHART_FLUX,
   REPOSITORY_KEYS,
@@ -22,9 +21,7 @@ import {
   type FluxRepository,
 } from './repository';
 
-interface NamedCluster {
-  name: string;
-}
+let fluxTables = 0;
 
 @Component({
   selector: 'keel-kube-chart-flux',
@@ -52,8 +49,8 @@ interface NamedCluster {
             </tr>
           </thead>
           <tbody>
-            @for (item of items(); track item.namespace + '/' + item.name) {
-              <tr [attr.data-flux]="item.name">
+            @for (item of items(); track placeOf(item)) {
+              <tr [attr.data-flux]="placeOf(item)">
                 <td>{{ item.name }}</td>
                 <td>{{ item.namespace }}</td>
                 <td>{{ item.url }}</td>
@@ -66,7 +63,7 @@ interface NamedCluster {
                       phxButton
                       type="button"
                       class="take"
-                      [attr.aria-label]="t(keys.addChart) + ': ' + item.name"
+                      [attr.aria-label]="t(keys.addChart) + ': ' + placeOf(item)"
                       (click)="picked.emit(item)"
                     >
                       {{ t(keys.addChart) }}
@@ -76,7 +73,7 @@ interface NamedCluster {
                       phxButton
                       type="button"
                       class="take"
-                      [attr.aria-label]="t(keys.addToKeel) + ': ' + item.name"
+                      [attr.aria-label]="t(keys.addToKeel) + ': ' + placeOf(item)"
                       (click)="picked.emit(item)"
                     >
                       {{ t(keys.addToKeel) }}
@@ -87,6 +84,9 @@ interface NamedCluster {
             }
           </tbody>
         </table>
+        @if (cut(); as cut) {
+          <p class="none cut">{{ cut }}</p>
+        }
       </section>
     }
   `,
@@ -101,6 +101,9 @@ interface NamedCluster {
     }
     td {
       vertical-align: middle;
+    }
+    .cut {
+      margin: 12px 0 0;
     }
     .added {
       margin-right: 8px;
@@ -125,41 +128,36 @@ export class KubeChartFluxComponent implements OnInit {
 
   private readonly client = inject(KeelClient);
   private readonly i18n = inject(KeelI18n);
+  private readonly dates = inject(KeelDates);
 
   private readonly answer = signal<FluxRepositories | null>(null);
-  private readonly clusterName = signal<string | null>(null);
-  private gone = false;
 
   protected readonly keys = REPOSITORY_KEYS;
-  protected readonly headingId = 'keel-kube-chart-flux-heading';
+  protected readonly headingId = `keel-kube-chart-flux-${++fluxTables}`;
   protected readonly failure = signal<CallError | null>(null);
   protected readonly refusal = computed(() => {
     const refusal = this.answer()?.refusal ?? null;
     return refusal?.reason === 'absent' ? null : refusal;
   });
   protected readonly items = computed(() => this.answer()?.items ?? []);
-  protected readonly heading = computed(() => {
-    const cluster = this.clusterName();
-    return cluster === null
-      ? this.i18n.t(REPOSITORY_KEYS.fluxHere)
-      : this.i18n.t(REPOSITORY_KEYS.flux, { cluster });
+  protected readonly heading = computed(() =>
+    this.i18n.t(REPOSITORY_KEYS.flux, { cluster: this.answer()?.cluster.name ?? '' }),
+  );
+  protected readonly cut = computed(() => {
+    const answer = this.answer();
+    if (answer === null || (!answer.more && answer.items.length === answer.total)) {
+      return null;
+    }
+    const numbers = new Intl.NumberFormat(this.dates.locale());
+    return this.i18n.t(OVERVIEW_KEYS.shown, {
+      shown: numbers.format(answer.items.length),
+      total: `${numbers.format(answer.total)}${answer.more ? '+' : ''}`,
+    });
   });
-
-  constructor() {
-    inject(DestroyRef).onDestroy(() => (this.gone = true));
-  }
 
   ngOnInit(): void {
     ask<FluxRepositories>(this.client, CHART_FLUX, { cluster: this.cluster() }).then(
-      (answer) => {
-        if (this.gone) {
-          return;
-        }
-        this.answer.set(answer);
-        if (answer.items.length > 0) {
-          this.readClusterName();
-        }
-      },
+      (answer) => this.answer.set(answer),
       (error: unknown) => this.failure.set(callErrorOf(error)),
     );
   }
@@ -172,10 +170,7 @@ export class KubeChartFluxComponent implements OnInit {
     return describeError(this.i18n, error);
   }
 
-  private readClusterName(): void {
-    ask<NamedCluster>(this.client, CLUSTER_GET, { id: this.cluster() }).then(
-      (cluster) => this.clusterName.set(cluster.name),
-      () => this.clusterName.set(null),
-    );
+  protected placeOf(source: FluxRepository): string {
+    return `${source.object} ${source.namespace}/${source.name}`;
   }
 }

@@ -1,6 +1,6 @@
 use keel::prelude::*;
 use keel::sdk::system::Texts;
-use keel_kube_clusters::api::Refusal;
+use keel_kube_clusters::api::{Refusal, Releases};
 
 pub(crate) struct Words {
     texts: Arc<dyn Texts>,
@@ -28,6 +28,17 @@ impl Words {
         self.texts
             .text(&self.lang, key, &params)
             .unwrap_or_else(|| key.to_owned())
+    }
+
+    pub(crate) async fn unseen(
+        &self,
+        releases: &dyn Releases,
+        db: &Db,
+        cluster: Option<&str>,
+    ) -> Result<Vec<String>> {
+        releases
+            .unseen(db, cluster, self.texts.as_ref(), &self.lang)
+            .await
     }
 
     pub(crate) fn refused(&self, refusal: &Refusal) -> RefusalView {

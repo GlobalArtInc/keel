@@ -10,8 +10,11 @@ import {
   CHART_FUNCTIONS,
   DEPRECATED_CHART,
   LONG_CHART,
+  NAMESAKES_CHART,
   NOT_INSTALLED_CHART,
+  PARTLY_READ_CHART,
   REFUSED_CHART,
+  UNREAD_CHART,
 } from './chart.fixtures';
 import { KubeChartPageComponent } from './page.component';
 
@@ -50,7 +53,13 @@ export const Full: Story = shown(CHART);
 
 export const Deprecated: Story = shown(DEPRECATED_CHART);
 
+export const Namesakes: Story = shown(NAMESAKES_CHART);
+
 export const NotInstalled: Story = shown(NOT_INSTALLED_CHART);
+
+export const PartlyRead: Story = shown(PARTLY_READ_CHART);
+
+export const Unread: Story = shown(UNREAD_CHART);
 
 export const Refused: Story = shown(REFUSED_CHART);
 

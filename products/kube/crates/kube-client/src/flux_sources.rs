@@ -1,9 +1,11 @@
+use std::convert::identity;
+
 use serde::Deserialize;
 
 use crate::address::{Namespace, ObjectKind, Path, Scope};
-use crate::client::Client;
+use crate::client::{Client, JSON, Wire};
 use crate::error::Error;
-use crate::pages::{Objects, Placed};
+use crate::pages::{Objects, Piece, Placed, Reader};
 use crate::source::shown_address;
 use crate::text::clean;
 
@@ -47,11 +49,40 @@ impl Placed for RawSource {
     }
 }
 
+struct Chosen<'s>(&'s Scope);
+
+impl Reader for Chosen<'_> {
+    type Item = FluxSource;
+
+    fn accept(&self) -> &'static str {
+        JSON
+    }
+
+    fn read(
+        &mut self,
+        wire: &Wire,
+        body: &[u8],
+        scope: &Scope,
+    ) -> Result<Piece<FluxSource>, Error> {
+        let page = Objects(identity::<RawSource>).read(wire, body, scope)?;
+        Ok(Piece {
+            items: page
+                .items
+                .into_iter()
+                .filter(|source| self.0.holds(source))
+                .filter_map(RawSource::read)
+                .collect(),
+            next: page.next,
+        })
+    }
+}
+
 impl Client {
     pub async fn flux_sources(
         &self,
         kind: &ObjectKind,
         scope: &Scope,
+        wanted: &Scope,
         most: usize,
     ) -> Result<FluxSources, Error> {
         let found = self
@@ -59,12 +90,12 @@ impl Client {
             .capped(
                 scope,
                 |namespace| Path::of(kind, namespace),
-                &mut Objects(RawSource::read),
+                &mut Chosen(wanted),
                 most,
             )
             .await?;
         Ok(FluxSources {
-            sources: found.items.into_iter().flatten().collect(),
+            sources: found.items,
             cut: found.cut,
             closed: found.closed,
         })

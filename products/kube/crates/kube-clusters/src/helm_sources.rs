@@ -10,7 +10,7 @@ use keel_kube_client::{
 
 use crate::api::Stored;
 use crate::flux_page::{CLOSED, refused};
-use crate::helm::{HelmSource, HelmSources};
+use crate::helm::{FoundSources, HelmSource, HelmSources};
 use crate::object_place::{Gate, Refusal};
 use crate::served::ServedKinds;
 use crate::snapshots::{Key, Line, Missed, Sheet, Sheets};
@@ -18,7 +18,7 @@ use crate::workload_page::within;
 
 const SECTION: &str = "kube.chart.flux";
 const KINDS: [&str; 2] = ["helm_repository", "oci_repository"];
-const MOST: usize = 500;
+const MOST: usize = 5000;
 
 type Step = (&'static Entry, Scope);
 
@@ -35,7 +35,7 @@ impl Sources {
 
 #[async_trait]
 impl HelmSources for Sources {
-    async fn used_by_flux(&self, db: &Db, gate: &Gate) -> Result<Result<Vec<HelmSource>, Refusal>> {
+    async fn used_by_flux(&self, db: &Db, gate: &Gate) -> Result<Result<FoundSources, Refusal>> {
         let mut steps: Vec<Step> = Vec::new();
         for entry in KINDS.iter().filter_map(|id| catalog::by_id(id)) {
             match gate.list(entry, &BTreeSet::new()) {
@@ -57,7 +57,10 @@ impl HelmSources for Sources {
                 self.sheets.read(key, load).await
             }
         };
-        Ok(loaded.map(|sheet| sheet.lines.iter().filter_map(told).collect()))
+        Ok(loaded.map(|sheet| FoundSources {
+            sources: sheet.lines.iter().filter_map(told).collect(),
+            is_cut: sheet.cut,
+        }))
     }
 }
 
@@ -99,7 +102,7 @@ async fn gathered(
         tracing::warn!(
             cluster,
             most = MOST,
-            "a cluster has more Helm sources of Flux than are shown"
+            "a cluster has more Helm sources of Flux than are read"
         );
     }
     if lines.is_empty()
@@ -122,12 +125,8 @@ async fn part(
     until: Instant,
 ) -> Result<FluxSources, Refusal> {
     let scope = gate.way(entry, wanted)?;
-    match within(until, sources(client, entry, &scope)).await {
-        Ok(mut found) => {
-            let sources = &mut found.sources;
-            sources.retain(|source| wanted.keeps(source.namespace.as_ref()));
-            Ok(found)
-        }
+    match within(until, sources(client, entry, &scope, wanted)).await {
+        Ok(found) => Ok(found),
         Err(error) => Err(refused(client, gate, entry, served, until, &error).await),
     }
 }
@@ -136,6 +135,7 @@ async fn sources(
     client: &Client,
     entry: &'static Entry,
     scope: &Scope,
+    wanted: &Scope,
 ) -> Result<FluxSources, Error> {
     let mut read = Err(Error::NotFound {
         text: entry.kind.to_owned(),
@@ -148,7 +148,7 @@ async fn sources(
             entry.kind,
             entry.namespaced,
         );
-        read = client.flux_sources(&kind, scope, MOST).await;
+        read = client.flux_sources(&kind, scope, wanted, MOST).await;
         if !matches!(read, Err(Error::NotFound { .. })) {
             break;
         }
@@ -175,6 +175,7 @@ fn told(line: &Line) -> Option<HelmSource> {
     };
     let namespace = line.namespace.as_ref().map_or("", Namespace::as_str);
     Some(HelmSource {
+        object: line.kind.kind,
         name: line.name.clone(),
         namespace: namespace.to_owned(),
         address: address.clone(),

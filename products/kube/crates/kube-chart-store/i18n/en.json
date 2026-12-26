@@ -27,6 +27,8 @@
       "footer": {
         "former": "{name}: {reason}. Its charts are from {at}.",
         "installed": "Installed: {count}.",
+        "releases": "{count} releases are not read yet.",
+        "releases_one": "1 release is not read yet.",
         "safety": "Keel shows what the repositories say about their charts. It does not check whether a chart is safe.",
         "unread": "{name}: {reason}.",
         "waiting": "{name} is waiting to be read."

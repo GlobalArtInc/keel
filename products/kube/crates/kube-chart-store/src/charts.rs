@@ -4,7 +4,7 @@ use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::system::PermissionCatalogue;
-use keel_kube_clusters::api::{CLUSTER_PARAM, InstalledRelease, Newest, Releases, scoped_cluster};
+use keel_kube_clusters::api::{CLUSTER_PARAM, Newest, Releases, scoped_cluster};
 
 use crate::change::CREATE;
 use crate::entity::listed;
@@ -48,6 +48,13 @@ struct Used {
     state: &'static str,
 }
 
+#[derive(Default)]
+struct Uses {
+    of_charts: BTreeMap<String, Vec<Used>>,
+    count: usize,
+    notes: Vec<String>,
+}
+
 pub(crate) fn state_of(newest: &Newest) -> &'static str {
     match newest {
         Newest::Installed => NEWEST,
@@ -69,29 +76,46 @@ pub(crate) fn readable<P>(call: &Call<P>) -> Result<Option<Arc<dyn Releases>>> {
     Ok(is_open.then_some(releases))
 }
 
-async fn installed(call: &Call<ListQuery>) -> Result<Vec<InstalledRelease>> {
+async fn uses(call: &Call<ListQuery>, words: &Words) -> Result<Uses> {
     let Some(releases) = readable(call)? else {
-        return Ok(Vec::new());
+        return Ok(Uses::default());
     };
     let cluster = scoped_cluster(&call.params().scope);
-    releases.installed(call.db(), cluster.as_deref()).await
-}
-
-async fn used(call: &Call<ListQuery>) -> Result<BTreeMap<String, Vec<Used>>> {
-    let installed = installed(call).await?;
-    let names: BTreeSet<&str> = installed.iter().map(|one| one.chart.as_str()).collect();
+    let cluster = cluster.as_deref();
+    let installed = releases.installed(call.db(), cluster).await?;
+    let names: BTreeSet<&str> = installed
+        .known
+        .iter()
+        .map(|one| one.chart.as_str())
+        .collect();
     let offers = offers(call.db(), names).await?;
-    let mut used: BTreeMap<String, Vec<Used>> = BTreeMap::new();
-    for release in &installed {
+    let mut of_charts: BTreeMap<String, Vec<Used>> = BTreeMap::new();
+    let mut found = BTreeSet::new();
+    for release in &installed.known {
         let judged = judged(&offers, &release.chart, &release.version);
         for offer in judged.offers {
-            used.entry(offer.chart_id.clone()).or_default().push(Used {
-                version: release.version.clone(),
-                state: state_of(&judged.newest),
-            });
+            found.insert(offer.chart.as_str());
+            of_charts
+                .entry(offer.chart_id.clone())
+                .or_default()
+                .push(Used {
+                    version: release.version.clone(),
+                    state: state_of(&judged.newest),
+                });
         }
     }
-    Ok(used)
+    let unseen = words.unseen(releases.as_ref(), call.db(), cluster).await?;
+    let mut notes: Vec<String> = unseen.iter().map(|note| format!("{note}.")).collect();
+    match installed.unread {
+        0 => {}
+        1 => notes.push(words.say("kube.chart.footer.releases_one", json!({}))),
+        count => notes.push(words.say("kube.chart.footer.releases", json!({ "count": count }))),
+    }
+    Ok(Uses {
+        count: found.len(),
+        of_charts,
+        notes,
+    })
 }
 
 fn summary(used: &[Used], words: &Words) -> Option<(&'static str, String)> {
@@ -184,13 +208,14 @@ impl ListSource for Listing {
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
         let page = fetch_page(listed::Entity::find(), call, spec).await?;
         let words = Words::of(call)?;
-        let used = used(call).await?;
+        let uses = uses(call, &words).await?;
         let standing = Standing::all(call.db(), &words).await?;
         let data = page
             .data
             .into_iter()
             .map(|row| {
-                let summed = used
+                let summed = uses
+                    .of_charts
                     .get(&row.id)
                     .and_then(|used| summary(used, &words))
                     .map(|(state, text)| (state.to_owned(), text));
@@ -216,16 +241,14 @@ impl ListSource for Listing {
                 None => shown.notes(said(call, &standing, &words)),
             });
         }
-        let mut said = said(call, &standing, &words);
-        said.insert(
-            0,
-            words.say(
-                "kube.chart.footer.installed",
-                json!({ "count": used.len() }),
-            ),
-        );
-        said.push(words.say("kube.chart.footer.safety", json!({})));
-        Ok(shown.footer(said.join(" ")))
+        let mut lines = vec![words.say(
+            "kube.chart.footer.installed",
+            json!({ "count": uses.count }),
+        )];
+        lines.extend(uses.notes);
+        lines.extend(said(call, &standing, &words));
+        lines.push(words.say("kube.chart.footer.safety", json!({})));
+        Ok(shown.footer(lines.join(" ")))
     }
 }
 

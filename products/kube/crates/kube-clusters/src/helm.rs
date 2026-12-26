@@ -1,4 +1,5 @@
 use keel::prelude::*;
+use keel::sdk::system::Texts;
 
 use crate::object_place::{Gate, Refusal};
 
@@ -13,26 +14,47 @@ pub struct InstalledRelease {
     pub managed_by: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InstalledReleases {
+    pub known: Vec<InstalledRelease>,
+    pub unread: usize,
+}
+
 #[async_trait]
 pub trait Releases: Send + Sync {
-    async fn installed(&self, db: &Db, cluster: Option<&str>) -> Result<Vec<InstalledRelease>>;
+    async fn installed(&self, db: &Db, cluster: Option<&str>) -> Result<InstalledReleases>;
+
+    async fn unseen(
+        &self,
+        db: &Db,
+        cluster: Option<&str>,
+        texts: &dyn Texts,
+        lang: &str,
+    ) -> Result<Vec<String>>;
 
     fn refusal(&self, gate: &Gate) -> Option<Refusal>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HelmSource {
+    pub object: &'static str,
     pub name: String,
     pub namespace: String,
     pub address: String,
 }
 
-#[async_trait]
-pub trait HelmSources: Send + Sync {
-    async fn used_by_flux(&self, db: &Db, gate: &Gate) -> Result<Result<Vec<HelmSource>, Refusal>>;
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FoundSources {
+    pub sources: Vec<HelmSource>,
+    pub is_cut: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[async_trait]
+pub trait HelmSources: Send + Sync {
+    async fn used_by_flux(&self, db: &Db, gate: &Gate) -> Result<Result<FoundSources, Refusal>>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ChartUse {
     pub chart: String,
     pub version: String,

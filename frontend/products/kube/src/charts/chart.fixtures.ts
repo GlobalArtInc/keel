@@ -47,6 +47,7 @@ export const CHART: ChartPage = {
   refusal: null,
   installed: [
     {
+      title: 'shop',
       release: 'shop',
       namespace: 'shop',
       version: '4.1.0',
@@ -55,6 +56,7 @@ export const CHART: ChartPage = {
       managedBy: 'flux',
     },
     {
+      title: 'shop-reports',
       release: 'shop-reports',
       namespace: 'reports',
       version: '4.2.1',
@@ -63,6 +65,8 @@ export const CHART: ChartPage = {
       managedBy: null,
     },
   ],
+  unread: 0,
+  everywhere: true,
   command: [
     'helm upgrade --install storefront storefront \\',
     '  --repo https://charts.example.com/shop \\',
@@ -81,6 +85,30 @@ export const NOT_INSTALLED_CHART: ChartPage = {
   ...CHART,
   versions: VERSIONS.slice(0, 3).map((row) => ({ ...row, releases: [] })),
   installed: [],
+};
+
+export const PARTLY_READ_CHART: ChartPage = {
+  ...NOT_INSTALLED_CHART,
+  everywhere: false,
+};
+
+export const UNREAD_CHART: ChartPage = {
+  ...NOT_INSTALLED_CHART,
+  unread: 12,
+};
+
+export const NAMESAKES_CHART: ChartPage = {
+  ...CHART,
+  versions: VERSIONS.map((row) => ({
+    ...row,
+    releases: row.version === '4.1.0' ? ['reports/shop', 'shop/shop'] : [],
+  })),
+  installed: ['reports', 'shop'].map((namespace) => ({
+    ...CHART.installed[0],
+    title: `${namespace}/shop`,
+    namespace,
+  })),
+  unread: 1,
 };
 
 export const NO_CLUSTER_CHART: ChartPage = {
@@ -112,6 +140,7 @@ export const LONG_CHART: ChartPage = {
   repository: { ...CHART.repository, name: LONG },
   installed: CHART.installed.map((row) => ({
     ...row,
+    title: `${LONG}-${row.release}`,
     release: `${LONG}-${row.release}`,
     namespace: LONG,
   })),

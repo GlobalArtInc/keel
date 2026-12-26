@@ -1,10 +1,10 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::serde_json;
-use keel_kube_clusters::api::{Gate, InstalledRelease, Newest, Refusal};
+use keel_kube_clusters::api::{Gate, InstalledRelease, Newest, Refusal, Scope};
 
 use crate::change::{ID_MAX, missing};
 use crate::charts::{readable, state_of};
@@ -41,6 +41,8 @@ struct Shown {
     cluster: Option<ClusterView>,
     refusal: Option<RefusalView>,
     installed: Vec<InstalledView>,
+    unread: usize,
+    everywhere: bool,
     command: String,
 }
 
@@ -101,6 +103,7 @@ pub(crate) struct ClusterView {
     rename_all = "camelCase"
 )]
 struct InstalledView {
+    title: String,
     release: String,
     namespace: String,
     version: Option<String>,
@@ -117,10 +120,13 @@ struct Kept {
     created_at: Option<DateTime<Utc>>,
 }
 
+#[derive(Default)]
 struct Place {
-    cluster: ClusterView,
+    cluster: Option<ClusterView>,
     refusal: Option<Refusal>,
     installed: Vec<InstalledView>,
+    unread: usize,
+    everywhere: bool,
 }
 
 impl ClusterView {
@@ -140,6 +146,7 @@ impl InstalledView {
                 Newest::Newer(version) => Some(version),
                 Newest::Installed | Newest::Unknown => None,
             },
+            title: release.name.clone(),
             release: release.name,
             namespace: release.namespace,
             version: Some(release.version).filter(|version| !version.is_empty()),
@@ -154,25 +161,41 @@ impl InstalledView {
     }
 }
 
-async fn place(call: &Call<Pick>, chart: &chart::Model) -> Result<Option<Place>> {
+fn told_apart(mut installed: Vec<InstalledView>) -> Vec<InstalledView> {
+    let mut times: BTreeMap<String, usize> = BTreeMap::new();
+    for one in &installed {
+        *times.entry(one.release.clone()).or_default() += 1;
+    }
+    for one in &mut installed {
+        if times.get(&one.release).is_some_and(|times| *times > 1) {
+            one.title = format!("{}/{}", one.namespace, one.release);
+        }
+    }
+    installed
+}
+
+async fn place(call: &Call<Pick>, chart: &chart::Model) -> Result<Place> {
     let (Some(cluster), Some(releases)) = (call.params().cluster, readable(call)?) else {
-        return Ok(None);
+        return Ok(Place::default());
     };
     let Some(gate) = Gate::find(call.db(), cluster).await? else {
-        return Ok(None);
+        return Ok(Place::default());
     };
-    let cluster = ClusterView::of(&gate);
-    if let Err(refusal) = gate.secrets() {
-        return Ok(Some(Place {
-            cluster,
-            refusal: Some(refusal),
-            installed: Vec::new(),
-        }));
-    }
+    let cluster = Some(ClusterView::of(&gate));
+    let read = match gate.secrets() {
+        Ok(read) => read,
+        Err(refusal) => {
+            return Ok(Place {
+                cluster,
+                refusal: Some(refusal),
+                ..Place::default()
+            });
+        }
+    };
     let offers = offers(call.db(), BTreeSet::from([chart.name.as_str()])).await?;
-    let installed: Vec<InstalledView> = releases
-        .installed(call.db(), Some(gate.id()))
-        .await?
+    let found = releases.installed(call.db(), Some(gate.id())).await?;
+    let installed: Vec<InstalledView> = found
+        .known
         .into_iter()
         .filter(|release| release.chart == chart.name)
         .filter_map(|release| {
@@ -181,11 +204,13 @@ async fn place(call: &Call<Pick>, chart: &chart::Model) -> Result<Option<Place>>
             is_here.then(|| InstalledView::of(release, judged.newest))
         })
         .collect();
-    Ok(Some(Place {
+    Ok(Place {
         cluster,
         refusal: releases.refusal(&gate).filter(|_| installed.is_empty()),
-        installed,
-    }))
+        installed: told_apart(installed),
+        unread: found.unread,
+        everywhere: read == Scope::All,
+    })
 }
 
 pub(crate) fn get() -> FunctionDef {
@@ -204,19 +229,16 @@ pub(crate) fn get() -> FunctionDef {
                 .await?
                 .ok_or_else(missing)?;
             let place = place(&call, &row).await?;
-            let (cluster, refusal, installed) = match place {
-                Some(place) => (Some(place.cluster), place.refusal, place.installed),
-                None => (None, None, Vec::new()),
-            };
             let words = Words::of(&call)?;
             let kept: Vec<Kept> = serde_json::from_value(row.versions)?;
             let versions = kept
                 .into_iter()
                 .map(|kept| VersionView {
-                    releases: installed
+                    releases: place
+                        .installed
                         .iter()
                         .filter(|release| release.is_of(&kept.version))
-                        .map(|release| release.release.clone())
+                        .map(|release| release.title.clone())
                         .collect(),
                     version: kept.version,
                     app_version: kept.app_version,
@@ -242,9 +264,11 @@ pub(crate) fn get() -> FunctionDef {
                 },
                 versions,
                 versions_cut: row.versions_cut,
-                cluster,
-                refusal: refusal.map(|refusal| words.refused(&refusal)),
-                installed,
+                cluster: place.cluster,
+                refusal: place.refusal.map(|refusal| words.refused(&refusal)),
+                installed: place.installed,
+                unread: place.unread,
+                everywhere: place.everywhere,
             })
         })
 }

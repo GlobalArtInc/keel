@@ -1,7 +1,7 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::{EntityTrait, QuerySelect};
 use keel::sdk::system::PermissionCatalogue;
-use keel_kube_clusters::api::{Gate, HelmSource, HelmSources};
+use keel_kube_clusters::api::{FoundSources, Gate, HelmSource, HelmSources};
 use keel_registry::Host;
 
 use crate::address::{Address, REGISTRY, RepositoryKind};
@@ -13,6 +13,7 @@ use crate::words::{RefusalView, Words};
 const FLUX: &str = "kube.chart.flux";
 const SOURCES: &str = "kube.flux_source.list";
 const READ_SOURCES: &str = "kube.object.read";
+const MOST: usize = 500;
 const SITES: [&str; 2] = ["https://", "http://"];
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -29,6 +30,8 @@ struct Shown {
     cluster: ClusterView,
     refusal: Option<RefusalView>,
     items: Vec<SourceView>,
+    total: usize,
+    more: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, JsonSchema)]
@@ -37,6 +40,7 @@ struct Shown {
 struct SourceView {
     name: String,
     namespace: String,
+    object: &'static str,
     kind: RepositoryKind,
     url: String,
     added: bool,
@@ -49,6 +53,7 @@ impl SourceView {
             added: is_added(&source.address, known),
             name: source.name,
             namespace: source.namespace,
+            object: source.object,
             url: source.address,
             kind,
         })
@@ -62,6 +67,16 @@ fn kind_of(address: &str) -> Option<RepositoryKind> {
         let is_site = SITES.iter().any(|scheme| address.starts_with(scheme));
         is_site.then_some(RepositoryKind::Index)
     }
+}
+
+fn first(mut sources: Vec<HelmSource>) -> (Vec<HelmSource>, usize) {
+    sources.retain(|source| kind_of(&source.address).is_some());
+    let total = sources.len();
+    sources.sort_by(|one, other| {
+        (&one.name, &one.namespace, one.object).cmp(&(&other.name, &other.namespace, other.object))
+    });
+    sources.truncate(MOST);
+    (sources, total)
 }
 
 fn is_added(address: &str, known: &[String]) -> bool {
@@ -108,31 +123,29 @@ pub(crate) fn get() -> FunctionDef {
             refuse_unseen(&call)?;
             let gate = Gate::read(call.db(), call.params().cluster).await?;
             let sources = call.require::<dyn HelmSources>()?;
-            let (refusal, sources) = match sources.used_by_flux(call.db(), &gate).await? {
-                Ok(sources) => (None, sources),
-                Err(refusal) => (Some(Words::of(&call)?.refused(&refusal)), Vec::new()),
+            let (refusal, found) = match sources.used_by_flux(call.db(), &gate).await? {
+                Ok(found) => (None, found),
+                Err(refusal) => (
+                    Some(Words::of(&call)?.refused(&refusal)),
+                    FoundSources::default(),
+                ),
             };
+            let (sources, total) = first(found.sources);
             let known: Vec<String> = repository::Entity::find()
                 .select_only()
                 .column(repository::Column::Url)
                 .into_tuple()
                 .all(call.db())
                 .await?;
-            let mut items: Vec<SourceView> = sources
-                .into_iter()
-                .filter_map(|source| SourceView::of(source, &known))
-                .collect();
-            items.sort_by(|one, other| {
-                (&one.name, &one.namespace, &one.url).cmp(&(
-                    &other.name,
-                    &other.namespace,
-                    &other.url,
-                ))
-            });
             Ok(Shown {
                 cluster: ClusterView::of(&gate),
                 refusal,
-                items,
+                items: sources
+                    .into_iter()
+                    .filter_map(|source| SourceView::of(source, &known))
+                    .collect(),
+                total,
+                more: found.is_cut,
             })
         })
 }
@@ -189,6 +202,7 @@ mod tests {
             ),
         ] {
             let source = HelmSource {
+                object: "HelmRepository",
                 name: "shop".to_owned(),
                 namespace: "flux-system".to_owned(),
                 address: address.to_owned(),
@@ -197,5 +211,25 @@ mod tests {
             assert_eq!((shown.kind, shown.added), (kind, is_added), "{address}");
         }
         assert_eq!(kind_of("ssh://git@example.com/charts"), None);
+    }
+
+    #[test]
+    fn the_first_sources_by_name_are_shown_and_all_of_them_are_counted() {
+        let source = |number: usize, address: &str| HelmSource {
+            object: "HelmRepository",
+            name: format!("source-{number:03}"),
+            namespace: "flux-system".to_owned(),
+            address: address.to_owned(),
+        };
+        let mut given = vec![source(0, "ssh://git@example.com/charts")];
+        given.extend(
+            (1..=MOST + 1)
+                .rev()
+                .map(|number| source(number, "https://charts.example.com")),
+        );
+        let (shown, total) = first(given);
+        assert_eq!((shown.len(), total), (MOST, MOST + 1));
+        assert_eq!(shown[0].name, "source-001");
+        assert_eq!(shown[MOST - 1].name, "source-500");
     }
 }

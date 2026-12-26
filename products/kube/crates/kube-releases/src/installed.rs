@@ -1,7 +1,8 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use keel::sdk::system::Texts;
 use keel_kube_client::Error;
-use keel_kube_clusters::api::{Gate, InstalledRelease, Refusal, Releases};
+use keel_kube_clusters::api::{Gate, InstalledRelease, InstalledReleases, Refusal, Releases};
 
 use crate::poll::Poller;
 use crate::release;
@@ -15,10 +16,9 @@ pub(crate) struct Installed {
 
 #[async_trait]
 impl Releases for Installed {
-    async fn installed(&self, db: &Db, cluster: Option<&str>) -> Result<Vec<InstalledRelease>> {
+    async fn installed(&self, db: &Db, cluster: Option<&str>) -> Result<InstalledReleases> {
         let mut select = release::Entity::find()
             .filter(readable(db).await?)
-            .filter(release::Column::Chart.ne(""))
             .filter(release::Column::Status.ne("uninstalled"));
         if let Some(cluster) = cluster {
             select = select.filter(release::Column::ClusterId.eq(cluster));
@@ -28,18 +28,33 @@ impl Releases for Installed {
             .order_by_asc(release::Column::Id)
             .all(db)
             .await?;
-        Ok(rows
-            .into_iter()
-            .map(|row| InstalledRelease {
-                id: row.id,
-                cluster_id: row.cluster_id,
-                namespace: row.namespace,
-                name: row.name,
-                chart: row.chart,
-                version: row.chart_version,
-                managed_by: row.managed_by,
-            })
-            .collect())
+        let (unread, known): (Vec<_>, Vec<_>) =
+            rows.into_iter().partition(|row| row.chart.is_empty());
+        Ok(InstalledReleases {
+            known: known
+                .into_iter()
+                .map(|row| InstalledRelease {
+                    id: row.id,
+                    cluster_id: row.cluster_id,
+                    namespace: row.namespace,
+                    name: row.name,
+                    chart: row.chart,
+                    version: row.chart_version,
+                    managed_by: row.managed_by,
+                })
+                .collect(),
+            unread: unread.len(),
+        })
+    }
+
+    async fn unseen(
+        &self,
+        db: &Db,
+        cluster: Option<&str>,
+        texts: &dyn Texts,
+        lang: &str,
+    ) -> Result<Vec<String>> {
+        self.poller.notes(db, cluster, texts, lang).await
     }
 
     fn refusal(&self, gate: &Gate) -> Option<Refusal> {
