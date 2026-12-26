@@ -151,4 +151,4 @@ export type { ReadyProbe } from './restart';
 export { KeelToastService } from './toasts';
 export { provideKeelClient } from './provide';
 
-export const KEEL_CLIENT_VERSION = '0.8.0-rc.9';
+export const KEEL_CLIENT_VERSION = '0.8.0-rc.10';
