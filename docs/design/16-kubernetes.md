@@ -143,7 +143,8 @@ names of the roles are the same, and applying it over the earlier one gives the 
 **The rights of a connected cluster.** `kube.cluster.rights` gives the name of a cluster that is
 already connected, the manifest of today for it, with the stored level, namespaces and switch, and
 the command that applies it: the account and the token stay. `cleanupCommand` removes the roles and
-bindings given earlier; it runs before the manifest and is needed only when the access was narrowed.
+bindings given earlier; it runs before the manifest and is needed when the level changed, up or down,
+or when the access moved between the whole cluster and chosen namespaces.
 For an account that came from a kubeconfig file `own` is false, there is no manifest and no command,
 and the cluster is not asked. The custom kinds are asked from the cluster at that moment, for at
 most 4 seconds together with opening the connection. `customKnown` is false when the cluster does
