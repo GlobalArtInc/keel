@@ -25,9 +25,11 @@ interface PipeContext {
 }
 
 const STABLE_MS = 10000;
+const MAX_UNOPENED = 3;
 const NORMAL_CLOSURE = 1000;
 const RECONNECT_CODES: ReadonlySet<number> = new Set([1006, 1011, 1012]);
 const CONNECTING: PipeState = { phase: 'connecting', reason: null, error: null };
+const UNREACHABLE: CallError = { code: 'unavailable', key: 'keel.error.pipe_unreachable' };
 
 export class KeelPipe {
   private readonly current = signal<PipeState>(CONNECTING);
@@ -37,6 +39,7 @@ export class KeelPipe {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private backoff = MIN_BACKOFF_MS;
   private round = 0;
+  private unopened = 0;
   private disposed = false;
 
   readonly state: Signal<PipeState> = this.current.asReadonly();
@@ -58,6 +61,7 @@ export class KeelPipe {
       return;
     }
     this.cancel();
+    this.unopened = 0;
     this.connect();
   }
 
@@ -102,7 +106,7 @@ export class KeelPipe {
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
       socket = this.context.connect(url.href, [PIPE_PROTOCOL, ticket.ticket]);
     } catch {
-      this.wait(null);
+      this.missed(null);
       return;
     }
     this.follow(socket);
@@ -117,6 +121,7 @@ export class KeelPipe {
         return;
       }
       openedAt = Date.now();
+      this.unopened = 0;
       this.current.set({ phase: 'open', reason: null, error: null });
       this.live.next(socket);
     });
@@ -130,12 +135,23 @@ export class KeelPipe {
         this.backoff = MIN_BACKOFF_MS;
       }
       const reason = event.reason || null;
-      if (RECONNECT_CODES.has(event.code)) {
-        this.wait(reason);
-      } else {
+      if (!RECONNECT_CODES.has(event.code)) {
         this.current.set({ phase: 'closed', reason, error: null });
+      } else if (openedAt === null) {
+        this.missed(reason);
+      } else {
+        this.wait(reason);
       }
     });
+  }
+
+  private missed(reason: string | null): void {
+    this.unopened += 1;
+    if (this.unopened < MAX_UNOPENED) {
+      this.wait(reason);
+    } else {
+      this.current.set({ phase: 'closed', reason, error: UNREACHABLE });
+    }
   }
 
   private wait(reason: string | null): void {

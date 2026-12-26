@@ -210,6 +210,30 @@ describe('KeelPipes', () => {
     expect(pipe.state()).toEqual({ phase: 'waiting', reason: null, error: null });
   });
 
+  it('gives up after three sockets in a row that never opened, until retried', async () => {
+    const { client, pipe, dialled } = start();
+    dialled[0].drop(1006);
+    await pass(1000);
+    dialled[1].accept();
+    dialled[1].drop(1006);
+    await pass(2000);
+    dialled[2].drop(1006);
+    await pass(4000);
+    dialled[3].drop(1006);
+    expect(pipe.state().phase).toBe('waiting');
+    await pass(8000);
+    dialled[4].drop(1006);
+
+    const error = { code: 'unavailable', key: 'keel.error.pipe_unreachable' };
+    expect(pipe.state()).toEqual({ phase: 'closed', reason: null, error });
+    await pass(60000);
+    expect(client.callsOf(OPEN)).toHaveLength(5);
+
+    pipe.retry();
+    dialled[5].drop(1006);
+    expect(pipe.state().phase).toBe('waiting');
+  });
+
   it('starts the delays over only after a connection that lasted', async () => {
     const { dialled } = start();
 

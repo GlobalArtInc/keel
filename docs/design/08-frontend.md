@@ -179,9 +179,12 @@ The HTTP and SSE client.
   stream. Close codes `1012`, `1011` and `1006`, a call that throws and an `unavailable` envelope
   lead to `waiting`: after a delay that doubles from `MIN_BACKOFF_MS` to `MAX_BACKOFF_MS`, and
   starts over only after a connection that lasted ten seconds, `KEEL_READY_PROBE` is asked and, once
-  it says ready, the function is called again for a new ticket. Any other close code ends in `closed`
-  with the reason of the close frame, and any other error envelope in `closed` with `error`; after
-  `done` the screen offers to connect again through `retry()`. The screen calls `close()` when it is
+  it says ready, the function is called again for a new ticket. Three sockets in a row that closed
+  or failed before they opened, as behind a proxy that lets no WebSocket through, end in `closed`
+  with the error `keel.error.pipe_unreachable`, since every attempt opens a stream on the server; a
+  socket that opens and `retry()` start the count over. Any other close code ends in `closed` with
+  the reason of the close frame, and any other error envelope in `closed` with `error`; after `done`
+  the screen offers to connect again through `retry()`. The screen calls `close()` when it is
   destroyed, and closing a console that has had no input is its job too, through `close()`.
 
 ### `/forms`
