@@ -121,10 +121,13 @@ The parts of the cluster page are read from the cluster at once, within one limi
 part the account has no right to is named in `denied`, a part that was not read for another reason
 in `unread`, and the rest is shown. When the cluster does not answer, `silent` holds the reason and
 the page shows what is stored. Running pods are counted in the whole cluster, so an account that
-sees only some namespaces has no count, and it reads events only in those namespaces. A problem is a
+sees only some namespaces has no count, and it reads events only in those namespaces: `denied` names
+the events when every namespace refuses them, `unread` when only a part was read. A problem is a
 workload that failed or has fewer ready pods than it should, a node that is not ready, a node whose
 CPU or memory is more than 85 % full, or an authority that ends within 30 days; at most 20 are
-shown. Every reason is a key of what happened, and the same key with `.advice` says what to do.
+shown. A `Job` or a `CronJob` is a problem only when it failed, not when its pods are not ready.
+Stopped workloads are left out of the counts. Every reason is a key of what happened, and the same
+key with `.advice` says what to do.
 
 Every poll adds its share of CPU and memory to the mean of its five minutes, in the transaction that
 stores the rest. The history is kept for 31 days. `kube.cluster.load` answers it for an hour, a day,
