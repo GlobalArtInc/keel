@@ -769,13 +769,13 @@ page.
 The panel is the place a list is handed through `inject(KeelAside, { optional: true })`. The list
 gives it `KeelAsideRows` with `attach` and calls `open(row, target, label?)` for a link of a row. A
 core screen of a `get` or a `form` descriptor stands beside, and so does a custom view registered
-with `aside: true`; an action, or any other target, gets a tab named `label`. `open` answers `false`
-only when the person chose "Stay". The arrows of the header walk the rows: `has` answers without a
-request, `beside` may load another page, and `null` from it keeps the row and turns that arrow off
-until the row changes. When the walk ends without a new row, on "Stay" for one, the list goes back
-to the page it was on. A screen inside the panel may say what it shows with `about(name, kind)`: the
-header then shows the kind, and the region, the announcement and the crumb take the name, until the
-row or the step changes.
+with `aside: true`; an action, any other target and one whose `_at` would be longer than 2048
+characters get a tab named `label`. `open` answers `false` only when the person chose "Stay". The
+arrows of the header walk the rows: `has` answers without a request, `beside` may load another page,
+and `null` from it keeps the row and turns that arrow off until the row changes. When the walk ends
+without a new row, on "Stay" for one, the list goes back to the page it was on. A screen inside the
+panel may say what it shows with `about(name, kind)`: the header then shows the kind, and the
+region, the announcement and the crumb take the name, until the row or the step changes.
 
 The address has `_at`, `function?params`, when the panel shows something else than the row gives by
 default. When `ui.detail.params` name a field of the row the address always has it, so a reload or a
