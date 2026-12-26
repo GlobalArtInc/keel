@@ -4,9 +4,11 @@ import {
   Component,
   DestroyRef,
   computed,
+  effect,
   inject,
   linkedSignal,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -112,6 +114,7 @@ function tabNamed(name: string | null): WorkloadTab {
 }
 
 const REFUSALS: readonly string[] = [NAMESPACE_REASON, FORBIDDEN_REASON, UNAUTHORIZED_REASON];
+const WITHDRAWN: readonly string[] = ['forbidden', 'not_found'];
 
 function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
   return (
@@ -428,20 +431,20 @@ export class KubeWorkloadComponent {
   protected readonly yaml = inject(KubeYamlStore);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
+  private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
   protected readonly aside = injectAside();
 
   private turn = 0;
   private reading = false;
   private outdated = false;
   private gone = false;
+  private allowed = false;
 
   readonly page = signal<WorkloadPage | null>(null);
   readonly failure = signal<CallError | null>(null);
   readonly acting = signal<Acting | null>(null);
   readonly outcome = signal<Outcome | null>(null);
-  readonly tab = signal<WorkloadTab>(
-    this.aside === null ? 'overview' : tabNamed(this.route.snapshot.fragment),
-  );
+  readonly tab = signal<WorkloadTab>(tabNamed(this.route.snapshot.fragment));
   readonly replicas = new FormControl<number | null>(null);
   readonly choice = linkedSignal<readonly PodView[], LogChoice | null>({
     source: () => this.page()?.pods ?? [],
@@ -532,6 +535,15 @@ export class KubeWorkloadComponent {
   });
 
   constructor() {
+    effect(() => {
+      const error = this.failure();
+      if (error !== null && WITHDRAWN.includes(error.code) && !this.unsaved()) {
+        untracked(() => {
+          this.page.set(null);
+          this.yaml.forget();
+        });
+      }
+    });
     injectAsideAbout(() => {
       const page = this.page();
       return page === null
@@ -564,9 +576,7 @@ export class KubeWorkloadComponent {
     invalidations(inject(KeelEvents).dataInvalidate$, () => EVENT_MASKS)
       .pipe(takeUntilDestroyed())
       .subscribe(() => this.refresh());
-    inject(KEEL_WORKSPACE, { optional: true })
-      ?.refreshes.pipe(takeUntilDestroyed())
-      .subscribe(() => this.load());
+    this.workspace?.refreshes.pipe(takeUntilDestroyed()).subscribe(() => this.load());
     interval(POLL_MS)
       .pipe(takeUntilDestroyed())
       .subscribe(() => this.poll());
@@ -702,15 +712,16 @@ export class KubeWorkloadComponent {
   }
 
   show(tab: WorkloadTab): void {
-    this.tab.set(tab);
-    if (this.aside !== null) {
-      void this.router.navigate([], {
-        relativeTo: this.route,
-        fragment: tab === 'overview' ? undefined : tab,
-        queryParamsHandling: 'preserve',
-        replaceUrl: true,
-      });
+    if (this.unsaved()) {
+      this.workspace?.agree?.();
     }
+    this.tab.set(tab);
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      fragment: tab === 'overview' ? undefined : tab,
+      queryParamsHandling: 'preserve',
+      replaceUrl: true,
+    });
   }
 
   edit(): void {
@@ -766,12 +777,14 @@ export class KubeWorkloadComponent {
     }
   }
 
-  private settle(turn: number, envelope: Envelope<WorkloadPage>): void {
+  private settle(turn: number, answer: Envelope<WorkloadPage>): void {
     if (turn !== this.turn || this.gone) {
       return;
     }
     this.reading = false;
+    const envelope = this.judged(answer);
     if (envelope.ok) {
+      this.allowed ||= envelope.data.reason !== NAMESPACE_REASON;
       const first = this.page() === null;
       if (first && envelope.data.actionsReason !== null && this.tab() === 'yaml') {
         this.tab.set('overview');
@@ -788,13 +801,16 @@ export class KubeWorkloadComponent {
       }
     } else {
       this.failure.set(envelope.error);
-      if (envelope.error.code === 'not_found' && !this.unsaved()) {
-        this.page.set(null);
-      }
     }
     if (this.outdated) {
       this.load();
     }
+  }
+
+  private judged(answer: Envelope<WorkloadPage>): Envelope<WorkloadPage> {
+    return answer.ok && this.allowed && answer.data.reason === NAMESPACE_REASON
+      ? { ok: false, error: { code: 'forbidden', key: NAMESPACE_REASON } }
+      : answer;
   }
 
   private managerName(manager: ManagerView): string {

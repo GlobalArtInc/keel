@@ -92,6 +92,7 @@ async function render(
   const screens = jest.fn();
   const leave = jest.fn();
   const replace = jest.fn();
+  const agree = jest.fn();
   const retitle = jest.fn();
   TestBed.configureTestingModule({
     imports: [KubeObjectComponent],
@@ -120,6 +121,7 @@ async function render(
                 retitle,
                 refreshes: new Subject<void>(),
                 canLeave: () => home.canLeave,
+                agree,
               },
             },
           ]),
@@ -155,6 +157,7 @@ async function render(
     leave,
     replace,
     retitle,
+    agree,
     fixture,
     element,
     screen,
@@ -762,6 +765,46 @@ describe('the page of an object', () => {
     expect(text('[data-section="keys"] h2')).toBe('kube.object.view.keys');
     expect(find('phx-content-toggle')).toBeNull();
     expect(text('button.delete')).toBe('');
+  });
+
+  it.each([
+    [POD, ['facts', 'containers', 'conditions', 'events', 'labels']],
+    [SERVICE, ['facts', 'ports', 'pods']],
+  ])('puts the facts first and the labels last beside a list: %#', async (page, order) => {
+    const aside = new FakeAside();
+    const { sections } = await render(page, {}, '/', null, undefined, aside);
+
+    expect(sections()).toEqual(order);
+  });
+
+  it('agrees to leave a tab while a change is on its way', async () => {
+    const { client, fixture, openTab, agree } = await render(
+      CONFIG_MAP,
+      { [OBJECT_YAML_CHECK]: ok(CHECKED_OBJECT) },
+      '/',
+      { canLeave: true },
+    );
+    await openTab(1);
+    const store = fixture.debugElement.injector.get(KubeYamlStore);
+    store.editor.setValue('# edited\n');
+    await settle(fixture);
+    await store.check();
+    await settle(fixture);
+    const call = client.call.bind(client);
+    jest
+      .spyOn(client, 'call')
+      .mockImplementation((func, params, options) =>
+        func === OBJECT_YAML_APPLY ? new Subject<Envelope>() : call(func, params, options),
+      );
+    void store.apply(false);
+    await settle(fixture);
+    const navigate = jest.spyOn(TestBed.inject(Router), 'navigate');
+    expect(agree).not.toHaveBeenCalled();
+
+    await openTab(0);
+
+    expect(agree).toHaveBeenCalledTimes(1);
+    expect(agree.mock.invocationCallOrder[0]).toBeLessThan(navigate.mock.invocationCallOrder[0]);
   });
 
   it.each([

@@ -572,6 +572,9 @@ export class KubeObjectComponent {
   }
 
   show(tab: ObjectTab): void {
+    if (this.unsaved()) {
+      this.workspace?.agree?.();
+    }
     this.tab.set(tab);
     void this.router.navigate([], {
       relativeTo: this.route,
