@@ -1,13 +1,19 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
-import { By } from '@angular/platform-browser';
 import { NavigationStart, Router } from '@angular/router';
 import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
-import type { Boot, BootMenuItem, BootSwitcher, Choice, Envelope } from '@globalart/keel/meta';
+import type {
+  Boot,
+  BootMenuItem,
+  BootShortcut,
+  BootSwitcher,
+  Choice,
+  Envelope,
+} from '@globalart/keel/meta';
 import { KeelLayoutComponent, KeelWorkspace, keelProviders } from '@globalart/keel/shell';
 import { KeelMockClient, errorEnvelope, okEnvelope } from '@globalart/keel/testing';
-import { PhxSidebarComponent, PhxTabsService } from '@globalart/phoenix-ui';
+import { PhxTabsService } from '@globalart/phoenix-ui';
 import { NEVER, Subject, filter, of, type Observable } from 'rxjs';
 
 const BOOT = resolve(__dirname, '../../../../../../contracts/fixtures/boot.json');
@@ -18,7 +24,6 @@ const MESSAGES = {
   keel: {
     shell: {
       menu: {
-        all: 'All sections',
         none: 'Nothing to choose',
         narrow_default: 'All but system',
         narrow_gone: 'not found',
@@ -69,6 +74,11 @@ const CLUSTERS: Choice[] = [
 
 const WORKLOADS = 'kube/resources/workloads';
 const FLUX = 'kube/resources/flux';
+const KUBE = 'kube/resources';
+
+const TILES: BootShortcut[] = [
+  { screen: 'hosting.site.list', label: 'hosting.site.list.title', icon: 'globe' },
+];
 
 function node(path: string, func: string, extra: Partial<BootMenuItem> = {}): BootMenuItem {
   return { path, func, label: `${func}.title`, ...extra };
@@ -152,8 +162,9 @@ async function settle(fixture: Fixture): Promise<void> {
 async function render(
   choices: Choice[] = CLUSTERS,
   switcher: BootSwitcher = SWITCHER,
+  shortcuts: BootShortcut[] = [],
 ): Promise<Rendered> {
-  const boot = clusterBoot(switcher);
+  const boot: Boot = { ...clusterBoot(switcher), shortcuts };
   const client = new KeelMockClient({
     boot,
     catalogue: { lang: 'en', messages: MESSAGES },
@@ -180,6 +191,40 @@ async function go(fixture: Fixture, url: string): Promise<void> {
 function find(fixture: Fixture, selector: string): HTMLElement | null {
   const sidebar = (fixture.nativeElement as HTMLElement).querySelector('phx-sidebar');
   return sidebar?.querySelector<HTMLElement>(selector) ?? null;
+}
+
+function areaLink(fixture: Fixture, id: string): HTMLElement | null {
+  const element = fixture.nativeElement as HTMLElement;
+  return element.querySelector<HTMLElement>(`keel-areas a[data-area="${id}"]`);
+}
+
+function menuShown(fixture: Fixture): string | null | undefined {
+  const element = fixture.nativeElement as HTMLElement;
+  return element.querySelector('phx-sidebar')?.getAttribute('data-menu');
+}
+
+function homeSign(fixture: Fixture): HTMLElement | null {
+  const element = fixture.nativeElement as HTMLElement;
+  return element.querySelector<HTMLElement>('keel-areas a[data-home]');
+}
+
+function searchField(fixture: Fixture): HTMLInputElement {
+  const field = find(fixture, 'keel-menu-head phx-sidebar-search input');
+  if (!(field instanceof HTMLInputElement)) {
+    throw new Error('no search field in the menu');
+  }
+  return field;
+}
+
+async function type(fixture: Fixture, value: string): Promise<void> {
+  const field = searchField(fixture);
+  field.value = value;
+  field.dispatchEvent(new Event('input'));
+  await settle(fixture);
+}
+
+function hit(fixture: Fixture, func: string): HTMLElement | null {
+  return find(fixture, `keel-menu-hits a[data-hit="${func}"]`);
 }
 
 async function click(fixture: Fixture, target: HTMLElement | null): Promise<void> {
@@ -265,7 +310,6 @@ describe('the menu of a product', () => {
     );
     expect(link(fixture, 'kube.pod.list')?.getAttribute('aria-current')).toBe('page');
     expect(branch(fixture)?.getAttribute('aria-expanded')).toBe('true');
-    expect(fixture.nativeElement.querySelector('phx-tab-group.section-tabs')).toBeNull();
 
     await click(fixture, find(fixture, 'keel-product-head .pick'));
     const navigate = jest.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
@@ -297,27 +341,87 @@ describe('the menu of a product', () => {
   it('without a choice disables the scoped entries and opens the list of all', async () => {
     const { fixture } = await render([]);
     await go(fixture, '/f/hosting.site.list');
-    await click(fixture, link(fixture, 'kube.node.list'));
+    await click(fixture, areaLink(fixture, KUBE));
     expect(TestBed.inject(Router).url).toBe('/f/kube.cluster.list');
     expect(chosen(fixture)).toBe('Cluster');
     expect(link(fixture, 'kube.node.list')?.getAttribute('aria-disabled')).toBe('true');
   });
 
-  it('brings back what the person left on the product, without navigating when it is open', async () => {
+  it('brings back what the person left in the area, and stays put when it is open', async () => {
     const { fixture } = await render();
     await go(fixture, '/f/kube.pod.list?cluster=c1&page=2');
     await go(fixture, '/f/hosting.site.list');
-    await click(fixture, link(fixture, 'kube.node.list'));
-    expect(TestBed.inject(Router).url).toBe('/f/kube.pod.list?cluster=c1&page=2');
+    await click(fixture, areaLink(fixture, KUBE));
+    expect(url()).toBe('/f/kube.pod.list?cluster=c1&page=2');
 
-    await click(fixture, find(fixture, 'keel-product-head .back'));
     const started = jest.fn();
     TestBed.inject(Router)
       .events.pipe(filter((event) => event instanceof NavigationStart))
       .subscribe(started);
-    await click(fixture, link(fixture, 'kube.node.list'));
+    await click(fixture, areaLink(fixture, KUBE));
     expect(started).not.toHaveBeenCalled();
-    expect(find(fixture, 'keel-product-head')).not.toBeNull();
+    expect(areaLink(fixture, KUBE)?.getAttribute('aria-current')).toBe('true');
+  });
+
+  it('comes back to a child screen of the area', async () => {
+    const { fixture } = await render();
+    await go(fixture, '/f/kube.node.list');
+    await click(fixture, find(fixture, 'keel-product-head .pick'));
+    await click(fixture, popupItem('[data-link="edit"]'));
+    await go(fixture, '/f/hosting.site.list');
+    await click(fixture, areaLink(fixture, KUBE));
+    expect(url()).toBe('/f/kube.cluster.edit?id=c1');
+  });
+
+  it('leaves a click with Ctrl on an area to the browser', async () => {
+    const { fixture } = await render();
+    await go(fixture, '/f/hosting.site.list');
+    let taken: boolean | null = null;
+    const record = (event: Event): void => {
+      taken = event.defaultPrevented;
+      event.preventDefault();
+    };
+    document.addEventListener('click', record, { once: true });
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true });
+    areaLink(fixture, KUBE)?.dispatchEvent(event);
+    await settle(fixture);
+    expect(taken).toBe(false);
+    expect(url()).toBe('/f/hosting.site.list');
+  });
+
+  it('shows the last area on the home page and adds a history entry for a choice made there', async () => {
+    const { fixture } = await render(CLUSTERS, SWITCHER, TILES);
+    await go(fixture, '/f/kube.node.list');
+    await go(fixture, '/');
+    expect(url()).toBe('/');
+    expect(menuShown(fixture)).toBe(KUBE);
+    expect(areaLink(fixture, KUBE)?.classList).toContain('shown');
+    expect(areaLink(fixture, KUBE)?.getAttribute('aria-current')).toBeNull();
+    expect(homeSign(fixture)?.getAttribute('aria-current')).toBe('page');
+
+    await click(fixture, find(fixture, 'keel-product-head .pick'));
+    const navigate = jest.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    await click(fixture, popupItem('[data-choice="c2"]'));
+    expect(navigate).toHaveBeenCalledWith('/f/kube.node.list?cluster=c2');
+  });
+
+  it('opens a found entry with the remembered choice', async () => {
+    const boot = clusterBoot(SWITCHER);
+    remember(boot, 'c2');
+    const { fixture } = await render();
+    await go(fixture, '/f/hosting.site.list');
+    await type(fixture, 'pods');
+    await click(fixture, hit(fixture, 'kube.pod.list'));
+    expect(url()).toBe('/f/kube.pod.list?cluster=c2');
+    expect(find(fixture, 'keel-menu-hits')).toBeNull();
+  });
+
+  it('leads a found entry to the list of all without any choice', async () => {
+    const { fixture } = await render([]);
+    await go(fixture, '/f/hosting.site.list');
+    await type(fixture, 'pods');
+    await click(fixture, hit(fixture, 'kube.pod.list'));
+    expect(url()).toBe('/f/kube.cluster.list');
   });
 
   it('keeps "All clusters" in the tab of the product and opens the first scoped entry from it', async () => {
@@ -349,15 +453,6 @@ describe('the menu of a product', () => {
     expect(tabIds()).toEqual(['/kube/resources']);
   });
 
-  it('keeps the general menu when another item is clicked over a product screen', async () => {
-    const { fixture } = await render();
-    await go(fixture, '/f/kube.node.list');
-    await click(fixture, find(fixture, 'keel-product-head .back'));
-    jest.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
-    await click(fixture, link(fixture, 'hosting.site.list'));
-    expect(find(fixture, 'keel-product-head')).toBeNull();
-  });
-
   it('draws only the links the boot names', async () => {
     const { fixture } = await render(CLUSTERS, {
       label: 'kube.menu.cluster',
@@ -370,18 +465,6 @@ describe('the menu of a product', () => {
     expect(popupItem('[data-link="all"]')?.textContent?.trim()).toBe('All clusters');
     expect(popupItem('[data-link="edit"]')).toBeNull();
     expect(popupItem('[data-link="create"]')).toBeNull();
-  });
-
-  it('shows the general menu on "All sections" until the next navigation', async () => {
-    const { fixture } = await render();
-    await go(fixture, '/f/kube.node.list');
-    await click(fixture, find(fixture, 'keel-product-head .back'));
-    expect(find(fixture, 'keel-product-head')).toBeNull();
-    expect(link(fixture, 'hosting.site.list')).not.toBeNull();
-    expect(TestBed.inject(Router).url).toBe('/f/kube.node.list?cluster=c1');
-
-    await go(fixture, '/f/kube.pod.list');
-    expect(find(fixture, 'keel-product-head')).not.toBeNull();
   });
 
   it('keeps every branch closed outside them, and one open at most', async () => {
@@ -462,7 +545,7 @@ describe('the menu of a product', () => {
       errorEnvelope({ code: 'not_found', key: 'keel.error.function_not_found' }),
     );
     await go(fixture, '/f/hosting.site.list');
-    await click(fixture, link(fixture, 'kube.node.list'));
+    await click(fixture, areaLink(fixture, KUBE));
     expect(TestBed.inject(Router).url).toBe('/f/kube.cluster.list');
   });
 
@@ -472,7 +555,7 @@ describe('the menu of a product', () => {
     const { fixture, client } = await render();
     holdOptions(client, NEVER);
     await go(fixture, '/f/hosting.site.list');
-    await click(fixture, link(fixture, 'kube.node.list'));
+    await click(fixture, areaLink(fixture, KUBE));
     expect(TestBed.inject(Router).url).toBe('/f/kube.node.list?cluster=c2');
   });
 
@@ -481,7 +564,7 @@ describe('the menu of a product', () => {
     const slow = new Subject<Envelope<unknown>>();
     holdOptions(client, slow);
     await go(fixture, '/f/hosting.site.list');
-    await click(fixture, link(fixture, 'kube.node.list'));
+    await click(fixture, areaLink(fixture, KUBE));
     await go(fixture, '/f/dns.zone.list');
     slow.next(okEnvelope({ data: CLUSTERS, more: false }));
     await settle(fixture);
@@ -498,27 +581,25 @@ describe('the menu of a product', () => {
     jest.spyOn(client, 'boot').mockReturnValue(of({ body: other, etag: '"other"' }));
     await TestBed.inject(KeelBoot).refresh();
     await settle(fixture);
-    await click(fixture, link(fixture, 'kube.node.list'));
+    await click(fixture, areaLink(fixture, KUBE));
     expect(TestBed.inject(Router).url).toBe('/f/kube.node.list?cluster=c1');
     expect(remembered(boot)).toBe('c2');
   });
 
-  it('forgets the search of the menu when another menu is shown', async () => {
+  it('forgets the search of the menu when another area is shown', async () => {
     const { fixture } = await render();
+    await go(fixture, '/f/kube.node.list');
+    await type(fixture, 'pods');
+    expect(find(fixture, 'keel-menu-hits')).not.toBeNull();
     await go(fixture, '/f/hosting.site.list');
-    const sidebar = fixture.debugElement.query(By.directive(PhxSidebarComponent))
-      .componentInstance as PhxSidebarComponent;
-    sidebar.query.set('kube');
-    await settle(fixture);
-    await click(fixture, link(fixture, 'kube.node.list'));
-    expect(find(fixture, 'keel-product-head')).not.toBeNull();
-    expect(sidebar.query()).toBe('');
+    expect(find(fixture, 'keel-menu-hits')).toBeNull();
+    expect(searchField(fixture).value).toBe('');
   });
 
   it('has no second choice without a value of the first', async () => {
     const { fixture } = await render([], NARROWED);
     await go(fixture, '/f/hosting.site.list');
-    await click(fixture, link(fixture, 'kube.node.list'));
+    await click(fixture, areaLink(fixture, KUBE));
     expect(find(fixture, 'keel-product-head')).not.toBeNull();
     expect(narrowButton(fixture)).toBeNull();
   });

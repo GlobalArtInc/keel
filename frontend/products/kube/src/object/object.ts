@@ -36,6 +36,8 @@ export const OBJECT_KEYS = {
   allEventsLabel: `${VIEW}.allEventsLabel`,
   containers: `${VIEW}.containers`,
   ports: `${VIEW}.ports`,
+  forward: `${VIEW}.forward.title`,
+  forwardNote: `${VIEW}.forward.note`,
   keys: `${VIEW}.keys`,
   kindIn: `${VIEW}.kindIn`,
   rules: `${VIEW}.rules`,

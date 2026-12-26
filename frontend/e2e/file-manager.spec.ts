@@ -1,5 +1,6 @@
 import { E2E_SCRIPT, expect, keelTest } from '@globalart/keel/testing/playwright';
 import type { Locator, Page } from '@playwright/test';
+import { areaLink, menuItem, openArea } from './system-menu';
 
 const TAG = '@panel';
 const HOSTING_USER_VARIABLE = 'KEEL_E2E_HOSTING_USER';
@@ -41,7 +42,8 @@ keelTest.describe('the file manager', { tag: TAG }, () => {
     'alice uploads, renames, downloads and deletes a file in the home of her hosting user',
     async ({ page, keel }) => {
       await keel.asUser();
-      await page.locator('phx-sidebar').getByRole('link', { name: 'Files' }).click();
+      await openArea(areaLink(page, 'panel'));
+      await menuItem(page, 'hosting.file-manager').click();
       await expect(page).toHaveURL(/\/f\/hosting\.file-manager$/);
       await view(page).locator('phx-select').getByRole('combobox').click();
       await page.getByRole('option', { name: hostingUser(), exact: true }).click();

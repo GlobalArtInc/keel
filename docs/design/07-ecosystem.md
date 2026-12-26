@@ -1645,8 +1645,8 @@ zones raises one warning:
 A sync that succeeds after one that failed clears `error` and `error_params`, so an `error` without
 `failed_at` is the check's.
 
-The menu group `dns` reads as one section: the section `dns/zones` is the single sidebar item
-"DNS" (icon `network`, order 45) with a menu of its own, whose entries are `dns/zones/list`, which
+The menu group `dns` reads as one section: the section `dns/zones` is the area "DNS" of the menu
+(icon `network`), whose entries are `dns/zones/list`, which
 opens `dns.zone.browse`, `dns/zones/templates`, `dns/zones/secondary` (`dns.secondary.list`),
 `dns/zones/report` and `dns/zones/nameservers`, the form `dns.settings.edit` under the label
 "Name servers". A user and a reseller see Zones, Templates and Report. The Zones list carries the

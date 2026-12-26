@@ -9,7 +9,7 @@ import { SCREEN_PATH } from '@globalart/keel/renderer';
 import type { PhxIconName } from '@globalart/phoenix-ui';
 import { isRecord } from '../workspace/state';
 import { NARROW_DEFAULT, parseNarrow, type NarrowView } from './product-narrow';
-import { itemLeaves, leavesOf, menuEntries, sectionOf, type MenuEntry } from './sidebar';
+import { leavesOf, menuEntries, sectionOf, type MenuEntry } from './sidebar';
 
 export const MEMORY_VERSION = 1;
 export const EDIT_PARAM = 'id';
@@ -60,7 +60,7 @@ export interface SwitcherView {
 }
 
 export interface ProductView {
-  path: string;
+  id: string;
   name: string;
   icon: PhxIconName | null;
   highlighted: string | null;
@@ -111,44 +111,6 @@ function queryPair(param: string, value: string): string {
 export function ownSectionOf(menu: readonly BootMenuGroup[], func: string): BootMenuItem | null {
   const section = sectionOf(menu, func);
   return section?.own_menu === true ? section : null;
-}
-
-export function shownSection(
-  menu: readonly BootMenuGroup[],
-  trail: readonly string[],
-): BootMenuItem | null {
-  for (const func of trail) {
-    const section = ownSectionOf(menu, func);
-    if (section !== null) {
-      return section;
-    }
-  }
-  const [active] = trail;
-  if (active === undefined) {
-    return null;
-  }
-  const [product] = active.split('.');
-  return (
-    menu
-      .filter((group) => group.product === product)
-      .flatMap((group) => group.items)
-      .find((item) => item.own_menu === true) ?? null
-  );
-}
-
-export function highlightedFunc(section: BootMenuItem, trail: readonly string[]): string | null {
-  const funcs = new Set(itemLeaves(section.children ?? []).map((leaf) => leaf.func));
-  const all = section.switcher?.all?.func;
-  const found = trail.find((func) => funcs.has(func) || func === all);
-  return found !== undefined && funcs.has(found) ? found : null;
-}
-
-export function branchOf(section: BootMenuItem, func: string): BootMenuItem | null {
-  return (
-    (section.children ?? []).find((child) =>
-      itemLeaves(child.children ?? []).some((leaf) => leaf.func === func),
-    ) ?? null
-  );
 }
 
 function isAbsent(path: string, absent: readonly string[]): boolean {

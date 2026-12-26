@@ -133,8 +133,6 @@ fn init(r: &mut Registrar) -> Result<()> {
         .permission("keel.principal.read", &[Level::User, Level::Reseller])
         .permission("keel.principal.manage", &[Level::User, Level::Reseller])
         .section(MenuSection::new("access/users", "keel.menu.access", "key").order(10))
-        .section(MenuSection::new("monitor/tasks", "keel.menu.tasks", "list-checks").order(20))
-        .section(MenuSection::new("monitor/logs", "keel.menu.logs", "history").order(30))
         .section(
             MenuSection::new(
                 "system/settings",
@@ -172,13 +170,13 @@ fn init(r: &mut Registrar) -> Result<()> {
         .menu(
             MenuNode::new(health::MENU_PATH, DOCTOR_RUN)
                 .icon(health::MENU_ICON)
-                .order(40)
+                .order(30)
                 .label("keel.doctor.run.title"),
         )
         .menu(
             MenuNode::new(health::LOGS_MENU_PATH, health::LOGS_STREAM)
                 .icon(health::LOGS_MENU_ICON)
-                .order(20)
+                .order(70)
                 .label("keel.menu.server_log"),
         )
         .i18n("en", include_str!("../../i18n/en.json"))
@@ -221,8 +219,6 @@ mod tests {
             sections,
             [
                 ("access/users", 10),
-                ("monitor/tasks", 20),
-                ("monitor/logs", 30),
                 ("system/settings", 10),
                 ("system/install", 30)
             ]

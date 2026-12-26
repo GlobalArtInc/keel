@@ -1283,6 +1283,10 @@
         "containers": "Containers",
         "editCluster": "Edit the cluster",
         "empty": "There is nothing more to show about this object",
+        "forward": {
+          "note": "Needs kubectl and your own access to the cluster. The service answers at localhost while the command runs.",
+          "title": "Open on your computer"
+        },
         "init": "Runs before the others",
         "keys": "Keys",
         "kindIn": "{kind} in {namespace}",

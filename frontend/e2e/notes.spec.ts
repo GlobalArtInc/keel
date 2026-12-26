@@ -1,5 +1,6 @@
 import { expect, keelTest } from '@globalart/keel/testing/playwright';
 import type { Locator, Page } from '@playwright/test';
+import { areaLink, openArea } from './system-menu';
 
 const NOTE_LIST = '/f/note.list';
 const NOTE_EDIT = '/f/note.edit';
@@ -192,6 +193,7 @@ keelTest.describe('notes', () => {
 
   keelTest('the import wizard refuses a long line and imports three', async ({ page, keel }) => {
     await keel.asUser();
+    await openArea(areaLink(page, 'demo'));
     await page
       .locator('keel-layout phx-sidebar-item[data-func="note.list"]')
       .getByRole('link')

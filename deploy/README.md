@@ -556,11 +556,11 @@ MariaDB.
 The file manager, under "Files" of the panel group, works in the home of a hosting user as that
 user: every operation runs through `keel agent-home` under the user's uid, and uploads and
 downloads pass through `/var/lib/keel-panel-transfer`, the root `transfer`, which only `keel`
-may enter. The configuration editor, under "Site configuration" and for administrators only, adds
+may enter. The configuration editor, "Config files" under Server and for administrators only, adds
 lines to a site's server block and pool: listed nginx directives without files, sockets or names,
 `location` and `if` blocks two deep, and process-manager and `php_value` lines; a save is
 checked with `nginx -t` or `php-fpm -t` before it is stored, and a refused check shows its
-output on the field. The screen "Services" of the panel group lists the units of the policy's
+output on the field. The screen "Services" under Server lists the units of the policy's
 `services` with their state, memory and start and lets an administrator start, stop, restart and
 reload them; a failed unit raises `hosting.service.down`. `hack/panel-vm.sh files`,
 `hack/panel-vm.sh config` and `hack/panel-vm.sh services` prove the three on a machine.

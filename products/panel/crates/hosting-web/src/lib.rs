@@ -84,10 +84,10 @@ fn init(r: &mut Registrar) -> Result<()> {
         .view(
             config::VIEW,
             ViewSpec::new(Level::Admin).menu(
-                MenuNode::new("panel/server/config", config::VIEW)
+                MenuNode::new("monitor/config", config::VIEW)
                     .label("hosting.site.config-editor.title")
                     .icon("file-code")
-                    .order(20),
+                    .order(80),
             ),
         )
         .permission("hosting.site.read", &[Level::User, Level::Reseller])

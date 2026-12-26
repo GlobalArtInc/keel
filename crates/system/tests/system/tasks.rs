@@ -1337,7 +1337,7 @@ async fn the_task_descriptors_match_their_snapshots_and_the_menu_carries_the_nod
     let node = crate::menu::node(&boot, keel_system::tasks::MENU_PATH)
         .unwrap_or_else(|| panic!("no tasks node in {}", boot["menu"]));
     assert_eq!(node["func"], json!("task.list"));
-    assert_eq!(node["label"], json!("task.menu.queue"));
+    assert_eq!(node["label"], json!("task.list.title"));
     assert_eq!(node["kind"], json!("list"));
     let guest = http.get(Who::Guest, "/api/v1/boot").await;
     assert!(

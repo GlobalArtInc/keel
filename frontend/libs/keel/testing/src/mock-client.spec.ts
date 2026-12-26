@@ -146,7 +146,7 @@ describe('KeelMockClient', () => {
     const i18n = TestBed.inject(KeelI18n);
     await i18n.load('en');
     expect(i18n.t('note.list.title')).toBe('Notes');
-    expect(i18n.t('menu.system')).toBe('System');
+    expect(i18n.t('menu.system')).toBe('Settings');
     expect(() => client.call('note.list')).toThrow('no canned answer for note.list');
   });
 

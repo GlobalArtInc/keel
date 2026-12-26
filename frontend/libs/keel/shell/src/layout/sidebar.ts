@@ -2,7 +2,6 @@ import { PRIMARY_OUTLET, type UrlTree } from '@angular/router';
 import { isIconName } from '@globalart/keel/forms';
 import {
   lookup,
-  type Boot,
   type BootBrand,
   type BootMenuGroup,
   type BootMenuItem,
@@ -29,12 +28,6 @@ export interface MenuEntry {
 
 export interface Nested<T> {
   tabs: readonly T[];
-}
-
-export interface SidebarGroup {
-  id: string;
-  label: string;
-  items: MenuEntry[];
 }
 
 export interface BrandView {
@@ -84,25 +77,6 @@ export function sectionOf(menu: readonly BootMenuGroup[], func: string): BootMen
   );
 }
 
-export function sectionEntryOf(
-  groups: readonly SidebarGroup[],
-  func: string | null,
-): MenuEntry | null {
-  if (func === null) {
-    return null;
-  }
-  return (
-    groups
-      .flatMap((group) => group.items)
-      .find((entry) =>
-        ownsFunc(
-          entry.tabs.flatMap((tab) => leavesOf(tab)),
-          func,
-        ),
-      ) ?? null
-  );
-}
-
 export function screenFunc(tree: UrlTree): string | null {
   const segments =
     tree.root.children[PRIMARY_OUTLET]?.segments.map((segment) => segment.path) ?? [];
@@ -118,73 +92,9 @@ export function platformGroups(menu: readonly BootMenuGroup[]): BootMenuGroup[] 
   return menu.filter((group) => group.product === null || group.product === undefined);
 }
 
-export const MAIN_GROUP = 'main';
 export const MONITOR_GROUP = 'monitor';
 export const SYSTEM_GROUP = 'system';
 export const ACCESS_GROUP = 'access';
-
-function ordered(items: readonly BootMenuItem[]): BootMenuItem[] {
-  return items
-    .map((item, index) => ({ item, index }))
-    .sort((a, b) => (a.item.order ?? 0) - (b.item.order ?? 0) || a.index - b.index)
-    .map(({ item }) => item);
-}
-
-function mainItems(boot: Boot): BootMenuItem[] {
-  return boot.products.flatMap((product) =>
-    productGroups(boot.menu, product.id).flatMap((group) => group.items),
-  );
-}
-
-function platformItems(menu: readonly BootMenuGroup[], ids: readonly string[]): BootMenuItem[] {
-  return ids.flatMap((id) =>
-    platformGroups(menu)
-      .filter((group) => group.id === id)
-      .flatMap((group) => group.items),
-  );
-}
-
-function otherPlatformGroups(menu: readonly BootMenuGroup[]): BootMenuGroup[] {
-  const known = [ACCESS_GROUP, MONITOR_GROUP, SYSTEM_GROUP];
-  return platformGroups(menu).filter((group) => !known.includes(group.id));
-}
-
-function groupLabel(
-  menu: readonly BootMenuGroup[],
-  ids: readonly string[],
-  label: Translate,
-): string {
-  const group = ids
-    .map((id) => platformGroups(menu).find((candidate) => candidate.id === id))
-    .find((candidate) => candidate !== undefined);
-  return group === undefined ? '' : label(group.label);
-}
-
-export function sidebarOf(boot: Boot, label: Translate): SidebarGroup[] {
-  const system = [ACCESS_GROUP, SYSTEM_GROUP];
-  const trailing = otherPlatformGroups(boot.menu);
-  const groups: SidebarGroup[] = [
-    {
-      id: MAIN_GROUP,
-      label: label(boot.brand.name),
-      items: menuEntries(ordered(mainItems(boot)), label),
-    },
-    {
-      id: MONITOR_GROUP,
-      label: groupLabel(boot.menu, [MONITOR_GROUP], label),
-      items: menuEntries(platformItems(boot.menu, [MONITOR_GROUP]), label),
-    },
-    {
-      id: SYSTEM_GROUP,
-      label: groupLabel(boot.menu, [SYSTEM_GROUP, ACCESS_GROUP], label),
-      items: menuEntries(
-        [...platformItems(boot.menu, system), ...trailing.flatMap((group) => group.items)],
-        label,
-      ),
-    },
-  ];
-  return groups.filter((group) => group.items.length > 0);
-}
 
 export function brandOf(brand: BootBrand, label: Translate): BrandView {
   const name = label(brand.name);

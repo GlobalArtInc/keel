@@ -5,12 +5,10 @@ import {
   PhxDropdownItemComponent,
   PhxDropdownTriggerDirective,
   PhxIconComponent,
-  type PhxIconName,
 } from '@globalart/phoenix-ui';
 import type { SwitcherLink, SwitcherView } from './product-menu';
 import { KeelProductNarrowComponent } from './product-narrow.component';
 
-export const MENU_ALL_KEY = 'keel.shell.menu.all';
 export const MENU_NONE_KEY = 'keel.shell.menu.none';
 
 const POPUP_MAX_WIDTH = 320;
@@ -27,22 +25,6 @@ const OPENING_KEYS: readonly string[] = ['ArrowDown', 'ArrowUp'];
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <button
-      type="button"
-      class="back"
-      data-phx-sidebar-item
-      [title]="allLabel()"
-      (click)="back.emit($event.detail === 0)"
-    >
-      <phx-icon name="arrow-left" />
-      <span class="text">{{ allLabel() }}</span>
-    </button>
-    <div class="name" [title]="name()">
-      @if (icon(); as icon) {
-        <phx-icon [name]="icon" />
-      }
-      <span class="text">{{ name() }}</span>
-    </div>
     @if (switcher(); as switcher) {
       <button
         type="button"
@@ -106,8 +88,6 @@ const OPENING_KEYS: readonly string[] = ['ArrowDown', 'ArrowUp'];
       flex-direction: column;
       min-width: 0;
     }
-    .back,
-    .name,
     .pick {
       display: flex;
       flex-shrink: 0;
@@ -115,40 +95,19 @@ const OPENING_KEYS: readonly string[] = ['ArrowDown', 'ArrowUp'];
       align-items: center;
       min-width: 0;
       height: 32px;
-      padding: 0 10px;
-      font: var(--phx-text-14);
-      color: inherit;
-    }
-    .back {
-      color: var(--phx-ink-muted);
-      cursor: pointer;
-      border-radius: var(--phx-radius-full);
-      outline: none;
-    }
-    .back:hover,
-    .back:focus-visible {
-      background-color: var(--phx-surface);
-    }
-    .back:focus-visible,
-    .pick:focus-visible {
-      outline: var(--phx-focus-ring);
-      outline-offset: -2px;
-    }
-    .name {
-      margin: 4px 0;
-      font: var(--phx-heading-14);
-    }
-    .name phx-icon {
-      color: var(--phx-accent);
-    }
-    .pick {
       padding: 0 8px 0 10px;
       margin-bottom: 8px;
+      font: var(--phx-text-14);
+      color: inherit;
       cursor: pointer;
       background-color: var(--phx-surface);
       border: 1px solid var(--phx-line-strong);
       border-radius: var(--phx-radius-medium);
       outline: none;
+    }
+    .pick:focus-visible {
+      outline: var(--phx-focus-ring);
+      outline-offset: -2px;
     }
     phx-icon {
       flex-shrink: 0;
@@ -211,23 +170,16 @@ const OPENING_KEYS: readonly string[] = ['ArrowDown', 'ArrowUp'];
 export class KeelProductHeadComponent {
   private readonly i18n = inject(KeelI18n);
 
-  readonly name = input.required<string>();
-  readonly icon = input<PhxIconName | null>(null);
-  readonly switcher = input<SwitcherView | null>(null);
-  readonly back = output<boolean>();
+  readonly switcher = input.required<SwitcherView>();
   readonly listed = output<void>();
   readonly choose = output<string>();
   readonly follow = output<SwitcherLink>();
   readonly narrowTo = output<string>();
 
   protected readonly popupWidth = POPUP_MAX_WIDTH;
-  protected readonly allLabel = computed(() => this.i18n.t(MENU_ALL_KEY));
   protected readonly noneLabel = computed(() => this.i18n.t(MENU_NONE_KEY));
   protected readonly pickName = computed(() => {
     const switcher = this.switcher();
-    if (switcher === null) {
-      return '';
-    }
     return switcher.chosen === null
       ? switcher.label
       : `${switcher.label}: ${switcher.chosen.label}`;

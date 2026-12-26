@@ -477,11 +477,9 @@
       "menu": {
         "access": "Access",
         "install": "Installation",
-        "logs": "Logs",
         "principals": "Users",
         "server_log": "Server log",
-        "settings": "Settings",
-        "tasks": "Tasks",
+        "settings": "General",
         "users": "Users"
       },
       "name": "Name",
@@ -646,6 +644,11 @@
           "banner": "You are acting as {login}",
           "exit": "Return to your own session"
         },
+        "areas": {
+          "account": "Account",
+          "label": "Sections",
+          "problems": "Open problems: {count}"
+        },
         "boot_failed": "The installation did not answer; reload the page",
         "callback": {
           "back": "Back to sign in",
@@ -713,7 +716,7 @@
         },
         "logout": "Log out",
         "menu": {
-          "all": "All sections",
+          "found": "Search results",
           "narrow_all": "All, system too",
           "narrow_chosen": "{count} chosen",
           "narrow_chosen_of": "{count} of {total} chosen",
@@ -962,8 +965,8 @@
     },
     "menu": {
       "access": "Access",
-      "monitor": "Monitoring",
-      "system": "System",
+      "monitor": "Server",
+      "system": "Settings",
       "demo": "Demo",
       "dns": "DNS",
       "kube": "Kubernetes",
@@ -1113,7 +1116,7 @@
         "not_running": "The audit worker is not running"
       },
       "list": {
-        "title": "Audit trail"
+        "title": "Audit log"
       },
       "status": {
         "committed": "Done",
@@ -3948,6 +3951,10 @@
           "containers": "Containers",
           "editCluster": "Edit the cluster",
           "empty": "There is nothing more to show about this object",
+          "forward": {
+            "note": "Needs kubectl and your own access to the cluster. The service answers at localhost while the command runs.",
+            "title": "Open on your computer"
+          },
           "init": "Runs before the others",
           "keys": "Keys",
           "kindIn": "{kind} in {namespace}",
@@ -5392,7 +5399,7 @@
       },
       "menu": {
         "brand": "Brand by host",
-        "general": "General"
+        "general": "Parameters"
       },
       "pref": {
         "key": "Preference",
@@ -5936,9 +5943,6 @@
         },
         "list": {
           "title": "Services"
-        },
-        "menu": {
-          "server": "Server"
         },
         "software": {
           "title": "Server software"
@@ -6724,7 +6728,7 @@
           "server": "Server block",
           "serverHint": "Directives placed inside the server block of {domain}; nginx -t checks them before they are kept",
           "site": "Site",
-          "title": "Site configuration"
+          "title": "Config files"
         },
         "config": {
           "error": {
@@ -7260,9 +7264,6 @@
       "id": "Task",
       "list": {
         "title": "Tasks"
-      },
-      "menu": {
-        "queue": "Queue"
       },
       "state": {
         "cancelled": "Cancelled",

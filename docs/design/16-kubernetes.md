@@ -1023,7 +1023,7 @@ Reading the YAML of a workload takes `kube.workload.edit`, not `.read`: the text
 `env`, which the workload page does not show. `kube.object.yaml` takes `kube.object.edit` for the
 same reason.
 
-The general menu has one item, Kubernetes, which opens a menu of its own
+Kubernetes is an area of the menu
 ([05-modules.md](05-modules.md)). On top of it stands the choice of the cluster, with the links to all
 clusters, to editing the chosen one and to connecting one, and the choice of the namespaces to show
 out of `kube.namespace.options`; the list of clusters has no entry of its own. The entries are Overview, Nodes, Namespaces, Events

@@ -1176,6 +1176,7 @@ impl Initialised {
         for group in &PLATFORM_GROUPS {
             freezer.group(PLATFORM, None, group);
         }
+        freezer.groups.sort_by_key(|group| group.order);
         freezer.references();
         freezer.components(&self.graph);
         freezer.tasks();
@@ -1558,9 +1559,7 @@ impl Freezer {
                 }),
             }
         }
-        let mut groups: Vec<&keel_sdk::MenuGroup> = bundle.menu.iter().collect();
-        groups.sort_by_key(|group| group.order);
-        for group in groups {
+        for group in bundle.menu {
             self.group(&owner, Some(bundle.id), group);
         }
         let mut assets = BTreeSet::new();
@@ -1596,6 +1595,7 @@ impl Freezer {
             id: group.id.to_owned(),
             label: group.label.to_owned(),
             icon: group.icon.to_owned(),
+            order: group.order,
             product: product.map(str::to_owned),
         });
     }
@@ -3897,8 +3897,8 @@ mod tests {
     };
 
     #[test]
-    fn groups_follow_the_products_in_composition_order_and_their_own_order_with_the_platform_last()
-    {
+    fn groups_follow_their_order_across_the_products_whatever_the_composition_with_the_platform_last()
+     {
         let frozen = freeze(&[], &[&ORDERED_BUNDLE, &BASE_BUNDLE]).unwrap();
         let ids: Vec<&str> = frozen
             .registry()
@@ -3908,7 +3908,7 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            ["early", "late", "base", "access", "monitor", "system"]
+            ["early", "base", "late", "access", "monitor", "system"]
         );
         assert_eq!(frozen.registry().product_ids(), ["ordered", "base"]);
         assert_eq!(frozen.graph().ids(), ["keel", "base"]);

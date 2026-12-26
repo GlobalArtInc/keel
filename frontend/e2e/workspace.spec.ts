@@ -1,6 +1,7 @@
 import type { Id } from '@globalart/keel/meta';
 import { expect, keelTest } from '@globalart/keel/testing/playwright';
 import type { Locator, Page } from '@playwright/test';
+import { areaLink } from './system-menu';
 
 interface ZoneRow {
   id: Id;
@@ -58,6 +59,7 @@ async function openRecords(page: Page, zone: string): Promise<void> {
 
 async function openAnother(page: Page): Promise<void> {
   await page.mouse.move(NARROW.width / 2, NARROW.height / 2);
+  await areaLink(page, 'dns/zones').hover();
   await dnsItem(page).hover();
   await dnsItem(page).getByRole('button', { name: OPEN_NEW }).click();
 }

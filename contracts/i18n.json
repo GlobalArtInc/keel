@@ -23,7 +23,15 @@
         "crates/system/i18n/webhooks": ["webhook"],
         "products/import/i18n": ["import"]
       },
-      "retired": ["license", "keel.shell.about.edition", "keel.component.column.needs"]
+      "retired": [
+        "license",
+        "keel.shell.about.edition",
+        "keel.component.column.needs",
+        "keel.menu.logs",
+        "keel.menu.tasks",
+        "keel.shell.menu.all",
+        "task.menu.queue"
+      ]
     },
     {
       "name": "keel-demo",
@@ -91,7 +99,7 @@
         "products/panel/crates/hosting-ssl/i18n": ["hosting.certificate"],
         "products/panel/crates/dns-peer/i18n": ["dns_peer"]
       },
-      "retired": ["import.plan.dns_off"]
+      "retired": ["import.plan.dns_off", "hosting.service.menu.server"]
     }
   ]
 }
