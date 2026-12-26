@@ -664,9 +664,10 @@ only for what it shows, and their labels are `keel.log.*`, `keel.diff.*` and `ke
   is how the host says that it is connecting again. An ended log has nothing to pause. It asks for
   nothing: a chosen period leaves as the `period` output and the host answers with a new `lines`.
   Lines are gathered and drawn once per frame, the last 10 000 are kept, one line is kept up to
-  8 000 characters, ANSI and other control sequences are removed, invisible and direction-changing
+  16 384 characters, ANSI and other control sequences are removed, invisible and direction-changing
   characters are spelled out (`<U+202E>`), and only the rows around the visible ones are in the
-  document. Download and Copy give what is shown, cut lines marked as such.
+  document. Download and Copy give what is shown, cut lines marked as such. `levels` names the
+  choices of the level filter, `all`, `warn` and `error` unless the host asks for others.
 - `keel-diff` takes `before`, `after`, `language` (`yaml` is coloured, anything else is plain),
   `marks` of `{ line, tone, text }` against the lines of `after`, and `mode`, `whole` or `changes`
   with three lines around each. `reveal(line)` scrolls to a line, opening the whole file when the

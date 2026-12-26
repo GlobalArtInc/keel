@@ -325,12 +325,16 @@ impl Logs {
     }
 
     fn last_line(&mut self) -> Option<LogLine> {
-        for (line, stream) in [
+        for (unfinished, stream) in [
             (&mut self.stdout, LogStream::Stdout),
             (&mut self.stderr, LogStream::Stderr),
         ] {
-            if !line.bytes.is_empty() {
-                let line = line.finish(stream, false);
+            if !unfinished.bytes.is_empty() {
+                let line = unfinished.finish(stream, true);
+                unfinished.bytes.clear();
+                if line.text.is_empty() {
+                    continue;
+                }
                 return Some(if self.shape.tty {
                     without_return(line)
                 } else {

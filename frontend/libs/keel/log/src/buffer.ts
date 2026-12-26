@@ -1,7 +1,7 @@
 import type { KeelLogFilter, KeelLogLevel, KeelLogLine } from './log.types';
 
 export const KEEL_LOG_LIMIT = 10_000;
-export const KEEL_LOG_LINE_LIMIT = 8_000;
+export const KEEL_LOG_LINE_LIMIT = 16_384;
 
 const SOURCE_LIMIT = 64;
 const RAW_FACTOR = 4;

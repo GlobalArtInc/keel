@@ -105,6 +105,7 @@ export class KeelLogComponent {
   readonly label = input<string | null>(null);
   readonly fileName = input('log.txt');
   readonly height = input(480);
+  readonly levels = input<readonly KeelLogFilter[]>(FILTERS);
 
   readonly period = output<KeelLogPeriod>();
   readonly retry = output<void>();
@@ -304,7 +305,7 @@ export class KeelLogComponent {
     PERIODS.map((value) => ({ value, label: this.i18n.t(`keel.log.period.${value}`) })),
   );
   protected readonly filters = computed<PhxSwitcherOption<KeelLogFilter>[]>(() =>
-    FILTERS.map((value) => ({ value, label: this.i18n.t(`keel.log.level.${value}`) })),
+    this.levels().map((value) => ({ value, label: this.i18n.t(`keel.log.level.${value}`) })),
   );
   protected readonly stateText = computed(() =>
     this.i18n.t(

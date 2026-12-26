@@ -7,10 +7,12 @@ mod create;
 mod entity;
 mod image;
 mod jobs;
+mod logs;
 mod network;
 mod offers;
 mod operation;
 mod ops;
+mod page;
 mod poll;
 mod read;
 mod registry;
@@ -66,6 +68,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .attach(move |ctx| async move { opening.attach(&ctx) })
         .function(container::list())
         .function(create::create())
+        .function(page::get())
         .function(image::list())
         .function(volume::list())
         .function(network::list())
@@ -132,5 +135,6 @@ fn init(r: &mut Registrar) -> Result<()> {
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
         .start(move |ctx| async move { started.attach(&ctx) });
+    logs::register(r);
     Ok(())
 }

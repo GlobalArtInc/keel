@@ -670,12 +670,12 @@ function mountOf(row: VolumeRow): Mount {
     .rows {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 14px;
       min-width: 0;
     }
     .row {
       display: grid;
-      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
       gap: 8px;
       align-items: start;
     }

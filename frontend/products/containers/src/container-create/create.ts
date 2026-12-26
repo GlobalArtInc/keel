@@ -67,7 +67,7 @@ export const KEYS = {
   volumeTarget: `${SCREEN}.label.volume_target`,
   volumeReadOnly: `${SCREEN}.label.volume_read_only`,
   removeVolume: `${SCREEN}.label.remove_volume`,
-  readOnly: `${FIELD}.volumes.readOnly`,
+  readOnly: `${FIELD}.column.readOnly`,
   addVolume: `${SCREEN}.add_volume`,
   volumesUnlisted: `${SCREEN}.volumes_unlisted`,
   memory: `${SCREEN}.memory`,

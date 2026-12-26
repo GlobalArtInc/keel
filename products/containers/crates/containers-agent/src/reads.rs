@@ -5,6 +5,7 @@ use keel_containers_rules::gate::{self, EngineOperation, Operation as Wanted};
 use keel_containers_rules::images::label_is_open;
 use keel_containers_rules::kind::{Kind, Reason};
 use keel_containers_rules::names::{AdoptedName, ContainerId, Digest, ImageRef, OperationId};
+use keel_containers_rules::ports::Published;
 use keel_containers_rules::spec::RecordedSpec;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -108,6 +109,7 @@ pub struct Detail {
     pub previous: Option<RecordedSpec>,
     pub files: Vec<FileView>,
     pub mounts: Vec<MountView>,
+    pub published: Vec<Published>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -317,9 +319,9 @@ impl Server {
         self.may_read(&look, container, Wanted::Get)?;
         let recorded = look.recorded(&container.seen.id);
         let files = recorded.map(|(_, made)| made.files.as_slice());
-        let mounts = match container.seen.verdict.kind {
-            Kind::Violator => Vec::new(),
-            Kind::Own | Kind::Foreign => self.mounts(&container.inspect.raw),
+        let published = match (container.seen.verdict.kind, recorded) {
+            (Kind::Own, Some((_, made))) => made.published.clone(),
+            _ => Vec::new(),
         };
         Ok(Detail {
             view: self.view(&look, container),
@@ -328,7 +330,8 @@ impl Server {
                 .and_then(|(entry, _)| entry.container.previous.as_ref())
                 .map(|made| made.spec.clone()),
             files: files.unwrap_or_default().iter().map(file_view).collect(),
-            mounts,
+            mounts: self.mounts(&container.inspect.raw),
+            published,
         })
     }
 

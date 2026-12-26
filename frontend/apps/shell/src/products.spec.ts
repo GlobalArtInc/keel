@@ -31,7 +31,7 @@ describe('the products of the shell application', () => {
       [],
       ['kube.cluster.create', 'kube.workload.get'],
       ['hosting.file-manager', 'hosting.site.config-editor'],
-      ['containers.container.create'],
+      ['containers.container.create', 'containers.container.get'],
     ]);
   });
 

@@ -10,10 +10,11 @@ use crate::busy::{Busy, of_container};
 use crate::create::CREATE;
 use crate::entity::{Reasons, container};
 use crate::offers::{self, Offers};
+use crate::page;
 use crate::text::{notes, on_row, removing, say};
 
 const LIST: &str = "containers.container.list";
-const READ: &str = "containers.container.read";
+pub(crate) const READ: &str = "containers.container.read";
 const SERVERS: &str = "containers.server.options";
 const FOREIGN_NOTE: &str = "containers.container.foreign";
 
@@ -104,7 +105,7 @@ impl ListSource for Containers {
     }
 }
 
-fn note(row: &container::Model, texts: &dyn Texts, lang: &str) -> Option<String> {
+pub(crate) fn note(row: &container::Model, texts: &dyn Texts, lang: &str) -> Option<String> {
     let spoken = |reasons: &Reasons| {
         let told: Vec<String> = reasons
             .0
@@ -137,7 +138,12 @@ pub(crate) fn list() -> FunctionDef {
         .unowned()
         .ui(List::new("containers.container.list.title")
             .search(["name", "image", "project"])
-            .column(Column::new("name", ColumnType::Text).sortable().primary())
+            .column(
+                Column::new("name", ColumnType::Link)
+                    .to(page::GET, [("id", "$id")])
+                    .sortable()
+                    .primary(),
+            )
             .column(
                 Column::new("status", ColumnType::Status)
                     .map([

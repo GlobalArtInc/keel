@@ -152,6 +152,17 @@ describe('keel-log', () => {
     expect(rows()).toEqual(['b', 'c']);
   }));
 
+  it('offers the levels its host asks for and no others', fakeAsync(() => {
+    fixture.componentRef.setInput('levels', ['all', 'error']);
+    source.next([{ text: 'a', level: 'info' }]);
+    render();
+
+    const choices = Array.from(element.querySelectorAll('.levels [role="radio"]'), (button) =>
+      button.textContent?.trim(),
+    );
+    expect(choices).toEqual(['All levels', 'Errors']);
+  }));
+
   it('offers to pause only what goes on and to retry what broke', fakeAsync(() => {
     let asked = 0;
     fixture.componentInstance.retry.subscribe(() => (asked += 1));
@@ -269,7 +280,7 @@ describe('keel-log', () => {
       tick(1000);
     })();
 
-    const cut = `${long.slice(0, KEEL_LOG_LINE_LIMIT)} … the line is cut at 8000 characters\n`;
+    const cut = `${long.slice(0, KEEL_LOG_LINE_LIMIT)} … the line is cut at 16384 characters\n`;
     const texts = await Promise.all(saved.map((blob) => blob.text()));
     expect(texts).toEqual([`2026-12-25T10:00:00.000Z INFO one\n${cut}`, `INFO one\n${cut}`]);
     followed.mockRestore();

@@ -1,4 +1,5 @@
 mod create;
+mod page;
 mod panel;
 mod poll;
 mod registries;
