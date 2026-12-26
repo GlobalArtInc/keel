@@ -12,17 +12,14 @@ use keel::sdk::tokio;
 use keel::sdk::tokio::time::{Instant, timeout};
 use keel_kube_client::ownership::{Owner, Tool};
 use keel_kube_client::status;
-use keel_kube_client::{
-    Client, Error, Kind as WorkloadKind, Name, Object, Outcome, Scope, Workload,
-};
+use keel_kube_client::{Client, Error, Kind as WorkloadKind, Name, Outcome, Scope, Workload};
 
 use crate::api::Clusters;
 use crate::workload;
 use crate::workload_page::{
     self, Doubt, ERROR_GONE, LIMIT, Place, clean, label, opened, owned, within,
 };
-use crate::workload_refusal;
-use crate::workload_yaml::{self, Draft, Edit};
+use crate::workload_yaml::{self, Draft, Edit, Pen};
 
 pub(crate) const RESTART: &str = "kube.workload.restart";
 pub(crate) const SCALE: &str = "kube.workload.scale";
@@ -118,11 +115,10 @@ impl Act {
 
     fn told(&self) -> Map<String, Value> {
         let (key, value) = match self {
-            Self::Restart => return Map::new(),
+            Self::Restart | Self::Yaml(_) => return Map::new(),
             Self::Scale(replicas) => ("to", json!(replicas)),
             Self::DeletePod { pod, .. } => (POD, json!(pod.as_str())),
             Self::Rollback(number) => ("to", json!(number)),
-            Self::Yaml(edit) => ("version", json!(label(&edit.version))),
         };
         Map::from_iter([(key.to_owned(), value)])
     }
@@ -131,26 +127,18 @@ impl Act {
         matches!(self, Self::Scale(_) | Self::Rollback(_) | Self::Yaml(_))
     }
 
-    async fn send(
-        &self,
-        client: &Client,
-        place: &Place,
-        written: Option<&Object>,
-    ) -> Result<(), Error> {
+    async fn send(&self, client: &Client, place: &Place) -> Result<(), Error> {
         let (kind, namespace, name) = (place.kind, &place.namespace, &place.name);
         match self {
             Self::Restart => client.restart(kind, namespace, name).await,
             Self::Scale(replicas) => client.scale(kind, namespace, name, *replicas).await,
             Self::DeletePod { pod, uid } => client.delete_pod(namespace, pod, uid).await,
             Self::Rollback(number) => client.rollback(kind, namespace, name, *number).await,
-            Self::Yaml(_) => match written {
-                Some(object) => client.apply(object).await.map(drop),
-                None => Err(Error::Invalid {
-                    sent: false,
-                    fields: Vec::new(),
-                    text: "the object to write is missing".to_owned(),
-                }),
-            },
+            Self::Yaml(_) => Err(Error::Invalid {
+                sent: false,
+                fields: Vec::new(),
+                text: "the object to write is missing".to_owned(),
+            }),
         }
     }
 }
@@ -485,48 +473,54 @@ impl Desk {
                     .param("name", label(&owner.name)));
             }
         }
-        let written = match (&self.act, draft) {
-            (Act::Yaml(edit), Some(draft)) => {
-                let object = self.compose(&client, edit, draft, until, told).await?;
-                Some(object)
-            }
-            _ => {
-                self.aim(&client, &live, until, told).await?;
-                None
-            }
-        };
+        if let (Act::Yaml(edit), Some(draft)) = (&self.act, &draft) {
+            self.write(&client, edit, draft, until, told).await?;
+            return Ok(client);
+        }
+        self.aim(&client, &live, until, told).await?;
         if !place.stands(&self.db).await? {
             return Err(KeelError::conflict(ERROR_CHANGED));
         }
-        match timeout(ANSWER, self.act.send(&client, place, written.as_ref()))
+        match timeout(ANSWER, self.act.send(&client, place))
             .await
             .unwrap_or(Err(Error::Timeout { sent: true }))
         {
             Ok(()) => Ok(client),
-            Err(error) => Err(written
-                .as_ref()
-                .and_then(|object| workload_refusal::refused(&error, object))
-                .unwrap_or_else(|| self.failed(&error))),
+            Err(error) => Err(self.failed(&error)),
         }
     }
 
-    async fn compose(
+    async fn write(
         &self,
         client: &Client,
         edit: &Edit,
-        draft: Draft,
+        draft: &Draft,
         until: Instant,
         told: &mut Map<String, Value>,
-    ) -> Result<Object> {
+    ) -> Result<()> {
         let place = &self.place;
         let live = within(until, client.get(place.kind, &place.namespace, &place.name))
             .await
             .map_err(|error| self.unread(&error))?;
-        let object = draft.over(&live, &edit.version)?;
-        let (paths, total) = workload_yaml::changed(&live, &object);
+        let sent = draft.over(&live, &edit.version)?;
+        let (paths, total) = workload_yaml::changed(&live, &sent);
         told.insert("fields".to_owned(), json!(paths));
         told.insert("fieldsTotal".to_owned(), json!(total));
-        Ok(object)
+        if !place.stands(&self.db).await? {
+            return Err(KeelError::conflict(ERROR_CHANGED));
+        }
+        let pen = Pen {
+            client,
+            db: &self.db,
+            place,
+            draft,
+            version: &edit.version,
+            dry: false,
+        };
+        pen.put(live, sent)
+            .await
+            .map(drop)
+            .map_err(|miss| miss.told(|key| self.words(key), |error| self.failed(error)))
     }
 
     async fn owner(

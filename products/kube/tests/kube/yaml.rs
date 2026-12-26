@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use keel::prelude::*;
@@ -18,7 +19,7 @@ const MEMORY: &str = "spec.template.spec.containers[app].resources.limits.memory
 const PASSWORD: &str = "words-of-the-owner";
 const HERE: &str = "[\"shop\"]";
 
-fn deployment(version: &str, flux: bool) -> Value {
+fn deployment(flux: bool) -> Value {
     let labels = if flux {
         json!({ "kustomize.toolkit.fluxcd.io/name": "apps",
                 "kustomize.toolkit.fluxcd.io/namespace": "flux-system" })
@@ -29,7 +30,7 @@ fn deployment(version: &str, flux: bool) -> Value {
         "apiVersion": "apps/v1",
         "kind": "Deployment",
         "metadata": {
-            "name": "checkout", "namespace": "shop", "uid": "u1", "resourceVersion": version,
+            "name": "checkout", "namespace": "shop", "uid": "u1", "resourceVersion": "41",
             "generation": 4, "labels": labels,
             "annotations": { LAST_APPLIED: "{\"kept\":\"by kubectl\"}" },
             "managedFields": [
@@ -61,25 +62,27 @@ fn deployment(version: &str, flux: bool) -> Value {
 }
 
 fn cluster(
-    version: &str,
     flux: bool,
-    instead: impl Fn(&Seen) -> Option<Answer> + Send + Sync + 'static,
+    instead: impl Fn(&Seen, &mut Value) -> Option<Answer> + Send + Sync + 'static,
 ) -> Fake {
-    let kept = Mutex::new(deployment(version, flux));
+    let kept = Mutex::new(deployment(flux));
     Fake::start(move |seen| {
         let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(answer) = instead(seen) {
+        if let Some(answer) = instead(seen, &mut kept) {
             return answer;
         }
         match (seen.method.as_str(), seen.path.as_str()) {
             ("GET", DEPLOYMENT) => Answer::Json(200, kept.clone()),
             ("PUT", DEPLOYMENT) => {
                 let mut taken = seen.body.clone();
-                taken["metadata"]["generation"] = json!(5);
+                if taken["metadata"]["resourceVersion"] != kept["metadata"]["resourceVersion"] {
+                    return Answer::Json(409, json!({ "message": "the object has been modified" }));
+                }
                 taken["metadata"]["managedFields"] = kept["metadata"]["managedFields"].clone();
                 taken["spec"]["template"]["spec"]["dnsPolicy"] = json!("ClusterFirst");
                 taken["status"] = kept["status"].clone();
                 if !seen.query.contains("dryRun=All") {
+                    taken["metadata"]["generation"] = json!(5);
                     taken["metadata"]["resourceVersion"] = json!("next");
                     *kept = taken.clone();
                 }
@@ -90,13 +93,32 @@ fn cluster(
     })
 }
 
-fn plain(version: &str) -> Fake {
-    cluster(version, false, |_| None)
+fn plain() -> Fake {
+    cluster(false, |_, _| None)
 }
 
 fn refusing(status: u16, body: Value) -> Fake {
-    cluster("41", false, move |seen| {
+    cluster(false, move |seen, _| {
         (seen.method == "PUT").then(|| Answer::Json(status, body.clone()))
+    })
+}
+
+fn moved(kept: &mut Value, step: usize) {
+    kept["metadata"]["resourceVersion"] = json!(format!("moved-{step}"));
+    kept["status"]["readyReplicas"] = json!(step);
+}
+
+fn moving(times: usize, change: impl Fn(&mut Value) + Send + Sync + 'static) -> Fake {
+    let puts = AtomicUsize::new(0);
+    cluster(false, move |seen, kept| {
+        if seen.method == "PUT" {
+            let step = puts.fetch_add(1, Ordering::SeqCst);
+            if step < times {
+                moved(kept, step);
+                change(kept);
+            }
+        }
+        None
     })
 }
 
@@ -144,7 +166,7 @@ fn key(reply: &Reply) -> String {
 
 #[tokio::test]
 async fn the_text_leaves_out_what_the_cluster_keeps_and_says_so() {
-    let fake = plain("41");
+    let fake = plain();
     let harness = working(&fake).await;
     attach(&harness, &fake, "view", HERE).await;
     let reply = harness
@@ -152,18 +174,26 @@ async fn the_text_leaves_out_what_the_cluster_keeps_and_says_so() {
         .await;
     let page = data(&reply);
     let text = page["text"].as_str().expect("a text");
-    let start = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  generation: 4\n  labels:\n";
+    let start = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  labels:\n";
     assert!(text.starts_with(start), "{text}");
-    for hidden in ["managedFields", "status:", "last-applied", "annotations"] {
+    for hidden in [
+        "managedFields",
+        "status:",
+        "annotations",
+        "resourceVersion",
+        "generation",
+    ] {
         assert!(!text.contains(hidden), "{hidden}: {text}");
     }
-    assert_eq!(page["version"], json!("41"));
+    assert_eq!(page["version"].as_str().map(str::len), Some(64));
     assert_eq!(page["managers"][0]["name"], json!("kustomize-controller"));
     assert_eq!(
         page["notShown"],
         json!([
             "status",
             "metadata.managedFields",
+            "metadata.resourceVersion",
+            "metadata.generation",
             format!("metadata.annotations[{LAST_APPLIED}]")
         ])
     );
@@ -177,7 +207,7 @@ async fn the_text_leaves_out_what_the_cluster_keeps_and_says_so() {
 
 #[tokio::test]
 async fn a_check_shows_the_answer_of_the_cluster_and_leaves_no_trace() {
-    let fake = cluster("41", true, |_| None);
+    let fake = cluster(true, |_, _| None);
     let harness = working(&fake).await;
     let (text, version) = opened(&harness).await;
     let edited = text.replace("memory: 256Mi", "memory: 512Mi");
@@ -219,7 +249,7 @@ async fn a_check_shows_the_answer_of_the_cluster_and_leaves_no_trace() {
 
 #[tokio::test]
 async fn an_applied_text_is_written_once_and_audited_without_values() {
-    let fake = cluster("applied", true, |_| None);
+    let fake = cluster(true, |_, _| None);
     let harness = working(&fake).await;
     let (text, version) = opened(&harness).await;
     let edited = text.replace(PASSWORD, "other-words-of-the-owner");
@@ -236,7 +266,7 @@ async fn an_applied_text_is_written_once_and_audited_without_values() {
         .into_iter()
         .find(|event| {
             event.function == APPLY
-                && event.params["version"] == json!("applied")
+                && event.params["managed"] == json!("Flux")
                 && event.outcome.is_committed()
         })
         .expect("the write is audited");
@@ -248,7 +278,6 @@ async fn an_applied_text_is_written_once_and_audited_without_values() {
     assert!(!told.params.to_string().contains(PASSWORD));
 
     let (text, version) = opened(&harness).await;
-    assert_eq!(version, "next");
     let reply = asked(&harness, CHECK, &version, &text).await;
     let checked = data(&reply);
     assert_eq!(checked["unchanged"], json!(true));
@@ -260,32 +289,80 @@ async fn an_applied_text_is_written_once_and_audited_without_values() {
 }
 
 #[tokio::test]
-async fn a_change_made_meanwhile_is_never_overwritten() {
-    let fake = plain("41");
+async fn a_status_that_moves_does_not_stand_in_the_way_of_an_edit() {
+    let gets = AtomicUsize::new(0);
+    let fake = cluster(false, move |seen, kept| {
+        if seen.method == "GET" && seen.path == DEPLOYMENT {
+            moved(kept, gets.fetch_add(1, Ordering::SeqCst));
+        }
+        None
+    });
     let harness = working(&fake).await;
-    let (text, _) = opened(&harness).await;
-    let old = text.replace("resourceVersion: '41'", "resourceVersion: '40'");
-    assert_ne!(old, text);
+    let (text, version) = opened(&harness).await;
     for function in [CHECK, APPLY] {
-        let reply = asked(&harness, function, "40", &old).await;
+        let reply = asked(&harness, function, &version, &text).await;
+        data(&reply);
+    }
+    assert_eq!(writes(&fake).len(), 2);
+
+    for function in [CHECK, APPLY] {
+        let fake = moving(1, |_| ());
+        attach(&harness, &fake, "work", HERE).await;
+        let (text, version) = opened(&harness).await;
+        data(&asked(&harness, function, &version, &text).await);
+        let sent = writes(&fake);
+        assert_eq!(sent.len(), 2, "{function}: {sent:?}");
+        let versions: Vec<&Value> = sent
+            .iter()
+            .map(|seen| &seen.body["metadata"]["resourceVersion"])
+            .collect();
+        assert_eq!(versions, [&json!("41"), &json!("moved-0")]);
+    }
+
+    let fake = moving(9, |_| ());
+    attach(&harness, &fake, "work", HERE).await;
+    let (text, version) = opened(&harness).await;
+    let reply = asked(&harness, APPLY, &version, &text).await;
+    assert_eq!(key(&reply), "kube.workload.error.yaml_changed");
+    assert_eq!(writes(&fake).len(), 2, "it is repeated once");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_change_made_meanwhile_is_never_overwritten() {
+    let label = |kept: &mut Value| kept["metadata"]["labels"]["team"] = json!("shop");
+    let gets = AtomicUsize::new(0);
+    let fake = cluster(false, move |seen, kept| {
+        if seen.method == "GET"
+            && seen.path == DEPLOYMENT
+            && gets.fetch_add(1, Ordering::SeqCst) == 1
+        {
+            label(kept);
+        }
+        None
+    });
+    let harness = working(&fake).await;
+    let (text, version) = opened(&harness).await;
+    for function in [CHECK, APPLY] {
+        let reply = asked(&harness, function, &version, &text).await;
         assert_eq!(key(&reply), "kube.workload.error.yaml_changed");
-        let reply = asked(&harness, function, "41", &old).await;
-        assert_eq!(key(&reply), "kube.workload.error.yaml_version");
     }
     assert!(writes(&fake).is_empty());
 
-    let fake = refusing(409, json!({ "message": "the object has been modified" }));
-    attach(&harness, &fake, "work", HERE).await;
     for function in [CHECK, APPLY] {
-        let reply = asked(&harness, function, "41", &text).await;
+        let fake = moving(1, label);
+        attach(&harness, &fake, "work", HERE).await;
+        let (text, version) = opened(&harness).await;
+        let reply = asked(&harness, function, &version, &text).await;
         assert_eq!(key(&reply), "kube.workload.error.yaml_changed");
+        assert_eq!(writes(&fake).len(), 1, "{function}");
     }
     harness.finish().await;
 }
 
 #[tokio::test]
 async fn a_text_that_is_not_this_workload_is_not_sent() {
-    let fake = plain("41");
+    let fake = plain();
     let harness = working(&fake).await;
     let (text, version) = opened(&harness).await;
     let before = fake.seen().len();
@@ -295,6 +372,10 @@ async fn a_text_that_is_not_this_workload_is_not_sent() {
         (format!("{text}status: {{}}\n"), "yaml_kept"),
         (
             text.replace("metadata:\n", "metadata:\n  managedFields: []\n"),
+            "yaml_kept",
+        ),
+        (
+            text.replace("metadata:\n", "metadata:\n  resourceVersion: '41'\n"),
             "yaml_kept",
         ),
         ("x".repeat((512 << 10) - 1), "yaml_shape"),
@@ -354,18 +435,28 @@ async fn a_refusal_of_the_cluster_names_the_field_and_not_the_value() {
         json!("spec.replicaz")
     );
 
-    let fake = refusing(403, json!({ "message": "deployments.apps is forbidden" }));
+    let fake = refusing(
+        403,
+        json!({ "message": "User \"keel\" cannot update resource \"deployments\"" }),
+    );
     attach(&harness, &fake, "work", HERE).await;
     let error = refusal(&asked(&harness, CHECK, &version, &text).await);
     assert_eq!(error.key, "kube.workload.error.yaml_right");
     assert_eq!(error.params["verb"], json!("update"));
     assert_eq!(error.params["namespace"], json!("shop"));
+
+    let quota = "deployments.apps is forbidden: exceeded quota: small";
+    let fake = refusing(403, json!({ "message": quota }));
+    attach(&harness, &fake, "work", HERE).await;
+    let error = refusal(&asked(&harness, CHECK, &version, &text).await);
+    assert_eq!(error.key, "kube.workload.error.yaml_refused");
+    assert_eq!(error.params["reason"], json!(quota));
     harness.finish().await;
 }
 
 #[tokio::test]
 async fn a_lost_answer_is_unknown_for_a_write_and_harmless_for_a_check() {
-    let fake = cluster("lost", false, |seen| {
+    let fake = cluster(false, |seen, _| {
         (seen.method == "PUT").then_some(Answer::Torn)
     });
     let harness = working(&fake).await;
@@ -376,7 +467,7 @@ async fn a_lost_answer_is_unknown_for_a_write_and_harmless_for_a_check() {
     assert_eq!(key(&reply), "kube.workload.error.lost");
     assert_eq!(writes(&fake).len(), 2);
     let told = journal().into_iter().any(|event| {
-        event.params["version"] == json!("lost")
+        event.function == APPLY
             && matches!(&event.outcome, AuditOutcome::Failed { error } if error.key == "kube.workload.error.lost")
     });
     assert!(told, "a lost write is audited");
@@ -385,7 +476,7 @@ async fn a_lost_answer_is_unknown_for_a_write_and_harmless_for_a_check() {
 
 #[tokio::test]
 async fn who_may_only_look_neither_checks_nor_writes() {
-    let fake = plain("41");
+    let fake = plain();
     let harness = working(&fake).await;
     let (text, version) = opened(&harness).await;
     let mut reader = harness.principal(Who::Admin).clone();

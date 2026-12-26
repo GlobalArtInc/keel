@@ -7,6 +7,7 @@ import {
   inject,
   linkedSignal,
   signal,
+  viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl } from '@angular/forms';
@@ -49,6 +50,9 @@ import { KubeLogsComponent } from './logs.component';
 import { KubeOverviewComponent } from './overview.component';
 import { KubePodsComponent } from './pods.component';
 import { KubeVersionsComponent } from './versions.component';
+import { YAML_KEYS } from './yaml';
+import { KubeYamlComponent } from './yaml.component';
+import { KubeYamlStore } from './yaml.store';
 import {
   EVENT_MASKS,
   FORBIDDEN_REASON,
@@ -72,7 +76,7 @@ import {
   type WorkloadPage,
 } from './workload';
 
-export type WorkloadTab = 'overview' | 'pods' | 'logs' | 'versions';
+export type WorkloadTab = 'overview' | 'pods' | 'logs' | 'yaml' | 'versions';
 
 type Acting = 'restart' | 'scale' | 'delete_pod' | 'rollback';
 
@@ -95,6 +99,7 @@ const TABS: readonly TabEntry[] = [
   { id: 'overview', label: KEYS.tabOverview, icon: 'info' },
   { id: 'pods', label: KEYS.tabPods, icon: 'circle-dot' },
   { id: 'logs', label: KEYS.tabLogs, icon: 'history' },
+  { id: 'yaml', label: YAML_KEYS.tab, icon: 'file-code' },
   { id: 'versions', label: KEYS.tabVersions, icon: 'list-checks' },
 ];
 
@@ -116,6 +121,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
     KubeOverviewComponent,
     KubePodsComponent,
     KubeVersionsComponent,
+    KubeYamlComponent,
     PhxBannerComponent,
     PhxButtonComponent,
     PhxErrorComponent,
@@ -126,10 +132,12 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
     PhxTabComponent,
     PhxTabGroupComponent,
   ],
+  providers: [KubeYamlStore],
+  host: { '(window:beforeunload)': 'holdUnload($event)' },
   template: `
     @if (page()) {
       <phx-tab-group [selectedIndex]="tabIndex()" (selectedIndexChange)="selectTab($event)">
-        @for (entry of tabs; track entry.id) {
+        @for (entry of tabs(); track entry.id) {
           <phx-tab [label]="t(entry.label)" [icon]="entry.icon">
             @if (tab() === entry.id) {
               <ng-container *ngTemplateOutlet="content" />
@@ -164,7 +172,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
             <span phxActions class="ready" [attr.data-tone]="readiness()?.tone">
               {{ readiness()?.text }}
             </span>
-            @if (restartable() || returnTo()) {
+            @if (tab() !== 'yaml' && (restartable() || editable() || returnTo())) {
               <div phxToolbar class="buttons">
                 @if (restartable()) {
                   <button
@@ -173,10 +181,22 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
                     icon="rotate-cw"
                     class="restart"
                     [loading]="acting() === 'restart'"
-                    [disabled]="acting() !== null || !page.live"
+                    [disabled]="busy() || !page.live"
                     (click)="restart()"
                   >
                     {{ t(keys.restart) }}
+                  </button>
+                }
+                @if (editable()) {
+                  <button
+                    phxButton
+                    type="button"
+                    icon="pencil"
+                    class="edit-yaml"
+                    [disabled]="!page.live"
+                    (click)="tab.set('yaml')"
+                  >
+                    {{ t(yamlKeys.edit) }}
                   </button>
                 }
                 @if (returnTo(); as version) {
@@ -186,12 +206,47 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
                     icon="undo-2"
                     class="go-back"
                     [loading]="acting() === 'rollback'"
-                    [disabled]="acting() !== null || !page.live"
+                    [disabled]="busy() || !page.live"
                     (click)="goBack(version)"
                   >
                     {{ t(keys.back) }}
                   </button>
                 }
+              </div>
+            }
+            @if (tab() === 'yaml') {
+              <div phxToolbar class="buttons">
+                <button
+                  phxButton="primary"
+                  type="button"
+                  icon="circle-check"
+                  class="check-change"
+                  [loading]="yaml.checking()"
+                  [disabled]="!yaml.checkable()"
+                  (click)="yaml.check()"
+                >
+                  {{ t(yamlKeys.check) }}
+                </button>
+                <button
+                  phxButton
+                  type="button"
+                  icon="undo-2"
+                  class="discard"
+                  [disabled]="!yaml.dirty() || yaml.applying()"
+                  (click)="yaml.discard()"
+                >
+                  {{ t(yamlKeys.discard) }}
+                </button>
+                <button
+                  phxButton
+                  type="button"
+                  icon="copy"
+                  class="copy-yaml"
+                  [disabled]="yaml.opened() === null"
+                  (click)="yaml.copy()"
+                >
+                  {{ t(yamlKeys.copy) }}
+                </button>
               </div>
             }
           </phx-page-header>
@@ -222,22 +277,24 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
             }
           }
           @if (managed(); as managed) {
-            <phx-banner class="managed" status="warning">
-              <strong>{{ managed.title }}</strong> {{ managed.text }}
-              @if (managed.link) {
-                <a
-                  phxBannerActions
-                  phxButton
-                  icon="external-link"
-                  class="open-git"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  [href]="managed.link"
-                >
-                  {{ t(keys.openGit) }}
-                </a>
-              }
-            </phx-banner>
+            @if (tab() !== 'yaml') {
+              <phx-banner class="managed" status="warning">
+                <strong>{{ managed.title }}</strong> {{ managed.text }}
+                @if (managed.link) {
+                  <a
+                    phxBannerActions
+                    phxButton
+                    icon="external-link"
+                    class="open-git"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    [href]="managed.link"
+                  >
+                    {{ t(keys.openGit) }}
+                  </a>
+                }
+              </phx-banner>
+            }
           } @else if (page.managerReason) {
             <phx-banner class="partial" status="info">{{ t(page.managerReason) }}</phx-banner>
           }
@@ -248,7 +305,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
                 [page]="page"
                 [replicas]="replicas"
                 [scaling]="acting() === 'scale'"
-                [busy]="acting() !== null"
+                [busy]="busy()"
                 (logsOpened)="openLogs($event)"
                 (podOpened)="openPod($event)"
                 (allPods)="tab.set('pods')"
@@ -264,7 +321,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
                     [pods]="page.pods"
                     [withMemory]="page.usageReason === null"
                     [removable]="page.actions.includes('delete_pod')"
-                    [busy]="acting() !== null"
+                    [busy]="busy()"
                     (opened)="openPod($event)"
                     (removed)="deletePod($event)"
                   />
@@ -290,6 +347,9 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
                 (interrupted)="refresh()"
               />
             }
+            @case ('yaml') {
+              <keel-kube-yaml [page]="page" />
+            }
             @case ('versions') {
               <phx-panel>
                 @if (page.versionsReason ?? (page.live ? null : page.reason); as reason) {
@@ -298,7 +358,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
                   <keel-kube-versions
                     [versions]="page.versions"
                     [returnable]="page.actions.includes('rollback')"
-                    [busy]="acting() !== null"
+                    [busy]="busy()"
                     (returned)="goBack($event)"
                   />
                 }
@@ -400,6 +460,8 @@ export class KubeWorkloadComponent {
   private readonly document = inject(DOCUMENT);
   private readonly destroyRef = inject(DestroyRef);
   private readonly id = String(injectKeelViewContext().params['id'] ?? '');
+  private readonly group = viewChild(PhxTabGroupComponent);
+  protected readonly yaml = inject(KubeYamlStore);
 
   private turn = 0;
   private reading = false;
@@ -428,11 +490,18 @@ export class KubeWorkloadComponent {
     equal: sameChoice,
   });
 
-  protected readonly tabs = TABS;
+  protected readonly editable = computed(() => this.page()?.actionsReason === null);
+  protected readonly tabs = computed(() =>
+    this.editable() || this.tab() === 'yaml' ? TABS : TABS.filter((entry) => entry.id !== 'yaml'),
+  );
+  protected readonly busy = computed(() => this.acting() !== null || this.yaml.applying());
   protected readonly keys = KEYS;
+  protected readonly yamlKeys = YAML_KEYS;
   protected readonly retry = RETRY_KEY;
   protected readonly lostKey = LOST_ERROR;
-  protected readonly tabIndex = computed(() => TABS.findIndex((entry) => entry.id === this.tab()));
+  protected readonly tabIndex = computed(() =>
+    this.tabs().findIndex((entry) => entry.id === this.tab()),
+  );
 
   private readonly translate = (key: string, params?: Record<string, unknown>): string =>
     this.i18n.t(key, params);
@@ -491,6 +560,7 @@ export class KubeWorkloadComponent {
 
   constructor() {
     this.load();
+    this.yaml.sent.pipe(takeUntilDestroyed()).subscribe(() => this.load());
     invalidations(inject(KeelEvents).dataInvalidate$, () => EVENT_MASKS)
       .pipe(takeUntilDestroyed())
       .subscribe(() => this.refresh());
@@ -614,12 +684,33 @@ export class KubeWorkloadComponent {
     }
   }
 
-  selectTab(index: number): void {
-    this.tab.set(TABS[index]?.id ?? 'overview');
+  async selectTab(index: number): Promise<void> {
+    const next = this.tabs()[index]?.id ?? 'overview';
+    if (next === this.tab()) {
+      return;
+    }
+    if (this.tab() === 'yaml' && !this.yaml.applying()) {
+      if (this.yaml.dirty()) {
+        this.group()?.selectedIndex.set(this.tabIndex());
+        if (!(await this.yaml.mayLeave())) {
+          return;
+        }
+      }
+      this.yaml.forget();
+    }
+    this.tab.set(next);
   }
 
-  leave(): void {
-    this.navigation.leave();
+  async leave(): Promise<void> {
+    if (!this.yaml.dirty() || (await this.yaml.mayLeave())) {
+      this.navigation.leave();
+    }
+  }
+
+  holdUnload(event: Event): void {
+    if (this.yaml.dirty()) {
+      event.preventDefault();
+    }
   }
 
   protected t(key: string, params?: Record<string, unknown>): string {
@@ -672,7 +763,7 @@ export class KubeWorkloadComponent {
       }
     } else {
       this.failure.set(envelope.error);
-      if (envelope.error.code === 'not_found') {
+      if (envelope.error.code === 'not_found' && !this.yaml.dirty()) {
         this.page.set(null);
       }
     }

@@ -1,4 +1,5 @@
 import type { PodView, WorkloadPage } from './workload';
+import type { WorkloadYaml, WorkloadYamlChecked } from './yaml';
 
 export const SICK_POD = 'checkout-6d9f7c-p7d5s';
 
@@ -179,4 +180,49 @@ export const PARTIAL: WorkloadPage = {
   resources: [],
   strategy: null,
   managerReason: 'kube.workload.source.partial',
+};
+
+function manifest(limit: string): string {
+  return [
+    'apiVersion: apps/v1',
+    'kind: Deployment',
+    'metadata:',
+    '  name: checkout',
+    '  namespace: shop',
+    'spec:',
+    '  replicas: 3',
+    '  template:',
+    '    spec:',
+    '      containers:',
+    '        - name: checkout',
+    '          image: registry.example.com/shop/checkout:3.8.1',
+    '          resources:',
+    '            limits:',
+    `              memory: ${limit}`,
+    '          env:',
+    '            - name: API_KEY',
+    '              value: sample-env-value',
+    '',
+  ].join('\n');
+}
+
+export const OPENED: WorkloadYaml = { text: manifest('256Mi'), version: '41' };
+
+export const EDITED = manifest('512Mi');
+
+export const CHECKED: WorkloadYamlChecked = {
+  unchanged: false,
+  before: OPENED.text,
+  after: EDITED,
+  changes: [
+    {
+      path: 'spec.template.spec.containers[checkout].resources.limits.memory',
+      before: '256Mi',
+      after: '512Mi',
+      others: ['kustomize-controller'],
+    },
+  ],
+  changesTotal: 1,
+  pods: { count: 3, way: 'rolling', maxUnavailable: '0', maxSurge: '1', partition: null },
+  checkedAt: '2026-12-25T17:39:00Z',
 };

@@ -4,7 +4,7 @@ use keel_kube_client::{Error, Field, Object, Outcome};
 use crate::workload_page::{clean, label};
 use crate::workload_yaml::{ERROR_CHANGED, TEXT};
 
-const ERROR_REFUSED: &str = "kube.workload.error.yaml_refused";
+pub(crate) const ERROR_REFUSED: &str = "kube.workload.error.yaml_refused";
 const ERROR_RIGHT: &str = "kube.workload.error.yaml_right";
 const ERROR_UNKNOWN: &str = "kube.workload.error.yaml_unknown";
 const ERROR_TYPE: &str = "kube.workload.error.yaml_type";
@@ -19,11 +19,7 @@ const WITH_VALUE: [&str; 4] = [
     "Duplicate value",
     "Not found",
 ];
-const RULES: [&str; 3] = [
-    "admission webhook",
-    "ValidatingAdmissionPolicy",
-    "PodSecurity",
-];
+const NO_RIGHT: &str = "cannot update resource";
 const OPEN_KEYS: [&str; 8] = [
     "apiVersion",
     "kind",
@@ -41,20 +37,18 @@ pub(crate) fn refused(error: &Error, sent: &Object) -> Option<KeelError> {
     }
     match error.cause() {
         Error::Conflict { .. } => Some(KeelError::conflict(ERROR_CHANGED)),
-        Error::Forbidden { text, .. } if RULES.iter().any(|rule| text.contains(rule)) => {
-            Some(denied(text, sent.value()))
-        }
         Error::Forbidden {
             verb,
             resource,
             namespace,
-            ..
-        } => Some(
+            text,
+        } if text.contains(NO_RIGHT) => Some(
             KeelError::forbidden(ERROR_RIGHT)
                 .param("verb", *verb)
                 .param("resource", resource.as_str())
                 .param("namespace", namespace.as_deref().unwrap_or_default()),
         ),
+        Error::Forbidden { text, .. } => Some(denied(text, sent.value())),
         Error::Invalid { fields, text, .. } => Some(invalid(fields, text, sent.value())),
         _ => None,
     }
@@ -146,7 +140,7 @@ fn without_value(text: &str) -> String {
             };
         }
     }
-    text.to_owned()
+    unquoted(text)
 }
 
 fn after_value(text: &str) -> Option<&str> {
@@ -271,8 +265,8 @@ mod tests {
             (r#"Duplicate value: "words""#, "Duplicate value"),
             (r#"Invalid value: "cut in the mid"#, "Invalid value"),
             (
-                "Required value: a name is needed",
-                "Required value: a name is needed",
+                r#"Forbidden: the words "a: b" may not be here"#,
+                "Forbidden: the words \u{2026} may not be here",
             ),
         ] {
             assert_eq!(without_value(text), expected);

@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
-use crate::yaml::{DEPTH_CAP, Defect, Flaw, TEXT_CAP, VALUES_CAP, read, write};
+use crate::yaml::{BRACKETS_CAP, DEPTH_CAP, Defect, Flaw, TEXT_CAP, VALUES_CAP, read, write};
 
 #[test]
 fn an_object_is_written_in_the_order_of_kubectl_and_read_back_whole() {
@@ -64,8 +64,16 @@ fn links_are_followed_while_they_stay_small() {
         read("a: &x { b: 1 }\nc: *x\n").unwrap(),
         json!({ "a": { "b": 1 }, "c": { "b": 1 } })
     );
-    let script = "a: 'run &x; run &x'\n";
-    assert_eq!(read(script).unwrap(), json!({ "a": "run &x; run &x" }));
+    for script in [
+        "echo a &b; c &b; ls *x",
+        "say: a &b; c &b; ls *x",
+        "a, &b, &b, *x",
+        "run &b\n&b\n*x\n- *x\nk: *x\n",
+    ] {
+        let value = json!({ "args": [script] });
+        let text = write(&value).unwrap();
+        assert_eq!(read(&text).unwrap(), value, "{text}");
+    }
 }
 
 #[test]
@@ -112,11 +120,14 @@ fn what_is_not_one_plain_object_is_refused_at_its_line() {
 #[test]
 fn a_text_beyond_the_limits_is_refused_quickly() {
     let many = format!("a:\n{}", "- 1\n".repeat(VALUES_CAP));
+    let open = "{a: ".repeat(BRACKETS_CAP);
+    let nested = format!("{open}{}", "a,".repeat((TEXT_CAP - open.len()) / 2));
     for (text, defect) in [
         ("x".repeat(TEXT_CAP + 1), Defect::TooLarge),
         (many, Defect::Many),
-        ("[".repeat(TEXT_CAP), Defect::Many),
-        ("[".repeat(VALUES_CAP), Defect::Deep),
+        ("[".repeat(TEXT_CAP), Defect::Brackets),
+        ("[".repeat(BRACKETS_CAP), Defect::Deep),
+        (nested, Defect::Deep),
         ("- ".repeat(TEXT_CAP / 2), Defect::Deep),
     ] {
         let started = Instant::now();
@@ -156,8 +167,7 @@ proptest! {
     #[test]
     fn what_is_written_is_never_another_object(value in values()) {
         let value = json!({ "spec": value });
-        if let Ok(text) = write(&value) {
-            prop_assert_eq!(read(&text).unwrap(), value);
-        }
+        let text = write(&value).unwrap();
+        prop_assert_eq!(read(&text).unwrap(), value);
     }
 }

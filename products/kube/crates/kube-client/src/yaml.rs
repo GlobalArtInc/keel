@@ -10,13 +10,14 @@ pub use crate::document::{Defect, Flaw};
 pub const TEXT_CAP: usize = 512 << 10;
 pub const DEPTH_CAP: usize = 64;
 pub const VALUES_CAP: usize = 50_000;
+pub const BRACKETS_CAP: usize = 2000;
 
 const QUOTED: &str = "- \u{e000}";
 const SWITCHES: [&str; 6] = ["y", "n", "yes", "no", "on", "off"];
 
 const OBJECT: Rules = Rules {
     text: TEXT_CAP,
-    flows: VALUES_CAP,
+    flows: BRACKETS_CAP,
     depth: DEPTH_CAP,
     values: VALUES_CAP,
     named: true,
@@ -24,28 +25,44 @@ const OBJECT: Rules = Rules {
 
 pub fn read(text: &str) -> Result<Value, Flaw> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    if text.len() <= TEXT_CAP {
-        if let Some((place, _)) = text.char_indices().find(|(_, sign)| !is_plain(*sign)) {
-            return Err(Flaw::at(Defect::Unreadable, text, place));
-        }
-        if let Some(place) = anchored_twice(text) {
-            return Err(Flaw::at(Defect::Unfolds, text, place));
-        }
+    if text.len() <= TEXT_CAP
+        && let Some((place, _)) = text.char_indices().find(|(_, sign)| !is_plain(*sign))
+    {
+        return Err(Flaw::at(Defect::Unreadable, text, place));
     }
-    parsed(text)
+    let value = parsed(text)?;
+    match anchored_twice(text) {
+        Some(place) if is_linked(text) => Err(Flaw::at(Defect::Unfolds, text, place)),
+        _ => Ok(value),
+    }
 }
 
 pub fn write(value: &Value) -> Result<String, Defect> {
+    if weight(value) > TEXT_CAP {
+        return Err(Defect::TooLarge);
+    }
     let mut sorted = value.clone();
     sorted.sort_all_objects();
     mark(&mut sorted);
     let text = serde_yaml_ng::to_string(&sorted)
         .map_err(|_| Defect::Unreadable)?
         .replace(&format!("'{QUOTED}"), "'");
-    match parsed(&text) {
+    match read(&text) {
         Ok(read) if read == *value => Ok(text),
         Ok(_) => Err(Defect::Unreadable),
         Err(flaw) => Err(flaw.defect),
+    }
+}
+
+fn weight(value: &Value) -> usize {
+    match value {
+        Value::String(text) => text.len(),
+        Value::Array(list) => list.iter().map(weight).sum(),
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(key, value)| key.len() + weight(value))
+            .sum(),
+        _ => 0,
     }
 }
 
@@ -105,26 +122,36 @@ fn is_plain(sign: char) -> bool {
     )
 }
 
+fn may_start(before: char) -> bool {
+    before.is_whitespace() || matches!(before, '[' | '{' | ',' | ':')
+}
+
 fn anchored_twice(text: &str) -> Option<usize> {
     let mut names = BTreeSet::new();
-    let mut twice = None;
-    let mut linked = false;
     let mut before = ' ';
     for (place, sign) in text.char_indices() {
-        let starts = before.is_whitespace() || matches!(before, '[' | '{' | ',' | ':');
-        if starts && matches!(sign, '&' | '*') {
+        if sign == '&' && may_start(before) {
             let rest = &text[place + 1..];
             let end = rest
                 .find(|sign: char| !sign.is_ascii_alphanumeric() && !matches!(sign, '_' | '-'))
                 .unwrap_or(rest.len());
-            let name = &rest[..end];
-            if sign == '*' {
-                linked |= !name.is_empty();
-            } else if !name.is_empty() && !names.insert(name) {
-                twice.get_or_insert(place);
+            if end > 0 && !names.insert(&rest[..end]) {
+                return Some(place);
             }
         }
         before = sign;
     }
-    twice.filter(|_| linked)
+    None
+}
+
+fn is_linked(text: &str) -> bool {
+    let mut before = ' ';
+    let unlinked: String = text
+        .chars()
+        .map(|sign| {
+            let starts = may_start(mem::replace(&mut before, sign));
+            if sign == '*' && starts { '@' } else { sign }
+        })
+        .collect();
+    unlinked != text && parsed(&unlinked).is_err()
 }

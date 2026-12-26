@@ -7,6 +7,12 @@ use keel_kube_client::{FIELD_MANAGER, Object, owners};
 use crate::workload_page::{clean, label};
 
 const OTHERS_CAP: usize = 10;
+const KEY_CAP: usize = 253;
+const WINDOW: usize = 1000;
+const LEAD: usize = 100;
+const CUT: &str = "\u{2026}";
+
+type Told = (Option<String>, Option<String>);
 
 #[derive(Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -40,7 +46,7 @@ impl Spot {
             && key
                 .chars()
                 .all(|sign| sign.is_ascii_alphanumeric() || matches!(sign, '_' | '-'));
-        let shown = label(key);
+        let shown = shown(key);
         let words = if !plain {
             format!("{}[{shown}]", self.words)
         } else if self.words.is_empty() {
@@ -57,7 +63,7 @@ impl Spot {
 
     fn item(&self, name: &str, index: Option<usize>) -> Self {
         Self {
-            words: format!("{}[{}]", self.words, label(name)),
+            words: format!("{}[{}]", self.words, shown(name)),
             pointer: self.step(index.map(|index| index.to_string())),
         }
     }
@@ -104,8 +110,7 @@ impl Changes<'_> {
             let new = new.map(Vec::as_slice).unwrap_or_default();
             self.items(spot, old, new);
         } else {
-            let (before, after) = told(before, after);
-            self.add(spot, before, after);
+            self.add(spot, || told(before, after));
         }
     }
 
@@ -152,15 +157,15 @@ impl Changes<'_> {
                 .copied()
                 .filter(|name| there.contains_key(name))
                 .collect();
-            clean(&kept.join(", "))
+            Some(visible(&kept.join(", ")))
         };
         let same = names.iter().filter(|name| is.contains_key(*name));
         if !same.eq(others.iter().filter(|name| was.contains_key(*name))) {
-            self.add(spot, Some(kept(&names, &is)), Some(kept(&others, &was)));
+            self.add(spot, || windowed(kept(&names, &is), kept(&others, &was)));
         }
     }
 
-    fn add(&mut self, spot: &Spot, before: Option<String>, after: Option<String>) {
+    fn add(&mut self, spot: &Spot, told: impl FnOnce() -> Told) {
         self.total += 1;
         if self.found.len() == self.cap {
             return;
@@ -169,6 +174,7 @@ impl Changes<'_> {
             (Some(live), Some(pointer)) => others(live, pointer),
             _ => Vec::new(),
         };
+        let (before, after) = told();
         self.found.push(Change {
             path: clean(&spot.words),
             before,
@@ -203,15 +209,83 @@ fn named(list: &[Value]) -> Option<Vec<&str>> {
     (alone.len() == names.len()).then_some(names)
 }
 
-fn told(before: Option<&Value>, after: Option<&Value>) -> (Option<String>, Option<String>) {
-    let exact = |value: &Value| clean(&value.to_string());
-    let plain = |value: &Value| value.as_str().map_or_else(|| exact(value), clean);
-    let shown = (before.map(plain), after.map(plain));
-    if shown.0 == shown.1 {
-        (before.map(exact), after.map(exact))
+fn told(before: Option<&Value>, after: Option<&Value>) -> Told {
+    let exact = |value: &Value| visible(&value.to_string());
+    let plain = |value: &Value| match value {
+        Value::String(text) if !text.is_empty() && text.trim() == text => visible(text),
+        value => exact(value),
+    };
+    let (was, is) = (before.map(plain), after.map(plain));
+    if was == is {
+        windowed(before.map(exact), after.map(exact))
     } else {
-        shown
+        windowed(was, is)
     }
+}
+
+fn windowed(before: Option<String>, after: Option<String>) -> Told {
+    let same = match (&before, &after) {
+        (Some(before), Some(after)) => before
+            .chars()
+            .zip(after.chars())
+            .take_while(|(was, is)| was == is)
+            .count(),
+        _ => 0,
+    };
+    let start = if same + LEAD < WINDOW { 0 } else { same - LEAD };
+    let cut = |text: String| {
+        let mut signs = text.chars().skip(start);
+        let mut part = if start > 0 {
+            CUT.to_owned()
+        } else {
+            String::new()
+        };
+        part.extend(signs.by_ref().take(WINDOW));
+        if signs.next().is_some() {
+            part.push_str(CUT);
+        }
+        part
+    };
+    (before.map(cut), after.map(cut))
+}
+
+fn shown(key: &str) -> String {
+    visible(key).chars().take(KEY_CAP).collect()
+}
+
+fn visible(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    for sign in text.chars() {
+        if is_unseen(sign) {
+            shown.extend(sign.escape_unicode());
+        } else {
+            shown.push(sign);
+        }
+    }
+    shown
+}
+
+fn is_unseen(sign: char) -> bool {
+    sign.is_control()
+        || (sign.is_whitespace() && sign != ' ')
+        || matches!(
+            sign,
+            '\u{ad}'
+                | '\u{34f}'
+                | '\u{61c}'
+                | '\u{115f}'..='\u{1160}'
+                | '\u{17b4}'..='\u{17b5}'
+                | '\u{180b}'..='\u{180f}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{3164}'
+                | '\u{fe00}'..='\u{fe0f}'
+                | '\u{feff}'
+                | '\u{ffa0}'
+                | '\u{fff0}'..='\u{fffb}'
+                | '\u{e0000}'..='\u{e0fff}'
+        )
 }
 
 fn others(live: &Object, pointer: &str) -> Vec<String> {
@@ -303,5 +377,27 @@ mod tests {
         let many = json!({ "list": (0..300).collect::<Vec<_>>() });
         let changes = between(&json!({}), &many, None, 200);
         assert_eq!((changes.found.len(), changes.total), (200, 300));
+    }
+
+    #[test]
+    fn a_change_that_is_unseen_or_far_away_is_shown_where_it_is() {
+        let pair = |before: &str, after: &str| told(Some(&json!(before)), Some(&json!(after)));
+        let some = |before: &str, after: &str| (Some(before.to_owned()), Some(after.to_owned()));
+        assert_eq!(
+            pair("app:1", "app:1\u{200b}"),
+            some("app:1", "app:1\\u{200b}")
+        );
+        assert_eq!(pair("a", "a\n"), some("a", "\"a\\n\""));
+        assert_eq!(
+            pair("a\u{200b}", "a\\u{200b}"),
+            some("\"a\\u{200b}\"", "\"a\\\\u{200b}\"")
+        );
+        let long = "x".repeat(5000);
+        let (before, after) = pair(&format!("{long}one"), &format!("{long}two"));
+        let lead = "x".repeat(LEAD);
+        assert_eq!(before, Some(format!("{CUT}{lead}one")));
+        assert_eq!(after, Some(format!("{CUT}{lead}two")));
+        let (before, _) = pair(&long, "y");
+        assert_eq!(before.map(|text| text.chars().count()), Some(WINDOW + 1));
     }
 }

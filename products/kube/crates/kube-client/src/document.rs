@@ -44,6 +44,7 @@ pub enum Defect {
     Documents,
     Deep,
     Many,
+    Brackets,
     Shape,
 }
 
@@ -84,7 +85,7 @@ pub(crate) fn load(text: &str, rules: &Rules) -> Result<Node, Flaw> {
         .enumerate()
         .filter(|(_, byte)| matches!(byte, b'{' | b'['));
     if let Some((place, _)) = flows.nth(rules.flows) {
-        return Err(Flaw::at(Defect::Many, text, place));
+        return Err(Flaw::at(Defect::Brackets, text, place));
     }
     if let Some(place) = directive(text) {
         return Err(Flaw::at(Defect::Unreadable, text, place));
