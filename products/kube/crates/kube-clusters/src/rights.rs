@@ -11,7 +11,7 @@ use crate::connect::{APPLY, ID_MAX, MANAGE, missing};
 use crate::probe::{self, PROOF};
 use crate::workload_page::{opened, within};
 
-const RIGHTS: &str = "kube.cluster.rights";
+pub(crate) const RIGHTS: &str = "kube.cluster.rights";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", deny_unknown_fields)]

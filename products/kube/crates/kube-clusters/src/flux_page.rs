@@ -23,7 +23,7 @@ use crate::workload_page::within;
 const OVERVIEW: &str = "kube.flux.overview";
 const PATH: &str = "kube/resources/flux/overview";
 const ABSENT: &str = "kube.flux.absent";
-const TOOLKIT: &str = ".toolkit.fluxcd.io";
+pub(crate) const TOOLKIT: &str = ".toolkit.fluxcd.io";
 const COUNTS: &str = "counts";
 const FAILURE: &str = "failure";
 const PAUSE: &str = "pause";
@@ -310,7 +310,7 @@ async fn part(
     Err(refusal)
 }
 
-async fn objects(
+pub(crate) async fn objects(
     client: &Client,
     entry: &'static Entry,
     scope: &Scope,
