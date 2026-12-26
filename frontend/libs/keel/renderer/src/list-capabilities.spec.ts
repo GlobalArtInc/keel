@@ -80,6 +80,17 @@ function withoutDefault(): Descriptor {
   return { ...descriptor, ui: { ...ui, actions } };
 }
 
+function linkedByObject(): Descriptor {
+  const descriptor = withoutDefault();
+  const ui = descriptor.ui;
+  if (!ui) {
+    throw new Error('the descriptor has no ui');
+  }
+  const params = { id: '$object', cluster: '$screen.params.cluster' };
+  const name: Column = { ...LINKED, links: [], to: { screen: 'dns.zone.edit', params } };
+  return { ...descriptor, ui: { ...ui, columns: [name, TAGGED] } };
+}
+
 function fixedOnHeld(): Descriptor {
   const descriptor = capable();
   const ui = descriptor.ui;
@@ -153,6 +164,7 @@ const MESSAGES = {
 async function render(
   answer: Envelope,
   descriptor: Descriptor = capable(),
+  params: Record<string, unknown> = {},
 ): Promise<ComponentFixture<KeelListComponent>> {
   const mock = new KeelMockClient({
     boot: BOOT,
@@ -176,6 +188,7 @@ async function render(
   await TestBed.inject(KeelI18n).load('en');
   const fixture = TestBed.createComponent(KeelListComponent);
   fixture.componentRef.setInput('descriptor', descriptor);
+  fixture.componentRef.setInput('params', params);
   fixture.detectChanges();
   await settle(fixture);
   return fixture;
@@ -312,6 +325,23 @@ describe('a list with tags, link alternatives and fixed rows', () => {
     );
     await settle(fixture);
     expect(TestBed.inject(Router).url).toBe('/f/dns.replica.records?id=z2');
+  });
+
+  it('a link passes a field of the row and a parameter of the screen, and a row without the field has no link', async () => {
+    const rows = [
+      { ...ROWS[0], object: 'web-1' },
+      { ...ROWS[2], object: null },
+    ];
+    const fixture = await render(page({}, rows), linkedByObject(), { cluster: 'c1' });
+    const [linked, bare] = rowsOf(fixture.nativeElement);
+    expect(bare.querySelector('[data-column="name"] a')).toBeNull();
+    expect(bare.querySelector('[data-column="name"] .plain')?.textContent?.trim()).toBe('c.org');
+    bare.click();
+    await settle(fixture);
+    expect(TestBed.inject(Router).url).toBe('/');
+    must(linked.querySelector<HTMLElement>('[data-column="name"] a'), 'link').click();
+    await settle(fixture);
+    expect(TestBed.inject(Router).url).toBe('/f/dns.zone.edit?id=web-1&cluster=c1');
   });
 
   it('a_fixed_row_has_no_checkbox_and_no_row_actions', async () => {
