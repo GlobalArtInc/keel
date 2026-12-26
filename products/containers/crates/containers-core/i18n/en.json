@@ -58,6 +58,7 @@
       "log": {
         "broken": "The log ended: {reason}",
         "changed": "The container was replaced or removed, the log is closed",
+        "cut": "the line is cut",
         "unchecked": "The container could not be checked again, the log is closed"
       },
       "not_published": "Not published",
@@ -96,6 +97,9 @@
       },
       "view": {
         "title": "Container",
+        "log": {
+          "gone": "This container is no longer on the server, there is no log to read"
+        },
         "tab": {
           "overview": "Overview",
           "logs": "Logs"

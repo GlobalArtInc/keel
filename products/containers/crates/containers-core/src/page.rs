@@ -1,11 +1,12 @@
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use keel::sdk::serde_json;
 use keel::sdk::system::Texts;
+use keel_containers_rules::ports::Published;
 use keel_containers_rules::spec::{RecordedSpec, Restart};
 use keel_containers_servers::api::{Fault, Server, Servers};
 use keel_host::api::{HostExecutor, Origin};
@@ -49,6 +50,8 @@ struct Pick {
 )]
 struct Shown {
     id: String,
+    engine_id: Option<String>,
+    is_running: bool,
     name: String,
     status: String,
     kind: String,
@@ -232,9 +235,10 @@ impl Shown {
             tracing::warn!(container = row.name, %error, "the recorded ports are not read");
             Vec::new()
         });
-        let is_own = row.kind == OWN;
         Self {
             id: row.id.clone(),
+            engine_id: row.engine_id.clone(),
+            is_running: row.running,
             name: row.name.clone(),
             status: row.status.clone(),
             kind: row.kind.clone(),
@@ -266,7 +270,7 @@ impl Shown {
             ports: ports
                 .into_iter()
                 .map(|port| {
-                    let reach = certain_reach(&port.address, is_own);
+                    let reach = reach(&port, &[]);
                     port_view(port, reach)
                 })
                 .collect(),
@@ -292,12 +296,17 @@ impl Shown {
         let spec = detail.spec.filter(|_| is_own);
         let previous = detail.previous.filter(|_| is_own);
         self.image.previous = previous.and_then(|previous| before(&previous, &self.image));
+        let published = if is_own {
+            detail.published.as_slice()
+        } else {
+            &[]
+        };
         self.ports = detail
             .view
             .ports
             .into_iter()
             .map(|port| {
-                let reach = reach(&port, spec.as_ref(), is_own);
+                let reach = reach(&port, published);
                 port_view(port, reach)
             })
             .collect();
@@ -381,46 +390,29 @@ fn before(previous: &RecordedSpec, present: &ImageView) -> Option<String> {
     }
 }
 
-fn is_loopback(address: &str) -> bool {
-    address
-        .parse::<IpAddr>()
-        .is_ok_and(|address| address.is_loopback())
-}
-
-fn is_everywhere(address: &str) -> bool {
-    address.is_empty()
-        || address
-            .parse::<IpAddr>()
-            .is_ok_and(|address| address.is_unspecified())
-}
-
-fn certain_reach(address: &str, is_own: bool) -> Option<&'static str> {
-    if is_loopback(address) {
-        Some(SERVER)
-    } else if is_everywhere(address) || !is_own {
-        Some(INTERNET)
+fn address_of(address: &str) -> Option<IpAddr> {
+    if address.is_empty() {
+        Some(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
     } else {
-        None
+        address.parse().ok()
     }
 }
 
-fn reach(port: &Port, spec: Option<&RecordedSpec>, is_own: bool) -> Option<&'static str> {
-    if let Some(certain) = certain_reach(&port.address, is_own) {
-        return Some(certain);
-    }
-    let is_left_to_the_server = spec.is_some_and(|spec| {
-        spec.ports.iter().any(|asked| {
-            let inside = format!("{}/{}", asked.container_port, asked.protocol.as_str());
-            asked.address.is_none()
-                && asked.server_port.get() == port.server_port
-                && inside == port.container_port
-        })
+fn reach(port: &Port, published: &[Published]) -> Option<&'static str> {
+    let address = address_of(&port.address);
+    let found = published.iter().find(|one| {
+        one.server_port.get() == port.server_port
+            && format!("{}/{}", one.container_port, one.protocol.as_str()) == port.container_port
+            && address.is_some_and(|address| {
+                address == one.address || (address.is_unspecified() && one.address.is_unspecified())
+            })
     });
-    Some(if is_left_to_the_server {
-        PANEL
-    } else {
-        INTERNET
-    })
+    match found {
+        Some(one) if one.open => Some(INTERNET),
+        Some(one) if one.panel_only => Some(PANEL),
+        Some(_) => Some(SERVER),
+        None => address.filter(IpAddr::is_loopback).map(|_| SERVER),
+    }
 }
 
 fn port_view(port: Port, reach: Option<&'static str>) -> PortView {
@@ -453,7 +445,10 @@ fn health(result: Option<String>, spec: Option<&RecordedSpec>) -> Option<HealthV
 fn mounted(mount: Mount) -> Option<VolumeView> {
     let (kind, name) = match mount.kind.as_str() {
         VOLUME => (VOLUME, mount.source),
-        BIND => (FOLDER, mount.folder.unwrap_or(mount.source)),
+        BIND => {
+            let named = mount.folder.map(|folder| folder.to_string());
+            (FOLDER, named.unwrap_or(mount.source))
+        }
         _ => return None,
     };
     Some(VolumeView {

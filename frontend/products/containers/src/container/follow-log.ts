@@ -7,6 +7,8 @@ export const RECONNECT_MAX_MS = 30_000;
 
 export type LogPhase = 'live' | 'waiting' | 'ended' | 'refused';
 
+export type LogVerdict = 'again' | 'moved' | 'refused';
+
 export interface LogParams {
   id: string;
   since?: string;
@@ -15,7 +17,8 @@ export interface LogParams {
 export interface LogFeed {
   retried: Observable<unknown>;
   open(params: LogParams): Observable<LogLine>;
-  allowed(): Promise<boolean>;
+  verdict(): Promise<LogVerdict>;
+  moved(): void;
   phase(phase: LogPhase): void;
   note(text: string | null): void;
 }
@@ -61,6 +64,22 @@ export function followLog(
         show('live');
       }
       const params = last === null ? asked : { ...asked, since: new Date(last).toISOString() };
+      const ask = (): void => {
+        show('waiting');
+        void feed.verdict().then((verdict) => {
+          if (stopped || mine !== attempt) {
+            return;
+          }
+          if (verdict === 'again') {
+            retry();
+          } else if (verdict === 'moved') {
+            show('ended');
+            feed.moved();
+          } else {
+            show('refused');
+          }
+        });
+      };
       source = feed.open(params).subscribe({
         next: (line) => {
           if (line.level === 'warn') {
@@ -108,24 +127,12 @@ export function followLog(
         },
         complete: () => {
           if (broken) {
-            retry();
+            ask();
           } else {
             show('ended');
           }
         },
-        error: () => {
-          show('waiting');
-          void feed.allowed().then((allowed) => {
-            if (stopped || mine !== attempt) {
-              return;
-            }
-            if (allowed) {
-              retry();
-            } else {
-              show('refused');
-            }
-          });
-        },
+        error: ask,
       });
     };
 

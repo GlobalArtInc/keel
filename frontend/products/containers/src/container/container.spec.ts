@@ -9,7 +9,7 @@ import { PhxConfirmService, PhxToastService, providePhoenixIcons } from '@global
 import { Subject } from 'rxjs';
 import { CONTAINER_GET, CONTAINER_LOGS, type ContainerPage } from './container';
 import { ContainersContainerComponent } from './container.component';
-import { FOREIGN, HEALTHY, SILENT } from './container.fixtures';
+import { FOREIGN, HEALTHY, SILENT, VIOLATOR } from './container.fixtures';
 import { RECONNECT_MIN_MS } from './follow-log';
 
 const DUMP = resolve(__dirname, '../../../../../contracts/dump');
@@ -27,13 +27,13 @@ async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   }
 }
 
-async function render(page: ContainerPage, confirmed = true) {
+async function render(page: ContainerPage, confirmed = true, later: ContainerPage[] = []) {
   const described = readDump(DUMP, 'admin').descriptors.filter((entry) =>
     entry.name.startsWith('containers.container.'),
   );
   const logs = { ...described[0], name: CONTAINER_LOGS, ui: null };
   const client = new KeelMockClient({
-    answers: { [CONTAINER_GET]: ok(page), [STOP]: ok(TASK) },
+    answers: { [CONTAINER_GET]: [page, ...later].map(ok), [STOP]: ok(TASK) },
     descriptors: [...described, logs],
   });
   const follow = jest.fn(() => Promise.resolve(ok({})));
@@ -65,8 +65,8 @@ async function render(page: ContainerPage, confirmed = true) {
   return { client, confirm, follow, fixture, element, find, offered };
 }
 
-async function openLog() {
-  const page = await render(HEALTHY);
+async function openLog(first: ContainerPage = HEALTHY, later: ContainerPage[] = []) {
+  const page = await render(first, true, later);
   page.fixture.componentInstance.selectTab(1);
   await settle(page.fixture);
   const rows = () => [...page.element.querySelectorAll('keel-log .row')];
@@ -142,6 +142,14 @@ describe('the page of a container', () => {
     expect(find('.secrets')).toBeNull();
   });
 
+  it('gives a violator its reason and mounts and no description', async () => {
+    const { find } = await render(VIOLATOR);
+    expect(find('.note')?.textContent).toContain('It runs with all the rights of the server');
+    expect(find('.volumes')?.textContent).toContain('site/uploads');
+    expect(find('.variables')).toBeNull();
+    expect(find('.secrets')).toBeNull();
+  });
+
   it('draws the log with the error output marked and holds it on pause', async () => {
     const { client, find, rows, drawn } = await openLog();
     expect(client.streams.map((stream) => stream.params)).toEqual([{ id: HEALTHY.id }]);
@@ -186,5 +194,55 @@ describe('the page of a container', () => {
 
     expect(phase()).toBe('ended');
     expect(client.streams).toHaveLength(1);
+  });
+
+  it('reads the log again when the container is started after a stop', async () => {
+    const stopped: ContainerPage = { ...HEALTHY, status: 'stopped', isRunning: false };
+    const { client, fixture, phase, drawn } = await openLog(HEALTHY, [stopped, HEALTHY]);
+    client.feed(CONTAINER_LOGS).complete();
+    fixture.componentInstance.refresh();
+    await drawn();
+    expect(phase()).toBe('ended');
+    expect(client.streams).toHaveLength(1);
+
+    fixture.componentInstance.refresh();
+    await drawn();
+    expect(phase()).toBe('live');
+    expect(client.streams).toHaveLength(2);
+  });
+
+  it('reads the log of the container that replaced the one it read', async () => {
+    const replaced: ContainerPage = { ...HEALTHY, engineId: 'a0b1c2d3e4f5' };
+    const { client, drawn } = await openLog(HEALTHY, [replaced]);
+    client.feed(CONTAINER_LOGS).next({ level: 'warn', text: 'The container was replaced' });
+    client.feed(CONTAINER_LOGS).complete();
+    await drawn();
+
+    expect(client.streams).toHaveLength(2);
+    expect(client.streams[1].params).toEqual({ id: HEALTHY.id });
+  });
+
+  it('stops asking for the log of a container that left the server and says why', async () => {
+    const gone: ContainerPage = { ...HEALTHY, engineId: null, isRunning: false };
+    const { client, fixture, find, phase } = await openLog(HEALTHY, [gone]);
+    jest.useFakeTimers();
+    client.feed(CONTAINER_LOGS).error(new Error('the stream closed'));
+    await jest.advanceTimersByTimeAsync(RECONNECT_MIN_MS * 4);
+    fixture.detectChanges();
+
+    expect(phase()).toBe('ended');
+    expect(find('.notice.ended')?.textContent).toContain('containers.container.view.log.gone');
+    expect(client.streams).toHaveLength(1);
+  });
+
+  it('offers all lines of the log and its error output alone', async () => {
+    const { client, find, drawn } = await openLog();
+    client.feed(CONTAINER_LOGS).next({ at: '2026-12-25T17:00:00Z', level: 'info', text: 'one' });
+    await drawn();
+    const choices = [...(find('keel-log .levels')?.querySelectorAll('[role="radio"]') ?? [])];
+    expect(choices.map((choice) => choice.textContent?.trim())).toEqual([
+      'keel.log.level.all',
+      'keel.log.level.error',
+    ]);
   });
 });

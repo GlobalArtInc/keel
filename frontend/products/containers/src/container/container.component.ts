@@ -174,7 +174,13 @@ const WARNED: readonly string[] = ['violates', 'failed', 'restarting'];
               <keel-containers-overview [page]="page" />
             }
             @case ('logs') {
-              <keel-containers-logs [container]="page.id" [name]="page.name" />
+              <keel-containers-logs
+                [container]="page.id"
+                [name]="page.name"
+                [engineId]="page.engineId"
+                [isRunning]="page.isRunning"
+                (outdated)="refresh()"
+              />
             }
           }
         </div>

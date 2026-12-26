@@ -17,6 +17,7 @@ export const KEYS = {
   title: `${VIEW}.title`,
   tabOverview: `${VIEW}.tab.overview`,
   tabLogs: `${VIEW}.tab.logs`,
+  logGone: `${VIEW}.log.gone`,
   stack: `${VIEW}.stack`,
   stale: `${VIEW}.stale`,
   staleUnknown: `${VIEW}.staleUnknown`,
@@ -110,6 +111,8 @@ export interface VolumeView {
 
 export interface ContainerPage {
   id: string;
+  engineId: string | null;
+  isRunning: boolean;
   name: string;
   status: ContainerStatus;
   kind: 'own' | 'foreign' | 'violator';

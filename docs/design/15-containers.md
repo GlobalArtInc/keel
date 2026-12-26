@@ -511,8 +511,10 @@ or of the access rules.
 - A registry password travels only in `X-Registry-Auth` and reaches neither debug output nor errors.
 - Errors distinguish a request that was not sent from an answer lost after sending. The text of the
   engine is cut to 500 characters.
-- A log frame over 1 MiB is an error, a line over 16 KiB is cut and marked. An error inside the
-  stream of `pull` fails the call although the status is 200.
+- A log frame over 1 MiB is an error, a line over 16 KiB is cut into marked pieces. An error inside
+  the stream of `pull` fails the call although the status is 200.
+- A page of a log ends between lines. A line whose end is not written yet waits for it for up to 10
+  seconds; only a line longer than a page (1 MiB) loses its rest and stays marked as cut.
 
 ## 13. Limits of a server
 

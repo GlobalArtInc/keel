@@ -6,6 +6,8 @@ const GIB = 1024 * MIB;
 
 export const HEALTHY: ContainerPage = {
   id: 'ct_1',
+  engineId: '4f1c09e2b7a5',
+  isRunning: true,
   name: 'shop-api',
   status: 'running',
   kind: 'own',
@@ -74,6 +76,7 @@ export const VIOLATOR: ContainerPage = {
   ...HEALTHY,
   ...BARE,
   id: 'ct_2',
+  engineId: '9b2d51a7c0e4',
   name: 'adminer',
   status: 'violates',
   kind: 'violator',
@@ -82,13 +85,17 @@ export const VIOLATOR: ContainerPage = {
   image: { name: 'adminer', tag: '5.4.1', digest: null, updateTag: null, previous: null },
   cpu: 0,
   memoryUsed: 38 * MIB,
-  ports: [{ address: '0.0.0.0', serverPort: 8081, containerPort: '8080/tcp', reach: 'internet' }],
+  ports: [{ address: '0.0.0.0', serverPort: 8081, containerPort: '8080/tcp', reach: null }],
+  volumes: [
+    { kind: 'folder', name: 'site/uploads', path: '/var/www', readOnly: false, size: null },
+  ],
 };
 
 export const FOREIGN: ContainerPage = {
   ...HEALTHY,
   ...BARE,
   id: 'ct_3',
+  engineId: 'c83a6f10d92b',
   name: 'gitea',
   kind: 'foreign',
   note: 'Not created by Keel',

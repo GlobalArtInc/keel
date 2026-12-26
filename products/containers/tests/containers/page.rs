@@ -5,7 +5,7 @@ use keel::sdk::sea_orm::ConnectionTrait;
 use keel::types::ErrorCode;
 use keel_testkit::{Harness, PRINCIPAL_HEADER, Who, tokio};
 
-use crate::support::{Agent, Answer, container, hex, id_of, own, polled};
+use crate::support::{Agent, Answer, container, hex, id_of, listing, own, polled};
 
 const GET: &str = "containers.container.get";
 const LOGS: &str = "containers.container.logs";
@@ -31,7 +31,18 @@ fn description(variables: Value) -> Value {
     })
 }
 
-fn detail(mut view: Value, spec: Value) -> Answer {
+fn published(address: &str, server_port: u16, container_port: u16, reach: &str) -> Value {
+    json!({
+        "address": address, "server_port": server_port, "container_port": container_port,
+        "protocol": "tcp", "panel_only": reach == "panel", "open": reach == "internet",
+    })
+}
+
+fn detail(view: Value, spec: Value) -> Answer {
+    Answer::Gives(details(view, spec))
+}
+
+fn details(mut view: Value, spec: Value) -> Value {
     view["health"] = json!("healthy");
     view["ports"] = json!([
         { "address": "127.0.0.1", "server_port": 8081, "container_port": "81/tcp" },
@@ -43,14 +54,30 @@ fn detail(mut view: Value, spec: Value) -> Answer {
         "image": { "reference": "docker.io/library/nginx:1.28" },
         "restart": "always",
     });
+    view["published"] = json!([
+        published("127.0.0.1", 8081, 81, "server"),
+        published("10.0.0.5", 8080, 80, "panel"),
+        published("0.0.0.0", 8443, 443, "internet"),
+    ]);
     view["spec"] = spec;
     view["files"] = json!([]);
     view["mounts"] = json!([
         { "kind": "volume", "source": "data", "folder": null, "path": "/data", "read_only": false },
-        { "kind": "bind", "source": "/srv/sites/uploads", "folder": "uploads", "path": "/up", "read_only": true },
+        { "kind": "bind", "source": "/srv/sites/uploads", "folder": { "folder": "uploads" }, "path": "/up", "read_only": true },
+        { "kind": "bind", "source": "/srv/stacks/site/media", "folder": { "stack": "site", "folder": "media" }, "path": "/media", "read_only": false },
+        { "kind": "bind", "source": "/srv/plain", "folder": null, "path": "/plain", "read_only": false },
         { "kind": "tmpfs", "source": "", "folder": null, "path": "/tmp", "read_only": false },
     ]);
-    Answer::Gives(view)
+    view
+}
+
+fn reaches(page: &Value) -> Vec<Value> {
+    page["ports"]
+        .as_array()
+        .expect("ports")
+        .iter()
+        .map(|port| port["reach"].clone())
+        .collect()
 }
 
 #[tokio::test]
@@ -85,13 +112,9 @@ async fn the_page_of_an_own_container_shows_its_description_and_names_secrets_on
             { "name": "key", "path": "/run/secrets/key" },
         ])
     );
-    let reach: Vec<&Value> = page["ports"]
-        .as_array()
-        .expect("ports")
-        .iter()
-        .map(|port| &port["reach"])
-        .collect();
-    assert_eq!(reach, ["server", "panel", "internet"]);
+    assert_eq!(page["engineId"], json!(hex('a')));
+    assert_eq!(page["isRunning"], json!(true));
+    assert_eq!(reaches(&page), ["server", "panel", "internet"]);
     assert_eq!(page["memoryLimit"], json!(1_073_741_824_u64));
     assert_eq!(page["cpuLimit"].as_f64(), Some(2.0));
     assert_eq!(page["restartsAfterFailure"], json!(true));
@@ -99,9 +122,9 @@ async fn the_page_of_an_own_container_shows_its_description_and_names_secrets_on
     assert_eq!(page["health"]["command"], json!("curl localhost"));
     assert_eq!(page["health"]["retries"], json!(3));
     let volumes = page["volumes"].as_array().expect("volumes");
-    assert_eq!(volumes.len(), 2, "{volumes:?}");
     assert_eq!(volumes[0]["size"], json!(2048));
-    assert_eq!(volumes[1]["name"], json!("uploads"));
+    let names: Vec<&Value> = volumes.iter().map(|volume| &volume["name"]).collect();
+    assert_eq!(names, ["data", "uploads", "site/media", "/srv/plain"]);
     harness.finish().await;
 }
 
@@ -123,29 +146,70 @@ async fn a_value_marked_as_secret_never_reaches_the_page() {
 }
 
 #[tokio::test]
-async fn a_foreign_container_and_a_violator_have_no_description() {
+async fn an_own_container_whose_publications_are_not_told_says_only_what_is_certain() {
     let agent = Agent::start();
     let harness = agent.boot().await;
     polled(&harness).await;
+    let mut told = details(own("web", 'a', true, 1), description(json!([])));
+    told.as_object_mut().expect("a detail").remove("published");
+    agent.answers(AGENT_GET, Answer::Gives(told));
+
+    let page = shown(&harness, "web").await;
+    assert_eq!(page["isStale"], json!(false), "{page}");
+    assert_eq!(reaches(&page), [json!("server"), Value::Null, Value::Null]);
+    harness.finish().await;
+}
+
+async fn assert_not_described(harness: &Harness, name: &str, note: &str) {
+    let page = shown(harness, name).await;
+    assert_eq!(page["variables"], json!([]), "{name}");
+    assert_eq!(page["secrets"], json!([]), "{name}");
+    assert_eq!(page["memoryLimit"], Value::Null, "{name}");
+    assert_eq!(page["image"]["previous"], Value::Null, "{name}");
+    assert_eq!(
+        reaches(&page),
+        [json!("server"), Value::Null, Value::Null],
+        "{name}"
+    );
+    assert_eq!(page["volumes"].as_array().map(Vec::len), Some(4), "{name}");
+    assert_eq!(page["note"], json!(note), "{name}");
+}
+
+#[tokio::test]
+async fn a_foreign_container_has_its_mounts_and_no_description() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    polled(&harness).await;
+    let mut told = details(container("proxy", 'd', "foreign", true), Value::Null);
+    told["previous"] = Value::Null;
+    told["published"] = json!([]);
+    agent.answers(AGENT_GET, Answer::Gives(told));
+
+    assert_not_described(&harness, "proxy", "Not created by Keel").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_violator_has_its_mounts_and_its_reason_and_no_description() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    let mut violator = container("root", 'e', "violator", true);
+    violator["reasons"] = json!([{ "key": "containers.violation.privileged", "params": {} }]);
+    agent.answers(
+        "containers.list",
+        Answer::Gives(listing(vec![violator], Vec::new())),
+    );
+    polled(&harness).await;
     let variables = json!([{ "name": "MODE", "value": "live", "secret": false }]);
-    for (name, digit, kind) in [("proxy", 'd', "foreign"), ("root", 'e', "violator")] {
-        agent.answers(
-            AGENT_GET,
-            detail(
-                container(name, digit, kind, true),
-                description(variables.clone()),
-            ),
-        );
-        let page = shown(&harness, name).await;
-        assert_eq!(page["variables"], json!([]), "{name}");
-        assert_eq!(page["secrets"], json!([]), "{name}");
-        assert_eq!(page["memoryLimit"], Value::Null, "{name}");
-        assert_eq!(page["image"]["previous"], Value::Null, "{name}");
-        assert_eq!(page["volumes"].as_array().map(Vec::len), Some(2), "{name}");
-        assert_eq!(page["ports"][1]["reach"], json!("internet"), "{name}");
-    }
-    let foreign = shown(&harness, "proxy").await;
-    assert_eq!(foreign["note"], json!("Not created by Keel"));
+    let mut told = details(
+        container("root", 'e', "violator", true),
+        description(variables),
+    );
+    told["published"] = json!([]);
+    agent.answers(AGENT_GET, Answer::Gives(told));
+
+    let why = "It runs with all the rights of the server";
+    assert_not_described(&harness, "root", why).await;
     harness.finish().await;
 }
 
@@ -191,7 +255,8 @@ async fn a_reseller_and_a_user_read_neither_the_page_nor_the_log() {
 }
 
 fn log_of(id: &str) -> String {
-    format!("/api/v1/x/containers/container.logs?id={id}")
+    let (module, function) = LOGS.split_once('.').expect("a function of a module");
+    format!("/api/v1/x/{module}/{function}?id={id}")
 }
 
 fn page_of_log(lines: Value, after: &str, has_more: bool) -> Answer {
@@ -200,6 +265,12 @@ fn page_of_log(lines: Value, after: &str, has_more: bool) -> Answer {
 
 fn chunk(at: Value, text: &str, is_error: bool, is_continued: bool) -> Value {
     json!({ "at": at, "is_error": is_error, "text": text, "is_cut": false, "is_continued": is_continued })
+}
+
+fn cut_chunk(at: Value, text: &str) -> Value {
+    let mut line = chunk(at, text, true, false);
+    line["is_cut"] = json!(true);
+    line
 }
 
 #[tokio::test]
@@ -222,7 +293,7 @@ async fn the_log_of_a_stopped_container_gives_its_tail_at_a_pace_and_ends() {
     agent.answers_next(
         AGENT_LOGS,
         page_of_log(
-            json!([chunk(at.clone(), "boom", true, false)]),
+            json!([cut_chunk(at.clone(), "boom")]),
             "1767322800.500000000:2",
             false,
         ),
@@ -234,7 +305,8 @@ async fn the_log_of_a_stopped_container_gives_its_tail_at_a_pace_and_ends() {
     let asked_at = tokio::time::Instant::now();
     let mut log = http.stream(&log_of(&id), &admin).await;
     assert_eq!(log.status(), 200);
-    for (text, level) in [("one", "info"), ("more of one", "info"), ("boom", "error")] {
+    let cut = "boom … the line is cut";
+    for (text, level) in [("one", "info"), ("more of one", "info"), (cut, "error")] {
         let line = log.next_event().await.json();
         assert_eq!(line["text"], json!(text));
         assert_eq!(line["level"], json!(level), "{text}");
@@ -262,6 +334,29 @@ async fn the_log_of_a_stopped_container_gives_its_tail_at_a_pace_and_ends() {
         agent.asked(AGENT_LOGS)[2],
         json!({ "id": hex('b'), "after": "1767322800.000000000:0", "lines": 5000 })
     );
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_container_that_is_not_on_the_server_has_no_log_and_the_agent_is_not_asked() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    polled(&harness).await;
+    let id = id_of(&harness, "container", "gone").await;
+    assert_eq!(shown(&harness, "gone").await["engineId"], Value::Null);
+    let http = harness.http().await;
+
+    let answer = http.get(Who::Admin, &log_of(&id)).await;
+    assert_eq!(answer.status, 409, "{}", answer.body);
+    assert!(
+        answer
+            .body
+            .contains("containers.container.error.not_offered"),
+        "{}",
+        answer.body
+    );
+    assert!(agent.asked(AGENT_LOGS).is_empty());
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }

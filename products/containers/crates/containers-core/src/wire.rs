@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 
 use keel::prelude::*;
 use keel::sdk::serde_json::{self, Map};
+use keel_containers_rules::names::Folder;
+use keel_containers_rules::ports::Published;
 use keel_containers_rules::spec::RecordedSpec;
 
 use crate::words::Reason;
@@ -144,6 +146,8 @@ pub(crate) struct ContainerDetail {
     pub(crate) spec: Option<RecordedSpec>,
     pub(crate) previous: Option<RecordedSpec>,
     pub(crate) mounts: Vec<Mount>,
+    #[serde(default)]
+    pub(crate) published: Vec<Published>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -151,7 +155,7 @@ pub(crate) struct ContainerDetail {
 pub(crate) struct Mount {
     pub(crate) kind: String,
     pub(crate) source: String,
-    pub(crate) folder: Option<String>,
+    pub(crate) folder: Option<Folder>,
     pub(crate) path: String,
     pub(crate) read_only: bool,
 }
@@ -170,6 +174,7 @@ pub(crate) struct LogChunk {
     pub(crate) at: Option<String>,
     pub(crate) is_error: bool,
     pub(crate) text: String,
+    pub(crate) is_cut: bool,
     pub(crate) is_continued: bool,
 }
 

@@ -15,7 +15,7 @@ use serde_json::json;
 use super::fake::{Cut, DIGESTS, REPOSITORY, mounted, set_running};
 use super::{
     Room, SECRET, STACKS, alone, asked, create, hold_the_socket, hold_the_socket_and_the_volume,
-    id, key, op, own, plain, shop,
+    id, key, op, own, plain, shop, spec,
 };
 
 type Call = fn(&Server, usize, &ContainerId) -> String;
@@ -175,6 +175,59 @@ fn nothing_starts_beside_a_violator_that_shares_its_volume() {
     assert_eq!(key(server.start(&asked(start))), "denied.reached_volume");
     assert_eq!(key(server.create(&create(5))), "denied.neighbour_volume");
     assert!(room.fake.world().running().is_empty());
+}
+
+#[test]
+fn a_container_is_not_made_in_the_network_of_a_violator_unless_root_trusts_it() {
+    let room = shop();
+    let back = "e".repeat(64);
+    room.fake.world().networks.insert("back".to_owned(), back);
+    let mut request = create(1);
+    let mut beside = spec();
+    beside["networks"] = json!([{ "name": "back" }]);
+    request.spec = asked(beside);
+    request.start = false;
+    let server = room.server();
+    let own = server.create(&request).unwrap().id.unwrap();
+    room.fake.world().put("runner", |inspect| {
+        hold_the_socket(inspect);
+        inspect["HostConfig"]["NetworkMode"] = json!("shop");
+        let shop = json!({ "shop": { "NetworkID": "a".repeat(64) } });
+        inspect["NetworkSettings"]["Networks"] = shop;
+    });
+    let refused = server.create(&create(2)).unwrap_err();
+    assert_eq!(refused.key(), "containers.denied.neighbour_network");
+    assert_eq!(refused.params()["neighbour"], "runner");
+    let recreate = json!({ "op": op(3), "id": own, "spec": spec() });
+    let refused = server.recreate(&asked(recreate)).unwrap_err();
+    assert_eq!(refused.key(), "containers.denied.neighbour_network");
+    assert_eq!(room.fake.world().containers.len(), 2);
+    let policy = json!({ "engine": "docker", "trusted_networks": ["shop"] });
+    assert_eq!(key(room.server_with(policy).create(&create(4))), "yes");
+}
+
+#[test]
+fn an_own_container_tells_who_sees_its_ports_and_a_violator_what_it_mounts() {
+    let room = shop();
+    let server = room.server_with(json!({
+        "engine": "docker", "site_address": "10.20.0.5", "panel_addresses": ["10.20.0.1"],
+    }));
+    let own = server.create(&create(1)).unwrap().id.unwrap();
+    let shown = server.get(&asked(json!({ "id": own }))).unwrap();
+    let port = json!([{
+        "address": "10.20.0.5", "server_port": 18080, "container_port": 80,
+        "protocol": "tcp", "panel_only": true, "open": false,
+    }]);
+    assert_eq!(json!(shown.published), port);
+    let runner = room.fake.world().put("runner", |inspect| {
+        hold_the_socket(inspect);
+        let places = json!([{ "HostIp": "", "HostPort": "9000" }]);
+        inspect["HostConfig"]["PortBindings"] = json!({ "9000/tcp": places });
+    });
+    let shown = server.get(&asked(json!({ "id": runner }))).unwrap();
+    assert_eq!((shown.view.ports.len(), shown.published.len()), (1, 0));
+    assert_eq!(shown.mounts.len(), 1);
+    assert_eq!(shown.mounts[0].source, "/run/docker.sock");
 }
 
 #[test]

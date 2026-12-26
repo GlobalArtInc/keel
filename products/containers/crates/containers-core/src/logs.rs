@@ -34,6 +34,7 @@ const ERROR_UNREAD: &str = "containers.container.error.log_unread";
 const NOTE_BROKEN: &str = "containers.container.log.broken";
 const NOTE_CHANGED: &str = "containers.container.log.changed";
 const NOTE_UNCHECKED: &str = "containers.container.log.unchecked";
+const MARK_CUT: &str = "containers.container.log.cut";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -147,10 +148,11 @@ impl Follow {
     async fn pump(mut self, mut page: LogPage, mut asked: Instant, tx: &mpsc::Sender<LogLine>) {
         let mut checked = asked;
         let mut at = None;
+        let cut = say(self.texts.as_ref(), &self.lang, MARK_CUT, json!({}));
         loop {
             let is_empty = page.lines.is_empty();
             for chunk in page.lines {
-                let line = shown(chunk, &mut at);
+                let line = shown(chunk, &mut at, &cut);
                 if !sent(tx, line).await {
                     return;
                 }
@@ -214,7 +216,7 @@ impl Follow {
     }
 }
 
-fn shown(chunk: LogChunk, last: &mut Option<DateTime<Utc>>) -> LogLine {
+fn shown(chunk: LogChunk, last: &mut Option<DateTime<Utc>>, cut: &str) -> LogLine {
     let read = chunk
         .at
         .and_then(|at| DateTime::parse_from_rfc3339(&at).ok())
@@ -226,7 +228,12 @@ fn shown(chunk: LogChunk, last: &mut Option<DateTime<Utc>>) -> LogLine {
     } else {
         LogLevel::Info
     };
-    let line = LogLine::new(level, chunk.text);
+    let text = if chunk.is_cut {
+        format!("{} … {cut}", chunk.text)
+    } else {
+        chunk.text
+    };
+    let line = LogLine::new(level, text);
     match at {
         Some(at) => line.at(at),
         None => line,

@@ -14,6 +14,7 @@ const LINES: u32 = 500;
 const MOST_LINES: u32 = 5_000;
 const MOST_BYTES: usize = 1 << 20;
 const OVERLAP: Duration = Duration::from_secs(1);
+const PATIENCE: Duration = Duration::from_secs(10);
 const DAY: i64 = 24 * 60 * 60;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -153,10 +154,19 @@ fn days(year: i64, month: i64, date: i64) -> i64 {
     era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
 }
 
+#[derive(Clone, Copy, Default)]
+struct Flow {
+    begun: Option<Moment>,
+    is_open: bool,
+    is_skipped: bool,
+}
+
 struct Reader {
     after: Option<LogPlace>,
     place: Option<LogPlace>,
-    skipping: bool,
+    is_skipping: bool,
+    stdout: Flow,
+    stderr: Flow,
 }
 
 impl Reader {
@@ -164,8 +174,22 @@ impl Reader {
         Self {
             after,
             place: None,
-            skipping: false,
+            is_skipping: after.is_some(),
+            stdout: Flow::default(),
+            stderr: Flow::default(),
         }
+    }
+
+    fn is_inside_a_line(&self) -> bool {
+        self.stdout.is_open || self.stderr.is_open
+    }
+
+    fn may_hear_the_rest(&self, now: SystemTime) -> bool {
+        [self.stdout, self.stderr].into_iter().any(|flow| {
+            let begun = flow.begun.and_then(Moment::time);
+            let age = begun.and_then(|begun| now.duration_since(begun).ok());
+            flow.is_open && age.is_some_and(|age| age < PATIENCE)
+        })
     }
 
     fn take(&mut self, line: LogLine) -> Option<ShownLine> {
@@ -184,7 +208,7 @@ impl Reader {
                         _ => 1,
                     };
                     let place = LogPlace { at: moment, given };
-                    self.skipping = self
+                    self.is_skipping = self
                         .after
                         .is_some_and(|after| (place.at, place.given) <= (after.at, after.given));
                     self.place = Some(place);
@@ -192,13 +216,99 @@ impl Reader {
                 (at, text)
             }
         };
-        (!self.skipping).then_some(ShownLine {
+        let begun = Flow {
+            begun: self.place.map(|place| place.at),
+            is_open: false,
+            is_skipped: self.is_skipping,
+        };
+        let flow = match line.stream {
+            LogStream::Stdout => &mut self.stdout,
+            LogStream::Stderr => &mut self.stderr,
+        };
+        if !line.continued {
+            *flow = begun;
+        }
+        flow.is_open = line.cut && !flow.is_skipped;
+        (!flow.is_skipped).then_some(ShownLine {
             at,
             is_error: line.stream == LogStream::Stderr,
             text,
             is_cut: line.cut,
             is_continued: line.continued,
         })
+    }
+}
+
+struct Page {
+    reader: Reader,
+    wanted: usize,
+    lines: Vec<ShownLine>,
+    bytes: usize,
+    after: Option<LogPlace>,
+    whole: usize,
+    after_whole: Option<LogPlace>,
+}
+
+impl Page {
+    fn new(after: Option<LogPlace>, wanted: usize) -> Self {
+        Self {
+            reader: Reader::new(after),
+            wanted,
+            lines: Vec::new(),
+            bytes: 0,
+            after,
+            whole: 0,
+            after_whole: after,
+        }
+    }
+
+    fn has_taken(&mut self, line: LogLine) -> bool {
+        let was_inside = self.reader.is_inside_a_line();
+        let Some(line) = self.reader.take(line) else {
+            return true;
+        };
+        if line.at.is_some() && !was_inside {
+            self.whole = self.lines.len();
+            self.after_whole = self.after;
+        }
+        self.bytes += line.text.len();
+        let most = match self.whole {
+            0 => MOST_LINES as usize,
+            _ => self.wanted,
+        };
+        if self.lines.len() >= most || self.bytes > MOST_BYTES {
+            return false;
+        }
+        self.after = self.reader.place.or(self.after);
+        self.lines.push(line);
+        true
+    }
+
+    fn full(mut self) -> LogPage {
+        if self.whole > 0 {
+            self.leave_the_last_line();
+        }
+        self.shown(true)
+    }
+
+    fn ended(mut self, is_running: bool, now: SystemTime) -> LogPage {
+        if is_running && self.reader.may_hear_the_rest(now) {
+            self.leave_the_last_line();
+        }
+        self.shown(false)
+    }
+
+    fn leave_the_last_line(&mut self) {
+        self.lines.truncate(self.whole);
+        self.after = self.after_whole;
+    }
+
+    fn shown(self, has_more: bool) -> LogPage {
+        LogPage {
+            lines: self.lines,
+            after: self.after,
+            has_more,
+        }
     }
 }
 
@@ -223,29 +333,13 @@ impl Server {
         };
         let containers = look.client.containers(READING);
         let mut logs = containers.logs(&container.seen.id, &query)?;
-        let mut reader = Reader::new(request.after);
-        let (mut lines, mut bytes) = (Vec::new(), 0);
-        let mut after = request.after;
+        let mut page = Page::new(request.after, wanted as usize);
         while let Some(line) = logs.next_line()? {
-            let Some(line) = reader.take(line) else {
-                continue;
-            };
-            bytes += line.text.len();
-            if lines.len() >= wanted as usize || bytes > MOST_BYTES {
-                return Ok(LogPage {
-                    lines,
-                    after,
-                    has_more: true,
-                });
+            if !page.has_taken(line) {
+                return Ok(page.full());
             }
-            after = reader.place.or(after);
-            lines.push(line);
         }
-        Ok(LogPage {
-            lines,
-            after,
-            has_more: false,
-        })
+        Ok(page.ended(container.is_running(), SystemTime::now()))
     }
 }
 
@@ -317,5 +411,113 @@ mod tests {
         ] {
             assert!(wrong.parse::<LogPlace>().is_err(), "{wrong}");
         }
+    }
+
+    const NOW: u64 = 1_798_225_917;
+
+    fn piece(text: &str, cut: bool, continued: bool) -> LogLine {
+        LogLine {
+            cut,
+            continued,
+            ..line(text)
+        }
+    }
+
+    fn page(after: Option<LogPlace>, wanted: usize, lines: &[LogLine]) -> LogPage {
+        let mut page = Page::new(after, wanted);
+        for line in lines {
+            if !page.has_taken(line.clone()) {
+                return page.full();
+            }
+        }
+        page.ended(false, SystemTime::UNIX_EPOCH)
+    }
+
+    fn texts(page: &LogPage) -> Vec<&str> {
+        page.lines.iter().map(|line| line.text.as_str()).collect()
+    }
+
+    fn pages(wanted: usize, lines: &[LogLine]) -> Vec<Vec<String>> {
+        let (mut after, mut pages) = (None, Vec::new());
+        loop {
+            let page = page(after, wanted, lines);
+            pages.push(texts(&page).into_iter().map(str::to_owned).collect());
+            if !page.has_more {
+                return pages;
+            }
+            assert!(page.after != after, "a page that does not go on");
+            after = page.after;
+        }
+    }
+
+    #[test]
+    fn a_page_ends_between_lines_and_never_inside_one() {
+        let lines = [
+            line("2026-12-25T19:11:56Z one"),
+            piece("2026-12-25T19:11:57Z long", true, false),
+            piece("er", true, true),
+            piece("est", false, true),
+            line("2026-12-25T19:11:57Z last"),
+        ];
+        let whole = [vec!["one"], vec!["long", "er", "est"], vec!["last"]];
+        assert_eq!(pages(2, &lines), whole);
+        assert_eq!(pages(1, &lines), whole);
+    }
+
+    #[test]
+    fn a_line_of_one_stream_stays_whole_around_the_lines_of_the_other() {
+        let error = LogLine {
+            stream: LogStream::Stderr,
+            ..line("2026-12-25T19:11:57Z error")
+        };
+        let lines = [
+            line("2026-12-25T19:11:55Z one"),
+            piece("2026-12-25T19:11:56Z long", true, false),
+            error,
+            piece("est", false, true),
+            line("2026-12-25T19:11:58Z last"),
+        ];
+        let whole = [vec!["one"], vec!["long", "error", "est"], vec!["last"]];
+        assert_eq!(pages(3, &lines), whole);
+        let after = |place: &str| Some(place.parse().unwrap());
+        let rest = page(after("1798225916.000000000:1"), 9, &lines);
+        assert_eq!(texts(&rest), ["error", "last"]);
+        let rest = page(after("1798225917.000000000:1"), 9, &lines);
+        assert_eq!(texts(&rest), ["last"]);
+    }
+
+    #[test]
+    fn a_line_longer_than_a_page_is_cut_and_the_next_page_goes_on_after_it() {
+        let part = "x".repeat(MOST_BYTES / 64);
+        let first = format!("2026-12-25T19:11:56Z {part}");
+        let mut lines = vec![piece(&first, true, false)];
+        lines.extend(vec![piece(&part, true, true); 99]);
+        lines.push(piece("end", false, true));
+        lines.push(line("2026-12-25T19:11:57Z next"));
+        let cut = page(None, 500, &lines);
+        assert_eq!((cut.lines.len(), cut.has_more), (64, true));
+        assert!(cut.lines[63].is_cut);
+        let next = page(cut.after, 500, &lines);
+        assert_eq!((texts(&next), next.has_more), (vec!["next"], false));
+    }
+
+    #[test]
+    fn a_line_still_being_written_waits_for_its_end_but_not_forever() {
+        let lines = [
+            line("2026-12-25T19:11:56Z one"),
+            piece("2026-12-25T19:11:57Z long", true, false),
+        ];
+        let read = |is_running, age| {
+            let mut page = Page::new(None, 9);
+            assert!(lines.iter().all(|line| page.has_taken(line.clone())));
+            let now = SystemTime::UNIX_EPOCH + Duration::from_secs(NOW + age);
+            let page = page.ended(is_running, now);
+            assert!(!page.has_more);
+            (page.lines.len(), page.after.unwrap().to_string())
+        };
+        let (held, given) = ("1798225916.000000000:1", "1798225917.000000000:1");
+        assert_eq!(read(true, 9), (1, held.to_owned()));
+        assert_eq!(read(true, 10), (2, given.to_owned()));
+        assert_eq!(read(false, 0), (2, given.to_owned()));
     }
 }
