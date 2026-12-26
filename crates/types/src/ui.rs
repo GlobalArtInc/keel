@@ -94,6 +94,8 @@ pub struct Column {
     pub text_from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nested_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -484,6 +486,7 @@ mod tests {
             beside: false,
             text_from: None,
             nested_from: None,
+            pinned: None,
         };
         assert_eq!(
             serde_json::to_value(&plain).unwrap(),
@@ -560,6 +563,7 @@ mod tests {
             beside: false,
             text_from: None,
             nested_from: None,
+            pinned: None,
         };
         assert_eq!(
             serde_json::to_value(moment(false)).unwrap(),
@@ -688,6 +692,21 @@ mod tests {
     }
 
     #[test]
+    fn a_pinned_column_carries_the_key_of_its_words_and_no_other_column_has_the_member() {
+        let wire = json!({
+            "title": "t",
+            "columns": [
+                { "key": "place", "type": "text", "filter": { "remote": "m.places" }, "pinned": "m.r.anywhere" },
+                { "key": "name", "type": "text" }
+            ]
+        });
+        let screen: ScreenUi = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(screen.columns[0].pinned.as_deref(), Some("m.r.anywhere"));
+        assert_eq!(screen.columns[1].pinned, None);
+        assert_eq!(serde_json::to_value(&screen).unwrap(), wire);
+    }
+
+    #[test]
     fn report_ui_round_trips() {
         let report = ScreenUi {
             title: "dns.report.zones.title".into(),
@@ -714,6 +733,7 @@ mod tests {
                     beside: false,
                     text_from: None,
                     nested_from: None,
+                    pinned: None,
                 }],
                 formats: vec![ExportFormat::Csv],
             }],

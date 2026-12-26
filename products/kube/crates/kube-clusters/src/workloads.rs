@@ -158,14 +158,22 @@ impl ListSource for Workloads {
                 changed_at: row.changed_at,
             })
             .collect();
-        let shown = Page::new(data, page.total);
+        let shown = Page {
+            data,
+            total: page.total,
+            totals: page.totals,
+            heading: page.heading,
+            notes: page.notes,
+            footer: page.footer,
+            notice: page.notice,
+        };
         if hidden == 0 {
             return Ok(shown);
         }
         let told = texts
             .text(lang, SYSTEM, &json!({ "count": hidden }))
             .unwrap_or_else(|| SYSTEM.to_owned());
-        Ok(if page.total == 0 {
+        Ok(if shown.total == 0 {
             shown.notes(vec![told])
         } else {
             shown.footer(told)

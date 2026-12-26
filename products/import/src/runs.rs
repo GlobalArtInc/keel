@@ -188,6 +188,7 @@ impl ListSource for Runs {
             heading: None,
             notes: Vec::new(),
             footer: None,
+            notice: None,
         })
     }
 }

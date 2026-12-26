@@ -44,14 +44,18 @@ import {
   type Filter,
   type InlineEdit,
   type Link,
+  type Notice,
 } from '@globalart/keel/meta';
 import {
   PHX_LABELS,
   PhxBannerComponent,
   PhxButtonComponent,
+  PhxColumnFilterComponent,
   PhxDataTableComponent,
+  PhxDropdownComponent,
   PhxFilterChipListComponent,
   PhxIconButtonComponent,
+  PhxIconComponent,
   PhxListTableComponent,
   PhxModalService,
   PhxPageHeaderComponent,
@@ -107,6 +111,7 @@ import {
 import {
   ACTIONS_WIDTH,
   MOBILE_QUERY,
+  MOMENT_FORMAT,
   NO_STATUS,
   SELECT_WIDTH,
   columnsOf,
@@ -123,6 +128,7 @@ import {
   type ColumnScope,
   type ColumnTotal,
 } from '../columns';
+import { dateFormatter, numberFormatter, usableZone } from '../intl';
 import { describeError } from '../messages';
 import { MULTI_TITLE_KEY, isMultiForm, openMultiForm } from '../multi/multi-form.component';
 import { KeelMethodIconComponent } from '../icon/method-icon.component';
@@ -147,7 +153,7 @@ import {
   type RowScope,
 } from './actions';
 import { bytesText } from './bytes';
-import { chipsOf, type ChipOptions } from './chips';
+import { chipsOf, namedColumns, type ChipOptions } from './chips';
 import { NO_COUNTS, countsOf } from './counts';
 import { withDot } from './dot';
 import { compactColumnsOf, type CompactColumn, type CompactData } from './compact';
@@ -167,8 +173,12 @@ import {
   isNested,
   nests,
 } from './dressed';
+import { KeelAgeComponent } from './age.component';
 import { RemoteLabels, answersOf, remoteColumnsOf, valuesOf, type LabelAnswers } from './labels';
+import { KeelListNoticeComponent } from './notice.component';
 import { type ColumnPref, KeelColumnOrders, reordered } from './order';
+import { pillsOf, type PinnedPill } from './pinned';
+import { dateOf, isRelative, relativeClock, relativeText } from './relative';
 import { scopeOf, searchOf } from './scope';
 import { tagSlotOf, tagTextOf, tagTokensCss, TAG_HEIGHT, TAG_MIN_WIDTH } from './tag';
 
@@ -195,7 +205,7 @@ function sameKeys(left: string[] | null, right: string[] | null): boolean {
 
 export type CompactRows =
   | { phase: 'loading' }
-  | { phase: 'loaded'; rows: Row[]; total: number }
+  | { phase: 'loaded'; rows: Row[]; total: number; notice: Notice | null }
   | { phase: 'failed'; error: CallError };
 
 const COMPACT_LOADING: CompactRows = { phase: 'loading' };
@@ -208,6 +218,11 @@ const COPY_LINK_KEY = 'keel.list.copyLink';
 const LINK_COPIED_KEY = 'keel.list.linkCopied';
 const LINK_FAILED_KEY = 'keel.list.linkFailed';
 const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
+
+export interface Moment {
+  age: string;
+  full: string;
+}
 
 export interface BesideTag {
   key: string;
@@ -224,9 +239,14 @@ export interface BesideTag {
     PhxDataTableComponent,
     PhxFilterChipListComponent,
     PhxButtonComponent,
+    PhxColumnFilterComponent,
+    PhxDropdownComponent,
     PhxIconButtonComponent,
+    PhxIconComponent,
     PhxListTableComponent,
+    KeelAgeComponent,
     KeelCompactTableComponent,
+    KeelListNoticeComponent,
     PhxSearchbarComponent,
     PhxSortButtonComponent,
     PhxTableCellDirective,
@@ -252,6 +272,9 @@ export interface BesideTag {
           </button>
         }
       </ng-template>
+      @if (compactNotice(); as shownNotice) {
+        <keel-list-notice [notice]="shownNotice" />
+      }
       @if (compactLoaded()) {
         <keel-compact-table
           class="compact"
@@ -266,7 +289,7 @@ export interface BesideTag {
           (rowClick)="activate($event)"
           (act)="onCompactAct($event)"
         />
-      } @else {
+      } @else if (compactNotice() === null) {
         <phx-list-table
           class="compact"
           appearance="sheet"
@@ -280,6 +303,8 @@ export interface BesideTag {
           [footer]="false"
           [rowActions]="compactAction() === null ? rowActions() : []"
           (rowAction)="onRowAction($event)"
+          (filterSearchChange)="searchFilter($event.column.key, $event.query)"
+          (filterLoadMore)="loadFilter($event.key)"
           [label]="title()"
           [emptyTitle]="emptyTitle()"
           [clickable]="clickable()"
@@ -308,6 +333,27 @@ export interface BesideTag {
               [sort]="sortList()"
               (change)="sortTable($event)"
             />
+          }
+          @if (pills().length > 0) {
+            <div class="pins">
+              @for (pinned of pills(); track pinned.key) {
+                <button
+                  phxButton
+                  rounded
+                  type="button"
+                  class="pinned"
+                  aria-haspopup="dialog"
+                  [attr.aria-expanded]="pinnedKey() === pinned.key"
+                  [attr.data-pinned]="pinned.key"
+                  (click)="togglePinned(pinned.key, $event)"
+                >
+                  <span class="pinned__text"
+                    ><span class="pinned__label">{{ pinned.label }}: </span>{{ pinned.words }}</span
+                  >
+                  <phx-icon name="chevron-down" />
+                </button>
+              }
+            </div>
           }
           @if (tableFilters().length > 0) {
             <button
@@ -399,6 +445,31 @@ export interface BesideTag {
           />
         }
       </phx-page-header>
+      <phx-dropdown
+        #pinnedPopup
+        trapFocus
+        mobileSheet
+        role="dialog"
+        align="start"
+        [label]="pinnedColumn()?.label ?? null"
+        (closed)="pinnedKey.set(null)"
+      >
+        @if (pinnedColumn(); as column) {
+          <phx-column-filter
+            [column]="column"
+            [value]="filterValueOf(column.key)"
+            [remote]="!!column.filterRemote"
+            [options]="column.filterRemote ? (column.filterOptions ?? []) : null"
+            [loading]="!!column.filterLoading"
+            [more]="!!column.filterMore"
+            [applyLabel]="labels.apply"
+            (searchChange)="searchFilter(column.key, $event)"
+            (loadMore)="loadFilter(column.key)"
+            (apply)="choose(column.key, $event); pinnedPopup.hide('select')"
+            (reset)="choose(column.key, []); pinnedPopup.hide('select')"
+          />
+        }
+      </phx-dropdown>
       @for (fetch of [fetch()]; track fetch) {
         @if (noteLines().length > 0 && !emptyNotes()) {
           <phx-banner class="notes" status="info" role="note">
@@ -407,7 +478,11 @@ export interface BesideTag {
             }
           </phx-banner>
         }
+        @if (notice(); as shownNotice) {
+          <keel-list-notice [notice]="shownNotice" />
+        }
         <phx-data-table
+          [class.table_gone]="tableGone()"
           appearance="sheet"
           columnsMenu
           [columns]="columns()"
@@ -431,6 +506,8 @@ export interface BesideTag {
           [emptyTitle]="emptyTitle()"
           [emptyText]="emptyText()"
           (rowClick)="onRowClick($event)"
+          (filterSearchChange)="searchFilter($event.column.key, $event.query)"
+          (filterLoadMore)="loadFilter($event.key)"
           (contextMenu)="onContextMenu($event)"
           (rowAction)="onRowAction($event)"
           (cellChange)="onCellChange($event)"
@@ -530,6 +607,15 @@ export interface BesideTag {
                   }
                 }
               </span>
+            </ng-template>
+          }
+          @for (column of relativeColumns(); track column.key) {
+            <ng-template [phxTableCell]="column.key" let-value>
+              @if (momentOf(value); as moment) {
+                <keel-age class="plain" [age]="moment.age" [full]="moment.full" />
+              } @else if (emptyOf(column.key, value)) {
+                <span class="empty">{{ emptyOf(column.key, value) }}</span>
+              }
             </ng-template>
           }
           @for (toggle of readonlyToggles(); track toggle.key) {
@@ -691,6 +777,34 @@ export interface BesideTag {
     .pill {
       margin-left: auto;
     }
+    .pins {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      min-width: 0;
+      max-width: 100%;
+    }
+    .pinned {
+      max-width: 100%;
+      min-width: 0;
+    }
+    .pinned__text {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .pinned__label {
+      font-weight: 400;
+    }
+    .table_gone {
+      display: none;
+    }
+    @media ${MOBILE_QUERY} {
+      .pins {
+        flex-basis: 100%;
+      }
+    }
     .count {
       display: inline-block;
       height: 16px;
@@ -845,6 +959,9 @@ export class KeelListComponent {
   private readonly refreshes = new Subject<void>();
   private readonly known = new Map<RowKey, Row>();
   private readonly shownRows = signal<readonly Row[]>([]);
+  readonly tableGone = computed(() => this.notice() !== null && this.shownRows().length === 0);
+  readonly pinnedKey = signal<string | null>(null);
+  private readonly pinnedPopup = viewChild<PhxDropdownComponent>('pinnedPopup');
   private readonly judgedRows = signal<readonly Row[]>([]);
   private readonly askedFor = signal<ReadonlySet<string>>(new Set());
   private readonly table = viewChild(PhxDataTableComponent);
@@ -853,10 +970,13 @@ export class KeelListComponent {
   private readonly destroyRef = inject(DestroyRef);
 
   readonly selection = signal<Set<RowKey>>(new Set());
-  readonly reload = merge(
+  private readonly reloadsByPerson = merge(
     this.refreshes,
-    invalidations(this.events.dataInvalidate$, () => this.descriptor().ui?.invalidate_on ?? []),
     this.root ? (this.workspace?.refreshes ?? EMPTY) : EMPTY,
+  );
+  readonly reload = merge(
+    this.reloadsByPerson,
+    invalidations(this.events.dataInvalidate$, () => this.descriptor().ui?.invalidate_on ?? []),
   );
 
   readonly key = computed(() => keyOf(this.descriptor()));
@@ -869,7 +989,10 @@ export class KeelListComponent {
     this.root && this.workspace !== null && this.workspace.canLeave() ? 'back' : null,
   );
   readonly noteLines = computed(() => this.fetch().notes());
-  readonly emptyNotes = computed(() => this.fetch().total() === 0 && this.noteLines().length > 0);
+  readonly notice = computed(() => this.fetch().notice());
+  readonly emptyNotes = computed(
+    () => this.fetch().total() === 0 && this.noteLines().length > 0 && this.notice() === null,
+  );
   readonly emptyText = computed(() => (this.emptyNotes() ? this.noteLines().join('\n') : null));
   readonly footerLine = computed(() => (this.fetch().total() === 0 ? null : this.fetch().footer()));
   readonly scope = computed(() => scopeOf(this.params()));
@@ -959,7 +1082,16 @@ export class KeelListComponent {
     const data = this.handed();
     return data === null
       ? this.fetchedRows()
-      : { phase: 'loaded', rows: data.page.data as Row[], total: data.page.total };
+      : {
+          phase: 'loaded',
+          rows: data.page.data as Row[],
+          total: data.page.total,
+          notice: data.page.notice ?? null,
+        };
+  });
+  readonly compactNotice = computed(() => {
+    const state = this.compactRows();
+    return state.phase === 'loaded' ? state.notice : null;
   });
   readonly exportable = toSignal(
     toObservable(this.lookedUp).pipe(
@@ -1003,6 +1135,7 @@ export class KeelListComponent {
       zone: this.dates.zone(),
       locale: this.dates.locale(),
       choices: (func) => remotes.get(func)?.choices() ?? null,
+      remote: (func) => remotes.get(func) ?? null,
       label: (func, value) => answers.get(func)?.get(value) ?? null,
       dense: this.compact() !== null,
       narrow: this.narrow(),
@@ -1080,9 +1213,51 @@ export class KeelListComponent {
       .filter((column) => wrapsOf(column) && !this.dresses(column))
       .map((column) => column.key),
   );
-  readonly chips = computed<PhxFilterChip[]>(() =>
-    chipsOf(this.columns(), this.tableFilters(), CHIP_OPTIONS),
+  readonly relativeColumns = computed(() =>
+    (this.descriptor().ui?.columns ?? []).filter(
+      (column) => isRelative(column) && !hasAlternatives(column),
+    ),
   );
+  private readonly ageShown = computed(() => {
+    const hidden = this.shownHidden() ?? [];
+    return (
+      this.compact() === null &&
+      !this.tableGone() &&
+      this.relativeColumns().some((column) => !hidden.includes(column.key))
+    );
+  });
+  private readonly now = relativeClock(this.ageShown);
+  private readonly momentFormat = computed(() =>
+    dateFormatter(this.dates.locale(), {
+      ...MOMENT_FORMAT,
+      timeZone: usableZone(this.dates.zone()),
+    }),
+  );
+  private readonly worded = computed(() => {
+    const answers = this.answers();
+    return namedColumns(this.columns(), this.tableFilters(), (key, value) => {
+      const column = this.columnOf(key);
+      const func = column === null ? null : remoteOf(column);
+      return func === null ? null : (answers.get(func)?.get(value) ?? null);
+    });
+  });
+  readonly pills = computed<PinnedPill[]>(() =>
+    pillsOf(
+      this.descriptor().ui?.columns ?? [],
+      this.worded(),
+      this.tableFilters(),
+      this.i18n.messages(),
+    ),
+  );
+  readonly pinnedColumn = computed(() => {
+    const key = this.pinnedKey();
+    return this.columns().find((column) => column.key === key) ?? null;
+  });
+  readonly chips = computed<PhxFilterChip[]>(() => {
+    const pinned = new Set(this.pills().map((pill) => pill.key));
+    const loose = this.tableFilters().filter((filter) => !pinned.has(filter.key));
+    return chipsOf(this.worded(), loose, CHIP_OPTIONS);
+  });
   readonly totals = computed<ColumnTotal[]>(() =>
     totalsOf(this.descriptor(), this.fetch().totals(), {
       messages: this.i18n.messages(),
@@ -1298,6 +1473,18 @@ export class KeelListComponent {
         this.compactStale.emit();
       }
     });
+    this.reloadsByPerson.pipe(takeUntilDestroyed()).subscribe(() => {
+      for (const remote of this.remotes().values()) {
+        remote.ensure();
+      }
+    });
+    effect(() => {
+      const chosen = this.tableFilters().flatMap(({ key, value }) =>
+        [value].flat().map((item) => ({ [key]: item })),
+      );
+      this.resolvers();
+      untracked(() => this.wantLabels(chosen));
+    });
     effect((onCleanup) => {
       const descriptor = this.descriptor();
       const scope = this.scope();
@@ -1384,7 +1571,7 @@ export class KeelListComponent {
   }
 
   private dresses(column: Column): boolean {
-    return column.key === this.besideKey() || isDressed(column);
+    return column.key === this.besideKey() || (!isRelative(column) && isDressed(column));
   }
 
   protected besideTagsOf(row: unknown): BesideTag[] {
@@ -1426,15 +1613,69 @@ export class KeelListComponent {
       const date = new Date(String(value));
       return Number.isNaN(date.getTime())
         ? String(value)
-        : new Intl.DateTimeFormat(shown.locale, shown.dateFormat).format(date);
+        : dateFormatter(shown.locale, shown.dateFormat ?? {}).format(date);
     }
     return column.type === 'number' && typeof value === 'number'
-      ? new Intl.NumberFormat(this.dates.locale()).format(value)
+      ? numberFormatter(this.dates.locale()).format(value)
       : String(value);
   }
 
   protected titleOfCell(column: Column, row: unknown, text: string): string | null {
     return remoteOf(column) === null ? text : this.rawOf(row, column.key);
+  }
+
+  protected momentOf(value: unknown): Moment | null {
+    if (isBlankCell(value)) {
+      return null;
+    }
+    const date = dateOf(value);
+    if (date === null) {
+      return { age: String(value), full: String(value) };
+    }
+    return {
+      age: relativeText(this.now(), date.getTime(), this.dates.locale()),
+      full: this.momentFormat().format(date),
+    };
+  }
+
+  protected filterValueOf(key: string): string | string[] | null {
+    return this.tableFilters().find((filter) => filter.key === key)?.value ?? null;
+  }
+
+  protected togglePinned(key: string, event: Event): void {
+    const popup = this.pinnedPopup();
+    const anchor = event.currentTarget;
+    if (popup === undefined || !(anchor instanceof Element)) {
+      return;
+    }
+    const open = this.pinnedKey();
+    popup.hide();
+    if (open === key) {
+      return;
+    }
+    this.pinnedKey.set(key);
+    popup.triggerAnchor.set(anchor);
+    popup.show();
+  }
+
+  protected searchFilter(key: string, query: string): void {
+    this.optionsOf(key)?.ensure(query);
+  }
+
+  protected loadFilter(key: string): void {
+    this.optionsOf(key)?.loadMore();
+  }
+
+  private optionsOf(key: string): RemoteOptions | null {
+    const filter = this.columnOf(key)?.filter ?? null;
+    return filter !== null && 'remote' in filter
+      ? (this.remotes().get(filter.remote) ?? null)
+      : null;
+  }
+
+  protected choose(key: string, value: string | string[]): void {
+    const rest = this.tableFilters().filter((filter) => filter.key !== key);
+    this.applyFilters(value.length === 0 ? rest : [...rest, { key, value }]);
   }
 
   protected bytesOf(value: unknown): string {
@@ -1625,7 +1866,12 @@ export class KeelListComponent {
       filters: filters.map(({ key, value }) => ({ key, value })),
     }).pipe(
       tap((page) => this.wantLabels(page.data)),
-      map((page): CompactRows => ({ phase: 'loaded', rows: page.data, total: page.total })),
+      map((page): CompactRows => ({
+        phase: 'loaded',
+        rows: page.data,
+        total: page.total,
+        notice: fetch.notice(),
+      })),
       catchError((error: unknown) =>
         of<CompactRows>({
           phase: 'failed',
@@ -1956,6 +2202,9 @@ export class KeelListComponent {
     this.failing = false;
     this.wantLabels(page.data);
     this.shownRows.set(page.data);
+    if (this.notice() !== null && page.data.length === 0) {
+      this.clearSelection();
+    }
     const key = this.key();
     for (const row of page.data) {
       const value = row[key];

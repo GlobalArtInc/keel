@@ -172,6 +172,7 @@ impl UiDef {
             return Err(UiError::Misuse(mistake.clone()));
         }
         check_scope(&self.screen.scope)?;
+        check_pinned(&self.screen)?;
         let mut screen = self.screen.clone();
         let row_known: BTreeSet<String> = known.union(row_fields).cloned().collect();
         for source in &self.links {
@@ -314,6 +315,22 @@ fn check_scope(names: &[String]) -> Result<(), UiError> {
         return Err(UiError::Misuse(mistake));
     }
     Ok(())
+}
+
+fn check_pinned(screen: &ScreenUi) -> Result<(), UiError> {
+    let banded = screen.bands.iter().flat_map(|band| &band.columns);
+    match screen
+        .columns
+        .iter()
+        .chain(banded)
+        .find(|column| column.pinned.is_some() && column.filter.is_none())
+    {
+        Some(column) => Err(UiError::Misuse(format!(
+            "column {} is pinned but has no filter",
+            column.key
+        ))),
+        None => Ok(()),
+    }
 }
 
 fn check(
@@ -1121,6 +1138,7 @@ impl Column {
                 beside: false,
                 text_from: None,
                 nested_from: None,
+                pinned: None,
             },
         }
     }
@@ -1311,6 +1329,11 @@ impl Column {
         self.inner.filter = Some(ColumnFilter::Remote {
             remote: func.to_owned(),
         });
+        self
+    }
+
+    pub fn pinned(mut self, empty: &str) -> Self {
+        self.inner.pinned = Some(empty.to_owned());
         self
     }
 
@@ -1969,6 +1992,28 @@ mod tests {
             assert!(matches!(
                 def.compile(&def.column_keys()),
                 Err(UiError::Misuse(message)) if message.contains("not a datetime column")
+            ));
+        }
+    }
+
+    #[test]
+    fn a_pinned_column_must_have_a_filter_in_whatever_order_the_two_are_declared() {
+        let pinned = || Column::new("place", ColumnType::Text).pinned("m.r.anywhere");
+        for column in [
+            pinned().filter_remote("m.places"),
+            Column::new("place", ColumnType::Text)
+                .filter_options(["a"])
+                .pinned("m.r.anywhere"),
+        ] {
+            let def: UiDef = List::new("t").column(column).into();
+            let screen = def.compile(&def.column_keys()).unwrap();
+            assert_eq!(screen.columns[0].pinned.as_deref(), Some("m.r.anywhere"));
+        }
+        let def: UiDef = List::new("t").column(pinned()).into();
+        for def in [UiDef::compiled(def.screen().clone()), def] {
+            assert!(matches!(
+                def.compile(&def.column_keys()),
+                Err(UiError::Misuse(message)) if message.contains("is pinned but has no filter")
             ));
         }
     }

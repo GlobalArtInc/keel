@@ -5,8 +5,8 @@ pub use keel_types::{
     Access, ActionRole, Choice, Choices, ColumnType, ConfirmContent, ConfirmDetails, ConfirmInput,
     ConfirmOption, ConfirmPreview, DownloadFile, DownloadRef, EventSubject, ExportFormat,
     FileAttrs, GroupResult, Id, Idempotency, Kind, Level, ListQuery, LogLevel, LogLine, Mode,
-    NoteTone, OptionsQuery, Page, Principal, ScreenResult, SortDir, TaskRef, Tone, Total,
-    WidgetKind,
+    NoteTone, Notice, NoticeLink, NoticeTone, OptionsQuery, Page, Principal, ScreenResult, SortDir,
+    TaskRef, Tone, Total, WidgetKind,
 };
 pub use schemars::JsonSchema;
 pub use serde::{Deserialize, Serialize};

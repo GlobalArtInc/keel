@@ -41,6 +41,7 @@ use sea_orm::{DatabaseConnection, TransactionTrait};
 use serde_json::{Map, Value};
 
 use crate::clock::{Clock, SystemClock};
+use crate::http::Projection;
 use crate::registry::{Function, Registry};
 
 pub use caller::CallerHandle;
@@ -1302,7 +1303,7 @@ impl Inner {
                 shared.wrote(seq);
             }
         }
-        self.project(target, handle.principal().level, &mut data);
+        self.project(target, handle.principal(), &mut data);
         Ok(Performed {
             data,
             download,
@@ -1310,12 +1311,17 @@ impl Inner {
         })
     }
 
-    fn project(&self, target: &Target<'_>, level: Level, data: &mut Value) {
+    fn project(&self, target: &Target<'_>, principal: &Principal, data: &mut Value) {
+        let level = principal.level;
         target.prepared.result.strip(level, data);
         target.prepared.result.mask(data);
         if let Some(spec) = target.function.def().list_spec() {
             let result = &target.prepared.result;
             list::totals(spec, |key| result.row_visible(key, level), data);
+        }
+        if target.function.def().kind() == Kind::List {
+            let projection = Projection::new(&self.registry, principal);
+            list::notice(data, |screen| projection.callable(screen));
         }
     }
 
