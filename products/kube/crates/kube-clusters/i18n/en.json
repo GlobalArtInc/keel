@@ -1218,7 +1218,6 @@
           "secret": "Certificate in Secret",
           "service": "Service",
           "size": "Size",
-          "target": "Leads to",
           "value": "Value",
           "why": "Why"
         },

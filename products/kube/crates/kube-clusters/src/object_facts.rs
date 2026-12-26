@@ -384,32 +384,40 @@ impl ReadinessView {
 
 impl ContainerView {
     fn all(object: &Object, seen: &[Container]) -> Vec<Self> {
-        [("/spec/initContainers", true), ("/spec/containers", false)]
+        let before = parts(object.value(), "/spec/initContainers").take(PARTS_CAP);
+        let (beside, first): (Vec<&Value>, Vec<&Value>) =
+            before.partition(|own| text(own, "/restartPolicy") == Some(ALWAYS));
+        let usual = parts(object.value(), "/spec/containers").take(PARTS_CAP);
+        let find = |own: &Value, init: bool| {
+            let name = text(own, "/name").unwrap_or_default();
+            seen.iter()
+                .find(|seen| seen.init == init && seen.name == name)
+        };
+        let first = first
             .into_iter()
-            .flat_map(|(list, init)| {
-                parts(object.value(), list).take(PARTS_CAP).map(move |own| {
-                    let name = text(own, "/name").unwrap_or_default();
-                    let is_first = init && text(own, "/restartPolicy") != Some(ALWAYS);
-                    let seen = seen
-                        .iter()
-                        .find(|seen| seen.init == init && seen.name == name);
-                    let amount = |path: &str| {
-                        let text = own.pointer(path).and_then(written)?;
-                        quantity::parse(&text)
-                    };
-                    let bytes = |path: &str| amount(path).map(|bytes| bytes.round() as i64);
-                    Self {
-                        name: label(name),
-                        image: phrase(own, "/image").unwrap_or_default(),
-                        init: is_first,
-                        cpu_request: amount("/resources/requests/cpu"),
-                        memory_request: bytes("/resources/requests/memory"),
-                        memory_limit: bytes("/resources/limits/memory"),
-                        ..seen.map_or_else(Self::waiting, |seen| Self::of(seen, is_first))
-                    }
-                })
-            })
-            .collect()
+            .map(|own| Self::ordered(own, find(own, true), true));
+        let usual = usual.map(|own| Self::ordered(own, find(own, false), false));
+        let beside = beside
+            .into_iter()
+            .map(|own| Self::ordered(own, find(own, true), false));
+        first.chain(usual).chain(beside).collect()
+    }
+
+    fn ordered(own: &Value, seen: Option<&Container>, init: bool) -> Self {
+        let amount = |path: &str| {
+            let text = own.pointer(path).and_then(written)?;
+            quantity::parse(&text)
+        };
+        let bytes = |path: &str| amount(path).map(|bytes| bytes.round() as i64);
+        Self {
+            name: word(own, "/name").unwrap_or_default(),
+            image: phrase(own, "/image").unwrap_or_default(),
+            init,
+            cpu_request: amount("/resources/requests/cpu"),
+            memory_request: bytes("/resources/requests/memory"),
+            memory_limit: bytes("/resources/limits/memory"),
+            ..seen.map_or_else(Self::waiting, |seen| Self::of(seen, init))
+        }
     }
 
     fn waiting() -> Self {
@@ -789,8 +797,8 @@ mod tests {
             told,
             [
                 ("migrate", true, "kube.pod.status.finished"),
-                ("proxy", false, "kube.pod.status.not_ready"),
                 ("app", false, "kube.pod.status.running"),
+                ("proxy", false, "kube.pod.status.not_ready"),
             ]
         );
         let ready = ReadinessView::of(&shown);

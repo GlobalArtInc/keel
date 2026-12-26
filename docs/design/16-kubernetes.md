@@ -476,11 +476,12 @@ and `code`, the word the cluster printed. `restarts` comes from the same row, or
 when the row does not say. The state of a container and the way it ended before go through the same
 rule: `word` is a key of the dictionary, in the words of the list of pods, but a container in
 `CrashLoopBackOff` "waits to start again"; `reason` keeps the word of Kubernetes. A container that
-runs without passing its check is not ready, but not one that runs before the others: `init` marks
-those, and a first container with `restartPolicy: Always` runs beside the rest and is one of them.
-What a container asks for and its memory limit are numbers: cores and bytes, empty when they are not
-set. `readiness` counts the ready containers of a pod without those that run before the others, or
-the ready pods of a `Service`. The status of a `Service` with a selector comes from the same count:
+runs without passing its check is not ready, but not one that runs before the others: those are
+marked `init`. A container of `initContainers` with `restartPolicy: Always` runs beside the usual
+ones: it is counted with them, is not marked `init` and stands after them in `containers`. What a
+container asks for and its memory limit are numbers: cores and bytes, empty when they are not set.
+`readiness` counts the ready containers of a pod without those that run before the others, or the
+ready pods of a `Service`. The status of a `Service` with a selector comes from the same count:
 `word` is a key of the dictionary, `count` the number for it, and no ready pod is a warning. The age
 of its pods, `pods[].createdAt`, is not in the endpoints, so when there are pods they are listed
 once by the selector in the namespace of the service. When that list is refused, longer than 500 or
