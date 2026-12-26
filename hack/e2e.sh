@@ -473,6 +473,7 @@ log: { level: info, format: text }
 host: { socket: $site/agent/agent.sock }
 dns: { zones_dir: $site/agent/zones, include_dir: $site/agent/named }
 hosting: { transfer_dir: $site/agent/transfer }
+update: { channel_url: "https://127.0.0.1:9/keel/" }
 EOF
 echo "site $site, binary $keel"
 start_agent "$keel" "$site/agent" "$hosting_range" || fail "keel privileged did not start beside the kernel"
