@@ -1391,7 +1391,7 @@ async fn releases_are_kept_only_where_keel_reads_even_when_the_cluster_sends_mor
 }
 
 #[tokio::test]
-async fn what_flux_keeps_in_a_namespace_left_out_marks_no_release_and_clears_no_mark() {
+async fn flux_marks_a_release_from_any_namespace_and_its_own_object_is_named_nowhere() {
     let (harness, fake) = connected("connected").await;
     fake.becomes(Mood::FarFlux);
     let managed = "SELECT coalesce(managed_by, '-') FROM kube_release";
@@ -1399,17 +1399,41 @@ async fn what_flux_keeps_in_a_namespace_left_out_marks_no_release_and_clears_no_
     many.push("ingress".to_owned());
     let many = json!({ "mode": "only", "namespaces": many });
     let hidden = json!({ "mode": "except", "namespaces": ["flux-system"] });
-    for (chosen, marked) in [
-        (many.clone(), "-"),
-        (hidden.clone(), "-"),
-        (Value::Null, "flux"),
-        (many, "flux"),
-        (hidden, "flux"),
+    for (chosen, mood, marked) in [
+        (many, Mood::FarFlux, "flux"),
+        (hidden.clone(), Mood::Well, "-"),
+        (hidden, Mood::FarFlux, "flux"),
     ] {
-        let sql = format!("UPDATE kube_cluster SET reads = nullif('{chosen}', 'null')::jsonb");
+        fake.becomes(mood);
+        let sql = format!("UPDATE kube_cluster SET reads = '{chosen}'");
         execute(&harness, &sql).await;
         released(&harness).await;
         assert_eq!(rows(&harness, managed).await, [marked], "{chosen}");
+        let reply = harness
+            .call(Who::Admin, "kube.release.list", json!({}))
+            .await;
+        let shown = data(&reply).to_string();
+        assert!(!shown.contains("flux-system"), "{shown}");
+        assert!(!shown.contains("edge"), "{shown}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_cluster_that_has_no_helm_releases_is_not_asked_for_them() {
+    let (harness, fake) = connected("connected").await;
+    let managed = "SELECT coalesce(managed_by, '-') FROM kube_release";
+    fake.becomes(Mood::Flux);
+    for (kinds, asked, marked) in [
+        (r#"["pod", "helm_release"]"#, 1, "flux"),
+        (r#"["pod"]"#, 1, "-"),
+        ("null", 2, "flux"),
+    ] {
+        let sql = format!("UPDATE kube_cluster SET kinds = nullif('{kinds}', 'null')::jsonb");
+        execute(&harness, &sql).await;
+        released(&harness).await;
+        assert_eq!(fake.asked(FLUX_RELEASES), asked, "{kinds}");
+        assert_eq!(rows(&harness, managed).await, [marked], "{kinds}");
     }
     harness.finish().await;
 }

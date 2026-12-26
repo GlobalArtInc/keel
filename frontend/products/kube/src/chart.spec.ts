@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { KeelClient, KeelEvents } from '@globalart/keel/client';
-import type { Event as KeelEvent } from '@globalart/keel/meta';
+import { KeelClient, KeelEvents, KeelI18n } from '@globalart/keel/client';
+import type { Event as KeelEvent, Messages } from '@globalart/keel/meta';
 import { KEEL_VIEW_CONTEXT, KeelNavigation } from '@globalart/keel/renderer';
 import { KeelMockClient, okEnvelope } from '@globalart/keel/testing';
 import { providePhoenixIcons } from '@globalart/phoenix-ui';
@@ -11,10 +13,16 @@ import {
   CHART,
   CHART_FUNCTIONS,
   DEPRECATED_CHART,
+  NAMESAKES_CHART,
+  NOT_INSTALLED_CHART,
   NO_CLUSTER_CHART,
+  PARTLY_READ_CHART,
   REFUSED_CHART,
+  UNREAD_CHART,
 } from './charts/chart.fixtures';
 import { KubeChartPageComponent } from './charts/page.component';
+
+const EN = resolve(__dirname, '../../../../products/kube/crates/kube-clusters/i18n/en.json');
 
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   for (let round = 0; round < 4; round++) {
@@ -26,6 +34,7 @@ async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
 async function render(page: ChartPage) {
   const client = new KeelMockClient({
     answers: { [CHART_GET]: okEnvelope(page) },
+    catalogue: { lang: 'en', messages: JSON.parse(readFileSync(EN, 'utf8')) as Messages },
     descriptors: CHART_FUNCTIONS,
   });
   const screens = jest.fn();
@@ -43,6 +52,7 @@ async function render(page: ChartPage) {
       },
     ],
   });
+  await TestBed.inject(KeelI18n).load('en');
   const fixture = TestBed.createComponent(KubeChartPageComponent);
   fixture.detectChanges();
   await settle(fixture);
@@ -103,6 +113,30 @@ describe('the page of a chart', () => {
     expect(find('[data-section="installed"] table')).toBeNull();
     expect(find('[data-section="versions"] table')).not.toBeNull();
     expect(find('[data-section="command"] code')?.textContent).toBe(CHART.command);
+  });
+
+  it.each([
+    ['every release is read', NOT_INSTALLED_CHART, 'Not installed in this cluster', undefined],
+    [
+      'some namespaces are not read',
+      PARTLY_READ_CHART,
+      'Not installed in the namespaces Keel reads',
+      undefined,
+    ],
+    ['some releases are not read', UNREAD_CHART, undefined, '12 releases are not read yet'],
+    ['one release is not read', NAMESAKES_CHART, undefined, '1 release is not read yet'],
+  ])('says of a chart only what is known when %s', async (_, page, absent, unread) => {
+    const { find } = await render(page);
+
+    expect(find('.absent')?.textContent?.trim()).toBe(absent);
+    expect(find('.unread')?.textContent?.trim()).toBe(unread);
+  });
+
+  it('names releases of one name with their namespaces', async () => {
+    const { find } = await render(NAMESAKES_CHART);
+
+    expect(find('.flux-note')?.textContent).toContain('reports/shop, shop/shop');
+    expect(find('[data-version="4.1.0"]')?.textContent).toContain('reports/shop, shop/shop');
   });
 
   it('leads to the list of repositories', async () => {

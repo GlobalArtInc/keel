@@ -305,7 +305,7 @@ async fn a_source_tells_its_address_and_nothing_of_its_login() {
 
     let found = cluster
         .client()
-        .flux_sources(&REPOSITORIES, &Scope::All, 20)
+        .flux_sources(&REPOSITORIES, &Scope::All, &Scope::All, 20)
         .await
         .unwrap();
 
@@ -320,4 +320,28 @@ async fn a_source_tells_its_address_and_nothing_of_its_login() {
     assert_eq!(found.sources[0].name, "shop");
     let home = found.sources[0].namespace.as_ref();
     assert_eq!(home.map(Namespace::as_str), Some("shop"));
+}
+
+#[tokio::test]
+async fn sources_outside_the_wanted_namespaces_take_no_room_from_the_others() {
+    let homes = ["bank", "bank", "shop"];
+    let cluster = Cluster::start(move |_| {
+        let items = homes.map(|home| {
+            let spec = json!({ "url": "https://charts.example.com" });
+            let mut source = object(home, &spec, &json!({}));
+            source["metadata"]["namespace"] = json!(home);
+            source
+        });
+        Reply::Json(200, json!({ "items": items }))
+    });
+    let shop = Scope::Named([Namespace::parse("shop").unwrap()].into());
+
+    let found = cluster
+        .client()
+        .flux_sources(&REPOSITORIES, &Scope::All, &shop, 1)
+        .await
+        .unwrap();
+
+    let names: Vec<&str> = found.sources.iter().map(|one| one.name.as_str()).collect();
+    assert_eq!((names, found.cut), (vec!["shop"], false));
 }
