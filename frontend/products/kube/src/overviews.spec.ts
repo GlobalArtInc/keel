@@ -259,7 +259,7 @@ describe('the overview of Flux', () => {
   });
 
   it('tells that Flux does not keep when changes were applied, with a list and without', async () => {
-    const unknown = 'This version of Flux does not keep when Kustomizations changed';
+    const unknown = 'Flux has not kept when some Kustomizations changed';
     const listed = await fluxOverview(ok({ ...flux.FULL, appliedUnknown: true }));
 
     expect(listed.find('.latest keel-kube-flux-latest')).not.toBeNull();
