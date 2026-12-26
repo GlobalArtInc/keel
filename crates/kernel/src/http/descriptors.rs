@@ -483,5 +483,16 @@ mod tests {
         let mut cut = split;
         cut_layout(&mut cut, |_| false);
         assert_eq!((cut.layout, cut.detail), (None, None));
+        let beside: ScreenUi = serde_json::from_value(json!({
+            "title": "t",
+            "detail": { "screen": "dns.zone.get", "params": { "id": "$id" } }
+        }))
+        .unwrap();
+        let mut kept = beside.clone();
+        cut_layout(&mut kept, |name| name == "dns.zone.get");
+        assert_eq!(kept, beside);
+        let mut cut = beside;
+        cut_layout(&mut cut, |_| false);
+        assert_eq!(cut.detail, None);
     }
 }

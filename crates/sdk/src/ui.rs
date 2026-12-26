@@ -243,13 +243,20 @@ impl UiDef {
             }
         }
         if let Some(link) = &screen.detail {
+            let keyed = screen.layout == Some(Layout::MasterDetail);
+            let allowed = if keyed {
+                DETAIL_VARIABLES
+            } else {
+                LINK_VARIABLES
+            };
             for (key, value) in &link.params {
-                check_token(
-                    &format!("detail param {key}"),
-                    value,
-                    DETAIL_VARIABLES,
-                    |token| token == "$id" || screen_token(token),
-                )?;
+                check_token(&format!("detail param {key}"), value, allowed, |token| {
+                    if keyed {
+                        token == "$id" || screen_token(token)
+                    } else {
+                        link_token(token, row_fields)
+                    }
+                })?;
             }
         }
         for (target, expr) in attached(&screen) {
@@ -1009,6 +1016,25 @@ impl List {
         I: IntoIterator<Item = (&'a str, &'a str)>,
     {
         self.def.screen.layout = Some(Layout::MasterDetail);
+        self.detail(screen, params)
+    }
+
+    pub fn aside<'a, I>(self, screen: &str, params: I) -> Self
+    where
+        I: IntoIterator<Item = (&'a str, &'a str)>,
+    {
+        self.detail(screen, params)
+    }
+
+    fn detail<'a, I>(mut self, screen: &str, params: I) -> Self
+    where
+        I: IntoIterator<Item = (&'a str, &'a str)>,
+    {
+        if self.def.screen.detail.is_some() {
+            self.def.mistakes.push(format!(
+                "detail {screen:?} follows another: a list takes one aside or master_detail"
+            ));
+        }
         self.def.screen.detail = Some(Link {
             screen: screen.to_owned(),
             params: string_map(params),
@@ -1630,6 +1656,36 @@ mod tests {
     }
 
     #[test]
+    fn a_list_opens_its_rows_beside_itself_without_a_layout() {
+        let beside: UiDef = List::new("dns.zone.list.title")
+            .aside("dns.zone.get", [("id", "$id")])
+            .into();
+        assert_eq!(
+            serde_json::to_value(beside.compile(&BTreeSet::new()).expect("compiles"))
+                .expect("json"),
+            json!({
+                "title": "dns.zone.list.title",
+                "detail": { "screen": "dns.zone.get", "params": { "id": "$id" } }
+            })
+        );
+    }
+
+    #[test]
+    fn a_list_takes_one_detail() {
+        let list = || List::new("t");
+        for twice in [
+            list().aside("m.r.get", []).master_detail("m.r.list", []),
+            list().master_detail("m.r.list", []).aside("m.r.get", []),
+        ] {
+            let def: UiDef = twice.into();
+            assert!(matches!(
+                def.compile(&BTreeSet::new()),
+                Err(UiError::Misuse(_))
+            ));
+        }
+    }
+
+    #[test]
     fn form_conditions_are_kept_as_sources_until_compiled() {
         let def = zone_edit();
         assert_eq!(
@@ -2201,7 +2257,7 @@ mod tests {
     }
 
     #[test]
-    fn a_link_takes_the_row_id_a_row_field_or_a_screen_param_and_a_detail_no_row_field() {
+    fn a_link_and_an_aside_take_a_row_field_and_a_master_detail_does_not() {
         let to = |value: &str| -> UiDef {
             List::new("t")
                 .column(Column::new("name", ColumnType::Link).to("m.r.edit", [("id", value)]))
@@ -2222,9 +2278,15 @@ mod tests {
                 .master_detail("m.r.list", [("zone_id", value)])
                 .into()
         };
+        let aside = |value: &str| -> UiDef {
+            List::new("t")
+                .column(Column::new("name", ColumnType::Text))
+                .aside("m.r.get", [("id", value)])
+                .into()
+        };
         let row = known(["id", "name", "object", "selected"]);
-        let makers: [&dyn Fn(&str) -> UiDef; 3] = [&to, &to_if, &detail];
-        for (make, takes_fields) in makers.into_iter().zip([true, true, false]) {
+        let makers: [&dyn Fn(&str) -> UiDef; 4] = [&to, &to_if, &detail, &aside];
+        for (make, takes_fields) in makers.into_iter().zip([true, true, false, true]) {
             for (value, admitted) in [
                 ("$id", true),
                 ("literal", true),

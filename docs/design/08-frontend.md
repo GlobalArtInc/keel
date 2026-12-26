@@ -697,6 +697,15 @@ view is judged by `/boot.views`: a link to a view that is not listed asks for it
 shows the same refusal, and an open view is checked again when the refetched boot stops or starts
 listing it; unsaved input inside a view is not kept.
 
+#### Beside a list
+
+A list whose descriptor has `ui.detail` and no `ui.layout` (`List::aside`) opens the object of a row
+in a panel over itself. The panel lies over the right part of the working area; the list under it is
+dimmed and does not work, while the menu, the tabs and the right rail stay live. The query parameter
+`selected` holds the key of the chosen row and `_at` the step shown inside the panel. A shell built
+before the panel does not read a `detail` that comes without a `layout` and opens the object as a
+page.
+
 ### `/log`, `/diff` and `/terminal`
 
 Three widgets that know nothing about a product. Containers, Kubernetes and the console of a virtual
