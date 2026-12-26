@@ -429,6 +429,10 @@ while the pill and the chip keep its name when the function tells it. Options th
 when the popup opens and when the person reloads the list, never by a refresh that events set off.
 The filter stays such a choice while its options are missing and does not turn into a text field.
 
+A list with `ui.paging: "scroll"` asks to be read by scrolling: no page numbers and no choice of the
+page size, the next rows being asked for as the end of the shown ones comes near. The request and the
+answer are the pages of every list. A shell that does not know the member draws the paginator.
+
 A page with a `notice` draws it where the table stands: the title, search and actions of the header
 stay, and the table with its totals, footer and paginator is not shown. The panel is the one a
 note of a form with a command is drawn in (`KeelNoteBodyComponent`): icon and colour by `tone`,
@@ -670,6 +674,13 @@ while the Cancel button of the form leaves without asking. Leaving is `KeelNavig
 by id), or behaves as closing the tab when that one is gone, and does nothing on the tab of a menu
 section or a pinned tab, where `canLeave()` is false and the X is not shown; without a workspace
 it goes back in the history. A host that passes `params` receives the outputs only.
+
+An action whose descriptor has `ui.after` names in `after.function` the screen the shell goes to once
+the action has succeeded, the task it started included; that screen takes the place of the address of
+the action, so a reload of the page does not ask to run the action again. `update.apply` and
+`update.rollback` name `update.check`. The projection drops the member for a caller who may not open
+the screen, a component turned off included, and without it, or in a shell that does not know it,
+the action ends as described above.
 
 The role `external`, named in the vocabulary since M2, is an action whose function answers `{ url
 }`, as `hosting.site.open_zone` answers the address the zone of a site opens at

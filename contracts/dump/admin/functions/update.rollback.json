@@ -81,6 +81,9 @@
   },
   "ui": {
     "title": "update.rollback.title",
-    "result": "task"
+    "result": "task",
+    "after": {
+      "function": "update.check"
+    }
   }
 }

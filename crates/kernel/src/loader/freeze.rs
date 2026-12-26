@@ -773,6 +773,22 @@ pub enum FreezeProblem {
         function: String,
         kind: &'static str,
     },
+    #[error("function {function}: ui.paging needs a list function, not {kind}")]
+    PagingWithoutList {
+        function: String,
+        kind: &'static str,
+    },
+    #[error("function {function}: ui.after needs an action function, not {kind}")]
+    AfterWithoutAction {
+        function: String,
+        kind: &'static str,
+    },
+    #[error("function {function}: ui.after names {target}, which {problem}")]
+    After {
+        function: String,
+        target: String,
+        problem: &'static str,
+    },
 }
 
 fn access(access: &Access) -> String {
@@ -2431,6 +2447,8 @@ impl References<'_> {
             self.multi(descriptor, ui);
             self.layout(descriptor.kind, ui);
             self.scope(descriptor.kind, ui);
+            self.paging(descriptor.kind, ui);
+            self.after(descriptor, ui);
         }
         if descriptor.kind == Kind::Upload && descriptor.ui.is_none() {
             self.problems.push(FreezeProblem::UploadWithoutForm {
@@ -2586,6 +2604,50 @@ impl References<'_> {
                 kind: self::kind(kind),
             });
         }
+    }
+
+    fn paging(&mut self, kind: Kind, ui: &ScreenUi) {
+        if ui.paging.is_some() && kind != Kind::List {
+            self.problems.push(FreezeProblem::PagingWithoutList {
+                function: self.function.to_owned(),
+                kind: self::kind(kind),
+            });
+        }
+    }
+
+    fn after(&mut self, descriptor: &Descriptor, ui: &ScreenUi) {
+        let Some(after) = &ui.after else {
+            return;
+        };
+        if descriptor.kind != Kind::Action {
+            self.problems.push(FreezeProblem::AfterWithoutAction {
+                function: self.function.to_owned(),
+                kind: kind(descriptor.kind),
+            });
+        }
+        self.function("ui.after", &after.function, None);
+        let Some(target) = self.functions.get(&after.function) else {
+            return;
+        };
+        let screen = &target.descriptor;
+        let problem = if target.def().is_internal() {
+            "is internal"
+        } else if !matches!(screen.kind, Kind::List | Kind::Get | Kind::Form) {
+            "is not a list, get or form function"
+        } else if screen.ui.is_none() {
+            "has no screen description"
+        } else if takes_parameters(&screen.params) {
+            "takes parameters"
+        } else if !opens_to_callers(&descriptor.access, &screen.access) {
+            "is closed to some who may call the action"
+        } else {
+            return;
+        };
+        self.problems.push(FreezeProblem::After {
+            function: self.function.to_owned(),
+            target: after.function.clone(),
+            problem,
+        });
     }
 
     fn notices(&mut self, descriptor: &Descriptor) {
@@ -4315,6 +4377,160 @@ mod tests {
         assert_eq!(
             problems(&[&ASTRAY], &[]),
             ["function astray.item.get: ui.scope needs a list function, not get"]
+        );
+    }
+
+    async fn nothing_listed(_: Call<ListQuery>) -> Result<Page<Item>> {
+        Ok(Page::new(Vec::new(), 0))
+    }
+
+    fn departing_init(r: &mut Registrar) -> Result<()> {
+        let action = |name: &str, level: Level, screen: &str| {
+            function::<Nothing, Nothing>(name)
+                .kind(Kind::Action)
+                .level(level)
+                .unowned()
+                .ui(ActionScreen::new("departing.title").after(screen))
+                .handler(|_: Call<Nothing>| async { Ok(Nothing {}) })
+        };
+        let list = |name: &str| {
+            function::<ListQuery, Page<Item>>(name)
+                .kind(Kind::List)
+                .unowned()
+                .ui(List::new("departing.title")
+                    .column(Column::new("title", ColumnType::Text))
+                    .continuous())
+        };
+        r.permission("departing.item.read", &[Level::User])
+            .function(
+                list("departing.item.all")
+                    .level(Level::User)
+                    .handler(nothing_listed),
+            )
+            .function(
+                list("departing.item.high")
+                    .level(Level::Admin)
+                    .handler(nothing_listed),
+            )
+            .function(
+                list("departing.item.kept")
+                    .access(Level::User, "departing.item.read")
+                    .handler(nothing_listed),
+            )
+            .function(
+                list("departing.item.inner")
+                    .level(Level::User)
+                    .internal()
+                    .handler(nothing_listed),
+            )
+            .function(form("departing.item.edit", Form::new("departing.title")))
+            .function(
+                function::<Nothing, Nothing>("departing.item.bare")
+                    .kind(Kind::Get)
+                    .level(Level::User)
+                    .unowned()
+                    .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            )
+            .function(
+                function::<Nothing, Nothing>("departing.item.paged")
+                    .kind(Kind::Get)
+                    .level(Level::User)
+                    .unowned()
+                    .ui(List::new("departing.title").continuous())
+                    .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            )
+            .function(
+                function::<Nothing, Nothing>("departing.go.form")
+                    .kind(Kind::Form)
+                    .level(Level::User)
+                    .unowned()
+                    .ui(ActionScreen::new("departing.title").after("departing.item.all"))
+                    .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            )
+            .function(action(
+                "departing.go.fine",
+                Level::User,
+                "departing.item.all",
+            ))
+            .function(action(
+                "departing.go.trusted",
+                Level::Admin,
+                "departing.item.kept",
+            ))
+            .function(action(
+                "departing.go.action",
+                Level::User,
+                "departing.go.fine",
+            ))
+            .function(action(
+                "departing.go.bare",
+                Level::User,
+                "departing.item.bare",
+            ))
+            .function(action(
+                "departing.go.edit",
+                Level::User,
+                "departing.item.edit",
+            ))
+            .function(action(
+                "departing.go.high",
+                Level::User,
+                "departing.item.high",
+            ))
+            .function(action(
+                "departing.go.inner",
+                Level::User,
+                "departing.item.inner",
+            ))
+            .function(action(
+                "departing.go.kept",
+                Level::User,
+                "departing.item.kept",
+            ))
+            .function(action(
+                "departing.go.lost",
+                Level::User,
+                "departing.item.gone",
+            ))
+            .i18n(
+                "en",
+                r#"{ "departing": { "title": "T", "item": { "column": { "title": "T" } } } }"#,
+            );
+        Ok(())
+    }
+
+    module!(DEPARTING, "departing", [], departing_init);
+
+    #[test]
+    fn a_screen_after_an_action_opens_without_parameters_to_everyone_who_may_call_the_action() {
+        let listed: Vec<String> = problems(&[&DEPARTING], &[])
+            .into_iter()
+            .filter(|problem| problem.contains("ui.after"))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                "function departing.go.action: ui.after names departing.go.fine, which is not a list, get or form function",
+                "function departing.go.bare: ui.after names departing.item.bare, which has no screen description",
+                "function departing.go.edit: ui.after names departing.item.edit, which takes parameters",
+                "function departing.go.form: ui.after needs an action function, not form",
+                "function departing.go.high: ui.after names departing.item.high, which is closed to some who may call the action",
+                "function departing.go.inner: ui.after names departing.item.inner, which is internal",
+                "function departing.go.kept: ui.after names departing.item.kept, which is closed to some who may call the action",
+                "function departing.go.lost: ui.after names departing.item.gone, which is not registered",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_screen_without_pages_is_a_list() {
+        let listed: Vec<String> = problems(&[&DEPARTING], &[])
+            .into_iter()
+            .filter(|problem| problem.contains("ui.paging"))
+            .collect();
+        assert_eq!(
+            listed,
+            ["function departing.item.paged: ui.paging needs a list function, not get"]
         );
     }
 
@@ -7597,6 +7813,13 @@ fn admits_scope(params: &Schema, name: &str) -> bool {
         .get("additionalProperties")
         .is_some_and(|rest| rest != &Value::Bool(false));
     named || open
+}
+
+fn opens_to_callers(action: &Access, screen: &Access) -> bool {
+    action.level >= screen.level
+        && (action.level >= Level::Admin
+            || screen.permission.is_none()
+            || screen.permission == action.permission)
 }
 
 fn takes_parameters(params: &Schema) -> bool {
