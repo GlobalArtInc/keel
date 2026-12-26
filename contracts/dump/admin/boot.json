@@ -394,7 +394,10 @@
             "narrow": {
               "label": "kube.menu.namespaces",
               "func": "kube.namespace.options",
-              "param": "namespaces"
+              "param": "namespaces",
+              "also": [
+                "kube.custom.list"
+              ]
             }
           },
           "children": [
