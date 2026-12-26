@@ -2942,7 +2942,7 @@
         "rights": {
           "checked": "The cluster answers. Open the section again",
           "cleanup": "Remove the former rights",
-          "cleanup_hint": "Only if you lowered the access. Run it before the file",
+          "cleanup_hint": "Needed if you changed the level of access, up or down, or moved between the whole cluster and chosen namespaces. Run it, then apply the file right away",
           "custom_unknown": "The cluster did not list its own kinds, so this command leaves them out. Run it again later to see them",
           "foreign": "Keel uses the account from your kubeconfig file. Its rights are given in the cluster, Keel cannot change them",
           "title": "Rights of Keel in the cluster",
