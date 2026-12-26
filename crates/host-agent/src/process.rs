@@ -192,6 +192,35 @@ pub(crate) fn into_file(
     )
 }
 
+pub(crate) enum Input {
+    Bytes(Vec<u8>),
+    File(File),
+}
+
+pub(crate) fn piped(
+    program: &Path,
+    args: &[String],
+    env: &[(&str, &str)],
+    input: Input,
+    out: Option<File>,
+    timeout: Duration,
+) -> Result<Output, Failure> {
+    let (stdin, fed) = match input {
+        Input::Bytes(bytes) => (Stdio::piped(), Some(bytes)),
+        Input::File(file) => (Stdio::from(file), None),
+    };
+    execute(
+        command(program, args)
+            .envs(env.iter().copied())
+            .stdin(stdin)
+            .stdout(out.map_or_else(Stdio::piped, Stdio::from))
+            .stderr(Stdio::piped()),
+        fed,
+        timeout,
+    )
+    .map_err(|fault| failure(program, fault, unavailable))
+}
+
 pub(crate) fn redirected(
     program: &Path,
     args: &[String],

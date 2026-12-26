@@ -1,6 +1,6 @@
 {
   "name": "@globalart/keel-kube",
-  "version": "0.8.0-rc.15",
+  "version": "0.8.0-rc.16",
   "private": true,
   "description": "The KeelKube product package: the kube product id, its brand, its menu group icon, the screen that connects a cluster and the page of a workload for the shell",
   "repository": {

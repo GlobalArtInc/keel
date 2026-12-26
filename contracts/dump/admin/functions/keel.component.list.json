@@ -261,6 +261,15 @@
             "when": {
               "eq": [
                 "openScreen",
+                "hosting.database.postgresql.install"
+              ]
+            },
+            "screen": "hosting.database.postgresql.install"
+          },
+          {
+            "when": {
+              "eq": [
+                "openScreen",
                 "hosting.site.php.module.save"
               ]
             },
@@ -323,21 +332,70 @@
           ]
         },
         "row_only": true
+      },
+      {
+        "id": "install",
+        "role": "button",
+        "screen": "hosting.database.postgresql.install",
+        "params": {
+          "id": "$screen.params.id"
+        },
+        "hidden_if": {
+          "or": [
+            {
+              "ne": [
+                "openScreen",
+                "hosting.database.postgresql.install"
+              ]
+            },
+            {
+              "and": [
+                {
+                  "ne": [
+                    "state",
+                    "absent"
+                  ]
+                },
+                {
+                  "ne": [
+                    "state",
+                    "partial"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "remove",
+        "role": "button",
+        "function": "hosting.database.postgresql.remove",
+        "params": {
+          "id": "$removeId"
+        },
+        "confirm": {
+          "destructive": true,
+          "input": "name",
+          "from": "keel.component.removal"
+        },
+        "hidden_if": {
+          "empty": "removeId"
+        }
       }
     ],
     "row_actions": [
       "on",
       "off",
-      "modules"
+      "modules",
+      "install",
+      "remove"
     ],
     "empty": {
       "title": "keel.component.empty"
     },
     "invalidate_on": [
       "keel.component.*"
-    ],
-    "fixed_if": {
-      "truthy": "program"
-    }
+    ]
   }
 }

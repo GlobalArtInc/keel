@@ -1,0 +1,101 @@
+{
+  "keel": 1,
+  "name": "hosting.database.postgresql.install",
+  "module": "hosting_database",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "PostgresqlInstall",
+    "type": "object",
+    "properties": {
+      "port": {
+        "type": "integer",
+        "format": "uint16",
+        "minimum": 1024,
+        "maximum": 65535,
+        "x-ui": {
+          "help": "hosting.database.postgresql.help.port",
+          "unlimited": false
+        }
+      },
+      "php": {
+        "type": "boolean",
+        "default": false,
+        "x-ui": {
+          "control": "checkbox",
+          "caption": "hosting.database.postgresql.caption.php",
+          "help": "hosting.database.postgresql.help.php",
+          "helpFrom": "phpHint"
+        }
+      },
+      "phpOffered": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "port"
+    ]
+  },
+  "result": {
+    "title": "TaskRef",
+    "type": "object",
+    "properties": {
+      "task": {
+        "$ref": "#/$defs/TaskLink"
+      }
+    },
+    "required": [
+      "task"
+    ],
+    "$defs": {
+      "TaskLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "ui": {
+    "title": "hosting.database.postgresql.install.title",
+    "read": "hosting.database.postgresql.defaults",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "port",
+          "php"
+        ],
+        "note": {
+          "text": "hosting.database.postgresql.note.server"
+        }
+      }
+    ],
+    "fields": {
+      "php": {
+        "show_if": {
+          "truthy": "phpOffered"
+        }
+      }
+    },
+    "submit": "hosting.database.postgresql.submit",
+    "submit_icon": "download"
+  }
+}

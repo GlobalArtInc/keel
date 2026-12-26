@@ -15,6 +15,7 @@ mod logins;
 mod lookup;
 mod names;
 mod place;
+mod postgresql;
 mod release;
 mod road;
 mod server;
@@ -27,7 +28,7 @@ mod widget;
 
 use keel::prelude::*;
 use keel::sdk::limit::Unit;
-use keel::sdk::system::{AccountSource, ContextExt, SecretCipher, Texts};
+use keel::sdk::system::{AccountSource, ContextExt, SecretCipher, TaskRunner, Texts};
 use keel_dbclient::api::DbClient;
 use keel_host::api::HostExecutor;
 use keel_hosting_users::api::{HostNaming, HostingUsers};
@@ -36,7 +37,9 @@ use config::{DatabaseConfig, SECTION};
 use host::Dumps;
 use host::Repeats;
 use lookup::Lookup;
+use postgresql::Underway;
 use road::Lanes;
+use servers::Gate;
 use sizes::Sizes;
 
 const PRODUCT: &str = "panel";
@@ -52,7 +55,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "hosting_database",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["host", "hosting", "dbclient", "cron", "notify"],
+    requires: &["host", "hosting", "task", "dbclient", "cron", "notify"],
     migrations: Some(&MIGRATIONS),
     init,
 };
@@ -62,6 +65,8 @@ fn init(r: &mut Registrar) -> Result<()> {
     let attached = Arc::clone(&dumps);
     let sizes = Arc::new(Sizes::default());
     let measuring = Arc::clone(&sizes);
+    let lookup = Arc::new(Lookup::default());
+    let catching_up = Arc::clone(&lookup);
     r.require::<dyn HostExecutor>()
         .require::<dyn HostingUsers>()
         .require::<dyn HostNaming>()
@@ -69,8 +74,11 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn DbClient>()
         .require::<dyn SecretCipher>()
         .require::<dyn Texts>()
-        .provide::<dyn api::Databases>(Arc::new(Lookup))
+        .require::<dyn TaskRunner>()
+        .provide::<dyn api::Databases>(lookup)
         .provide::<Lanes>(Arc::new(Lanes::default()))
+        .provide::<Gate>(Arc::new(Gate::default()))
+        .provide::<Underway>(Arc::new(Underway::default()))
         .provide::<Repeats>(Arc::new(Repeats::default()))
         .function(databases::list())
         .function(widget::databases())
@@ -97,11 +105,18 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(servers::delete())
         .function(servers::forget())
         .function(servers::options())
+        .function(postgresql::defaults())
+        .function(postgresql::install())
+        .function(postgresql::setup())
+        .function(postgresql::remove())
+        .function(postgresql::dismantle())
         .function(unassigned::list())
         .function(unassigned::count())
         .function(unassigned::adopt())
         .function(release::release())
         .function(release::user_release())
+        .before(postgresql::INSTALL, postgresql::admit)
+        .before(postgresql::REMOVE, postgresql::look)
         .before(servers::CREATE, servers::probe_create)
         .before(servers::EDIT, servers::probe_edit)
         .before(servers::CHECK, servers::probe_check)
@@ -168,7 +183,8 @@ fn init(r: &mut Registrar) -> Result<()> {
             attached.attach(&ctx)?;
             measuring.attach(&ctx)
         })
-        .start(|ctx| async move {
+        .start(move |ctx| async move {
+            catching_up.attach(&ctx)?;
             lifecycle::interrupt(&ctx.db(), ctx.require::<dyn Clock>()?.now()).await?;
             lifecycle::lock_interrupted(&ctx)
         });

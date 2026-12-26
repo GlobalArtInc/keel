@@ -3,21 +3,26 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use keel::sdk::{ComponentServices, ServiceNow, ServiceOutcome, ServiceTarget};
 use keel_host::api::{
     HostExecutor, Origin, ServiceUnit, component_programs, component_services, package_fact,
+    software_change_note,
 };
 
+use crate::api::local_postgres;
 use crate::host::{Effects, Errand};
+use crate::postgresql::{self, POSTGRESQL, Underway};
+use crate::servers::local;
 use crate::{PRODUCT, database, login, server};
 
 pub(crate) const ID: &str = "hosting.database";
 pub(crate) const TITLE: &str = "hosting.database.component.title";
 pub(crate) const MARIADB: &str = "mariadb";
+const CLIENTS: &str = "postgresql@*-clients";
 
 pub(crate) fn definition() -> ComponentDef {
     let services = component_services(
         PRODUCT,
         [
             ServiceUnit::new(MARIADB),
-            ServiceUnit::new("postgresql@*-clients").label("PostgreSQL *"),
+            ServiceUnit::new(CLIENTS).label("PostgreSQL *"),
         ],
     );
     ComponentDef::new(ID, TITLE)
@@ -26,7 +31,87 @@ pub(crate) fn definition() -> ComponentDef {
         .covers(["hosting_database"])
         .facts(facts)
         .switch("hosting.database.component.keeps", LocalServers(services))
-        .programs(component_programs(PRODUCT, [MARIADB]))
+        .programs(LocalPrograms(
+            component_programs(PRODUCT, [MARIADB, POSTGRESQL])
+                .open(
+                    POSTGRESQL,
+                    ProgramState::Absent,
+                    "hosting.database.component.install",
+                    postgresql::INSTALL,
+                )
+                .open(
+                    POSTGRESQL,
+                    ProgramState::Partial,
+                    "hosting.database.component.install",
+                    postgresql::INSTALL,
+                )
+                .remove(
+                    POSTGRESQL,
+                    postgresql::REMOVE,
+                    "hosting.database.server.confirm.remove",
+                    |db| async move { local_postgres(&db).await },
+                ),
+        ))
+}
+
+struct LocalPrograms<P>(P);
+
+impl<P: ComponentPrograms> LocalPrograms<P> {
+    fn settle(&self, program: &mut ProgramNow, row: Option<server::Model>) {
+        if [ProgramState::Absent, ProgramState::Unknown].contains(&program.state) {
+            return;
+        }
+        if row.as_ref().is_none_or(server::leaving) {
+            program.state = ProgramState::Partial;
+        }
+        if program.state != ProgramState::Partial {
+            return;
+        }
+        program.open = self
+            .0
+            .opens()
+            .into_iter()
+            .find(|open| open.when == ProgramState::Partial);
+        program.removal = Some(ProgramTarget {
+            function: postgresql::REMOVE.to_owned(),
+            id: row.map_or_else(|| POSTGRESQL.to_owned(), |row| row.id),
+        });
+    }
+}
+
+#[async_trait]
+impl<P: ComponentPrograms> ComponentPrograms for LocalPrograms<P> {
+    fn opens(&self) -> Vec<ProgramOpen> {
+        self.0.opens()
+    }
+
+    fn removals(&self) -> Vec<ProgramRemoval> {
+        self.0.removals()
+    }
+
+    async fn list(&self, call: &Call<()>) -> Result<Vec<ProgramNow>> {
+        let underway = call.require::<Underway>()?;
+        let before = underway.now();
+        let mut listed = self.0.list(call).await?;
+        let change = underway.now().or(before);
+        for program in listed.iter_mut().filter(|one| one.id == POSTGRESQL) {
+            if let Some(action) = change {
+                program.state = ProgramState::Unknown;
+                program.note = Some(software_change_note(call, action)?);
+                program.open = None;
+                program.removal = None;
+                continue;
+            }
+            match local(call.db()).await {
+                Ok(row) => self.settle(program, row),
+                Err(error) => tracing::error!(
+                    error = %error,
+                    "the PostgreSQL server of this host could not be read, so an unfinished installation or removal of it is not shown"
+                ),
+            }
+        }
+        Ok(listed)
+    }
 }
 
 struct LocalServers<S>(S);
@@ -53,15 +138,24 @@ impl<S: ComponentServices> ComponentServices for LocalServers<S> {
         let errand = Errand::installation(call.db().clone(), call.request_id());
         let effects = Effects::of(&call);
         let brought = self.0.bring(call, target).await;
-        let may_answer = match &brought {
+        let may_answer = |mariadb: bool| match &brought {
             Ok(outcomes) => outcomes
                 .iter()
-                .any(|outcome| outcome.now.name == MARIADB && outcome.now.running),
+                .any(|outcome| (outcome.now.name == MARIADB) == mariadb && outcome.now.running),
             Err(_) => true,
         };
-        if target == ServiceTarget::Running && may_answer {
+        let running = target == ServiceTarget::Running;
+        let (mariadb, postgresql) = (running && may_answer(true), running && may_answer(false));
+        if mariadb || postgresql {
             match effects {
-                Ok(effects) => catch_up(&effects, &errand).await,
+                Ok(effects) => {
+                    if mariadb {
+                        catch_up(&effects, &errand).await;
+                    }
+                    if postgresql {
+                        catch_up_postgresql(&effects, &errand).await;
+                    }
+                }
                 Err(error) => tracing::error!(
                     error = %error,
                     "what waited for the database server was not done; the hourly job does it"
@@ -72,13 +166,29 @@ impl<S: ComponentServices> ComponentServices for LocalServers<S> {
     }
 }
 
-async fn catch_up(effects: &Effects, errand: &Errand) {
-    if let Err(error) = effects.send_again(errand, server::LOCAL).await {
+async fn send_waiting(effects: &Effects, errand: &Errand, server: &str) {
+    if let Err(error) = effects.send_again(errand, server).await {
         tracing::error!(
+            server,
             error = %error,
             "the locks and unlocks that waited for the database server were not sent; the hourly job sends them"
         );
     }
+}
+
+async fn catch_up_postgresql(effects: &Effects, errand: &Errand) {
+    match local_postgres(&errand.db).await {
+        Ok(Some(server)) => send_waiting(effects, errand, &server.to_string()).await,
+        Ok(None) => {}
+        Err(error) => tracing::error!(
+            error = %error,
+            "the PostgreSQL server of this host could not be read, so its waiting locks and unlocks were not sent; the hourly job sends them"
+        ),
+    }
+}
+
+async fn catch_up(effects: &Effects, errand: &Errand) {
+    send_waiting(effects, errand, server::LOCAL).await;
     if let Err(error) = effects.check_undumped(errand).await {
         tracing::error!(
             error = %error,
@@ -103,7 +213,7 @@ async fn facts(call: Call<()>) -> Result<ComponentFacts> {
     let servers = servers.count(call.db()).await?;
     let databases = database::Entity::find().count(call.db()).await?;
     let here = database::Entity::find()
-        .filter(database::Column::ServerId.eq(server::LOCAL))
+        .filter(database::Column::ServerId.is_in(server::ids_on_this_host(call.db()).await?))
         .count(call.db())
         .await?;
     let mut facts = package_fact(ComponentFacts::new(), "MariaDB", mariadb)

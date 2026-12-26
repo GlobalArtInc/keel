@@ -1559,6 +1559,58 @@ fn the_socket_is_bound_again_when_it_disappears() {
 }
 
 #[test]
+fn a_starting_agent_removes_only_the_dumps_an_agent_left_unfinished() {
+    let dir = Site::tree();
+    let root = dir.path().to_owned();
+    let policy = format!(
+        "policy:\n  file_roots: {{ dumps: {root}/dumps, zones: {root}/zones }}\n  products:\n    panel: {{ drop_in_prefix: keel-panel- }}\n",
+        root = root.display()
+    );
+    let plant = |name: &str, mode: u32| {
+        let path = root.join(name);
+        fs::write(&path, "-- half").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        path
+    };
+    fs::create_dir(root.join("dumps")).unwrap();
+    let cut = [
+        "dumps/.keel-panel-1-0.sql.tmp",
+        "dumps/.keel-panel-1-pg0.dump.tmp",
+    ];
+    let gone = cut.map(|name| plant(name, 0o600));
+    let mut kept = [
+        "dumps/keel-panel-1-0.sql",
+        "dumps/.keel-panel-1-0.sql.sha256",
+        "dumps/.keel-other-1.sql.tmp",
+        "dumps/.keel-panel-.tmp",
+        "zones/.keel-panel-1-0.sql.tmp",
+    ]
+    .map(|name| plant(name, 0o600))
+    .to_vec();
+    kept.push(plant("dumps/.keel-panel-2-0.sql.tmp", 0o644));
+    let link = root.join("dumps/.keel-panel-3-0.sql.tmp");
+    std::os::unix::fs::symlink(&kept[0], &link).unwrap();
+    let folder = root.join("dumps/.keel-panel-4-0.sql.tmp");
+    fs::create_dir(&folder).unwrap();
+    kept.extend([link, folder]);
+
+    let site = Site::launch(dir, &policy, "unfinished", own_uid());
+    for path in &gone {
+        assert!(!path.exists(), "{}", path.display());
+    }
+    for path in &kept {
+        assert!(fs::symlink_metadata(path).is_ok(), "{}", path.display());
+    }
+
+    let written = plant(cut[0], 0o600);
+    let policy = Policy::load(&root.join("agent.yaml")).unwrap();
+    let second = Agent::new(policy, own_uid(), root.join("templates"));
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    assert!(runtime.block_on(second.bind(&site.socket)).is_err());
+    assert!(written.exists());
+}
+
+#[test]
 fn a_symlink_planted_at_the_socket_path_leaves_its_target_alone_on_the_rebind() {
     let mut site = Site::start("socket-link");
     let target = site.root().join("sentinel");
@@ -1670,6 +1722,8 @@ fn every_catalogue_operation_refuses_an_argument_it_does_not_know() {
         "host.home.chmod",
         "host.home.read",
         "host.home.write",
+        "host.postgres.cluster",
+        "host.postgres.login",
     ] {
         let answer = site.call(op, "panel", json!({ "argv": ["/bin/sh", "-c", "id"] }));
         let detail = refused(&answer, "host.error.args");

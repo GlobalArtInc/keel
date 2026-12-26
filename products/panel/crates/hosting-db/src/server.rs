@@ -1,5 +1,6 @@
 use keel::sdk::sea_orm;
 use keel::sdk::sea_orm::entity::prelude::*;
+use keel::sdk::sea_orm::{Condition, QuerySelect};
 
 pub(crate) const LOCAL: &str = "local";
 pub(crate) const KIND_MARIADB: &str = "mariadb";
@@ -11,6 +12,7 @@ pub(crate) const TLS_OFF: &str = "off";
 pub(crate) const STATE_CONNECTED: &str = "connected";
 pub(crate) const STATE_ERROR: &str = "error";
 pub(crate) const UNREACHED: &str = "hosting.database.error.lock_unreached";
+pub(crate) const LEAVING: &str = "hosting.database.postgresql.error.leaving";
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "hosting_database_server")]
@@ -38,6 +40,8 @@ pub struct Model {
     pub detail: Option<String>,
     pub checked_at: Option<DateTimeUtc>,
     pub unassigned_count: Option<i32>,
+    pub cluster: Option<String>,
+    pub socket: Option<String>,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
 }
@@ -47,6 +51,36 @@ pub enum Relation {}
 
 impl ActiveModelBehavior for ActiveModel {}
 
+pub(crate) fn on_this_host(row: &Model) -> bool {
+    row.via == VIA_AGENT || row.cluster.is_some()
+}
+
+pub(crate) async fn ids_on_this_host<C: ConnectionTrait>(db: &C) -> Result<Vec<String>, DbErr> {
+    Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .filter(
+            Condition::any()
+                .add(Column::Via.eq(VIA_AGENT))
+                .add(Column::Cluster.is_not_null()),
+        )
+        .into_tuple()
+        .all(db)
+        .await
+}
+
 pub(crate) fn unreached(row: &Model) -> bool {
     row.state == STATE_ERROR && row.error.as_deref() == Some(UNREACHED)
+}
+
+pub(crate) fn leaving(row: &Model) -> bool {
+    row.error.as_deref() == Some(LEAVING)
+}
+
+pub(crate) fn refuse_leaving(row: &Model) -> keel::prelude::Result<()> {
+    if leaving(row) {
+        Err(keel::prelude::KeelError::conflict(LEAVING))
+    } else {
+        Ok(())
+    }
 }
