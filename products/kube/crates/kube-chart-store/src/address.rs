@@ -85,7 +85,8 @@ impl Address {
         if !url.username().is_empty() || url.password().is_some() {
             return Err(Unfit::Login);
         }
-        if url.path().starts_with("//") {
+        let is_scheme = matches!(url.host_str(), Some("http" | "https"));
+        if is_scheme || url.path().starts_with("//") {
             return Err(odd);
         }
         let is_plain = url.scheme() == "https"
@@ -148,6 +149,8 @@ mod tests {
             "charts.example.com",
             "https://",
             "https://https://charts.example.com",
+            "https://https:/charts.example.com",
+            "https://HTTP/charts.example.com",
             "https://charts.example.com//stable",
         ] {
             assert_eq!(Address::parse(text), Err(Unfit::Shape), "{text}");
@@ -159,6 +162,7 @@ mod tests {
             "https:/ci:key@charts.example.com",
             "https://ci:k/y@charts.example.com",
             "https://https://ci:key@charts.example.com",
+            "https://https:/ci:key@charts.example.com",
             "ci:key@charts.example.com",
         ] {
             assert_eq!(Address::parse(text), Err(Unfit::Login), "{text}");

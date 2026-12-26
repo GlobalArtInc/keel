@@ -771,15 +771,15 @@ not written to the audit. A change of the host or the port asks for it
 again, and a change of the address, the login or the password forgets the ETag. A change of the
 address deletes the charts read from the former one in the same transaction.
 
-The address of an index is `https://`, without a login, a query or a fragment. A path that starts with
-`//` is refused: it is a scheme typed twice, and a login may follow it. The address of a
-chart in a registry is `oci://`, the host and the path of the chart, without a login, a tag or a
-digest: a registry has no list of its charts that every registry gives. A login typed into it is refused
-with a word about the fields it belongs to, and the audit keeps the address without it. Loopback,
-link-local and metadata addresses are closed, private networks are open. This is judged when the
-repository is saved and again on every download, by the addresses the name leads to at that moment,
-and the connection goes only to the addresses that were judged. A repository that does not answer
-when it is saved is saved, and its state says why it was not read.
+The address of an index is `https://`, without a login, a query or a fragment. A path that starts
+with `//` and a host named `http` or `https` are refused: that is a scheme typed twice, and a login
+may follow it. The address of a chart in a registry is `oci://`, the host and the path of the chart,
+without a login, a tag or a digest: a registry has no list of its charts that every registry gives.
+A login typed into it is refused with a word about the fields it belongs to, and the audit keeps the
+address without it. Loopback, link-local and metadata addresses are closed, private networks are
+open. This is judged when the repository is saved and again on every download, by the addresses the
+name leads to at that moment, and the connection goes only to the addresses that were judged. A
+repository that does not answer when it is saved is saved, and its state says why it was not read.
 
 A download follows at most three redirects. Each step is judged like the address itself, and its name
 is looked up and bound anew. A redirect leads only to `https://` without a login or a fragment, and
