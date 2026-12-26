@@ -768,7 +768,10 @@ async fn an_account_is_deleted_only_after_its_sites_forward_nowhere() {
     site.break_check("nginx", true);
     assert_eq!(account_deleted(&harness).await, TaskState::Failed);
     stuck(&harness).await;
-    assert_eq!(served(&site), before);
+    eventually("the refused block is put back", async || {
+        served(&site) == before
+    })
+    .await;
     assert_eq!(files(&site.path("certs")), 2);
 
     site.break_check("nginx", false);
