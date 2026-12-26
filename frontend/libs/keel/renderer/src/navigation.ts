@@ -11,6 +11,7 @@ export interface ScreenTarget {
   params: Record<string, unknown>;
   state?: Record<string, unknown>;
   agreed?: boolean;
+  fragment?: string;
 }
 
 export function objectTab(url: string, target: ScreenTarget, label: string): PhxTab {
@@ -27,6 +28,7 @@ export class KeelNavigation {
   url(target: ScreenTarget): string {
     const tree = this.router.createUrlTree([`/${SCREEN_PATH}`, target.screen], {
       queryParams: target.params,
+      fragment: target.fragment,
     });
     return this.router.serializeUrl(tree);
   }

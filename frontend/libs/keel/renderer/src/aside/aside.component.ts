@@ -10,11 +10,11 @@ import {
   forwardRef,
   inject,
   input,
-  linkedSignal,
   signal,
   untracked,
   viewChild,
   type TemplateRef,
+  type WritableSignal,
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import {
@@ -57,7 +57,7 @@ import { AT_PARAM, SELECTED_PARAM, rowTarget, selectionOf } from '../master-deta
 import { KeelNavigation, type ScreenTarget } from '../navigation';
 import { injectKeelViews, viewOf } from '../views';
 import { KEEL_WORKSPACE } from '../workspace';
-import { encodeAt, hasRowField, holdsRowParams, parseAt } from './address';
+import { AT_LIMIT, encodeAt, hasRowField, holdsRowParams, parseAt } from './address';
 import { KeelAside, type KeelAsideRows } from './aside';
 import { KEEL_ASIDE_CONTENT, type KeelAsideContent } from './content';
 import { KeelAsideEdgeComponent } from './edge.component';
@@ -67,6 +67,7 @@ import { ASIDE_STATE, entryOf, pageOf, reachOf, type AsideEntry } from './trail'
 import { KeelAsideWidth } from './width';
 
 const PAUSE_MS = 250;
+const DENIED: readonly string[] = ['not_found', 'forbidden'];
 
 interface Shown {
   kind: 'show';
@@ -79,6 +80,19 @@ interface Shown {
 type Wanted = Shown | { kind: 'none' } | { kind: 'drop' };
 
 type Loaded = Shown[] | { refused: string } | null;
+
+interface Told {
+  name: string;
+  kind: string;
+}
+
+interface Content {
+  key: string;
+  target: ScreenTarget;
+  injector: Injector;
+  title: WritableSignal<string | null>;
+  told: WritableSignal<Told | null>;
+}
 
 interface Going {
   replace: boolean;
@@ -242,7 +256,7 @@ function isSettled(event: RouterEvent): boolean {
                 *ngTemplateOutlet="
                   screen();
                   context: { $implicit: item.target };
-                  injector: contentInjector
+                  injector: item.injector
                 "
               />
             } @empty {
@@ -423,6 +437,7 @@ export class KeelAsideComponent implements KeelAside {
   private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
   private readonly confirms = inject(PhxConfirmService);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
   private readonly layer = viewChild<ElementRef<HTMLElement>>('layer');
   private readonly panel = viewChild<ElementRef<HTMLElement>>('panel');
   protected readonly width = inject(KeelAsideWidth);
@@ -484,15 +499,15 @@ export class KeelAsideComponent implements KeelAside {
   );
   protected readonly contents = computed(() => {
     const loaded = this.loaded();
-    return Array.isArray(loaded) ? loaded : [];
+    return Array.isArray(loaded) ? loaded.map((item) => this.content(item)) : [];
   });
-  private readonly title = linkedSignal<string | undefined, string | null>({
-    source: () => this.contents()[0]?.key,
-    computation: () => null,
-  });
-  protected readonly name = computed(() => this.entry()?.label ?? this.title() ?? '');
+  private readonly title = computed(() => this.contents()[0]?.title() ?? null);
+  private readonly told = computed(() => this.contents()[0]?.told() ?? null);
+  protected readonly name = computed(
+    () => this.told()?.name || this.entry()?.label || this.title() || '',
+  );
   protected readonly full = computed(() => this.wide() || this.width.narrow());
-  protected readonly kind = computed(() => this.title());
+  protected readonly kind = computed(() => this.told()?.kind || this.title());
   protected readonly icon = computed(() => menuIconOf(this.boot.menu(), this.descriptor().name));
   protected readonly listName = computed(() =>
     this.i18n.t(this.descriptor().ui?.title ?? this.descriptor().name),
@@ -507,11 +522,13 @@ export class KeelAsideComponent implements KeelAside {
     next: this.canMove(1),
   }));
   protected readonly region = computed(() => {
-    const known = [this.entry()?.label, this.title()].filter((part): part is string => !!part);
+    const known = [this.told()?.name || this.entry()?.label, this.kind()].filter(
+      (part): part is string => !!part,
+    );
     return known.length === 0 ? this.i18n.t('keel.aside.region') : [...new Set(known)].join(', ');
   });
   protected readonly said = computed(() =>
-    this.title() === null ? '' : this.i18n.t('keel.aside.opened', { name: this.region() }),
+    this.kind() === null ? '' : this.i18n.t('keel.aside.opened', { name: this.region() }),
   );
   protected readonly labels = computed(() => ({
     back: this.i18n.t('keel.aside.back'),
@@ -523,18 +540,6 @@ export class KeelAsideComponent implements KeelAside {
     close: this.i18n.t('keel.aside.close'),
     resize: this.i18n.t('keel.aside.resize'),
   }));
-
-  protected readonly contentInjector: Injector = Injector.create({
-    parent: inject(Injector),
-    providers: [
-      { provide: KeelNavigation, useValue: this.stepping() },
-      { provide: KeelAside, useValue: this.within() },
-      {
-        provide: KEEL_ASIDE_CONTENT,
-        useValue: { named: (title: string) => this.title.set(title) } satisfies KeelAsideContent,
-      },
-    ],
-  });
 
   constructor() {
     this.wide.set(entryOf(this.location.getState())?.wide ?? false);
@@ -574,17 +579,19 @@ export class KeelAsideComponent implements KeelAside {
     };
   }
 
-  async open(row: string, target: ScreenTarget): Promise<boolean> {
+  async open(row: string, target: ScreenTarget, label?: string): Promise<boolean> {
     if (row === '' || !holdsRowParams(this.descriptor().ui?.detail ?? null, target)) {
       return true;
     }
     const turn = this.interrupt();
-    const fits = await this.stands(target.screen);
-    if (turn !== this.turn) {
+    const fits = await this.stands(target);
+    if (turn !== this.turn || !this.connected()) {
       return true;
     }
     if (!fits) {
-      return this.unlessStayed(() => this.outer.screen(target));
+      return this.unlessStayed(() =>
+        label === undefined ? this.outer.screen(target) : this.outer.object(target, label),
+      );
     }
     const at = this.atOf(row, target);
     const entry = this.entry();
@@ -671,11 +678,12 @@ export class KeelAsideComponent implements KeelAside {
       reached = next;
       hops += 1;
       const target = rows.target(next);
-      if (target !== null && (await this.stands(target.screen))) {
+      if (target !== null && (await this.stands(target))) {
         found = { row: next, target };
       }
     }
-    if (found !== null && held() && (await this.consent()()) && held()) {
+    const stays = (): boolean => held() && this.connected();
+    if (found !== null && stays() && (await this.consent()()) && stays()) {
       this.workspace?.agree?.();
       await this.open(found.row, found.target);
       return;
@@ -714,10 +722,10 @@ export class KeelAsideComponent implements KeelAside {
       return;
     }
     this.workspace?.agree?.();
+    const fragment = this.router.parseUrl(this.router.url).fragment;
+    const target = fragment === null ? wanted.target : { ...wanted.target, fragment };
     const label = this.entry()?.label ?? null;
-    await (label === null
-      ? this.outer.screen(wanted.target)
-      : this.outer.object(wanted.target, label));
+    await (label === null ? this.outer.screen(target) : this.outer.object(target, label));
   }
 
   protected onEscape(event: Event): void {
@@ -755,7 +763,7 @@ export class KeelAsideComponent implements KeelAside {
       return of(null);
     }
     const paged = previous !== null && previous.row !== next.row;
-    const content = from(this.stands(next.target.screen)).pipe(
+    const content = from(this.stands(next.target)).pipe(
       switchMap((fits): Observable<Loaded> => {
         if (!fits) {
           return of({ refused: next.key });
@@ -766,48 +774,95 @@ export class KeelAsideComponent implements KeelAside {
     return paged ? content.pipe(startWith<Loaded>([])) : content;
   }
 
-  private stands(func: string): Promise<boolean> {
-    const view = viewOf(this.views, func);
-    if (view !== undefined || this.boot.views().includes(func)) {
-      return Promise.resolve(view?.aside === true);
+  private stands(target: ScreenTarget): Promise<boolean> {
+    const view = viewOf(this.views, target.screen);
+    const listed = this.boot.views().includes(target.screen);
+    const refused = view === undefined ? listed : view.aside !== true;
+    if (refused || encodeAt(target).length > AT_LIMIT) {
+      return Promise.resolve(false);
     }
-    return this.descriptors.get(func).then(
-      (descriptor) => descriptor.kind !== 'list',
-      (error: unknown) => !(error instanceof KeelCallError && error.error.code === 'not_found'),
+    if (listed) {
+      return Promise.resolve(true);
+    }
+    return this.descriptors.get(target.screen).then(
+      (descriptor) => view !== undefined || descriptor.kind === 'get' || descriptor.kind === 'form',
+      (error: unknown) => !(error instanceof KeelCallError && DENIED.includes(error.error.code)),
     );
   }
 
-  private stepping(): KeelNavigation {
+  private content(item: Shown): Content {
+    const title = signal<string | null>(null);
+    const told = signal<Told | null>(null);
+    const alive = (): boolean =>
+      untracked(() => {
+        const wanted = this.wanted();
+        return (
+          wanted.kind === 'show' && wanted.key === item.key && this.contents().includes(content)
+        );
+      });
+    const injector = Injector.create({
+      parent: this.injector,
+      providers: [
+        { provide: KeelNavigation, useValue: this.stepping(alive) },
+        { provide: KeelAside, useValue: this.within(alive, told) },
+        {
+          provide: KEEL_ASIDE_CONTENT,
+          useValue: { named: (text: string) => title.set(text) } satisfies KeelAsideContent,
+        },
+      ],
+    });
+    const content: Content = { key: item.key, target: item.target, injector, title, told };
+    return content;
+  }
+
+  private stepping(alive: () => boolean): KeelNavigation {
     return Object.assign(Object.create(this.outer) as KeelNavigation, {
-      screen: (target: ScreenTarget) => this.follow(target, null),
-      object: (target: ScreenTarget, label: string) => this.follow(target, label),
-      replace: (target: ScreenTarget) => this.swap(target),
-      leave: () => this.leave(),
+      screen: (target: ScreenTarget) =>
+        alive() ? this.follow(target, null) : Promise.resolve(false),
+      object: (target: ScreenTarget, label: string) =>
+        alive() ? this.follow(target, label) : Promise.resolve(false),
+      replace: (target: ScreenTarget) => (alive() ? this.swap(target) : Promise.resolve(false)),
+      leave: () => {
+        if (alive()) {
+          this.leave();
+        }
+      },
     });
   }
 
-  private within(): KeelAside {
+  private within(alive: () => boolean, told: WritableSignal<Told | null>): KeelAside {
     return {
       row: signal(null).asReadonly(),
-      open: (row, target) =>
-        row === '' ? Promise.resolve(true) : this.unlessStayed(() => this.follow(target, null)),
+      open: (row, target, label) =>
+        row === '' || !alive()
+          ? Promise.resolve(true)
+          : this.unlessStayed(() => this.follow(target, null, label ?? null)),
       attach: () => () => undefined,
-      widen: () => this.widen(),
+      widen: () => {
+        if (alive()) {
+          this.widen();
+        }
+      },
+      about: (name, kind) => told.set({ name, kind }),
     };
   }
 
-  private async follow(target: ScreenTarget, label: string | null): Promise<boolean> {
+  private async follow(
+    target: ScreenTarget,
+    label: string | null,
+    tab: string | null = label,
+  ): Promise<boolean> {
     if (!this.reachable()) {
       return false;
     }
     const turn = this.turn;
-    const fits = await this.stands(target.screen);
+    const fits = await this.stands(target);
     const entry = this.entry();
     if (turn !== this.turn || entry === null || !this.reachable()) {
       return false;
     }
     if (!fits) {
-      return label === null ? this.outer.screen(target) : this.outer.object(target, label);
+      return tab === null ? this.outer.screen(target) : this.outer.object(target, tab);
     }
     const at = this.atOf(entry.row, target);
     if (at === entry.at) {
@@ -831,7 +886,7 @@ export class KeelAsideComponent implements KeelAside {
       return false;
     }
     const turn = this.turn;
-    const fits = await this.stands(target.screen);
+    const fits = await this.stands(target);
     const entry = this.entry();
     if (turn !== this.turn || entry === null || !this.reachable()) {
       return false;
