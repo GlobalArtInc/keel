@@ -42,7 +42,7 @@ pub(crate) type LookUp =
 
 pub struct Client {
     tls: ClientConfig,
-    limit: Duration,
+    pub(crate) limit: Duration,
     look_up: LookUp,
     closed: fn(IpAddr) -> bool,
 }
