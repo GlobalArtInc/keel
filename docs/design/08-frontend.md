@@ -776,12 +776,13 @@ listing it; unsaved input inside a view is not kept.
 #### Beside a list
 
 A list whose descriptor has `ui.detail` and no `ui.layout` (`List::aside`) opens the object of a row
-in a panel over itself. The panel lies over the right part of the working area; the list under it is
-dimmed and does not work, and so are the tabs of a section and the line of the namespaces shown,
-while the menu, the header with its tabs and the right rail stay live. The query parameter
-`selected` holds the key of the chosen row and `_at` the step shown inside the panel. A shell built
-before the panel does not read a `detail` that comes without a `layout` and opens the object as a
-page.
+in a panel over itself. The panel stands at the right edge of the window, from its top to its bottom,
+and the whole window behind it is dimmed and does not work: the list, the tabs of a section, the
+line of the namespaces shown, the menu, the header with its tabs, the right rail, the banner of
+acting as and the top bar of a phone. Menus, confirmations, toasts and tooltips open over the panel.
+The query parameter `selected` holds the key of the chosen row and `_at` the step shown inside the
+panel. A shell built before the panel does not read a `detail` that comes without a `layout` and
+opens the object as a page.
 
 The panel is the place a list is handed through `inject(KeelAside, { optional: true })`. The list
 gives it `KeelAsideRows` with `attach` and calls `open(row, target, label?)` for a link of a row. A
@@ -815,12 +816,13 @@ replaces the address of a panel opened by a link. The path of steps and the full
 unsaved input is not kept over another tab of the workspace: coming back finds `_at`, without the
 path of steps and the full width.
 
-While the panel lives the list is neither made nor loaded again, and it is `inert` under the veil.
-Another row, a step, a step back, the cross, Escape, a click on the veil, "open in a tab", the
-browser's Back, the menu entry of the list and other namespaces in the menu ask the question of
-unsaved input, once. Another tab of the workspace asks nothing and keeps the screen with the panel.
-Another row makes the content anew, 250 ms after the last turn, and closing destroys it. Other
-namespaces close the panel as another cluster does; after "Stay" the menu keeps the old choice.
+While the panel lives the list is neither made nor loaded again, and it is `inert` under the veil,
+as is the rest of the window. Another row, a step, a step back, the cross, Escape, a click anywhere
+on the veil, "open in a tab", the browser's Back and any other way to the list itself or to other
+namespaces ask the question of unsaved input, once. Another tab of the workspace asks nothing and
+keeps the screen with the panel. Another row makes the content anew, 250 ms after the last turn, and
+closing destroys it. Other namespaces close the panel as another cluster does; after "Stay" the old
+choice is kept.
 
 The panel takes 53% of the working area, from 560 to 880 px. Its edge is a separator that the mouse
 drags and the arrow keys move, and Home and End take to its narrowest and widest; it keeps the panel
@@ -828,16 +830,17 @@ at 480 px or more and 440 px of the list in sight, and a double click gives the 
 chosen share of the area is one for every panel of a person, in other tabs of the browser too, and is
 stored under `keel.aside.v1.<principal>` as `{ "share": 0.53 }`; anything else there means the usual
 width.
-"Full width", and `KeelAside.widen()`, give the panel the whole area with a link back to the list in
-its header, and do not make the content anew. A working area under 1010 px is taken whole in the same
-way, with nothing to drag; the area is measured, not the window.
+"Full width", and `KeelAside.widen()`, give the panel everything to the right of the menu, the
+right rail included, with a link back to the list in its header, and do not make the content anew.
+A working area under 1010 px is taken in the same way, with nothing to drag; the area is measured,
+not the window. On a phone the panel takes the whole window.
 
 Opening moves the focus into the panel and closing gives it back to the row with
 `KeelAsideRows.focus`, unless the person has put it elsewhere. Escape belongs first to a field, a
 menu or a dialog inside, and closes the panel only when none of them has taken it. The panel is a
-region named by the label of the step and the title of the screen, or by the title alone, and says
-once that it has opened when the screen is named. Its header shows the same title, with the icon of
-the menu entry of the list, until there are steps. It appears with a short movement, which
+modal dialog named by the label of the step and the title of the screen, or by the title alone, and
+says once that it has opened when the screen is named. Its header shows the same title, with the
+icon of the menu entry of the list, until there are steps. It appears with a short movement, which
 `prefers-reduced-motion` turns off.
 
 ### `/log`, `/diff` and `/terminal`

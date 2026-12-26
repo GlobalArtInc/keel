@@ -157,15 +157,8 @@ export class KeelAsideWidth {
         return;
       }
       const place = (): void => {
-        const { top, left, width, height } = area.getBoundingClientRect();
-        Object.assign(element.style, {
-          top: `${top}px`,
-          left: `${left}px`,
-          width: `${width}px`,
-          height: `${height}px`,
-          right: 'auto',
-          bottom: 'auto',
-        });
+        const { left, width } = area.getBoundingClientRect();
+        element.style.setProperty('--keel-aside-left', `${left}px`);
         this.area.set(width);
       };
       place();
