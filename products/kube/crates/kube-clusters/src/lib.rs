@@ -13,8 +13,11 @@ mod snapshot;
 mod store;
 mod workload;
 mod workload_actions;
+mod workload_diff;
 mod workload_log;
 mod workload_page;
+mod workload_refusal;
+mod workload_yaml;
 mod workloads;
 
 use keel::prelude::*;
@@ -76,6 +79,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(workload_actions::delete_pod(&lanes))
         .function(workload_actions::rollback(&lanes))
         .function(workload_actions::changed())
+        .function(workload_yaml::get())
+        .function(workload_yaml::check())
+        .function(workload_actions::apply_yaml(&lanes))
         .permission("kube.cluster.read", &[])
         .permission("kube.cluster.manage", &[])
         .permission("kube.workload.read", &[])

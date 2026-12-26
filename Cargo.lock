@@ -2838,6 +2838,7 @@ dependencies = [
  "keel",
  "keel-kube-client",
  "keel-system",
+ "sha2 0.11.0",
  "tracing",
 ]
 

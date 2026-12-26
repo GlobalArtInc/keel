@@ -6,3 +6,4 @@ mod migrations;
 mod poll;
 mod support;
 mod workload;
+mod yaml;
