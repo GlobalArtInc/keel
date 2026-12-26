@@ -543,6 +543,12 @@
         "title": "Endpoints"
       }
     },
+    "flux": {
+      "absent": {
+        "text": "В этом кластере нет объектов Flux: его виды не установлены",
+        "title": "Flux здесь нет"
+      }
+    },
     "flux_source": {
       "action": {
         "open": "Открыть"

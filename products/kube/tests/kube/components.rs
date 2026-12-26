@@ -52,6 +52,7 @@ async fn nothing_of_a_cluster_is_answered_when_the_clusters_are_turned_off() {
         "kube.config_map.list",
         "kube.cron_job.list",
         "kube.deployment.list",
+        "kube.flux.overview",
         "kube.flux_source.list",
         "kube.ingress.list",
         "kube.namespace.options",

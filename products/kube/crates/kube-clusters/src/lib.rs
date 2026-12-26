@@ -9,6 +9,7 @@ mod clusters;
 mod component;
 mod connect;
 mod edit;
+mod flux_page;
 mod given;
 mod kinds;
 mod lanes;
@@ -65,6 +66,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let (polling, stopping) = (Arc::clone(&poller), Arc::clone(&poller));
     let opening = Arc::clone(&stored);
     let reader = object_list::Reader::new(Arc::clone(&stored), poller.sheets());
+    let flux = flux_page::Flux::new(Arc::clone(&stored), poller.sheets());
     let lanes = Arc::new(workload_actions::Lanes::new(poller.sheets()));
     r.require::<dyn SecretCipher>()
         .require::<dyn Components>()
@@ -146,6 +148,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     object_yaml::register(r, &lanes);
     object_actions::register(r, &lanes);
     kinds::register(r, &reader);
+    flux_page::register(r, flux);
     rights::register(r);
     Ok(())
 }

@@ -543,6 +543,12 @@
         "title": "Endpoints"
       }
     },
+    "flux": {
+      "absent": {
+        "text": "This cluster has no objects of Flux: its kinds are not installed",
+        "title": "No Flux here"
+      }
+    },
     "flux_source": {
       "action": {
         "open": "Open"

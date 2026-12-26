@@ -363,6 +363,32 @@ its address, key, rights or namespaces have changed or cannot be checked.
 With the switch of section 3 on, Secrets are listed by metadata only and the value of one Secret is
 read by a separate call.
 
+### Flux: Overview
+
+`kube.flux.overview`, the first entry of the branch Flux, takes `kube.object.read` and answers for
+one cluster how many objects of Flux are ready, failed, progressing and suspended, with the newest
+50 failures, 50 suspended objects and the last 10 changes. It covers every kind of the catalog whose
+group ends with `.toolkit.fluxcd.io`, counted in five families: `Kustomization`, `HelmRelease`,
+sources, image automation and notifications. It offers no actions: Keel does not ask for the right
+to write objects of Flux.
+
+All kinds are read at once, whole and not as tables, because a table has no conditions, within one
+limit of 15 seconds. The answer is kept as a snapshot, like a list. What is suspended is only that.
+Of the rest, an object with `Ready=False` that is not reconciling has failed, and so has one that
+reconciles with the reason `ProgressingWithRetry`, which is how the controllers of Flux mark a
+failure they will try again. One that is reconciling for another reason, whose `Ready` is unknown or
+whose `observedGeneration` is behind is progressing; an object without `Ready` is ready. A digest in a revision is cut to seven signs. The time of the last
+change is that of the last success in `status.history`, else the moment a `Ready` object became so.
+
+A kind the cluster does not serve is left out, and with none at all the page is refused as `absent`.
+Without the right to a kind the cluster answers the same whether it has it or not, so the list of
+served kinds is asked for, as in section 7: a kind it lacks is absent, any other is named in
+`denied`. A kind that was not read, or not to its end, is named in `unread`.
+
+`spec.address` of a `Provider` and `status.webhookPath` of a `Receiver` are keys. The client has no
+fields for them, and since their controllers repeat both in the messages of conditions, the message
+of a failed object of notifications is not shown, only its reason.
+
 ## 6. Changing
 
 Actions on a workload: restart, set the number of pods, delete a pod and go back to an earlier

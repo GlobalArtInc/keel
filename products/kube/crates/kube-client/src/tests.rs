@@ -2,6 +2,7 @@ mod account;
 mod answers;
 mod calls;
 mod discovery;
+mod flux;
 mod kubeconfig;
 mod server;
 mod tables;
