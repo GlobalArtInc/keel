@@ -1,5 +1,5 @@
 import { Clipboard } from '@angular/cdk/clipboard';
-import type { Provider } from '@angular/core';
+import { Component, signal, type Provider, type Type } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { provideRouter, Router } from '@angular/router';
@@ -37,6 +37,17 @@ async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
 interface Stage {
   providers: Provider[];
   arrive: () => Promise<unknown>;
+  frame?: Type<unknown>;
+}
+
+const standing = signal(true);
+
+@Component({
+  imports: [KubeSecretPageComponent],
+  template: '@if (standing()) { <keel-kube-secret-page /> }',
+})
+class PanelContentComponent {
+  protected readonly standing = standing;
 }
 
 const PLAIN: Stage = { providers: [], arrive: () => Promise.resolve() };
@@ -64,7 +75,9 @@ async function render(page: SecretPage, answer: Envelope = okEnvelope(REVEALED),
     ],
   });
   await stage.arrive();
-  const fixture = TestBed.createComponent(KubeSecretPageComponent);
+  const fixture = TestBed.createComponent(
+    stage.frame ?? KubeSecretPageComponent,
+  ) as ComponentFixture<KubeSecretPageComponent>;
   fixture.detectChanges();
   await settle(fixture);
   const element: HTMLElement = fixture.nativeElement;
@@ -270,21 +283,34 @@ describe('the page of a secret', () => {
     expect(onScreen.shown()).toBeNull();
   });
 
-  it('drops the value when the panel beside a list moves to another row', async () => {
-    const aside = new FakeAside();
-    const { fixture, find, show } = await render(SECRET, undefined, {
-      providers: [{ provide: KeelAside, useValue: aside }],
-      arrive: () => Promise.resolve(),
-    });
-    expect(find('button.leading')).toBeNull();
-    show('DATABASE_URL');
-    expect(find('textarea')).not.toBeNull();
+  it.each(['on the screen', 'on its way'])(
+    'takes a value %s along when the panel drops its content',
+    async (where) => {
+      standing.set(true);
+      const { client, fixture, element, find, keys, show } = await render(SECRET, undefined, {
+        providers: [{ provide: KeelAside, useValue: new FakeAside() }],
+        arrive: () => Promise.resolve(),
+        frame: PanelContentComponent,
+      });
+      expect(find('button.leading')).toBeNull();
+      const late = new Subject<Envelope>();
+      if (where === 'on its way') {
+        jest.spyOn(client, 'call').mockReturnValue(late);
+      }
+      show('DATABASE_URL');
+      const held = keys();
+      expect(element.querySelectorAll('textarea')).toHaveLength(where === 'on its way' ? 0 : 1);
 
-    aside.row.set('two');
-    await settle(fixture);
+      standing.set(false);
+      fixture.detectChanges();
+      late.next(okEnvelope(REVEALED));
+      fixture.detectChanges();
 
-    expect(find('textarea')).toBeNull();
-  });
+      expect(late.observed).toBe(false);
+      expect(held.shown()).toBeNull();
+      expect(element.querySelector('textarea')).toBeNull();
+    },
+  );
 
   it('drops the value when the card of the keys is folded', async () => {
     const { fixture, find, keys, show } = await render(SECRET);

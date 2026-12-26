@@ -173,6 +173,55 @@ describe('the page of a workload', () => {
     expect(screen.tab()).toBe('overview');
   });
 
+  it('reads the tab from the address on the full page and keeps it there', async () => {
+    setUp(HEALTHY);
+    await TestBed.inject(Router).navigateByUrl('/#logs');
+    const { fixture, screen } = await open(TestBed.createComponent(KubeWorkloadComponent));
+
+    expect(screen.tab()).toBe('logs');
+    await screen.selectTab(0);
+    await settle(fixture);
+    expect(TestBed.inject(Router).url).toBe('/');
+  });
+
+  it.each([
+    [
+      ok({ ...HEALTHY, live: false, reason: 'kube.workload.error.namespace', pods: [] }),
+      'kube.workload.error.namespace',
+    ],
+    [
+      failed({ code: 'forbidden', key: 'kube.object.refusal.left_out.text' }),
+      'kube.object.refusal.left_out.text',
+    ],
+  ])('leaves only the reason once the namespace is withdrawn: %#', async (answer, reason) => {
+    const { fixture, element, find, screen } = await render(HEALTHY, {
+      answers: { [WORKLOAD_GET]: [ok(HEALTHY), answer] },
+    });
+
+    for (let read = 0; read < 2; read++) {
+      screen.load();
+      await settle(fixture);
+
+      expect(screen.page()).toBeNull();
+      expect(find('phx-page-header')).toBeNull();
+      expect(element.textContent).toContain(reason);
+    }
+  });
+
+  it('keeps what it read when the next read does not arrive', async () => {
+    const { fixture, find, screen } = await render(HEALTHY, {
+      answers: {
+        [WORKLOAD_GET]: [ok(HEALTHY), failed({ code: 'unavailable', key: 'keel.error.offline' })],
+      },
+    });
+
+    screen.load();
+    await settle(fixture);
+
+    expect(screen.page()?.name).toBe(HEALTHY.name);
+    expect(find('.stale')).not.toBeNull();
+  });
+
   it('draws only the actions the server offers and says why there are none', async () => {
     const { find } = await render({
       ...HEALTHY,

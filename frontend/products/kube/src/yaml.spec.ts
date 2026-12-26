@@ -1,8 +1,8 @@
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
 import { KeelClient, KeelEvents, type CallOptions } from '@globalart/keel/client';
 import type { CallError, Envelope, Event as KeelEvent } from '@globalart/keel/meta';
-import { KEEL_VIEW_CONTEXT, KeelNavigation } from '@globalart/keel/renderer';
+import { KEEL_VIEW_CONTEXT, KEEL_WORKSPACE, KeelNavigation } from '@globalart/keel/renderer';
 import { KeelMockClient } from '@globalart/keel/testing';
 import { PhxConfirmService, PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
 import { Observable, Subject, throwError } from 'rxjs';
@@ -66,6 +66,8 @@ async function render(page: WorkloadPage, answers: Record<string, Envelope | Env
   });
   const events = new Subject<KeelEvent>();
   const leave = jest.fn();
+  const agree = jest.fn();
+  const workspace = { agree, retitle: jest.fn(), refreshes: new Subject<void>() };
   TestBed.configureTestingModule({
     imports: [KubeWorkloadComponent],
     providers: [
@@ -74,6 +76,7 @@ async function render(page: WorkloadPage, answers: Record<string, Envelope | Env
       { provide: KeelClient, useValue: client },
       { provide: KeelEvents, useValue: { dataInvalidate$: events } },
       { provide: KeelNavigation, useValue: { leave } },
+      { provide: KEEL_WORKSPACE, useValue: workspace },
       { provide: KEEL_VIEW_CONTEXT, useValue: { params: { id: page.id } } },
     ],
   });
@@ -104,6 +107,7 @@ async function render(page: WorkloadPage, answers: Record<string, Envelope | Env
     events,
     confirm,
     leave,
+    agree,
     fixture,
     screen,
     store,
@@ -339,6 +343,19 @@ describe('the YAML of a workload', () => {
 
     expect(screen.tab()).toBe('overview');
     expect(find('.failed')?.textContent).toContain('kube.workload.error.yaml_changed');
+  });
+
+  it('agrees to leave the tab while a change is on its way', async () => {
+    const { client, click, screen, agree } = await checked(HEALTHY);
+    client.holding = WORKLOAD_YAML_APPLY;
+    await click('button.apply-change');
+    const navigate = jest.spyOn(TestBed.inject(Router), 'navigate');
+    expect(agree).not.toHaveBeenCalled();
+
+    await screen.selectTab(0);
+
+    expect(agree).toHaveBeenCalledTimes(1);
+    expect(agree.mock.invocationCallOrder[0]).toBeLessThan(navigate.mock.invocationCallOrder[0]);
   });
 
   it('says that a sent change is already on its way when the page is closed', async () => {
