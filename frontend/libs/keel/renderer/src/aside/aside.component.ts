@@ -146,6 +146,7 @@ function isSettled(event: RouterEvent): boolean {
           class="veil"
           tabindex="-1"
           aria-hidden="true"
+          (mousedown)="$event.preventDefault()"
           (click)="close()"
         ></button>
         <section

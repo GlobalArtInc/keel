@@ -498,6 +498,23 @@ describe('a panel beside a list', () => {
     expect(next.hasAttribute('aria-disabled')).toBe(false);
   });
 
+  it('leaves the focus in the field when the veil is pressed and the person stays', async () => {
+    await start();
+    await go(ZONES);
+    await open(ONE);
+    await type('draft');
+    const input = element<HTMLInputElement>('.layer input');
+    input.focus();
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+
+    element('.veil').dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    await press('.veil');
+    await answer(false);
+
+    expect(document.activeElement).toBe(input);
+  });
+
   it('keeps row and text on Stay after another row, Back and the menu', async () => {
     await start();
     await go(ZONES);
