@@ -17,7 +17,7 @@ pub(crate) const POD: &str = "pod";
 pub(crate) const SERVICE: &str = "service";
 pub(crate) const CONFIG_MAP: &str = "config_map";
 pub(crate) const INGRESS: &str = "ingress";
-const NODE: &str = "node";
+pub(crate) const NODE: &str = "node";
 const KEYS_CAP: usize = 1000;
 const RULES_CAP: usize = 500;
 const WORDS_CAP: usize = 32;
@@ -180,7 +180,7 @@ pub(crate) fn moment(value: &Value, path: &str) -> Option<DateTime<Utc>> {
     text(value, path)?.parse().ok()
 }
 
-fn word(value: &Value, path: &str) -> Option<String> {
+pub(crate) fn word(value: &Value, path: &str) -> Option<String> {
     text(value, path).map(label).filter(|word| !word.is_empty())
 }
 
@@ -190,7 +190,7 @@ fn phrase(value: &Value, path: &str) -> Option<String> {
         .filter(|phrase| !phrase.is_empty())
 }
 
-fn joined<'v>(words: impl Iterator<Item = &'v str>) -> Option<String> {
+pub(crate) fn joined<'v>(words: impl Iterator<Item = &'v str>) -> Option<String> {
     let words: Vec<String> = words.take(WORDS_CAP).map(label).collect();
     Some(clean(&words.join(", "))).filter(|joined| !joined.is_empty())
 }
@@ -252,7 +252,7 @@ impl FactView {
         }
     }
 
-    fn mono(key: &'static str, value: String) -> Self {
+    pub(crate) fn mono(key: &'static str, value: String) -> Self {
         Self {
             mono: true,
             ..Self::new(key, value)

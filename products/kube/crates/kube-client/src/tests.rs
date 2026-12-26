@@ -3,6 +3,7 @@ mod answers;
 mod calls;
 mod discovery;
 mod kubeconfig;
+mod listed;
 mod server;
 mod tables;
 mod trust;

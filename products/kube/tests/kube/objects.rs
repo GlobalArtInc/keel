@@ -368,7 +368,16 @@ async fn a_list_needs_an_admin_and_a_cluster_and_closes_with_the_clusters() {
     attach(&harness, &fake, "view", "null").await;
     let code = |reply: &Reply| reply.error().map(|error| error.code);
 
-    for function in [CONFIG_MAPS, INGRESSES, PODS, SERVICES, NAMESPACES] {
+    for function in [
+        CONFIG_MAPS,
+        INGRESSES,
+        PODS,
+        SERVICES,
+        NAMESPACES,
+        "kube.node.list",
+        "kube.namespace.list",
+        "kube.event.list",
+    ] {
         let bare = harness.call(Who::Admin, function, json!({})).await;
         assert_eq!(code(&bare), Some(ErrorCode::Validation), "{function}");
         for unknown in [json!("00000000000000000000000009"), json!("../1"), json!(7)] {
@@ -383,7 +392,16 @@ async fn a_list_needs_an_admin_and_a_cluster_and_closes_with_the_clusters() {
     }
     let off = json!({ "ids": ["kube.cluster"] });
     data(&harness.call(Who::Admin, "keel.component.off", off).await);
-    for function in [CONFIG_MAPS, INGRESSES, PODS, SERVICES, NAMESPACES] {
+    for function in [
+        CONFIG_MAPS,
+        INGRESSES,
+        PODS,
+        SERVICES,
+        NAMESPACES,
+        "kube.node.list",
+        "kube.namespace.list",
+        "kube.event.list",
+    ] {
         let closed = asked(&harness, function, json!({})).await;
         let key = closed.error().map(|error| error.key.as_str());
         assert_eq!(key, Some("keel.error.component_off"), "{function}");

@@ -15,10 +15,10 @@ use crate::ownership::{POD_TEMPLATE_HASH, Parent, PodOwners, RawRun, RunOwners};
 use crate::table::{Cell, Row, TableQuery};
 
 pub(crate) const PODS: Resource = Resource::new("", "v1", "pods");
-const POD: ObjectKind = ObjectKind::new("", "v1", "pods", "Pod", true);
+pub(crate) const POD: ObjectKind = ObjectKind::new("", "v1", "pods", "Pod", true);
 const NAMESPACES: Resource = Resource::new("", "v1", "namespaces");
-const NODES: Resource = Resource::new("", "v1", "nodes");
-const EVENTS: Resource = Resource::new("", "v1", "events");
+pub(crate) const NODES: Resource = Resource::new("", "v1", "nodes");
+pub(crate) const EVENTS: Resource = Resource::new("", "v1", "events");
 const HOME: &str = "default";
 const RUNNING: &str = "status.phase=Running";
 const NODE: &str = "Node";
@@ -38,7 +38,7 @@ struct Runs {
     uids: Vec<String>,
 }
 
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     let mut quoted = String::with_capacity(text.len());
     for sign in text.chars() {
         if matches!(sign, '\\' | ',' | '=') {

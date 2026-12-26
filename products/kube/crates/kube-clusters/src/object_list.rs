@@ -6,6 +6,7 @@ use std::time::Duration;
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::system::Texts;
+use keel::sdk::tokio;
 use keel::sdk::tokio::time::{Instant, timeout};
 use keel::types::{Filter, FilterOp, FilterValue};
 use keel_kube_client::catalog::{self, Entry};
@@ -31,6 +32,7 @@ const CREATED_AT: &str = "createdAt";
 const STATUS: &str = "status";
 const OPEN: &str = "open";
 const REMOVE: &str = "delete";
+const SECRET: &str = "secret";
 const NOTHING: &str = "<none>";
 const WHOLE_NUMBERS: f64 = 9_007_199_254_740_992.0;
 const BESIDE: Duration = Duration::from_secs(1);
@@ -49,12 +51,37 @@ pub(crate) struct Asked<'r> {
     pub cluster: &'r str,
     pub entry: &'static Entry,
     pub scope: &'r Scope,
+    pub secrets: Option<&'r Scope>,
     pub rows: usize,
     pub until: Instant,
 }
 
 pub(crate) type Lines = (Vec<Line>, bool);
 pub(crate) type Cells = BTreeMap<&'static str, Value>;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Around<'r> {
+    pub db: &'r Db,
+    pub gate: &'r Gate,
+    pub reader: &'r Reader,
+}
+
+pub(crate) struct Tally {
+    pub place: usize,
+    pub counts: BTreeMap<String, usize>,
+    pub among: Scope,
+}
+
+impl Tally {
+    fn of(&self, line: &Line) -> Option<Cell> {
+        let is_among = match &self.among {
+            Scope::All => true,
+            Scope::Named(names) => names.iter().any(|own| own.as_str() == line.name),
+        };
+        let count = self.counts.get(&line.name).copied().unwrap_or_default();
+        is_among.then_some(Cell::Number(count as f64))
+    }
+}
 
 #[async_trait]
 pub(crate) trait Own: Send + Sync {
@@ -68,6 +95,14 @@ pub(crate) trait Own: Send + Sync {
 
     fn footer(&self, _: &[(usize, &Line)], _: &dyn Texts, _: &str) -> Option<String> {
         None
+    }
+
+    async fn tally(&self, _: Around<'_>) -> Result<Option<Tally>> {
+        Ok(None)
+    }
+
+    fn function(&self, section: &'static Section, reader: Reader) -> FunctionDef {
+        list(section, reader)
     }
 }
 
@@ -224,11 +259,14 @@ async fn part(
     until: Instant,
 ) -> Part {
     let cluster = gate.row().id.as_str();
+    let secrets =
+        catalog::by_id(SECRET).and_then(|secret| gate.list(secret, &BTreeSet::new()).ok());
     let asked = Asked {
         client,
         cluster,
         entry,
         scope: &scope,
+        secrets: secrets.as_ref(),
         rows,
         until: until - BESIDE,
     };
@@ -538,14 +576,14 @@ fn chosen<'s>(
     rename = "KubeObjectRow",
     rename_all = "camelCase"
 )]
-struct Listed {
-    id: String,
-    object: Option<String>,
-    name: String,
-    namespace: Option<String>,
+pub(crate) struct Listed {
+    pub id: String,
+    pub object: Option<String>,
+    pub name: String,
+    pub namespace: Option<String>,
     created_at: Option<DateTime<Utc>>,
     #[serde(flatten)]
-    cells: Cells,
+    pub cells: Cells,
 }
 
 impl Listed {
@@ -571,9 +609,9 @@ impl Listed {
     }
 }
 
-struct Objects {
-    section: &'static Section,
-    reader: Reader,
+pub(crate) struct Objects {
+    pub section: &'static Section,
+    pub reader: Reader,
 }
 
 #[async_trait]
@@ -587,15 +625,31 @@ impl ListSource for Objects {
         let Some((cluster, gate)) = Gate::chosen(call.db(), &query.scope).await? else {
             return Ok(Page::new(Vec::new(), 0));
         };
-        let read = self
-            .reader
-            .sheet(call.db(), &gate, self.section.reads(), &asked)
-            .await?;
+        let own = self.section.own;
+        let around = Around {
+            db: call.db(),
+            gate: &gate,
+            reader: &self.reader,
+        };
+        let (read, tally) = tokio::try_join!(
+            self.reader
+                .sheet(call.db(), &gate, self.section.reads(), &asked),
+            async {
+                match own {
+                    Some(own) => own.tally(around).await,
+                    None => Ok(None),
+                }
+            },
+        )?;
         let texts = call.require::<dyn Texts>()?;
         let lang = call.principal().lang.as_str();
         let Found { sheet, missed } = match read {
             Ok(found) => found,
             Err(refusal) => return Ok(refused(&refusal, texts.as_ref(), lang)),
+        };
+        let sheet = match tally {
+            Some(tally) => Arc::new(sheet.filled(tally.place, |line| tally.of(line))),
+            None => sheet,
         };
         let mut notes = unseen(&missed, texts.as_ref(), lang);
         let found = chosen(&sheet, query, &spec.search, columns)?;
@@ -607,14 +661,13 @@ impl ListSource for Objects {
             .take(size)
             .map(|(place, line)| {
                 let mut row = Listed::of(cluster, *place, line, columns);
-                if let Some(own) = self.section.own {
+                if let Some(own) = own {
                     own.dress(&mut row.cells, texts.as_ref(), lang);
                 }
                 row
             })
             .collect();
         let page = Page::new(data, found.len() as u64);
-        let own = self.section.own;
         let mut said: Vec<String> = own
             .and_then(|own| own.footer(&found, texts.as_ref(), lang))
             .into_iter()

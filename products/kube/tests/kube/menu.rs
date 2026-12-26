@@ -166,6 +166,9 @@ async fn boot_gives_the_section_its_switcher_and_scoped_entries_in_branches() {
         json!(entries),
         json!([
             ["kube/resources/overview", "kube.cluster.overview"],
+            ["kube/resources/nodes", "kube.node.list"],
+            ["kube/resources/namespaces", "kube.namespace.list"],
+            ["kube/resources/events", "kube.event.list"],
             ["kube/resources/workloads/all", "kube.workload.list"],
             ["kube/resources/workloads/pods", "kube.pod.list"],
             [
