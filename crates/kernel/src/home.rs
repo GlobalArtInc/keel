@@ -204,7 +204,7 @@ fn window(range: HomeRange) -> (i64, &'static str) {
 
 fn remote_of(column: &Column) -> Option<&str> {
     match &column.filter {
-        Some(ColumnFilter::Remote { remote })
+        Some(ColumnFilter::Remote { remote, .. })
             if column.kind == ColumnType::Text && column.edit.is_none() =>
         {
             Some(remote)

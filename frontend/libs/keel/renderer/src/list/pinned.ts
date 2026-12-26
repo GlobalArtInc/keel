@@ -1,6 +1,7 @@
 import { lookup, type Column, type Messages } from '@globalart/keel/meta';
 import type { PhxColumnFilter } from '@globalart/phoenix-ui';
 import type { ChipColumn } from './chips';
+import { offeredFilter } from './scope';
 
 export interface PinnedPill {
   key: string;
@@ -13,11 +14,12 @@ export function pillsOf(
   columns: readonly ChipColumn[],
   filters: readonly PhxColumnFilter[],
   messages: Messages,
+  params: Readonly<Record<string, unknown>>,
 ): PinnedPill[] {
   return declared.flatMap((column) => {
     const empty = column.pinned ?? null;
     const shown = columns.find((candidate) => candidate.key === column.key);
-    if (empty === null || (column.filter ?? null) === null || shown === undefined) {
+    if (empty === null || offeredFilter(column, params) === null || shown === undefined) {
       return [];
     }
     const chosen = filters.find((filter) => filter.key === column.key)?.value ?? [];

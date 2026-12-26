@@ -697,6 +697,22 @@
       "logout": "Log out",
       "menu": {
         "all": "All sections",
+        "narrow_all": "All, system too",
+        "narrow_chosen": "{count} chosen",
+        "narrow_chosen_of": "{count} of {total} chosen",
+        "narrow_clear": "Clear",
+        "narrow_default": "All but system",
+        "narrow_gone": "not found",
+        "narrow_limit": "No more than {limit} can be chosen",
+        "narrow_loading": "Loading…",
+        "narrow_nothing": "Nothing found",
+        "narrow_only": "Shown only: {names}",
+        "narrow_only_more": "Shown only: {names} and {count} more",
+        "narrow_search": "Search",
+        "narrow_select_found": "Select all {count} found",
+        "narrow_show": "Show",
+        "narrow_show_all": "Show all",
+        "narrow_show_count": "Show {count}",
         "none": "Nothing to choose yet"
       },
       "method": {

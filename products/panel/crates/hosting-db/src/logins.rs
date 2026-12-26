@@ -973,7 +973,11 @@ pub(crate) fn options() -> FunctionDef {
             let more = rows.len() > limit as usize;
             rows.truncate(limit as usize);
             let data = choices::login_choices(&call, rows, server.is_some()).await?;
-            Ok(Choices { data, more })
+            Ok(Choices {
+                data,
+                more,
+                total: None,
+            })
         })
 }
 

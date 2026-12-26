@@ -87,7 +87,7 @@ pub fn of(descriptor: &Descriptor) -> Vec<DerivedKey> {
             &format!("column.{}", column.key),
         );
         let mut values: Vec<&str> = Vec::new();
-        if let Some(ColumnFilter::Options { options }) = &column.filter {
+        if let Some(ColumnFilter::Options { options, .. }) = &column.filter {
             values.extend(options.iter().map(String::as_str));
         }
         if let Some(map) = &column.map {

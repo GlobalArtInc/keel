@@ -664,6 +664,21 @@ jobs:
           - version: '1.37'
             image: mirror.gcr.io/kindest/node@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:16
+        env:
+          POSTGRES_USER: keel
+          POSTGRES_PASSWORD: keel
+          POSTGRES_DB: postgres
+        ports: ['5432']
+        options: >-
+          --health-cmd "pg_isready -U keel"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 120s
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -685,8 +700,16 @@ jobs:
           chmod +x "$RUNNER_TEMP/kind/kind"
           echo "$RUNNER_TEMP/kind" >> "$GITHUB_PATH"
 
-      - name: The client with view, work and full rights against a cluster
+      - name: Wait for the test services
+        uses: ./.github/actions/wait-for-services
+        with:
+          postgres: ${{ job.services.postgres.id }}
+
+      - name: The client with view, work and full rights and the functions of Secrets against a cluster
         run: products/kube/crates/kube-client/tests/live.sh "${{ matrix.image }}"
+
+      - name: No test database remains
+        run: hack/check-test-databases.sh
 
       - name: Show the disk
         if: always()

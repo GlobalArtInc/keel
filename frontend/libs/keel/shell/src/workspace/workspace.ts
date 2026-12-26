@@ -259,7 +259,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       return this.openFromMenu(entry.url);
     }
     const url =
-      funcOf(last) === entry.func && this.carries(held, entry.url)
+      funcOf(last) === entry.func && this.carries(held, entry.url) && !this.widens(held, entry)
         ? held
         : this.numbered(entry.url, this.tabNumberOf(held));
     return url === held ? this.activate(last) : this.openFromMenu(url);
@@ -870,6 +870,20 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     const kept = this.router.parseUrl(held).queryParams;
     return Object.entries(this.router.parseUrl(wanted).queryParams).every(
       ([key, value]) => kept[key] === value,
+    );
+  }
+
+  private widens(held: string, entry: MenuEntry): boolean {
+    const switcher = sectionOf(this.boot.menu(), entry.func)?.switcher ?? null;
+    const narrow = switcher?.narrow ?? null;
+    if (switcher === null || narrow === null) {
+      return false;
+    }
+    const wanted = this.router.parseUrl(entry.url).queryParams;
+    return (
+      Object.hasOwn(wanted, switcher.param) &&
+      !Object.hasOwn(wanted, narrow.param) &&
+      Object.hasOwn(this.router.parseUrl(held).queryParams, narrow.param)
     );
   }
 

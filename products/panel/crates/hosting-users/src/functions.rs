@@ -309,6 +309,7 @@ pub(crate) fn options() -> FunctionDef {
                     .map(|row| Choice::new(row.id, row.name))
                     .collect(),
                 more,
+                total: None,
             })
         })
 }

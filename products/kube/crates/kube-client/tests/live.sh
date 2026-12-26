@@ -151,3 +151,7 @@ anew view
 refused auth can-i list backups.example.com
 manifest view backups.example.com | kubectl apply -f -
 gains list backups.example.com
+
+bash -euc "$cleanup"
+KEEL_TEST_KUBE_CONFIG="$KUBECONFIG" cargo test -p keel-kube --test kube -- --ignored --exact live::secrets | tee "$work/live.log"
+grep -q '^test result: ok\. 1 passed;' "$work/live.log"

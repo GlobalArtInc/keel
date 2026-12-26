@@ -76,7 +76,9 @@ pub use list::{EntitySource, ListSource, ListSpec, entity_source, escape_like, f
 pub use mail::{MailTemplate, MailText};
 pub use module::ModuleDef;
 pub use product::{Asset, Brand, Bridge, LevelLabels, MenuGroup, ProductManifest};
-pub use registrar::{Before, DescriptorPatch, MenuNode, MenuSection, MenuSwitcher, Registrar};
+pub use registrar::{
+    Before, DescriptorPatch, MenuNarrow, MenuNode, MenuSection, MenuSwitcher, Registrar,
+};
 pub use secret::Secret;
 pub use settings::{SettingDef, SettingsSource};
 pub use stat::StatCollector;
