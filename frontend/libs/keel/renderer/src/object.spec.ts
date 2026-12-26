@@ -208,9 +208,11 @@ describe('keel-object', () => {
   });
 
   it('a titled get shows its header with the actions its result allows and opens their screens', async () => {
+    const confirm = { apply_known: 'From {running} to {available}?' };
+    const messages = { ...MESSAGES, update: { ...MESSAGES.update, confirm } };
     const client = new KeelMockClient({
       boot: BOOT,
-      catalogue: { lang: 'en', messages: MESSAGES },
+      catalogue: { lang: 'en', messages },
       answers: {
         'update.check': [answer(STATUS), answer({ ...STATUS, allowed: false, previous: '0.0.9' })],
       },
@@ -236,7 +238,11 @@ describe('keel-object', () => {
     const router = TestBed.inject(Router);
     const navigated = jest.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
     element.querySelector<HTMLButtonElement>('button[data-action="apply"]')?.click();
-    expect(navigated).toHaveBeenCalledWith('/f/update.apply');
+    expect(navigated).toHaveBeenCalledWith('/f/update.apply', {
+      state: {
+        keelFacts: { screen: 'update.apply', facts: { running: '0.1.0', available: '0.2.0' } },
+      },
+    });
 
     element.querySelector<HTMLButtonElement>('button[data-action="refresh"]')?.click();
     await fixture.whenStable();
