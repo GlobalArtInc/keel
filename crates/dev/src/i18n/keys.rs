@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use keel_types::{ColumnFilter, Descriptor, KeelAttrs, Kind, UiAttrs, X_KEEL, X_UI};
+use keel_types::{ColumnFilter, Control, Descriptor, KeelAttrs, Kind, UiAttrs, X_KEEL, X_UI};
 use schemars::Schema;
 use serde_json::{Map, Value};
 
@@ -47,6 +47,14 @@ pub fn of(descriptor: &Descriptor) -> Vec<DerivedKey> {
                 &format!("field {field} value {value}"),
                 &format!("{field}.{value}"),
             );
+        }
+        if attrs.as_ref().and_then(|attrs| attrs.control) == Some(Control::List) {
+            for column in item_properties(schema, defs) {
+                keys.push(
+                    &format!("field {field} column {column}"),
+                    &format!("column.{column}"),
+                );
+            }
         }
         if let Some(attrs) = attrs {
             if let Some(placeholder) = attrs.placeholder {
@@ -236,6 +244,18 @@ fn resolved<'a>(
     }
 }
 
+fn item_properties<'a>(
+    schema: &'a Value,
+    defs: Option<&'a Map<String, Value>>,
+) -> impl Iterator<Item = &'a String> {
+    resolved(schema, defs, 0)
+        .and_then(|schema| resolved(schema.get("items")?, defs, 1))
+        .and_then(|items| items.get("properties"))
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(Map::keys)
+}
+
 fn enum_values(schema: &Value, defs: Option<&Map<String, Value>>, depth: usize) -> Vec<String> {
     let mut values = Vec::new();
     if depth > MAX_DEPTH {
@@ -397,6 +417,56 @@ mod tests {
                     Some("keel.column.sold".to_owned())
                 ),
                 ("cook.recipe.unsold".to_owned(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_list_field_asks_for_a_column_label_of_each_property_of_its_items() {
+        let descriptor: Descriptor = serde_json::from_value(json!({
+            "keel": 1,
+            "name": "cook.recipe.edit",
+            "module": "cook",
+            "kind": "form",
+            "mode": "write",
+            "access": { "level": "admin" },
+            "params": {
+                "type": "object",
+                "properties": {
+                    "steps": {
+                        "type": "array",
+                        "items": { "$ref": "#/$defs/Step" },
+                        "x-ui": { "control": "list" }
+                    }
+                },
+                "$defs": {
+                    "Step": {
+                        "type": "object",
+                        "properties": { "minutes": { "type": "integer" } }
+                    }
+                }
+            },
+            "result": { "type": "object" },
+            "ui": { "title": "cook.recipe.edit.title" }
+        }))
+        .unwrap();
+        let derived: Vec<(String, String, Option<String>)> = of(&descriptor)
+            .into_iter()
+            .map(|derived| (derived.member, derived.key, derived.shared))
+            .collect();
+        assert_eq!(
+            derived,
+            [
+                (
+                    "field steps".to_owned(),
+                    "cook.recipe.steps".to_owned(),
+                    Some("keel.steps".to_owned())
+                ),
+                (
+                    "field steps column minutes".to_owned(),
+                    "cook.recipe.column.minutes".to_owned(),
+                    Some("keel.column.minutes".to_owned())
+                ),
             ]
         );
     }

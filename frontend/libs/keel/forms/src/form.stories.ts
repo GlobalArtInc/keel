@@ -338,6 +338,15 @@ export const SectionsLayout: Story = {
       CONTROL_MAX + WIDTH_TOLERANCE,
     );
     await expect(wide.getBoundingClientRect().width).toBeGreaterThan(CONTROL_MAX);
+
+    const rows = (): number => canvasElement.querySelectorAll('phx-list-field .body .row').length;
+    await expect(rows()).toBe(1);
+    const add = canvasElement.querySelector<HTMLButtonElement>('phx-list-field button.add');
+    if (add === null) {
+      throw new Error('no add button');
+    }
+    await userEvent.click(add);
+    await waitFor(() => expect(rows()).toBe(2));
   },
 };
 

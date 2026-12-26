@@ -17,7 +17,7 @@ export type {
   MatrixRowFinding,
   MatrixShape,
 } from './matrix';
-export type { ControlMapping, FieldSchema, InputType, PhxControl } from './mapping';
+export type { ControlMapping, FieldSchema, InputType, ListColumn, PhxControl } from './mapping';
 export { applyConditions, contextOf, holds } from './conditions';
 export type { ConditionScope } from './conditions';
 export {
@@ -80,4 +80,4 @@ export {
 } from './field.component';
 export { KeelOnceComponent, ONCE_TITLE_KEY } from './once.component';
 
-export const KEEL_FORMS_VERSION = '0.8.0-rc.7';
+export const KEEL_FORMS_VERSION = '0.8.0-rc.8';
