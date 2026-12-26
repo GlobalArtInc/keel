@@ -1,6 +1,6 @@
 {
   "name": "@globalart/keel",
-  "version": "0.8.0-rc.17",
+  "version": "0.8.0-rc.18",
   "description": "The browser runtime of Keel: wire types, the client, forms, renderers and the shell",
   "repository": {
     "type": "git",
