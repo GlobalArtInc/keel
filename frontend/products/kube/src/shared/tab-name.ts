@@ -1,6 +1,7 @@
 import { effect, inject, untracked } from '@angular/core';
 import { Router } from '@angular/router';
 import { KEEL_WORKSPACE } from '@globalart/keel/renderer';
+import { injectAside } from './aside';
 
 export interface TabSubject {
   id: string;
@@ -10,6 +11,9 @@ export interface TabSubject {
 }
 
 export function injectTabName(func: string, read: () => TabSubject | null): void {
+  if (injectAside() !== null) {
+    return;
+  }
   const workspace = inject(KEEL_WORKSPACE, { optional: true });
   const router = inject(Router);
   effect(() => {

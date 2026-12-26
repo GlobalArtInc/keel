@@ -1,8 +1,8 @@
 import { TestBed, fakeAsync, tick, type ComponentFixture } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { KeelClient, KeelEvents, type CallOptions } from '@globalart/keel/client';
 import type { CallError, Descriptor, Envelope, Event as KeelEvent } from '@globalart/keel/meta';
-import { KEEL_VIEW_CONTEXT, KeelNavigation } from '@globalart/keel/renderer';
+import { KEEL_VIEW_CONTEXT, KeelAside, KeelNavigation } from '@globalart/keel/renderer';
 import { KeelMockClient } from '@globalart/keel/testing';
 import { PhxConfirmService, PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
 import { Observable, Subject, throwError } from 'rxjs';
@@ -16,6 +16,7 @@ import {
   WORKLOAD_SCALE,
   type WorkloadPage,
 } from './workload/workload';
+import { FakeAside } from './shared/beside.fixtures';
 import { RECONNECT_MIN_MS } from './workload/follow-log';
 import { KubeWorkloadComponent } from './workload/workload.component';
 import {
@@ -26,6 +27,7 @@ import {
   SILENT,
   TROUBLED,
 } from './workload/workload.fixtures';
+import { WORKLOAD_YAML } from './workload/yaml';
 
 const DONE = { id: 'wl_1', status: 'progress', ready: 2, wanted: 5, seen: true };
 
@@ -69,9 +71,10 @@ class HeldClient extends KeelMockClient {
 interface Setup {
   answers?: Record<string, Envelope | Envelope[]>;
   descriptors?: Descriptor[];
+  aside?: FakeAside;
 }
 
-function setUp(page: WorkloadPage, { answers = {}, descriptors = [] }: Setup = {}) {
+function setUp(page: WorkloadPage, { answers = {}, descriptors = [], aside }: Setup = {}) {
   const client = new HeldClient({
     answers: { [WORKLOAD_GET]: ok(page), ...answers },
     descriptors,
@@ -86,6 +89,7 @@ function setUp(page: WorkloadPage, { answers = {}, descriptors = [] }: Setup = {
       { provide: KeelEvents, useValue: { dataInvalidate$: events } },
       { provide: KeelNavigation, useValue: { leave: jest.fn() } },
       { provide: KEEL_VIEW_CONTEXT, useValue: { params: { id: page.id } } },
+      ...(aside === undefined ? [] : [{ provide: KeelAside, useValue: aside }]),
     ],
   });
   const confirm = jest.spyOn(TestBed.inject(PhxConfirmService), 'confirm').mockResolvedValue(true);
@@ -119,6 +123,38 @@ describe('the page of a workload', () => {
     TestBed.resetTestingModule();
     jest.useRealTimers();
     jest.restoreAllMocks();
+  });
+
+  async function beside(page: WorkloadPage, url: string, aside = new FakeAside()) {
+    setUp(page, { aside, answers: { [WORKLOAD_YAML]: ok({ text: '', version: '1' }) } });
+    await TestBed.inject(Router).navigateByUrl(url);
+    return open(TestBed.createComponent(KubeWorkloadComponent));
+  }
+
+  it('keeps its tab in the address beside a list and asks for room to edit', async () => {
+    const aside = new FakeAside();
+    const widen = jest.spyOn(aside, 'widen');
+    const { fixture, find, screen } = await beside(HEALTHY, '/#logs', aside);
+    const router = TestBed.inject(Router);
+
+    expect(screen.tab()).toBe('logs');
+    expect(find('button.leading')).toBeNull();
+    await screen.selectTab(0);
+    await settle(fixture);
+    expect(router.url).toBe('/');
+
+    find<HTMLButtonElement>('button.edit-yaml')?.click();
+    await settle(fixture);
+
+    expect(widen).toHaveBeenCalledTimes(1);
+    expect(router.url).toBe('/#yaml');
+  });
+
+  it('opens the overview where the address names a YAML tab it may not have', async () => {
+    const closed = { ...HEALTHY, actions: [], actionsReason: 'kube.workload.error.view_only' };
+    const { screen } = await beside(closed, '/#yaml');
+
+    expect(screen.tab()).toBe('overview');
   });
 
   it('draws only the actions the server offers and says why there are none', async () => {

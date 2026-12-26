@@ -5,6 +5,7 @@ import { keelStoryClient, okEnvelope, withKeel } from '@globalart/keel/testing';
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
 import { NEVER, concat, from, of } from 'rxjs';
 import en from '../../../../../products/kube/crates/kube-clusters/i18n/en.json';
+import { BESIDE } from '../shared/beside-story.fixtures';
 import { OBJECT_DELETE_PREVIEW, OBJECT_GET, OBJECT_YAML, type ObjectPage } from './object';
 import { KubeObjectComponent, type ObjectTab } from './object.component';
 import {
@@ -106,6 +107,10 @@ function deleting(page: ObjectPage, preview: ConfirmPreview): Story {
 }
 
 export const Pod: Story = shown(POD);
+
+export const PodBesideList: Story = {
+  decorators: [...[shown(POD).decorators ?? []].flat(), ...BESIDE],
+};
 
 export const PodWithoutStatus: Story = shown(POD_WITHOUT_STATUS);
 

@@ -32,6 +32,7 @@ export const OBJECT_KEYS = {
   hours: `${VIEW}.age.hours`,
   minutes: `${VIEW}.age.minutes`,
   about: `${VIEW}.about`,
+  allEvents: `${VIEW}.allEvents`,
   containers: `${VIEW}.containers`,
   ports: `${VIEW}.ports`,
   keys: `${VIEW}.keys`,

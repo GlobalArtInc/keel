@@ -1,0 +1,12 @@
+:host(.beside) phx-page-header ::ng-deep .top {
+  flex-wrap: wrap;
+}
+:host(.beside) phx-page-header ::ng-deep .heading {
+  flex-basis: 100%;
+  flex-wrap: wrap;
+}
+:host(.beside) phx-page-header ::ng-deep .actions {
+  flex-shrink: 1;
+  flex-wrap: wrap;
+  min-width: 0;
+}

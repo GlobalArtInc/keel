@@ -3,6 +3,7 @@ import { KEEL_VIEW_CONTEXT } from '@globalart/keel/renderer';
 import { errorEnvelope, okEnvelope, withKeel } from '@globalart/keel/testing';
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
 import en from '../../../../../products/kube/crates/kube-clusters/i18n/en.json';
+import { BESIDE } from '../shared/beside-story.fixtures';
 import { WORKLOAD_GET, type WorkloadPage } from './workload';
 import { KubeWorkloadComponent, type WorkloadTab } from './workload.component';
 import { CHECKED, HEALTHY, MANAGED, OPENED, PARTIAL, SILENT, TROUBLED } from './workload.fixtures';
@@ -34,6 +35,10 @@ function shown(page: WorkloadPage, tab: WorkloadTab = 'overview'): Story {
 }
 
 export const Healthy: Story = shown(HEALTHY);
+
+export const BesideList: Story = {
+  decorators: [...[shown(HEALTHY).decorators ?? []].flat(), ...BESIDE],
+};
 
 export const Troubled: Story = shown(TROUBLED);
 

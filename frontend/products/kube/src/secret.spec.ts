@@ -5,7 +5,12 @@ import { By } from '@angular/platform-browser';
 import { provideRouter, Router } from '@angular/router';
 import { KeelClient, KeelEvents } from '@globalart/keel/client';
 import type { Envelope, Event as KeelEvent } from '@globalart/keel/meta';
-import { KEEL_VIEW_CONTEXT, KEEL_WORKSPACE, KeelNavigation } from '@globalart/keel/renderer';
+import {
+  KEEL_VIEW_CONTEXT,
+  KEEL_WORKSPACE,
+  KeelAside,
+  KeelNavigation,
+} from '@globalart/keel/renderer';
 import { KeelMockClient, errorEnvelope, okEnvelope } from '@globalart/keel/testing';
 import { PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
 import { of, Subject } from 'rxjs';
@@ -20,6 +25,7 @@ import {
   SECRETS_OFF_SECRET,
   SECRET_FUNCTIONS,
 } from './secret/secret.fixtures';
+import { FakeAside } from './shared/beside.fixtures';
 
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   for (let round = 0; round < 4; round++) {
@@ -262,6 +268,22 @@ describe('the page of a secret', () => {
     const onScreen = keys();
     fixture.destroy();
     expect(onScreen.shown()).toBeNull();
+  });
+
+  it('drops the value when the panel beside a list moves to another row', async () => {
+    const aside = new FakeAside();
+    const { fixture, find, show } = await render(SECRET, undefined, {
+      providers: [{ provide: KeelAside, useValue: aside }],
+      arrive: () => Promise.resolve(),
+    });
+    expect(find('button.leading')).toBeNull();
+    show('DATABASE_URL');
+    expect(find('textarea')).not.toBeNull();
+
+    aside.row.set('two');
+    await settle(fixture);
+
+    expect(find('textarea')).toBeNull();
   });
 
   it('drops the value when the card of the keys is folded', async () => {

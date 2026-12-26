@@ -32,6 +32,7 @@ import {
 import { filter } from 'rxjs';
 import { ageText, eventRows, missingPart, missingText, placeText } from '../object/format';
 import { elsewhere, objectPick, type Opening } from '../object/object';
+import { injectAside } from '../shared/aside';
 import { callErrorOf } from '../shared/call';
 import { KubeEventsPanelComponent } from '../shared/events-panel.component';
 import { keptPage, lostRefusal } from '../shared/held';
@@ -101,7 +102,11 @@ const TABS: readonly SecretTabEntry[] = [
 
     <ng-template #header>
       @if (page(); as page) {
-        <phx-page-header [title]="page.name" leading="close" (leadingClick)="leave()">
+        <phx-page-header
+          [title]="page.name"
+          [leading]="aside === null ? 'close' : null"
+          (leadingClick)="leave()"
+        >
           <span phxTitleSuffix class="place">{{ place() }}</span>
           @if (unmanaged(); as text) {
             <span phxActions class="age managed-missing">{{ text }}</span>
@@ -139,12 +144,13 @@ const TABS: readonly SecretTabEntry[] = [
       }
     </ng-template>
   `,
-  styleUrls: ['../shared/page.css', '../shared/header.css'],
+  styleUrls: ['../shared/page.css', '../shared/header.css', '../shared/aside.css'],
   styles: `
     phx-tab-group {
       flex: 0 0 auto;
     }
   `,
+  host: { '[class.beside]': 'aside !== null' },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class KubeSecretPageComponent {
@@ -157,6 +163,7 @@ export class KubeSecretPageComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
   private readonly pick = objectPick(injectKeelViewContext().params);
+  protected readonly aside = injectAside();
 
   protected readonly reader = new Reader<SecretPage>(() =>
     this.client.call<SecretPage>(SECRET_GET, this.pick),
@@ -205,7 +212,7 @@ export class KubeSecretPageComponent {
   constructor() {
     const moved = elsewhere(this.pick);
     if (moved !== null) {
-      replaceScreen(moved, this.navigation, this.router, this.workspace);
+      replaceScreen(moved, this.navigation, this.router, this.workspace, this.aside);
       return;
     }
     injectTabName(SECRET_GET, () => {

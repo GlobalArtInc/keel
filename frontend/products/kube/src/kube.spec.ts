@@ -34,6 +34,12 @@ describe('@globalart/keel-kube', () => {
     expect(KUBE_ID).toBe('kube');
   });
 
+  it('lets only the pages of resources stand beside a list', () => {
+    const beside = KUBE_VIEWS.filter((view) => view.aside).map((view) => view.func);
+
+    expect(beside).toEqual(['kube.workload.get', 'kube.object.get', 'kube.secret.get']);
+  });
+
   it('carries the brand and the group icon the server answers in /boot', () => {
     const dump = readDump(DUMP, 'admin');
     const product = dump.boot.products.find((entry) => entry.id === KUBE_ID);
