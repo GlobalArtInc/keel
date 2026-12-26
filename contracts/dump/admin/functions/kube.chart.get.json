@@ -27,6 +27,13 @@
             "type": "null"
           }
         ]
+      },
+      "namespaces": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 3200
       }
     },
     "additionalProperties": false,
@@ -71,6 +78,16 @@
           }
         ]
       },
+      "namespaces": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/KubeNamespacesShown"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "refusal": {
         "anyOf": [
           {
@@ -87,6 +104,14 @@
           "$ref": "#/$defs/KubeChartInstalled"
         }
       },
+      "unread": {
+        "type": "integer",
+        "format": "uint",
+        "minimum": 0
+      },
+      "everywhere": {
+        "type": "boolean"
+      },
       "command": {
         "type": "string"
       }
@@ -97,6 +122,8 @@
       "versions",
       "versionsCut",
       "installed",
+      "unread",
+      "everywhere",
       "command"
     ],
     "$defs": {
@@ -162,11 +189,19 @@
           },
           "name": {
             "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "needsLogin": {
+            "type": "boolean"
           }
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "kind",
+          "needsLogin"
         ]
       },
       "KubeChartVersion": {
@@ -215,6 +250,33 @@
           "name"
         ]
       },
+      "KubeNamespacesShown": {
+        "type": "object",
+        "properties": {
+          "shown": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          },
+          "read": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
       "KubeChartRefusal": {
         "type": "object",
         "properties": {
@@ -237,6 +299,9 @@
       "KubeChartInstalled": {
         "type": "object",
         "properties": {
+          "title": {
+            "type": "string"
+          },
           "release": {
             "type": "string"
           },
@@ -266,6 +331,7 @@
           }
         },
         "required": [
+          "title",
           "release",
           "namespace",
           "state"

@@ -52,11 +52,21 @@
         "items": {
           "$ref": "#/$defs/KubeChartFluxSource"
         }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint",
+        "minimum": 0
+      },
+      "more": {
+        "type": "boolean"
       }
     },
     "required": [
       "cluster",
-      "items"
+      "items",
+      "total",
+      "more"
     ],
     "$defs": {
       "KubeChartCluster": {
@@ -102,6 +112,9 @@
           "namespace": {
             "type": "string"
           },
+          "object": {
+            "type": "string"
+          },
           "kind": {
             "$ref": "#/$defs/ChartRepositoryKind"
           },
@@ -115,6 +128,7 @@
         "required": [
           "name",
           "namespace",
+          "object",
           "kind",
           "url",
           "added"

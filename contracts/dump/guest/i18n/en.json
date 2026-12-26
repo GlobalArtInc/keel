@@ -2812,7 +2812,6 @@
             "add": "Add",
             "save": "Save",
             "flux": "Used by Flux in {cluster}",
-            "fluxHere": "Used by Flux in this cluster",
             "fluxFailed": "The repositories of Flux were not read: {reason}",
             "namespace": "Namespace",
             "added": "Added",
@@ -2931,6 +2930,10 @@
           "deprecated": "Deprecated",
           "installed": "Installed in {cluster}",
           "notInstalled": "Not installed in this cluster",
+          "notInstalledWhereRead": "Not installed in the namespaces Keel reads",
+          "notInstalledWhereChosen": "Not installed in the chosen namespaces that Keel reads",
+          "unread": "{count} releases are not read yet",
+          "unreadOne": "1 release is not read yet",
           "release": "Release",
           "namespace": "Namespace",
           "version": "Version",
@@ -2948,6 +2951,8 @@
           "install": "Install or update",
           "command": "Command",
           "installNote": "Keel does not install charts itself. Run the command where helm has access to the cluster, with your own release name and namespace.",
+          "loginIndex": "This repository needs a login: first run helm repo add with --username and --password-stdin, then name the chart as repository/chart and leave --repo out",
+          "loginOci": "This repository needs a login: run helm registry login first",
           "repository": "Repository",
           "newestVersion": "Newest version",
           "publishedOn": "{version}, published {date}",
@@ -2980,6 +2985,8 @@
         "footer": {
           "former": "{name}: {reason}. Its charts are from {at}.",
           "installed": "Installed: {count}.",
+          "releases": "{count} releases are not read yet.",
+          "releases_one": "1 release is not read yet.",
           "safety": "Keel shows what the repositories say about their charts. It does not check whether a chart is safe.",
           "unread": "{name}: {reason}.",
           "waiting": "{name} is waiting to be read."
@@ -5110,6 +5117,10 @@
           "detached": "The poll of the releases has not started",
           "unread": "The list of releases was not read"
         },
+        "footer": {
+          "dash": "A dash in New version: none of your repositories has this chart in the installed version, or they differ on the newest one, or the chart of the release is not read yet.",
+          "new_versions": "New versions: {count}."
+        },
         "in_git": "{version}, change the version in Git",
         "list": {
           "title": "Releases"
@@ -5117,7 +5128,10 @@
         "managedBy": {
           "flux": "Flux"
         },
-        "newest": "Newest",
+        "newVersion": {
+          "newest": "Newest",
+          "outdated": "Outdated"
+        },
         "note": {
           "secrets": "Keel may not see Secrets on {clusters}, so it does not read the releases there",
           "unread": "The releases on {clusters} could not be read, so their state is unknown"

@@ -109,6 +109,12 @@
               "null"
             ]
           },
+          "newVersionText": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "managedBy": {
             "type": [
               "string",
@@ -284,7 +290,8 @@
             "screen": "kube.chart.get",
             "params": {
               "id": "$chartId",
-              "cluster": "$clusterId"
+              "cluster": "$clusterId",
+              "namespaces": "$screen.params.namespaces?"
             }
           }
         ]
@@ -295,7 +302,12 @@
       },
       {
         "key": "newVersion",
-        "type": "text"
+        "type": "status",
+        "map": {
+          "newest": "success",
+          "outdated": "warning"
+        },
+        "text_from": "newVersionText"
       },
       {
         "key": "managedBy",

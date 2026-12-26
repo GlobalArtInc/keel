@@ -36217,11 +36217,21 @@
                           "items": {
                             "$ref": "#/components/schemas/KubeChartFluxSource"
                           }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "format": "uint",
+                          "minimum": 0
+                        },
+                        "more": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "cluster",
-                        "items"
+                        "items",
+                        "total",
+                        "more"
                       ]
                     },
                     "meta": {
@@ -36279,6 +36289,13 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "namespaces": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 3200
                   }
                 },
                 "additionalProperties": false,
@@ -36329,6 +36346,16 @@
                             }
                           ]
                         },
+                        "namespaces": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/KubeNamespacesShown"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "refusal": {
                           "anyOf": [
                             {
@@ -36345,6 +36372,14 @@
                             "$ref": "#/components/schemas/KubeChartInstalled"
                           }
                         },
+                        "unread": {
+                          "type": "integer",
+                          "format": "uint",
+                          "minimum": 0
+                        },
+                        "everywhere": {
+                          "type": "boolean"
+                        },
                         "command": {
                           "type": "string"
                         }
@@ -36355,6 +36390,8 @@
                         "versions",
                         "versionsCut",
                         "installed",
+                        "unread",
+                        "everywhere",
                         "command"
                       ]
                     },
@@ -61999,6 +62036,9 @@
           "namespace": {
             "type": "string"
           },
+          "object": {
+            "type": "string"
+          },
           "kind": {
             "$ref": "#/components/schemas/ChartRepositoryKind"
           },
@@ -62012,6 +62052,7 @@
         "required": [
           "name",
           "namespace",
+          "object",
           "kind",
           "url",
           "added"
@@ -62020,6 +62061,9 @@
       "KubeChartInstalled": {
         "type": "object",
         "properties": {
+          "title": {
+            "type": "string"
+          },
           "release": {
             "type": "string"
           },
@@ -62049,6 +62093,7 @@
           }
         },
         "required": [
+          "title",
           "release",
           "namespace",
           "state"
@@ -62081,11 +62126,19 @@
           },
           "name": {
             "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "needsLogin": {
+            "type": "boolean"
           }
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "kind",
+          "needsLogin"
         ]
       },
       "KubeChartVersion": {
@@ -64283,6 +64336,12 @@
             ]
           },
           "newVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "newVersionText": {
             "type": [
               "string",
               "null"

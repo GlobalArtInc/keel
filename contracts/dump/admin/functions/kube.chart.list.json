@@ -200,7 +200,8 @@
       "description"
     ],
     "scope": [
-      "cluster"
+      "cluster",
+      "namespaces"
     ],
     "columns": [
       {
@@ -210,7 +211,8 @@
           "screen": "kube.chart.get",
           "params": {
             "id": "$id",
-            "cluster": "$screen.params.cluster"
+            "cluster": "$screen.params.cluster?",
+            "namespaces": "$screen.params.namespaces?"
           }
         },
         "sortable": true,
@@ -278,6 +280,14 @@
       "kube.chart.*",
       "kube.release.*",
       "kube.cluster.*"
-    ]
+    ],
+    "detail": {
+      "screen": "kube.chart.get",
+      "params": {
+        "id": "$id",
+        "cluster": "$screen.params.cluster?",
+        "namespaces": "$screen.params.namespaces?"
+      }
+    }
   }
 }
