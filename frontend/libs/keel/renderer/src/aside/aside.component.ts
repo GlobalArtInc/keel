@@ -682,8 +682,8 @@ export class KeelAsideComponent implements KeelAside {
         found = { row: next, target };
       }
     }
-    const stays = (): boolean => held() && this.connected();
-    if (found !== null && stays() && (await this.consent()()) && stays()) {
+    const onScreen = (): boolean => held() && this.connected();
+    if (found !== null && onScreen() && (await this.consent()()) && onScreen()) {
       this.workspace?.agree?.();
       await this.open(found.row, found.target);
       return;
