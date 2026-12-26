@@ -1428,6 +1428,104 @@ fn sentence(words: &Words<'_>, phrases: Vec<String>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::loader::testing::{get, module};
+    use crate::loader::{Composition, Frozen};
+
+    fn dock_init(r: &mut Registrar) -> Result<()> {
+        r.section(MenuSection::new("system/dock", "dock.menu.dock", "users").own_menu())
+            .section(MenuSection::new("system/dock/cargo", "dock.menu.cargo", "boxes").order(20))
+            .section(MenuSection::new("system/dock/yard", "dock.menu.yard", "boxes").order(10));
+        for (path, func, label, order) in [
+            ("cargo/ships", "dock.sea.ships", "dock.menu.ships", 1),
+            ("cargo/crews", "dock.sea.crews", "dock.menu.crews", 2),
+            ("yard/desk", "dock.office.desk", "dock.menu.desk", 1),
+            ("yard/cranes", "dock.land.cranes", "dock.menu.cranes", 9),
+            ("trucks", "dock.land.trucks", "dock.menu.trucks", 15),
+        ] {
+            r.function(get(func)).menu(
+                MenuNode::new(&format!("system/dock/{path}"), func)
+                    .label(label)
+                    .order(order),
+            );
+        }
+        for id in ["dock.sea", "dock.land", "dock.office"] {
+            r.contribute(ComponentDef::new(id, "dock.menu.dock"));
+        }
+        r.i18n(
+            "en",
+            r#"{ "dock": { "menu": { "dock": "Dock", "cargo": "Cargo", "yard": "Yard", "ships": "Ships",
+                                     "crews": "Crews", "desk": "Desk", "cranes": "Cranes", "trucks": "Trucks" } } }"#,
+        );
+        Ok(())
+    }
+
+    module!(DOCK, "dock", [], dock_init);
+
+    static DOCK_BUNDLE: ProductManifest = ProductManifest {
+        id: "dock",
+        name: "dock.menu.dock",
+        version: "0.1.0",
+        api: keel_types::DESCRIPTOR_VERSION,
+        brand: Brand {
+            logo: "dock.logo",
+            hue: 30,
+            chroma: 0.1,
+        },
+        modules: &[&DOCK],
+        bridges: &[],
+        menu: &[],
+        levels: LevelLabels {
+            labels: &[],
+            disabled: &[],
+        },
+        account_kinds: &[],
+        i18n: &[],
+        assets: &[],
+    };
+
+    fn dock() -> Frozen {
+        Composition::new()
+            .product(&DOCK_BUNDLE)
+            .resolve()
+            .unwrap()
+            .init()
+            .unwrap()
+            .freeze()
+            .unwrap()
+    }
+
+    #[test]
+    fn entries_stand_in_the_order_of_the_branches_above_them() {
+        let frozen = dock();
+        let order: Vec<&str> = placed(frozen.registry())
+            .map(|(node, _)| node.func())
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "dock.office.desk",
+                "dock.land.cranes",
+                "dock.land.trucks",
+                "dock.sea.ships",
+                "dock.sea.crews"
+            ]
+        );
+    }
+
+    #[test]
+    fn what_leaves_the_menu_is_named_by_the_highest_part_that_is_left_empty() {
+        let frozen = dock();
+        let registry = frozen.registry();
+        let texts = registry.services().get::<dyn Texts>().unwrap();
+        let words = Words {
+            texts: texts.as_ref(),
+            lang: "en",
+        };
+        let left = |ids: &[&str]| entries(registry, &words, &ids.iter().copied().collect());
+        assert_eq!(left(&["dock.land"]), ["Cranes", "Trucks"]);
+        assert_eq!(left(&["dock.sea"]), ["Cargo"]);
+        assert_eq!(left(&["dock.sea", "dock.land", "dock.office"]), ["Dock"]);
+    }
 
     #[test]
     fn a_program_row_is_picked_only_while_a_program_can_be_installed_or_removed() {

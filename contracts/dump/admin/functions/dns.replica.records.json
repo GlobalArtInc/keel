@@ -85,6 +85,9 @@
   },
   "ui": {
     "title": "dns.replica.records.title",
+    "scope": [
+      "id"
+    ],
     "columns": [
       {
         "key": "host",

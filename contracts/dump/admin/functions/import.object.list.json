@@ -110,6 +110,9 @@
     "search": [
       "name"
     ],
+    "scope": [
+      "source_id"
+    ],
     "columns": [
       {
         "key": "name",

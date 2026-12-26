@@ -3073,6 +3073,12 @@
             "type": "string"
           }
         },
+        "scope": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "columns": {
           "type": "array",
           "items": {

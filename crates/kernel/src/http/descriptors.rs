@@ -71,12 +71,13 @@ impl<'a> Projection<'a> {
     }
 
     pub(crate) fn takes(&self, function: &Function, param: &str) -> bool {
-        function
-            .descriptor()
-            .params
-            .get("properties")
-            .and_then(|properties| properties.get(param))
-            .is_some_and(|property| !self.hides(property))
+        function.scoped_by(param)
+            || function
+                .descriptor()
+                .params
+                .get("properties")
+                .and_then(|properties| properties.get(param))
+                .is_some_and(|property| !self.hides(property))
     }
 
     pub(super) fn visible(&self) -> Vec<Descriptor> {

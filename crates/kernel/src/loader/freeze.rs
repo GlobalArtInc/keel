@@ -735,6 +735,11 @@ pub enum FreezeProblem {
     },
     #[error("function {function}: {problem}")]
     Layout { function: String, problem: String },
+    #[error("function {function}: ui.scope needs a list function, not {kind}")]
+    ScopeWithoutList {
+        function: String,
+        kind: &'static str,
+    },
 }
 
 fn access(access: &Access) -> String {
@@ -1781,7 +1786,10 @@ impl Freezer {
             .iter()
             .filter(|node| is_under(node.path(), section.path()))
             .filter_map(|node| self.functions.get(node.func()))
-            .any(|function| property_names(&function.descriptor.params).contains(switcher.param()));
+            .any(|function| {
+                function.scoped_by(switcher.param())
+                    || property_names(&function.descriptor.params).contains(switcher.param())
+            });
         if !scoped {
             faults.push(FreezeProblem::MenuSwitcherUnscoped {
                 module,
@@ -2325,6 +2333,7 @@ impl References<'_> {
             self.read_key(descriptor, ui);
             self.multi(descriptor, ui);
             self.layout(descriptor.kind, ui);
+            self.scope(descriptor.kind, ui);
         }
         if descriptor.kind == Kind::Upload && descriptor.ui.is_none() {
             self.problems.push(FreezeProblem::UploadWithoutForm {
@@ -2469,6 +2478,15 @@ impl References<'_> {
             self.problems.push(FreezeProblem::Layout {
                 function: self.function.to_owned(),
                 problem,
+            });
+        }
+    }
+
+    fn scope(&mut self, kind: Kind, ui: &ScreenUi) {
+        if !ui.scope.is_empty() && kind != Kind::List {
+            self.problems.push(FreezeProblem::ScopeWithoutList {
+                function: self.function.to_owned(),
+                kind: self::kind(kind),
             });
         }
     }
@@ -4045,6 +4063,14 @@ mod tests {
             .handler(|_: Call<Placed>| async { Ok(Nothing {}) })
     }
 
+    fn listed(name: &str, ui: List) -> FunctionDef {
+        function::<ListQuery, Page<Item>>(name)
+            .kind(Kind::List)
+            .unowned()
+            .ui(ui)
+            .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) })
+    }
+
     fn pick_init(r: &mut Registrar) -> Result<()> {
         r.section(
             MenuSection::new("system/flat", "pick.menu.one", "users").switcher(MenuSwitcher::new(
@@ -4064,9 +4090,14 @@ mod tests {
         )
         .function(options("pick.options"))
         .function(placed("pick.placed"))
+        .function(listed(
+            "pick.listed",
+            List::new("pick.menu.one").scope(["row"]),
+        ))
         .function(get("pick.tab"))
         .menu(MenuNode::new("system/flat/one", "pick.placed").label("pick.menu.one"))
         .menu(MenuNode::new("system/wild/one", "pick.tab").label("pick.menu.one"))
+        .menu(MenuNode::new("system/wild/two", "pick.listed").label("pick.menu.one"))
         .i18n("en", r#"{ "pick": { "menu": { "one": "One" } } }"#);
         Ok(())
     }
@@ -4083,6 +4114,53 @@ mod tests {
                 "module pick: the switcher of menu section system/wild names pick.gone for edit, which is not a registered function",
                 "module pick: the switcher of menu section system/wild chooses the parameter place, which no entry of the section takes",
             ]
+        );
+    }
+
+    fn hold_init(r: &mut Registrar) -> Result<()> {
+        r.section(
+            MenuSection::new("system/hold", "hold.menu.one", "users")
+                .own_menu()
+                .switcher(MenuSwitcher::new("hold.menu.one", "hold.options", "place")),
+        )
+        .function(options("hold.options"))
+        .function(listed(
+            "hold.listed",
+            List::new("hold.menu.one").scope(["place"]),
+        ))
+        .menu(MenuNode::new("system/hold/one", "hold.listed"))
+        .i18n("en", r#"{ "hold": { "menu": { "one": "One" } } }"#);
+        Ok(())
+    }
+
+    module!(HOLD, "hold", [], hold_init);
+
+    #[test]
+    fn a_list_with_the_parameter_of_the_switcher_in_its_scope_is_a_scoped_entry() {
+        freeze(&[&HOLD], &[]).expect("the list takes the parameter");
+    }
+
+    fn astray_init(r: &mut Registrar) -> Result<()> {
+        r.function(
+            function::<Nothing, Nothing>("astray.item.get")
+                .kind(Kind::Get)
+                .ui(List::new("astray.item.get.title").scope(["place"]))
+                .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+        )
+        .i18n(
+            "en",
+            r#"{ "astray": { "item": { "get": { "title": "Item" } } } }"#,
+        );
+        Ok(())
+    }
+
+    module!(ASTRAY, "astray", [], astray_init);
+
+    #[test]
+    fn a_scope_on_a_function_that_is_not_a_list_fails_freeze() {
+        assert_eq!(
+            problems(&[&ASTRAY], &[]),
+            ["function astray.item.get: ui.scope needs a list function, not get"]
         );
     }
 

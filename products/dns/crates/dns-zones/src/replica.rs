@@ -320,6 +320,7 @@ pub(crate) fn records() -> FunctionDef {
         .level(Level::Admin)
         .unowned()
         .ui(List::new(RECORDS_TITLE)
+            .scope([SCOPE])
             .column(Column::new("host", ColumnType::Text).primary())
             .column(Column::new("type", ColumnType::Tag).hues(TYPE_HUES))
             .column(Column::new("value", ColumnType::Text))
