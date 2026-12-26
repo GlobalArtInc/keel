@@ -30,6 +30,22 @@ fn the_machine_feeds_the_table_to_nft_and_reads_the_listeners_of_the_kernel() {
     for (place, nft) in [("whole", nft), ("failing", failing), ("absent", absent)] {
         put(base, &format!("{place}/usr/sbin/nft"), nft);
     }
+    let no_unit =
+        "Failed to get unit file state for podman-restart.service: No such file or directory";
+    let no_bus = "Failed to connect to bus: No such file or directory";
+    let restarts = [
+        ("on", "enabled", "", Some(true)),
+        ("off", "disabled", "", Some(false)),
+        ("no-unit", "", no_unit, Some(false)),
+        ("no-bus", "", no_bus, None),
+        ("new-word", "indirect", "", None),
+    ];
+    for (place, out, err, _) in restarts {
+        let script = format!(
+            "#!/bin/sh\n[ \"$*\" = 'is-enabled podman-restart.service' ] || exit 9\necho '{out}'\necho '{err}' >&2\nexit 1\n"
+        );
+        put(base, &format!("{place}/usr/bin/systemctl"), &script);
+    }
     let policy = json!({
         "site_address": "10.20.0.5", "panel_addresses": ["10.20.0.1"],
         "site_users": { "from": 100_000, "to": 165_535 },
@@ -54,6 +70,9 @@ fn the_machine_feeds_the_table_to_nft_and_reads_the_listeners_of_the_kernel() {
     assert!(!machine("").is_engine_on(Kind::Docker).unwrap());
     assert!(machine("whole").is_engine_on(Kind::Docker).unwrap());
     assert!(machine("nowhere").is_engine_on(Kind::Docker).is_err());
+    for (place, .., expected) in restarts {
+        assert_eq!(machine(place).restarts_at_boot().ok(), expected, "{place}");
+    }
 
     let line = |port: &str, state: &str| format!("   0: 0100007F:{port} 00000000:0000 {state} 0\n");
     let six = "   0: 00000000000000000000000000000000:0050 0:0000 0A 0\n";

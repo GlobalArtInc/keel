@@ -12,6 +12,8 @@ import {
   type PortView,
 } from './container';
 
+const COUNTING = '…';
+
 interface Meter {
   label: string;
   text: string;
@@ -314,7 +316,7 @@ export class ContainersOverviewComponent {
   protected readonly keys = KEYS;
 
   protected readonly meters = computed<Meter[]>(() => {
-    const { memoryUsed, memoryLimit, cpu, cpuLimit } = this.page();
+    const { isRunning, memoryUsed, memoryLimit, cpu, cpuLimit } = this.page();
     const meters: Meter[] = [];
     if (memoryUsed !== null) {
       meters.push({
@@ -336,6 +338,8 @@ export class ContainersOverviewComponent {
             : this.t(KEYS.cores, { used, limit: amount(cpuLimit, this.dates.locale()) }),
         percent: cpuLimit === null ? null : share(cpu, cpuLimit),
       });
+    } else if (isRunning && memoryUsed !== null) {
+      meters.push({ label: this.t(KEYS.cpu), text: COUNTING, percent: null });
     }
     return meters;
   });

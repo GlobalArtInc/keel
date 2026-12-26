@@ -52,6 +52,7 @@
         "unrecorded": "{name}: the chosen version is in place, but the outcome could not be written down. The reason: {cause}. The service keel-containers on the server keeps trying. To see how it goes, run on the server as root: {command}"
       },
       "foreign": "Not created by Keel",
+      "stays_down": "After a restart of the server it will not start by itself",
       "list": {
         "title": "Containers"
       },

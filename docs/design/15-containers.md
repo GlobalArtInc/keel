@@ -407,7 +407,12 @@ It, and not the restart policy of the engine, decides what starts after a reboot
   engine (`/events`) and starts what failed with `want: running` through the check, after pauses of
   1, 2, 5, 10 and 30 seconds; the pass every 30 seconds remains as a backstop. The service carries
   out the `restart` field of the description (`no`, `on-failure`, `always`). Foreign policies are
-  not changed.
+  not changed. Docker carries them out itself. Podman has nobody to do it after a reboot unless
+  `podman-restart.service` is enabled, so `containers.get` tells the policy (`restart_policy`) and,
+  for a container of Podman that is not own and has one, whether that service is enabled
+  (`restarts_at_boot`, null when systemd did not say or when the label `PODMAN_SYSTEMD_UNIT` tells
+  that a unit of systemd brings the container up). The page of a container without a record says
+  that it will not start by itself only when the answer is certainly no.
 - After a reboot of the server the containers with `want: running` are started, except those with
   `restart: no`: they stay down, their record becomes `want: stopped`, and that is no problem. A
   restart of the engine does not bring them back either. A reboot is recognised by the `boot_id` of
@@ -429,7 +434,8 @@ It, and not the restart policy of the engine, decides what starts after a reboot
   early only when the engine does not answer or the state stays locked.
 - While `docker.service` or `keel-podman.service` is not active the service does not connect:
   `docker.socket` would bring back a Docker that a person has stopped. No container is touched and
-  the server has the problem `containers.failed.engine_stopped`.
+  the server has the problem `containers.failed.engine_stopped`. In the first two minutes of the
+  service the log says so without a warning: after a boot the engine comes up later than the service.
 - When `nft` refuses the rules, the service does not report ready and containers with ports do not
   start. A record that cannot be read leaves the table in place as it is.
 - While the server shuts down or the engine is being stopped, nothing is started.
@@ -640,6 +646,9 @@ compares it with the one on the screen before confirming the server.
   authority and the registry passwords are sealed in the database of the panel. After a break-in
   into the panel the authority is replaced and the servers are connected again. After a break-in
   into a server it is revoked and the passwords that were sent to it are changed.
+- **The poll.** The job `containers.container.poll` reads a server every minute, and once right after
+  the panel has started. The start does not wait for it, and two runs never overlap. The load of a
+  processor needs two readings: until the second one a running container shows `…`.
 - **No connection.** Containers keep running. The panel shows the last snapshot marked with its
   time, actions are closed, and commands are not queued for later.
 - **A lost answer** leaves the state "outcome unknown" with no blind retry. When the connection is

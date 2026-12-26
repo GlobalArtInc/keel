@@ -20,6 +20,8 @@ pub(crate) const POLL: &str = "containers.container.poll";
 pub(crate) const PATIENCE: Duration = Duration::from_secs(20);
 const UNKNOWN_OPERATION: &str = "host.error.args";
 
+const ENDED_POLLS: &str = "SELECT count(*)::text FROM cron_run WHERE job = 'containers.container.poll' AND outcome IN ('ok', 'failed')";
+
 static SOCKETS: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Clone)]
@@ -82,11 +84,16 @@ impl Agent {
     }
 
     pub(crate) async fn boot(&self) -> Harness {
-        self.composed().boot().await
+        let harness = self.composed().boot().await;
+        first_polled(&harness, "0").await;
+        harness
     }
 
     pub(crate) async fn boot_on(&self, database: TestDatabase) -> Harness {
-        self.composed().database(database).boot().await
+        let before = database.rows(ENDED_POLLS).await.remove(0);
+        let harness = self.composed().database(database).boot().await;
+        first_polled(&harness, &before).await;
+        harness
     }
 
     fn composed(&self) -> Builder {
@@ -258,6 +265,13 @@ fn world() -> [(&'static str, Value); 10] {
             }),
         ),
     ]
+}
+
+pub(crate) async fn first_polled(harness: &Harness, before: &str) {
+    eventually("the first poll ends", async || {
+        rows(harness, ENDED_POLLS).await != [before]
+    })
+    .await;
 }
 
 pub(crate) async fn polled(harness: &Harness) {

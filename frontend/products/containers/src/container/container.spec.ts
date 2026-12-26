@@ -118,6 +118,18 @@ describe('the page of a container', () => {
     expect(find('.reach')?.textContent).toContain('containers.container.view.address.panel');
   });
 
+  it('says that the processor is still counted only while the container runs', async () => {
+    const { find } = await render({ ...HEALTHY, cpu: null });
+    expect(find('.limits')?.textContent).toContain('containers.container.view.limits.cpu');
+    expect(find('.limits')?.textContent).toContain('…');
+    TestBed.resetTestingModule();
+
+    const stopped = await render({ ...HEALTHY, status: 'stopped', isRunning: false, cpu: null });
+    expect(stopped.find('.limits')?.textContent).not.toContain(
+      'containers.container.view.limits.cpu',
+    );
+  });
+
   it('shows a value of a variable as text and never as markup', async () => {
     const value = '<img src=x onerror="alert(1)">';
     const { find } = await render({ ...HEALTHY, variables: [{ name: 'BAIT', value }] });

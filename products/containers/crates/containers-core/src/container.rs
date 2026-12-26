@@ -16,6 +16,7 @@ const LIST: &str = "containers.container.list";
 pub(crate) const READ: &str = "containers.container.read";
 const SERVERS: &str = "containers.server.options";
 const FOREIGN_NOTE: &str = "containers.container.foreign";
+const COUNTING: &str = "…";
 
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -74,14 +75,7 @@ impl ListSource for Containers {
                 can_update: may.update,
                 can_revert: may.revert,
                 note: note(&row, texts.as_ref(), lang),
-                cpu: row.cpu.map(|cpu| {
-                    say(
-                        texts.as_ref(),
-                        lang,
-                        "containers.container.percent",
-                        json!({ "value": format!("{cpu:.0}") }),
-                    )
-                }),
+                cpu: load(&row, texts.as_ref(), lang),
                 id: row.id,
                 name: row.name,
                 status: row.status,
@@ -102,6 +96,15 @@ impl ListSource for Containers {
             footer: page.footer,
         })
     }
+}
+
+fn load(row: &container::Model, texts: &dyn Texts, lang: &str) -> Option<String> {
+    let Some(cpu) = row.cpu else {
+        let is_counting = row.running && row.memory_used.is_some();
+        return is_counting.then(|| COUNTING.to_owned());
+    };
+    let value = json!({ "value": format!("{cpu:.0}") });
+    Some(say(texts, lang, "containers.container.percent", value))
 }
 
 pub(crate) fn note(row: &container::Model, texts: &dyn Texts, lang: &str) -> Option<String> {

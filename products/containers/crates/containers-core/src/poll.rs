@@ -1,13 +1,17 @@
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::TaskHandle;
 use keel::sdk::serde_json;
 use keel::sdk::system::{Caller, CallerOptions};
 use keel::sdk::tokio::sync::Mutex;
+use keel::sdk::tokio::time::sleep;
 use keel_containers_servers::api::{Server, Servers};
 use keel_host::api::{HostExecutor, Origin};
-use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
+use keel_system::cron::api::{
+    CronJob, ERROR_NOT_LEADER, ERROR_RUNNING, JobRun, JobRunExt, Scheduler,
+};
 
 use crate::read::{self, Former};
 use crate::store::{self, Changed};
@@ -16,6 +20,7 @@ pub(crate) const PRODUCT: &str = "containers";
 const JOB: &str = "containers.container.poll";
 pub(crate) const POLLED: &str = "containers.container.polled";
 const EVERY_MINUTE: &str = "* * * * *";
+const LEADER_PAUSE: Duration = Duration::from_millis(250);
 pub(crate) const NOT_STARTED: &str = "containers.container.error.not_started";
 
 #[derive(Default)]
@@ -138,6 +143,23 @@ impl Voice {
                 },
             )
             .await
+    }
+}
+
+pub(crate) async fn first(scheduler: Arc<Scheduler>) {
+    loop {
+        match scheduler.run_now(JOB).await {
+            Ok(_) => return,
+            Err(error) if error.key() == ERROR_NOT_LEADER => sleep(LEADER_PAUSE).await,
+            Err(error) if error.key() == ERROR_RUNNING => return,
+            Err(error) => {
+                tracing::warn!(
+                    error = %error,
+                    "the first poll of containers did not start; the next one comes within a minute"
+                );
+                return;
+            }
+        }
     }
 }
 

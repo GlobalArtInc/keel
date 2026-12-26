@@ -23,6 +23,7 @@ use crate::wire::{ContainerDetail, Mount, Port};
 pub(crate) const GET: &str = "containers.container.get";
 const AGENT_GET: &str = "containers.get";
 pub(crate) const NO_ANSWER: &str = "containers.server.error.no_answer";
+const STAYS_DOWN: &str = "containers.container.stays_down";
 const LOCAL_NAME: &str = "containers.server.local_name";
 const OWN: &str = "own";
 const BIND: &str = "bind";
@@ -200,6 +201,9 @@ pub(crate) fn get() -> FunctionDef {
             let host = executor.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
             match read::ask::<ContainerDetail>(&host, AGENT_GET, json!({ "id": engine_id })).await {
                 Ok(detail) => {
+                    if stays_down(&row, &detail) {
+                        shown.noted(&say(texts.as_ref(), lang, STAYS_DOWN, json!({})));
+                    }
                     shown.told(&row, detail);
                     shown.sized(call.db(), &row.server_id).await?;
                 }
@@ -286,6 +290,13 @@ impl Shown {
         }
     }
 
+    fn noted(&mut self, sentence: &str) {
+        self.note = Some(match self.note.take() {
+            Some(note) => format!("{note}. {sentence}"),
+            None => sentence.to_owned(),
+        });
+    }
+
     fn silent(&mut self, reason: String) {
         self.is_stale = true;
         self.reason = Some(reason);
@@ -364,6 +375,14 @@ impl Shown {
         }
         Ok(())
     }
+}
+
+fn stays_down(row: &container::Model, detail: &ContainerDetail) -> bool {
+    row.kind != OWN
+        && detail.view.kind != OWN
+        && detail.view.record.is_none()
+        && detail.restart_policy.is_some()
+        && detail.restarts_at_boot == Some(false)
 }
 
 fn parts(reference: &str) -> (String, Option<String>) {

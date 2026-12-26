@@ -829,7 +829,8 @@ async fn a_turned_off_component_takes_its_actions_and_its_poll_away() {
             "{function}"
         );
     }
+    let before = agent.asked("containers.engine.info").len();
     polled(&harness).await;
-    assert!(agent.asked("containers.engine.info").is_empty());
+    assert_eq!(agent.asked("containers.engine.info").len(), before);
     harness.finish().await;
 }
