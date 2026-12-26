@@ -236,6 +236,8 @@ pub struct BootSwitcherNarrow {
     pub label: String,
     pub func: String,
     pub param: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
 }
 
 fn is_zero(order: &i32) -> bool {

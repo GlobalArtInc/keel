@@ -383,6 +383,7 @@ export interface BootSwitcherNarrow {
   label: string;
   func: string;
   param: string;
+  also?: string[];
 }
 export interface BootWidget {
   kind: WidgetKind;
