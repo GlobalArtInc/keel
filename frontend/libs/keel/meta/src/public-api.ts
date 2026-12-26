@@ -1,5 +1,5 @@
 export * from './generated';
-export type { Envelope, Page } from './generic';
+export type { Envelope, Page, PageColumn, PageColumnType, PageColumns } from './generic';
 export { ExprError, compilePattern, evaluate, resolve } from './expr';
 export { CHECKS, check, checkCode, checkKey, ipFamily, isCheck } from './check';
 export type { IpFamily } from './check';
