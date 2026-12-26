@@ -33,7 +33,9 @@ import {
   PARTIAL,
   POD,
   POD_OF_ONE_CONTAINER,
+  POD_WITHOUT_PORTS,
   POD_WITHOUT_STATUS,
+  POD_WITH_PORTS,
   PREVIEW,
   SECRETS_OFF,
   SERVICE,
@@ -124,6 +126,12 @@ export const PodOfOneContainerBesideList: Story = beside(POD_OF_ONE_CONTAINER);
 export const ServiceBesideList: Story = beside(SERVICE);
 
 export const ServiceOfManyPortsBesideList: Story = beside(SERVICE_OF_MANY_PORTS);
+
+export const PodWithPorts: Story = shown(POD_WITH_PORTS);
+
+export const PodWithPortsBesideList: Story = beside(POD_WITH_PORTS);
+
+export const PodWithoutPorts: Story = shown(POD_WITHOUT_PORTS);
 
 export const PodWithoutStatus: Story = shown(POD_WITHOUT_STATUS);
 

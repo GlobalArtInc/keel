@@ -9,6 +9,7 @@ import {
   OBJECT_GET,
   OBJECT_KEYS,
   type ContainerEnd,
+  type ContainerPort,
   type ObjectContainer,
   type ObjectPage,
   type Opening,
@@ -172,6 +173,10 @@ function askedText(container: ObjectContainer, locale: string, t: Translate): st
   return asked.length ? asked.join(', ') : t(KEYS.nothingAsked);
 }
 
+function portText({ port, protocol, name }: ContainerPort): string {
+  return filled(`${port}/${protocol}`, name).join(' ');
+}
+
 function containerNotes(
   container: ObjectContainer,
   alone: boolean,
@@ -190,6 +195,9 @@ function containerNotes(
       ? null
       : { text: t(OBJECT_KEYS.lastEnd, { what: endText(end, dates, t) }), hint: end.reason },
     `${t(OBJECT_KEYS.asks)}: ${askedText(container, dates.locale(), t)}`,
+    container.ports.length
+      ? `${t(OBJECT_KEYS.ports)}: ${container.ports.map(portText).join(', ')}`
+      : null,
   );
 }
 
@@ -206,6 +214,16 @@ function containerDetails(container: ObjectContainer, dates: KeelDates, t: Trans
             hint: end.reason,
           },
         ];
+  const ports: Detail[] = container.ports.length
+    ? [
+        {
+          id: 'ports',
+          label: t(OBJECT_KEYS.ports),
+          text: container.ports.map(portText).join(', '),
+          hint: null,
+        },
+      ]
+    : [];
   return [
     { id: 'image', label: t(KEYS.image), text: container.image || NOTHING, hint: null },
     ...last,
@@ -215,6 +233,7 @@ function containerDetails(container: ObjectContainer, dates: KeelDates, t: Trans
       text: askedText(container, dates.locale(), t),
       hint: null,
     },
+    ...ports,
   ];
 }
 

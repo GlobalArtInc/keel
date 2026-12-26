@@ -514,6 +514,9 @@ runs without passing its check is not ready, but not one that runs before the ot
 marked `init`. A container of `initContainers` with `restartPolicy: Always` runs beside the usual
 ones: it is counted with them, is not marked `init` and stands after them in `containers`. What a
 container asks for and its memory limit are numbers: cores and bytes, empty when they are not set.
+Its `ports` are the declared ones, 32 at most, and are empty for a container marked `init`. `phase` is
+the word of Kubernetes for a pod: the screen gives the `kubectl port-forward` command for its TCP
+ports unless it is `Succeeded` or `Failed`.
 `readiness` counts the ready containers of a pod without those that run before the others, or the
 ready pods of a `Service`. The status of a `Service` with a selector comes from the same count:
 `word` is a key of the dictionary, `count` the number for it, and no ready pod is a warning. The age
