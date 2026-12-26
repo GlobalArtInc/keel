@@ -60,3 +60,11 @@ phx-form-section ::ng-deep .chevron {
     padding-top: calc((var(--phx-control-height) - 18px) / 2);
   }
 }
+:host ::ng-deep phx-radio .label > .circle {
+  position: relative;
+  inset: auto;
+  border: 0;
+}
+:host ::ng-deep phx-radio .circle > .circle {
+  margin-top: 0;
+}
