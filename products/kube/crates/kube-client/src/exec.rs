@@ -17,7 +17,7 @@ use crate::error::{Error, refused};
 use crate::terminal::Terminal;
 use crate::workloads::PODS;
 
-const VERB: &str = "get";
+const VERB: &str = "create";
 const V5: &str = "v5.channel.k8s.io";
 const V4: &str = "v4.channel.k8s.io";
 const OFFERED: &str = "v5.channel.k8s.io, v4.channel.k8s.io";

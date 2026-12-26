@@ -7,7 +7,7 @@ use reqwest::Url;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 
@@ -261,6 +261,10 @@ async fn the_ending_is_what_the_cluster_says_of_the_command() {
             refused(&format!("{upgrade} ***")),
         ),
         (Some(json!("Success")), Ending::Broken),
+        (
+            Some(failure("InternalError", &"x".repeat(64 << 10), None)),
+            Ending::Broken,
+        ),
         (None, Ending::Lost),
     ] {
         let cluster = shells(V5, move |line| {
@@ -285,6 +289,34 @@ async fn a_result_ends_the_terminal_even_when_the_cluster_does_not_hang_up() {
     let mut terminal = open(&hasty(&cluster), Shell::Sh).await.unwrap();
     whole(&mut terminal).await;
     assert_eq!(terminal.ending(), Some(&Ending::Exited(0)));
+}
+
+#[tokio::test]
+async fn a_cluster_that_keeps_talking_after_the_result_is_cut_off() {
+    let cluster = shells(V5, |line| {
+        hear(line);
+        tell(line, 3, br#"{"status":"Success"}"#);
+        let more = Message::Binary(Bytes::from_static(b"\x01more"));
+        while line.send(more.clone()).is_ok() {}
+    });
+    let mut terminal = open(&hasty(&cluster), Shell::Sh).await.unwrap();
+    let mut heard = [0; 64];
+    let first = terminal.read(&mut heard).await.unwrap();
+    assert!(first <= 4, "{first}");
+    sleep(Duration::from_millis(500)).await;
+    assert_eq!(terminal.read(&mut heard).await.unwrap(), 0);
+    assert_eq!(terminal.ending(), Some(&Ending::Exited(0)));
+}
+
+#[tokio::test]
+async fn a_missing_right_is_named_by_the_verb_the_cluster_asks_for() {
+    let cluster = Cluster::start(|_| refusal(403, "no"));
+    let error = open(&cluster.client(), Shell::Sh).await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the key has no right to create pods/exec in the namespace shop"
+    );
+    assert_eq!(cluster.seen()[0].method, "GET");
 }
 
 #[tokio::test]
@@ -416,7 +448,7 @@ async fn a_long_paste_and_its_echo_pass_at_the_same_time() {
     let pasted = paste.clone();
     let typing = tokio::spawn(async move {
         writer.write_all(&pasted).await.unwrap();
-        writer.flush().await.unwrap();
+        let _ = writer.flush().await;
         writer
     });
     let mut echo = Vec::new();
