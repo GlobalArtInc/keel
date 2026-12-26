@@ -6,7 +6,7 @@ import { provideRouter } from '@angular/router';
 import { KeelClient, KeelEvents, KeelI18n } from '@globalart/keel/client';
 import type { Event as KeelEvent, Messages } from '@globalart/keel/meta';
 import { KEEL_VIEW_CONTEXT, KeelAside, KeelNavigation } from '@globalart/keel/renderer';
-import { KeelMockClient, okEnvelope } from '@globalart/keel/testing';
+import { KeelMockClient, mergeMessages, okEnvelope } from '@globalart/keel/testing';
 import { providePhoenixIcons } from '@globalart/phoenix-ui';
 import { Subject } from 'rxjs';
 import { CHART_GET, FIRST_VERSIONS, homeLink, type ChartPage } from './charts/chart';
@@ -28,6 +28,10 @@ import { KubeChartPageComponent } from './charts/page.component';
 import { FakeAside } from './shared/beside.fixtures';
 
 const EN = resolve(__dirname, '../../../../products/kube/crates/kube-clusters/i18n/en.json');
+const CHART_EN = resolve(
+  __dirname,
+  '../../../../products/kube/crates/kube-chart-store/i18n/en.json',
+);
 
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   for (let round = 0; round < 4; round++) {
@@ -43,7 +47,13 @@ async function render(
 ) {
   const client = new KeelMockClient({
     answers: { [CHART_GET]: okEnvelope(page) },
-    catalogue: { lang: 'en', messages: JSON.parse(readFileSync(EN, 'utf8')) as Messages },
+    catalogue: {
+      lang: 'en',
+      messages: mergeMessages(
+        JSON.parse(readFileSync(EN, 'utf8')) as Messages,
+        JSON.parse(readFileSync(CHART_EN, 'utf8')) as Messages,
+      ),
+    },
     descriptors: CHART_FUNCTIONS,
   });
   const screens = jest.fn();
