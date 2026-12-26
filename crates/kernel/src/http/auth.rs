@@ -4,7 +4,7 @@ use std::sync::Arc;
 use axum::extract::{FromRequestParts, Request, State};
 use axum::http::header::{ACCEPT_LANGUAGE, AUTHORIZATION, COOKIE, ORIGIN, USER_AGENT};
 use axum::http::request::Parts;
-use axum::http::{Extensions, HeaderMap};
+use axum::http::{Extensions, HeaderMap, Method};
 use axum::middleware::Next;
 use axum::response::Response;
 use chrono_tz::Tz;
@@ -65,7 +65,12 @@ impl<S: Send + Sync> FromRequestParts<S> for Caller {
 }
 
 const SEC_FETCH_SITE: &str = "sec-fetch-site";
+const SEC_FETCH_MODE: &str = "sec-fetch-mode";
+const SEC_FETCH_DEST: &str = "sec-fetch-dest";
 const CROSS_SITE: &str = "cross-site";
+const SAME_SITE: &str = "same-site";
+const NAVIGATE: &str = "navigate";
+const DOCUMENT: &str = "document";
 const BEARER: &str = "bearer ";
 
 pub fn guest(lang: &str) -> Principal {
@@ -98,7 +103,9 @@ pub(super) async fn authenticate(
     let trusted = &state.options.trusted_proxies;
     let trusted_peer = proxy::is_trusted(proxy::peer(request.extensions()), trusted);
     let authority = proxy::authority(headers, request.uri(), trusted_peer);
-    if !matches!(credential, Some(Credential::Bearer(_))) && cross_site(headers, authority) {
+    if !matches!(credential, Some(Credential::Bearer(_)))
+        && cross_site(request.method(), headers, authority)
+    {
         return reply::error(KeelError::forbidden("keel.error.cross_site"), &request_id);
     }
     let mut client = client(headers, request.extensions(), trusted);
@@ -322,11 +329,9 @@ fn session_cookie(headers: &HeaderMap) -> Option<&str> {
         .filter(|value| !value.is_empty())
 }
 
-pub(super) fn cross_site(headers: &HeaderMap, authority: Option<&str>) -> bool {
-    if headers
-        .get(SEC_FETCH_SITE)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|site| site.trim().eq_ignore_ascii_case(CROSS_SITE))
+pub(super) fn cross_site(method: &Method, headers: &HeaderMap, authority: Option<&str>) -> bool {
+    if fetched_from(headers, CROSS_SITE)
+        || (fetched_from(headers, SAME_SITE) && !top_level_navigation(method, headers))
     {
         return true;
     }
@@ -334,6 +339,28 @@ pub(super) fn cross_site(headers: &HeaderMap, authority: Option<&str>) -> bool {
         Some(origin) => !origin_matches(origin, authority),
         None => false,
     }
+}
+
+fn fetched_from(headers: &HeaderMap, site: &str) -> bool {
+    headers
+        .get_all(SEC_FETCH_SITE)
+        .iter()
+        .flat_map(|value| value.as_bytes().split(|byte| *byte == b','))
+        .any(|member| member.trim_ascii().eq_ignore_ascii_case(site.as_bytes()))
+}
+
+fn top_level_navigation(method: &Method, headers: &HeaderMap) -> bool {
+    (*method == Method::GET || *method == Method::HEAD)
+        && says_only(headers, SEC_FETCH_MODE, NAVIGATE)
+        && says_only(headers, SEC_FETCH_DEST, DOCUMENT)
+}
+
+fn says_only(headers: &HeaderMap, name: &str, expected: &str) -> bool {
+    let mut values = headers.get_all(name).iter();
+    values
+        .next()
+        .is_some_and(|value| value.as_bytes() == expected.as_bytes())
+        && values.next().is_none()
 }
 
 fn origin_matches(origin: &str, host: Option<&str>) -> bool {
@@ -489,7 +516,7 @@ mod tests {
         let uri = axum::http::Uri::from_static("/api/v1/call/x");
         let refused = |pairs: &[(&'static str, &'static str)]| {
             let map = headers(pairs);
-            cross_site(&map, proxy::authority(&map, &uri, false))
+            cross_site(&Method::POST, &map, proxy::authority(&map, &uri, false))
         };
         assert!(refused(&[("origin", "https://evil.example")]));
         assert!(refused(&[("sec-fetch-site", "cross-site")]));
@@ -507,6 +534,7 @@ mod tests {
         assert!(!refused(&[("host", "panel.example")]));
         assert!(!refused(&[]));
         assert!(!cross_site(
+            &Method::POST,
             &headers(&[("origin", "https://panel.example")]),
             Some("panel.example")
         ));
@@ -516,13 +544,65 @@ mod tests {
             ("origin", "https://panel.example"),
         ]);
         assert!(cross_site(
+            &Method::POST,
             &forwarded,
             proxy::authority(&forwarded, &uri, false)
         ));
         assert!(!cross_site(
+            &Method::POST,
             &forwarded,
             proxy::authority(&forwarded, &uri, true)
         ));
+    }
+
+    #[test]
+    fn a_neighbouring_name_opens_a_page_alone_and_an_odd_header_opens_nothing() {
+        const NAVIGATES: (&str, &str) = ("sec-fetch-mode", "navigate");
+        const A_PAGE: (&str, &str) = ("sec-fetch-dest", "document");
+        const NEIGHBOUR: (&str, &str) = ("sec-fetch-site", "same-site");
+        let refused = |pairs: &[(&'static str, &'static str)]| {
+            cross_site(&Method::GET, &headers(pairs), Some("panel.example"))
+        };
+        for method in [Method::GET, Method::HEAD] {
+            let page = headers(&[NEIGHBOUR, NAVIGATES, A_PAGE]);
+            assert!(
+                !cross_site(&method, &page, Some("panel.example")),
+                "{method}"
+            );
+        }
+        assert!(!refused(&[("sec-fetch-site", "none")]));
+        assert!(!refused(&[("sec-fetch-site", "elsewhere")]));
+        for pairs in [
+            &[NEIGHBOUR][..],
+            &[NEIGHBOUR, NAVIGATES],
+            &[NEIGHBOUR, A_PAGE],
+            &[NEIGHBOUR, NAVIGATES, A_PAGE, ("sec-fetch-dest", "iframe")],
+            &[NEIGHBOUR, NAVIGATES, ("sec-fetch-mode", "cors"), A_PAGE],
+            &[NEIGHBOUR, NAVIGATES, ("sec-fetch-dest", "document, iframe")],
+            &[
+                NEIGHBOUR,
+                NAVIGATES,
+                A_PAGE,
+                ("origin", "https://site.example"),
+            ],
+            &[("sec-fetch-site", "cross-site"), NAVIGATES, A_PAGE],
+            &[("sec-fetch-site", "same-origin"), NEIGHBOUR],
+            &[("sec-fetch-site", "same-origin, Same-Site")],
+            &[
+                NEIGHBOUR,
+                ("sec-fetch-site", "cross-site"),
+                NAVIGATES,
+                A_PAGE,
+            ],
+        ] {
+            assert!(refused(pairs), "{pairs:?}");
+        }
+        let mut unreadable = HeaderMap::new();
+        unreadable.insert(
+            SEC_FETCH_SITE,
+            HeaderValue::from_bytes(b"\xff, same-site").expect("an opaque value"),
+        );
+        assert!(cross_site(&Method::GET, &unreadable, Some("panel.example")));
     }
 
     #[test]
