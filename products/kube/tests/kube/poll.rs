@@ -1050,6 +1050,35 @@ async fn releases_that_fail_twice_in_a_row_are_unknown_and_the_list_says_so() {
 }
 
 #[tokio::test]
+async fn no_releases_in_a_chosen_namespace_are_told_only_after_they_were_read() {
+    let (harness, fake) = connected("connected").await;
+    let scope = json!({ "cluster": PRODUCTION, "namespaces": "shop" });
+    let unread = "The releases on production could not be read, so their state is unknown";
+    let nothing = "Nothing in shop";
+    let told = async || {
+        let params = json!({ "scope": scope });
+        let page = harness.call(Who::Admin, "kube.release.list", params).await;
+        data(&page)["notes"][0].clone()
+    };
+    assert_eq!(told().await, json!(unread), "before the first poll");
+    for (mood, expected) in [
+        (Mood::NoReleases, unread),
+        (Mood::Well, nothing),
+        (Mood::NoReleases, nothing),
+        (Mood::NoReleases, unread),
+        (Mood::Well, nothing),
+    ] {
+        fake.becomes(mood);
+        released(&harness).await;
+        assert_eq!(told().await, json!(expected));
+    }
+    execute(&harness, "UPDATE kube_cluster SET state = 'silent'").await;
+    released(&harness).await;
+    assert_eq!(told().await, json!(unread), "of a silent cluster");
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_turned_off_part_is_not_polled() {
     let (harness, fake) = connected("connected").await;
     data(

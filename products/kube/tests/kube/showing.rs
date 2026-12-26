@@ -82,11 +82,12 @@ async fn a_showing_stays_within_the_rights_and_the_filter_and_says_where_nothing
     assert_eq!(one["footer"], json!(count));
     let of = json!({ "count": 1, "total": 2 });
     let count_of = words(&harness, "kube.object.showing.count_of", &of);
-    for (read, expected) in [(1, count), (2, count_of)] {
-        let polled = format!("UPDATE kube_cluster SET namespaces_read = {read}");
+    for (read, total, expected) in [(1, "24", &count), (2, "NULL", &count), (2, "24", &count_of)] {
+        let polled =
+            format!("UPDATE kube_cluster SET namespaces_read = {read}, namespaces_total = {total}");
         execute(&harness, &polled).await;
         let one = shown(&harness, CONFIG_MAPS, "n00,shop", json!({})).await;
-        assert_eq!(one["footer"], json!(expected), "{read} of 2 are there");
+        assert_eq!(one["footer"], json!(expected), "{read} of {total}");
     }
     let foreign = shown(&harness, CONFIG_MAPS, "n00", json!({})).await;
     let title = words(&harness, "kube.object.refusal.outside.title", &json!({}));
@@ -147,10 +148,17 @@ async fn an_empty_list_says_where_nothing_is_only_of_what_was_read() {
         let params = json!({ "name": name });
         json!([words(&harness, "kube.object.showing.nothing", &params)])
     };
+    let refusal = |reason: &str| {
+        let key = format!("kube.object.refusal.{reason}.text");
+        json!([words(&harness, &key, &json!({}))])
+    };
+    let clusters = json!({ "clusters": "production" });
+    let unread = words(&harness, "kube.release.note.unread", &clusters);
+    let unread = json!([unread, count(1)[0]]);
     for (function, chosen, expected) in [
-        (RELEASES, "data", count(0)),
-        (RELEASES, "bank,data", count(1)),
-        (RELEASES, "bank", nothing("bank")),
+        (RELEASES, "data", refusal("outside")),
+        (RELEASES, "bank,data", unread.clone()),
+        (RELEASES, "bank", unread),
         ("kube.secret.list", "bank,data", count(1)),
         ("kube.secret.list", "bank", nothing("bank")),
         (WORKLOADS, "data", count(1)),
@@ -164,6 +172,9 @@ async fn an_empty_list_says_where_nothing_is_only_of_what_was_read() {
         let page = shown(&harness, WORKLOADS, "data", json!({})).await;
         assert_eq!(page["notes"], expected, "{read}");
     }
+    reading(&harness, &except(&["data"])).await;
+    let page = shown(&harness, WORKLOADS, "data", json!({})).await;
+    assert_eq!(page["notes"], refusal("left_out"));
     harness.finish().await;
 }
 
