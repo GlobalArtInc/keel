@@ -15,6 +15,13 @@ import { OBJECT_KEYS, PODS_READY_FACT, type ObjectPage, type Opening } from './o
 import { EVENTS_SHOWN, KubePodEventsComponent } from './pod-events.component';
 import { KubeObjectTableComponent } from './table.component';
 
+interface ForwardPlace {
+  section: string;
+  note: string;
+}
+
+const POD_FORWARD: ForwardPlace = { section: 'containers', note: OBJECT_KEYS.forwardPodNote };
+const SERVICE_FORWARD: ForwardPlace = { section: 'ports', note: OBJECT_KEYS.forwardNote };
 const EVENTFUL_KINDS: readonly string[] = ['Pod', 'Service'];
 
 @Component({
@@ -93,7 +100,7 @@ const EVENTFUL_KINDS: readonly string[] = ['Pod', 'Service'];
               (opened)="opened.emit($event)"
             />
           }
-          @if (section.id === 'ports' && forward(); as command) {
+          @if (section.id === forwardPlace().section && forward(); as command) {
             <div class="forward">
               <p class="forward-title">{{ t(keys.forward) }}</p>
               <keel-kube-command
@@ -101,7 +108,7 @@ const EVENTFUL_KINDS: readonly string[] = ['Pod', 'Service'];
                 [label]="t(keys.forward)"
                 [copyLabel]="t(connect.copyCommand)"
               />
-              <p class="forward-note">{{ t(keys.forwardNote) }}</p>
+              <p class="forward-note">{{ t(forwardPlace().note) }}</p>
             </div>
           }
         </keel-kube-card>
@@ -203,6 +210,9 @@ export class KubeObjectOverviewComponent {
   });
   protected readonly eventsMissing = computed(() => missingPart(this.page(), 'events'));
   protected readonly forward = computed(() => forwardCommand(this.page()));
+  protected readonly forwardPlace = computed(() =>
+    this.page().kind === 'Pod' ? POD_FORWARD : SERVICE_FORWARD,
+  );
   protected readonly empty = computed(
     () =>
       !this.sections().length &&

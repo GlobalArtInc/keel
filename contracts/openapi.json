@@ -43491,6 +43491,12 @@
                             }
                           ]
                         },
+                        "phase": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "restarts": {
                           "type": [
                             "integer",
@@ -62645,6 +62651,12 @@
               "null"
             ],
             "format": "int64"
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KubeObjectContainerPort"
+            }
           }
         },
         "required": [
@@ -62654,7 +62666,8 @@
           "restarts",
           "status",
           "state",
-          "init"
+          "init",
+          "ports"
         ]
       },
       "KubeObjectContainerEnd": {
@@ -62684,6 +62697,30 @@
         "required": [
           "word",
           "code"
+        ]
+      },
+      "KubeObjectContainerPort": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "port": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "protocol": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "port",
+          "protocol"
         ]
       },
       "KubeObjectContainerState": {
