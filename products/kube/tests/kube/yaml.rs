@@ -444,8 +444,17 @@ async fn a_refusal_of_the_cluster_names_the_field_and_not_the_value() {
             json!({ "path": "spec.template.spec.containers[0].env[0].value",
                     "text": "Invalid value: may not be so" })
         );
+        assert_eq!(error.params["status"], json!(422));
         assert!(!format!("{error:?}").contains(PASSWORD), "{error:?}");
     }
+    let told = journal()
+        .into_iter()
+        .find(|event| event.function == APPLY && event.params["status"] == json!(422))
+        .expect("the refusal is audited");
+    assert!(
+        matches!(&told.outcome, AuditOutcome::Failed { error } if error.key == "kube.workload.error.yaml_refused")
+    );
+    assert!(!format!("{told:?}").contains("Invalid value"), "{told:?}");
 
     let unknown = "strict decoding error: unknown field \"spec.replicaz\"";
     let fake = refusing(400, json!({ "message": unknown }));

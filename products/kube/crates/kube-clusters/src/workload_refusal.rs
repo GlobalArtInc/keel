@@ -2,10 +2,12 @@ use keel::prelude::*;
 use keel_kube_client::{Error, Field, Object, Outcome};
 
 use crate::access::is_withheld;
+use crate::workload_actions::{REASON, STATUS};
 use crate::workload_page::{clean, label};
 use crate::workload_yaml::{ERROR_CHANGED, TEXT};
 
-const ERROR_REFUSED: &str = "kube.workload.error.yaml_refused";
+pub(crate) const REASONS: &str = "reasons";
+pub(crate) const ERROR_REFUSED: &str = "kube.workload.error.yaml_refused";
 const ERROR_RIGHT: &str = "kube.workload.error.yaml_right";
 const ERROR_UNKNOWN: &str = "kube.workload.error.yaml_unknown";
 const ERROR_TYPE: &str = "kube.workload.error.yaml_type";
@@ -39,7 +41,7 @@ pub(crate) fn refused(error: &Error, sent: &Object) -> Option<KeelError> {
     if error.outcome() != Outcome::Refused {
         return None;
     }
-    match error.cause() {
+    let refusal = match error.cause() {
         Error::Conflict { .. } => Some(KeelError::conflict(ERROR_CHANGED)),
         Error::Forbidden {
             verb,
@@ -55,7 +57,11 @@ pub(crate) fn refused(error: &Error, sent: &Object) -> Option<KeelError> {
         Error::Forbidden { text, .. } => Some(denied(text, sent.value())),
         Error::Invalid { fields, text, .. } => Some(invalid(fields, text, sent.value())),
         _ => None,
-    }
+    }?;
+    Some(match refusal.key() {
+        ERROR_REFUSED => refusal.param(STATUS, json!(error.status())),
+        _ => refusal,
+    })
 }
 
 fn invalid(fields: &[Field], text: &str, sent: &Value) -> KeelError {
@@ -107,8 +113,8 @@ fn told(reasons: Vec<(String, String)>) -> KeelError {
         .map(|(path, text)| json!({ "path": path, "text": text }))
         .collect();
     KeelError::validation(ERROR_REFUSED)
-        .param("reason", lines.join("; "))
-        .param("reasons", rows)
+        .param(REASON, lines.join("; "))
+        .param(REASONS, rows)
 }
 
 fn short(text: &str) -> String {

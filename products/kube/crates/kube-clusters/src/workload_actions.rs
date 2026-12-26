@@ -21,6 +21,7 @@ use crate::managers::owned;
 use crate::snapshots::Sheets;
 use crate::workload;
 use crate::workload_page::{self, ERROR_GONE, LIMIT, Place, clean, label, opened, within};
+use crate::workload_refusal::{self, REASONS};
 use crate::workload_yaml::{self, Draft, Edit, Pen, Target};
 
 pub(crate) const RESTART: &str = "kube.workload.restart";
@@ -40,8 +41,8 @@ const MANAGED: &str = "managed";
 const POD: &str = "pod";
 const POD_KIND: &str = "pod";
 const NUMBER: &str = "number";
-const REASON: &str = "reason";
-const STATUS: &str = "status";
+pub(crate) const REASON: &str = "reason";
+pub(crate) const STATUS: &str = "status";
 pub(crate) const ERROR_KIND: &str = "kube.workload.error.kind";
 const ERROR_BUSY: &str = "kube.workload.error.busy";
 pub(crate) const ERROR_CHANGED: &str = "kube.workload.error.changed";
@@ -53,7 +54,7 @@ const ERROR_VERSION: &str = "kube.workload.error.version";
 const ERROR_VERSION_CURRENT: &str = "kube.workload.error.version_current";
 const ERROR_NOT_SENT: &str = "kube.workload.error.not_sent";
 const ERROR_REFUSED: &str = "kube.workload.error.refused";
-pub(crate) const ERROR_LOST: &str = "kube.workload.error.lost";
+const ERROR_LOST: &str = "kube.workload.error.lost";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "snake_case")]
@@ -538,8 +539,10 @@ impl Actor {
 
 fn without_words(error: &KeelError, params: &mut Map<String, Value>) -> CallError {
     let mut told = error.to_call_error();
-    if error.key() == ERROR_REFUSED {
-        told.params.shift_remove(REASON);
+    if [ERROR_REFUSED, workload_refusal::ERROR_REFUSED].contains(&error.key()) {
+        for words in [REASON, REASONS] {
+            told.params.shift_remove(words);
+        }
         if let Some(status) = told.params.get(STATUS) {
             params.insert(STATUS.to_owned(), status.clone());
         }

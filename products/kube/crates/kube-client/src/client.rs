@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use tokio::time::{Instant, timeout, timeout_at};
 use zeroize::Zeroizing;
 
-use crate::address::{Namespace, Path, Pinned, Resource, Scope, Server};
+use crate::address::{Namespace, ObjectName, Path, Pinned, Resource, Scope, Server};
 use crate::credential::{Bearer, Credential};
 use crate::error::{Error, clip, refused};
 use crate::model::Page;
@@ -88,6 +88,7 @@ pub struct Access {
     pub resource: String,
     pub subresource: Option<String>,
     pub namespace: Option<Namespace>,
+    pub name: Option<ObjectName>,
 }
 
 impl Access {
@@ -98,6 +99,7 @@ impl Access {
             resource: resource.to_owned(),
             subresource: None,
             namespace: None,
+            name: None,
         }
     }
 
@@ -108,6 +110,11 @@ impl Access {
 
     pub fn within(mut self, namespace: &Namespace) -> Self {
         self.namespace = Some(namespace.clone());
+        self
+    }
+
+    pub fn named(mut self, name: &ObjectName) -> Self {
+        self.name = Some(name.clone());
         self
     }
 }
@@ -250,6 +257,9 @@ fn review(access: &Access) -> Value {
     }
     if let Some(namespace) = &access.namespace {
         attributes["namespace"] = json!(namespace.as_str());
+    }
+    if let Some(name) = &access.name {
+        attributes["name"] = json!(name.as_str());
     }
     json!({
         "apiVersion": "authorization.k8s.io/v1",

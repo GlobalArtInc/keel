@@ -16,11 +16,9 @@ use crate::managers::Managers;
 use crate::object_facts::{CONFIG_MAP, INGRESS, POD, SERVICE};
 use crate::object_page::{known, object};
 use crate::object_place::{AddressKind, Gate, ObjectAddress, ObjectRow};
-use crate::probe::{self, withholds};
+use crate::probe::{self, withholds_kind, withholds_object};
 use crate::snapshot::same;
-use crate::workload_actions::{
-    self, ANSWER, Actor, ERROR_KIND, ERROR_LOST, Lane, Lanes, barred, manager,
-};
+use crate::workload_actions::{self, ANSWER, Actor, ERROR_KIND, Lane, Lanes, barred, manager};
 use crate::workload_page::{self, LIMIT, label, opened, operable, within};
 use crate::workload_yaml::{self, Target};
 
@@ -296,13 +294,6 @@ impl Kept {
         }
     }
 
-    fn lost() -> Self {
-        Self {
-            fate: Fate::Lost,
-            error: KeelError::conflict(ERROR_LOST),
-        }
-    }
-
     fn unread(actor: &Actor, error: &Error) -> Self {
         let fate = match error.cause() {
             Error::NotFound { .. } => Fate::Gone,
@@ -339,12 +330,11 @@ impl Kept {
         now: &Result<Object, Error>,
     ) -> Self {
         match now.as_ref().map(Object::uid) {
-            Ok(Some(live)) if live == uid => Self::refused(actor, seat, error),
-            Ok(Some(_)) => Self::replaced(),
+            Ok(Some(live)) if live != uid => Self::replaced(),
             Err(unread) if matches!(unread.cause(), Error::NotFound { .. }) => {
                 Self::unread(actor, unread)
             }
-            Ok(None) | Err(_) => Self::lost(),
+            Ok(_) | Err(_) => Self::refused(actor, seat, error),
         }
     }
 }
@@ -415,25 +405,38 @@ async fn sites(actor: &Actor, asked: &[Asked]) -> Result<Vec<Arc<Site>>> {
     Ok(sites)
 }
 
+async fn closed<'s>(rows: &[(&'s Seat, &'s Site)], until: Instant) -> Option<&'s Seat> {
+    let &(seat, site) = rows.first()?;
+    if !withholds_kind(&site.client, probe::DELETE, &seat.address, until).await {
+        return None;
+    }
+    for &(seat, site) in rows {
+        if withholds_object(&site.client, probe::DELETE, &seat.address, until).await {
+            return Some(seat);
+        }
+    }
+    None
+}
+
 async fn permitted(steps: &[(&Asked, Arc<Site>)], until: Instant) -> Result<()> {
-    let mut met = BTreeSet::new();
-    let mut places = Vec::new();
+    let mut places: BTreeMap<_, Vec<(&Seat, &Site)>> = BTreeMap::new();
     for (asked, site) in steps {
         let seat = &asked.seat;
         let ObjectAddress {
             kind, namespace, ..
         } = &seat.address;
-        if met.insert((seat.cluster(), kind.resource(), namespace)) {
-            places.push((seat, site));
-        }
+        places
+            .entry((seat.cluster(), kind.resource(), namespace))
+            .or_default()
+            .push((seat, site.as_ref()));
     }
+    let places: Vec<Vec<(&Seat, &Site)>> = places.into_values().collect();
     for part in places.chunks(AT_ONCE) {
         let mut going = Vec::with_capacity(part.len());
-        for (seat, site) in part {
-            going.push(withholds(&site.client, probe::DELETE, &seat.address, until));
+        for rows in part {
+            going.push(closed(rows, until));
         }
-        let answers = join_all(going).await;
-        if let Some(((seat, _), _)) = part.iter().zip(answers).find(|(_, no)| *no) {
+        if let Some(seat) = join_all(going).await.into_iter().flatten().next() {
             return Err(seat.refusal());
         }
     }

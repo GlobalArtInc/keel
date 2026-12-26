@@ -462,6 +462,7 @@ async fn an_action_the_cluster_does_not_allow_is_closed_and_one_it_did_not_tell_
         (true, "delete", 201, json!([null, null, waiting, kind])),
         (false, "delete", 201, json!([null, null, foreign, kind])),
         (true, "nothing", 201, json!([null, null, null, kind])),
+        (true, "unnamed", 201, json!([null, null, null, kind])),
         (true, "delete", 500, json!([null, null, null, kind])),
     ] {
         let fake = Fake::start(move |seen| {
@@ -470,7 +471,8 @@ async fn an_action_the_cluster_does_not_allow_is_closed_and_one_it_did_not_tell_
             }
             let asked = &seen.body["spec"]["resourceAttributes"];
             let is_here = asked["resource"] == "configmaps" && asked["namespace"] == "shop";
-            let allowed = is_here && asked["verb"] != denied;
+            let is_named = denied != "unnamed" || asked["name"] == "settings";
+            let allowed = is_here && is_named && asked["verb"] != denied;
             Answer::Json(status, json!({ "status": { "allowed": allowed } }))
         });
         attach(&harness, &fake, "work", "null").await;

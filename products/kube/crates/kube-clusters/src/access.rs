@@ -18,6 +18,7 @@ const CERTIFICATE: &str = "certificate";
 const ERROR_CREDENTIAL: &str = "kube.cluster.error.credential";
 const WAITING: &str = "kube.object.action.waiting";
 const FOREIGN: &str = "kube.object.action.foreign";
+const OF_ADMISSION: [&str; 2] = ["denied the request", "denied request"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
@@ -253,7 +254,10 @@ pub(crate) fn withheld(row: &cluster::Model) -> &'static str {
 
 pub(crate) fn is_withheld(error: &Error) -> bool {
     match error {
-        Error::Forbidden { verb, text, .. } => text.contains(&format!("cannot {verb} resource")),
+        Error::Forbidden { verb, text, .. } => {
+            text.contains(&format!("cannot {verb} resource"))
+                && !OF_ADMISSION.iter().any(|words| text.contains(words))
+        }
         _ => false,
     }
 }
@@ -358,6 +362,18 @@ mod tests {
         for (error, expected) in [
             (forbidden(missing), true),
             (forbidden("exceeded quota: small"), false),
+            (
+                forbidden(&format!(
+                    r#"admission webhook "rules.example.com" denied the request: {missing}"#
+                )),
+                false,
+            ),
+            (
+                forbidden(&format!(
+                    "ValidatingAdmissionPolicy 'rules' with binding 'all' denied request: {missing}"
+                )),
+                false,
+            ),
             (
                 forbidden("User \"keel\" cannot get resource \"pods\""),
                 false,

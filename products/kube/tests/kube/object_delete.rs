@@ -204,23 +204,24 @@ async fn a_conflict_is_told_by_what_the_cluster_holds_after_it() {
     let harness = seeded().await;
     let (place, object) = made("config_map", "one", json!({}));
     let ids = [row("config_map", "one")];
-    for (fate, error, events) in [
-        ("refused", "kube.workload.error.refused", 0),
-        ("replaced", "kube.object.error.replaced", 1),
-        ("gone", "kube.object.error.gone", 1),
-        ("lost", "kube.workload.error.lost", 1),
+    let refusal = "kube.workload.error.refused";
+    for (after, fate, error, events) in [
+        ("kept", "refused", refusal, 0),
+        ("replaced", "replaced", "kube.object.error.replaced", 1),
+        ("gone", "gone", "kube.object.error.gone", 1),
+        ("unreadable", "refused", refusal, 0),
     ] {
         let fake = holding(&[(place.as_str(), object.clone())], move |seen, kept| {
             if seen.method != "DELETE" {
                 return None;
             }
-            match fate {
+            match after {
                 "replaced" => {
                     let object = kept.get_mut(&seen.path).expect("the object");
                     object["metadata"]["uid"] = json!("u-anew");
                 }
                 "gone" => drop(kept.remove(&seen.path)),
-                "lost" => drop(kept.insert(seen.path.clone(), json!({}))),
+                "unreadable" => drop(kept.insert(seen.path.clone(), json!({}))),
                 _ => {}
             }
             Some(Answer::Json(409, json!({ "message": WORDS })))
@@ -229,9 +230,11 @@ async fn a_conflict_is_told_by_what_the_cluster_holds_after_it() {
         let before = announced(&harness).await.len();
         let answer = swept(&harness, &ids, false).await;
         assert_eq!(answer["deleted"], json!(0));
-        assert_eq!(fates(&answer), [(fate, error)]);
-        assert_eq!(writes(&fake).len(), 1, "{fate}: it is not repeated");
-        assert_eq!(announced(&harness).await.len() - before, events, "{fate}");
+        assert_eq!(fates(&answer), [(fate, error)], "{after}");
+        let reason = answer["results"][0]["reason"].as_str().expect("a reason");
+        assert_eq!(reason.contains(WORDS), fate == "refused", "{reason}");
+        assert_eq!(writes(&fake).len(), 1, "{after}: it is not repeated");
+        assert_eq!(announced(&harness).await.len() - before, events, "{after}");
     }
     harness.finish().await;
 }
@@ -429,12 +432,16 @@ async fn a_right_to_delete_the_cluster_does_not_give_is_told_before_the_confirma
         made("config_map", "one", json!({})),
         made("config_map", "two", json!({})),
         made("ingress", "four", json!({})),
+        made("pod", "mine", json!({})),
+        made("pod", "other", json!({})),
     ];
     let fake = cluster(&objects, |seen| {
         let asked = &seen.body["spec"]["resourceAttributes"];
         if seen.path == REVIEWS {
             let is_delete = asked["verb"] == "delete" && asked["namespace"] == "shop";
-            return Some(reviewed(is_delete && asked["resource"] == "configmaps"));
+            let is_named = asked["resource"] == "pods" && asked["name"] == "mine";
+            let is_given = asked["resource"] == "configmaps" || is_named;
+            return Some(reviewed(is_delete && is_given));
         }
         let text = "User \"keel\" cannot delete resource \"ingresses\" in API group";
         (seen.method == "DELETE").then(|| Answer::Json(403, json!({ "message": text })))
@@ -458,6 +465,10 @@ async fn a_right_to_delete_the_cluster_does_not_give_is_told_before_the_confirma
         .filter(|seen| seen.path == REVIEWS)
         .count();
     assert_eq!(reviews, 1, "one kind in one namespace is asked once");
+    let pods = [row("pod", "mine"), row("pod", "other")];
+    let named = preview(&pods[..1]).await;
+    assert_eq!(data(&named)["title"], json!("Delete mine?"));
+    assert_eq!(key(&preview(&pods).await), "kube.object.action.foreign");
     for (own, expected) in [
         (false, "kube.object.action.foreign"),
         (true, "kube.object.action.waiting"),

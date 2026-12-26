@@ -285,9 +285,17 @@ async fn what_the_cluster_allows_is_told_whatever_was_chosen() {
     let answer = granted(&harness, &former, "view", "null").await;
     assert_eq!(answer, told(true, true, true), "former rights remained");
 
-    let one = granting(|_, _, namespace| namespace == "shop");
-    let answer = granted(&harness, &one, "work", "[\"blog\", \"shop\"]").await;
-    assert_eq!(answer, told(false, false, true), "one namespace of two");
+    let second = granting(|_, _, namespace| namespace == "shop");
+    for (access, expected) in [
+        ("work", told(false, false, true)),
+        ("view", told(false, true, true)),
+    ] {
+        let answer = granted(&harness, &second, access, "[\"blog\", \"shop\"]").await;
+        assert_eq!(
+            answer[0], expected[0],
+            "only the second namespace: {access}"
+        );
+    }
 
     let any = granting(|verb, resource, _| (verb, resource) == ("*", "*"));
     let answer = granted(&harness, &any, "full", "null").await;
@@ -311,12 +319,44 @@ async fn a_right_the_cluster_did_not_tell_of_is_neither_given_nor_refused() {
     );
 
     let fake = Fake::start(office);
-    let many: Vec<String> = (0..21).map(|number| format!("n{number}")).collect();
     assert_eq!(
-        granted(&harness, &fake, "work", &json!(many).to_string()).await,
-        json!([{ "see": null, "change": null, "secrets": null }, ["rights"]])
+        granted(&harness, &fake, "work", &namespaces(21)).await,
+        json!([{ "see": true, "change": null, "secrets": null }, ["rights"]])
     );
-    assert!(!asked(&fake, REVIEWS));
+    harness.finish().await;
+}
+
+fn namespaces(count: usize) -> String {
+    let names: Vec<String> = (0..count).map(|number| format!("n{number}")).collect();
+    json!(names).to_string()
+}
+
+#[tokio::test]
+async fn reading_is_asked_of_the_whole_cluster_and_every_namespace_takes_one_question_more() {
+    let harness = seeded().await;
+    let fake = Fake::start(office);
+    assert_eq!(
+        granted(&harness, &fake, "work", &namespaces(20)).await,
+        json!([{ "see": true, "change": true, "secrets": false }, []])
+    );
+    let mut reviews = fake.seen();
+    reviews.retain(|seen| seen.path == REVIEWS);
+    assert!(reviews.len() <= 200, "{}", reviews.len());
+    let places = |verb: &str, resource: &str| {
+        let mut places: Vec<Value> = reviews
+            .iter()
+            .map(|seen| &seen.body["spec"]["resourceAttributes"])
+            .filter(|asked| asked["verb"] == verb && asked["resource"] == resource)
+            .map(|asked| asked["namespace"].clone())
+            .collect();
+        places.sort_by_key(Value::to_string);
+        places.dedup();
+        places
+    };
+    assert_eq!(places("list", "pods"), [Value::Null]);
+    assert_eq!(places("list", "ingresses"), [Value::Null]);
+    assert_eq!(places("patch", "deployments").len(), 20);
+    assert_eq!(places("update", "services"), [json!("n0")]);
     harness.finish().await;
 }
 

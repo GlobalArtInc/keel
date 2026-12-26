@@ -228,12 +228,16 @@ stored level and, in `granted`, what the cluster allows now, asked with `SelfSub
 once with the other parts. `see` asks to `list` the kinds that have a section and the workloads,
 `change` asks what the check of section 3 asks and at `full` for `*` on `*`, `secrets` to `get` and
 `list` Secrets. Each is asked whatever was chosen, because applying a manifest does not take back
-what an earlier one gave. The place is the whole cluster or every chosen namespace. A chosen right
-is `true` only when every place has it; one that was not chosen is `true` when any place still has
-it. `null` means that it was not asked or not answered, never yes or no, and `unread` then names
-`rights`. With more than 20 namespaces nothing is asked, and one page asks at most 200 questions:
-`change` comes first, then `secrets`, then `see`, and what does not fit is `null`. Former rights in
-a namespace that is no longer chosen are not looked for.
+what an earlier one gave. `see` is asked where Keel reads: in the whole cluster at `work` and
+`full`, whatever namespaces were chosen. The others are asked in the whole cluster or in every
+chosen namespace. A manifest binds one role to all of them, so the whole list is asked in the first
+namespace and one question for each right in every other: `list pods`, `patch deployments` (`*` on
+`*` at `full`) and `list secrets`. A chosen right is `true` only when every place has it; one that
+was not chosen is `true` when any place still has it. `null` means that it was not asked or not
+answered, never yes or no, and `unread` then names `rights`. A right is not asked in more than 20
+namespaces, and one page asks at most 200 questions: `change` comes first, then `secrets`, then
+`see`, and what does not fit is `null`. Former rights in a namespace that is no longer chosen are
+not looked for.
 
 **Lists of other kinds** are read as the table the cluster itself makes, with the metadata of each
 object and nothing else of it. Cells are found by the name of their column. Pages hold 500 objects; a
@@ -317,11 +321,13 @@ person here, and otherwise why: the kind, the rights of the connection, the name
 the person, a right the cluster does not give the account, a manager that could not be told, or an
 object without the `uid` a deletion needs. The cluster is asked about `update` and `delete` of this
 kind in this namespace, with the other parts of the page, and only when the action is open
-otherwise. A refusal closes it: `kube.object.action.waiting` for the account of Keel, whose manifest
-is still to be applied, and `kube.object.action.foreign` for one from a kubeconfig file. Without an
-answer the action stays open and the request itself decides. YAML stays readable, because the object
-was read. Editing and deletion decide by the same rules (`operable` in `workload_page.rs` and
-`managers.rs`) and check all of it again.
+otherwise. After a refusal it is asked once more with the name of the object, because a role may
+name single objects (`resourceNames`). A second refusal closes the action:
+`kube.object.action.waiting` for the account of Keel, whose manifest is still to be applied, and
+`kube.object.action.foreign` for one from a kubeconfig file. Without an answer the action stays open
+and the request itself decides. YAML stays readable, because the object was read. Editing and
+deletion decide by the same rules (`operable` in `workload_page.rs` and `managers.rs`) and check all
+of it again.
 
 `kube.pod.log` is the log of a pod by its address. Without `container` it takes the first main one,
 and a container the pod does not have is refused before the log is asked for. It shares
@@ -371,10 +377,11 @@ under the same name stays. Every object has an answer of its own: `deleted`, `go
 `managed` (nobody agreed), `refused` (by the cluster), `unsent` or `lost`; `lost` means that what
 became of the object is not known and it may be deleted. After a `409` the object is read once more,
 because the words of the API server are no contract: another `uid` is `replaced`, no object is
-`gone`, the same `uid` is `refused`, and an object that cannot be read is `lost`. A row of the wrong
-kind, a missing right or a silent cluster refuses the whole call before the first `DELETE`.
-`kube.object.delete.preview` fills the confirmation. It asks the cluster once about `delete` for each
-kind and namespace among the rows and refuses with the words of the page when the account has no
+`gone`, and the same `uid` is `refused`. So is an object that cannot be read, because the cluster
+did answer and deleted nothing. A row of the wrong kind, a missing right or a silent cluster refuses
+the whole call before the first `DELETE`. `kube.object.delete.preview` fills the confirmation. It
+asks the cluster once about `delete` for each kind and namespace among the rows, after a refusal
+about each of their objects by name, and refuses with the words of the page when the account has no
 right to one of them. Two calls of `kube.object.*` never write one object at once. The audit holds
 the address, the action and the paths of the changed fields, never the text or a value. When the
 cluster refuses an action, the person reads its words, and the audit holds only the code of the
@@ -383,8 +390,8 @@ answer.
 The actions themselves do not ask about the rights again. When the cluster refuses a request because
 the account has no right to it (`cannot <verb> resource`), the answer has the same words,
 `kube.object.action.waiting` or `kube.object.action.foreign`; for a workload only
-`kube.object.action.waiting`, with an account of Keel. A `403` of a quota or of an admission webhook
-keeps the words of the cluster.
+`kube.object.action.waiting`, with an account of Keel. A `403` of a quota or of admission (`denied
+the request`) keeps the words of the cluster, even when they speak of a right.
 
 ## 7. Flux and Argo CD
 

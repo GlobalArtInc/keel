@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::slice;
 use std::time::Duration;
 
 use keel::prelude::*;
@@ -34,6 +35,10 @@ const SETTINGS: [(&str, &str); 3] = [
     ("", "services"),
     ("networking.k8s.io", "ingresses"),
 ];
+const SEES: (&str, (&str, &str)) = ("list", ("", "pods"));
+const CHANGES: (&str, (&str, &str)) = ("patch", ("apps", "deployments"));
+const OPENS: (&str, (&str, &str)) = ("list", ("", "secrets"));
+const HOLDS_ALL: (&str, (&str, &str)) = ("*", ("*", "*"));
 const RIGHT: &str = "kube.cluster.error.right";
 const METRICS: &str = "kube.cluster.error.metrics";
 const ANSWER: &str = "kube.cluster.error.answer";
@@ -122,6 +127,13 @@ pub(crate) struct Held {
     pub see: Judged,
     pub change: Judged,
     pub secrets: Judged,
+}
+
+struct Right {
+    is_chosen: bool,
+    places: usize,
+    in_first: usize,
+    questions: Vec<Question>,
 }
 
 impl CheckRow {
@@ -360,6 +372,23 @@ fn places(scope: &Scope) -> Vec<Option<&Namespace>> {
     }
 }
 
+fn placed(question: Question, place: Option<&Namespace>) -> Question {
+    match place {
+        Some(namespace) => question.within(namespace),
+        None => question,
+    }
+}
+
+fn asking(verbs: &[&str], resources: &[(&str, &str)], place: Option<&Namespace>) -> Vec<Question> {
+    let mut questions = Vec::with_capacity(verbs.len() * resources.len());
+    for (group, resource) in resources {
+        for verb in verbs {
+            questions.push(placed(Question::new(verb, group, resource), place));
+        }
+    }
+    questions
+}
+
 async fn allowed(
     client: &Client,
     verbs: &[&str],
@@ -367,50 +396,15 @@ async fn allowed(
     places: &[Option<&Namespace>],
     until: Instant,
 ) -> Result<Vec<bool>, Error> {
-    let mut questions = Vec::new();
-    for place in places {
-        for (group, resource) in resources {
-            for verb in verbs {
-                let question = Question::new(verb, group, resource);
-                questions.push(match place {
-                    Some(namespace) => question.within(namespace),
-                    None => question,
-                });
-            }
-        }
-    }
+    let questions: Vec<Question> = places
+        .iter()
+        .flat_map(|place| asking(verbs, resources, *place))
+        .collect();
     let answers = within(until, client.can_i(&questions)).await?;
     Ok(answers
         .chunks(verbs.len() * resources.len())
         .map(|answers| answers.iter().all(|allowed| *allowed))
         .collect())
-}
-
-async fn changeable(
-    client: &Client,
-    places: &[Option<&Namespace>],
-    until: Instant,
-) -> Vec<Result<bool, Error>> {
-    let workloads = match allowed(client, &CHANGE, &WORKLOADS, places, until).await {
-        Ok(workloads) => workloads,
-        Err(error) => return places.iter().map(|_| Err(error.clone())).collect(),
-    };
-    let open: Vec<Option<&Namespace>> = places
-        .iter()
-        .zip(&workloads)
-        .filter_map(|(place, workloads)| workloads.then_some(*place))
-        .collect();
-    let mut settings = allowed(client, &CHANGE, &SETTINGS, &open, until)
-        .await
-        .map(Vec::into_iter);
-    workloads
-        .into_iter()
-        .map(|workloads| match &mut settings {
-            _ if !workloads => Ok(false),
-            Ok(settings) => Ok(settings.next().unwrap_or(false)),
-            Err(error) => Err(error.clone()),
-        })
-        .collect()
 }
 
 async fn changes(client: &Client, granted: &Granted, until: Instant) -> Vec<CheckRow> {
@@ -421,11 +415,37 @@ async fn changes(client: &Client, granted: &Granted, until: Instant) -> Vec<Chec
             .map(|place| CheckRow::new(Subject::Change, Verdict::AsChosen).within(place))
             .collect();
     }
-    let answers = changeable(client, &places, until).await;
+    let row = |place: Option<&Namespace>, answer: Result<bool, Error>| {
+        CheckRow::judged(Subject::Change, &answer, RIGHT).within(place)
+    };
+    let workloads = match allowed(client, &CHANGE, &WORKLOADS, &places, until).await {
+        Ok(workloads) => workloads,
+        Err(error) => {
+            return places
+                .into_iter()
+                .map(|place| row(place, Err(error.clone())))
+                .collect();
+        }
+    };
+    let open: Vec<Option<&Namespace>> = places
+        .iter()
+        .zip(&workloads)
+        .filter_map(|(place, workloads)| workloads.then_some(*place))
+        .collect();
+    let mut settings = allowed(client, &CHANGE, &SETTINGS, &open, until)
+        .await
+        .map(Vec::into_iter);
     places
         .into_iter()
-        .zip(&answers)
-        .map(|(place, answer)| CheckRow::judged(Subject::Change, answer, RIGHT).within(place))
+        .zip(workloads)
+        .map(|(place, workloads)| {
+            let answer = match &mut settings {
+                _ if !workloads => Ok(false),
+                Ok(settings) => Ok(settings.next().unwrap_or(false)),
+                Err(error) => Err(error.clone()),
+            };
+            row(place, answer)
+        })
         .collect()
 }
 
@@ -440,82 +460,80 @@ async fn secrets(client: &Client, granted: &Granted, until: Instant) -> CheckRow
     CheckRow::judged(Subject::Secrets, &answer, RIGHT)
 }
 
-fn fitting(places: usize, rights: [usize; 3]) -> [bool; 3] {
-    let mut left = if places > PLACES_CAP {
-        0
-    } else {
-        QUESTIONS_CAP
-    };
-    rights.map(|each| {
-        let questions = each * places;
-        let fits = (1..=left).contains(&questions);
-        if fits {
-            left -= questions;
+impl Right {
+    fn new(
+        is_chosen: bool,
+        scope: &Scope,
+        verbs: &[&str],
+        resources: &[(&str, &str)],
+        (verb, resource): (&str, (&str, &str)),
+    ) -> Self {
+        let places = places(scope);
+        let mut questions = Vec::new();
+        for (number, place) in places.iter().enumerate() {
+            questions.extend(match number {
+                0 => asking(verbs, resources, *place),
+                _ => asking(&[verb], &[resource], *place),
+            });
         }
-        fits
+        Self {
+            is_chosen,
+            places: places.len(),
+            in_first: verbs.len() * resources.len(),
+            questions,
+        }
+    }
+
+    fn holds(&self, answers: &[bool]) -> bool {
+        let first = answers.iter().take(self.in_first).all(|allowed| *allowed);
+        let mut others = answers.iter().skip(self.in_first);
+        if self.is_chosen {
+            first && others.all(|allowed| *allowed)
+        } else {
+            first || others.any(|allowed| *allowed)
+        }
+    }
+}
+
+fn rights(granted: &Granted, kinds: &[(&str, &str)]) -> [Right; 3] {
+    let scope = &granted.scope;
+    let changed = [&WORKLOADS[..], &SETTINGS[..]].concat();
+    let change = match granted.rights {
+        Rights::View => Right::new(false, scope, &CHANGE, &WORKLOADS, CHANGES),
+        Rights::Work => Right::new(true, scope, &CHANGE, &changed, CHANGES),
+        Rights::Full => Right::new(true, scope, &ANY, &EVERYTHING, HOLDS_ALL),
+    };
+    [
+        change,
+        Right::new(granted.secrets, scope, &LOOK, &SECRETS, OPENS),
+        Right::new(true, &granted.reading(), &LIST, kinds, SEES),
+    ]
+}
+
+fn fitting(rights: [Right; 3]) -> [Option<Right>; 3] {
+    let mut left = QUESTIONS_CAP;
+    rights.map(|right| {
+        let count = right.questions.len();
+        let fits = right.places <= PLACES_CAP && (1..=left).contains(&count);
+        if fits {
+            left -= count;
+        }
+        fits.then_some(right)
     })
 }
 
-async fn change(
-    client: &Client,
-    rights: Rights,
-    places: &[Option<&Namespace>],
-    until: Instant,
-) -> Result<Vec<bool>, Error> {
-    match rights {
-        Rights::View => allowed(client, &CHANGE, &WORKLOADS, places, until).await,
-        Rights::Work => changeable(client, places, until)
-            .await
-            .into_iter()
-            .collect(),
-        Rights::Full => allowed(client, &ANY, &EVERYTHING, places, until).await,
-    }
-}
-
-async fn asked(
-    fits: bool,
-    is_chosen: bool,
-    answers: impl Future<Output = Result<Vec<bool>, Error>>,
-) -> Judged {
-    if !fits {
-        return None;
-    }
-    Some(answers.await.map(|answers| {
-        if is_chosen {
-            !answers.contains(&false)
-        } else {
-            answers.contains(&true)
-        }
-    }))
+async fn judged(client: &Client, right: Option<Right>, until: Instant) -> Judged {
+    let right = right?;
+    let answers = within(until, client.can_i(&right.questions)).await;
+    Some(answers.map(|answers| right.holds(&answers)))
 }
 
 pub(crate) async fn held(client: &Client, granted: &Granted, until: Instant) -> Held {
-    let places = places(&granted.scope);
-    let kinds = kinds::resources();
-    let of_change = match granted.rights {
-        Rights::View => CHANGE.len() * WORKLOADS.len(),
-        Rights::Work => CHANGE.len() * (WORKLOADS.len() + SETTINGS.len()),
-        Rights::Full => ANY.len() * EVERYTHING.len(),
-    };
-    let of_secrets = LOOK.len() * SECRETS.len();
-    let of_kinds = LIST.len() * kinds.len();
-    let [may_change, may_open, may_see] = fitting(places.len(), [of_change, of_secrets, of_kinds]);
-    let (see, change, secrets) = tokio::join!(
-        asked(
-            may_see,
-            true,
-            allowed(client, &LIST, &kinds, &places, until)
-        ),
-        asked(
-            may_change,
-            granted.rights != Rights::View,
-            change(client, granted.rights, &places, until)
-        ),
-        asked(
-            may_open,
-            granted.secrets,
-            allowed(client, &LOOK, &SECRETS, &places, until)
-        ),
+    let [change, secrets, see] = fitting(rights(granted, &kinds::resources()));
+    let (change, secrets, see) = tokio::join!(
+        judged(client, change, until),
+        judged(client, secrets, until),
+        judged(client, see, until),
     );
     Held {
         see,
@@ -524,19 +542,26 @@ pub(crate) async fn held(client: &Client, granted: &Granted, until: Instant) -> 
     }
 }
 
-pub(crate) async fn withholds(
+fn about(verb: &str, address: &ObjectAddress) -> Question {
+    let (group, resource) = address.kind.resource();
+    placed(
+        Question::new(verb, group, resource),
+        address.namespace.as_ref(),
+    )
+}
+
+async fn refuses(
     client: &Client,
-    verb: &str,
+    question: Question,
     address: &ObjectAddress,
     until: Instant,
 ) -> bool {
-    let (resource, place) = (address.kind.resource(), address.namespace.as_ref());
-    match allowed(client, &[verb], &[resource], &[place], until).await {
+    match within(until, client.can_i(slice::from_ref(&question))).await {
         Ok(answers) => answers.contains(&false),
         Err(error) => {
             tracing::warn!(
                 cluster = %address.cluster,
-                verb,
+                verb = question.verb,
                 kind = %address.kind,
                 reason = reason(&error),
                 "the cluster did not say whether the account may do this"
@@ -544,6 +569,35 @@ pub(crate) async fn withholds(
             false
         }
     }
+}
+
+pub(crate) async fn withholds_kind(
+    client: &Client,
+    verb: &str,
+    address: &ObjectAddress,
+    until: Instant,
+) -> bool {
+    refuses(client, about(verb, address), address, until).await
+}
+
+pub(crate) async fn withholds_object(
+    client: &Client,
+    verb: &str,
+    address: &ObjectAddress,
+    until: Instant,
+) -> bool {
+    let question = about(verb, address).named(&address.name);
+    refuses(client, question, address, until).await
+}
+
+pub(crate) async fn withholds(
+    client: &Client,
+    verb: &str,
+    address: &ObjectAddress,
+    until: Instant,
+) -> bool {
+    withholds_kind(client, verb, address, until).await
+        && withholds_object(client, verb, address, until).await
 }
 
 async fn metrics(client: &Client, until: Instant) -> CheckRow {
@@ -611,43 +665,46 @@ fn known<T>(what: &str, read: Result<T, Error>) -> Option<T> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_right_that_does_not_fit_the_limit_of_questions_is_not_asked() {
-        for (places, expected) in [
-            (0, [false, false, false]),
-            (1, [true, true, true]),
-            (10, [true, true, true]),
-            (11, [true, true, false]),
-            (20, [true, true, false]),
-            (21, [false, false, false]),
-        ] {
-            assert_eq!(fitting(places, [8, 2, 9]), expected, "{places}");
+    fn granted(rights: Rights, namespaces: usize) -> Granted {
+        let name = |number| Namespace::parse(&format!("n{number}")).expect("a namespace");
+        Granted {
+            rights,
+            scope: Scope::Named((0..namespaces).map(name).collect()),
+            secrets: false,
         }
-        assert_eq!(fitting(20, [11, 2, 9]), [false, true, false]);
     }
 
-    #[tokio::test(crate = "keel::sdk::tokio")]
-    async fn a_chosen_right_holds_everywhere_and_a_former_one_anywhere() {
-        let refused = Error::Timeout { sent: true };
-        for (answers, is_chosen, expected) in [
-            (vec![true, true], true, true),
-            (vec![true, false], true, false),
-            (vec![true, false], false, true),
-            (vec![false, false], false, false),
+    #[test]
+    fn a_right_that_does_not_fit_the_limits_is_not_asked() {
+        for (rights, namespaces, kinds, expected) in [
+            (Rights::View, 20, 70, [true, true, true]),
+            (Rights::Work, 20, 70, [true, true, true]),
+            (Rights::Full, 20, 70, [true, true, true]),
+            (Rights::Work, 21, 70, [false, false, true]),
+            (Rights::View, 21, 70, [false, false, false]),
+            (Rights::View, 1, 201, [true, true, false]),
+            (Rights::View, 0, 70, [false, false, false]),
         ] {
-            let judged = asked(true, is_chosen, async { Ok(answers) }).await;
-            assert_eq!(judged, Some(Ok(expected)));
+            let asked = super::rights(&granted(rights, namespaces), &vec![("", "pods"); kinds]);
+            let fits = fitting(asked).map(|right| right.is_some());
+            assert_eq!(fits, expected, "{rights:?} {namespaces} {kinds}");
         }
-        for is_chosen in [true, false] {
-            let failed = async { Err(refused.clone()) };
-            assert_eq!(
-                asked(true, is_chosen, failed).await,
-                Some(Err(refused.clone()))
-            );
-            assert_eq!(
-                asked(false, is_chosen, async { Ok(vec![true]) }).await,
-                None
-            );
+    }
+
+    #[test]
+    fn a_chosen_right_holds_everywhere_and_a_former_one_anywhere() {
+        let [former, ..] = super::rights(&granted(Rights::View, 3), &[]);
+        let [chosen, ..] = super::rights(&granted(Rights::Full, 3), &[]);
+        for (right, answers, expected) in [
+            (&former, vec![true, false, false, false], false),
+            (&former, vec![true, true, false, false], true),
+            (&former, vec![false, false, false, true], true),
+            (&chosen, vec![true, true, true], true),
+            (&chosen, vec![true, false, true], false),
+            (&chosen, vec![false, true, true], false),
+        ] {
+            assert_eq!(right.questions.len(), answers.len());
+            assert_eq!(right.holds(&answers), expected, "{answers:?}");
         }
     }
 
