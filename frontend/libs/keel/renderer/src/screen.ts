@@ -57,7 +57,10 @@ import {
   switchMap,
   type Observable,
 } from 'rxjs';
-import { KeelActionComponent } from './action/action.component';
+import { KeelActionComponent, routeAction } from './action/action.component';
+import { KeelFollowedActions, arrivalOf, type Arrival } from './action/arrival';
+import { successText } from './action/facts';
+import { labelKeyOf } from './action/runner';
 import { KEEL_SCREEN_DEPTH } from './depth';
 import { KEEL_WORKSPACE, TAB_PARAM } from './workspace';
 import { KeelFormScreenComponent } from './form/form-screen.component';
@@ -289,7 +292,9 @@ function nestedDepth(): number {
             <keel-action
               [descriptor]="descriptor()"
               [params]="typedParams()"
-              (done)="done.emit($event)"
+              [arrival]="arrival"
+              (done)="succeed($event)"
+              (skipped)="goAfter()"
               (closed)="closed.emit()"
             />
           }
@@ -367,6 +372,7 @@ export class KeelScreenComponent {
   private readonly router = inject(Router);
   private readonly navigation = inject(KeelNavigation);
   private readonly toasts = inject(PhxToastService);
+  private readonly followed = inject(KeelFollowedActions);
   private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
   private readonly location = inject(Location);
   private readonly depth = inject(KEEL_SCREEN_DEPTH);
@@ -562,6 +568,34 @@ export class KeelScreenComponent {
     }
   }
 
+  protected readonly arrival = (): Arrival =>
+    this.afterScreen() === null
+      ? 'run'
+      : arrivalOf(this.router, this.followed.running(this.func()));
+
+  protected succeed(envelope: Saved): void {
+    this.done.emit(envelope);
+    if (this.afterScreen() === null) {
+      return;
+    }
+    const descriptor = this.descriptor();
+    if (noticeOf(descriptor, envelope.data).length === 0) {
+      const action = routeAction(descriptor, {});
+      const label = this.i18n.t(labelKeyOf(descriptor, action));
+      this.toasts.success(successText(this.i18n, descriptor, action, label, envelope.data));
+    }
+    if (onceOf(descriptor, envelope.data).length === 0) {
+      this.goAfter();
+    }
+  }
+
+  protected goAfter(): void {
+    const screen = this.afterScreen();
+    if (screen !== null) {
+      void this.viewNavigation.replace({ screen, params: {} });
+    }
+  }
+
   protected readonly confirmDismiss = (): boolean | Promise<boolean> =>
     this.depth > 0 || !this.unsaved() || (this.workspace?.confirmDiscard?.() ?? true);
 
@@ -573,6 +607,10 @@ export class KeelScreenComponent {
     if (this.routed()) {
       this.viewNavigation.leave();
     }
+  }
+
+  private afterScreen(): string | null {
+    return this.routed() ? (this.descriptor().ui?.after?.function ?? null) : null;
   }
 
   private routed(): boolean {

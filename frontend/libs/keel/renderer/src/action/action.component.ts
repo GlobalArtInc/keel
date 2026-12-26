@@ -9,6 +9,7 @@ import {
   signal,
   untracked,
 } from '@angular/core';
+import { Router } from '@angular/router';
 import { KeelI18n } from '@globalart/keel/client';
 import { noticeOf, type Saved } from '@globalart/keel/forms';
 import type { Action, CallError, Descriptor } from '@globalart/keel/meta';
@@ -19,8 +20,10 @@ import {
   PhxLoaderComponent,
   PhxPanelComponent,
 } from '@globalart/phoenix-ui';
-import { DONE_KEY, RETRY_KEY, describeError } from '../messages';
+import { RETRY_KEY, describeError } from '../messages';
 import { KeelPropsComponent } from '../object/props.component';
+import type { Arrival } from './arrival';
+import { actionIdOf, passedFacts, successText } from './facts';
 import { KeelActionRunner, type ActionRequest } from './runner';
 
 export type ActionState =
@@ -31,7 +34,7 @@ export type ActionState =
 
 export function routeAction(descriptor: Descriptor, params: Record<string, unknown>): Action {
   return {
-    id: descriptor.name.slice(descriptor.name.lastIndexOf('.') + 1),
+    id: actionIdOf(descriptor.name),
     role: 'button',
     function: descriptor.name,
     params,
@@ -94,12 +97,15 @@ export function routeAction(descriptor: Descriptor, params: Record<string, unkno
 export class KeelActionComponent {
   readonly descriptor = input.required<Descriptor>();
   readonly params = input<Record<string, unknown>>({});
+  readonly arrival = input<() => Arrival>(() => 'run');
 
   readonly done = output<Saved>();
   readonly closed = output<void>();
+  readonly skipped = output<void>();
 
   private readonly runner = inject(KeelActionRunner);
   private readonly i18n = inject(KeelI18n);
+  private readonly router = inject(Router);
   private readonly held = signal<ActionState>({ phase: 'running' });
   private sequence = 0;
 
@@ -108,6 +114,8 @@ export class KeelActionComponent {
   protected readonly request = computed<ActionRequest>(() => ({
     descriptor: this.descriptor(),
     action: routeAction(this.descriptor(), this.params()),
+    facts: passedFacts(this.router, this.descriptor().name),
+    patient: true,
   }));
   protected readonly label = computed(() => this.runner.label(this.request()));
   protected readonly data = computed(() => {
@@ -120,13 +128,29 @@ export class KeelActionComponent {
     return state.phase === 'failed' ? describeError(this.i18n, state.error) : null;
   });
   protected readonly retryLabel = computed(() => this.i18n.t(RETRY_KEY));
-  protected readonly doneText = computed(() => this.i18n.t(DONE_KEY, { action: this.label() }));
+  protected readonly doneText = computed(() =>
+    successText(this.i18n, this.descriptor(), this.request().action, this.label(), this.data()),
+  );
 
   constructor() {
     effect(() => {
       this.request();
-      untracked(() => this.run());
+      untracked(() => this.arrive());
     });
+  }
+
+  private arrive(): void {
+    const arrival = this.arrival()();
+    if (arrival === 'run') {
+      this.run();
+      return;
+    }
+    this.sequence++;
+    if (arrival === 'wait') {
+      this.held.set({ phase: 'refused' });
+    } else {
+      this.skipped.emit();
+    }
   }
 
   run(): void {

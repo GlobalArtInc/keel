@@ -7471,6 +7471,14 @@
         "upToDate": "Up to date",
         "version": "Version"
       },
+      "confirm": {
+        "apply_known": "Update Keel from {running} to {available}?",
+        "rollback_known": "Return Keel from {running} to {previous}?"
+      },
+      "done": {
+        "apply": "Keel is updating to {to}",
+        "rollback": "Keel is going back to {to}"
+      },
       "error": {
         "channel": "The release channel at {url} could not be read: {reason}",
         "channel_insecure": "The channel address {url} in the update section is plain http; a release channel is read over https, and insecure_rehearsal_channel admits http for a rehearsal channel only",

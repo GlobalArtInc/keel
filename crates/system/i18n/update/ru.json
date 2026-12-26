@@ -47,6 +47,14 @@
       "upToDate": "Актуально",
       "version": "Версия"
     },
+    "confirm": {
+      "apply_known": "Обновить Keel с {running} до {available}?",
+      "rollback_known": "Вернуть Keel с {running} на {previous}?"
+    },
+    "done": {
+      "apply": "Keel обновляется до {to}",
+      "rollback": "Keel возвращается к {to}"
+    },
     "error": {
       "channel": "Канал выпусков по адресу {url} не прочитан: {reason}",
       "channel_insecure": "Адрес канала {url} в разделе update использует обычный http; канал выпусков читается по https, а insecure_rehearsal_channel допускает http только для пробного канала",

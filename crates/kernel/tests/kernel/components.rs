@@ -19,6 +19,7 @@ const EN: &str = r#"{
     "yard": {
         "brand": "Yard",
         "component": { "site": "Web server", "ftp": "FTP server", "mail": "Mail server" },
+        "func": "Function", "params": "Parameters",
         "list": { "title": "People" }, "edit": { "title": "Person" },
         "page": { "main": "Main" }, "site": { "sites": "Sites" },
         "person": { "sites": "Sites", "column": { "sites": "Sites" }, "action": { "drop": "Drop" }, "band": { "people": "People" } },
@@ -239,6 +240,7 @@ fn yard_init(r: &mut Registrar) -> Result<()> {
             .kind(Kind::Action)
             .level(Level::User)
             .unowned()
+            .ui(ActionScreen::new("yard.list.title").after("yard.site.list"))
             .handler(|call: Call<Relay>| async move {
                 let Relay { func, params } = call.params();
                 call.invoke(func, params.clone()).await
@@ -719,8 +721,15 @@ async fn a_field_and_a_column_of_a_component_leave_with_it_and_a_saved_form_keep
         listed["ui"]["actions"][0]["confirm"]["from"],
         "yard.site.preview"
     );
+    let relay = describe("yard.relay").await;
+    assert_eq!(
+        relay["ui"]["after"],
+        json!({ "function": "yard.site.list" })
+    );
 
     turn(&harness, site(true)).await.expect("turned off");
+    let relay = describe("yard.relay").await;
+    assert_eq!(relay["ui"], json!({ "title": "yard.list.title" }));
     let cut = describe("yard.person.edit").await;
     for part in ["params", "result"] {
         let properties = cut[part]["properties"].as_object().expect("properties");

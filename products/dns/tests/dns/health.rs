@@ -162,8 +162,8 @@ async fn a_primary_failing_for_ten_minutes_raises_a_problem() {
     assert_eq!(open(secondary, PRIMARY_FAILED).await, Vec::<Value>::new());
     assert_eq!(copy.primary_row("error_params").await, "");
 
-    copy.primary.zone(Who::A1, "broken.example").await;
     copy.site.fail_checks(true);
+    copy.primary.zone(Who::A1, "broken.example").await;
     copy.sync().await;
     run_poll(secondary).await;
     assert_eq!(

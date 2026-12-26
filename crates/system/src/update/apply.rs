@@ -15,7 +15,7 @@ use super::config::UpdateConfig;
 use super::follow::Follow;
 use super::history::{self, Run, RunKind};
 use super::status::{self, Blocker, Nothing, Site};
-use super::{APPLY, ROLLBACK, dump, request};
+use super::{APPLY, CHECK, ROLLBACK, dump, request};
 
 const CLASS: &str = "update";
 const ERROR_INLINE: &str = "update.error.inline";
@@ -55,7 +55,9 @@ pub(super) fn apply(pool: Pool) -> FunctionDef {
         .level(Level::Admin)
         .unowned()
         .class(CLASS)
-        .ui(ActionScreen::new("update.apply.title").result(ScreenResult::Task))
+        .ui(ActionScreen::new("update.apply.title")
+            .result(ScreenResult::Task)
+            .after(CHECK))
         .handler(move |call: Call<Nothing>| {
             let pool = pool.clone();
             async move { run(&call, &pool, RunKind::Apply).await }
@@ -68,7 +70,9 @@ pub(super) fn rollback(pool: Pool) -> FunctionDef {
         .level(Level::Admin)
         .unowned()
         .class(CLASS)
-        .ui(ActionScreen::new("update.rollback.title").result(ScreenResult::Task))
+        .ui(ActionScreen::new("update.rollback.title")
+            .result(ScreenResult::Task)
+            .after(CHECK))
         .handler(move |call: Call<Nothing>| {
             let pool = pool.clone();
             async move { run(&call, &pool, RunKind::Rollback).await }
@@ -356,7 +360,7 @@ mod tests {
             let descriptor = serde_json::to_value(def.descriptor().expect("compiles")).unwrap();
             assert_eq!(
                 descriptor["ui"],
-                json!({ "title": title, "result": "task" })
+                json!({ "title": title, "result": "task", "after": { "function": CHECK } })
             );
             assert_eq!(
                 descriptor["result"]["properties"]["kind"]["$ref"],
