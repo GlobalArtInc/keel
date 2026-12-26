@@ -906,7 +906,7 @@ without typing.
 Components that can be turned off: `containers` (everything except stacks and registries),
 `containers.stack` and `containers.registry`.
 
-The general menu has one item, Containers, which opens a menu of its own
+Containers is an area of the menu
 ([05-modules.md](05-modules.md)): Containers, Stacks, Images, Volumes and Networks, then below a
 line Registries and Servers. The menu has no switcher of the server while the lists do not take one
 as a parameter.

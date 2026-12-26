@@ -1071,7 +1071,9 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   the middle button open it in a browser tab, and an item keeps "Open in a new tab". A plain click
   does nothing when the area is open and the screen belongs to it. Otherwise it goes to the workspace
   tab of the area that was active last, a child such as the records of a zone included, as that tab
-  stands, and without one opens the first entry, with the value of the switcher. The highlighted entry
+  stands, and without one opens the first entry, with the value of the switcher. A tab counts as one of
+  the area when its function, or that of an earlier tab of its block, is in the menu of the area, so a
+  screen that was turned off is not returned to. The highlighted entry
   is that of the active function, else of the nearest earlier tab of the block. The sign, or the name
   in the header when there is no strip, is a link to `/`. On the home screen the sign has
   `aria-current="page"`, and the area whose menu is shown is marked by its background alone, without
