@@ -30,6 +30,7 @@ const ZONES = '/f/dns.zone.list';
 const PLAIN = '/f/demo.plain.get';
 const ONE = '01J8A0000000000000000000Z1';
 const TWO = '01J8A0000000000000000000Z2';
+const THREE = '01J8A0000000000000000000Z3';
 const PAUSE_PASSED_MS = 320;
 
 const MENU: BootMenuGroup[] = [
@@ -114,6 +115,14 @@ function answered(data: unknown): Envelope {
   return { ok: true, data, meta: { requestId: 'req-aside' } };
 }
 
+function zones(rows: [string, string][], total = rows.length): Envelope {
+  return answered({
+    data: rows.map(([id, name]) => ({ id, name, state: 'active', serial: 1 })),
+    total,
+    totals: null,
+  });
+}
+
 let harness: RouterTestingHarness;
 let client: KeelMockClient;
 
@@ -136,14 +145,10 @@ function configure(params: Record<string, string>, menu = MENU): void {
     },
     answers: {
       'demo.cluster.options': answered({ data: [{ value: 'c1', label: 'one' }], more: false }),
-      'dns.zone.list': answered({
-        data: [
-          { id: ONE, name: 'one.example', state: 'active', serial: 1 },
-          { id: TWO, name: 'two.example', state: 'active', serial: 1 },
-        ],
-        total: 2,
-        totals: null,
-      }),
+      'dns.zone.list': zones([
+        [ONE, 'one.example'],
+        [TWO, 'two.example'],
+      ]),
     },
   });
   TestBed.configureTestingModule({
@@ -286,6 +291,11 @@ function stubRows(
 async function attach(rows: KeelAsideRows): Promise<void> {
   seam().attach(rows);
   await settle();
+}
+
+function listRows(): HTMLElement[] {
+  const root = harness.fixture.nativeElement as HTMLElement;
+  return [...root.querySelectorAll<HTMLElement>('.under .body .row')];
 }
 
 async function press(selector: string): Promise<void> {
@@ -474,6 +484,90 @@ describe('a panel beside a list', () => {
     expect(url()).toBe(ZONES);
     expect(find('.layer')).toBeNull();
     expect(questions()).toBe(0);
+  });
+
+  it('asks once when a draft on a step of a panel opened by link is left', async () => {
+    await start();
+    const leaving = [
+      () => press('.close'),
+      () => press('.veil'),
+      async () => {
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await settle();
+      },
+    ];
+    for (const leave of leaving) {
+      await go(`${ZONES}?selected=${ONE}`);
+      await current().navigation.screen(object('child'));
+      await settle();
+      await type('draft');
+
+      await leave();
+      await answer(true);
+
+      expect(questions()).toBe(0);
+      expect(url()).toBe(ZONES);
+      expect(find('.layer')).toBeNull();
+    }
+  });
+
+  it('takes the list back to its page on Stay at its edge', async () => {
+    await start();
+    const first = zones(
+      [
+        [ONE, 'one.example'],
+        [TWO, 'two.example'],
+      ],
+      27,
+    );
+    client.answer('dns.zone.list', [first, zones([[THREE, 'three.example']], 27), first]);
+    await go(ZONES);
+    listRows()[1].click();
+    await settle();
+    await type('draft');
+
+    await press('.next');
+    expect(listRows()).toHaveLength(1);
+    await answer(false);
+    await settle();
+
+    expect(url()).toBe(`${ZONES}?selected=${TWO}`);
+    expect(listRows().map((row) => row.getAttribute('aria-current'))).toEqual([null, 'true']);
+    expect(element<HTMLButtonElement>('.next').disabled).toBe(false);
+    expect(element<HTMLInputElement>('.layer input').value).toBe('draft');
+    expect(client.callsOf('dns.zone.list')).toHaveLength(3);
+  });
+
+  it('takes the list back when the walk to another page is cut short', async () => {
+    await start();
+    await go(ZONES);
+    await open(TWO);
+    let page = 1;
+    let arrive = (): void => undefined;
+    await attach({
+      ...stubRows(),
+      has: () => page === 1,
+      beside: (_row, step) => {
+        if (step < 0) {
+          page = 1;
+          return Promise.resolve(TWO);
+        }
+        return new Promise((done) => {
+          arrive = () => {
+            page = 2;
+            done(THREE);
+          };
+        });
+      },
+    });
+
+    await press('.next');
+    await press('.close');
+    arrive();
+    await settle();
+
+    expect(page).toBe(1);
+    expect(url()).toBe(ZONES);
   });
 
   it('takes the focus into the panel and gives it back to the row', async () => {

@@ -629,6 +629,7 @@ export class KeelAsideComponent implements KeelAside {
       if (!gone || !entry.linked) {
         return gone;
       }
+      this.workspace?.agree?.();
     }
     return this.go(null, { replace: true, keepFragment: false });
   }
@@ -656,34 +657,52 @@ export class KeelAsideComponent implements KeelAside {
     }
     const token = {};
     this.pending.set(token);
-    let from = entry.row;
+    const held = (): boolean => this.pending() === token;
+    let reached = entry.row;
+    let hops = 0;
     let found: { row: string; target: ScreenTarget } | null = null;
-    while (found === null) {
-      const next = await rows.beside(from, step);
-      if (this.pending() !== token) {
-        return;
-      }
-      if (next === null || next === from) {
+    while (found === null && held()) {
+      const next = await rows.beside(reached, step);
+      if (next === null || next === reached) {
         break;
       }
+      reached = next;
+      hops += 1;
       const target = rows.target(next);
-      const fits = target !== null && (await this.stands(target.screen));
-      if (this.pending() !== token) {
-        return;
-      }
-      if (target !== null && fits) {
+      if (target !== null && (await this.stands(target.screen))) {
         found = { row: next, target };
       }
-      from = next;
     }
-    this.pending.set(null);
-    if (found === null) {
-      this.dry.update((dry) => new Set(dry).add(step));
-      return;
-    }
-    if (await this.consent()()) {
+    if (found !== null && held() && (await this.consent()()) && held()) {
       this.workspace?.agree?.();
       await this.open(found.row, found.target);
+      return;
+    }
+    if (found === null && held()) {
+      this.dry.update((dry) => new Set(dry).add(step));
+    }
+    if (this.rows() === rows && (this.entry()?.row ?? entry.row) === entry.row) {
+      await this.walkBack(rows, entry.row, reached, hops, step);
+    }
+    if (held()) {
+      this.pending.set(null);
+    }
+  }
+
+  private async walkBack(
+    rows: KeelAsideRows,
+    origin: string,
+    reached: string,
+    hops: number,
+    step: 1 | -1,
+  ): Promise<void> {
+    let from = reached;
+    for (let left = hops; left > 0 && !rows.has(origin, step); left -= 1) {
+      const next = await rows.beside(from, step === 1 ? -1 : 1);
+      if (next === null || next === from) {
+        return;
+      }
+      from = next;
     }
   }
 
