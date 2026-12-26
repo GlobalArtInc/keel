@@ -1492,7 +1492,10 @@
           "project": "Набор",
           "serverId": "Сервер",
           "status": "Состояние",
-          "updateTag": "Обновление"
+          "updateTag": "Обновление",
+          "readOnly": "Только чтение",
+          "target": "Путь внутри",
+          "value": "Значение"
         },
         "component": {
           "title": "Контейнеры"
@@ -1654,8 +1657,6 @@
         "restart.no": "Никогда",
         "restart.on-failure": "После сбоя",
         "secrets": "Секреты",
-        "secrets.name": "Имя",
-        "secrets.value": "Значение",
         "serverPort": "Порт на сервере",
         "status": {
           "created": "Создан",
@@ -1668,12 +1669,7 @@
           "violates": "Нарушает правила"
         },
         "variables": "Переменные",
-        "variables.name": "Имя",
-        "variables.value": "Значение",
         "volumes": "Тома",
-        "volumes.name": "Том",
-        "volumes.readOnly": "Только чтение",
-        "volumes.target": "Путь внутри",
         "log": {
           "broken": "Журнал оборвался: {reason}",
           "changed": "Контейнер заменён или удалён, журнал закрыт",
@@ -1754,7 +1750,8 @@
             "value": "Значение",
             "hidden": "Скрыто"
           }
-        }
+        },
+        "stays_down": "После перезагрузки сервера сам не запустится"
       },
       "denied": {
         "adopt_first": "Контейнер создан не в Keel. Сначала возьмите его под управление.",

@@ -1492,7 +1492,10 @@
           "project": "Stack",
           "serverId": "Server",
           "status": "State",
-          "updateTag": "Update"
+          "updateTag": "Update",
+          "readOnly": "Read-only",
+          "target": "Path inside",
+          "value": "Value"
         },
         "component": {
           "title": "Containers"
@@ -1654,8 +1657,6 @@
         "restart.no": "Never",
         "restart.on-failure": "After a failure",
         "secrets": "Secrets",
-        "secrets.name": "Name",
-        "secrets.value": "Value",
         "serverPort": "Port on the server",
         "status": {
           "created": "Created",
@@ -1668,12 +1669,7 @@
           "violates": "Breaks the policy"
         },
         "variables": "Variables",
-        "variables.name": "Name",
-        "variables.value": "Value",
         "volumes": "Volumes",
-        "volumes.name": "Volume",
-        "volumes.readOnly": "Read-only",
-        "volumes.target": "Path inside",
         "log": {
           "broken": "The log ended: {reason}",
           "changed": "The container was replaced or removed, the log is closed",
@@ -1754,7 +1750,8 @@
             "value": "Value",
             "hidden": "Hidden"
           }
-        }
+        },
+        "stays_down": "After a restart of the server it will not start by itself"
       },
       "denied": {
         "adopt_first": "The container was not created by Keel. Take it under management first.",
