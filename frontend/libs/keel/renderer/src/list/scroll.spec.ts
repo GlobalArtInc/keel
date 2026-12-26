@@ -131,8 +131,10 @@ function field(fixture: ComponentFixture<unknown>): HTMLInputElement {
   return input;
 }
 
-function press(target: Element, key: string): void {
-  target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+function press(target: Element, key: string, code = ''): void {
+  target.dispatchEvent(
+    new KeyboardEvent('keydown', { key, code, bubbles: true, cancelable: true }),
+  );
 }
 
 class StubAside extends KeelAside {
@@ -209,6 +211,10 @@ describe('a list read by scrolling', () => {
     open.remove();
 
     press(document.body, '/');
+    expect(document.activeElement).toBe(input);
+
+    input.blur();
+    press(document.body, '.', 'Slash');
     expect(document.activeElement).toBe(input);
 
     press(input, 'Escape');

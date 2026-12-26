@@ -2174,7 +2174,8 @@ export class KeelListComponent {
 
   private onSearchShortcut(event: KeyboardEvent): void {
     const modified = event.ctrlKey || event.metaKey || event.altKey;
-    if (event.key !== SEARCH_SHORTCUT || modified || event.defaultPrevented) {
+    const pressed = event.key === SEARCH_SHORTCUT || (event.code === 'Slash' && event.key === '.');
+    if (!pressed || modified || event.defaultPrevented) {
       return;
     }
     const bar = this.searchbar();
