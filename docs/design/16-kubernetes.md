@@ -142,7 +142,11 @@ description of the whole API, and the binary is limited in size.
   once.
 - The credential, a token or a client certificate with its key, is not printed, not copied, erased
   from memory and absent from errors and logs.
-- Names are checked as DNS-1123 names, and request addresses are built from encoded parts.
+- Names are checked as DNS-1123 names, and request addresses are built from encoded parts. An object
+  of any kind may have a wider name, such as `system:node`: 1 to 253 bytes without `/`, `%` and
+  control characters, and neither `.` nor `..`.
+- An object of any kind is deleted only with the `uid` that was shown, so a new object with the same
+  name stays. Reading, writing and deleting objects this way refuses Secrets before anything is sent.
 - What a cluster serves is read from `/apis` in one summed answer; a cluster that does not give it is
   asked group by group, for 20 seconds at most. Only resources with `get` and `list` are kept. A
   group that did not answer is named in `silent` and does not hinder the others; more than 1000
@@ -179,6 +183,23 @@ shown. Every reason is a key of what happened, and the same key with `.advice` s
 Every poll adds its share of CPU and memory to the mean of its five minutes, in the transaction that
 stores the rest. The history is kept for 31 days. `kube.cluster.load` answers it for an hour, a day,
 a week or 30 days as at most 120 means; a time without samples is an empty point, not a zero.
+
+**Lists of other kinds** are read as the table the cluster itself makes, with the metadata of each
+object and nothing else of it. Cells are found by the name of their column. Pages hold 500 objects; a
+page that is too large is asked for again by 50. The reader names the most rows it takes, and the
+answer says when there were more. An answer that is a list and no table gives names, namespaces and
+ages; a cluster that refuses tables (`406`) is asked for metadata alone. A list of Secrets is asked
+for without the fallback to whole objects, and a whole list is refused. A table has at most 32
+columns, a cell 512 characters and a row 4 KiB; control characters and those that turn the direction
+of text are taken out, and an array or an object in a cell is dropped. A row whose name cannot be
+part of an address is shown without a link and actions.
+
+A pod belongs to the workload a person knows: to the `Deployment` when its `ReplicaSet` ends with the
+`pod-template-hash` of the pod, and to the `CronJob` when the metadata of its `Job` says so. Jobs are
+read once, and only when a pod of the list has one; if they cannot be read, the pod shows its `Job`
+and the reason is returned beside the owners. Services are read whole, because their table has no
+target ports, and their pods are counted from `EndpointSlice`, one pod once. A service without a
+selector and an `ExternalName` have no such count, which is not the same as no pods.
 
 With the switch of section 3 on, Secrets are listed by metadata only and the value of one Secret is
 read by a separate call.

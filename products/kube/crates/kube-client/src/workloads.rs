@@ -2,19 +2,23 @@ use chrono::{SecondsFormat, Utc};
 use reqwest::Method;
 use serde_json::json;
 
-use crate::address::{Name, Namespace, Path, Resource, Scope};
-use crate::client::{Call, Client, FIELD_MANAGER, JSON, MERGE_PATCH, STRATEGIC_PATCH};
+use crate::address::{Name, Namespace, ObjectKind, ObjectName, Path, Resource, Scope};
+use crate::client::{Call, Client, FIELD_MANAGER, MERGE_PATCH, STRATEGIC_PATCH};
 use crate::error::Error;
 use crate::history::{NUMBER, REPLICA_SETS};
 use crate::model::{
     Entry, Event, Kind, Meta, Named, NamespaceEntry, Node, Pod, RUNNING, RawEvent, RawNode,
     RawPlace, RawPod, RawWorkload, RunningPods, Subject, Workload,
 };
+use crate::ownership::{Parent, PodOwners, RawRun, RunOwners};
+use crate::table::Row;
 
 pub(crate) const PODS: Resource = Resource::new("", "v1", "pods");
+const POD: ObjectKind = ObjectKind::new("", "v1", "pods", "Pod", true);
 const NAMESPACES: Resource = Resource::new("", "v1", "namespaces");
 const NODES: Resource = Resource::new("", "v1", "nodes");
 const EVENTS: Resource = Resource::new("", "v1", "events");
+const HOME: &str = "default";
 const RESTARTED: &str = "kubectl.kubernetes.io/restartedAt";
 const REVISION_LABEL: &str = "controller-revision-hash";
 const GENERATION_LABEL: &str = "pod-template-generation";
@@ -29,6 +33,17 @@ struct Newest<'w> {
 struct Runs {
     selector: String,
     uids: Vec<String>,
+}
+
+fn quoted(text: &str) -> String {
+    let mut quoted = String::with_capacity(text.len());
+    for sign in text.chars() {
+        if matches!(sign, '\\' | ',' | '=') {
+            quoted.push('\\');
+        }
+        quoted.push(sign);
+    }
+    quoted
 }
 
 fn newest_first(raw: Vec<RawEvent>) -> Vec<Event> {
@@ -221,6 +236,57 @@ impl Client {
         Ok(newest_first(raw))
     }
 
+    pub async fn object_events(
+        &self,
+        kind: &ObjectKind,
+        namespace: Option<&Namespace>,
+        name: &ObjectName,
+    ) -> Result<Vec<Event>, Error> {
+        let place = match namespace {
+            Some(namespace) => namespace.clone(),
+            None => Namespace::parse(HOME)?,
+        };
+        let fields = format!(
+            "involvedObject.kind={},involvedObject.name={}",
+            quoted(kind.kind()),
+            quoted(name.as_str())
+        );
+        let raw: Vec<RawEvent> = self
+            .wire
+            .list(&Scope::Named([place].into()), |namespace| {
+                Path::of(EVENTS, namespace).query("fieldSelector", fields.as_str())
+            })
+            .await?;
+        let mut events = newest_first(raw);
+        events.retain(|event| event.kind == kind.kind() && event.name == name.as_str());
+        Ok(events)
+    }
+
+    pub async fn pod_owners(&self, scope: &Scope, pods: &[Row]) -> PodOwners {
+        let mut runs = RunOwners::default();
+        let mut unread = None;
+        if pods
+            .iter()
+            .filter_map(|pod| pod.owner.as_ref())
+            .any(Parent::is_run)
+        {
+            let read = self
+                .wire
+                .list_metadata::<RawRun>(scope, |namespace| {
+                    Path::of(Kind::Job.resource(), namespace)
+                })
+                .await;
+            match read {
+                Ok(raw) => runs = RunOwners::read(raw),
+                Err(error) => unread = Some(error),
+            }
+        }
+        PodOwners {
+            owners: pods.iter().map(|pod| runs.owner(pod)).collect(),
+            unread,
+        }
+    }
+
     pub async fn recent_events(&self, scope: &Scope) -> Result<Vec<Event>, Error> {
         let raw: Vec<RawEvent> = self
             .wire
@@ -276,17 +342,6 @@ impl Client {
         name: &Name,
         uid: &str,
     ) -> Result<(), Error> {
-        if uid.is_empty() {
-            return Err(Error::invalid("uid", "the pod to delete is not named"));
-        }
-        let options = json!({
-            "apiVersion": "v1",
-            "kind": "DeleteOptions",
-            "preconditions": { "uid": uid },
-        });
-        let path = Path::of(PODS, Some(namespace)).name(name);
-        self.wire
-            .change(Call::new(Method::DELETE, "delete", path).json(JSON, &options)?)
-            .await
+        self.delete(&POD, Some(namespace), &name.into(), uid).await
     }
 }
