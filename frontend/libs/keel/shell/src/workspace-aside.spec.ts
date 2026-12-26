@@ -127,7 +127,12 @@ function configure(params: Record<string, string>, menu = MENU): void {
     descriptors: [{ ...list, ui: { ...list.ui, detail } } as Descriptor],
     catalogue: {
       lang: 'en',
-      messages: { keel: { shell: { unsaved: { text: 'one', text_many: '{count}' } } } },
+      messages: {
+        keel: {
+          aside: { opened: 'Opened: {name}' },
+          shell: { unsaved: { text: 'one', text_many: '{count}' } },
+        },
+      },
     },
     answers: {
       'demo.cluster.options': answered({ data: [{ value: 'c1', label: 'one' }], more: false }),
@@ -518,6 +523,23 @@ describe('a panel beside a list', () => {
 
     await escape(element('.close'));
     expect(url()).toBe(ZONES);
+  });
+
+  it('names the panel by what it shows and says it once it is there', async () => {
+    await start();
+    await go(ZONES);
+    expect(element('.said').textContent).toBe('');
+    await open(ONE);
+    const kind = element('.panel').getAttribute('aria-label');
+    expect(element('.said').textContent).toBe(`Opened: ${kind}`);
+
+    await current().navigation.object(object('child'), 'edge-1');
+    await settle();
+    expect(element('.panel').getAttribute('aria-label')).toBe(`edge-1, ${kind}`);
+    expect(element('.said').textContent).toBe(`Opened: edge-1, ${kind}`);
+
+    await press('.close');
+    expect(element('.said').textContent).toBe('');
   });
 
   it('turns to another row after the pause and builds only the last one', async () => {

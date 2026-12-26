@@ -138,7 +138,7 @@ function isSettled(event: RouterEvent): boolean {
           class="panel"
           tabindex="-1"
           role="region"
-          [attr.aria-label]="labels().region"
+          [attr.aria-label]="region()"
           [style.width.px]="full() ? null : width.size()"
         >
           @if (!full() && width.size() !== null) {
@@ -236,6 +236,7 @@ function isSettled(event: RouterEvent): boolean {
         </section>
       </div>
     }
+    <p class="said" role="status">{{ said() }}</p>
   `,
   styles: `
     :host,
@@ -243,6 +244,15 @@ function isSettled(event: RouterEvent): boolean {
       display: flex;
       flex-direction: column;
       min-height: 0;
+    }
+    .said {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      margin: 0;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
     }
     .layer {
       position: fixed;
@@ -431,8 +441,14 @@ export class KeelAsideComponent implements KeelAside {
     previous: this.canMove(-1),
     next: this.canMove(1),
   }));
+  protected readonly region = computed(() => {
+    const known = [this.entry()?.label, this.title()].filter((part): part is string => !!part);
+    return known.length === 0 ? this.i18n.t('keel.aside.region') : [...new Set(known)].join(', ');
+  });
+  protected readonly said = computed(() =>
+    this.title() === null ? '' : this.i18n.t('keel.aside.opened', { name: this.region() }),
+  );
   protected readonly labels = computed(() => ({
-    region: this.i18n.t('keel.aside.region'),
     back: this.i18n.t('keel.aside.back'),
     previous: this.i18n.t('keel.aside.previous'),
     next: this.i18n.t('keel.aside.next'),
