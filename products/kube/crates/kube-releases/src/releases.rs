@@ -82,7 +82,11 @@ impl ListSource for Releases {
         };
         let mut notes = poll::notes(call).await?;
         let is_narrowed = !query.search.trim().is_empty() || !query.filters.is_empty();
-        let keeps_table = page.total > 0 || hidden > 0 || is_narrowed || notes.is_empty();
+        let keeps_table = page.total > 0
+            || hidden > 0
+            || is_narrowed
+            || showing.names().is_some()
+            || notes.is_empty();
         let Some(chosen) = cluster else {
             return Ok(page.notes(notes));
         };

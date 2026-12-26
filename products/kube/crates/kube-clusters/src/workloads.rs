@@ -203,9 +203,9 @@ impl ListSource for Workloads {
             let is_empty = shown.total == 0 && is_plain;
             let named = cluster.as_deref().filter(|_| showing.names().is_some());
             match named {
-                Some(cluster) => snapshot::one(call.db(), cluster)
-                    .await?
-                    .and_then(|row| row.told(&showing, is_empty, texts.as_ref(), lang)),
+                Some(cluster) => snapshot::one(call.db(), cluster).await?.and_then(|row| {
+                    row.told_of_workloads(&showing, is_empty, texts.as_ref(), lang)
+                }),
                 None => None,
             }
         };

@@ -371,12 +371,18 @@ to 50 names divided by commas. The value comes from an address, so an empty name
 that is not one and a value without `scope.cluster` are refused as errors of the field. The showing
 only narrows what is read, which only narrows the rights: a name outside either is not asked for,
 and when none is left the list says so as it does for a filter. Under the list stands how many of
-the namespaces that are read are shown, and an empty one says where nothing is. A name that is gone
-from the cluster stays in the choice. The Namespace filter is offered only where no cluster is
-chosen; the functions still take it and show what both of them name. Kinds without a namespace are
-not touched: the sections that have no other kind do not take the parameter, and in a section of
-several kinds they stay in sight. An event is shown when both the namespace it lies in and the one
-of its object are chosen, so an event about a node is seen with `default`.
+the chosen namespaces it could read, and of how many only when each of those is known to exist: when
+Keel reads given names and the last poll found them all. Otherwise a chosen name could be one the
+cluster does not have, and the number stands alone. What a list could read is not the same for all
+of them: Secrets and releases are read only where the account is given them. An empty list says
+where nothing is only when all the chosen namespaces were read; the lists of stored workloads look
+for that at the last poll that got an answer (`workloads_read`). The choice narrows a list as a
+search does, so an unread list of releases keeps its table and its note. A name that is gone from
+the cluster stays in the choice. The Namespace filter is offered only where no cluster is chosen;
+the functions still take it and show what both of them name. Kinds without a namespace are not
+touched: the sections that have no other kind do not take the parameter, and in a section of several
+kinds they stay in sight. An event is shown when both the namespace it lies in and the one of its
+object are chosen, so an event about a node is seen with `default`.
 
 The search looks through the whole snapshot, not the page, and only among the rows of the namespaces
 chosen in the menu: at the name, the namespace, the columns of text, the kind in a section of
@@ -542,10 +548,14 @@ The overviews of a cluster, of Flux and of autoscaling take `namespaces`, the sa
 `scope.namespaces` of a list (`showing.rs`), and refuse a crooked value the same way. The answer has
 `namespaces`: how many of the chosen ones are read (`shown`, null without a choice), how many are
 read at all and how many there are. Without a choice the counts leave `kube-*` out, but the problems
-there are shown in full: the workloads with a problem, the failures of Flux, the troubled
-autoscalers and the pending pods. With a choice the problems keep to it too, and `elsewhere` says
-how many more there are in the other namespaces Keel reads; the pending pods have an `elsewhere` of
-their own. A page that narrows says so on its cards.
+there are shown in full: the workloads with a problem, the events of the type `Warning`, the
+failures of Flux, the troubled autoscalers and the pending pods. Otherwise a fallen etcd or
+kube-apiserver would be seen nowhere. The other events of `kube-*` are left out. `failed` of the
+Flux page counts the failures by the rule of their list, so it can be more than the counts of the
+kinds together. With a choice the problems keep to it too, and `elsewhere` says how many more there
+are in the other namespaces Keel reads; the pending pods have an `elsewhere` of their own. A page
+that narrows says so on its cards, and a card without problems speaks only of the chosen namespaces
+while there are some elsewhere.
 
 Nodes, their load, the number of pods on each of them, the certificate and the rights of Keel do
 not depend on the choice, and neither do the problems of nodes. The number of running pods does, so

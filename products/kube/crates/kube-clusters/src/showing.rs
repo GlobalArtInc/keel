@@ -64,7 +64,7 @@ impl Showing {
         )
     }
 
-    pub(crate) fn names(&self) -> Option<&BTreeSet<Namespace>> {
+    pub fn names(&self) -> Option<&BTreeSet<Namespace>> {
         match self {
             Self::Ordinary | Self::Everything => None,
             Self::Named(names) => Some(names),
@@ -94,25 +94,25 @@ impl Showing {
         }
     }
 
-    fn read_of(&self, row: &cluster::Model) -> Option<usize> {
+    fn count_in(&self, readable: &Scope) -> Option<usize> {
         let names = self.names()?;
-        let reading = Granted::stored(row).ok()?.reading();
-        Some(names.iter().filter(|name| reading.covers(name)).count())
+        Some(names.iter().filter(|name| readable.covers(name)).count())
     }
 
     pub(crate) fn told(
         &self,
         row: &cluster::Model,
+        readable: &Scope,
         is_empty: bool,
         texts: &dyn Texts,
         lang: &str,
     ) -> Option<String> {
         let names = self.names()?;
-        let count = self.read_of(row)?;
+        let count = self.count_in(readable)?;
         if is_empty && count == names.len() {
             return Some(nothing(names, texts, lang));
         }
-        let (key, params) = match row.namespaces_read {
+        let (key, params) = match existing(row, readable) {
             Some(total) => (COUNT_OF, json!({ "count": count, "total": total })),
             None => (COUNT, json!({ "count": count })),
         };
@@ -132,10 +132,23 @@ pub(crate) struct NamespacesView {
 impl NamespacesView {
     pub(crate) fn of(row: &cluster::Model, showing: &Showing) -> Self {
         Self {
-            shown: showing.read_of(row),
+            shown: Granted::stored(row)
+                .ok()
+                .and_then(|granted| showing.count_in(&granted.reading())),
             read: row.namespaces_read,
             total: row.namespaces_total,
         }
+    }
+}
+
+fn existing(row: &cluster::Model, readable: &Scope) -> Option<usize> {
+    let Scope::Named(named) = Granted::stored(row).ok()?.reading() else {
+        return None;
+    };
+    let found = usize::try_from(row.namespaces_read?).ok()?;
+    match readable {
+        Scope::Named(names) if found == named.len() => Some(names.len()),
+        Scope::All | Scope::Named(_) | Scope::Except(_) => None,
     }
 }
 

@@ -11,7 +11,13 @@ import {
 import { OBJECT_GET, type Refusal } from '../object/object';
 import { callErrorOf } from './call';
 import { Reader } from './reader';
-import { elsewhereText, overviewParams, shownText, type NamespacesShown } from './showing';
+import {
+  elsewhereText,
+  noneText,
+  overviewParams,
+  shownText,
+  type NamespacesShown,
+} from './showing';
 
 export const OVERVIEW_MASKS: readonly string[] = ['kube.object.*', 'kube.cluster.*'];
 
@@ -90,6 +96,10 @@ export class OverviewSource<T extends OverviewAnswer> {
 
   others(count = 0): string | null {
     return elsewhereText(count, this.translate);
+  }
+
+  none(usual: string, elsewhere = 0): string {
+    return noneText(elsewhere, usual, this.translate);
   }
 
   openObject(id: string): void {

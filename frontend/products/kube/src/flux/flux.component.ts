@@ -40,12 +40,12 @@ const NOTES: readonly (readonly [FluxNote, CountNote['tone']])[] = [
               [linked]="source.linked()"
               (opened)="source.openObject($event)"
             />
-            @if (failedTotal() > page.failures.length) {
-              <p class="shown">{{ shownText(page.failures.length, failedTotal()) }}</p>
+            @if (page.failed > page.failures.length) {
+              <p class="shown">{{ shownText(page.failures.length, page.failed) }}</p>
             }
           } @else {
             @if (!lacking().any) {
-              <p class="good">{{ t(keys.noFailures) }}</p>
+              <p class="good">{{ source.none(keys.noFailures, page.elsewhere) }}</p>
             }
           }
           @if (elsewhere(); as text) {
@@ -158,11 +158,12 @@ export class KubeFluxComponent {
     const unread = (page?.unread ?? []).map((part) => this.kindLabel(part));
     return { denied, unread, any: denied.length + unread.length > 0 };
   });
-  protected readonly failedTotal = computed(() => this.total('failed'));
   protected readonly elsewhere = computed(() =>
     this.source.others(this.source.content()?.elsewhere),
   );
-  protected readonly suspendedTotal = computed(() => this.total('suspended'));
+  protected readonly suspendedTotal = computed(() =>
+    (this.source.content()?.counts ?? []).reduce((sum, count) => sum + count.suspended, 0),
+  );
 
   protected t(key: string): string {
     return this.i18n.t(key);
@@ -177,10 +178,6 @@ export class KubeFluxComponent {
 
   private number(value: number): string {
     return new Intl.NumberFormat(this.dates.locale()).format(value);
-  }
-
-  private total(note: FluxNote): number {
-    return (this.source.content()?.counts ?? []).reduce((sum, count) => sum + count[note], 0);
   }
 
   private kindLabel(kind: string): string {

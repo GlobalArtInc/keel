@@ -136,6 +136,8 @@ describe('the overview of autoscaling', () => {
     expect(text('.attention .narrowed')).toBe('1 namespace');
     expect(text('.attention .elsewhere')).toBe('2 more in other namespaces');
     expect(text('.pending .elsewhere')).toBe('1 more in other namespaces');
+    expect(text('.attention .good')).toBe('No problems in the chosen namespaces');
+    expect(text('.pending .good')).toBe('No problems in the chosen namespaces');
   });
 
   it('offers only what the panel has', async () => {
@@ -256,6 +258,10 @@ describe('the overview of Flux', () => {
     expect(text('.failures .narrowed')).toBe('3 namespaces');
     expect(text('.latest .narrowed')).toBe('3 namespaces');
     expect(text('.failures .elsewhere')).toBe('2 more in other namespaces');
+    TestBed.resetTestingModule();
+
+    const none = await fluxOverview(ok({ ...flux.HEALTHY, elsewhere: 2 }));
+    expect(none.text('.failures .good')).toBe('No problems in the chosen namespaces');
   });
 
   it('tells good news in one line', async () => {
@@ -302,6 +308,12 @@ describe('the overview of Flux', () => {
     const { text } = await fluxOverview(ok(flux.HUGE));
 
     expect(text('.failures .shown')).toBe('Shown: 2 of 144,633');
+  });
+
+  it('counts the failures it lists, with those the tiles leave out', async () => {
+    const { text } = await fluxOverview(ok({ ...flux.FULL, failed: 60 }));
+
+    expect(text('.failures .shown')).toBe('Shown: 2 of 60');
   });
 
   it('shows the refusal instead of the page', async () => {

@@ -1044,7 +1044,12 @@ impl ListSource for Objects {
         };
         let texts = call.require::<dyn Texts>()?;
         let lang = call.principal().lang.as_str();
-        let shown = |is_empty| showing.told(gate.row(), is_empty, texts.as_ref(), lang);
+        let placed = entries(self.section.kinds).find(|entry| entry.namespaced);
+        let readable = placed.and_then(|entry| gate.within(entry).ok());
+        let shown = |is_empty| {
+            let readable = readable.as_ref()?;
+            showing.told(gate.row(), readable, is_empty, texts.as_ref(), lang)
+        };
         let Some(picked) = picked else {
             return Ok(Page::new(Vec::new(), 0).notes(shown(false)));
         };

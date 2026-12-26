@@ -792,9 +792,13 @@ async fn recent(sight: Sight<'_>) -> Vec<Result<Vec<Event>, Error>> {
                 events.retain(|event| {
                     let named = event.namespace.as_deref().map(Namespace::parse);
                     let namespace = named.and_then(Result::ok);
-                    let is_shown = namespace
-                        .as_ref()
-                        .is_none_or(|namespace| showing.shows(namespace.as_str()));
+                    let is_shown = if event.warning {
+                        showing.shows_problem(namespace.as_ref())
+                    } else {
+                        namespace
+                            .as_ref()
+                            .is_none_or(|namespace| showing.shows(namespace.as_str()))
+                    };
                     is_shown
                         && is_open(
                             event.is_about_a_secret(),

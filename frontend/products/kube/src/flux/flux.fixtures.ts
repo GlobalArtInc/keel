@@ -59,6 +59,7 @@ export const FULL: FluxPage = {
       since: null,
     },
   ],
+  failed: 2,
   suspended: [
     {
       kind: 'Kustomization',
@@ -100,6 +101,7 @@ export const HEALTHY: FluxPage = {
     suspended: 0,
   })),
   failures: [],
+  failed: 0,
   suspended: [],
 };
 
@@ -112,6 +114,7 @@ export const NARROWED: FluxPage = {
 export const PARTIAL: FluxPage = {
   ...FULL,
   failures: [],
+  failed: 0,
   suspended: [],
   latest: [],
   denied: ['HelmChart'],
@@ -141,6 +144,7 @@ export const HUGE: FluxPage = {
     progressing: 9_004,
     suspended: 1_100,
   })),
+  failed: 144_633,
   failures: FULL.failures.map((row) => ({
     ...row,
     name: `${LONG_NAME}-${row.name}`,

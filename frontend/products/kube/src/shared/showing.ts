@@ -8,6 +8,7 @@ const KEYS = {
   pods: `${VIEW}.pods`,
   podsInOne: `${VIEW}.podsInOne`,
   elsewhere: `${VIEW}.elsewhere`,
+  none: `${VIEW}.none`,
 } as const;
 
 export interface NamespacesShown {
@@ -45,6 +46,10 @@ export function podsShownText(
     return null;
   }
   return shown === 1 ? t(KEYS.podsInOne, { running }) : t(KEYS.pods, { running, count: shown });
+}
+
+export function noneText(elsewhere: number, usual: string, t: Translate): string {
+  return t(elsewhere > 0 ? KEYS.none : usual);
 }
 
 export function elsewhereText(count: number, t: Translate): string | null {

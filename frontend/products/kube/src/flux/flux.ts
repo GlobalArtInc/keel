@@ -50,6 +50,7 @@ export interface FluxChange extends OverviewEntry {
 export interface FluxPage extends OverviewAnswer {
   counts: FluxCount[];
   failures: FluxFailure[];
+  failed: number;
   suspended: OverviewEntry[];
   latest: FluxChange[];
   appliedUnknown: boolean;

@@ -153,6 +153,12 @@ describe('the page of a cluster', () => {
     expect(text('[data-row="pods"]')).toBe('12 in 3 namespaces');
   });
 
+  it('claims no good news for the namespaces that are not chosen', async () => {
+    const { text } = await render({ ...NARROWED, problems: [] });
+
+    expect(text('.problems .none')).toBe('No problems in the chosen namespaces');
+  });
+
   it('shows the cluster, its problems and what Keel may do', async () => {
     const { find, text, element, screen } = await render(FULL);
 

@@ -61,6 +61,7 @@ struct Shown {
     namespaces: NamespacesView,
     counts: Vec<CountView>,
     failures: Vec<FailureView>,
+    failed: usize,
     elsewhere: usize,
     suspended: Vec<SuspendedView>,
     latest: Vec<LatestView>,
@@ -562,6 +563,7 @@ impl Shown {
             namespaces: NamespacesView::of(row, showing),
             counts: Vec::new(),
             failures: Vec::new(),
+            failed: 0,
             elsewhere: 0,
             suspended: Vec::new(),
             latest: Vec::new(),
@@ -577,11 +579,15 @@ impl Shown {
             .into_iter()
             .filter_map(|family| CountView::of(family, &counted, showing))
             .collect();
-        self.elsewhere = counted
-            .iter()
-            .filter(|line| !showing.shows_problem(line.namespace.as_ref()))
-            .map(|line| number(line, FAILED_PLACE))
-            .sum();
+        let failed = |is_shown: bool| {
+            counted
+                .iter()
+                .filter(|line| showing.shows_problem(line.namespace.as_ref()) == is_shown)
+                .map(|line| number(line, FAILED_PLACE))
+                .sum::<usize>()
+        };
+        self.failed = failed(true);
+        self.elsewhere = failed(false);
         self.applied_unknown = counted
             .iter()
             .filter(|line| is_shown(line, showing))

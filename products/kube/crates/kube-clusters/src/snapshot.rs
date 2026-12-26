@@ -41,7 +41,23 @@ impl Snapshot {
         texts: &dyn Texts,
         lang: &str,
     ) -> Option<String> {
-        showing.told(&self.0, is_empty, texts, lang)
+        showing.told(&self.0, &self.reading()?, is_empty, texts, lang)
+    }
+
+    pub(crate) fn told_of_workloads(
+        &self,
+        showing: &Showing,
+        is_empty: bool,
+        texts: &dyn Texts,
+        lang: &str,
+    ) -> Option<String> {
+        let reading = Granted::stored(&self.0).ok()?.reading();
+        let is_known = is_empty
+            && counted(&self.0, reading.clone()).is_some_and(|read| {
+                let mut names = showing.names().into_iter().flatten();
+                names.all(|name| read.covers(name))
+            });
+        showing.told(&self.0, &reading, is_known, texts, lang)
     }
 
     pub async fn holds<C: ConnectionTrait>(&self, tx: &C) -> Result<bool> {

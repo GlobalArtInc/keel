@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import { KeelDates, KeelI18n } from '@globalart/keel/client';
 import { PhxIconComponent } from '@globalart/phoenix-ui';
+import { noneText } from '../shared/showing';
 import { moment } from '../shared/time';
 import { KEYS, type ProblemView } from './cluster';
 
@@ -89,6 +90,7 @@ export interface ProblemRow {
 export class KubeProblemsComponent {
   readonly problems = input.required<readonly ProblemView[]>();
   readonly silent = input(false);
+  readonly elsewhere = input(0);
   readonly linked = input(false);
 
   readonly opened = output<string>();
@@ -96,9 +98,10 @@ export class KubeProblemsComponent {
   private readonly i18n = inject(KeelI18n);
   private readonly dates = inject(KeelDates);
 
-  protected readonly emptyText = computed(() =>
-    this.i18n.t(this.silent() ? KEYS.noProblemsSeen : KEYS.noProblems),
-  );
+  protected readonly emptyText = computed(() => {
+    const usual = this.silent() ? KEYS.noProblemsSeen : KEYS.noProblems;
+    return noneText(this.elsewhere(), usual, (key) => this.i18n.t(key));
+  });
   protected readonly rows = computed<ProblemRow[]>(() =>
     this.problems().map((problem) => {
       const advice = `${problem.reason}.advice`;

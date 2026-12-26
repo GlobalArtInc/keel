@@ -51,7 +51,7 @@ const NOTES: readonly (readonly [AutoscalerState, CountNote['tone']])[] = [
             />
           } @else {
             @if (!lacking().any) {
-              <p class="good">{{ t(keys.nothing) }}</p>
+              <p class="good">{{ source.none(keys.nothing, page.elsewhere) }}</p>
             }
           }
           @if (elsewhere(); as text) {
@@ -85,7 +85,7 @@ const NOTES: readonly (readonly [AutoscalerState, CountNote['tone']])[] = [
             }
           } @else {
             @if (!podsMissing()) {
-              <p class="good">{{ t(keys.noPending) }}</p>
+              <p class="good">{{ source.none(keys.noPending, page.pending.elsewhere) }}</p>
             }
           }
           @if (pendingElsewhere(); as text) {

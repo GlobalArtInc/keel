@@ -213,6 +213,7 @@ type Acting = 'recheck' | 'disconnect';
                 <keel-kube-problems
                   [problems]="page.problems"
                   [silent]="!!page.silent"
+                  [elsewhere]="page.elsewhere"
                   [linked]="can(workloadGet)"
                   (opened)="openWorkload($event)"
                 />
