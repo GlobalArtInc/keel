@@ -198,6 +198,7 @@ pub(crate) fn list() -> FunctionDef {
         .access(Level::Admin, READ)
         .unowned()
         .ui(List::new("kube.chart.repository.list.title")
+            .continuous()
             .scope([CLUSTER_PARAM])
             .search(["name", "url"])
             .column(

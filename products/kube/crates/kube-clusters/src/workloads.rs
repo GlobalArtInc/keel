@@ -279,6 +279,7 @@ fn listed(name: &'static str, entity: &'static str, kind: Option<&'static str>) 
     let scales = restarts && kind != Some(DAEMON_SET);
     let mixed = kind.is_none().then_some("kind");
     let mut screen = List::new(&format!("{name}.title"))
+        .continuous()
         .scope([CLUSTER_PARAM, NAMESPACES_PARAM])
         .search(
             ["name", "namespace", "image", "status"]

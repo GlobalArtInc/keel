@@ -93,6 +93,7 @@ pub(crate) fn list() -> FunctionDef {
         .access(Level::Admin, READ)
         .unowned()
         .ui(List::new("kube.cluster.list.title")
+            .continuous()
             .search(["name", "server"])
             .column(
                 Column::new("name", ColumnType::Link)

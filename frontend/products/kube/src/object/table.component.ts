@@ -70,6 +70,14 @@ import type { Opening } from './object';
     .mono {
       font-family: var(--phx-font-mono);
     }
+    .state {
+      display: inline-flex;
+      align-items: baseline;
+      overflow-wrap: normal;
+    }
+    .state::before {
+      flex: none;
+    }
     span[tabindex]:focus-visible {
       outline: var(--phx-focus-ring);
     }

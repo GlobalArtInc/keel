@@ -123,6 +123,23 @@ async fn a_row_of_every_section_opens_beside_the_list_what_its_name_leads_to() {
 }
 
 #[tokio::test]
+async fn every_list_is_read_by_scrolling() {
+    let harness = seeded().await;
+    let mut seen = 0;
+    for function in harness.registry().functions() {
+        let descriptor = function.descriptor();
+        let name = function.name();
+        if !name.starts_with("kube.") || descriptor.kind != Kind::List {
+            continue;
+        }
+        assert_eq!(json!(descriptor)["ui"]["paging"], json!("scroll"), "{name}");
+        seen += 1;
+    }
+    assert!(seen > 50, "{seen}");
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_list_of_one_kind_holds_its_workloads_in_one_cluster_and_the_actions_they_take() {
     let harness = seeded().await;
     execute(

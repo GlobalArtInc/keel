@@ -307,6 +307,7 @@
     },
     "invalidate_on": [
       "kube.chart.*"
-    ]
+    ],
+    "paging": "scroll"
   }
 }

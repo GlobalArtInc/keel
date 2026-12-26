@@ -347,8 +347,12 @@ autoscaler) loses the login, the query and the fragment of every address `scheme
 address that cannot be read is replaced with `…`. A connection string without a scheme is not
 recognised.
 
-The panel keeps such a list for a moment instead of asking the cluster for every page, search and
-sort. The key of a snapshot is the cluster, a digest of its stored connection and rights, the
+Every list of the product is read by scrolling, without page numbers (`List::continuous()` in
+[02-functions.md](02-functions.md)). One call gives at most 1000 rows; past that the foot of the list
+asks to narrow the search.
+
+The panel keeps such a table for a moment instead of asking the cluster for every portion, search
+and sort. The key of a snapshot is the cluster, a digest of its stored connection and rights, the
 section, and the kinds and namespaces that are read, so a change of the cluster takes effect with
 the next call. Viewers of one key share one load, two at once for a cluster and eight in all; it
 runs on its own and goes on when they leave, but one that nobody waits for any more when its turn
@@ -388,17 +392,17 @@ touched: the sections that have no other kind do not take the parameter, and in 
 kinds they stay in sight. An event is shown when both the namespace it lies in and the one of its
 object are chosen, so an event about a node is seen with `default`.
 
-The search looks through the whole snapshot, not the page, and only among the rows of the namespaces
-chosen in the menu: at the name, the namespace, the columns of text, the kind in a section of
-several kinds and the state. A state is found by the word its column shows, in the language of the
-caller, by the value a filter takes, such as `terminating`, and a pod also by the reason the cluster
-printed, such as `CrashLoopBackOff` or `Pending`. The words come from the dictionary of the column
-at the moment of the search (`Search` in `object_list.rs`). A snapshot serves people of different
-languages and holds no words. The lists of workloads and of releases are searched in the database by
-the same rule (`search.rs`): the words are looked up first, and the query asks for the states they
-belong to. The text beside or in place of the word is searched as it is shown: `1 of 3` of a
-workload, `3 pods` of a Service. Case does not matter, and in words and texts `ё` and `е` are one
-letter; the names and the values of stored rows are compared as they are.
+The search looks through the whole snapshot, not only the loaded rows, and only among the rows of
+the namespaces chosen in the menu: at the name, the namespace, the columns of text, the kind in a
+section of several kinds and the state. A state is found by the word its column shows, in the
+language of the caller, by the value a filter takes, such as `terminating`, and a pod also by the
+reason the cluster printed, such as `CrashLoopBackOff` or `Pending`. The words come from the
+dictionary of the column at the moment of the search (`Search` in `object_list.rs`). A snapshot
+serves people of different languages and holds no words. The lists of workloads and of releases are
+searched in the database by the same rule (`search.rs`): the words are looked up first, and the
+query asks for the states they belong to. The text beside or in place of the word is searched as it
+is shown: `1 of 3` of a workload, `3 pods` of a Service. Case does not matter, and in words and
+texts `ё` and `е` are one letter; the names and the values of stored rows are compared as they are.
 
 The name in every section is a link to the page of the row, and in Events the object is; a row that
 has no address shows the text alone, and so does an event about an object without a namespace that
@@ -777,10 +781,10 @@ the former mark stays. It also stays when the account sees only some namespaces 
 `HelmRelease` may stand in another one, so its absence proves nothing. A cluster whose stored kinds
 hold no `HelmRelease` is not asked for them.
 
-The column `New version` has a yellow dot beside a newer version and a green one beside the newest. The
-line under the list counts the releases with a newer version over all its pages, as far as the search
-and the filters go, and says what a dash means. Both need `kube.chart.read` and a token that reaches
-`kube.chart.list`; without them the column is empty and the line is not there.
+The column `New version` has a yellow dot beside a newer version and a green one beside the newest.
+The line under the list counts the releases with a newer version among all its rows, loaded or not,
+as far as the search and the filters go, and says what a dash means. Both need `kube.chart.read` and
+a token that reaches `kube.chart.list`; without them the column is empty and the line is not there.
 
 ### Chart repositories
 

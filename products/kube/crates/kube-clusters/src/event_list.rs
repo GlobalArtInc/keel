@@ -141,6 +141,7 @@ impl Own for Events {
 
     fn function(&self, section: &'static Section, reader: Reader) -> FunctionDef {
         let mut screen = List::new("kube.event.list.title")
+            .continuous()
             .scope([CLUSTER_PARAM, NAMESPACES_PARAM])
             .search(self.search().iter().copied());
         for own in section.columns {
