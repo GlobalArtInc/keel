@@ -27,7 +27,7 @@ pub static MANIFEST: ProductManifest = ProductManifest {
         id: "demo",
         label: "menu.demo",
         icon: "book-open",
-        order: 10,
+        order: 90,
     }],
     levels: LevelLabels {
         labels: &[],
