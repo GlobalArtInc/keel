@@ -65,10 +65,10 @@ import { KubeNamespacesComponent } from './namespaces.component';
                   {{ t(keys.count, { read: counted.read, total: counted.total }) }}
                 </span>
                 @if (counted.rest > 0) {
-                  <span class="removed">{{ t(keys.removed, { rest: counted.rest }) }}</span>
+                  &ngsp;<span class="removed">{{ t(keys.removed, { rest: counted.rest }) }}</span>
                 }
               }
-              <span class="rights">{{ t(keys.rights) }}</span>
+              &ngsp;<span class="rights">{{ t(keys.rights) }}</span>
             </p>
           }
         </div>

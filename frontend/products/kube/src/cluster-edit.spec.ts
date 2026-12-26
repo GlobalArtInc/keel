@@ -248,8 +248,8 @@ describe('the screen that edits a cluster', () => {
 
     screen.readNames.setValue(['data']);
     await settle(fixture);
-    expect(element.querySelector('[data-field="reads"] .summary')?.textContent).toContain(
-      'kube.cluster.reads.removed',
+    expect(element.querySelector('[data-field="reads"] .summary')?.textContent).toMatch(
+      /kube\.cluster\.reads\.removed\s+kube\.cluster\.reads\.rights/,
     );
     expect(screen.unsaved()).toBe(true);
     await screen.save();
