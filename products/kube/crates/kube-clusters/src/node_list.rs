@@ -81,7 +81,7 @@ impl Own for Nodes {
     }
 
     fn search(&self) -> &'static [&'static str] {
-        &["roles", "version", "address"]
+        &[STATUS, "roles", "version", "address"]
     }
 
     fn dress(&self, cells: &mut Cells, texts: &dyn Texts, lang: &str) {
@@ -252,6 +252,7 @@ mod tests {
         assert_eq!(COLUMNS[PODS_PLACE].key, "pods");
         assert_eq!(pod_list::COLUMNS[pod_list::NODE_PLACE].key, "node");
         assert_eq!(pod_list::COLUMNS[pod_list::STATUS_PLACE].key, "status");
+        assert_eq!(pod_list::COLUMNS[pod_list::CODE_PLACE].key, "code");
     }
 
     #[test]

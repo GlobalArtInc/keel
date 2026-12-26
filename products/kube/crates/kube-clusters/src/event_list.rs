@@ -100,7 +100,7 @@ impl Own for Events {
     }
 
     fn search(&self) -> &'static [&'static str] {
-        &[REASON, OBJECT, NAMESPACE, MESSAGE]
+        &[STATUS, REASON, OBJECT, NAMESPACE, MESSAGE]
     }
 
     fn dress(&self, _: &mut Cells, _: &dyn Texts, _: &str) {}

@@ -14,6 +14,7 @@ const PODS_TEXT: &str = "podsText";
 const BY_ADDRESS: &str = "byAddress";
 const COUNT: &str = "kube.service.count";
 const ADDRESSES: &str = "kube.service.addresses";
+const TOTAL_PLACE: usize = 4;
 const NO_ADDRESS: &str = "None";
 const TCP: &str = "TCP";
 const MORE: &str = "…";
@@ -81,20 +82,31 @@ impl Own for Services {
     }
 
     fn search(&self) -> &'static [&'static str] {
-        &["type", "address", "ports"]
+        &["type", "address", "ports", PODS]
+    }
+
+    fn state<'l>(&self, own: &OwnColumn, place: usize, line: &'l Line) -> Option<&'l str> {
+        let count = |place: usize| match line.cell(place)? {
+            Cell::Number(count) => Some(*count as u64),
+            Cell::Text(_) | Cell::Flag(_) => None,
+        };
+        if own.key != PODS {
+            return None;
+        }
+        Some(state(count(place)?, count(TOTAL_PLACE)?))
     }
 
     fn dress(&self, cells: &mut Cells, texts: &dyn Texts, lang: &str) {
         let total = cells.remove(PODS_TOTAL).and_then(|total| total.as_u64());
         let is_by_address = cells.remove(BY_ADDRESS) == Some(json!(true));
         let ready = cells.get(PODS).and_then(Value::as_u64);
-        let (state, said) = match ready.zip(total) {
-            None => (None, None),
-            Some((_, 0)) => (Some("none"), None),
-            Some((1, 1)) => (Some("ready"), Some("one")),
-            Some((ready, total)) if ready == total => (Some("ready"), Some("many")),
-            Some(_) => (Some("partial"), Some("partial")),
-        };
+        let counted = ready.zip(total);
+        let said = counted.and_then(|counted| match counted {
+            (_, 0) => None,
+            (1, 1) => Some("one"),
+            (ready, total) if ready == total => Some("many"),
+            _ => Some("partial"),
+        });
         let words = if is_by_address { ADDRESSES } else { COUNT };
         let said = said.map(|form| {
             let key = format!("{words}.{form}");
@@ -102,8 +114,17 @@ impl Own for Services {
                 .text(lang, &key, &json!({ "ready": ready, "total": total }))
                 .unwrap_or(key)
         });
+        let state = counted.map(|(ready, total)| state(ready, total));
         cells.insert(PODS, json!(state));
         cells.insert(PODS_TEXT, json!(said));
+    }
+}
+
+fn state(ready: u64, total: u64) -> &'static str {
+    match total {
+        0 => "none",
+        total if ready == total => "ready",
+        _ => "partial",
     }
 }
 
@@ -166,4 +187,14 @@ fn bounded(text: String) -> Option<Cell> {
         return Some(Cell::Text(clean(&text, CELL_CAP - 1) + MORE));
     }
     (!text.is_empty()).then_some(Cell::Text(text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_total_stands_where_the_search_looks_for_it() {
+        assert_eq!(COLUMNS[TOTAL_PLACE].key, PODS_TOTAL);
+    }
 }

@@ -24,6 +24,7 @@ use crate::object_actions::{DELETE, DELETED, PREVIEW};
 use crate::object_page::GET;
 use crate::object_place::{Gate, ObjectAddress, ObjectRow, Refusal};
 use crate::poll::is_system;
+use crate::search;
 use crate::snapshots::{Key, Line, Missed, ROWS, Sheet, Sheets, unanswered};
 use crate::standing::{Course, Standing};
 use crate::workload_page::within;
@@ -102,6 +103,16 @@ pub(crate) trait Own: Send + Sync {
     fn column(&self, own: &OwnColumn) -> Option<Column>;
 
     fn search(&self) -> &'static [&'static str];
+
+    fn state<'l>(&self, own: &OwnColumn, place: usize, line: &'l Line) -> Option<&'l str> {
+        (own.key == STATUS)
+            .then(|| line.text(Field::Own(place)))
+            .flatten()
+    }
+
+    fn code<'l>(&self, _: &'l Line) -> Option<&'l str> {
+        None
+    }
 
     fn sort(&self) -> (&'static str, SortDir) {
         (NAME, SortDir::Asc)
@@ -668,6 +679,85 @@ fn asked(filters: &[Filter]) -> Result<BTreeSet<Namespace>> {
         .collect()
 }
 
+#[derive(Clone, Copy)]
+struct Wording<'t> {
+    entity: &'t str,
+    own: Option<&'static dyn Own>,
+    texts: &'t dyn Texts,
+    lang: &'t str,
+}
+
+impl Wording<'_> {
+    fn state<'l>(&self, own: &OwnColumn, place: usize, line: &'l Line) -> Option<&'l str> {
+        match self.own {
+            Some(list) => list.state(own, place, line),
+            None => own.standing.and_then(|_| line.text(Field::Own(place))),
+        }
+    }
+
+    fn code<'l>(&self, line: &'l Line) -> Option<&'l str> {
+        self.own.and_then(|list| list.code(line))
+    }
+
+    fn word(&self, column: &str, state: &str) -> String {
+        search::word(self.texts, self.lang, self.entity, column, state)
+    }
+}
+
+struct Search<'s> {
+    needle: String,
+    fields: Vec<Field>,
+    columns: &'s [OwnColumn],
+    wording: Wording<'s>,
+    said: BTreeMap<(&'static str, &'s str), bool>,
+}
+
+impl<'s> Search<'s> {
+    fn of(text: &str, keys: &[String], columns: &'s [OwnColumn], wording: Wording<'s>) -> Self {
+        Self {
+            needle: text.trim().to_lowercase(),
+            fields: keys
+                .iter()
+                .filter_map(|key| Field::of(key, columns))
+                .collect(),
+            columns,
+            wording,
+            said: BTreeMap::new(),
+        }
+    }
+
+    fn finds(&mut self, line: &'s Line) -> bool {
+        let Self {
+            needle,
+            fields,
+            columns,
+            wording,
+            said,
+        } = self;
+        let needle = needle.as_str();
+        let holds = |text: &str| text.to_lowercase().contains(needle);
+        needle.is_empty()
+            || fields.iter().any(|field| {
+                let state = match *field {
+                    Field::Own(place) => {
+                        let own = &columns[place];
+                        wording
+                            .state(own, place, line)
+                            .map(|state| (own.key, state))
+                    }
+                    _ => None,
+                };
+                let Some((column, state)) = state else {
+                    return line.text(*field).is_some_and(holds);
+                };
+                *said
+                    .entry((column, state))
+                    .or_insert_with(|| holds(state) || holds(&wording.word(column, state)))
+                    || wording.code(line).is_some_and(holds)
+            })
+    }
+}
+
 struct Chosen<'s> {
     lines: Vec<(usize, &'s Line)>,
     hidden: usize,
@@ -677,7 +767,8 @@ fn chosen<'s>(
     sheet: &'s Sheet,
     query: &ListQuery,
     search: &[String],
-    columns: &[OwnColumn],
+    columns: &'s [OwnColumn],
+    wording: Wording<'s>,
 ) -> Result<Chosen<'s>> {
     let sieves: Vec<Sieve<'_>> = query
         .filters
@@ -686,18 +777,7 @@ fn chosen<'s>(
         .map(|(index, filter)| Sieve::of(index, filter, columns))
         .collect::<Result<_>>()?;
     let shows_system = query.filters.iter().any(|filter| filter.key == NAMESPACE);
-    let needle = query.search.trim().to_lowercase();
-    let searched: Vec<Field> = search
-        .iter()
-        .filter_map(|key| Field::of(key, columns))
-        .collect();
-    let matches = |line: &Line| {
-        needle.is_empty()
-            || searched.iter().any(|field| {
-                line.text(*field)
-                    .is_some_and(|text| text.to_lowercase().contains(&needle))
-            })
-    };
+    let mut search = Search::of(&query.search, search, columns, wording);
     let is_hidden = |line: &Line| {
         !shows_system
             && line
@@ -719,7 +799,7 @@ fn chosen<'s>(
     let mut hidden = 0;
     let mut found: Vec<(Option<Rank>, usize, &Line)> = Vec::new();
     for (place, line) in sheet.lines.iter().enumerate() {
-        if !matches(line) || !sieves.iter().all(|sieve| sieve.passes(line)) {
+        if !search.finds(line) || !sieves.iter().all(|sieve| sieve.passes(line)) {
             continue;
         }
         if is_hidden(line) {
@@ -831,10 +911,16 @@ impl ListSource for Objects {
             None => sheet,
         };
         let mut notes = unseen(&missed, texts.as_ref(), lang);
+        let wording = Wording {
+            entity: self.section.entity(),
+            own,
+            texts: texts.as_ref(),
+            lang,
+        };
         let Chosen {
             lines: found,
             hidden,
-        } = chosen(&sheet, query, &spec.search, columns)?;
+        } = chosen(&sheet, query, &spec.search, columns, wording)?;
         let is_narrowed = !query.search.trim().is_empty() || !query.filters.is_empty();
         let is_failed = missed.iter().any(|one| one.refusal != Refusal::Outside);
         let notice = missed
@@ -957,12 +1043,13 @@ pub(crate) fn listed(
     let entries = || section.kinds.iter().filter_map(|kind| catalog::by_id(kind));
     let is_placed = entries().any(|entry| entry.namespaced);
     let namespace = is_placed.then_some(NAMESPACE);
+    let kind = section.is_mixed().then_some(KIND);
     let searched: Vec<&str> = match section.own {
         Some(own) => own.search().to_vec(),
         None => section
             .columns
             .iter()
-            .filter(|own| holds_text(own.shape) && own.standing.is_none())
+            .filter(|own| holds_text(own.shape))
             .map(|own| own.key)
             .collect(),
     };
@@ -974,7 +1061,13 @@ pub(crate) fn listed(
         section.columns.iter().partition(|own| own.key == STATUS);
     let mut screen = List::new(&format!("{}.title", section.function))
         .scope([CLUSTER_PARAM])
-        .search([NAME].into_iter().chain(namespace).chain(searched))
+        .search(
+            [NAME]
+                .into_iter()
+                .chain(namespace)
+                .chain(kind)
+                .chain(searched),
+        )
         .column(
             Column::new(NAME, ColumnType::Link)
                 .to(page, OPENED)
@@ -992,9 +1085,9 @@ pub(crate) fn listed(
                 .pinned(ANYWHERE),
         );
     }
-    if section.is_mixed() {
+    if let Some(kind) = kind {
         screen = screen.column(
-            Column::new(KIND, ColumnType::Text)
+            Column::new(kind, ColumnType::Text)
                 .sortable()
                 .filter_options(entries().map(|entry| entry.kind)),
         );
@@ -1070,6 +1163,13 @@ mod tests {
         },
     ];
 
+    const WORDING: Wording<'static> = Wording {
+        entity: "kube.config_map",
+        own: None,
+        texts: &Keys,
+        lang: "en",
+    };
+
     fn line(namespace: &str, name: &str, cells: [Option<Cell>; 2]) -> Line {
         Line {
             kind: catalog::by_id("config_map").expect("a kind"),
@@ -1108,7 +1208,7 @@ mod tests {
         let query: ListQuery = keel::sdk::serde_json::from_value(query).expect("a query");
         let search = ["name", "namespace", "class"].map(str::to_owned);
         let sheet = sheet();
-        let found = chosen(&sheet, &query, &search, COLUMNS)?;
+        let found = chosen(&sheet, &query, &search, COLUMNS, WORDING)?;
         Ok(found
             .lines
             .into_iter()
@@ -1197,7 +1297,7 @@ mod tests {
         ] {
             let query = json!({ "sort": { "key": "capacity", "dir": dir } });
             let query: ListQuery = keel::sdk::serde_json::from_value(query).expect("a query");
-            let found = chosen(&sheet, &query, &[], &columns).expect("the rows");
+            let found = chosen(&sheet, &query, &[], &columns, WORDING).expect("the rows");
             let names: Vec<&str> = found
                 .lines
                 .iter()

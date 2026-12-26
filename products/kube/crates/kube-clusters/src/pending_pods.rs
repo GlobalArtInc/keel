@@ -107,7 +107,7 @@ impl Own for PendingPods {
     }
 
     fn search(&self) -> &'static [&'static str] {
-        &[REASON, MESSAGE, OWNER]
+        &[STATUS, REASON, MESSAGE, OWNER]
     }
 
     fn sort(&self) -> (&'static str, SortDir) {

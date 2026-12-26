@@ -2,7 +2,7 @@ use keel::prelude::*;
 use keel_testkit::{Who, tokio};
 
 use crate::object_yaml::key;
-use crate::objects::words;
+use crate::objects::{searched, words};
 use crate::support::{CREDENTIAL, PRODUCTION, data, execute, names, rows, seeded};
 
 const EXPORT: &str = "/api/v1/x/keel/export";
@@ -305,6 +305,27 @@ async fn workloads_of_system_namespaces_stay_out_until_a_namespace_is_asked_for(
         .map(|choice| &choice["value"])
         .collect();
     assert_eq!(values, ["default", "kube-system", "shop"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn stored_rows_are_found_by_the_state_in_the_language_of_the_caller() {
+    let harness = seeded().await;
+    let (all, releases) = ("kube.workload.list", "kube.release.list");
+    for (lang, function, search, expected) in [
+        ("en", all, "in progress", vec!["checkout"]),
+        ("ru", all, "обновляется", vec!["checkout"]),
+        ("en", all, "обновляется", vec![]),
+        ("ru", all, " PROGRESS ", vec!["checkout"]),
+        ("en", all, "deployment", vec!["checkout"]),
+        ("en", DEPLOYMENTS, "deployment", vec![]),
+        ("en", DEPLOYMENTS, "%", vec![]),
+        ("en", releases, "deployed", vec!["traefik"]),
+        ("ru", releases, "развёрнут", vec!["traefik"]),
+    ] {
+        let found = searched(&harness, lang, function, search).await;
+        assert_eq!(found, expected, "{lang} {function} {search}");
+    }
     harness.finish().await;
 }
 

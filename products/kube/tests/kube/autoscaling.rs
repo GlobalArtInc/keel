@@ -3,7 +3,7 @@ use keel_testkit::{Harness, Who, tokio};
 
 use crate::fake::{Answer, Fake, Seen};
 use crate::flux::discovered;
-use crate::objects::{list, rows};
+use crate::objects::{list, rows, searched};
 use crate::support::{PRODUCTION, attach, data, names, seeded};
 
 const OVERVIEW: &str = "kube.autoscaling.overview";
@@ -120,6 +120,10 @@ async fn the_overview_and_the_list_tell_of_the_same_pods_from_one_reading() {
 
     let listed = list(&harness, PENDING, json!({})).await;
     assert_eq!(names(rows(&listed)), ["old", "young"]);
+    for (search, expected) in [("no node yet", "old"), ("imagepullbackoff", "young")] {
+        let found = searched(&harness, "en", PENDING, search).await;
+        assert_eq!(found, [expected], "{search}");
+    }
     let shown = |row: &Value| {
         json!(
             [

@@ -19,6 +19,8 @@ pub(crate) const STATUS_PLACE: usize = 0;
 pub(crate) const NODE_PLACE: usize = 3;
 const STATUS: &str = "status";
 const STATUS_TEXT: &str = "statusText";
+const CODE: &str = "code";
+pub(crate) const CODE_PLACE: usize = 7;
 const CPU: &str = "cpu";
 const MEMORY: &str = "memory";
 const NOT_READY: &str = "kube.pod.not_ready";
@@ -34,6 +36,7 @@ pub(crate) const COLUMNS: &[OwnColumn] = &[
     told("restarts", Shape::Number),
     told(CPU, Shape::Number),
     told(MEMORY, Shape::Number),
+    told(CODE, Shape::Text),
 ];
 
 pub(crate) struct Pods;
@@ -131,7 +134,7 @@ impl Own for Pods {
                     .text_from(STATUS_TEXT)
                     .beside(),
             ),
-            STATUS_TEXT => None,
+            STATUS_TEXT | CODE => None,
             CPU => Some(Column::new(CPU, ColumnType::Text).sortable()),
             MEMORY => Some(Column::new(MEMORY, ColumnType::Bytes).sortable()),
             _ => Some(plain(own)),
@@ -139,10 +142,18 @@ impl Own for Pods {
     }
 
     fn search(&self) -> &'static [&'static str] {
-        &["owner", "node"]
+        &["owner", "node", STATUS]
+    }
+
+    fn code<'l>(&self, line: &'l Line) -> Option<&'l str> {
+        match line.cell(CODE_PLACE)? {
+            Cell::Text(code) => Some(code),
+            Cell::Number(_) | Cell::Flag(_) => None,
+        }
     }
 
     fn dress(&self, cells: &mut Cells, _: &dyn Texts, _: &str) {
+        cells.remove(CODE);
         let cores = cells.get(CPU).and_then(Value::as_f64);
         cells.insert(
             CPU,
@@ -214,6 +225,7 @@ fn cells(
             .filter(|cpu| cpu.is_finite())
             .map(Cell::Number),
         used.map(|used| Cell::Number(used.memory as f64)),
+        cell(places.status).and_then(|code| fitting(Shape::Text, code)),
     ]
 }
 
