@@ -297,6 +297,98 @@
     "menu": {
       "title": "Kubernetes"
     },
+    "overview": {
+      "cluster": {
+        "certificate": "Certificate of the cluster",
+        "managed": "Managed by",
+        "managedBy": "{manager}, {count} of {total} workloads",
+        "nodes": "Nodes",
+        "pods": "Pods",
+        "podsOf": "{running} of {capacity}, with the system ones",
+        "podsRunning": "{running}, with the system ones",
+        "ready": "{ready} of {total} ready",
+        "title": "In the cluster",
+        "unmanaged": "Neither Flux nor Argo CD",
+        "validUntil": "Valid until {date}",
+        "workloads": "Workloads"
+      },
+      "edit": "Edit",
+      "events": {
+        "title": "Last events"
+      },
+      "load": {
+        "absent": "The cluster has no metrics-server, so there is no load to show",
+        "cpu": "CPU",
+        "day": "Today",
+        "empty": "No measurements yet",
+        "gaps": "Part of this period has no readings",
+        "hour": "Hour",
+        "legend": "Lines of the chart",
+        "memory": "Memory",
+        "month": "30 days",
+        "now": "{name}, {value}",
+        "period": "Period",
+        "since": "Readings since {from}",
+        "summary": "{name}: now {value}, from {min} to {max}",
+        "title": "Load",
+        "week": "Week"
+      },
+      "may": {
+        "access": "Access",
+        "account": "Service account keel in the namespace keel-access.",
+        "all": "Change everything",
+        "allIn": "Change everything in {namespaces}",
+        "allowed": "Allowed",
+        "change": "Change workloads",
+        "changeAccess": "Change access",
+        "changeElsewhere": "Change workloads elsewhere",
+        "changeIn": "Change workloads in {namespaces}",
+        "foreign": "The account comes from the kubeconfig file.",
+        "no": "No",
+        "secrets": "See values of Secrets",
+        "secretsIn": "See values of Secrets in {namespaces}",
+        "see": "See everything except Secrets",
+        "seeElsewhere": "See workloads elsewhere",
+        "seeIn": "See workloads in {namespaces}",
+        "title": "What Keel may do",
+        "unread": "The rights could not be read",
+        "warning": "The right to change workloads also opens a way to the Secrets of the same namespaces.",
+        "yes": "Yes"
+      },
+      "more": "More actions",
+      "neverSeen": "{reason}. The cluster has never answered",
+      "nodes": {
+        "control": "Control plane",
+        "cpu": "CPU",
+        "memory": "Memory",
+        "noMetrics": "No CPU and memory numbers: the cluster has no metrics-server",
+        "node": "Node",
+        "none": "No nodes",
+        "notReady": "Not ready",
+        "open": "Open Nodes",
+        "pods": "Pods",
+        "role": "Role",
+        "shown": "Shown: {shown} of {total}",
+        "title": "Nodes",
+        "worker": "Worker"
+      },
+      "notAnswering": "Not answering",
+      "part": {
+        "denied": "The account of Keel has no right to read this",
+        "deniedShort": "No right to see",
+        "silent": "No data while the cluster does not answer",
+        "unread": "Could not be read just now"
+      },
+      "problems": {
+        "none": "No problems",
+        "noneSeen": "No problems in what Keel saw last",
+        "title": "Problems"
+      },
+      "problemsCount": "{count} problems",
+      "problemsOne": "1 problem",
+      "recheck": "Check again",
+      "title": "Overview"
+    },
     "workload": {
       "action": {
         "restart": "Restart",

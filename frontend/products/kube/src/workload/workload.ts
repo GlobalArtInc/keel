@@ -1,6 +1,4 @@
-import { KeelCallError } from '@globalart/keel/client';
-import { unreachable } from '@globalart/keel/forms';
-import type { CallError } from '@globalart/keel/meta';
+export { EVENT_MASKS, callErrorOf } from '../shared/call';
 
 export const WORKLOAD_GET = 'kube.workload.get';
 export const WORKLOAD_RESTART = 'kube.workload.restart';
@@ -16,7 +14,6 @@ export const UNAUTHORIZED_REASON = 'kube.cluster.error.unauthorized';
 export const NAMESPACE_REASON = 'kube.workload.error.namespace';
 export const LOG_BROKEN_NOTE = 'kube.workload.log.broken';
 
-export const EVENT_MASKS: readonly string[] = ['kube.workload.*', 'kube.cluster.*'];
 export const POLL_MS = 10_000;
 export const REPLICAS_MAX = 1000;
 
@@ -277,7 +274,3 @@ export interface LogChoice {
 }
 
 export type Translate = (key: string, params?: Record<string, unknown>) => string;
-
-export function callErrorOf(error: unknown): CallError {
-  return error instanceof KeelCallError ? error.error : unreachable(error);
-}

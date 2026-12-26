@@ -16,7 +16,7 @@ describe('@globalart/keel-kube', () => {
 
   it('carries the kube id and registers the views views.json names', () => {
     const listed = JSON.parse(readFileSync(VIEWS, 'utf8')) as string[];
-    expect(listed).toEqual(['kube.cluster.create', 'kube.workload.get']);
+    expect(listed).toEqual(['kube.cluster.create', 'kube.cluster.overview', 'kube.workload.get']);
     expect(KUBE_VIEWS.map((view) => view.func)).toEqual(listed);
     TestBed.configureTestingModule({ providers: [provideKeelKube()] });
     const views = TestBed.runInInjectionContext(injectKeelViews);

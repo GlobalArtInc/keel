@@ -369,72 +369,10 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
       }
     </ng-template>
   `,
+  styleUrl: '../shared/page.css',
   styles: `
-    :host {
-      display: flex;
-      flex-direction: column;
-      min-height: 0;
-      overflow-y: auto;
-    }
     phx-tab-group {
       flex: 0 0 auto;
-    }
-    .page {
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-      padding-top: 4px;
-    }
-    .loading {
-      display: flex;
-      justify-content: center;
-      padding: 24px 0;
-    }
-    .place {
-      font: var(--phx-text-14);
-      color: var(--phx-ink-muted);
-      align-self: center;
-      overflow-wrap: anywhere;
-    }
-    .ready {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      min-height: var(--phx-control-height);
-      font: var(--phx-text-14);
-      white-space: nowrap;
-    }
-    .ready::before {
-      width: 8px;
-      height: 8px;
-      content: '';
-      background-color: var(--phx-ink-muted);
-      border-radius: var(--phx-radius-full);
-    }
-    .ready[data-tone='success']::before {
-      background-color: var(--phx-success);
-    }
-    .ready[data-tone='warning']::before {
-      background-color: var(--phx-warning);
-    }
-    .ready[data-tone='danger']::before {
-      background-color: var(--phx-danger);
-    }
-    .buttons {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 1px;
-    }
-    .buttons > button:not(:first-child) {
-      border-top-left-radius: 0;
-      border-bottom-left-radius: 0;
-    }
-    .buttons > button:not(:last-child) {
-      border-top-right-radius: 0;
-      border-bottom-right-radius: 0;
-    }
-    phx-banner {
-      display: block;
     }
     strong {
       font-weight: 600;
