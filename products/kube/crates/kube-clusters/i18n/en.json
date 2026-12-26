@@ -288,7 +288,11 @@
         "rollout.advice": "The former pods still run. Open the workload to see why"
       },
       "rights": {
-        "custom_unknown": "The cluster did not list its own kinds, so this command leaves them out. Run it again later to see them"
+        "checked": "The cluster answers. Open the section again",
+        "custom_unknown": "The cluster did not list its own kinds, so this command leaves them out. Run it again later to see them",
+        "foreign": "Keel uses the account from your kubeconfig file. Its rights are given in the cluster, Keel cannot change them",
+        "title": "Rights of Keel in the cluster",
+        "why": "New sections need rights that the account of Keel in this cluster may not have yet. Save the file below and apply it with the command"
       },
       "scope": "Where",
       "scope.all": "In the whole cluster",
@@ -448,6 +452,55 @@
           "text": "{reason}. Refresh the list to try again",
           "title": "The cluster gave no list"
         }
+      },
+      "view": {
+        "about": "Details",
+        "age": {
+          "days": "Age: {count} d",
+          "hours": "Age: {count} h",
+          "minutes": "Age: {count} min"
+        },
+        "anyHost": "Any",
+        "binary": "Not text",
+        "column": {
+          "changed": "Changed",
+          "condition": "Condition",
+          "host": "Host name",
+          "hosts": "Host names",
+          "key": "Key",
+          "nodePort": "Port on the node",
+          "path": "Path",
+          "port": "Port",
+          "secret": "Certificate in Secret",
+          "service": "Service",
+          "size": "Size",
+          "target": "Leads to",
+          "value": "Value",
+          "why": "Why"
+        },
+        "conditions": "Conditions",
+        "container": {
+          "code": "code {code}",
+          "ended": "Ended",
+          "lastEnd": "Ended before: {what}",
+          "running": "Running",
+          "waiting": "Waiting"
+        },
+        "containers": "Containers",
+        "editCluster": "Edit the cluster",
+        "empty": "There is nothing more to show about this object",
+        "init": "Runs before the others",
+        "keys": "Keys",
+        "labels": "Labels",
+        "notReady": "Not ready",
+        "ports": "Ports",
+        "readOnly": "The text is for reading only. {reason}",
+        "ready": "Ready",
+        "rules": "Rules",
+        "stale": "The page could not be read again: {reason}",
+        "title": "Object",
+        "tls": "TLS",
+        "updateRights": "Update the rights"
       }
     },
     "overview": {

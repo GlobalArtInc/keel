@@ -1,3 +1,4 @@
+import { InjectionToken } from '@angular/core';
 import type { CallError } from '@globalart/keel/meta';
 import type { Translate } from './workload';
 
@@ -53,6 +54,31 @@ export const YAML_KEYS = {
   unseen: `${YAML}.unseen`,
   unseenAfter: `${YAML}.unseenAfter`,
 } as const;
+
+export interface YamlTarget {
+  get: string;
+  check: string;
+  apply: string;
+  read: Record<string, unknown>;
+  write: Record<string, unknown>;
+}
+
+export const YAML_TARGET = new InjectionToken<YamlTarget>('KEEL_KUBE_YAML_TARGET');
+
+export function workloadYaml(id: string): YamlTarget {
+  return {
+    get: WORKLOAD_YAML,
+    check: WORKLOAD_YAML_CHECK,
+    apply: WORKLOAD_YAML_APPLY,
+    read: { id },
+    write: { id },
+  };
+}
+
+export interface YamlManager {
+  tool: string;
+  path: string | null;
+}
 
 export interface WorkloadYaml {
   text: string;

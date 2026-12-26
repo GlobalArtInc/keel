@@ -26,6 +26,7 @@ export const UNCHANGED: Edited = {
   cleanupCommand: [],
   manifest: null,
   applyCommand: null,
+  customKnown: null,
 };
 
 export const NARROWED: Edited = {
@@ -37,6 +38,7 @@ export const NARROWED: Edited = {
   cleanupCommand: ['kubectl delete clusterrolebinding keel-access'],
   manifest: 'apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: keel\n',
   applyCommand: 'kubectl apply -f keel-access.yaml',
+  customKnown: true,
 };
 
 export const EXAMINED: Checked = {

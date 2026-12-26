@@ -194,6 +194,22 @@ describe('the screen that edits a cluster', () => {
     expect(leave).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    [false, 'kube.cluster.rights.custom_unknown'],
+    [true, undefined],
+  ])('says next to the command whether own kinds are known: %s', async (customKnown, said) => {
+    const { fixture, find, screen } = await render({
+      [CLUSTER_EDIT]: ok({ ...NARROWED, customKnown }),
+    });
+    screen.access.setValue('view');
+
+    await screen.save();
+    await settle(fixture);
+
+    expect(find('.apply-command')).not.toBeNull();
+    expect(find('.custom-unknown')?.textContent?.trim()).toBe(said);
+  });
+
   it('takes a new key with another certificate authority and gives the choice back', async () => {
     const { fixture, find, screen } = await render();
     const pick = async (choice: string) => {
