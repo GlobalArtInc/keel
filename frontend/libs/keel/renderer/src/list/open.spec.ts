@@ -1,9 +1,16 @@
-import { ApplicationRef, type Provider } from '@angular/core';
+import { ApplicationRef, signal, type Provider } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { KEEL_EVENT_SOURCE, KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
 import type { Boot, Descriptor, Envelope } from '@globalart/keel/meta';
-import { KeelListComponent, KeelNavigation, type Row } from '@globalart/keel/renderer';
+import {
+  KeelAside,
+  KeelListComponent,
+  KeelNavigation,
+  type KeelAsideRows,
+  type Row,
+  type ScreenTarget,
+} from '@globalart/keel/renderer';
 import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
 import { providePhoenixIcons } from '@globalart/phoenix-ui';
 import { readFileSync } from 'node:fs';
@@ -106,6 +113,48 @@ function click(element: HTMLElement, init: MouseEventInit = {}): boolean {
   return prevented;
 }
 
+class StubAside extends KeelAside {
+  readonly row = signal<string | null>(null);
+  readonly opened: [string, ScreenTarget][] = [];
+  rows: KeelAsideRows | null = null;
+
+  open(row: string, target: ScreenTarget): Promise<boolean> {
+    this.opened.push([row, target]);
+    this.row.set(row);
+    return Promise.resolve(true);
+  }
+
+  attach(rows: KeelAsideRows): () => void {
+    this.rows = rows;
+    return () => {
+      this.rows = null;
+    };
+  }
+
+  attached(): KeelAsideRows {
+    if (this.rows === null) {
+      throw new Error('the list is not attached');
+    }
+    return this.rows;
+  }
+}
+
+function detailed(params: Record<string, unknown>): Descriptor {
+  return { ...PODS, ui: { ...PODS.ui!, detail: { screen: POD, params } } };
+}
+
+async function beside(
+  aside: StubAside,
+  descriptor: Descriptor = detailed({ id: '$id' }),
+  answers: Envelope | Envelope[] = page(ROWS),
+): Promise<ComponentFixture<KeelListComponent>> {
+  return render(descriptor, answers, [{ provide: KeelAside, useValue: aside }]);
+}
+
+function rowsOf(fixture: ComponentFixture<unknown>): HTMLElement[] {
+  return [...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('.body .row')];
+}
+
 beforeEach(() => QuietEventSource.reset());
 
 afterEach(() => {
@@ -126,5 +175,110 @@ describe('the links of a list', () => {
 
     expect(click(anchor(fixture, 0, 'name'))).toBe(true);
     expect(opened).toHaveBeenCalledWith({ screen: POD, params: { id: 'p1' } }, 'alpha');
+  });
+});
+
+describe('a list with a panel beside it', () => {
+  it('opens a row and a link to the detail screen beside and other links as before', async () => {
+    const aside = new StubAside();
+    const fixture = await beside(aside);
+    const opened = jest.spyOn(TestBed.inject(KeelNavigation), 'object').mockResolvedValue(true);
+    const scrolled = jest.fn();
+    HTMLElement.prototype.scrollIntoView = scrolled;
+
+    rowsOf(fixture)[1].click();
+    await settle(fixture);
+    click(anchor(fixture, 0, 'name'));
+    await settle(fixture);
+    expect(aside.opened).toEqual([
+      ['p2', { screen: POD, params: { id: 'p2' } }],
+      ['p1', { screen: POD, params: { id: 'p1' } }],
+    ]);
+    expect(rowsOf(fixture).map((row) => row.getAttribute('aria-current'))).toEqual(['true', null]);
+    expect(scrolled).toHaveBeenLastCalledWith({ block: 'nearest' });
+
+    click(anchor(fixture, 0, 'node'));
+    expect(opened).toHaveBeenCalledWith({ screen: NODE, params: { id: 'n1' } }, 'n1');
+
+    aside.attached().focus('p2');
+    expect(document.activeElement).toBe(rowsOf(fixture)[1]);
+
+    Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    fixture.destroy();
+    expect(aside.rows).toBeNull();
+  });
+
+  it('opens a browser tab for a row clicked with a modifier or the middle button', async () => {
+    const aside = new StubAside();
+    const fixture = await beside(aside);
+    const tab = jest.spyOn(window, 'open').mockReturnValue(null);
+
+    rowsOf(fixture)[0].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    rowsOf(fixture)[1].dispatchEvent(new MouseEvent('auxclick', { bubbles: true, button: 1 }));
+
+    expect(tab.mock.calls).toEqual([
+      ['/f/demo.pod.get?id=p1', '_blank', 'noopener'],
+      ['/f/demo.pod.get?id=p2', '_blank', 'noopener'],
+    ]);
+    expect(aside.opened).toEqual([]);
+    tab.mockRestore();
+  });
+
+  it('crosses the edge of a page and answers from the numbers of the page whether there is more', async () => {
+    const aside = new StubAside();
+    const next = [{ id: 'p3', name: 'gamma', node: 'n3' }];
+    const fixture = await beside(aside, detailed({ id: '$id' }), [
+      page(ROWS, 27),
+      page(next, 27),
+      page(ROWS, 27),
+    ]);
+    const rows = aside.attached();
+
+    expect(rows.has('p1', -1)).toBe(false);
+    expect(rows.has('p2', 1)).toBe(true);
+    expect(await rows.beside('p1', 1)).toBe('p2');
+    expect(await rows.beside('p2', 1)).toBe('p3');
+    await settle(fixture);
+    expect(rows.has('p3', 1)).toBe(false);
+    expect(await rows.beside('p3', 1)).toBeNull();
+    expect(await rows.beside('p3', -1)).toBe('p2');
+  });
+
+  it('has no neighbour for a row that left the list', async () => {
+    const aside = new StubAside();
+    const fixture = await beside(aside, detailed({ id: '$id' }), [page(ROWS), page([ROWS[1]])]);
+    aside.row.set('p1');
+    fixture.componentInstance.refresh();
+    await settle(fixture);
+
+    expect(aside.attached().has('p1', 1)).toBe(false);
+    expect(await aside.attached().beside('p1', 1)).toBeNull();
+    expect(rowsOf(fixture).map((row) => row.getAttribute('aria-current'))).toEqual([null]);
+  });
+
+  it('fills the detail from the key, the screen and a field, and has none while the field is empty', async () => {
+    const aside = new StubAside();
+    const descriptor = detailed({ id: '$node', cluster: '$screen.params.cluster', of: '$id' });
+    const fixture = await beside(aside, descriptor, page([ROWS[0], { id: 'p2', name: 'beta' }]));
+    fixture.componentRef.setInput('params', { cluster: 'c1' });
+    await settle(fixture);
+
+    expect(aside.attached().target('p1')).toEqual({
+      screen: POD,
+      params: { id: 'n1', cluster: 'c1', of: 'p1' },
+    });
+    expect(aside.attached().target('p2')).toBeNull();
+    rowsOf(fixture)[1].click();
+    expect(aside.opened).toEqual([]);
+  });
+
+  it('stays as it was without a panel to stand in', async () => {
+    const fixture = await render(detailed({ id: '$id' }));
+    const opened = jest.spyOn(TestBed.inject(KeelNavigation), 'object').mockResolvedValue(true);
+
+    rowsOf(fixture)[1].click();
+
+    expect(opened).toHaveBeenCalledWith({ screen: POD, params: { id: 'p2' } }, 'beta');
+    expect(rowsOf(fixture)[1].getAttribute('aria-current')).toBeNull();
   });
 });

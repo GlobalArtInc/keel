@@ -4,10 +4,10 @@ export const FIXED_ATTRIBUTE = 'data-fixed';
 export const IDLE_ATTRIBUTE = 'data-idle';
 export const BARE_ATTRIBUTE = 'data-bare';
 
-const ROW_SELECTOR = '[role="row"][aria-rowindex]';
+export const ROW_SELECTOR = '[role="row"][aria-rowindex]';
 const GUARDED_SELECTOR = '.cell_check > *, .card__check > *';
 const MENU_SELECTOR = '.kebab';
-const FIRST_ROW_INDEX = 2;
+export const FIRST_ROW_INDEX = 2;
 
 export function markFixedRows(
   root: ParentNode,
