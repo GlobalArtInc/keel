@@ -9,6 +9,8 @@ export const OBJECT_YAML_APPLY = 'kube.object.yaml.apply';
 export const OBJECT_DELETE = 'kube.object.delete';
 export const OBJECT_DELETE_PREVIEW = 'kube.object.delete.preview';
 export const POD_LOG = 'kube.pod.log';
+export const POD_TERMINAL = 'kube.pod.terminal';
+export const TERMINAL_OFF_REASON = 'kube.object.refusal.terminal_off.text';
 
 export const DELETE_ACTION: Action = {
   id: 'delete',
@@ -85,6 +87,19 @@ export const OBJECT_KEYS = {
   silent: `${VIEW}.silent`,
   nodeEventsLeftOut: `${VIEW}.leftOut.nodeEvents`,
   eventsLeftOut: `${VIEW}.leftOut.events`,
+} as const;
+
+const TERMINAL_VIEW = `${VIEW}.terminal`;
+
+export const TERMINAL_KEYS = {
+  tab: `${TERMINAL_VIEW}.tab`,
+  container: `${TERMINAL_VIEW}.container`,
+  shell: `${TERMINAL_VIEW}.shell`,
+  auto: `${TERMINAL_VIEW}.auto`,
+  open: `${TERMINAL_VIEW}.open`,
+  idle: `${TERMINAL_VIEW}.idle`,
+  audit: `${TERMINAL_VIEW}.audit`,
+  openedBy: `${TERMINAL_VIEW}.openedBy`,
 } as const;
 
 export const PODS_READY_FACT = 'kube.object.fact.pods_ready';
@@ -265,7 +280,7 @@ export interface ObjectPage {
   denied: Part[];
   unread: Part[];
   leftOut: Part[];
-  actions: { yaml: Offer; edit: Offer; delete: Offer; logs: Offer };
+  actions: { yaml: Offer; edit: Offer; delete: Offer; logs: Offer; terminal?: Offer };
 }
 
 export interface Deleted {
