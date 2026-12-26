@@ -34,6 +34,7 @@ import type { Descriptor } from '@globalart/keel/meta';
 import {
   PhxConfirmService,
   PhxIconButtonComponent,
+  PhxIconComponent,
   PhxLoaderComponent,
 } from '@globalart/phoenix-ui';
 import {
@@ -114,11 +115,17 @@ function isSettled(event: RouterEvent): boolean {
 
 @Component({
   selector: 'keel-aside',
-  imports: [KeelAsideEdgeComponent, NgTemplateOutlet, PhxIconButtonComponent, PhxLoaderComponent],
+  imports: [
+    KeelAsideEdgeComponent,
+    NgTemplateOutlet,
+    PhxIconButtonComponent,
+    PhxIconComponent,
+    PhxLoaderComponent,
+  ],
   template: `
     <div class="under" [attr.inert]="frame() ? '' : null"><ng-content /></div>
     @if (frame()) {
-      <div #layer class="layer" [class.wide]="wide()">
+      <div #layer class="layer" [class.wide]="full()">
         <button
           type="button"
           class="veil"
@@ -130,12 +137,18 @@ function isSettled(event: RouterEvent): boolean {
           class="panel"
           role="region"
           [attr.aria-label]="labels().region"
-          [style.width.px]="wide() ? null : width.size()"
+          [style.width.px]="full() ? null : width.size()"
         >
-          @if (!wide() && width.size() !== null) {
+          @if (!full() && width.size() !== null) {
             <keel-aside-edge [label]="labels().resize" />
           }
           <header class="head">
+            @if (full()) {
+              <button type="button" class="to-list" (click)="close()">
+                <phx-icon name="arrow-left" [size]="16" />
+                <span>{{ listName() }}</span>
+              </button>
+            }
             @if (crumbs().length > 0) {
               <button
                 phxIconButton
@@ -178,14 +191,16 @@ function isSettled(event: RouterEvent): boolean {
               [disabled]="!arrows().next"
               (click)="move(1)"
             ></button>
-            <button
-              phxIconButton
-              type="button"
-              class="width"
-              [icon]="wide() ? 'minimize-2' : 'maximize-2'"
-              [label]="wide() ? labels().narrow : labels().widen"
-              (click)="toggleWide()"
-            ></button>
+            @if (!width.narrow()) {
+              <button
+                phxIconButton
+                type="button"
+                class="width"
+                [icon]="wide() ? 'minimize-2' : 'maximize-2'"
+                [label]="wide() ? labels().narrow : labels().widen"
+                (click)="toggleWide()"
+              ></button>
+            }
             <button
               phxIconButton
               type="button"
@@ -259,6 +274,20 @@ function isSettled(event: RouterEvent): boolean {
       align-items: center;
       gap: 0.25rem;
       padding: 0.5rem 1rem;
+    }
+    .to-list {
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
+      min-width: 0;
+      margin-inline-end: 0.5rem;
+      white-space: nowrap;
+      border: 0;
+      background: none;
+      padding: 0;
+      font: inherit;
+      color: var(--phx-accent);
+      cursor: pointer;
     }
     .crumbs {
       display: flex;
@@ -383,6 +412,10 @@ export class KeelAsideComponent implements KeelAside {
     computation: () => null,
   });
   protected readonly name = computed(() => this.entry()?.label ?? this.title() ?? '');
+  protected readonly full = computed(() => this.wide() || this.width.narrow());
+  protected readonly listName = computed(() =>
+    this.i18n.t(this.descriptor().ui?.title ?? this.descriptor().name),
+  );
   protected readonly crumbs = computed(() => {
     const back = this.entry()?.back ?? [];
     const steps = back.map((step, index) => ({ name: step.name, count: back.length - index }));

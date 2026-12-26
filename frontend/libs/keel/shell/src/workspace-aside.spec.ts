@@ -584,6 +584,75 @@ describe('a panel beside a list', () => {
     expect(storedWidth()).toBeNull();
   });
 
+  it('takes the whole area on demand with a link back to the list, keeping the content', async () => {
+    await start();
+    await go(ZONES);
+    lay(1440);
+    await open(ONE);
+    await type('draft');
+    expect(find('.to-list')).toBeNull();
+
+    seam().widen?.();
+    await settle();
+    expect(element('.layer').classList).toContain('wide');
+    expect(widthOfPanel()).toBe('');
+    expect(find('keel-aside-edge')).toBeNull();
+    expect(element('.to-list').textContent).toContain('dns.zone.list.title');
+
+    await press('.width');
+    expect(element('.layer').classList).not.toContain('wide');
+    expect(widthOfPanel()).toBe('763px');
+    expect(element<HTMLInputElement>('.body input').value).toBe('draft');
+    expect(made).toHaveLength(1);
+
+    await press('.width');
+    await press('.to-list');
+    await answer(true);
+    expect(url()).toBe(ZONES);
+  });
+
+  it('follows the width of the area, not of the window, down to the whole of it', async () => {
+    const observed = globalThis.ResizeObserver;
+    const seen: (() => void)[] = [];
+    globalThis.ResizeObserver = class implements ResizeObserver {
+      constructor(private readonly changed: ResizeObserverCallback) {}
+
+      observe(target: Element): void {
+        if (target === harness.fixture.nativeElement) {
+          seen.push(() => this.changed([], this));
+        }
+      }
+
+      unobserve(): void {
+        return;
+      }
+
+      disconnect(): void {
+        return;
+      }
+    };
+    try {
+      await start();
+      await go(ZONES);
+      lay(900);
+      await open(ONE);
+      expect(element('.layer').classList).toContain('wide');
+      expect(find('.to-list')).not.toBeNull();
+      expect(find('.width')).toBeNull();
+      expect(find('keel-aside-edge')).toBeNull();
+
+      lay(1440);
+      seen.forEach((change) => change());
+      await settle();
+      expect(element('.layer').classList).not.toContain('wide');
+      expect(find('.to-list')).toBeNull();
+      expect(find('keel-aside-edge')).not.toBeNull();
+      expect(made).toHaveLength(1);
+    } finally {
+      globalThis.ResizeObserver = observed;
+    }
+  });
+
   it('opens the old address of the object as a page', async () => {
     await start();
     await go('/f/demo.object.get?id=page');
