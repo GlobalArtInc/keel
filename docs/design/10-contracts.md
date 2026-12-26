@@ -200,7 +200,7 @@ source string.
 | `ui.invalidate_on` | event masks; a matching `data.invalidate` on the event stream refreshes the list |
 
 Values written as `$id` in `to.params` and `action.params` refer to the row's key column of the
-current row; in `master_detail` params `$id` likewise names the selected row. The `params` of an
+current row; in the params of `ui.detail` `$id` likewise names the selected row. The `params` of an
 action, whether it opens a screen or calls a function, may also name a field of the row by
 `$<field>` (the camelCase name the row carries on the wire, such as `$siteId`, taken from the row
 schema of the list) and a parameter of the screen the list is shown on by
@@ -217,7 +217,10 @@ freeze refuses every other variable in `action.params`. The `params` of `to` and
 take the same tokens except `$selected`; when one of them has no value in the row or on the screen
 the cell is plain text and not a link. The `params` of `master_detail` take only `$id` and
 `$screen.params.<name>`, because the address keeps the key of the selected row and not the row, and
-no detail is shown while the screen lacks a named parameter.
+no detail is shown while the screen lacks a named parameter. The `params` of `aside` take the same
+tokens as those of `to`, so each row can lead to its own object. When a `detail` without a layout
+names a field of the row, the address of the panel always carries `_at`, so a reload or a shared link
+does not need the row.
 
 `$selected` is the one value of `action.params` that stands for several rows: the array of the keys
 of the selected rows, as strings, the same array a group delete sends as `ids`. It belongs to an
@@ -616,11 +619,13 @@ The screen kinds and layouts M5 rendered in full take these shapes on the wire:
 | chart widget | `stats.series` per series with `{ key, from, to, resolution }`, one call for each entry of the widget's `query.series` | the card plots the answers as lines on `phx-chart`: `today` is the last 24 hours of raw samples, `week` the last 7 days and `month` the last 30 days at hour resolution; the freeze refuses a series key no `StatCollector` registers, a duplicate key, an empty series list and a filter on a chart |
 | `ui.layout: "tree"` | the list function with `scope.<parent>: null` for the top of the caller's reach and `scope.<parent>: <id>` for the children of a node, 200 rows per level; `ui.parent` names the column that holds the parent id | the list page; a node is expandable until a load answers no children. `keel.account.list` takes it over `parentId` and refuses any other value of `scope.parentId` with `keel.account.error.parent_scope` |
 | `ui.layout: "master-detail"` | `ui.detail` links the `get` or `list` function shown for the selected row, `$id` standing for the row's key | the selection lives in the query parameter `selected`, left out of the parameters the descriptor is resolved with; `dns.zone.list` takes it with `dns.record.list` over `zone_id` |
+| `ui.detail` without `ui.layout` | `ui.detail` links the `get` or `list` function that opens beside the list for the selected row, `$id` standing for the row's key and `$<field>` for a field of the row | `List::aside`; the list stays a plain list until a row is chosen ([08-frontend.md](08-frontend.md), Beside a list). A shell that does not know the shape reads `ui.detail` only under `master-detail`, so it opens the object as a page |
 | `kind: stream` | `GET` on the raw route with the function's parameters | `text/event-stream`: an event `line` per `LogLine { at?, level, text }`, keep-alive comments, and a final event `end` whose data names the reason: `done`, `expired`, `superseded` or `draining`. A credential holds its own `SSE_MAX_CLIENTS` function streams beside the event stream, so a log tab never evicts the shell's; at every keep-alive the credential is resolved again and the stream ends when it no longer authenticates or answers another principal or level, after a `meta.invalidate` with `meta: null` when the principal is another. `keel.logs.stream` sends the last 200 entries of the log ring and follows it |
 
-The freeze refuses a layout on a function that is not a list, a `parent` that is not one of its
-columns and a `detail` that is unregistered or neither `get` nor `list`, and the projection drops
-the layout with its `parent` or `detail` when the caller does not see the column or may not call
+The freeze refuses a layout or a `detail` on a function that is not a list, a `parent` that is not
+one of its columns, a `detail` that is unregistered or neither `get` nor `list` and a `detail` on a
+tree, and a list takes one `aside` or `master_detail`. The projection drops the layout with its
+`parent` or `detail`, or the `detail` alone, when the caller does not see the column or may not call
 the detail, so a user gets the plain list.
 
 ## Form dynamics
