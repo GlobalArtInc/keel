@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::server::{Cluster, Reply};
 use crate::account::{self, CustomKind};
-use crate::discovery::{Discovery, Served};
+use crate::discovery::{Discovery, Found, Served};
 use crate::error::Error;
 
 const VERBS: [&str; 4] = ["create", "get", "list", "watch"];
@@ -51,8 +51,14 @@ async fn one_answer_names_all_the_kinds_that_can_be_read_and_the_groups_that_are
         { "metadata": { "name": "apps" }, "versions": [
             { "version": "v1", "resources": [summed("deployments", "Deployment", "Namespaced", &VERBS)] },
         ] },
-        { "metadata": { "name": "metrics.example.com" }, "versions": [
+        { "metadata": { "name": "late.example.com" }, "versions": [
             { "version": "v1", "freshness": "Stale" },
+        ] },
+        { "metadata": { "name": "stale.example.com" }, "versions": [
+            { "version": "v1", "freshness": "Stale", "resources": [backups()] },
+        ] },
+        { "metadata": { "name": "metrics.k8s.io" }, "versions": [
+            { "version": "v1beta1", "freshness": "Stale", "resources": null },
         ] },
         { "metadata": { "name": "Not A Group" }, "versions": [
             { "version": "v1", "resources": [backups()] },
@@ -63,20 +69,31 @@ async fn one_answer_names_all_the_kinds_that_can_be_read_and_the_groups_that_are
         {},
     ]);
     let cluster = Cluster::start(move |_| Reply::Json(200, summary(&items)));
-    let found = cluster.client().discovery().await.unwrap();
-    let expected = Discovery {
+    let Discovery::Known(found) = cluster.client().discovery().await.unwrap() else {
+        panic!("the kinds of the cluster are in the answer");
+    };
+    let silent = ["late.example.com", "metrics.k8s.io", "stale.example.com"];
+    let expected = Found {
         resources: vec![
             served("apps", "deployments", "Deployment", &["v1"], true),
             served("example.com", "backups", "Backup", &["v2", "v1"], true),
             served("example.com", "vaults", "Vault", &["v2"], false),
+            served("stale.example.com", "backups", "Backup", &["v1"], true),
         ],
-        silent: vec!["metrics.example.com".to_owned()],
+        silent: silent.map(str::to_owned).into(),
     };
     assert_eq!(found, expected);
+    let custom = account::custom(&found);
+    let kinds = [
+        ("example.com", "backups"),
+        ("example.com", "vaults"),
+        ("stale.example.com", "backups"),
+    ];
     assert_eq!(
-        account::custom(&found),
-        ["backups", "vaults"].map(|plural| CustomKind::new("example.com", plural).unwrap())
+        custom.kinds,
+        kinds.map(|(group, plural)| CustomKind::new(group, plural).unwrap())
     );
+    assert_eq!(custom.silent, ["late.example.com", "stale.example.com"]);
     let seen = cluster.seen();
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].target, "/apis");
@@ -89,75 +106,25 @@ async fn one_answer_names_all_the_kinds_that_can_be_read_and_the_groups_that_are
 }
 
 #[tokio::test]
-async fn without_the_one_answer_the_groups_are_asked_and_a_silent_one_costs_only_itself() {
-    let listed = |resources: Value| {
-        Reply::Json(
-            200,
-            json!({ "kind": "APIResourceList", "groupVersion": "any", "resources": resources }),
-        )
-    };
-    let backup = |name: &str| json!({ "name": name, "singularName": "", "namespaced": true, "kind": "Backup", "verbs": VERBS });
-    let group = |name: &str, versions: &[&str]| {
-        let versions: Vec<Value> = versions
-            .iter()
-            .map(|version| json!({ "groupVersion": format!("{name}/{version}"), "version": version }))
-            .collect();
-        json!({ "name": name, "versions": versions, "preferredVersion": versions[0] })
-    };
-    let groups = json!([
-        group("down.example.com", &["v1"]),
-        group("empty.example.com", &["v1"]),
-        group("example.com", &["v2", "v1"]),
-        group("foreign.example.com", &["v1"]),
-        group("hanging.example.com", &["v1"]),
-    ]);
-    let cluster = Cluster::start(move |seen| match seen.target.as_str() {
-        "/apis" => Reply::Json(200, json!({ "kind": "APIGroupList", "groups": groups })),
-        "/apis/empty.example.com/v1" => listed(Value::Null),
-        "/apis/example.com/v2" => listed(json!([backup("backups"), backup("backups/status")])),
-        "/apis/example.com/v1" => listed(json!([backup("backups"), backup("copies")])),
-        "/apis/foreign.example.com/v1" => Reply::Json(200, json!({ "kind": "Status" })),
-        "/apis/hanging.example.com/v1" => Reply::Hold(Vec::new()),
-        _ => Reply::Json(503, json!({ "message": "the server is down" })),
+async fn an_answer_without_the_kinds_is_never_a_cluster_that_has_none() {
+    let groups = json!([{ "name": "example.com", "versions": [{ "version": "v1" }] }]);
+    let broken = || Err(Error::broken("the answer is not the list of the groups"));
+    let refused = Err(Error::Unauthorized {
+        text: "no".to_owned(),
     });
-    let found = cluster.hasty_client().discovery().await.unwrap();
-    let silent = ["down", "foreign", "hanging"].map(|name| format!("{name}.example.com"));
-    let expected = Discovery {
-        resources: vec![
-            served("example.com", "backups", "Backup", &["v2", "v1"], true),
-            served("example.com", "copies", "Backup", &["v1"], true),
-        ],
-        silent: silent.into(),
-    };
-    assert_eq!(found, expected);
-}
-
-#[tokio::test]
-async fn an_answer_that_is_not_the_list_or_is_too_long_is_an_error() {
-    let long = |count: usize| {
-        let groups = vec![json!({ "name": "a.example" }); count];
-        json!({ "kind": "APIGroupList", "groups": groups })
-    };
-    let versions = vec![json!({ "version": "v1" }); 2001];
-    let many = json!([{ "metadata": { "name": "example.com" }, "versions": versions }]);
     for (status, body, expected) in [
-        (200, long(1000), None),
-        (200, long(1001), Some(Error::TooLarge)),
-        (200, summary(&many), Some(Error::TooLarge)),
         (
             200,
-            json!({ "kind": "Status", "groups": [] }),
-            Some(Error::broken("the answer is not the list of the groups")),
+            json!({ "kind": "APIGroupList", "groups": groups }),
+            Ok(Discovery::Unknown),
         ),
-        (
-            401,
-            json!({ "message": "no" }),
-            Some(Error::Unauthorized {
-                text: "no".to_owned(),
-            }),
-        ),
+        (200, summary(&Value::Null), broken()),
+        (200, summary(&json!([])), broken()),
+        (200, json!({ "kind": "Status" }), broken()),
+        (401, json!({ "message": "no" }), refused),
     ] {
         let cluster = Cluster::start(move |_| Reply::Json(status, body.clone()));
-        assert_eq!(cluster.client().discovery().await.err(), expected);
+        assert_eq!(cluster.client().discovery().await, expected);
+        assert_eq!(cluster.seen().len(), 1);
     }
 }

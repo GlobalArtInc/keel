@@ -31,7 +31,7 @@ mod tests;
 pub use address::{Name, Namespace, ObjectKind, ObjectName, Pinned, Scope, Server};
 pub use client::{Access, Client, FIELD_MANAGER, Version};
 pub use credential::{Credential, SecretBytes, SecretText};
-pub use discovery::{Discovery, Served};
+pub use discovery::{Discovery, Found, Served};
 pub use error::{Error, Field, Outcome};
 pub use history::Revision;
 pub use logs::{LogLine, LogQuery};
