@@ -147,6 +147,9 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
   },
   template: `
     @if (page()) {
+      @if (aside !== null) {
+        <ng-container *ngTemplateOutlet="header" />
+      }
       <phx-tab-group [selectedIndex]="tabIndex()" (selectedIndexChange)="selectTab($event)">
         @for (entry of tabs(); track entry.id) {
           <phx-tab [label]="t(entry.label)" [icon]="entry.icon">
@@ -172,99 +175,107 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
       }
     }
 
-    <ng-template #content>
+    <ng-template #header>
       @if (page(); as page) {
-        <div class="page">
-          <phx-page-header
-            [title]="page.name"
-            [leading]="aside === null ? 'close' : null"
-            (leadingClick)="leave()"
-          >
-            <span phxTitleSuffix class="place">
-              {{ page.cluster }} · {{ page.namespace }} ·
-              {{ t('kube.workload.kind.' + page.kind) }}
-            </span>
-            <span phxActions class="ready" [attr.data-tone]="readiness()?.tone">
-              {{ readiness()?.text }}
-            </span>
-            @if (tab() !== 'yaml' && (restartable() || editable() || returnTo())) {
-              <div phxToolbar class="buttons">
-                @if (restartable()) {
-                  <button
-                    phxButton="primary"
-                    type="button"
-                    icon="rotate-cw"
-                    class="restart"
-                    [loading]="acting() === 'restart'"
-                    [disabled]="busy() || !page.live"
-                    (click)="restart()"
-                  >
-                    {{ t(keys.restart) }}
-                  </button>
-                }
-                @if (editable()) {
-                  <button
-                    phxButton
-                    type="button"
-                    icon="pencil"
-                    class="edit-yaml"
-                    [disabled]="!page.live"
-                    (click)="edit()"
-                  >
-                    {{ t(yamlKeys.edit) }}
-                  </button>
-                }
-                @if (returnTo(); as version) {
-                  <button
-                    phxButton
-                    type="button"
-                    icon="undo-2"
-                    class="go-back"
-                    [loading]="acting() === 'rollback'"
-                    [disabled]="busy() || !page.live"
-                    (click)="goBack(version)"
-                  >
-                    {{ t(keys.back) }}
-                  </button>
-                }
-              </div>
-            }
-            @if (tab() === 'yaml') {
-              <div phxToolbar class="buttons">
+        <phx-page-header
+          [title]="page.name"
+          [leading]="aside === null ? 'close' : null"
+          (leadingClick)="leave()"
+        >
+          <span phxTitleSuffix class="place">
+            {{ page.cluster }} · {{ page.namespace }} ·
+            {{ t('kube.workload.kind.' + page.kind) }}
+          </span>
+          <span phxActions class="ready" [attr.data-tone]="readiness()?.tone">
+            {{ readiness()?.text }}
+          </span>
+          @if (tab() !== 'yaml' && (restartable() || editable() || returnTo())) {
+            <div phxToolbar class="buttons">
+              @if (restartable()) {
                 <button
                   phxButton="primary"
                   type="button"
-                  icon="circle-check"
-                  class="check-change"
-                  [loading]="yaml.checking()"
-                  [disabled]="!yaml.checkable()"
-                  (click)="yaml.check()"
+                  icon="rotate-cw"
+                  class="restart"
+                  [loading]="acting() === 'restart'"
+                  [disabled]="busy() || !page.live"
+                  (click)="restart()"
                 >
-                  {{ t(yamlKeys.check) }}
+                  {{ t(keys.restart) }}
                 </button>
+              }
+              @if (editable()) {
+                <button
+                  phxButton
+                  type="button"
+                  icon="pencil"
+                  class="edit-yaml"
+                  [disabled]="!page.live"
+                  (click)="edit()"
+                >
+                  {{ t(yamlKeys.edit) }}
+                </button>
+              }
+              @if (returnTo(); as version) {
                 <button
                   phxButton
                   type="button"
                   icon="undo-2"
-                  class="discard"
-                  [disabled]="!yaml.dirty() || yaml.applying()"
-                  (click)="yaml.discard()"
+                  class="go-back"
+                  [loading]="acting() === 'rollback'"
+                  [disabled]="busy() || !page.live"
+                  (click)="goBack(version)"
                 >
-                  {{ t(yamlKeys.discard) }}
+                  {{ t(keys.back) }}
                 </button>
-                <button
-                  phxButton
-                  type="button"
-                  icon="copy"
-                  class="copy-yaml"
-                  [disabled]="yaml.opened() === null"
-                  (click)="yaml.copy()"
-                >
-                  {{ t(yamlKeys.copy) }}
-                </button>
-              </div>
-            }
-          </phx-page-header>
+              }
+            </div>
+          }
+          @if (tab() === 'yaml') {
+            <div phxToolbar class="buttons editing">
+              <button
+                phxButton="primary"
+                type="button"
+                icon="circle-check"
+                class="check-change"
+                [loading]="yaml.checking()"
+                [disabled]="!yaml.checkable()"
+                (click)="yaml.check()"
+              >
+                {{ t(yamlKeys.check) }}
+              </button>
+              <button
+                phxButton
+                type="button"
+                icon="undo-2"
+                class="discard"
+                [disabled]="!yaml.dirty() || yaml.applying()"
+                (click)="yaml.discard()"
+              >
+                {{ t(yamlKeys.discard) }}
+              </button>
+              <button
+                phxButton
+                type="button"
+                icon="copy"
+                class="copy-yaml"
+                [disabled]="yaml.opened() === null"
+                (click)="yaml.copy()"
+              >
+                {{ t(yamlKeys.copy) }}
+              </button>
+            </div>
+          }
+        </phx-page-header>
+      }
+    </ng-template>
+
+    <ng-template #content>
+      @if (page(); as page) {
+        <div class="page">
+          @if (aside === null) {
+            <ng-container *ngTemplateOutlet="header" />
+          }
 
           @if (page.actionsReason; as reason) {
             <phx-banner class="no-actions" status="info">{{ t(reason) }}</phx-banner>

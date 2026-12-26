@@ -31,6 +31,7 @@ import {
 import {
   PhxBannerComponent,
   PhxButtonComponent,
+  PhxIconButtonComponent,
   PhxPageHeaderComponent,
   PhxConfirmService,
   PhxPanelComponent,
@@ -111,6 +112,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
     KubeYamlComponent,
     PhxBannerComponent,
     PhxButtonComponent,
+    PhxIconButtonComponent,
     PhxPageHeaderComponent,
     PhxPanelComponent,
     PhxTabComponent,
@@ -141,6 +143,9 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
           />
         </div>
       } @else {
+        @if (aside !== null) {
+          <ng-container *ngTemplateOutlet="header" />
+        }
         <phx-tab-group [selectedIndex]="tabIndex()" (selectedIndexChange)="selectTab($event)">
           @for (entry of tabs(); track entry.id) {
             <phx-tab [label]="t(entry.label)" [icon]="entry.icon">
@@ -173,7 +178,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
             <span phxActions class="age">{{ age }}</span>
           }
           @if (tools() !== null || removable()) {
-            <div phxToolbar class="buttons">
+            <div phxToolbar class="buttons" [class.editing]="tools() === 'yaml'">
               @if (tools() === 'yaml') {
                 @if (page.actions.edit.allowed) {
                   <button
@@ -221,16 +226,29 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
                 </button>
               }
               @if (removable()) {
-                <button
-                  phxButton
-                  type="button"
-                  icon="trash-2"
-                  class="delete"
-                  [loading]="sending()"
-                  (click)="remove()"
-                >
-                  {{ t(deleteLabel) }}
-                </button>
+                @if (aside === null) {
+                  <button
+                    phxButton
+                    type="button"
+                    icon="trash-2"
+                    class="delete"
+                    [loading]="sending()"
+                    (click)="remove()"
+                  >
+                    {{ t(deleteLabel) }}
+                  </button>
+                } @else {
+                  <button
+                    phxIconButton="tonal"
+                    type="button"
+                    icon="trash-2"
+                    class="delete"
+                    [label]="t(deleteLabel)"
+                    [title]="t(deleteLabel)"
+                    [loading]="sending()"
+                    (click)="remove()"
+                  ></button>
+                }
               }
             </div>
           }
@@ -244,7 +262,9 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
     <ng-template #content>
       @if (page(); as page) {
         <div class="page">
-          <ng-container *ngTemplateOutlet="header" />
+          @if (aside === null) {
+            <ng-container *ngTemplateOutlet="header" />
+          }
 
           <keel-kube-notices
             [lost]="lost()"

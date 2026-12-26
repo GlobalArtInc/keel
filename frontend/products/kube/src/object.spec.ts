@@ -708,4 +708,17 @@ describe('the page of an object', () => {
 
     expect(client.feed(POD_LOG).observed).toBe(false);
   });
+
+  it('reads as one sheet beside a list, with the name above the tabs and no cards', async () => {
+    const aside = new FakeAside();
+    const { find, text, element } = await render(CONFIG_MAP, {}, '/', null, undefined, aside);
+    const header = find('phx-page-header');
+    const tabs = find('phx-tab-group');
+
+    expect(element.querySelectorAll('phx-page-header')).toHaveLength(1);
+    expect(header?.compareDocumentPosition(tabs as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(text('[data-section="keys"] h2')).toBe('kube.object.view.keys');
+    expect(find('phx-content-toggle')).toBeNull();
+    expect(text('button.delete')).toBe('');
+  });
 });

@@ -86,6 +86,9 @@ const TABS: readonly SecretTabEntry[] = [
           />
         </div>
       } @else {
+        @if (aside !== null) {
+          <ng-container *ngTemplateOutlet="header" />
+        }
         <phx-tab-group [selectedIndex]="tabIndex()" (selectedIndexChange)="selectTab($event)">
           @for (entry of tabs; track entry.id) {
             <phx-tab [label]="t(entry.label)" [icon]="entry.icon">
@@ -121,7 +124,9 @@ const TABS: readonly SecretTabEntry[] = [
     <ng-template #content>
       @if (page(); as page) {
         <div class="page">
-          <ng-container *ngTemplateOutlet="header" />
+          @if (aside === null) {
+            <ng-container *ngTemplateOutlet="header" />
+          }
           <keel-kube-notices
             [lost]="lost()"
             [stale]="reader.failure()"
