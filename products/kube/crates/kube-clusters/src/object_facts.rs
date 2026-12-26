@@ -10,7 +10,7 @@ use keel_kube_client::{
 };
 
 use crate::api::CLUSTER_PARAM;
-use crate::object_place::ObjectAddress;
+use crate::object_place::{Gate, ObjectAddress};
 use crate::pod_list::{self, Told, tone};
 use crate::workload_page::{clean, label, written};
 
@@ -21,10 +21,16 @@ pub(crate) const CONFIG_MAP: &str = "config_map";
 pub(crate) const INGRESS: &str = "ingress";
 pub(crate) const NODE: &str = "node";
 const SERVICE_ACCOUNT: &str = "service_account";
+const ALWAYS: &str = "Always";
 const STARTS_AGAIN: &str = "kube.object.view.container.startsAgain";
 pub(crate) const KEYS_CAP: usize = 1000;
 const RULES_CAP: usize = 500;
 const WORDS_CAP: usize = 32;
+const READY: &str = "ready";
+const NONE_READY: &str = "none";
+const NO_READY_PODS: &str = "kube.object.view.noReadyPods";
+const ONE_READY_POD: &str = "kube.object.view.readyPods.one";
+const READY_PODS: &str = "kube.object.view.readyPods.many";
 const EXTERNAL_NAME: &str = "ExternalName";
 const NONE: &str = "None";
 const EVERY_PATH: &str = "/";
@@ -46,6 +52,8 @@ pub(crate) struct StatusView {
     tone: Tone,
     text: Option<String>,
     code: Option<String>,
+    word: String,
+    count: Option<usize>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, JsonSchema)]
@@ -302,6 +310,24 @@ impl StatusView {
                 .filter(|text| !text.is_empty())
                 .or_else(|| told.reason.map(label)),
             code: told.code.map(label),
+            word: pod_list::word(status),
+            count: None,
+        }
+    }
+
+    pub(crate) fn of_service(ready: usize) -> Self {
+        let (key, tone, word) = match ready {
+            0 => (NONE_READY, Tone::Warning, NO_READY_PODS),
+            1 => (READY, Tone::Success, ONE_READY_POD),
+            _ => (READY, Tone::Success, READY_PODS),
+        };
+        Self {
+            key,
+            tone,
+            text: None,
+            code: None,
+            word: word.to_owned(),
+            count: Some(ready),
         }
     }
 }
@@ -316,13 +342,11 @@ fn no_room(object: &Object) -> Option<String> {
 }
 
 impl StateView {
-    fn of(container: &Container) -> Self {
+    fn of(container: &Container, init: bool) -> Self {
         let status = match &container.state {
             ContainerState::Waiting { reason, .. } if reason.is_empty() => PodStatus::Starting,
             ContainerState::Waiting { reason, .. } => PodStatus::of(reason, None),
-            ContainerState::Running { .. } if container.ready || container.init => {
-                PodStatus::Running
-            }
+            ContainerState::Running { .. } if container.ready || init => PodStatus::Running,
             ContainerState::Running { .. } => PodStatus::NotReady,
             ContainerState::Ended(ended) => end(ended),
         };
@@ -365,6 +389,7 @@ impl ContainerView {
             .flat_map(|(list, init)| {
                 parts(object.value(), list).take(PARTS_CAP).map(move |own| {
                     let name = text(own, "/name").unwrap_or_default();
+                    let is_first = init && text(own, "/restartPolicy") != Some(ALWAYS);
                     let seen = seen
                         .iter()
                         .find(|seen| seen.init == init && seen.name == name);
@@ -376,11 +401,11 @@ impl ContainerView {
                     Self {
                         name: label(name),
                         image: phrase(own, "/image").unwrap_or_default(),
-                        init,
+                        init: is_first,
                         cpu_request: amount("/resources/requests/cpu"),
                         memory_request: bytes("/resources/requests/memory"),
                         memory_limit: bytes("/resources/limits/memory"),
-                        ..seen.map_or_else(Self::waiting, Self::of)
+                        ..seen.map_or_else(Self::waiting, |seen| Self::of(seen, is_first))
                     }
                 })
             })
@@ -404,7 +429,7 @@ impl ContainerView {
         }
     }
 
-    fn of(container: &Container) -> Self {
+    fn of(container: &Container, init: bool) -> Self {
         let filled = |reason: &str| Some(label(reason)).filter(|reason| !reason.is_empty());
         let (status, reason) = match &container.state {
             ContainerState::Waiting { reason, .. } => ("waiting", filled(reason)),
@@ -416,7 +441,7 @@ impl ContainerView {
             restarts: container.restarts,
             status,
             reason,
-            state: StateView::of(container),
+            state: StateView::of(container, init),
             last_end: container.last_end.as_ref().map(|ended| EndView {
                 reason: filled(&ended.reason),
                 word: pod_list::word(end(ended)),
@@ -495,16 +520,20 @@ impl LabelView {
 }
 
 impl Facts {
-    pub(crate) fn of_pod(address: &ObjectAddress, object: &Object, pod: &Pod) -> Self {
+    pub(crate) fn of_pod(address: &ObjectAddress, gate: &Gate, object: &Object, pod: &Pod) -> Self {
+        let opening = |kind: &str, namespace: Option<&Namespace>, name: &str| {
+            neighbour(address, kind, namespace, name)
+                .filter(|found| gate.opens(found))
+                .map(|found| Opening::object(&found))
+        };
         let (value, status) = (object.value(), status_of(object));
         let node = pod.node.as_deref().map(label).map(|node| FactView {
-            open: neighbour(address, NODE, None, &node).map(|node| Opening::object(&node)),
+            open: opening(NODE, None, &node),
             ..FactView::new("kube.object.fact.node", node)
         });
         let namespace = address.namespace.as_ref();
         let account = word(value, "/spec/serviceAccountName").map(|name| FactView {
-            open: neighbour(address, SERVICE_ACCOUNT, namespace, &name)
-                .map(|account| Opening::object(&account)),
+            open: opening(SERVICE_ACCOUNT, namespace, &name),
             ..FactView::new("kube.object.fact.service_account", name)
         });
         let containers = ContainerView::all(object, &pod.containers);
@@ -722,6 +751,53 @@ mod tests {
     }
 
     #[test]
+    fn a_container_that_runs_beside_the_others_counts_as_one_of_them() {
+        let object = live(json!({ "spec": {
+            "initContainers": [
+                { "name": "migrate" },
+                { "name": "proxy", "restartPolicy": "Always" },
+            ],
+            "containers": [{ "name": "app" }],
+        } }));
+        let container = |name: &str, init: bool, ready: bool, state: ContainerState| Container {
+            name: name.to_owned(),
+            image: String::new(),
+            init,
+            ready,
+            started: true,
+            restarts: 0,
+            state,
+            last_end: None,
+        };
+        let done = ContainerState::Ended(Ended {
+            reason: "Completed".to_owned(),
+            code: 0,
+            at: None,
+        });
+        let running = ContainerState::Running { since: None };
+        let seen = [
+            container("migrate", true, true, done),
+            container("proxy", true, false, running.clone()),
+            container("app", false, true, running),
+        ];
+        let shown = ContainerView::all(&object, &seen);
+        let told: Vec<_> = shown
+            .iter()
+            .map(|own| (own.name.as_str(), own.init, own.state.word.as_str()))
+            .collect();
+        assert_eq!(
+            told,
+            [
+                ("migrate", true, "kube.pod.status.finished"),
+                ("proxy", false, "kube.pod.status.not_ready"),
+                ("app", false, "kube.pod.status.running"),
+            ]
+        );
+        let ready = ReadinessView::of(&shown);
+        assert_eq!((ready.ready, ready.total), (1, 2));
+    }
+
+    #[test]
     fn a_container_is_told_of_in_the_words_of_the_list_of_pods() {
         let waiting = |reason: &str| ContainerState::Waiting {
             reason: reason.to_owned(),
@@ -814,7 +890,12 @@ mod tests {
                 word: word.to_owned(),
                 tone,
             };
-            assert_eq!(StateView::of(&container), expected, "{:?}", container.state);
+            assert_eq!(
+                StateView::of(&container, init),
+                expected,
+                "{:?}",
+                container.state
+            );
         }
     }
 

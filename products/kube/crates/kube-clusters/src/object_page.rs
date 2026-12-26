@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
@@ -48,6 +49,7 @@ const EVENTS_LEFT_OUT: &str = "kube.object.fact.events_left_out";
 const EVENTS_HOME: &str = "default";
 pub(crate) const EVENTS_CAP: usize = 50;
 const PODS_CAP: usize = 500;
+const AGES_LIMIT: Duration = Duration::from_secs(3);
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -543,7 +545,7 @@ impl Shown {
             rules,
             tls,
         } = match (pod, known(address)) {
-            (Some(pod), _) => Facts::of_pod(address, object, pod),
+            (Some(pod), _) => Facts::of_pod(address, gate, object, pod),
             (None, SERVICE) => Facts::of_service(object),
             (None, CONFIG_MAP) => Facts::of_config_map(object),
             (None, INGRESS) => Facts::of_ingress(address, object),
@@ -660,6 +662,9 @@ impl Shown {
             ready,
             total: pods.len(),
         });
+        if known(address) == SERVICE {
+            self.status = Some(StatusView::of_service(ready));
+        }
         if left_out > 0 {
             let fact = FactView::new(PODS_LEFT_OUT, left_out.to_string());
             self.facts.push(fact);
@@ -757,16 +762,22 @@ async fn pods(
 ) -> Result<Option<Behind>, Error> {
     match known(address) {
         SERVICE => {
-            let found = within(until, client.service_pods(object));
-            let ages = ages(client, object, (permitted, reading), until);
-            let (found, ages) = tokio::try_join!(found, async { Ok::<_, Error>(ages.await) })?;
+            let Some(found) = within(until, client.service_pods(object)).await? else {
+                return Ok(None);
+            };
+            let ages = if found.is_empty() {
+                BTreeMap::new()
+            } else {
+                let until = until.min(Instant::now() + AGES_LIMIT);
+                ages(client, object, (permitted, reading), until).await
+            };
             let placed = |pod: ServicePod| Placed {
                 namespace: address.namespace.clone(),
                 created_at: ages.get(&pod.name).copied(),
                 pod,
             };
-            Ok(found.map(|pods| Behind {
-                pods: pods.into_iter().map(placed).collect(),
+            Ok(Some(Behind {
+                pods: found.into_iter().map(placed).collect(),
                 left_out: 0,
             }))
         }
@@ -790,10 +801,10 @@ async fn ages(
     until: Instant,
 ) -> BTreeMap<String, DateTime<Utc>> {
     let home = service.namespace();
-    if !home.is_some_and(|home| placed(permitted, reading, home).is_ok()) {
+    if home.is_none_or(|home| placed(permitted, reading, home).is_err()) {
         return BTreeMap::new();
     }
-    match within(until, client.service_pod_ages(service)).await {
+    match within(until, client.service_pod_ages(service, PODS_CAP)).await {
         Ok(ages) => ages,
         Err(error) => {
             tracing::warn!(

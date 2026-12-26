@@ -235,6 +235,7 @@ impl Client {
     pub async fn service_pod_ages(
         &self,
         service: &Object,
+        most: usize,
     ) -> Result<BTreeMap<String, DateTime<Utc>>, Error> {
         let Some(namespace) = home(service)? else {
             return Ok(BTreeMap::new());
@@ -245,7 +246,7 @@ impl Client {
             .and_then(chosen_by)
             .ok_or_else(|| Error::broken("the selector of the service cannot be read"))?;
         let query = TableQuery {
-            rows: self.wire.limits.list_items,
+            rows: most,
             labels: &[],
         };
         let table = self

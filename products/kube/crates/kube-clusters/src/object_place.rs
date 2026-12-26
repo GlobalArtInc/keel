@@ -14,6 +14,7 @@ use crate::api::{CLUSTER_PARAM, scoped_cluster};
 use crate::cluster_page::OVERVIEW;
 use crate::edit::EDIT;
 use crate::namespace_facts::NAMESPACE;
+use crate::object_facts::NODE;
 use crate::rights::RIGHTS;
 use crate::{cluster, probe};
 
@@ -454,6 +455,12 @@ impl Gate {
             Error::NotFound { .. } => Refusal::Absent,
             _ => Refusal::Silent(probe::reason(error)),
         }
+    }
+
+    pub(crate) fn opens(&self, address: &ObjectAddress) -> bool {
+        let is_node = matches!(&address.kind, AddressKind::Known(entry) if entry.id == NODE);
+        let is_read = !is_node || self.row.own_account || self.row.nodes.is_some();
+        !address.kind.is_secret() && is_read && self.sees(address).is_ok()
     }
 
     fn sees(&self, address: &ObjectAddress) -> Result<(), Refusal> {
