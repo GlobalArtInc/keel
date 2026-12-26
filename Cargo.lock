@@ -2838,6 +2838,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "keel-kube-charts"
+version = "0.8.0-rc.15"
+dependencies = [
+ "chrono",
+ "flate2",
+ "keel-kube-client",
+ "saphyr-parser",
+ "semver",
+ "thiserror",
+ "url",
+]
+
+[[package]]
 name = "keel-kube-client"
 version = "0.8.0-rc.15"
 dependencies = [

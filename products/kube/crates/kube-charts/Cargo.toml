@@ -1,0 +1,19 @@
+[package]
+name = "keel-kube-charts"
+description = "A streaming reader of chart repository indexes: the few fields KeelKube shows, within fixed limits"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]
+chrono = { workspace = true }
+flate2 = { workspace = true }
+keel-kube-client = { workspace = true }
+saphyr-parser = { workspace = true }
+semver = { workspace = true }
+thiserror = { workspace = true }
+url = { workspace = true }
