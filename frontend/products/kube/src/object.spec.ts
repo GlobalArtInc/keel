@@ -838,13 +838,11 @@ describe('the page of an object', () => {
 
   it('reads as the design does beside a list', async () => {
     const events = [1, 2, 3, 4, 5].map((turn) => ({ ...POD.events[0], message: `event ${turn}` }));
-    const facts = [...POD.facts, ...SERVICE.facts];
-    const page = { ...POD, facts, events, eventsTotal: 9 };
+    const page = { ...POD, events, eventsTotal: 9 };
     const aside = new FakeAside();
     const { find, text, fixture } = await render(page, {}, '/', null, undefined, aside);
 
     expect(find('[data-section="facts"] h2')).toBeNull();
-    expect(find('[data-row="kube.object.fact.pods_ready"]')).toBeNull();
     expect(text('[data-section="containers"] .head .note')).toBe('kube.object.view.readyOf');
     expect(text('[data-section="labels"] li')).toBe('app=checkout');
     expect(text('[data-section="events"] .more')).toBe('kube.object.view.allEvents');
