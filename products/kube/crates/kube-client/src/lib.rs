@@ -35,4 +35,4 @@ pub use model::{
 pub use objects::{Manager, Object, owners};
 pub use secrets::{ReleaseEntry, Secret, SecretEntry};
 pub use source::Source;
-pub use tls::{Authority, Certificate, CertificateFault};
+pub use tls::{Authority, Certificate, CertificateFault, Names};

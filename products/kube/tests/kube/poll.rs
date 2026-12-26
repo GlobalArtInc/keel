@@ -21,6 +21,7 @@ use crate::support::{PRODUCTION, boot, data, execute, sealed_token};
 
 const CLUSTERS: &str = "kube.cluster.poll";
 const RELEASES: &str = "kube.release.poll";
+const RECHECK: &str = "kube.cluster.recheck";
 const TOKEN: &str = "eyJhbGciOiJSUzI1NiJ9.c2VjcmV0LWtleQ.signature_of-the.key";
 const PATIENCE: Duration = Duration::from_secs(20);
 const PAUSE: Duration = Duration::from_millis(500);
@@ -874,5 +875,77 @@ async fn a_turned_off_part_is_not_polled() {
     released(&harness).await;
     assert_eq!(fake.asked("/version"), 0);
     assert_eq!(fake.asked("/api/v1/secrets"), 0);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_cluster_is_checked_again_at_once_and_the_answer_says_what_came_of_it() {
+    let (harness, fake) = connected("new").await;
+    let asked = json!({ "id": PRODUCTION });
+
+    let well = harness.call(Who::Admin, RECHECK, asked.clone()).await;
+    let well = data(&well);
+    assert_eq!(well["answered"], json!(true));
+    assert_eq!(well["reason"], Value::Null);
+    assert_eq!(well["state"], json!("connected"));
+    assert_eq!(well["version"], json!("1.34.2"));
+    assert_eq!(well["notices"], json!([]));
+    assert_eq!(rows(&harness, WORKLOADS).await.len(), 3);
+    assert_eq!(
+        rows(&harness, EVENTS).await,
+        ["kube.cluster.polled", "kube.workload.polled"]
+    );
+
+    fake.becomes(Mood::Unauthorized);
+    for state in ["connected", "refused"] {
+        let poor = harness.call(Who::Admin, RECHECK, asked.clone()).await;
+        let poor = data(&poor);
+        assert_eq!(poor["answered"], json!(false));
+        assert_eq!(poor["reason"], json!("kube.cluster.error.unauthorized"));
+        assert_eq!(poor["state"], json!(state));
+        assert_eq!(
+            poor["notices"],
+            json!(["The cluster does not accept the key"])
+        );
+        assert!(!poor.to_string().contains(TOKEN), "{poor}");
+    }
+
+    execute(&harness, "UPDATE kube_cluster SET credential_sealed = NULL").await;
+    let keyless = harness.call(Who::Admin, RECHECK, asked).await;
+    let error = keyless.error().expect("a refusal");
+    assert_eq!(error.key, "kube.cluster.error.credential");
+    let absent = harness
+        .call(Who::Admin, RECHECK, json!({ "id": "absent" }))
+        .await;
+    let error = absent.error().expect("a refusal");
+    assert_eq!(error.key, "keel.error.not_found");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn one_cluster_is_never_polled_twice_at_the_same_time() {
+    let (harness, fake) = connected("new").await;
+    fake.becomes(Mood::Gated);
+    let asked = json!({ "id": PRODUCTION });
+
+    let first = harness.call(Who::Admin, RECHECK, asked.clone());
+    let others = async {
+        eventually("the workloads are asked for", async || {
+            fake.asked("/apis/apps/v1/deployments") == 1
+        })
+        .await;
+        let second = harness.call(Who::Admin, RECHECK, asked).await;
+        run(&harness, CLUSTERS).await;
+        tokio::time::sleep(PAUSE).await;
+        let versions = fake.asked("/version");
+        fake.lets_through(true);
+        (second, versions)
+    };
+    let (first, (second, versions)) = tokio::join!(first, others);
+
+    let error = second.error().expect("a refusal");
+    assert_eq!(error.key, "kube.cluster.error.polling");
+    assert_eq!(versions, 1);
+    assert_eq!(data(&first)["answered"], json!(true));
     harness.finish().await;
 }

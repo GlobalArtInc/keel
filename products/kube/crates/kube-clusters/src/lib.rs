@@ -5,10 +5,12 @@ mod cluster;
 mod clusters;
 mod component;
 mod connect;
+mod edit;
 mod given;
 mod lanes;
 mod poll;
 mod probe;
+mod recheck;
 mod snapshot;
 mod store;
 mod workload;
@@ -24,6 +26,7 @@ use keel::prelude::*;
 use keel::sdk::system::SecretCipher;
 
 use connect::{ClusterAccess, ClusterCheck, ClusterCreate};
+use edit::{ClusterEdit, ClusterEditCheck};
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations").table("keel_migration_kube");
@@ -48,7 +51,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn SettingsSource>()
         .provide::<dyn api::Clusters>(stored)
         .function(poll::polled())
-        .contribute(poller.job())
+        .contribute(Arc::clone(&poller).job())
         .attach(move |ctx| async move {
             opening.attach(&ctx)?;
             polling.attach(&ctx)
@@ -62,6 +65,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(connect::check())
         .function(connect::create())
         .function(connect::access())
+        .function(edit::edit())
+        .function(edit::check())
+        .function(recheck::recheck(&poller))
         .function(connect::delete())
         .before(connect::MANIFEST, given::declared_only::<given::Wanted>)
         .before(connect::CHECK, given::declared_only::<ClusterCheck>)
@@ -69,6 +75,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         .before(connect::CREATE, connect::probe_create)
         .before(connect::ACCESS, given::declared_only::<ClusterAccess>)
         .before(connect::ACCESS, connect::probe_access)
+        .before(edit::EDIT, given::declared_only::<ClusterEdit>)
+        .before(edit::EDIT, edit::probe)
+        .before(edit::CHECK, given::declared_only::<ClusterEditCheck>)
         .function(clusters::list())
         .function(clusters::options())
         .function(workloads::list())

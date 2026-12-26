@@ -65,6 +65,47 @@ async fn the_name_of_a_workload_opens_its_page() {
 }
 
 #[tokio::test]
+async fn a_row_of_a_cluster_opens_and_offers_its_actions() {
+    let harness = seeded().await;
+    let http = harness.http().await;
+
+    let list = http
+        .get(Who::Admin, "/api/v1/functions/kube.cluster.list")
+        .await;
+
+    assert_eq!(list.status, 200, "{}", list.body);
+    let ui = list.json()["ui"].clone();
+    let offered = ["open", "edit", "access", "recheck", "disconnect"];
+    assert_eq!(ui["row_actions"], json!(offered));
+    let targets = offered.map(|id| {
+        let actions = ui["actions"].as_array().expect("the actions");
+        let action = actions
+            .iter()
+            .find(|action| action["id"] == json!(id))
+            .unwrap_or_else(|| panic!("no action {id}"));
+        assert_eq!(action["params"], json!({ "id": "$id" }), "{id}");
+        assert_eq!(action["default"] == json!(true), id == "open", "{id}");
+        [&action["screen"], &action["function"]]
+            .into_iter()
+            .find_map(Value::as_str)
+            .unwrap_or_else(|| panic!("{id} leads nowhere"))
+            .to_owned()
+    });
+    assert_eq!(
+        targets,
+        [
+            "kube.cluster.edit",
+            "kube.cluster.edit",
+            "kube.cluster.access",
+            "kube.cluster.recheck",
+            "kube.cluster.delete",
+        ]
+    );
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn workloads_of_system_namespaces_stay_out_until_a_namespace_is_asked_for() {
     let harness = seeded().await;
 
@@ -139,6 +180,9 @@ async fn a_reseller_and_a_user_are_refused_every_function() {
             "kube.cluster.check",
             "kube.cluster.create",
             "kube.cluster.access",
+            "kube.cluster.edit",
+            "kube.cluster.edit.check",
+            "kube.cluster.recheck",
             "kube.cluster.delete",
             "kube.workload.list",
             "kube.workload.namespaces",

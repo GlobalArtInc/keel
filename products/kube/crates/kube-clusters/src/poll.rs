@@ -7,8 +7,9 @@ use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::futures::future::join_all;
 use keel::sdk::futures::stream::{self, StreamExt};
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
-use keel::sdk::system::SecretCipher;
+use keel::sdk::system::{Caller, CallerOptions, SecretCipher};
 use keel::sdk::tokio;
+use keel::sdk::tokio::sync::oneshot;
 use keel::sdk::tokio::time::{Instant, timeout_at};
 use keel_kube_client::ownership::{self, Application};
 use keel_kube_client::status::{self, Status};
@@ -27,7 +28,7 @@ pub(crate) const JOB: &str = "kube.cluster.poll";
 const POLLED: &str = "kube.cluster.polled";
 const WORKLOADS_CHANGED: &str = "kube.workload.polled";
 const EVERY_MINUTE: &str = "* * * * *";
-const NOT_STARTED: &str = "kube.cluster.error.detached";
+pub(crate) const NOT_STARTED: &str = "kube.cluster.error.detached";
 const PODS_AT_ONCE: usize = 4;
 const MAX_OBJECTS: usize = 20_000;
 const PER_CLUSTER: Duration = Duration::from_secs(45);
@@ -75,7 +76,23 @@ pub(crate) struct Found {
 
 pub(crate) struct Failure {
     pub state: &'static str,
+    pub reason: String,
     pub error: String,
+}
+
+pub(crate) enum Visit {
+    Gone,
+    Overtaken,
+    Done {
+        changed: Changed,
+        failure: Option<String>,
+    },
+}
+
+pub(crate) struct Herald {
+    pub caller: Arc<dyn Caller>,
+    pub principal: Principal,
+    pub request_id: String,
 }
 
 #[derive(Default)]
@@ -113,11 +130,26 @@ impl Poller {
         })
     }
 
-    async fn start(&self, run: JobRun) -> Result<()> {
-        let attached = self
-            .attached
+    fn attached(&self) -> Result<&Arc<Attached>> {
+        self.attached
             .get()
-            .ok_or_else(|| KeelError::unavailable(NOT_STARTED))?;
+            .ok_or_else(|| KeelError::unavailable(NOT_STARTED))
+    }
+
+    pub(crate) fn once(
+        &self,
+        db: Db,
+        id: &str,
+        herald: Herald,
+    ) -> Result<Option<oneshot::Receiver<Result<Visit>>>> {
+        let attached = Arc::clone(self.attached()?);
+        Ok(self
+            .lanes
+            .hand(id, attached.once(db, id.to_owned(), herald)))
+    }
+
+    async fn start(&self, run: JobRun) -> Result<()> {
+        let attached = self.attached()?;
         if !attached.components.shown(JOB) {
             return Ok(());
         }
@@ -132,7 +164,7 @@ impl Poller {
         for id in ids {
             let (attached, run, cluster) = (Arc::clone(attached), run.clone(), id.clone());
             self.lanes.start(&id, async move {
-                if let Err(error) = attached.visit(&run, &cluster).await {
+                if let Err(error) = attached.poll(&run, &cluster).await {
                     tracing::warn!(cluster, error = %error, "a cluster was not polled; the former rows stay");
                 }
             });
@@ -141,17 +173,52 @@ impl Poller {
     }
 }
 
+impl Herald {
+    async fn tell(self, cluster: &str, changed: &Changed) {
+        let options = CallerOptions {
+            request_id: Some(self.request_id),
+            task: None,
+        };
+        let told = self
+            .caller
+            .call(self.principal, POLLED, changed.told(), options)
+            .await;
+        if let Err(error) = told {
+            tracing::warn!(cluster, error = %error, "the change of a cluster was not announced");
+        }
+    }
+}
+
 impl Attached {
-    async fn visit(&self, run: &JobRun, id: &str) -> Result<()> {
-        let db = run.db();
-        let Some(row) = cluster::Entity::find_by_id(id).one(&db).await? else {
-            return Ok(());
+    async fn poll(&self, run: &JobRun, id: &str) -> Result<()> {
+        let visit = self.visit(&run.db(), id).await?;
+        if let Visit::Done { changed, .. } = visit
+            && changed.any()
+        {
+            run.invoke(POLLED, changed.told()).await?;
+        }
+        Ok(())
+    }
+
+    async fn once(self: Arc<Self>, db: Db, id: String, herald: Herald) -> Result<Visit> {
+        let visit = self.visit(&db, &id).await?;
+        if let Visit::Done { changed, .. } = &visit
+            && changed.any()
+        {
+            herald.tell(&id, changed).await;
+        }
+        Ok(visit)
+    }
+
+    async fn visit(&self, db: &Db, id: &str) -> Result<Visit> {
+        let Some(row) = cluster::Entity::find_by_id(id).one(db).await? else {
+            return Ok(Visit::Gone);
         };
         let now = self.clock.now();
         let until = Instant::now() + PER_CLUSTER;
         let outcome = match Granted::stored(&row) {
             Ok(granted) => {
-                let panel = address::panel(self.settings.as_ref(), &db).await?;
+                let panel = address::panel(self.settings.as_ref(), db).await?;
                 let opening = access::client(&row, self.cipher.as_ref(), panel.as_ref());
                 match timeout_at(until, opening).await {
                     Ok(Ok(client)) => read(&client, &granted, &row.id, now, until).await,
@@ -161,15 +228,12 @@ impl Attached {
             }
             Err(refused) => Err(unopened(refused)),
         };
-        let Changed { cluster, workloads } = store::write(&db, &row, outcome, now).await?;
-        if cluster || workloads {
-            run.invoke(
-                POLLED,
-                json!({ "cluster": cluster, "workloads": workloads }),
-            )
-            .await?;
-        }
-        Ok(())
+        let failure = outcome.as_ref().err().map(|failure| failure.reason.clone());
+        let written = store::write(db, &row, outcome, now).await?;
+        Ok(match written {
+            Some(changed) => Visit::Done { changed, failure },
+            None => Visit::Overtaken,
+        })
     }
 }
 
@@ -189,6 +253,7 @@ fn unopened(refused: Refused) -> Failure {
         } else {
             "error"
         },
+        reason: refused.key().to_owned(),
         error: refused.key().to_owned(),
     }
 }
@@ -205,14 +270,15 @@ fn failed(error: &Error) -> Failure {
         | Error::Invalid { text, .. }
         | Error::Broken { text, .. } => ("error", text.as_str()),
     };
-    let key = probe::reason(error);
+    let reason = probe::reason(error);
     Failure {
         state,
         error: if text.is_empty() {
-            key
+            reason.clone()
         } else {
-            format!("{key}: {text}")
+            format!("{reason}: {text}")
         },
+        reason,
     }
 }
 

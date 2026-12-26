@@ -46,6 +46,25 @@ added later.
 
 A cluster behind NAT is reached through a VPN or by a Keel installation next to it.
 
+**Editing a connection.** `kube.cluster.edit` changes the name, the address, the authority, the key
+and the rights. An administrator of the panel must not be able to carry the stored key away to a
+server of their own, so the key never leaves before the server has proved itself in the TLS
+handshake. With the stored key a new address is taken only under the stored authority, for the name
+of the new address; a new authority only at the stored address; both at once only with a new key.
+Either needs a single certificate, the pasted one or the stored one: in a bundle a second authority,
+one that never proved the cluster, could let the address move to a foreign server. For either the
+certificate of the server must also name `kubernetes.default.svc` (or
+`kubernetes.default.svc.cluster.local`), a name no public authority signs, so a stored public
+authority does not open the way to any server with a public certificate; a new key needs no such name.
+The cluster is asked before the transaction. Under the lock of the row the fingerprint of the stored
+connection and of what was proved is compared again, and a difference is a conflict. A change of the
+name or the rights alone asks the cluster nothing. `kube.cluster.edit.check` makes the same check
+under the same rules and saves nothing. The audit and the event `kube.cluster.edited` name the
+changed fields and the former and the new name and address, never the key or the certificate.
+
+`kube.cluster.recheck` polls one cluster at once on the way of the scheduled poll and through its
+lanes, so one cluster is never polled twice at the same time: a second asking is refused as busy.
+
 ## 3. Rights
 
 Two things limit an action: the rights of the account in the cluster and the permissions of the

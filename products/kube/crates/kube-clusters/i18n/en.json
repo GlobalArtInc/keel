@@ -8,10 +8,18 @@
       "access.view": "Only look",
       "access.work": "Change workloads",
       "action": {
+        "access": "Change access",
         "connect": "Connect a cluster",
-        "disconnect": "Disconnect"
+        "disconnect": "Disconnect",
+        "edit": "Edit",
+        "open": "Open",
+        "recheck": "Check again"
       },
       "answer": "Paste the answer",
+      "authority": "Certificate authority",
+      "authority.keep": "Keep the present one",
+      "authority.new": "Paste another",
+      "certificate": "Certificate (PEM)",
       "column": {
         "cpu": "CPU",
         "memory": "Memory",
@@ -104,15 +112,31 @@
         "submit": "Connect",
         "title": "Connect a cluster"
       },
+      "edit": {
+        "access": "Access",
+        "accessHint": "A change gives you a command for the cluster",
+        "address": "API address",
+        "addressHint": "Checked before it is saved",
+        "authorityUntil": "valid until {date}",
+        "checkOnly": "Check only",
+        "keyFile": "Take it from a kubeconfig file",
+        "keyToken": "Paste a new token",
+        "submit": "Check and save",
+        "title": "Edit the cluster"
+      },
       "empty": "No clusters yet",
       "error": {
+        "another_authority": "The new key comes with another certificate authority. Paste it here too",
         "answer": "The answer of the cluster is not understood",
+        "both": "The address and the certificate authority change together only with a new key",
+        "bundle": "Several certificate authorities are stored for this cluster, so the address changes only together with a new key",
         "certificate": {
           "authority": "The certificate of the authority is not readable",
           "client_certificate": "The client certificate in the file is not readable",
           "client_key": "The key of the client certificate is not readable or belongs to another certificate",
           "client_refused": "The cluster does not accept the client certificate",
           "expired": "The certificate of the cluster has expired",
+          "not_kubernetes": "This server does not name itself a Kubernetes API, so the present key is not sent to it. Give a new key",
           "not_yet_valid": "The certificate of the cluster is not valid yet",
           "unacceptable": "The certificate of the cluster is not acceptable",
           "unknown_issuer": "The certificate of the cluster is not signed by the given authority",
@@ -169,22 +193,28 @@
           "type": "The Secret does not hold the token of a service account",
           "unreadable": "The answer cannot be read. Paste the whole output of the command"
         },
+        "polling": "The cluster is being checked right now. Look again in a minute",
         "right": "The key has no such right. Apply the file again",
         "server": "The address looks like https://10.0.0.7:6443: https only, without a path, a login or parameters",
         "server_differs": "The file holds another address: {server}",
         "server_forbidden": "The panel never connects to this address",
         "server_panel": "This is the address of the panel itself",
         "server_unresolved": "The name of the cluster is not found",
+        "several": "With the present key, paste exactly one certificate",
         "slow": "The cluster did not answer within {seconds} seconds. The check waits longer than saving does, so a slow cluster passes the one and not the other: try once more",
         "timeout": "The cluster did not answer in time",
         "unauthorized": "The cluster does not accept the key",
         "unchecked": "The cluster was not checked before saving",
+        "unchosen": "Something is pasted here, but the present one is chosen to stay",
         "unreachable": "The cluster cannot be reached",
         "whole": "Namespaces are listed, but the whole cluster is chosen"
       },
       "help": {
         "answer": "The whole output of the command. Stored encrypted",
+        "certificate": "The whole text with the BEGIN and END lines",
+        "key": "The present key is never shown",
         "kubeconfig": "The keys must be inside the file. Stored encrypted",
+        "name": "Only for Keel. Nothing changes in the cluster",
         "named": "Elsewhere Keel can only look",
         "namespaces": "Elsewhere Keel can only look. Empty means the whole cluster",
         "secrets": "Off: Keel sees nothing of them, and Helm releases stay hidden",
@@ -194,6 +224,9 @@
       "hint": {
         "key": "Only for a new key; leave it empty to keep the stored one"
       },
+      "key": "Key",
+      "key.keep": "Keep the present one",
+      "key.new": "Give a new one",
       "kubeconfig": "kubeconfig file",
       "list": {
         "title": "Clusters"

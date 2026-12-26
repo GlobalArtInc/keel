@@ -11,7 +11,7 @@ use keel_kube_client::{
 
 use crate::access::{Granted, Rights};
 use crate::address::{self, Address, Fault};
-use crate::given::Place;
+use crate::given::{Fields, Place, SERVER};
 
 const PROOF: Duration = Duration::from_secs(4);
 const LIMIT: Duration = Duration::from_secs(20);
@@ -202,26 +202,22 @@ fn is_version(text: &str) -> bool {
         })
 }
 
-pub(crate) async fn prove(
-    place: Place,
-    panel: Option<&Address>,
-    key_field: &'static str,
-) -> Result<Proof> {
+pub(crate) async fn prove(place: Place, panel: Option<&Address>, fields: Fields) -> Result<Proof> {
     let print = place.print();
     let asked = async {
         let server = address::verify(&place.address, panel).await?;
         let client = place
             .client(server)
-            .map_err(|error| refusal(&error, key_field))?;
+            .map_err(|error| refusal(&error, fields))?;
         version(&client)
             .await
-            .map_err(|error| refusal(&error, key_field))
+            .map_err(|error| refusal(&error, fields))
     };
     let version = tokio::time::timeout(PROOF, asked)
         .await
         .unwrap_or_else(|_| {
             Err(KeelError::validation(SLOW)
-                .field("server")
+                .field(SERVER)
                 .param("seconds", PROOF.as_secs()))
         })?;
     Ok(Proof {
@@ -230,19 +226,22 @@ pub(crate) async fn prove(
     })
 }
 
-pub(crate) fn refusal(error: &Error, key_field: &'static str) -> KeelError {
-    KeelError::validation(reason(error)).field(if is_about_the_key(error) {
-        key_field
-    } else {
-        "server"
-    })
+fn refusal(error: &Error, fields: Fields) -> KeelError {
+    let field = match error.cause() {
+        _ if is_about_the_key(error) => fields.key,
+        Error::Certificate(CertificateFault::UnknownIssuer | CertificateFault::Authority) => {
+            fields.authority
+        }
+        _ => SERVER,
+    };
+    KeelError::validation(reason(error)).field(field)
 }
 
 pub(crate) async fn examine(
     place: Place,
     panel: Option<&Address>,
     granted: &Granted,
-    key_field: &'static str,
+    fields: Fields,
 ) -> Result<(Vec<CheckRow>, Option<Found>)> {
     let until = Instant::now() + LIMIT;
     let server = match timeout_at(until, address::verify(&place.address, panel)).await {
@@ -258,7 +257,7 @@ pub(crate) async fn examine(
     };
     let client = place
         .client(server)
-        .map_err(|error| refusal(&error, key_field))?;
+        .map_err(|error| refusal(&error, fields))?;
     let version = match within(until, version(&client)).await {
         Ok(version) => version,
         Err(error) => return Ok((refused(granted, &error), None)),

@@ -21,7 +21,7 @@ use crate::address::{Namespace, Path, Pinned, Resource, Scope, Server};
 use crate::credential::{Bearer, Credential};
 use crate::error::{Error, clip, refused};
 use crate::model::Page;
-use crate::tls::{self, Authority, Certificate};
+use crate::tls::{self, Authority, Certificate, Names};
 
 pub(crate) const JSON: &str = "application/json";
 pub(crate) const MERGE_PATCH: &str = "application/merge-patch+json";
@@ -153,16 +153,26 @@ impl Client {
         authority: &Authority,
         credential: Credential,
     ) -> Result<Self, Error> {
-        Self::limited(server, authority, credential, Limits::default())
+        Self::named(server, authority, credential, Names::Address)
+    }
+
+    pub fn named(
+        server: Pinned,
+        authority: &Authority,
+        credential: Credential,
+        names: Names,
+    ) -> Result<Self, Error> {
+        Self::limited(server, authority, credential, names, Limits::default())
     }
 
     pub(crate) fn limited(
         server: Pinned,
         authority: &Authority,
         credential: Credential,
+        names: Names,
         limits: Limits,
     ) -> Result<Self, Error> {
-        let tls = tls::config(authority, &credential).map_err(Error::Certificate)?;
+        let tls = tls::config(authority, &credential, names).map_err(Error::Certificate)?;
         let bearer = match &credential {
             Credential::Token(token) => Some(Bearer::of(token).ok_or_else(|| {
                 Error::invalid("token", "the token is empty or holds foreign signs")
