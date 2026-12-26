@@ -307,6 +307,9 @@
       "way.kubeconfig": "kubeconfig file"
     },
     "config_map": {
+      "action": {
+        "open": "Open"
+      },
       "column": {
         "keys": "Keys",
         "namespace": "Namespace"
@@ -358,6 +361,9 @@
       "scopeNamed": "In chosen namespaces"
     },
     "ingress": {
+      "action": {
+        "open": "Open"
+      },
       "column": {
         "address": "Address",
         "class": "Class",
@@ -543,6 +549,9 @@
       "title": "Overview"
     },
     "pod": {
+      "action": {
+        "open": "Open"
+      },
       "column": {
         "cpu": "CPU",
         "memory": "Memory",
@@ -571,6 +580,9 @@
       }
     },
     "service": {
+      "action": {
+        "open": "Open"
+      },
       "column": {
         "address": "Address",
         "namespace": "Namespace",

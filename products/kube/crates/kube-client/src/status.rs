@@ -104,10 +104,7 @@ impl PodStatus {
     }
 
     pub fn is_unready(self) -> bool {
-        !matches!(
-            self,
-            Self::Running | Self::Finished | Self::Stopping | Self::Unknown
-        )
+        !matches!(self, Self::Running | Self::Finished | Self::Stopping)
     }
 
     pub fn of(reason: &str, ready: Option<&str>) -> Self {

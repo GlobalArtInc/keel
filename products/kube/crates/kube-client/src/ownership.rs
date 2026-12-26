@@ -146,15 +146,17 @@ impl RunOwners {
     }
 
     pub(crate) fn owner(&self, pod: &Row) -> Option<Parent> {
-        let direct = pod.owner.as_ref()?;
+        let hash = pod.labels.get(POD_TEMPLATE_HASH);
+        Some(self.above(pod.owner.as_ref()?, hash.map(String::as_str)))
+    }
+
+    pub(crate) fn above(&self, direct: &Parent, hash: Option<&str>) -> Parent {
         let above = if direct.is_run() {
             self.0.get(&direct.uid).cloned()
         } else {
-            pod.labels
-                .get(POD_TEMPLATE_HASH)
-                .and_then(|hash| direct.deployment(hash))
+            hash.and_then(|hash| direct.deployment(hash))
         };
-        Some(above.unwrap_or_else(|| direct.clone()))
+        above.unwrap_or_else(|| direct.clone())
     }
 }
 

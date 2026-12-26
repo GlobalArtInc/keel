@@ -16,6 +16,7 @@ use keel_kube_client::{
 use crate::api::{CLUSTER_PARAM, Stored};
 use crate::kinds::{OwnColumn, Section};
 use crate::namespaces;
+use crate::object_page::GET;
 use crate::object_place::{Gate, ObjectAddress, Refusal};
 use crate::poll::is_system;
 use crate::snapshots::{Key, LOAD, Line, Missed, ROWS, Sheet, Sheets, unanswered};
@@ -27,6 +28,7 @@ const NAME: &str = "name";
 const NAMESPACE: &str = "namespace";
 const CREATED_AT: &str = "createdAt";
 const STATUS: &str = "status";
+const OPEN: &str = "open";
 const NOTHING: &str = "<none>";
 const WHOLE_NUMBERS: f64 = 9_007_199_254_740_992.0;
 const READING: Duration = Duration::from_secs(LOAD.as_secs() - 1);
@@ -700,6 +702,16 @@ pub(crate) fn list(section: &'static Section, reader: Reader) -> FunctionDef {
         .unowned()
         .ui(screen
             .column(Column::new(CREATED_AT, ColumnType::Datetime).sortable())
+            .action(
+                Action::new(OPEN, ActionRole::Child)
+                    .screen(GET)
+                    .params([("id", "$object"), (CLUSTER_PARAM, "$screen.params.cluster")])
+                    .icon("folder-open")
+                    .hidden_if("object == null")
+                    .default()
+                    .row_only(),
+            )
+            .row_actions([OPEN])
             .empty(&format!("{entity}.empty"), None)
             .invalidate_on(["kube.object.*", "kube.workload.*", "kube.cluster.*"]))
         .default_sort(NAME, SortDir::Asc)

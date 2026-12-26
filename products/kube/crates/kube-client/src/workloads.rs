@@ -10,7 +10,8 @@ use crate::model::{
     Entry, Event, Kind, Meta, Named, NamespaceEntry, Node, Pod, RawEvent, RawNode, RawPod,
     RawWorkload, RunningPods, Subject, Workload,
 };
-use crate::ownership::{Parent, PodOwners, RawRun, RunOwners};
+use crate::objects::Object;
+use crate::ownership::{POD_TEMPLATE_HASH, Parent, PodOwners, RawRun, RunOwners};
 use crate::table::{Cell, Row, TableQuery};
 
 pub(crate) const PODS: Resource = Resource::new("", "v1", "pods");
@@ -277,14 +278,8 @@ impl Client {
             .filter_map(|pod| pod.owner.as_ref())
             .any(Parent::is_run)
         {
-            let read = self
-                .wire
-                .list_metadata::<RawRun>(scope, |namespace| {
-                    Path::of(Kind::Job.resource(), namespace)
-                })
-                .await;
-            match read {
-                Ok(raw) => runs = RunOwners::read(raw),
+            match self.run_owners(scope).await {
+                Ok(found) => runs = found,
                 Err(error) => unread = Some(error),
             }
         }
@@ -292,6 +287,36 @@ impl Client {
             owners: pods.iter().map(|pod| runs.owner(pod)).collect(),
             unread,
         }
+    }
+
+    pub async fn pod_owner(&self, pod: &Object) -> Result<Option<Parent>, Error> {
+        let Some((direct, namespace)) = pod.owner()?.zip(pod.namespace()) else {
+            return Ok(None);
+        };
+        let runs = if direct.is_run() {
+            let scope = Scope::Named([namespace.clone()].into());
+            self.run_owners(&scope).await?
+        } else {
+            RunOwners::default()
+        };
+        let hash = pod.value()["metadata"]["labels"][POD_TEMPLATE_HASH].as_str();
+        Ok(Some(runs.above(&direct, hash)))
+    }
+
+    async fn run_owners(&self, scope: &Scope) -> Result<RunOwners, Error> {
+        let raw = self
+            .wire
+            .list_metadata::<RawRun>(scope, |namespace| Path::of(Kind::Job.resource(), namespace))
+            .await?;
+        Ok(RunOwners::read(raw))
+    }
+
+    pub fn pod(&self, object: &Object) -> Result<Pod, Error> {
+        if *object.kind() != POD {
+            return Err(Error::invalid("kind", "the object is not a pod"));
+        }
+        let raw = RawPod::of(object).map_err(|_| Error::broken("the pod cannot be read"))?;
+        Ok(raw.read(true, |text| self.wire.say(text)))
     }
 
     pub async fn recent_events(&self, scope: &Scope) -> Result<Vec<Event>, Error> {

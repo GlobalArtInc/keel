@@ -653,6 +653,46 @@ async fn the_owner_of_a_pod_is_the_workload_a_person_knows() {
 }
 
 #[tokio::test]
+async fn an_object_is_printed_alone_and_only_under_its_own_uid() {
+    let own = ObjectName::parse("web").unwrap();
+    let cluster = Cluster::start(|seen| {
+        if seen.target.contains("includeObject=Metadata") {
+            return table(&[row("web", &json!(["web"]))], "");
+        }
+        let uid = if path(seen).contains("pods") {
+            "u-1"
+        } else {
+            "u-0"
+        };
+        let kind = if path(seen).contains("pods") {
+            "Pod"
+        } else {
+            "ConfigMap"
+        };
+        let metadata = json!({ "name": "web", "namespace": "shop", "uid": uid });
+        Reply::Json(
+            200,
+            json!({ "apiVersion": "v1", "kind": kind, "metadata": metadata }),
+        )
+    });
+    let client = cluster.client();
+    let pod = client.object(&PODS, Some(&shop()), &own).await.unwrap();
+    assert_eq!(names(&client.table_of(&pod).await.unwrap()), ["web"]);
+    let printed = &cluster.seen()[1];
+    assert_eq!(path(printed), "/api/v1/namespaces/shop/pods/web");
+    assert_eq!(printed.header("accept"), Some(ONLY_TABLE));
+    let map = client.object(&CONFIG_MAPS, Some(&shop()), &own).await;
+    let map = map.unwrap();
+    assert!(matches!(
+        client.table_of(&map).await,
+        Err(Error::Broken { .. })
+    ));
+    assert!(matches!(client.pod(&map), Err(Error::Invalid { .. })));
+    let pods = client.service_pods(&map).await;
+    assert!(matches!(pods, Err(Error::Invalid { .. })));
+}
+
+#[tokio::test]
 async fn services_show_their_ports_and_count_a_pod_once() {
     let service = |name: &str, spec: Value| json!({ "metadata": { "name": name, "namespace": "shop", "uid": name }, "spec": spec });
     let port = |port: i64, target: Value| json!({ "name": "http", "protocol": "TCP", "port": port, "targetPort": target, "nodePort": 30080 });

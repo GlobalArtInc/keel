@@ -21,7 +21,7 @@ fn office(seen: &Seen) -> Answer {
             let mut gateway = service(
                 "gateway",
                 json!({ "type": "LoadBalancer", "clusterIP": "10.0.0.7", "selector": chosen, "ports": [
-                    { "port": 80, "targetPort": 80 }, { "port": 443, "targetPort": "https" },
+                    { "port": 80, "targetPort": 80, "nodePort": 31234 }, { "port": 443, "targetPort": "https" },
                 ] }),
             );
             gateway["status"] =
@@ -109,7 +109,7 @@ async fn services_tell_no_pods_from_pods_that_are_not_theirs_to_have() {
                 "gateway",
                 "LoadBalancer",
                 "203.0.113.84",
-                "80, 443 → https",
+                "80:31234, 443 → https",
                 "ready",
                 many
             ],

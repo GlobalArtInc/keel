@@ -6,6 +6,7 @@ use serde::de::IgnoredAny;
 
 use crate::address::{Name, ObjectKind, ObjectName, Resource, group_of};
 use crate::history::NUMBER;
+use crate::objects::Object;
 use crate::ownership::{self, Owner};
 use crate::quantity;
 use crate::status::Facts;
@@ -630,6 +631,18 @@ impl ContainerStatus {
 }
 
 impl RawPod {
+    pub(crate) fn of(object: &Object) -> Result<Self, serde_json::Error> {
+        let value = object.value();
+        Ok(Self {
+            metadata: Meta::deserialize(&value["metadata"])?,
+            spec: Option::deserialize(&value["spec"])?,
+            status: match object.status() {
+                Some(status) => Option::deserialize(status)?,
+                None => None,
+            },
+        })
+    }
+
     pub(crate) fn read(self, current: bool, say: impl Fn(&str) -> String) -> Pod {
         let status = self.status.unwrap_or_default();
         let since = |kind: &str, reason: Option<&str>| {

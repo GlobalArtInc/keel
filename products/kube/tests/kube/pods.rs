@@ -38,6 +38,8 @@ fn office(seen: &Seen) -> Answer {
                 pod("half", "1/2", "Running", json!("0"), "two"),
                 pod("new", "0/1", "ContainerCreating", json!("0"), "<none>"),
                 pod("greedy", "0/1", "OOMKilled", json!("6"), "one"),
+                pod("leaving", "1/1", "Terminating", json!("0"), "one"),
+                pod("lost", "1/1", "NodeLost", json!("0"), "three"),
                 pod("odd", "0/1", "Evicted\u{202e}", json!("x"), "one"),
                 system,
             ];
@@ -105,6 +107,8 @@ async fn pods_show_their_state_owner_and_load() {
                 "2000 m",
                 20_971_520
             ],
+            ["leaving", "stopping", null, null, "one", 0, null, null],
+            ["lost", "unknown", "NodeLost", null, "three", 0, null, null],
             ["new", "starting", null, null, null, 0, null, null],
             [
                 "nightly",
@@ -129,10 +133,10 @@ async fn pods_show_their_state_owner_and_load() {
             ],
         ])
     );
-    let unready = words(&harness, "kube.pod.not_ready", &json!({ "count": 4 }));
+    let unready = words(&harness, "kube.pod.not_ready", &json!({ "count": 5 }));
     assert_eq!(page["footer"], json!(unready));
     assert_eq!(
-        rows(&page)[5]["object"],
+        rows(&page)[7]["object"],
         json!(format!("{PRODUCTION}/pod/shop/web"))
     );
 
@@ -166,6 +170,8 @@ async fn pods_are_listed_without_the_load_and_the_owners_that_could_not_be_read(
             json!([
                 ["greedy", null, null, null],
                 ["half", null, null, null],
+                ["leaving", null, null, null],
+                ["lost", null, null, null],
                 ["new", null, null, null],
                 ["nightly", "Job nightly-29", null, null],
                 ["odd", null, null, null],

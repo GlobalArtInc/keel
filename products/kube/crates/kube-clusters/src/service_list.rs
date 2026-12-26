@@ -131,8 +131,12 @@ fn address(service: &Service) -> String {
 }
 
 fn port(port: &ServicePort) -> String {
-    let number = port.port.to_string();
-    let target = port.target.as_ref().filter(|target| **target != number);
+    let own = port.port.to_string();
+    let target = port.target.as_ref().filter(|target| **target != own);
+    let number = match port.node_port {
+        Some(node) => format!("{own}:{node}"),
+        None => own,
+    };
     let protocol = if port.protocol == TCP {
         String::new()
     } else {

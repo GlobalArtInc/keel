@@ -271,15 +271,18 @@ that names no group or `uid` is kept, and so is one with the name in place of th
 write it.
 
 `kube.object.get` is the page of one object. When the gate or the cluster refuses, the answer is
-still a page: the name, the cluster and `refusal`, the rest empty; `outdated` brings the command that
-repairs it. The object is read first, then its events, the pods of a `Service` and the owner of a pod,
-at once and within the same 15 seconds. A part that is refused is named in `denied`, one that failed
-in `unread`, and neither hides the rest. A `ConfigMap` shows its keys with their sizes and never a
-value; an `Ingress` names the Secret of its certificate and does not read it. The events of a static
-pod carry the `kubernetes.io/config.mirror` mark in the place of the `uid`. The owner opens the page
-of the workload when the panel has a row of it. `actions` says of YAML, editing, deletion and the log
-whether they are open to this person here, and otherwise why: the kind, the rights of the
-connection, the namespace or the rights of the person. The functions check all of it again.
+still a page: the name, the cluster and `refusal`, the rest empty; `outdated` brings the command
+that repairs it. The object is read first, then its events, the pods of a `Service` and the owner of
+a pod, at once and within the same 15 seconds. The state of a pod is the word the cluster prints for
+it, asked for as a table of one row and read by the rule of the list, so the two never differ; the
+page adds the reason, such as no room on the nodes. A part that is refused is named in `denied`, one
+that failed in `unread`, and neither hides the rest. A `ConfigMap` shows its keys with their sizes
+and never a value; an `Ingress` names the Secret of its certificate and does not read it. The events
+of a static pod carry the `kubernetes.io/config.mirror` mark in the place of the `uid`. The owner
+opens the page of the workload when the panel has a row of it. `actions` says of YAML, editing,
+deletion and the log whether they are open to this person here, and otherwise why: the kind, the
+rights of the connection, the namespace or the rights of the person. The functions check all of it
+again.
 
 `kube.pod.log` is the log of a pod by its address. Without `container` it takes the first main one; a
 container the pod does not have is refused before the log is asked for, and `previous` is not

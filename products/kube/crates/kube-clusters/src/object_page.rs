@@ -1,8 +1,5 @@
-use std::collections::BTreeMap;
-
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
-use keel::sdk::futures::stream::{self, StreamExt};
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use keel::sdk::system::{PermissionCatalogue, Texts};
 use keel::sdk::tokio;
@@ -10,8 +7,8 @@ use keel::sdk::tokio::time::Instant;
 use keel_kube_client::catalog::{self, Entry};
 use keel_kube_client::ownership::Parent;
 use keel_kube_client::{
-    Client, Discovery, Error, Event, Kind as WorkloadKind, Namespace, Object, ObjectKind, Scope,
-    TableQuery,
+    Client, Discovery, Error, Event, Kind as WorkloadKind, Namespace, Object, ObjectKind, Pod,
+    Scope, ServicePod,
 };
 
 use crate::access::{Granted, Rights};
@@ -23,8 +20,8 @@ use crate::object_facts::{
 };
 use crate::object_list::READ;
 use crate::object_place::{AddressKind, Gate, ObjectAddress, ObjectRow, Refusal};
+use crate::pod_list::printed;
 use crate::pod_log::LOG;
-use crate::snapshots::ROWS;
 use crate::workload_log::LOGS;
 use crate::workload_page::{ERROR_NAMESPACE, LIMIT, clean, covers, label, opened, within};
 use crate::{cluster, probe, workload};
@@ -43,13 +40,9 @@ const REASON_READ_ONLY: &str = "kube.object.action.read_only";
 const REASON_RIGHT: &str = "kube.object.action.right";
 const REASON_UNREAD: &str = "kube.object.action.unread";
 const REASON_VIEW_ONLY: &str = "kube.workload.error.view_only";
-const ENDPOINT: &str = "endpoint";
-const SERVICE_NAME: &str = "kubernetes.io/service-name";
 const EVENTS_HOME: &str = "default";
 const EVENTS_CAP: usize = 50;
 const PODS_CAP: usize = 500;
-const SLICES_CAP: usize = 50;
-const ASKED_AT_ONCE: usize = 4;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -155,6 +148,7 @@ struct EventView {
     rename_all = "lowercase"
 )]
 enum Part {
+    Status,
     Owner,
     Pods,
     Events,
@@ -183,16 +177,10 @@ struct Viewer<'c> {
     principal: &'c Principal,
 }
 
-#[derive(Default)]
-struct Behind {
-    pods: BTreeMap<String, Stand>,
-    missed: Option<Error>,
-}
-
-#[derive(Default)]
-struct Stand {
-    ready: bool,
-    node: Option<String>,
+struct Read {
+    client: Client,
+    object: Object,
+    pod: Option<Pod>,
 }
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -221,8 +209,8 @@ fn get() -> FunctionDef {
             let until = Instant::now() + LIMIT;
             let clusters = call.require::<dyn Clusters>()?;
             let read = match opened(clusters.as_ref(), call.db(), &gate.row().id, until).await? {
-                Ok(client) => match within(until, object(&client, &address)).await {
-                    Ok(object) => Ok((client, object)),
+                Ok(client) => match within(until, live(client, &address)).await {
+                    Ok(read) => Ok(read),
                     Err(error) => {
                         tracing::warn!(
                             cluster = gate.row().id,
@@ -235,7 +223,7 @@ fn get() -> FunctionDef {
                 },
                 Err(key) => Err(Refusal::Silent(key)),
             };
-            let (client, object) = match read {
+            let read = match read {
                 Ok(read) => read,
                 Err(refusal) => {
                     let told = RefusalView::of(&refusal, texts.as_ref(), lang);
@@ -247,8 +235,8 @@ fn get() -> FunctionDef {
                 principal: call.principal(),
             };
             let now = call.require::<dyn Clock>()?.now();
-            let mut shown = Shown::read(&address, &gate, &object, &viewer, now);
-            let owner = shown.look(&client, &gate, &address, &object, until).await?;
+            let mut shown = Shown::read(&address, &gate, &read, &viewer);
+            let owner = shown.look(&gate, &address, &read, now, until).await?;
             if let Some(owner) = owner {
                 shown.owner = Some(OwnerView {
                     open: opening(call.db(), &address, &owner).await?,
@@ -258,6 +246,18 @@ fn get() -> FunctionDef {
             }
             Ok(shown)
         })
+}
+
+async fn live(client: Client, address: &ObjectAddress) -> Result<Read, Error> {
+    let object = object(&client, address).await?;
+    let pod = (known(address) == POD)
+        .then(|| client.pod(&object))
+        .transpose()?;
+    Ok(Read {
+        client,
+        object,
+        pod,
+    })
 }
 
 pub(crate) async fn object(client: &Client, address: &ObjectAddress) -> Result<Object, Error> {
@@ -485,14 +485,8 @@ impl Shown {
         }
     }
 
-    fn read(
-        address: &ObjectAddress,
-        gate: &Gate,
-        object: &Object,
-        viewer: &Viewer<'_>,
-        now: DateTime<Utc>,
-    ) -> Self {
-        let pod = (known(address) == POD).then(|| object_facts::pod(object));
+    fn read(address: &ObjectAddress, gate: &Gate, read: &Read, viewer: &Viewer<'_>) -> Self {
+        let Read { object, pod, .. } = read;
         let Facts {
             facts,
             containers,
@@ -500,7 +494,7 @@ impl Shown {
             keys,
             rules,
             tls,
-        } = match (&pod, known(address)) {
+        } = match (pod, known(address)) {
             (Some(pod), _) => Facts::of_pod(address, object, pod),
             (None, SERVICE) => Facts::of_service(object),
             (None, CONFIG_MAP) => Facts::of_config_map(object),
@@ -512,7 +506,6 @@ impl Shown {
             id: ObjectRow::parse(&row).map_or_else(|_| address.to_string(), |row| row.to_string()),
             kind: label(object.kind().kind()),
             created_at: object_facts::moment(object.value(), "/metadata/creationTimestamp"),
-            status: pod.as_ref().map(|pod| StatusView::of_pod(pod, object, now)),
             managed: object_facts::managed(object),
             facts,
             containers,
@@ -528,18 +521,28 @@ impl Shown {
 
     async fn look(
         &mut self,
-        client: &Client,
         gate: &Gate,
         address: &ObjectAddress,
-        object: &Object,
+        read: &Read,
+        now: DateTime<Utc>,
         until: Instant,
     ) -> Result<Option<Parent>> {
         let reading = gate.reading()?;
-        let (events, behind, (owner, unowned)) = tokio::join!(
+        let Read {
+            client,
+            object,
+            pod,
+        } = read;
+        let (status, events, pods, (owner, unowned)) = tokio::join!(
+            status(client, object, pod.as_ref(), now, until),
             events(client, &reading, object, until),
-            behind(client, address, object, until),
-            owner(client, address, object, until),
+            pods(client, address, object, until),
+            owner(client, object, pod.is_some(), until),
         );
+        match status {
+            Ok(status) => self.status = status,
+            Err(error) => self.miss(Part::Status, &error),
+        }
         match events {
             Some(Ok(events)) => {
                 self.events = events.iter().take(EVENTS_CAP).map(EventView::of).collect();
@@ -547,8 +550,10 @@ impl Shown {
             Some(Err(error)) => self.miss(Part::Events, &error),
             None => self.denied.push(Part::Events),
         }
-        if let Some(behind) = behind {
-            self.stand(address, behind);
+        match pods {
+            Ok(Some(pods)) => self.stand(address, pods),
+            Ok(None) => {}
+            Err(error) => self.miss(Part::Pods, &error),
         }
         if let Some(error) = unowned {
             self.miss(Part::Owner, &error);
@@ -556,28 +561,27 @@ impl Shown {
         Ok(owner)
     }
 
-    fn stand(&mut self, address: &ObjectAddress, behind: Behind) {
-        let Behind { pods, missed } = behind;
-        match missed {
-            Some(error) => self.miss(Part::Pods, &error),
-            None => {
-                let ready = pods.values().filter(|pod| pod.ready).count();
-                let count = format!("{ready} / {}", pods.len());
-                self.facts
-                    .push(FactView::new("kube.object.fact.pods_ready", count));
-            }
-        }
-        let mut pods: Vec<(String, Stand)> = pods.into_iter().collect();
-        pods.sort_by_key(|(_, pod)| pod.ready);
+    fn stand(&mut self, address: &ObjectAddress, mut pods: Vec<ServicePod>) {
+        let ready = pods.iter().filter(|pod| pod.ready).count();
+        self.facts.push(FactView::new(
+            "kube.object.fact.pods_ready",
+            format!("{ready} / {}", pods.len()),
+        ));
+        pods.sort_by_key(|pod| pod.ready);
         self.pods = pods
             .into_iter()
             .take(PODS_CAP)
-            .map(|(name, pod)| PodView {
-                object: object_facts::neighbour(address, POD, address.namespace.as_ref(), &name)
-                    .map(|pod| pod.to_string()),
-                name: label(&name),
+            .map(|pod| PodView {
+                object: object_facts::neighbour(
+                    address,
+                    POD,
+                    address.namespace.as_ref(),
+                    &pod.name,
+                )
+                .map(|pod| pod.to_string()),
+                name: label(&pod.name),
                 ready: pod.ready,
-                node: pod.node,
+                node: pod.node.as_deref().map(label),
             })
             .collect();
     }
@@ -631,94 +635,47 @@ async fn events(
     Some(within(until, asked).await)
 }
 
+async fn status(
+    client: &Client,
+    object: &Object,
+    pod: Option<&Pod>,
+    now: DateTime<Utc>,
+    until: Instant,
+) -> Result<Option<StatusView>, Error> {
+    let Some(pod) = pod else {
+        return Ok(None);
+    };
+    let table = within(until, client.table_of(object)).await?;
+    Ok(printed(&table).map(|(status, told)| StatusView::of(status, told, pod, object, now)))
+}
+
+async fn pods(
+    client: &Client,
+    address: &ObjectAddress,
+    object: &Object,
+    until: Instant,
+) -> Result<Option<Vec<ServicePod>>, Error> {
+    if known(address) != SERVICE {
+        return Ok(None);
+    }
+    within(until, client.service_pods(object)).await
+}
+
 async fn owner(
     client: &Client,
-    address: &ObjectAddress,
     object: &Object,
+    is_pod: bool,
     until: Instant,
 ) -> (Option<Parent>, Option<Error>) {
-    let Some(direct) = object_facts::parent(object) else {
-        return (None, None);
+    let direct = match object.owner() {
+        Ok(direct) => direct,
+        Err(error) => return (None, Some(error)),
     };
-    let Some(namespace) = address.namespace.as_ref().filter(|_| known(address) == POD) else {
-        return (Some(direct), None);
-    };
-    let around = Scope::Named([namespace.clone()].into());
-    let seat = object_facts::seat(object, direct.clone());
-    let asked = async {
-        Ok(client
-            .pod_owners(&around, std::slice::from_ref(&seat))
-            .await)
-    };
-    match within(until, asked).await {
-        Ok(mut found) => (found.owners.pop().flatten().or(Some(direct)), found.unread),
-        Err(error) => (Some(direct), Some(error)),
+    if !is_pod {
+        return (direct, None);
     }
-}
-
-async fn behind(
-    client: &Client,
-    address: &ObjectAddress,
-    object: &Object,
-    until: Instant,
-) -> Option<Behind> {
-    if known(address) != SERVICE || !object_facts::has_pods(object) {
-        return None;
-    }
-    let (namespace, name) = (address.namespace.as_ref()?, address.name.as_str());
-    let slices = kinds(catalog::by_id(ENDPOINT)?).into_iter().next()?;
-    let around = Scope::Named([namespace.clone()].into());
-    let query = TableQuery {
-        rows: ROWS,
-        labels: &[SERVICE_NAME],
-    };
-    let mut behind = Behind::default();
-    let table = match within(until, client.table(&slices, &around, query)).await {
-        Ok(table) => table,
-        Err(error) => {
-            behind.missed = Some(error);
-            return Some(behind);
-        }
-    };
-    let mut names: Vec<_> = table
-        .rows
-        .into_iter()
-        .filter(|row| row.labels.get(SERVICE_NAME).is_some_and(|own| own == name))
-        .filter_map(|row| row.object)
-        .collect();
-    if table.cut || names.len() > SLICES_CAP {
-        behind.missed = Some(Error::TooLarge);
-    }
-    names.truncate(SLICES_CAP);
-    let asked: Vec<_> = names
-        .iter()
-        .map(|name| within(until, client.object(&slices, Some(namespace), name)))
-        .collect();
-    let answers: Vec<_> = stream::iter(asked).buffered(ASKED_AT_ONCE).collect().await;
-    for answer in answers {
-        match answer {
-            Ok(slice) => behind.count(&slice),
-            Err(Error::NotFound { .. }) => {}
-            Err(error) => behind.missed = Some(error),
-        }
-    }
-    Some(behind)
-}
-
-impl Behind {
-    fn count(&mut self, slice: &Object) {
-        for endpoint in object_facts::parts(slice.value(), "/endpoints") {
-            if object_facts::text(endpoint, "/targetRef/kind") != Some("Pod") {
-                continue;
-            }
-            let Some(name) = object_facts::text(endpoint, "/targetRef/name") else {
-                continue;
-            };
-            let pod = self.pods.entry(name.to_owned()).or_default();
-            pod.ready |= endpoint["conditions"]["ready"] != false;
-            if pod.node.is_none() {
-                pod.node = object_facts::text(endpoint, "/nodeName").map(label);
-            }
-        }
+    match within(until, client.pod_owner(object)).await {
+        Ok(owner) => (owner, None),
+        Err(error) => (direct, Some(error)),
     }
 }

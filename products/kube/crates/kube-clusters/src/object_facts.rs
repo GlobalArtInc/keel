@@ -3,12 +3,12 @@ use std::collections::BTreeMap;
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel_kube_client::catalog;
-use keel_kube_client::ownership::{POD_TEMPLATE_HASH, Parent};
-use keel_kube_client::status::{self, Trouble};
-use keel_kube_client::{Container, ContainerState, Ended, Namespace, Object, ObjectName, Pod, Row};
+use keel_kube_client::status::{self, PodStatus, Trouble};
+use keel_kube_client::{Container, ContainerState, Namespace, Object, ObjectName, Pod};
 
 use crate::api::CLUSTER_PARAM;
 use crate::object_place::ObjectAddress;
+use crate::pod_list::tone;
 use crate::workload_page::{clean, label};
 
 pub(crate) const PARTS_CAP: usize = 100;
@@ -22,12 +22,8 @@ const RULES_CAP: usize = 500;
 const WORDS_CAP: usize = 32;
 const EXTERNAL_NAME: &str = "ExternalName";
 const NONE: &str = "None";
-const NODE_LOST: &str = "NodeLost";
 const EVERY_PATH: &str = "/";
-const GETTING_READY: [&str; 3] = ["", "ContainerCreating", "PodInitializing"];
 const CONFIG_MIRROR: &str = "/metadata/annotations/kubernetes.io~1config.mirror";
-const FLUX_MARKS: [&str; 2] = ["kustomize.toolkit.fluxcd.io", "helm.toolkit.fluxcd.io"];
-const ARGO_MARK: &str = "/metadata/annotations/argocd.argoproj.io~1tracking-id";
 
 #[derive(Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -263,165 +259,80 @@ impl FactView {
     }
 }
 
-pub(crate) fn pod(object: &Object) -> Pod {
-    let (value, status) = (object.value(), status_of(object));
-    let created_at = moment(value, "/metadata/creationTimestamp");
-    let since = |kind: &str, reason: Option<&str>| {
-        let condition = parts(status, "/conditions").find(|condition| {
-            text(condition, "/type") == Some(kind)
-                && text(condition, "/status") == Some("False")
-                && (reason.is_none() || text(condition, "/reason") == reason)
-        })?;
-        moment(condition, "/lastTransitionTime").or(created_at)
-    };
-    let containers: Vec<Container> = [
-        ("/spec/initContainers", "/initContainerStatuses", true),
-        ("/spec/containers", "/containerStatuses", false),
-    ]
-    .into_iter()
-    .flat_map(|(listed, said, init)| {
-        parts(value, listed)
-            .take(PARTS_CAP)
-            .map(|own| container(own, said_of(status, said, own), init))
-            .collect::<Vec<_>>()
-    })
-    .collect();
-    Pod {
-        namespace: object
-            .namespace()
-            .map_or_else(String::new, ToString::to_string),
-        name: object.name().to_string(),
-        uid: object.uid().unwrap_or_default().to_owned(),
-        phase: word(status, "/phase").unwrap_or_default(),
-        node: word(value, "/spec/nodeName"),
-        ready: parts(status, "/conditions").any(|condition| {
-            text(condition, "/type") == Some("Ready") && text(condition, "/status") == Some("True")
-        }),
-        closing: text(value, "/metadata/deletionTimestamp").is_some(),
-        current: true,
-        unready_since: since("Ready", None),
-        no_room_since: since("PodScheduled", Some("Unschedulable")),
-        restarts: containers.iter().fold(0, |sum: i32, container| {
-            sum.saturating_add(container.restarts)
-        }),
-        created_at,
-        containers,
-    }
-}
-
-fn said_of<'v>(status: &'v Value, list: &str, own: &Value) -> &'v Value {
-    parts(status, list)
-        .take(PARTS_CAP)
-        .find(|said| said["name"] == own["name"])
-        .unwrap_or(&Value::Null)
-}
-
-fn container(own: &Value, said: &Value, init: bool) -> Container {
-    let state = if let Some(ended) = ended(said, "/state/terminated") {
-        ContainerState::Ended(ended)
-    } else if said.pointer("/state/running").is_some() {
-        ContainerState::Running {
-            since: moment(said, "/state/running/startedAt"),
-        }
-    } else {
-        ContainerState::Waiting {
-            reason: word(said, "/state/waiting/reason").unwrap_or_default(),
-            text: phrase(said, "/state/waiting/message").unwrap_or_default(),
-        }
-    };
-    let restarts = said["restartCount"].as_i64().unwrap_or_default().max(0);
-    Container {
-        name: word(own, "/name").unwrap_or_default(),
-        image: phrase(own, "/image").unwrap_or_default(),
-        init,
-        ready: said["ready"] == true,
-        started: said["started"] == true,
-        restarts: i32::try_from(restarts).unwrap_or(i32::MAX),
-        state,
-        last_end: ended(said, "/lastState/terminated"),
-    }
-}
-
-fn ended(said: &Value, path: &str) -> Option<Ended> {
-    let ended = said.pointer(path).filter(|ended| ended.is_object())?;
-    Some(Ended {
-        reason: word(ended, "/reason").unwrap_or_default(),
-        code: ended["exitCode"]
-            .as_i64()
-            .and_then(|code| i32::try_from(code).ok())
-            .unwrap_or(-1),
-        at: moment(ended, "/finishedAt"),
-    })
-}
-
 impl StatusView {
-    pub(crate) fn of_pod(pod: &Pod, object: &Object, now: DateTime<Utc>) -> Self {
-        let said = |key, tone, text: Option<String>| Self {
-            key,
-            tone,
-            text: text.filter(|text| !text.is_empty()),
+    pub(crate) fn of(
+        status: PodStatus,
+        told: Option<&str>,
+        pod: &Pod,
+        object: &Object,
+        now: DateTime<Utc>,
+    ) -> Self {
+        let detail = match (status, status::trouble(pod, now)) {
+            (PodStatus::Starting, Some(Trouble::NoRoom)) => no_room(object),
+            (PodStatus::Failed, Some(Trouble::ContainerConfig { text, .. })) => Some(clean(&text)),
+            _ => None,
         };
-        let phase = pod.phase.as_str();
-        let reason = word(status_of(object), "/reason");
-        if pod.closing {
-            let key = if reason.as_deref() == Some(NODE_LOST) {
-                "unknown"
-            } else {
-                "stopping"
-            };
-            return said(key, Tone::Neutral, None);
-        }
-        if phase == "Succeeded" {
-            return said("finished", Tone::Neutral, None);
-        }
-        match status::trouble(pod, now) {
-            Some(Trouble::OutOfMemory) => return said("out_of_memory", Tone::Danger, None),
-            Some(Trouble::CrashLoop) => return said("crashing", Tone::Danger, None),
-            Some(Trouble::ImagePull) => return said("image", Tone::Danger, None),
-            Some(Trouble::ContainerConfig { text, .. }) => {
-                return said("failed", Tone::Danger, Some(text));
-            }
-            Some(Trouble::NoRoom | Trouble::Probe) | None => {}
-        }
-        if phase == "Failed" {
-            return said("failed", Tone::Danger, reason.or_else(|| broken(pod)));
-        }
-        if let Some(reason) = broken(pod) {
-            return said("failed", Tone::Danger, Some(reason));
-        }
-        match phase {
-            "Running" if pod.ready => said("running", Tone::Success, None),
-            "Running" => said("not_ready", Tone::Warning, None),
-            "Pending" => said("starting", Tone::Warning, None),
-            _ => said("unknown", Tone::Neutral, None),
+        Self {
+            key: status.key(),
+            tone: tone(status),
+            text: detail
+                .filter(|text| !text.is_empty())
+                .or_else(|| told.map(label)),
         }
     }
 }
 
-fn broken(pod: &Pod) -> Option<String> {
-    pod.containers
-        .iter()
-        .filter(|container| !container.ready)
-        .find_map(|container| match &container.state {
-            ContainerState::Waiting { reason, .. } => {
-                (!GETTING_READY.contains(&reason.as_str())).then(|| reason.clone())
-            }
-            ContainerState::Ended(ended) => (ended.code != 0).then(|| ended.reason.clone()),
-            ContainerState::Running { .. } => None,
+fn no_room(object: &Object) -> Option<String> {
+    parts(status_of(object), "/conditions")
+        .find(|condition| {
+            text(condition, "/type") == Some("PodScheduled")
+                && text(condition, "/status") == Some("False")
         })
+        .and_then(|condition| phrase(condition, "/message"))
 }
 
 impl ContainerView {
+    fn all(object: &Object, seen: &[Container]) -> Vec<Self> {
+        [("/spec/initContainers", true), ("/spec/containers", false)]
+            .into_iter()
+            .flat_map(|(list, init)| {
+                parts(object.value(), list).take(PARTS_CAP).map(move |own| {
+                    let name = text(own, "/name").unwrap_or_default();
+                    let seen = seen
+                        .iter()
+                        .find(|seen| seen.init == init && seen.name == name);
+                    Self {
+                        name: label(name),
+                        image: phrase(own, "/image").unwrap_or_default(),
+                        init,
+                        ..seen.map_or_else(Self::waiting, Self::of)
+                    }
+                })
+            })
+            .collect()
+    }
+
+    fn waiting() -> Self {
+        Self {
+            name: String::new(),
+            image: String::new(),
+            ready: false,
+            restarts: 0,
+            status: "waiting",
+            reason: None,
+            last_end: None,
+            init: false,
+        }
+    }
+
     fn of(container: &Container) -> Self {
-        let filled = |reason: &String| Some(reason.clone()).filter(|reason| !reason.is_empty());
+        let filled = |reason: &str| Some(label(reason)).filter(|reason| !reason.is_empty());
         let (status, reason) = match &container.state {
             ContainerState::Waiting { reason, .. } => ("waiting", filled(reason)),
             ContainerState::Running { .. } => ("running", None),
             ContainerState::Ended(ended) => ("ended", filled(&ended.reason)),
         };
         Self {
-            name: container.name.clone(),
-            image: container.image.clone(),
             ready: container.ready,
             restarts: container.restarts,
             status,
@@ -431,7 +342,7 @@ impl ContainerView {
                 code: ended.code,
                 at: ended.at,
             }),
-            init: container.init,
+            ..Self::waiting()
         }
     }
 }
@@ -440,66 +351,13 @@ pub(crate) fn events_uid(object: &Object) -> Option<&str> {
     text(object.value(), CONFIG_MIRROR).or_else(|| object.uid())
 }
 
-pub(crate) fn parent(object: &Object) -> Option<Parent> {
-    let raw = parts(object.value(), "/metadata/ownerReferences")
-        .find(|owner| owner["controller"] == true)?;
-    let version = text(raw, "/apiVersion")?;
-    let group = version.split_once('/').map_or("", |(group, _)| group);
-    let (kind, name) = (text(raw, "/kind")?, text(raw, "/name")?);
-    if [group, kind, name].iter().any(|text| label(text) != **text) {
-        return None;
-    }
-    Some(Parent {
-        group: group.to_owned(),
-        kind: kind.to_owned(),
-        name: ObjectName::parse(name).ok()?,
-        uid: text(raw, "/uid").unwrap_or_default().to_owned(),
-    })
-}
-
-pub(crate) fn seat(object: &Object, owner: Parent) -> Row {
-    let hash = object.value()["metadata"]["labels"][POD_TEMPLATE_HASH].as_str();
-    Row {
-        uid: object.uid().unwrap_or_default().to_owned(),
-        name: object.name().to_string(),
-        object: Some(object.name().clone()),
-        namespace: object.namespace().cloned(),
-        owner: Some(owner),
-        labels: hash
-            .map(|hash| (POD_TEMPLATE_HASH.to_owned(), hash.to_owned()))
-            .into_iter()
-            .collect(),
-        created_at: None,
-        cells: Vec::new(),
-    }
-}
-
 pub(crate) fn managed(object: &Object) -> Option<ManagedView> {
-    let labels = &object.value()["metadata"]["labels"];
-    let mark = |group: &str, part: &str| {
-        labels[format!("{group}/{part}")]
-            .as_str()
-            .map(label)
-            .filter(|mark| !mark.is_empty())
-    };
-    let flux = FLUX_MARKS.iter().find_map(|group| {
-        Some(ManagedView {
-            by: "flux",
-            name: mark(group, "name")?,
-            namespace: mark(group, "namespace"),
-        })
-    });
-    flux.or_else(|| {
-        let application = text(object.value(), ARGO_MARK)?.split(':').next()?;
-        let (namespace, name) = match application.split_once('_') {
-            Some((namespace, name)) => (Some(label(namespace)), label(name)),
-            None => (None, label(application)),
-        };
-        (!name.is_empty()).then_some(ManagedView {
-            by: "argo",
-            name,
-            namespace,
-        })
+    let owner = object.marked()?;
+    let filled = |text: &str| Some(label(text)).filter(|text| !text.is_empty());
+    Some(ManagedView {
+        by: owner.tool.manager(),
+        name: filled(&owner.name)?,
+        namespace: owner.namespace.as_deref().and_then(filled),
     })
 }
 
@@ -533,18 +391,10 @@ pub(crate) fn labels(object: &Object) -> Vec<LabelView> {
         .collect()
 }
 
-pub(crate) fn has_pods(object: &Object) -> bool {
-    let spec = &object.value()["spec"];
-    spec["type"] != EXTERNAL_NAME
-        && spec["selector"]
-            .as_object()
-            .is_some_and(|selector| !selector.is_empty())
-}
-
 impl Facts {
     pub(crate) fn of_pod(address: &ObjectAddress, object: &Object, pod: &Pod) -> Self {
         let (value, status) = (object.value(), status_of(object));
-        let node = pod.node.clone().map(|node| FactView {
+        let node = pod.node.as_deref().map(label).map(|node| FactView {
             open: neighbour(address, NODE, None, &node).map(|node| Opening::object(&node)),
             ..FactView::new("kube.object.fact.node", node)
         });
@@ -559,7 +409,7 @@ impl Facts {
         ];
         Self {
             facts: facts.into_iter().flatten().collect(),
-            containers: pod.containers.iter().map(ContainerView::of).collect(),
+            containers: ContainerView::all(object, &pod.containers),
             ..Self::default()
         }
     }
@@ -745,90 +595,13 @@ mod tests {
         object("pods", "Pod", value)
     }
 
-    fn state(phase: &str, ready: bool, state: Value) -> Value {
-        json!({
-            "spec": { "containers": [{ "name": "app", "image": "shop/app:1" }] },
-            "status": {
-                "phase": phase,
-                "conditions": [{ "type": "Ready", "status": if ready { "True" } else { "False" } }],
-                "containerStatuses": [{ "name": "app", "ready": ready, "restartCount": 2, "state": state }],
-            },
-        })
-    }
-
-    #[test]
-    fn the_state_of_a_pod_is_one_of_ten_words_and_a_strange_reason_is_told() {
-        let waiting = |reason: &str| json!({ "waiting": { "reason": reason } });
-        let ended = |reason: &str, code: i32| json!({ "terminated": { "reason": reason, "exitCode": code } });
-        let running = || json!({ "running": {} });
-        let mut closing = state("Running", true, running());
-        closing["metadata"] = json!({ "deletionTimestamp": "2026-12-26T10:00:00Z" });
-        let mut lost = closing.clone();
-        lost["status"]["reason"] = json!("NodeLost");
-        let mut evicted = state("Failed", false, running());
-        evicted["status"]["reason"] = json!("Evicted\u{202e}");
-        for (value, key, text) in [
-            (state("Running", true, running()), "running", None),
-            (state("Running", false, running()), "not_ready", None),
-            (
-                state("Running", false, ended("Completed", 0)),
-                "not_ready",
-                None,
-            ),
-            (
-                state("Running", false, ended("Error", 1)),
-                "failed",
-                Some("Error"),
-            ),
-            (
-                state("Pending", false, waiting("ContainerCreating")),
-                "starting",
-                None,
-            ),
-            (
-                state("Pending", false, waiting("ErrImagePull")),
-                "image",
-                None,
-            ),
-            (
-                state("Pending", false, waiting("Weird")),
-                "failed",
-                Some("Weird"),
-            ),
-            (
-                state("Running", false, waiting("CrashLoopBackOff")),
-                "crashing",
-                None,
-            ),
-            (
-                state("Failed", false, ended("OOMKilled", 137)),
-                "out_of_memory",
-                None,
-            ),
-            (
-                state("Succeeded", false, ended("Completed", 0)),
-                "finished",
-                None,
-            ),
-            (evicted, "failed", Some("Evicted")),
-            (closing, "stopping", None),
-            (lost, "unknown", None),
-            (json!({}), "unknown", None),
-        ] {
-            let object = live(value.clone());
-            let shown = StatusView::of_pod(&pod(&object), &object, Utc::now());
-            assert_eq!((shown.key, shown.text.as_deref()), (key, text), "{value}");
-        }
-    }
-
     #[test]
     fn a_container_that_has_not_been_started_is_shown_from_the_order_for_it() {
         let object = live(json!({ "spec": {
             "initContainers": [{ "name": "migrate", "image": "shop/migrate:1" }],
             "containers": [{ "name": "app", "image": "shop/app:1" }],
         } }));
-        let found = pod(&object);
-        let shown: Vec<ContainerView> = found.containers.iter().map(ContainerView::of).collect();
+        let shown = ContainerView::all(&object, &[]);
         let names: Vec<_> = shown
             .iter()
             .map(|own| (own.name.as_str(), own.init))
@@ -846,32 +619,6 @@ mod tests {
         assert_eq!(events_uid(&mirrored), Some("c0nf1g"));
         let plain = live(json!({ "metadata": { "uid": "u1" } }));
         assert_eq!(events_uid(&plain), Some("u1"));
-    }
-
-    #[test]
-    fn a_manager_is_read_from_the_marks_of_flux_and_argo_cd() {
-        let of = |metadata: Value| managed(&live(json!({ "metadata": metadata })));
-        let view = |by, name: &str, namespace: Option<&str>| {
-            Some(ManagedView {
-                by,
-                name: name.to_owned(),
-                namespace: namespace.map(str::to_owned),
-            })
-        };
-        assert_eq!(of(json!({})), None);
-        let flux = json!({ "labels": {
-            "kustomize.toolkit.fluxcd.io/name": "apps",
-            "kustomize.toolkit.fluxcd.io/namespace": "flux-system",
-        } });
-        assert_eq!(of(flux), view("flux", "apps", Some("flux-system")));
-        let argo =
-            |mark: &str| of(json!({ "annotations": { "argocd.argoproj.io/tracking-id": mark } }));
-        assert_eq!(argo("shop:/Service:shop/web"), view("argo", "shop", None));
-        assert_eq!(
-            argo("team_shop:/Service:shop/web"),
-            view("argo", "shop", Some("team"))
-        );
-        assert_eq!(argo(":/Service:shop/web"), None);
     }
 
     #[test]

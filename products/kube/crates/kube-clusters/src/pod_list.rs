@@ -7,7 +7,7 @@ use keel::sdk::tokio;
 use keel::sdk::tokio::time::Instant;
 use keel_kube_client::ownership::{Parent, PodOwners};
 use keel_kube_client::status::PodStatus;
-use keel_kube_client::{Cell, Error, Namespace, PodUsage, Row, Shape};
+use keel_kube_client::{Cell, Column as Printed, Error, Namespace, PodUsage, Row, Shape, Table};
 
 use crate::kinds::{OwnColumn, told};
 use crate::object_list::{Asked, Cells, Lines, Own, fitting, plain, table};
@@ -20,6 +20,7 @@ const CPU: &str = "cpu";
 const MEMORY: &str = "memory";
 const NOT_READY: &str = "kube.pod.not_ready";
 const FAILED: &str = "Failed";
+const NODE_LOST: &str = "NodeLost";
 const USAGE: Duration = Duration::from_secs(5);
 
 pub(crate) const COLUMNS: &[OwnColumn] = &[
@@ -41,6 +42,38 @@ struct Places {
     node: Option<usize>,
 }
 
+impl Places {
+    fn of(columns: &[Printed]) -> Self {
+        let place = |name: &str| columns.iter().position(|sent| sent.name == name);
+        Self {
+            status: place("Status"),
+            ready: place("Ready"),
+            restarts: place("Restarts"),
+            node: place("Node"),
+        }
+    }
+}
+
+pub(crate) fn printed(table: &Table) -> Option<(PodStatus, Option<&str>)> {
+    let pod = table.rows.first()?;
+    Some(state(pod, &Places::of(&table.columns)))
+}
+
+fn state<'r>(pod: &'r Row, places: &Places) -> (PodStatus, Option<&'r str>) {
+    let text = |place: Option<usize>| match pod.cells.get(place?)?.as_ref() {
+        Some(Cell::Text(text)) => Some(text.as_str()),
+        _ => None,
+    };
+    let reason = text(places.status).unwrap_or_default();
+    let status = PodStatus::of(reason, text(places.ready));
+    let is_told = match status {
+        PodStatus::Failed => reason != FAILED,
+        PodStatus::Unknown => reason == NODE_LOST,
+        _ => false,
+    };
+    (status, is_told.then_some(reason))
+}
+
 #[async_trait]
 impl Own for Pods {
     async fn lines(&self, asked: Asked<'_>) -> Result<Lines, Error> {
@@ -50,13 +83,7 @@ impl Own for Pods {
             .iter()
             .map(|used| ((used.namespace.as_str(), used.name.as_str()), used))
             .collect();
-        let place = |name: &str| table.columns.iter().position(|sent| sent.name == name);
-        let places = Places {
-            status: place("Status"),
-            ready: place("Ready"),
-            restarts: place("Restarts"),
-            node: place("Node"),
-        };
+        let places = Places::of(&table.columns);
         let (runs, others): (Vec<Row>, Vec<Row>) = table
             .rows
             .into_iter()
@@ -167,16 +194,10 @@ fn cells(
     used: Option<&PodUsage>,
 ) -> Vec<Option<Cell>> {
     let cell = |place: Option<usize>| pod.cells.get(place?)?.as_ref();
-    let text = |place| match cell(place) {
-        Some(Cell::Text(text)) => Some(text.as_str()),
-        _ => None,
-    };
-    let reason = text(places.status).unwrap_or_default();
-    let status = PodStatus::of(reason, text(places.ready));
-    let is_told = status == PodStatus::Failed && reason != FAILED;
+    let (status, told) = state(pod, places);
     vec![
         Some(Cell::Text(status.key().to_owned())),
-        is_told.then(|| Cell::Text(reason.to_owned())),
+        told.map(|reason| Cell::Text(reason.to_owned())),
         owner.map(|owner| Cell::Text(format!("{} {}", owner.kind, owner.name))),
         cell(places.node).and_then(|node| fitting(Shape::Text, node)),
         cell(places.restarts).and_then(restarts),
@@ -198,7 +219,7 @@ fn restarts(cell: &Cell) -> Option<Cell> {
     }
 }
 
-fn tone(status: PodStatus) -> Tone {
+pub(crate) fn tone(status: PodStatus) -> Tone {
     match status {
         PodStatus::Running => Tone::Success,
         PodStatus::NotReady | PodStatus::Starting => Tone::Warning,

@@ -6,6 +6,7 @@ use keel::types::{ErrorCode, Scope};
 use keel_testkit::{Harness, HttpOptions, PRINCIPAL_HEADER, Who, tokio};
 
 use crate::fake::{Answer, Fake, Seen};
+use crate::objects::{list, row, rows, table};
 use crate::support::{PRODUCTION, STAGING, attach, data, execute, journal, seeded};
 
 const GET: &str = "kube.object.get";
@@ -57,8 +58,20 @@ fn endpoint(name: &str, ready: bool) -> Value {
             "targetRef": { "kind": "Pod", "name": name } })
 }
 
+fn printed(cells: &[(&str, &str, &str)]) -> Answer {
+    let rows: Vec<Value> = cells
+        .iter()
+        .map(|(name, ready, status)| row("shop", name, json!([name, ready, status])))
+        .collect();
+    table(&["Name", "Ready", "Status"], &rows, "")
+}
+
 fn shop(seen: &Seen) -> Answer {
     let found = |value: Value| Answer::Json(200, value);
+    if seen.query.contains("includeObject") {
+        let name = seen.path.rsplit('/').next().unwrap_or_default();
+        return printed(&[(name, "0/1", "CrashLoopBackOff")]);
+    }
     match seen.path.as_str() {
         "/api/v1/namespaces/shop/pods/checkout-1" => found(pod(
             "checkout-1",
@@ -82,20 +95,17 @@ fn shop(seen: &Seen) -> Answer {
             "spec": { "type": "ExternalName", "externalName": "db.example.com" },
         })),
         "/apis/discovery.k8s.io/v1/namespaces/shop/endpointslices" => {
-            let row = |name: &str, service: &str| {
+            let slice = |name: &str, service: &str, ends: Value| {
                 let labels = json!({ "labels": { "kubernetes.io/service-name": service } });
-                json!({ "cells": [name], "object": { "metadata": head(name, labels) } })
+                json!({ "metadata": head(name, labels), "endpoints": ends })
             };
-            found(json!({
-                "kind": "Table", "metadata": {}, "columnDefinitions": [{ "name": "Name" }],
-                "rows": [row("web-1", "web"), row("other-1", "other")],
-            }))
+            let both = json!([endpoint("web-a", true), endpoint("web-b", false)]);
+            found(json!({ "items": [
+                slice("web-1", "web", both),
+                slice("web-2", "web", json!([endpoint("web-a", true)])),
+                slice("other-1", "other", json!([endpoint("other-a", true)])),
+            ] }))
         }
-        "/apis/discovery.k8s.io/v1/namespaces/shop/endpointslices/web-1" => found(json!({
-            "apiVersion": "discovery.k8s.io/v1", "kind": "EndpointSlice",
-            "metadata": head("web-1", json!({})),
-            "endpoints": [endpoint("web-a", true), endpoint("web-b", false)],
-        })),
         "/api/v1/namespaces/shop/configmaps/settings" => found(json!({
             "apiVersion": "v1", "kind": "ConfigMap", "metadata": head("settings", json!({})),
             "data": { "app.ini": VALUE },
@@ -219,6 +229,87 @@ async fn the_page_of_a_pod_shows_what_answered_and_names_what_is_closed() {
 }
 
 #[tokio::test]
+async fn a_pod_has_one_state_in_the_list_and_on_its_page() {
+    const PODS: [(&str, &str, &str); 9] = [
+        ("broken", "0/1", "CreateContainerConfigError"),
+        ("done", "0/1", "Completed"),
+        ("evicted", "0/1", "Evicted"),
+        ("greedy", "0/1", "OOMKilled"),
+        ("half", "1/2", "Running"),
+        ("leaving", "1/1", "Terminating"),
+        ("lost", "1/1", "NodeLost"),
+        ("new", "0/1", "Pending"),
+        ("web", "1/1", "Running"),
+    ];
+    let fake = Fake::start(|seen| {
+        if seen.path == "/api/v1/pods" {
+            return printed(&PODS);
+        }
+        let name = seen.path.rsplit('/').next().unwrap_or_default();
+        let Some(own) = PODS.iter().find(|(own, ..)| *own == name) else {
+            return Answer::Json(404, json!({}));
+        };
+        if seen.query.contains("includeObject") {
+            return printed(&[*own]);
+        }
+        let mut pod = pod(name, json!({}));
+        pod["status"] = match name {
+            "new" => json!({ "phase": "Pending", "conditions": [{
+                "type": "PodScheduled", "status": "False", "reason": "Unschedulable",
+                "message": "0/3 nodes are available", "lastTransitionTime": "2026-12-25T15:21:00Z",
+            }] }),
+            "broken" => json!({ "phase": "Pending", "containerStatuses": [{
+                "name": "app", "state": { "waiting": {
+                    "reason": "CreateContainerConfigError", "message": "configmap \"db\" not found",
+                } },
+            }] }),
+            _ => json!({ "phase": "Running" }),
+        };
+        Answer::Json(200, pod)
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+
+    let listed = list(&harness, "kube.pod.list", json!({})).await;
+    assert_eq!(rows(&listed).len(), PODS.len());
+    for row in rows(&listed) {
+        let name = row["name"].as_str().expect("a name");
+        let status = page(&harness, &format!("pod/shop/{name}")).await["status"].clone();
+        assert_eq!(status["key"], row["status"], "{name}");
+        let text = match name {
+            "new" => json!("0/3 nodes are available"),
+            "broken" => json!("configmap \"db\" not found"),
+            _ => row["statusText"].clone(),
+        };
+        assert_eq!(status["text"], text, "{name}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_row_of_a_list_opens_the_page_of_its_object() {
+    let harness = seeded().await;
+    let http = harness.http().await;
+    for entity in ["pod", "service", "config_map", "ingress"] {
+        let path = format!("/api/v1/functions/kube.{entity}.list");
+        let answer = http.get(Who::Admin, &path).await;
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        let ui = answer.json()["ui"].clone();
+        assert_eq!(ui["row_actions"], json!(["open"]), "{entity}");
+        let open = &ui["actions"][0];
+        assert_eq!(open["screen"], json!(GET), "{entity}");
+        assert_eq!(open["default"], json!(true), "{entity}");
+        assert_eq!(
+            open["params"],
+            json!({ "id": "$object", "cluster": "$screen.params.cluster" })
+        );
+        assert_eq!(open["hidden_if"], json!({ "eq": ["object", null] }));
+    }
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_service_a_config_map_and_an_ingress_show_their_own_parts() {
     let fake = Fake::start(shop);
     let harness = seeded().await;
@@ -237,6 +328,14 @@ async fn a_service_a_config_map_and_an_ingress_show_their_own_parts() {
         ])
     );
     assert_eq!(fact(&service, "pods_ready")["value"], json!("1 / 2"));
+    let mut slices = fake.seen();
+    slices.retain(|seen| seen.path.ends_with("/endpointslices"));
+    assert_eq!(slices.len(), 1);
+    assert!(
+        slices[0].query.contains("service-name%3Dweb"),
+        "{}",
+        slices[0].query
+    );
     assert_eq!(fact(&service, "selector")["value"], json!("app=web"));
     assert_eq!(
         service["managed"],
