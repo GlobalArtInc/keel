@@ -25,9 +25,8 @@ const ATTEMPT_PREFIX = 'keel.signin.';
 const STEP_MARGIN_MS = 5_000;
 
 const METHODS_SCREEN: SystemScreen = {
-  group: 'system',
-  section: 'Access',
-  tab: 'Sign-in methods',
+  area: 'system',
+  branch: 'access/users',
   title: 'Sign-in methods',
   func: 'auth.method.list',
   view: 'list',

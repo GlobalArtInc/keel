@@ -2,10 +2,11 @@ import { E2E_LOGINS, expect, keelTest } from '@globalart/keel/testing/playwright
 import type { Locator, Page } from '@playwright/test';
 import {
   SYSTEM_SCREENS,
+  areaLink,
+  branchHeader,
+  menuItem,
   openSystemScreen,
   screenView,
-  sectionTabs,
-  sidebarLink,
   systemScreen,
 } from './system-menu';
 
@@ -19,7 +20,6 @@ const MIN_LENGTH = '10';
 const TOKEN_NAME = 'browser suite';
 const TOKEN_PREFIX = 'kat_';
 const PRINCIPALS = 3;
-const MAX_SIDEBAR_ITEMS = 20;
 
 function field(scope: Locator | Page, label: string): Locator {
   return scope.getByRole('group', { name: label, exact: true });
@@ -27,10 +27,6 @@ function field(scope: Locator | Page, label: string): Locator {
 
 function rows(page: Page): Locator {
   return page.locator('phx-list-table .body [role="row"]');
-}
-
-function sidebarItems(page: Page): Locator {
-  return page.locator('phx-sidebar phx-sidebar-item');
 }
 
 function workspaceTabs(page: Page): Locator {
@@ -57,11 +53,7 @@ keelTest.describe('system', () => {
     await keel.asAdmin();
     for (const screen of SYSTEM_SCREENS) {
       await openSystemScreen(page, screen);
-      if (screen.tab !== undefined) {
-        await expect(
-          sectionTabs(page).getByRole('tab', { name: screen.tab, exact: true }),
-        ).toHaveAttribute('aria-selected', 'true');
-      }
+      await expect(menuItem(page, screen.func)).toHaveAttribute('aria-current', 'page');
       const view = screenView(page, screen);
       await expect(view.getByRole('heading', { level: 1 })).toHaveText(screen.title);
       if (screen.view === 'tree') {
@@ -74,31 +66,25 @@ keelTest.describe('system', () => {
   });
 
   keelTest(
-    'the sections keep the sidebar short, the users section shows its strip of tabs and a tab opens in the same workspace tab',
+    'a screen of the Access branch opens in the same workspace tab and a reload opens its branch',
     async ({ page, keel }) => {
       await keel.asAdmin();
-      await expect(sidebarItems(page).first()).toBeVisible();
-      expect(await sidebarItems(page).count()).toBeLessThanOrEqual(MAX_SIDEBAR_ITEMS);
-
-      const users = systemScreen('keel.principal.list');
-      await openSystemScreen(page, users);
-      await expect(sectionTabs(page)).toBeVisible();
+      await openSystemScreen(page, systemScreen('keel.principal.list'));
+      await expect(menuItem(page, 'keel.principal.list')).toHaveAttribute('aria-current', 'page');
       const opened = await workspaceTabs(page).count();
       const current = page.locator('phx-tab-bar [role="tab"].tab_active');
       const currentId = await current.getAttribute('id');
       expect(currentId).not.toBeNull();
 
-      await sectionTabs(page).getByRole('tab', { name: 'Sessions', exact: true }).click();
-      await expect(page).toHaveURL(/\/f\/auth\.session\.list$/);
+      await openSystemScreen(page, systemScreen('auth.session.list'));
       await expect(workspaceTabs(page)).toHaveCount(opened);
       await expect(current).toHaveAttribute('id', currentId ?? '');
 
       await page.goto('/f/auth.session.list');
+      await expect(areaLink(page, 'system')).toHaveAttribute('aria-current', 'true');
+      await expect(branchHeader(page, 'access/users')).toHaveAttribute('aria-expanded', 'true');
       await expect(page.locator('phx-sidebar [aria-current="page"]')).toHaveCount(1);
-      await expect(sidebarLink(page, users)).toHaveAttribute('aria-current', 'page');
-      await expect(
-        sectionTabs(page).getByRole('tab', { name: 'Sessions', exact: true }),
-      ).toHaveAttribute('aria-selected', 'true');
+      await expect(menuItem(page, 'auth.session.list')).toHaveAttribute('aria-current', 'page');
     },
   );
 

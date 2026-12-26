@@ -1,5 +1,6 @@
 import { expect, keelTest } from '@globalart/keel/testing/playwright';
 import type { Page } from '@playwright/test';
+import { areaLink, openArea } from './system-menu';
 
 const HOME = '/';
 const PROBLEM_KEY = 'note.overdue';
@@ -32,6 +33,7 @@ keelTest.describe('notifications', { tag: '@polled' }, () => {
     'the notes item of alice carries the badge and the help item opens the about drawer with the version',
     async ({ page, keel }) => {
       await keel.asUser();
+      await openArea(areaLink(page, 'demo'));
       await expect(
         page.locator('keel-layout phx-sidebar-item[data-func="note.list"] .badge'),
       ).toHaveText('1');
