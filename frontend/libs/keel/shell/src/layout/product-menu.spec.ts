@@ -7,12 +7,14 @@ import {
   pickValue,
   productEntries,
   rememberedBranch,
+  rememberedNarrow,
   rememberedValue,
   settledValue,
   shownSection,
   splitAtDividers,
   switcherLinks,
   withBranch,
+  withNarrow,
   withValue,
   type ChoiceList,
   type Scope,
@@ -220,5 +222,39 @@ describe('what the menu remembers', () => {
     expect(rememberedBranch(stored, 'kube/resources', 'b')).toBe(false);
     expect(parseMemory('nonsense')).toEqual({});
     expect(parseMemory('{"v":1,"sections":{"a":{"value":2,"branches":{}}}}')).toEqual({});
+  });
+});
+
+describe('the second choice of a menu', () => {
+  const narrowed: BootMenuItem[] = [
+    node('kube/resources/nodes', 'kube.node.list', { scoped: true }),
+    node('kube/resources/pods', 'kube.pod.list', { scoped: true, narrowed: true }),
+  ];
+  const urls = (value: string | null, names: string) =>
+    productEntries(narrowed, label, [], {
+      param: 'cluster',
+      value,
+      narrow: { param: 'namespaces', value: names },
+    }).map((entry) => entry.url);
+
+  it('goes to the narrowed entries alone, and to none without a choice above it', () => {
+    expect(urls('c1', 'data,shop')).toEqual([
+      '/f/kube.node.list?cluster=c1',
+      '/f/kube.pod.list?cluster=c1&namespaces=data,shop',
+    ]);
+    expect(urls('c1', '')).toEqual(['/f/kube.node.list?cluster=c1', '/f/kube.pod.list?cluster=c1']);
+    expect(urls(null, 'data')).toEqual(['/f/kube.node.list', '/f/kube.pod.list']);
+  });
+
+  it('is remembered for each value above it, and what is not a name is not read back', () => {
+    const memory = withNarrow(withNarrow({}, 'k', 'c1', 'shop'), 'k', 'c2', '*');
+    expect(rememberedNarrow(memory, 'k', 'c1')).toBe('shop');
+    expect(rememberedNarrow(memory, 'k', 'c2')).toBe('*');
+    expect(rememberedNarrow(withNarrow(memory, 'k', 'c1', ''), 'k', 'c1')).toBeNull();
+    for (const narrowed of [null, 'shop', { c1: 7 }, { c1: 'NOT A NAME' }]) {
+      const stored = { k: { value: 'c1', branches: {}, narrowed } };
+      expect(rememberedNarrow(stored, 'k', 'c1')).toBeNull();
+    }
+    expect(rememberedNarrow(memory, 'k', '__proto__')).toBeNull();
   });
 });

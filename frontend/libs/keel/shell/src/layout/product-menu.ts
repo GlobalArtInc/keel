@@ -8,6 +8,7 @@ import type {
 import { SCREEN_PATH } from '@globalart/keel/renderer';
 import type { PhxIconName } from '@globalart/phoenix-ui';
 import { isRecord } from '../workspace/state';
+import { NARROW_DEFAULT, parseNarrow, type NarrowView } from './product-narrow';
 import { itemLeaves, leavesOf, menuEntries, sectionOf, type MenuEntry } from './sidebar';
 
 export const MEMORY_VERSION = 1;
@@ -23,9 +24,15 @@ export interface ProductEntry extends MenuEntry {
   tabs: ProductEntry[];
 }
 
+export interface NarrowScope {
+  param: string;
+  value: string;
+}
+
 export interface Scope {
   param: string;
   value: string | null;
+  narrow?: NarrowScope | null;
 }
 
 export interface ChoiceList {
@@ -49,6 +56,7 @@ export interface SwitcherView {
   links: SwitcherLink[];
   failure: string | null;
   empty: boolean;
+  narrow: NarrowView | null;
 }
 
 export interface ProductView {
@@ -63,6 +71,7 @@ export interface ProductView {
 export interface SectionMemory {
   value: string | null;
   branches: Readonly<Record<string, boolean>>;
+  narrowed?: unknown;
 }
 
 export type ProductMemory = Readonly<Record<string, SectionMemory>>;
@@ -78,6 +87,26 @@ export function funcUrl(func: string): string {
 
 export function scopedUrl(url: string, param: string, value: string): string {
   return `${url}?${encodeURIComponent(param)}=${encodeURIComponent(value)}`;
+}
+
+function entryUrl(url: string, item: BootMenuItem, scope: Scope | null): string {
+  const value = scope?.value ?? null;
+  if (scope === null || value === null) {
+    return url;
+  }
+  const query: string[] = [];
+  if (item.scoped === true) {
+    query.push(queryPair(scope.param, value));
+  }
+  const narrow = scope.narrow ?? null;
+  if (item.narrowed === true && narrow !== null && narrow.value !== NARROW_DEFAULT) {
+    query.push(queryPair(narrow.param, narrow.value));
+  }
+  return query.length === 0 ? url : `${url}?${query.join('&')}`;
+}
+
+function queryPair(param: string, value: string): string {
+  return `${encodeURIComponent(param)}=${encodeURIComponent(value).replaceAll('%2C', ',')}`;
 }
 
 export function ownSectionOf(menu: readonly BootMenuGroup[], func: string): BootMenuItem | null {
@@ -146,10 +175,7 @@ export function productEntries(
     const bound = item.scoped === true ? scope : null;
     return menuEntries([{ ...item, children: [] }], label).map((entry): ProductEntry => ({
       ...entry,
-      url:
-        bound === null || bound.value === null
-          ? entry.url
-          : scopedUrl(entry.url, bound.param, bound.value),
+      url: entryUrl(entry.url, item, scope),
       path: item.path,
       divided,
       scoped: bound !== null,
@@ -316,4 +342,28 @@ export function withBranch(
 ): ProductMemory {
   const held = sectionMemory(memory, section);
   return { ...memory, [section]: { ...held, branches: { ...held.branches, [branch]: open } } };
+}
+
+export function rememberedNarrow(
+  memory: ProductMemory,
+  section: string,
+  value: string,
+): string | null {
+  const held = sectionMemory(memory, section).narrowed;
+  return isRecord(held) ? parseNarrow(held[value]) : null;
+}
+
+export function withNarrow(
+  memory: ProductMemory,
+  section: string,
+  value: string,
+  narrow: string,
+): ProductMemory {
+  const held = sectionMemory(memory, section);
+  const stored = isRecord(held.narrowed) ? held.narrowed : {};
+  const kept: [string, unknown][] = Object.entries(stored).filter(([key]) => key !== value);
+  if (narrow !== NARROW_DEFAULT) {
+    kept.push([value, narrow]);
+  }
+  return { ...memory, [section]: { ...held, narrowed: Object.fromEntries(kept) } };
 }

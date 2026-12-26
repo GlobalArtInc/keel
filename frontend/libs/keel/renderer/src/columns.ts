@@ -28,6 +28,7 @@ import { FALSE_KEY, TRUE_KEY } from './messages';
 import { bytesText, widestBytes } from './list/bytes';
 import { CELL_ICON_GAP, CELL_ICON_SIZE, CELL_NEST_INDENT, hasIcon, isNested } from './list/dressed';
 import { hasAlternatives, mayBePlain } from './list/links';
+import { offeredFilter } from './list/scope';
 import { isRelative, relativeText } from './list/relative';
 import { TAG_MIN_WIDTH, TAG_PADDING } from './list/tag';
 
@@ -131,6 +132,7 @@ export interface ColumnScope {
   needs?: Readonly<Record<string, number>>;
   dense?: boolean;
   narrow?: boolean;
+  params?: Readonly<Record<string, unknown>>;
 }
 
 export interface ColumnTotal {
@@ -221,7 +223,7 @@ export function toColumn(
     default:
       break;
   }
-  const filter = column.filter ?? null;
+  const filter = offeredFilter(column, scope.params);
   if (filter !== null) {
     mapped.filterable = true;
     if ('options' in filter) {

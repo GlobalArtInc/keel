@@ -115,6 +115,7 @@ export function plainClick(event: MouseEvent): boolean {
             (listed)="product.reload()"
             (choose)="product.choose($event)"
             (follow)="product.follow($event)"
+            (narrowTo)="product.narrowTo($event)"
           />
           @for (block of view.blocks; track $index) {
             <phx-sidebar-group

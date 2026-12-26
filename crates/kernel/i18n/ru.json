@@ -697,6 +697,19 @@
       "logout": "Выйти",
       "menu": {
         "all": "Все разделы",
+        "narrow_all": "Все вместе с системными",
+        "narrow_chosen": "Выбрано: {count}",
+        "narrow_chosen_of": "Выбрано {count} из {total}",
+        "narrow_clear": "Сбросить",
+        "narrow_default": "Все, кроме системных",
+        "narrow_gone": "не найдено",
+        "narrow_limit": "Выбрать можно не больше {limit}",
+        "narrow_loading": "Загрузка…",
+        "narrow_nothing": "Ничего не найдено",
+        "narrow_search": "Поиск",
+        "narrow_select_found": "Выбрать все найденные: {count}",
+        "narrow_show": "Показать",
+        "narrow_show_count": "Показать: {count}",
         "none": "Пока нечего выбрать"
       },
       "method": {
