@@ -408,7 +408,7 @@ function contentWidthOf(descriptor: Descriptor, column: Column, scope: ColumnSco
       return words === null
         ? ICON_WIDTH + CELL_PADDING
         : STATUS_MARK_WIDTH +
-            Math.max(textWidthOf(words.yes), textWidthOf(words.no)) +
+            Math.max(statusWordWidthOf(words.yes), statusWordWidthOf(words.no)) +
             CELL_PADDING +
             editing;
     }

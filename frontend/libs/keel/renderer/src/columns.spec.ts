@@ -266,7 +266,7 @@ describe('the boolean columns with their own words', () => {
     expect(worded.value?.({ open: true })).toEqual({ status: 'default', label: 'Open' });
     expect(worded.value?.({ open: false })).toEqual({ status: 'default', label: 'Resolved' });
     expect(worded.value?.({ open: null })).toEqual({ status: 'none', label: '' });
-    expect(worded.minWidth).toBe(Math.ceil(16 + 8 * 7.2 + 24));
+    expect(worded.minWidth).toBe(Math.ceil(16 + 8 * 8.4 + 24));
 
     const half = {
       dns: { zone: { column: { open: 'On' }, open: { true: 'Open' } } },
