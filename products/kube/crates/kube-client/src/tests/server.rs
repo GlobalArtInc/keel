@@ -11,6 +11,8 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{RootCertStore, ServerConfig, ServerConnection, StreamOwned};
 use serde_json::Value;
+use tokio_tungstenite::tungstenite::WebSocket;
+use tokio_tungstenite::tungstenite::protocol::Role;
 
 use crate::address::{Name, Namespace, Pinned, Server};
 use crate::client::{Client, Limits};
@@ -78,10 +80,15 @@ impl Seen {
     }
 }
 
+pub(super) type Line = WebSocket<StreamOwned<ServerConnection, TcpStream>>;
+
+type Talk = dyn Fn(&mut Line) + Send + Sync;
+
 pub(super) enum Reply {
     Json(u16, Value),
     Raw(Vec<u8>),
     Hold(Vec<u8>),
+    Talk(Vec<u8>, Arc<Talk>),
 }
 
 type Handler = dyn Fn(&Seen) -> Reply + Send + Sync;
@@ -219,6 +226,7 @@ fn serve(socket: TcpStream, config: Arc<ServerConfig>, log: &Mutex<Vec<Seen>>, h
         return;
     };
     log.lock().unwrap().push(request.clone());
+    let mut talk = None;
     let (bytes, hold) = match handler(&request) {
         Reply::Json(status, body) => {
             let body = body.to_string();
@@ -230,6 +238,10 @@ fn serve(socket: TcpStream, config: Arc<ServerConfig>, log: &Mutex<Vec<Seen>>, h
         }
         Reply::Raw(bytes) => (bytes, false),
         Reply::Hold(bytes) => (bytes, true),
+        Reply::Talk(bytes, held) => {
+            talk = Some(held);
+            (bytes, false)
+        }
     };
     if stream
         .write_all(&bytes)
@@ -237,6 +249,11 @@ fn serve(socket: TcpStream, config: Arc<ServerConfig>, log: &Mutex<Vec<Seen>>, h
         .is_err()
     {
         return;
+    }
+    if let Some(talk) = talk {
+        let mut line = WebSocket::from_raw_socket(stream, Role::Server, None);
+        talk(&mut line);
+        stream = line.into_inner();
     }
     if hold {
         let _ = stream.read(&mut [0; 1]);

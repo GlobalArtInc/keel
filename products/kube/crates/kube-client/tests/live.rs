@@ -10,11 +10,13 @@ use keel_kube_client::ownership::{self, Tool};
 use keel_kube_client::status::{self, Status};
 use keel_kube_client::yaml;
 use keel_kube_client::{
-    Access, Authority, Client, Credential, Discovery, Error, FIELD_MANAGER, Kind, LogQuery, Name,
-    Namespace, Object, ObjectKind, Scope, SecretText, Server, Subject, TableQuery, owners,
+    Access, Authority, Client, Credential, Discovery, Ending, Error, FIELD_MANAGER, Kind, LogQuery,
+    Name, Namespace, Object, ObjectKind, Scope, SecretText, Server, Shell, Size, Subject,
+    TableQuery, Terminal, owners,
 };
 use serde_json::{Value, json};
-use tokio::time::sleep;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::time::{sleep, timeout};
 
 const WORKLOAD: &str = "storefront";
 const FLUX: &str = "kustomize-controller";
@@ -25,6 +27,8 @@ const WRITE: [&str; 3] = ["create", "patch", "update"];
 const COLUMNS: &str = include_str!("columns.txt");
 const DEVICES: &str = "resource.k8s.io";
 const FIRST_VERSION: &str = "1.31.";
+const POURED: usize = 5_000_000;
+const TYPED: &str = "until [ \"$(stty size)\" = '50 120' ]; do sleep 1; done; head -c 5000000 /dev/zero | tr '\\0' x; exit 7\n";
 const YOUNG: [&str; 2] = [
     "mutating_admission_policy",
     "mutating_admission_policy_binding",
@@ -514,4 +518,50 @@ async fn full() {
         .restart(Kind::Deployment, &namespace("data"), &workload())
         .await
         .unwrap();
+}
+
+async fn poured(terminal: &mut Terminal) -> Vec<u8> {
+    let mut output = Vec::new();
+    timeout(Duration::from_secs(120), terminal.read_to_end(&mut output))
+        .await
+        .unwrap()
+        .unwrap();
+    output
+}
+
+#[tokio::test]
+#[ignore = "needs a cluster where the account may open a shell in the namespace shop"]
+async fn terminal() {
+    let client = client();
+    let shop = namespace("shop");
+    for verb in ["create", "get"] {
+        let access = Access::new(verb, "", "pods").subresource("exec");
+        granted(&client, access.within(&shop)).await;
+    }
+    settled(&client).await;
+    let pods = client
+        .pods(Kind::Deployment, &shop, &workload())
+        .await
+        .unwrap();
+    let pod = pods.iter().find(|pod| pod.ready && !pod.closing).unwrap();
+    let pod = Name::parse(&pod.name).unwrap();
+    let small = Size::new(100, 40).unwrap();
+
+    let mut shell = client
+        .exec(&shop, &pod, &workload(), Shell::Auto, small)
+        .await
+        .unwrap();
+    shell.write_all(TYPED.as_bytes()).await.unwrap();
+    shell.resize(Size::new(120, 50).unwrap());
+    let output = poured(&mut shell).await;
+    let sent = output.iter().filter(|byte| **byte == b'x').count();
+    assert!((POURED..POURED + 100).contains(&sent), "{sent}");
+    assert_eq!(shell.ending(), Some(&Ending::Exited(7)));
+
+    let mut absent = client
+        .exec(&shop, &pod, &workload(), Shell::Bash, small)
+        .await
+        .unwrap();
+    poured(&mut absent).await;
+    assert_eq!(absent.ending(), Some(&Ending::NoShell));
 }
