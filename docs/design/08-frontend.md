@@ -748,9 +748,26 @@ reload keeps them and a link does not carry them.
 
 While the panel lives the list is neither made nor loaded again, and it is `inert` under the veil.
 Another row, a step, a step back, the cross, Escape, a click on the veil, "open in a tab", the
-browser's Back and the menu entry of the list ask the question of unsaved input, once. Another tab of
-the workspace asks nothing and keeps the screen with the panel. Another row makes the content anew,
-250 ms after the last turn, and closing destroys it.
+browser's Back, the menu entry of the list and other namespaces in the menu ask the question of
+unsaved input, once. Another tab of the workspace asks nothing and keeps the screen with the panel.
+Another row makes the content anew, 250 ms after the last turn, and closing destroys it. Other
+namespaces close the panel as another cluster does; after "Stay" the menu keeps the old choice.
+
+The panel takes 53% of the working area, from 560 to 880 px. Its edge is a separator that the mouse
+drags and the arrow keys move; it keeps the panel at 480 px or more and 440 px of the list in sight,
+and a double click gives the usual width back. The chosen share of the area is stored in the browser
+under `keel.aside.v1.<principal>` as `{ "share": 0.53 }`; anything else there means the usual width.
+"Full width", and `KeelAside.widen()`, give the panel the whole area with a link back to the list in
+its header, and do not make the content anew. A working area under 1010 px is taken whole in the same
+way, with nothing to drag; the area is measured, not the window.
+
+Opening moves the focus into the panel and closing gives it back to the row with
+`KeelAsideRows.focus`, unless the person has put it elsewhere. Escape belongs first to a field, a
+menu or a dialog inside, and closes the panel only when none of them has taken it. The panel is a
+region named by the label of the step and the title of the screen, or by the title alone, and says
+once that it has opened when the screen is named. Its header shows the same title, with the icon of
+the menu entry of the list, until there are steps. It appears with a short movement, which
+`prefers-reduced-motion` turns off.
 
 ### `/log`, `/diff` and `/terminal`
 

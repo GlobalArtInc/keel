@@ -287,6 +287,7 @@ function isSettled(event: RouterEvent): boolean {
       border: 0;
       padding: 0;
       cursor: default;
+      animation: veil-appears var(--phx-transition-fast);
     }
     .panel {
       position: relative;
@@ -300,6 +301,7 @@ function isSettled(event: RouterEvent): boolean {
       border: 1px solid var(--phx-line-strong);
       border-radius: var(--phx-radius-large);
       box-shadow: var(--phx-shadow);
+      animation: panel-appears var(--phx-transition);
     }
     .panel:focus-visible {
       outline: var(--phx-focus-ring);
@@ -374,6 +376,23 @@ function isSettled(event: RouterEvent): boolean {
       min-height: 0;
       overflow: auto;
       padding: 0 1rem 1rem;
+    }
+    @keyframes panel-appears {
+      from {
+        opacity: 0;
+        transform: translateX(2rem);
+      }
+    }
+    @keyframes veil-appears {
+      from {
+        opacity: 0;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .veil,
+      .panel {
+        animation: none;
+      }
     }
   `,
   providers: [
