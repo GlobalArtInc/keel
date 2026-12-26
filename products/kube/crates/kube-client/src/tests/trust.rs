@@ -237,8 +237,9 @@ fn an_authority_says_how_many_certificates_it_holds_and_until_when_the_last_one_
     let several = Authority::from_pem(&bundle).unwrap();
     assert!(!several.is_single());
     assert!(!several.holds_the_same(&one) && !one.holds_the_same(&several));
-    let spaced = Authority::from_pem(&format!("\n{}\n\n", one.pem())).unwrap();
-    assert!(one.holds_the_same(&spaced));
+    let titled = Authority::from_pem(&format!("office\n{}\n", one.pem())).unwrap();
+    assert_ne!(one, titled);
+    assert!(one.holds_the_same(&titled));
     assert_eq!(several.until(), Some(day("2040-02-03T00:00:00Z")));
 }
 

@@ -24,9 +24,8 @@ const ERROR_CHOICE: &str = "kube.cluster.error.choice";
 const ERROR_DIFFERS: &str = "kube.cluster.error.server_differs";
 const ERROR_WHOLE: &str = "kube.cluster.error.whole";
 const ERROR_AUTHORITY: &str = "kube.cluster.error.certificate.authority";
-const ERROR_BOTH: &str = "kube.cluster.error.both";
+const ERROR_NEW_KEY: &str = "kube.cluster.error.new_key";
 const ERROR_BUNDLE: &str = "kube.cluster.error.bundle";
-const ERROR_SEVERAL: &str = "kube.cluster.error.several";
 const ERROR_ANOTHER: &str = "kube.cluster.error.another_authority";
 const ERROR_UNCHOSEN: &str = "kube.cluster.error.unchosen";
 pub(crate) const SERVER: &str = "server";
@@ -153,7 +152,6 @@ pub(crate) struct Fields {
 struct Kept {
     address: Address,
     moved: bool,
-    renewed: Option<Authority>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
@@ -349,19 +347,14 @@ impl Draft {
         self.wanted.granted()
     }
 
-    pub(crate) fn fields(&self, current: &cluster::Model) -> Fields {
-        let moved = self.given.server().is_some_and(|server| {
-            !Address::parse(server).is_ok_and(|address| address.as_str() == current.server)
-        });
+    pub(crate) fn fields(&self) -> Fields {
         let given = self.given.fields();
-        Fields {
-            key: match self.key {
-                Keeping::Keep => KEY,
-                Keeping::New => given.key,
-            },
-            authority: match self.authority {
-                Keeping::New if !moved => CERTIFICATE,
-                Keeping::New | Keeping::Keep => given.authority,
+        match (self.key, self.authority) {
+            (Keeping::Keep, _) => Fields { key: KEY, ..given },
+            (Keeping::New, Keeping::Keep) => given,
+            (Keeping::New, Keeping::New) => Fields {
+                authority: CERTIFICATE,
+                ..given
             },
         }
     }
@@ -369,14 +362,14 @@ impl Draft {
     pub(crate) fn touches(&self, current: &cluster::Model) -> Result<bool> {
         match self.key {
             Keeping::New => Ok(true),
-            Keeping::Keep => Ok(self.kept(current)?.touches()),
+            Keeping::Keep => Ok(self.kept(current)?.moved),
         }
     }
 
     pub(crate) fn read(&self, current: &cluster::Model, cipher: &dyn SecretCipher) -> Result<Read> {
         if self.key == Keeping::Keep {
             let kept = self.kept(current)?;
-            let names = if kept.touches() {
+            let names = if kept.moved {
                 Names::AddressAndKubernetes
             } else {
                 Names::Address
@@ -385,10 +378,7 @@ impl Draft {
                 contexts: Vec::new(),
                 place: Some(Place {
                     address: kept.address,
-                    authority: match kept.renewed {
-                        Some(authority) => authority,
-                        None => access::authority(current)?,
-                    },
+                    authority: access::authority(current)?,
                     credential: access::unseal(current, cipher)?,
                     own_account: current.own_account,
                     names,
@@ -400,8 +390,9 @@ impl Draft {
         let place = match place {
             Some(place) => {
                 let authority = match pasted {
-                    Some(authority) => authority,
-                    None => stays(&place.authority, current)?,
+                    Some(pasted) => access::same_authority(current, &pasted).unwrap_or(pasted),
+                    None => access::same_authority(current, &place.authority)
+                        .ok_or_else(|| KeelError::validation(ERROR_ANOTHER).field(CERTIFICATE))?,
                 };
                 Some(Place { authority, ..place })
             }
@@ -427,24 +418,17 @@ impl Draft {
             return Err(KeelError::validation(ERROR_UNCHOSEN).field(field));
         }
         let address = self.given.address(None)?;
-        let moved = address.as_str() != current.server;
-        let renewed = self
+        let another = self
             .certificate()?
-            .filter(|authority| authority.pem() != current.authority);
-        if moved && renewed.is_none() && !access::authority(current)?.is_single() {
+            .is_some_and(|pasted| access::same_authority(current, &pasted).is_none());
+        if another {
+            return Err(KeelError::validation(ERROR_NEW_KEY).field(KEY));
+        }
+        let moved = address.as_str() != current.server;
+        if moved && !access::authority(current)?.is_single() {
             return Err(KeelError::validation(ERROR_BUNDLE).field(SERVER));
         }
-        match &renewed {
-            Some(_) if moved => Err(KeelError::validation(ERROR_BOTH).field(KEY)),
-            Some(authority) if !authority.is_single() => {
-                Err(KeelError::validation(ERROR_SEVERAL).field(CERTIFICATE))
-            }
-            _ => Ok(Kept {
-                address,
-                moved,
-                renewed,
-            }),
-        }
+        Ok(Kept { address, moved })
     }
 
     fn certificate(&self) -> Result<Option<Authority>> {
@@ -458,21 +442,6 @@ impl Draft {
                 .map(Some)
                 .map_err(|_| KeelError::validation(ERROR_AUTHORITY).field(CERTIFICATE)),
         }
-    }
-}
-
-impl Kept {
-    fn touches(&self) -> bool {
-        self.moved || self.renewed.is_some()
-    }
-}
-
-fn stays(given: &Authority, current: &cluster::Model) -> Result<Authority> {
-    let stored = access::authority(current)?;
-    if stored.holds_the_same(given) {
-        Ok(stored)
-    } else {
-        Err(KeelError::validation(ERROR_ANOTHER).field(CERTIFICATE))
     }
 }
 

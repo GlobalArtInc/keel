@@ -128,8 +128,8 @@
       "error": {
         "another_authority": "The new key comes with another certificate authority. Paste it here too",
         "answer": "The answer of the cluster is not understood",
-        "both": "The address and the certificate authority change together only with a new key",
         "bundle": "Several certificate authorities are stored for this cluster, so the address changes only together with a new key",
+        "busy": "The panel is busy checking other clusters. Try again in a minute",
         "certificate": {
           "authority": "The certificate of the authority is not readable",
           "client_certificate": "The client certificate in the file is not readable",
@@ -183,6 +183,7 @@
         "missing": "This is needed",
         "name": "The name is empty or holds foreign signs",
         "namespace": "This is not a name of a namespace: small letters, digits and hyphens, at most 63",
+        "new_key": "Another certificate authority needs a new key",
         "pasted": {
           "anchors": "The anchors of the answer unfold into too much",
           "authority": "The answer has no readable certificate of the cluster (ca.crt)",
@@ -200,13 +201,13 @@
         "server_forbidden": "The panel never connects to this address",
         "server_panel": "This is the address of the panel itself",
         "server_unresolved": "The name of the cluster is not found",
-        "several": "With the present key, paste exactly one certificate",
         "slow": "The cluster did not answer within {seconds} seconds. The check waits longer than saving does, so a slow cluster passes the one and not the other: try once more",
         "timeout": "The cluster did not answer in time",
         "unauthorized": "The cluster does not accept the key",
         "unchecked": "The cluster was not checked before saving",
         "unchosen": "Something is pasted here, but the present one is chosen to stay",
         "unreachable": "The cluster cannot be reached",
+        "unrecorded": "The panel could not write this check to the audit trail, so the present key was not sent",
         "whole": "Namespaces are listed, but the whole cluster is chosen"
       },
       "help": {

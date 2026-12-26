@@ -949,3 +949,35 @@ async fn one_cluster_is_never_polled_twice_at_the_same_time() {
     assert_eq!(data(&first)["answered"], json!(true));
     harness.finish().await;
 }
+
+#[tokio::test]
+async fn a_cluster_that_waits_for_its_turn_is_not_said_to_be_checked() {
+    let (harness, fake) = connected("new").await;
+    fake.becomes(Mood::Gated);
+    execute(
+        &harness,
+        "INSERT INTO kube_cluster (id, name, server, authority, credential_sealed, access, secrets,
+                                   state, created_at, updated_at)
+         SELECT lpad(number::text, 26, '0'), 'office-' || number, server, authority,
+                credential_sealed, access, secrets, state, created_at, updated_at
+         FROM kube_cluster, generate_series(11, 18) AS number",
+    )
+    .await;
+    run(&harness, CLUSTERS).await;
+    eventually("eight clusters are being polled", async || {
+        fake.asked("/apis/apps/v1/deployments") == 8
+    })
+    .await;
+
+    let mut said = Vec::new();
+    for id in rows(&harness, "SELECT id FROM kube_cluster").await {
+        let reply = harness.call(Who::Admin, RECHECK, json!({ "id": id })).await;
+        said.push(reply.error().expect("a refusal").key.clone());
+    }
+    said.sort();
+    let mut expected = vec!["kube.cluster.error.polling"; 8];
+    expected.insert(0, "kube.cluster.error.busy");
+    assert_eq!(said, expected);
+    fake.lets_through(true);
+    harness.finish().await;
+}

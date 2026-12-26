@@ -9,8 +9,10 @@ use keel::sdk::sea_orm::{
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json;
 use keel::sdk::system::{AuditEvent, AuditOutcome, AuditSink, CallExt, SecretCipher, Texts};
+use keel::sdk::tokio::time::timeout;
 use keel::types::NoteTone;
 use keel_kube_client::account;
+use keel_system::audit::api::Flush;
 
 use crate::access::{self, Granted};
 use crate::address::{self, Address};
@@ -38,6 +40,8 @@ const ERROR_EXISTS: &str = "kube.cluster.error.exists";
 const ERROR_KEY: &str = "kube.cluster.error.key";
 pub(crate) const ERROR_CHANGED: &str = "kube.cluster.error.changed";
 pub(crate) const ERROR_UNCHECKED: &str = "kube.cluster.error.unchecked";
+const ERROR_UNRECORDED: &str = "kube.cluster.error.unrecorded";
+const RECORDING: Duration = Duration::from_secs(5);
 
 #[derive(Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -186,8 +190,10 @@ impl Left {
         after: &cluster::Model,
         granted: &Granted,
     ) -> Self {
-        let elsewhere = after.credential_sealed != before.credential_sealed
-            && after.authority != before.authority;
+        let elsewhere = after.server != before.server
+            && after.credential_sealed != before.credential_sealed
+            && access::authority(after)
+                .is_ok_and(|authority| access::same_authority(before, &authority).is_none());
         if !before.own_account {
             Self::Nothing
         } else if !after.own_account || elsewhere {
@@ -604,7 +610,39 @@ pub(crate) fn record<P>(call: &Call<P>, function: &str, id: &str, params: Value)
             return Ok(());
         }
     };
-    let event = AuditEvent {
+    let event = event(call, function, id, params)?;
+    call.after_commit(move |_ctx| async move {
+        sink.record(event);
+        Ok(())
+    });
+    Ok(())
+}
+
+pub(crate) async fn record_now<P>(
+    call: &Call<P>,
+    function: &str,
+    id: &str,
+    params: Value,
+) -> Result<()> {
+    let unrecorded = |error: KeelError| KeelError::unavailable(ERROR_UNRECORDED).source(error);
+    let sink = call.require::<dyn AuditSink>().map_err(unrecorded)?;
+    let trail = call.require::<Flush>().map_err(unrecorded)?;
+    let event = event(call, function, id, params)?;
+    let dropped = trail.dropped();
+    sink.record(event);
+    timeout(RECORDING, trail.flush())
+        .await
+        .map_err(|late| KeelError::unavailable(ERROR_UNRECORDED).source(late))?
+        .map_err(unrecorded)?;
+    if trail.dropped() == dropped {
+        Ok(())
+    } else {
+        Err(KeelError::unavailable(ERROR_UNRECORDED))
+    }
+}
+
+fn event<P>(call: &Call<P>, function: &str, id: &str, params: Value) -> Result<AuditEvent> {
+    Ok(AuditEvent {
         request_id: call.request_id().to_owned(),
         function: function.to_owned(),
         module: crate::MODULE.id.to_owned(),
@@ -617,12 +655,7 @@ pub(crate) fn record<P>(call: &Call<P>, function: &str, id: &str, params: Value)
         outcome: AuditOutcome::Committed,
         at: call.require::<dyn Clock>()?.now(),
         elapsed: Duration::ZERO,
-    };
-    call.after_commit(move |_ctx| async move {
-        sink.record(event);
-        Ok(())
-    });
-    Ok(())
+    })
 }
 
 fn form(title: &str, submit: &str) -> Form {
