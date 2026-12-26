@@ -38,6 +38,7 @@ export const OBJECT_KEYS = {
   ports: `${VIEW}.ports`,
   forward: `${VIEW}.forward.title`,
   forwardNote: `${VIEW}.forward.note`,
+  forwardPodNote: `${VIEW}.forward.podNote`,
   keys: `${VIEW}.keys`,
   kindIn: `${VIEW}.kindIn`,
   rules: `${VIEW}.rules`,
@@ -151,6 +152,12 @@ export interface ContainerEnd {
   at: string | null;
 }
 
+export interface ContainerPort {
+  name: string | null;
+  port: number;
+  protocol: string;
+}
+
 export interface ObjectContainer {
   name: string;
   image: string;
@@ -164,6 +171,7 @@ export interface ObjectContainer {
   cpuRequest: number | null;
   memoryRequest: number | null;
   memoryLimit: number | null;
+  ports: ContainerPort[];
 }
 
 export interface Port {
@@ -238,6 +246,7 @@ export interface ObjectPage {
   createdAt: string | null;
   refusal: Refusal | null;
   status: ObjectStatus | null;
+  phase: string | null;
   restarts: number | null;
   readiness: Readiness | null;
   managed: Managed | null;

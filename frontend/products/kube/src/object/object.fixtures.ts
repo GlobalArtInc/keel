@@ -44,6 +44,7 @@ function objectPage(
     createdAt: '2026-12-22T10:00:00Z',
     refusal: null,
     status: null,
+    phase: null,
     restarts: null,
     readiness: null,
     managed: null,
@@ -76,6 +77,7 @@ export const POD = objectPage('pod', 'Pod', 'checkout-6d9f7c-p7d5s', {
     word: 'kube.pod.status.crashing',
     count: null,
   },
+  phase: 'Running',
   restarts: 6,
   readiness: { ready: 1, total: 2 },
   managed: { by: 'flux', name: 'apps', namespace: 'flux-system' },
@@ -120,6 +122,7 @@ export const POD = objectPage('pod', 'Pod', 'checkout-6d9f7c-p7d5s', {
       cpuRequest: null,
       memoryRequest: null,
       memoryLimit: null,
+      ports: [],
     },
     {
       name: 'checkout',
@@ -139,6 +142,7 @@ export const POD = objectPage('pod', 'Pod', 'checkout-6d9f7c-p7d5s', {
       cpuRequest: 0.1,
       memoryRequest: 268435456,
       memoryLimit: 536870912,
+      ports: [],
     },
     {
       name: 'proxy',
@@ -153,6 +157,7 @@ export const POD = objectPage('pod', 'Pod', 'checkout-6d9f7c-p7d5s', {
       cpuRequest: 0.05,
       memoryRequest: null,
       memoryLimit: null,
+      ports: [],
     },
   ],
   conditions: [
@@ -226,6 +231,31 @@ export const POD_OF_ONE_CONTAINER: ObjectPage = {
   ...POD,
   containers: [POD.containers[1]],
   readiness: { ready: 0, total: 1 },
+};
+
+export const POD_WITH_PORTS: ObjectPage = {
+  ...POD,
+  containers: [
+    {
+      ...POD.containers[1],
+      ports: [
+        { name: 'http', port: 8080, protocol: 'TCP' },
+        { name: 'dns', port: 53, protocol: 'UDP' },
+      ],
+    },
+    {
+      ...POD.containers[2],
+      ports: [
+        { name: 'admin', port: 80, protocol: 'TCP' },
+        { name: null, port: 8080, protocol: 'TCP' },
+      ],
+    },
+  ],
+};
+
+export const POD_WITHOUT_PORTS: ObjectPage = {
+  ...POD_WITH_PORTS,
+  containers: POD.containers.slice(1),
 };
 
 export const CONFIG_MAP = objectPage('config_map', 'ConfigMap', 'checkout-settings', {

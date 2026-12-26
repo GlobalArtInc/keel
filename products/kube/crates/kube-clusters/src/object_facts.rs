@@ -26,6 +26,9 @@ const STARTS_AGAIN: &str = "kube.object.view.container.startsAgain";
 pub(crate) const KEYS_CAP: usize = 1000;
 const RULES_CAP: usize = 500;
 const WORDS_CAP: usize = 32;
+const CONTAINER_PORTS_CAP: usize = 32;
+const TCP: &str = "TCP";
+const PROTOCOLS: [&str; 3] = [TCP, "UDP", "SCTP"];
 const READY: &str = "ready";
 const NONE_READY: &str = "none";
 const NO_READY_PODS: &str = "kube.object.view.noReadyPods";
@@ -111,6 +114,16 @@ pub(crate) struct ContainerView {
     cpu_request: Option<f64>,
     memory_request: Option<i64>,
     memory_limit: Option<i64>,
+    ports: Vec<ContainerPortView>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "KubeObjectContainerPort")]
+struct ContainerPortView {
+    name: Option<String>,
+    port: u16,
+    protocol: &'static str,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, JsonSchema)]
@@ -416,6 +429,11 @@ impl ContainerView {
             cpu_request: amount("/resources/requests/cpu"),
             memory_request: bytes("/resources/requests/memory"),
             memory_limit: bytes("/resources/limits/memory"),
+            ports: parts(own, "/ports")
+                .filter(|_| !init)
+                .filter_map(ContainerPortView::of)
+                .take(CONTAINER_PORTS_CAP)
+                .collect(),
             ..seen.map_or_else(Self::waiting, |seen| Self::of(seen, init))
         }
     }
@@ -434,6 +452,7 @@ impl ContainerView {
             cpu_request: None,
             memory_request: None,
             memory_limit: None,
+            ports: Vec::new(),
         }
     }
 
@@ -458,6 +477,22 @@ impl ContainerView {
             }),
             ..Self::waiting()
         }
+    }
+}
+
+impl ContainerPortView {
+    fn of(port: &Value) -> Option<Self> {
+        let protocol = match &port["protocol"] {
+            Value::Null => TCP,
+            given => PROTOCOLS
+                .into_iter()
+                .find(|known| given.as_str() == Some(*known))?,
+        };
+        Some(Self {
+            name: word(port, "/name"),
+            port: number(&port["containerPort"])?,
+            protocol,
+        })
     }
 }
 
@@ -681,7 +716,7 @@ impl PortView {
             target: number(&port["targetPort"])
                 .map(|target| target.to_string())
                 .or_else(|| word(port, "/targetPort")),
-            protocol: word(port, "/protocol").unwrap_or_else(|| "TCP".to_owned()),
+            protocol: word(port, "/protocol").unwrap_or_else(|| TCP.to_owned()),
             node: number(&port["nodePort"]),
         })
     }
@@ -803,6 +838,62 @@ mod tests {
         );
         let ready = ReadinessView::of(&shown);
         assert_eq!((ready.ready, ready.total), (1, 2));
+    }
+
+    #[test]
+    fn a_container_shows_the_ports_that_are_ports() {
+        let object = live(json!({ "spec": { "containers": [{ "name": "app", "ports": [
+            { "containerPort": 1, "protocol": "TCP", "name": " ht\u{202e}tp " },
+            { "containerPort": 65535, "protocol": "UDP" },
+            { "containerPort": 3868, "protocol": "SCTP", "name": 7 },
+            { "containerPort": 8080 },
+            { "containerPort": 0 },
+            { "containerPort": 65536 },
+            { "containerPort": "8081" },
+            { "containerPort": 8082, "protocol": "tcp" },
+            { "containerPort": 8083, "protocol": 6 },
+            { "name": "none" },
+            "8084",
+        ] }] } }));
+        let shown = ContainerView::all(&object, &[]);
+        let ports: Vec<_> = shown[0]
+            .ports
+            .iter()
+            .map(|port| (port.name.as_deref(), port.port, port.protocol))
+            .collect();
+        assert_eq!(
+            ports,
+            [
+                (Some("http"), 1, "TCP"),
+                (None, 65535, "UDP"),
+                (None, 3868, "SCTP"),
+                (None, 8080, "TCP"),
+            ]
+        );
+    }
+
+    #[test]
+    fn only_containers_that_keep_running_show_ports_and_no_more_than_the_cap() {
+        let ports = |count: usize| {
+            let ports = (1..=count).map(|port| json!({ "containerPort": port }));
+            Value::Array(ports.collect())
+        };
+        let object = live(json!({ "spec": {
+            "initContainers": [
+                { "name": "migrate", "ports": ports(1) },
+                { "name": "proxy", "restartPolicy": "Always", "ports": ports(2) },
+            ],
+            "containers": [{ "name": "app", "ports": ports(CONTAINER_PORTS_CAP + 1) }],
+        } }));
+        let shown = ContainerView::all(&object, &[]);
+        let counts: Vec<_> = shown
+            .iter()
+            .map(|own| (own.name.as_str(), own.ports.len()))
+            .collect();
+        assert_eq!(
+            counts,
+            [("migrate", 0), ("app", CONTAINER_PORTS_CAP), ("proxy", 2)]
+        );
     }
 
     #[test]

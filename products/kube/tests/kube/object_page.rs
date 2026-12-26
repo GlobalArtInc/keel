@@ -42,6 +42,7 @@ fn pod(name: &str, metadata: Value) -> Value {
             "nodeName": "one", "serviceAccountName": "orders",
             "initContainers": [{ "name": "migrate", "image": "shop/migrate:1" }],
             "containers": [{ "name": "app", "image": "shop/checkout:3.8.1",
+                             "ports": [{ "containerPort": 8080, "protocol": "TCP", "name": "http" }],
                              "env": [{ "name": "PASSWORD", "value": VALUE }],
                              "resources": { "requests": { "cpu": "100m", "memory": "256Mi" },
                                             "limits": { "memory": "512Mi" } } }],
@@ -238,8 +239,13 @@ async fn the_page_of_a_pod_shows_what_answered_and_names_what_is_closed() {
                 "status": "waiting", "reason": "CrashLoopBackOff", "init": false,
                 "state": { "word": "kube.object.view.container.startsAgain", "tone": "danger" },
                 "cpuRequest": 0.1, "memoryRequest": 256 << 20, "memoryLimit": 512 << 20,
+                "ports": [{ "name": "http", "port": 8080, "protocol": "TCP" }],
                 "lastEnd": { "reason": "Error", "word": "kube.pod.status.failed", "code": 1,
                              "at": "2026-12-25T15:22:00Z" } })
+    );
+    assert_eq!(
+        (&shown["ports"], &shown["phase"]),
+        (&json!([]), &json!("Running"))
     );
     assert_eq!(shown["conditions"][0]["message"], json!("app is not ready"));
     assert_eq!(
