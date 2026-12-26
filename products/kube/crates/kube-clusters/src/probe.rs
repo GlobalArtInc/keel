@@ -3,12 +3,14 @@ use std::slice;
 use std::time::Duration;
 
 use keel::prelude::*;
+use keel::sdk::futures::future::{join_all, ready};
+use keel::sdk::futures::stream::{self, StreamExt};
 use keel::sdk::tokio;
 use keel::sdk::tokio::time::{Instant, timeout_at};
-use keel_kube_client::ownership;
+use keel_kube_client::ownership::{self, Application};
 use keel_kube_client::{
     Access as Question, CertificateFault, Client, Error, Kind as WorkloadKind, Namespace,
-    ObjectKind, Scope, TableQuery,
+    ObjectKind, Scope, TableQuery, Workload,
 };
 
 use crate::access::{Granted, Rights};
@@ -16,7 +18,7 @@ use crate::address::{self, Address, Fault};
 use crate::given::{Fields, Place, SERVER};
 use crate::kinds::{self, Resources};
 use crate::object_place::ObjectAddress;
-use crate::poll::is_system;
+use crate::poll::{self, PLACES_AT_ONCE, Way, is_system};
 use crate::snapshots::ROWS;
 
 pub(crate) const PROOF: Duration = Duration::from_secs(4);
@@ -639,44 +641,69 @@ async fn metrics(client: &Client, until: Instant) -> CheckRow {
 }
 
 async fn found(client: &Client, granted: &Granted, until: Instant) -> Found {
-    let nodes = known("nodes", within(until, client.nodes()).await).map(|nodes| nodes.len());
-    let applications = within(until, client.applications(&granted.permitted())).await;
-    let applications = known("applications", applications).map(Option::unwrap_or_default);
-    let scope = granted.reading();
-    let mut workloads = 0;
-    let mut managers: BTreeMap<&str, usize> = BTreeMap::new();
-    for kind in WorkloadKind::ALL {
-        let listed = within(until, client.workloads(kind, &scope)).await;
-        let Some(listed) = known("workloads", listed) else {
-            return Found {
-                nodes,
-                workloads: None,
-                managers: None,
-                namespaces: None,
-            };
+    let way = Way::of(granted);
+    let listed = WorkloadKind::ALL.map(|kind| poll::list(client, kind, &way, until));
+    let (nodes, applications, listed) = tokio::join!(
+        within(until, client.nodes()),
+        applications(client, granted, until),
+        join_all(listed),
+    );
+    let nodes = known("nodes", nodes).map(|nodes| nodes.len());
+    if listed.iter().any(|(_, read)| read.is_empty()) {
+        return Found {
+            nodes,
+            workloads: None,
+            managers: None,
+            namespaces: None,
         };
-        workloads += listed.len();
-        for owner in listed
+    }
+    let workloads: Vec<Workload> = listed.into_iter().flat_map(|(found, _)| found).collect();
+    let managers = applications.map(|applications| {
+        let mut managers: BTreeMap<&str, usize> = BTreeMap::new();
+        for owner in workloads
             .iter()
-            .filter_map(|workload| ownership::of(workload, applications.as_deref()?))
+            .filter_map(|workload| ownership::of(workload, &applications))
         {
             *managers.entry(owner.tool.manager()).or_default() += 1;
         }
-    }
+        managers
+            .into_iter()
+            .map(|(manager, workloads)| Managed {
+                manager: manager.to_owned(),
+                workloads,
+            })
+            .collect()
+    });
     Found {
         nodes,
-        workloads: Some(workloads),
-        managers: applications.map(|_| {
-            managers
-                .into_iter()
-                .map(|(manager, workloads)| Managed {
-                    manager: manager.to_owned(),
-                    workloads,
-                })
-                .collect()
-        }),
+        workloads: Some(workloads.len()),
+        managers,
         namespaces: None,
     }
+}
+
+async fn applications(
+    client: &Client,
+    granted: &Granted,
+    until: Instant,
+) -> Option<Vec<Application>> {
+    let places: Vec<Scope> = match granted.permitted() {
+        Scope::Named(names) => names
+            .into_iter()
+            .map(|name| Scope::Named([name].into()))
+            .collect(),
+        whole @ (Scope::All | Scope::Except(_)) => vec![whole],
+    };
+    let asked: Vec<_> = places
+        .into_iter()
+        .map(|place| async move { within(until, client.applications(&place)).await })
+        .collect();
+    let answers: Vec<_> = stream::iter(asked)
+        .buffer_unordered(PLACES_AT_ONCE)
+        .filter_map(|read| ready(known("applications", read)))
+        .collect()
+        .await;
+    (!answers.is_empty()).then(|| answers.into_iter().flatten().flatten().collect())
 }
 
 async fn namespaces(

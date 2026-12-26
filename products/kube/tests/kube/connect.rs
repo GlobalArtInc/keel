@@ -8,7 +8,7 @@ use keel::types::Scope as Reach;
 use keel_kube_clusters::api::{Clusters, Scope};
 use keel_testkit::{ErrorCode, Harness, Who, tokio};
 
-use crate::fake::{Answer, Authority, Fake, TOKEN, packed, well};
+use crate::fake::{Answer, Authority, Fake, Seen, TOKEN, packed, well};
 use crate::objects::{row, table};
 use crate::reads::{except, only};
 use crate::support::{
@@ -814,5 +814,49 @@ async fn a_new_cluster_is_read_from_the_start_only_where_it_was_chosen() {
         .rows("SELECT concat_ws(' ', reads->>'mode', reads->'namespaces') FROM kube_cluster")
         .await;
     assert_eq!(kept, [r#"except ["blog"]"#]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_check_counts_workloads_as_a_poll_does_and_one_closed_namespace_spoils_no_count() {
+    let fake = Fake::start(|seen| {
+        if seen.path.ends_with("/namespaces/blog/deployments") {
+            return Answer::Json(403, json!({ "message": "not for you" }));
+        }
+        if seen.path.contains("/namespaces/blog/") {
+            return Answer::Torn;
+        }
+        let path = seen.path.replace("/namespaces/shop/", "/");
+        well(&Seen {
+            path,
+            ..seen.clone()
+        })
+    });
+    let harness = boot().await;
+    let mut params = pasted("office", &fake.address, &fake.authority.pasted());
+    params = with(without(params, "name"), json!({ "access": "view" }));
+    let mut many: Vec<String> = (0..59).map(|place| format!("n{place}")).collect();
+    many.push("shop".to_owned());
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let wide = with(
+        without(params.clone(), "namespaces"),
+        json!({ "reads": only(&many) }),
+    );
+
+    for (params, requests) in [(wide, 1), (params, 2)] {
+        let asked = fake.seen().len();
+        let checked = harness.call(Who::Admin, CHECK, params).await;
+        let found = &data(&checked)["found"];
+        assert_eq!(found["workloads"], json!(2), "{found}");
+        assert_eq!(
+            found["managers"],
+            json!([{ "manager": "flux", "workloads": 1 }])
+        );
+        let asked = fake.seen().split_off(asked);
+        let lists = asked
+            .iter()
+            .filter(|seen| seen.path.ends_with("/deployments"));
+        assert_eq!(lists.count(), requests);
+    }
     harness.finish().await;
 }

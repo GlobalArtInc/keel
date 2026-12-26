@@ -34,6 +34,7 @@ const WORKLOADS_CHANGED: &str = "kube.workload.polled";
 const EVERY_MINUTE: &str = "* * * * *";
 pub(crate) const NOT_STARTED: &str = "kube.cluster.error.detached";
 const PODS_AT_ONCE: usize = 4;
+pub(crate) const PLACES_AT_ONCE: usize = 4;
 const MAX_OBJECTS: usize = 20_000;
 const PER_CLUSTER: Duration = Duration::from_secs(45);
 const SYSTEM_PREFIX: &str = "kube-";
@@ -49,7 +50,7 @@ pub(crate) struct Reading {
     pub version: String,
     pub nodes: Option<Nodes>,
     pub usage: Option<Usage>,
-    pub namespaces: Counted,
+    pub namespaces: Option<Counted>,
     pub workloads: Vec<Found>,
     pub complete: BTreeSet<Place>,
     pub applications_read: bool,
@@ -370,12 +371,14 @@ async fn gathered(
         .ok()
         .flatten()
         .and_then(|usage| used(&usage));
-    let namespaces = namespaces
-        .inspect_err(
-            |error| tracing::warn!(cluster, error = %error, "the namespaces were not counted"),
-        )
-        .ok();
-    let namespaces = Counted::of(&way.reading, namespaces.as_deref());
+    let namespaces = match namespaces {
+        Ok(found) => Some(Counted::of(&way.reading, Some(&found))),
+        Err(error) => {
+            tracing::warn!(cluster, error = %error, "the namespaces were not counted");
+            matches!(error.cause(), Error::Forbidden { .. })
+                .then(|| Counted::of(&way.reading, None))
+        }
+    };
     let mut complete = BTreeSet::new();
     let mut workloads = Vec::new();
     let mut left = MAX_OBJECTS;
@@ -441,14 +444,14 @@ impl Counted {
     }
 }
 
-struct Way {
+pub(crate) struct Way {
     reading: Scope,
     whole: Option<Scope>,
     places: BTreeSet<Namespace>,
 }
 
 impl Way {
-    fn of(granted: &Granted) -> Self {
+    pub(crate) fn of(granted: &Granted) -> Self {
         let reading = granted.reading();
         let whole = match &reading {
             Scope::All | Scope::Except(_) => Some(reading.clone()),
@@ -485,7 +488,7 @@ fn alone(kind: Kind, namespace: &Namespace) -> Place {
     (kind.as_str(), Some(namespace.as_str().to_owned()))
 }
 
-async fn list(
+pub(crate) async fn list(
     client: &Client,
     kind: Kind,
     way: &Way,
@@ -506,9 +509,18 @@ async fn list(
     }
     let mut found = Vec::new();
     let mut complete = Vec::new();
-    for namespace in &way.places {
-        let scope = Scope::Named(BTreeSet::from([namespace.clone()]));
-        match within(until, client.workloads(kind, &scope)).await {
+    let asked: Vec<_> = way
+        .places
+        .iter()
+        .map(|namespace| async move {
+            let scope = Scope::Named(BTreeSet::from([namespace.clone()]));
+            let read = within(until, client.workloads(kind, &scope)).await;
+            (namespace, read)
+        })
+        .collect();
+    let mut asked = stream::iter(asked).buffer_unordered(PLACES_AT_ONCE);
+    while let Some((namespace, read)) = asked.next().await {
+        match read {
             Ok(listed) => {
                 found.extend(listed.into_iter().filter(|workload| way.holds(workload)));
                 complete.push(alone(kind, namespace));

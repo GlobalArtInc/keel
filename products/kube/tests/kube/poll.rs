@@ -60,6 +60,7 @@ enum Mood {
     Stuck,
     NoSecrets,
     NoPods,
+    NoNamespaces,
     Gated,
     ShopRefused,
     Crowded,
@@ -218,6 +219,7 @@ fn answer(path: &str, mood: Mood) -> Answer {
         (Mood::Changed, "/apis/apps/v1/statefulsets" | "/api/v1/namespaces") => {
             return refused(403);
         }
+        (Mood::NoNamespaces, "/api/v1/namespaces") => return Answer::Close,
         (Mood::NoSecrets, "/api/v1/secrets") => return refused(403),
         (Mood::NoPods, "/api/v1/namespaces/shop/pods") => return refused(500),
         (Mood::ShopRefused, "/apis/apps/v1/namespaces/shop/deployments") => return refused(403),
@@ -1193,9 +1195,11 @@ async fn a_poll_keeps_only_what_is_chosen_to_read_and_counts_the_namespaces_of_t
         assert_eq!(asked > 0, at_once == 1, "{chosen}");
         assert_eq!(rows(&harness, PLACES).await, [read], "{chosen}");
     }
-    fake.becomes(Mood::Changed);
-    polled_again(&harness).await;
-    assert_eq!(rows(&harness, PLACES).await, ["21 of "]);
+    for (mood, counted) in [(Mood::NoNamespaces, "1 of 3"), (Mood::Changed, "21 of ")] {
+        fake.becomes(mood);
+        polled_again(&harness).await;
+        assert_eq!(rows(&harness, PLACES).await, [counted]);
+    }
     harness.finish().await;
 }
 

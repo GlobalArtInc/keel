@@ -66,8 +66,10 @@ pub(crate) async fn write(
             after.memory_total = nodes.and_then(|nodes| nodes.memory);
             after.cpu_used = usage.map(|usage| usage.cpu);
             after.memory_used = usage.map(|usage| usage.memory);
-            after.namespaces_total = reading.namespaces.total;
-            after.namespaces_read = reading.namespaces.read;
+            if let Some(counted) = &reading.namespaces {
+                after.namespaces_total = counted.total;
+                after.namespaces_read = counted.read;
+            }
             if let Some(kinds) = &reading.kinds {
                 after.kinds = Some(json!(kinds));
             }
