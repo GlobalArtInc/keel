@@ -1,3 +1,4 @@
+import type { Action } from '@globalart/keel/meta';
 import type { LogSource, Tone } from '../workload/workload';
 import type { YamlTarget } from '../workload/yaml';
 
@@ -5,10 +6,18 @@ export const OBJECT_GET = 'kube.object.get';
 export const OBJECT_YAML = 'kube.object.yaml';
 export const OBJECT_YAML_CHECK = 'kube.object.yaml.check';
 export const OBJECT_YAML_APPLY = 'kube.object.yaml.apply';
+export const OBJECT_DELETE = 'kube.object.delete';
+export const OBJECT_DELETE_PREVIEW = 'kube.object.delete.preview';
 export const POD_LOG = 'kube.pod.log';
 
+export const DELETE_ACTION: Action = {
+  id: 'delete',
+  role: 'delete',
+  function: OBJECT_DELETE,
+  confirm: { from: OBJECT_DELETE_PREVIEW, destructive: true },
+};
+
 export const KIND_REASON = 'kube.object.action.kind';
-export const LOG_TAIL_MAX = 5000;
 export const OBJECT_MASKS: readonly string[] = [
   'kube.object.*',
   'kube.workload.*',
@@ -198,6 +207,20 @@ export interface ObjectPage {
   actions: { yaml: Offer; edit: Offer; delete: Offer; logs: Offer };
 }
 
+export interface Deleted {
+  deleted: number;
+  results: {
+    id: string;
+    outcome: 'deleted' | 'gone' | 'replaced' | 'managed' | 'refused' | 'unsent' | 'lost';
+    reason: string | null;
+  }[];
+  notices: string[];
+}
+
+export function listOf(page: ObjectPage): string {
+  return `kube.${page.object.split('/')[1]}.list`;
+}
+
 export interface ObjectPick {
   id: string;
   cluster?: string;
@@ -216,6 +239,7 @@ export function objectYaml(pick: ObjectPick): YamlTarget {
     apply: OBJECT_YAML_APPLY,
     read: { ...pick },
     write: { id: pick.id },
+    errors: { managed: 'kube.object.error.managed', changed: 'kube.object.error.yaml_changed' },
   };
 }
 
@@ -223,10 +247,7 @@ export function podLog(id: string): LogSource {
   return {
     func: POD_LOG,
     id,
-    since: 'client',
     params: ({ container, previous }, since) =>
-      since === null
-        ? { id, container, previous }
-        : { id, container, previous, tail: LOG_TAIL_MAX },
+      since === null ? { id, container, previous } : { id, container, previous, since },
   };
 }

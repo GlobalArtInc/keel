@@ -1,14 +1,27 @@
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
-import { KeelClient, KeelEvents } from '@globalart/keel/client';
+import { KeelClient, KeelEvents, KeelRestart } from '@globalart/keel/client';
 import type { Envelope, Event as KeelEvent } from '@globalart/keel/meta';
-import { KEEL_VIEW_CONTEXT, KeelNavigation } from '@globalart/keel/renderer';
-import { KeelMockClient } from '@globalart/keel/testing';
-import { PhxConfirmService, PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
+import {
+  KEEL_VIEW_CONTEXT,
+  KEEL_WORKSPACE,
+  KeelNavigation,
+  KeelTasks,
+} from '@globalart/keel/renderer';
+import { KeelMockClient, errorEnvelope } from '@globalart/keel/testing';
+import {
+  PhxConfirmService,
+  PhxToastService,
+  providePhoenixIcons,
+  type PhxConfirmRef,
+} from '@globalart/phoenix-ui';
 import { Subject } from 'rxjs';
 import {
+  OBJECT_DELETE,
+  OBJECT_DELETE_PREVIEW,
   OBJECT_GET,
   OBJECT_YAML,
+  OBJECT_YAML_APPLY,
   OBJECT_YAML_CHECK,
   POD_LOG,
   type ObjectPage,
@@ -16,17 +29,22 @@ import {
 import { KubeObjectComponent } from './object/object.component';
 import {
   ABSENT,
+  CHECKED_OBJECT,
   CLOSED_YAML,
   CONFIG_MAP,
   EMPTY,
   FOREIGN,
   INGRESS,
+  MANAGED_CONFIG_MAP,
+  MANAGED_PREVIEW,
   OBJECT_FUNCTIONS,
   OPENED_OBJECT,
   OUTDATED,
   OUTSIDE,
   PARTIAL,
   POD,
+  POD_WITHOUT_STATUS,
+  PREVIEW,
   SECRETS_OFF,
   SERVICE,
   SILENT,
@@ -51,12 +69,14 @@ async function render(
   page: ObjectPage,
   answers: Record<string, Envelope | Envelope[]> = {},
   url = '/',
+  home: { canLeave: boolean } | null = null,
 ) {
   const client = new KeelMockClient({
     answers: { [OBJECT_GET]: ok(page), [OBJECT_YAML]: ok(OPENED_OBJECT), ...answers },
     descriptors: OBJECT_FUNCTIONS,
   });
   const screens = jest.fn();
+  const leave = jest.fn();
   TestBed.configureTestingModule({
     imports: [KubeObjectComponent],
     providers: [
@@ -64,7 +84,17 @@ async function render(
       provideRouter([]),
       { provide: KeelClient, useValue: client },
       { provide: KeelEvents, useValue: { dataInvalidate$: new Subject<KeelEvent>() } },
-      { provide: KeelNavigation, useValue: { leave: jest.fn(), screen: screens } },
+      { provide: KeelRestart, useValue: { expect: jest.fn() } },
+      { provide: KeelTasks, useValue: {} },
+      { provide: KeelNavigation, useValue: { leave, screen: screens } },
+      ...(home === null
+        ? []
+        : [
+            {
+              provide: KEEL_WORKSPACE,
+              useValue: { refreshes: new Subject<void>(), canLeave: () => home.canLeave },
+            },
+          ]),
       {
         provide: KEEL_VIEW_CONTEXT,
         useValue: { params: { id: page.object, cluster: page.cluster.id } },
@@ -90,7 +120,7 @@ async function render(
     await screen.selectTab(index);
     await settle(fixture);
   };
-  return { client, screens, fixture, element, screen, find, text, sections, openTab };
+  return { client, screens, leave, fixture, element, screen, find, text, sections, openTab };
 }
 
 describe('the page of an object', () => {
@@ -270,7 +300,7 @@ describe('the page of an object', () => {
     expect(find('keel-kube-yaml')).not.toBeNull();
   });
 
-  it('follows the log of a pod and asks for a longer tail after a break', async () => {
+  it('follows the log of a pod and asks from the last line after a break', async () => {
     const { client, openTab, fixture } = await render(POD);
     await openTab(LOGS_TAB);
     const asked = { id: POD.object, container: 'checkout', previous: false };
@@ -282,6 +312,122 @@ describe('the page of an object', () => {
     fixture.detectChanges();
     await jest.advanceTimersByTimeAsync(RECONNECT_MIN_MS);
 
-    expect(client.streams[1].params).toEqual({ ...asked, tail: 5000 });
+    expect(client.streams[1].params).toEqual({ ...asked, since: '2026-12-25T17:00:00.000Z' });
+  });
+
+  it('puts a dash where a pod has no status', async () => {
+    const { text } = await render(POD_WITHOUT_STATUS);
+
+    expect(text('.ready')).toBe('—');
+  });
+
+  function answer(confirmed: boolean, checked = false): void {
+    const ref = { afterClosed: Promise.resolve({ confirmed, checked }) };
+    jest
+      .spyOn(TestBed.inject(PhxConfirmService), 'open')
+      .mockReturnValue(ref as unknown as PhxConfirmRef);
+  }
+
+  function ended(outcome: string, reason: string | null = null): Envelope {
+    return ok({ deleted: 0, results: [{ id: CONFIG_MAP.id, outcome, reason }], notices: [] });
+  }
+
+  async function remove(
+    page: ObjectPage,
+    outcome: Envelope,
+    agreed = false,
+    home: { canLeave: boolean } | null = null,
+  ) {
+    const preview = page.managed === null ? PREVIEW : MANAGED_PREVIEW;
+    const answers = { [OBJECT_DELETE_PREVIEW]: ok(preview), [OBJECT_DELETE]: outcome };
+    const rendered = await render(page, answers, '/', home);
+    answer(true, agreed);
+    await rendered.screen.remove();
+    await settle(rendered.fixture);
+    return rendered;
+  }
+
+  it.each(['deleted', 'gone'])('goes back to the list once the object is %s', async (outcome) => {
+    const { client, leave } = await remove(CONFIG_MAP, ended(outcome));
+
+    const ids = { ids: [CONFIG_MAP.id] };
+    expect(client.callsOf(OBJECT_DELETE_PREVIEW)[0].params).toEqual(ids);
+    expect(client.callsOf(OBJECT_DELETE)[0].params).toEqual(ids);
+    expect(leave).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the list of the kind when there is no page to go back to', async () => {
+    const home = { canLeave: false };
+    const { leave, screens } = await remove(CONFIG_MAP, ended('deleted'), false, home);
+
+    expect(leave).not.toHaveBeenCalled();
+    expect(screens).toHaveBeenCalledWith({
+      screen: 'kube.config_map.list',
+      params: { cluster: CONFIG_MAP.cluster.id },
+    });
+  });
+
+  it.each(['replaced', 'managed', 'refused', 'unsent', 'lost'])(
+    'stays and says why when the object is %s',
+    async (outcome) => {
+      const { client, leave, text } = await remove(CONFIG_MAP, ended(outcome, 'It was not done'));
+
+      expect(leave).not.toHaveBeenCalled();
+      expect(text('.kept')).toBe('It was not done');
+      expect(client.callsOf(OBJECT_GET)).toHaveLength(2);
+    },
+  );
+
+  it('sends the agreement for an object managed by a delivery tool', async () => {
+    const { client } = await remove(MANAGED_CONFIG_MAP, ended('deleted'), true);
+
+    expect(client.callsOf(OBJECT_DELETE)[0].params).toEqual({
+      ids: [CONFIG_MAP.id],
+      managed: true,
+    });
+  });
+
+  it('deletes nothing when the question is refused', async () => {
+    const answers = { [OBJECT_DELETE_PREVIEW]: ok(PREVIEW) };
+    const { client, screen, fixture } = await render(CONFIG_MAP, answers);
+    answer(false);
+
+    await screen.remove();
+    await settle(fixture);
+
+    expect(client.callsOf(OBJECT_DELETE)).toHaveLength(0);
+  });
+
+  it('offers no deletion where it is closed', async () => {
+    const { find } = await render(EMPTY);
+
+    expect(find('button.delete')).toBeNull();
+  });
+
+  it.each([
+    ['kube.object.error.yaml_changed', {}, 'button.open-fresh'],
+    ['kube.object.error.managed', { manager: 'Argo CD' }, '.yaml-managed'],
+  ])('answers the refusal of a change %s', async (key, params, shown) => {
+    const { client, find, openTab, fixture } = await render(CONFIG_MAP, {
+      [OBJECT_YAML_CHECK]: ok(CHECKED_OBJECT),
+      [OBJECT_YAML_APPLY]: errorEnvelope({ code: 'conflict', key, params }),
+    });
+    await openTab(1);
+    const store = fixture.debugElement.injector.get(KubeYamlStore);
+    store.editor.setValue('# edited\n');
+    await settle(fixture);
+    await store.check();
+    await settle(fixture);
+
+    await store.apply(false);
+    await settle(fixture);
+
+    expect(client.callsOf(OBJECT_YAML_APPLY)[0].params).toEqual({
+      id: CONFIG_MAP.object,
+      version: '41',
+      text: '# edited\n',
+      managed: false,
+    });
+    expect(find(shown)).not.toBeNull();
   });
 });

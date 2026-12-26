@@ -11,6 +11,7 @@ export const RIGHTS_KEYS = {
 } as const;
 
 export interface ClusterRights {
+  name: string;
   own: boolean;
   manifest: string | null;
   applyCommand: string | null;

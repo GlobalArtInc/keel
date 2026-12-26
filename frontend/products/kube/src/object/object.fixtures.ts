@@ -1,10 +1,11 @@
-import type { Descriptor, LogLine } from '@globalart/keel/meta';
+import type { ConfirmPreview, Descriptor, LogLine } from '@globalart/keel/meta';
 import { CLUSTER_EDIT } from '../cluster/cluster';
 import { CLUSTER_RIGHTS } from '../rights/rights';
 import { WORKLOAD_GET } from '../workload/workload';
-import type { WorkloadYaml } from '../workload/yaml';
+import type { WorkloadYaml, WorkloadYamlChecked } from '../workload/yaml';
 import {
   KIND_REASON,
+  OBJECT_DELETE,
   OBJECT_GET,
   OBJECT_YAML,
   POD_LOG,
@@ -280,11 +281,46 @@ export const LOG_LINES: LogLine[] = [
   { at: '2026-12-25T17:36:00Z', level: 'info', text: 'out of memory' },
 ];
 
+export const POD_WITHOUT_STATUS: ObjectPage = { ...POD, status: null };
+
+export const MANAGED_CONFIG_MAP: ObjectPage = {
+  ...CONFIG_MAP,
+  managed: { by: 'argo', name: 'shop', namespace: 'argocd' },
+};
+
+export const PREVIEW: ConfirmPreview = {
+  title: 'Delete checkout-settings?',
+  text: 'This cannot be undone',
+  items: ['ConfigMap shop/checkout-settings'],
+};
+
+export const MANAGED_PREVIEW: ConfirmPreview = {
+  ...PREVIEW,
+  banner: 'Argo CD manages this object, so it stays unless you agree',
+  banner_status: 'warning',
+  option: {
+    param: 'managed',
+    label: 'Delete it even so',
+    content: {
+      text: 'This cannot be undone',
+      items: ['ConfigMap shop/checkout-settings: Argo CD may bring it back'],
+    },
+  },
+};
+
+export const CHECKED_OBJECT: WorkloadYamlChecked = {
+  unchanged: false,
+  before: 'data:\n  level: info\n',
+  after: 'data:\n  level: debug\n',
+  changes: [{ path: 'data.level', before: 'info', after: 'debug', others: [] }],
+  changesTotal: 1,
+  pods: null,
+  checkedAt: '2026-12-25T18:00:00Z',
+};
+
 export const OBJECT_FUNCTIONS: Descriptor[] = [
-  OBJECT_GET,
-  OBJECT_YAML,
-  POD_LOG,
-  WORKLOAD_GET,
-  CLUSTER_EDIT,
-  CLUSTER_RIGHTS,
-].map((name) => ({ name }) as Descriptor);
+  ...[OBJECT_GET, OBJECT_YAML, POD_LOG, WORKLOAD_GET, CLUSTER_EDIT, CLUSTER_RIGHTS].map(
+    (name) => ({ name }) as Descriptor,
+  ),
+  { name: OBJECT_DELETE, key: 'ids' } as Descriptor,
+];

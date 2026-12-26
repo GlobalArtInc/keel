@@ -9,7 +9,6 @@ export type LogPhase = 'live' | 'waiting' | 'broken' | 'ended' | 'refused';
 
 export interface LogAsked {
   previous: boolean;
-  after: string | null;
   until: string | null;
 }
 
@@ -22,12 +21,8 @@ export interface LogFeed {
   note(text: string | null): void;
 }
 
-export function followLog(
-  { previous, after, until }: LogAsked,
-  feed: LogFeed,
-): Observable<KeelLogLine> {
+export function followLog({ previous, until }: LogAsked, feed: LogFeed): Observable<KeelLogLine> {
   return new Observable<KeelLogLine>((subscriber) => {
-    const start = after === null ? null : Date.parse(after);
     const end = until === null ? null : Date.parse(until);
     const seen = new Set<string>();
     let last: number | null = null;
@@ -94,9 +89,6 @@ export function followLog(
             feed.note(null);
           }
           if (at !== null) {
-            if (start !== null && at < start) {
-              return;
-            }
             if (end !== null && at > end) {
               source?.unsubscribe();
               show('ended');

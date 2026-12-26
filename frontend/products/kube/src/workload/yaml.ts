@@ -1,6 +1,6 @@
 import { InjectionToken } from '@angular/core';
 import type { CallError } from '@globalart/keel/meta';
-import type { Translate } from './workload';
+import { MANAGED_ERROR, type Translate } from './workload';
 
 export const WORKLOAD_YAML = 'kube.workload.yaml';
 export const WORKLOAD_YAML_CHECK = 'kube.workload.yaml.check';
@@ -61,6 +61,7 @@ export interface YamlTarget {
   apply: string;
   read: Record<string, unknown>;
   write: Record<string, unknown>;
+  errors: { managed: string; changed: string };
 }
 
 export const YAML_TARGET = new InjectionToken<YamlTarget>('KEEL_KUBE_YAML_TARGET');
@@ -72,6 +73,7 @@ export function workloadYaml(id: string): YamlTarget {
     apply: WORKLOAD_YAML_APPLY,
     read: { id },
     write: { id },
+    errors: { managed: MANAGED_ERROR, changed: YAML_CHANGED_ERROR },
   };
 }
 

@@ -7,7 +7,7 @@ import type { CallError, Envelope } from '@globalart/keel/meta';
 import { injectKeelViewContext } from '@globalart/keel/renderer';
 import { PhxConfirmService, PhxToastService } from '@globalart/phoenix-ui';
 import { Subject, firstValueFrom } from 'rxjs';
-import { KEYS, LOST_ERROR, MANAGED_ERROR, callErrorOf, type WorkloadDone } from './workload';
+import { KEYS, LOST_ERROR, callErrorOf, type WorkloadDone } from './workload';
 import {
   YAML_KEYS,
   YAML_TARGET,
@@ -44,6 +44,7 @@ export class KubeYamlStore {
   readonly found = signal<string | null>(null);
   readonly anyway = signal(false);
   readonly sent = new Subject<void>();
+  readonly changedError = this.target.errors.changed;
 
   readonly dirty = computed(() => {
     const opened = this.opened();
@@ -148,7 +149,7 @@ export class KubeYamlStore {
       this.forget();
       void this.load();
     } else {
-      if (answer.error.key === MANAGED_ERROR) {
+      if (answer.error.key === this.target.errors.managed) {
         this.found.set(String(answer.error.params?.['manager'] ?? ''));
         this.anyway.set(false);
       } else {

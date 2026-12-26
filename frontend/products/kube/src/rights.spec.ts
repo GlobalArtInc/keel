@@ -55,6 +55,7 @@ describe('the screen of the rights in a cluster', () => {
     const { client, find, screen } = await render(OWN);
 
     expect(client.callsOf(CLUSTER_RIGHTS)[0].params).toEqual({ cluster: 'kc_1' });
+    expect(find('.place')?.textContent?.trim()).toBe(OWN.name);
     expect(find('.apply-command code')?.textContent).toBe(OWN.applyCommand);
     expect(screen.manifest.value).toBe(OWN.manifest);
     expect(find('.custom-unknown')).toBeNull();

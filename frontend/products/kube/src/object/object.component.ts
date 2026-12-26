@@ -18,14 +18,16 @@ import {
   KeelEvents,
   KeelI18n,
 } from '@globalart/keel/client';
-import type { CallError } from '@globalart/keel/meta';
+import type { CallError, Descriptor } from '@globalart/keel/meta';
 import {
   KEEL_WORKSPACE,
+  KeelActionRunner,
   KeelNavigation,
   RETRY_KEY,
   describeError,
   injectKeelViewContext,
   invalidations,
+  keyOf,
 } from '@globalart/keel/renderer';
 import {
   PhxBannerComponent,
@@ -56,13 +58,17 @@ import { KubeYamlComponent } from '../workload/yaml.component';
 import { KubeYamlStore } from '../workload/yaml.store';
 import { ageText, eventRows, missingPart } from './format';
 import {
+  DELETE_ACTION,
   KIND_REASON,
+  OBJECT_DELETE,
   OBJECT_GET,
   OBJECT_KEYS,
   OBJECT_MASKS,
+  listOf,
   objectPick,
   objectYaml,
   podLog,
+  type Deleted,
   type ObjectPage,
   type Opening,
 } from './object';
@@ -202,57 +208,73 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
           @if (age(); as age) {
             <span phxActions class="age">{{ age }}</span>
           }
-          @if (!page.refusal && current() === 'yaml' && page.actions.yaml.allowed) {
+          @if (tools() !== null || removable()) {
             <div phxToolbar class="buttons">
-              @if (page.actions.edit.allowed) {
-                <button
-                  phxButton="primary"
-                  type="button"
-                  icon="circle-check"
-                  class="check-change"
-                  [loading]="yaml.checking()"
-                  [disabled]="!yaml.checkable()"
-                  (click)="yaml.check()"
-                >
-                  {{ t(yamlKeys.check) }}
-                </button>
+              @if (tools() === 'yaml') {
+                @if (page.actions.edit.allowed) {
+                  <button
+                    phxButton="primary"
+                    type="button"
+                    icon="circle-check"
+                    class="check-change"
+                    [loading]="yaml.checking()"
+                    [disabled]="!yaml.checkable()"
+                    (click)="yaml.check()"
+                  >
+                    {{ t(yamlKeys.check) }}
+                  </button>
+                  <button
+                    phxButton
+                    type="button"
+                    icon="undo-2"
+                    class="discard"
+                    [disabled]="!yaml.dirty() || yaml.applying()"
+                    (click)="yaml.discard()"
+                  >
+                    {{ t(yamlKeys.discard) }}
+                  </button>
+                }
                 <button
                   phxButton
                   type="button"
-                  icon="undo-2"
-                  class="discard"
-                  [disabled]="!yaml.dirty() || yaml.applying()"
-                  (click)="yaml.discard()"
+                  icon="copy"
+                  class="copy-yaml"
+                  [disabled]="yaml.opened() === null"
+                  (click)="yaml.copy()"
                 >
-                  {{ t(yamlKeys.discard) }}
+                  {{ t(yamlKeys.copy) }}
                 </button>
               }
-              <button
-                phxButton
-                type="button"
-                icon="copy"
-                class="copy-yaml"
-                [disabled]="yaml.opened() === null"
-                (click)="yaml.copy()"
-              >
-                {{ t(yamlKeys.copy) }}
-              </button>
-            </div>
-          }
-          @if (!page.refusal && current() !== 'yaml' && page.actions.edit.allowed) {
-            <div phxToolbar class="buttons">
-              <button
-                phxButton="primary"
-                type="button"
-                icon="pencil"
-                class="edit-yaml"
-                (click)="show('yaml')"
-              >
-                {{ t(yamlKeys.edit) }}
-              </button>
+              @if (tools() === 'edit') {
+                <button
+                  phxButton="primary"
+                  type="button"
+                  icon="pencil"
+                  class="edit-yaml"
+                  (click)="show('yaml')"
+                >
+                  {{ t(yamlKeys.edit) }}
+                </button>
+              }
+              @if (removable()) {
+                <button
+                  phxButton
+                  type="button"
+                  icon="trash-2"
+                  class="delete"
+                  [loading]="deleting()"
+                  [disabled]="deleting()"
+                  (click)="remove()"
+                >
+                  {{ t(deleteLabel) }}
+                </button>
+              }
             </div>
           }
         </phx-page-header>
+        @if (kept(); as reason) {
+          <phx-banner class="kept" status="warning" role="alert">{{ reason }}</phx-banner>
+        }
       }
     </ng-template>
 
@@ -287,7 +309,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
 
           @switch (current()) {
             @case ('overview') {
-              @if (actionNote(); as reason) {
+              @for (reason of actionNotes(); track reason) {
                 <phx-banner class="no-actions" status="info">{{ t(reason) }}</phx-banner>
               }
               <keel-kube-object-overview
@@ -399,6 +421,8 @@ export class KubeObjectComponent {
   private readonly navigation = inject(KeelNavigation);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
+  private readonly runner = inject(KeelActionRunner);
+  private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
   private readonly pick = objectPick(injectKeelViewContext().params);
   private readonly group = viewChild(PhxTabGroupComponent);
   protected readonly yaml = inject(KubeYamlStore);
@@ -415,13 +439,18 @@ export class KubeObjectComponent {
     },
   });
   readonly tab = signal<string>(this.route.snapshot.fragment ?? 'overview');
-  readonly screens = signal<ReadonlySet<string>>(new Set());
+  private readonly functions = signal<ReadonlyMap<string, Descriptor>>(new Map());
+  readonly screens = computed<ReadonlySet<string>>(() => new Set(this.functions().keys()));
   readonly failed = signal<CallError | null>(null);
+  readonly deleting = signal(false);
+  readonly kept = signal<string | null>(null);
+  private gone = false;
 
   protected readonly keys = OBJECT_KEYS;
   protected readonly yamlKeys = YAML_KEYS;
   protected readonly connect = CONNECT_KEYS;
   protected readonly retry = RETRY_KEY;
+  protected readonly deleteLabel = 'kube.object.action.delete';
   protected readonly noEvents = KEYS.noEvents;
   protected readonly rightsScreen = CLUSTER_RIGHTS;
   protected readonly editScreen = CLUSTER_EDIT;
@@ -452,9 +481,10 @@ export class KubeObjectComponent {
       : [page.cluster.name, page.namespace, page.kind].filter((part) => !!part).join(' · ');
   });
   protected readonly status = computed(() => {
-    const status = this.page()?.status;
+    const page = this.page();
+    const status = page?.status;
     if (!status) {
-      return null;
+      return page?.kind === 'Pod' && page.refusal === null ? { tone: 'neutral', text: '—' } : null;
     }
     const word = this.i18n.t(`kube.pod.status.${status.key}`);
     return { tone: status.tone, text: status.text ? `${word}: ${status.text}` : word };
@@ -476,9 +506,31 @@ export class KubeObjectComponent {
     const title = this.i18n.t(KEYS.manages, { manager, name: page.name });
     return `${title} ${this.i18n.t(KEYS.undoes)}`;
   });
-  protected readonly actionNote = computed(() => {
-    const reason = this.page()?.actions.edit.reason ?? null;
-    return reason === KIND_REASON ? null : reason;
+  protected readonly actionNotes = computed(() => {
+    const actions = this.page()?.actions;
+    const reasons = [actions?.edit.reason, actions?.delete.reason].filter(
+      (reason): reason is string => !!reason && reason !== KIND_REASON,
+    );
+    return [...new Set(reasons)];
+  });
+  protected readonly tools = computed<'yaml' | 'edit' | null>(() => {
+    const page = this.page();
+    if (page === null || page.refusal !== null) {
+      return null;
+    }
+    if (this.current() === 'yaml') {
+      return page.actions.yaml.allowed ? 'yaml' : null;
+    }
+    return page.actions.edit.allowed ? 'edit' : null;
+  });
+  protected readonly removable = computed(() => {
+    const page = this.page();
+    return (
+      page !== null &&
+      page.refusal === null &&
+      page.actions.delete.allowed &&
+      this.functions().has(OBJECT_DELETE)
+    );
   });
   protected readonly events = computed(() => {
     const page = this.page();
@@ -516,10 +568,11 @@ export class KubeObjectComponent {
     invalidations(inject(KeelEvents).dataInvalidate$, () => OBJECT_MASKS)
       .pipe(takeUntilDestroyed())
       .subscribe(() => this.refresh());
-    inject(KEEL_WORKSPACE, { optional: true })
-      ?.refreshes.pipe(takeUntilDestroyed())
-      .subscribe(() => this.load());
-    inject(DestroyRef).onDestroy(() => this.reader.close());
+    this.workspace?.refreshes.pipe(takeUntilDestroyed()).subscribe(() => this.load());
+    inject(DestroyRef).onDestroy(() => {
+      this.gone = true;
+      this.reader.close();
+    });
   }
 
   load(): void {
@@ -558,6 +611,35 @@ export class KubeObjectComponent {
     });
   }
 
+  async remove(): Promise<void> {
+    const page = this.page();
+    const descriptor = this.functions().get(OBJECT_DELETE);
+    if (page === null || descriptor === undefined || this.deleting()) {
+      return;
+    }
+    this.deleting.set(true);
+    this.kept.set(null);
+    try {
+      const outcome = await this.runner.run<Deleted>({
+        descriptor,
+        action: DELETE_ACTION,
+        rows: [{ [keyOf(descriptor)]: page.id }],
+      });
+      if (outcome === null || this.gone) {
+        return;
+      }
+      const result = outcome.ok ? outcome.data.results[0] : undefined;
+      if (result?.outcome === 'deleted' || result?.outcome === 'gone') {
+        this.depart(page);
+        return;
+      }
+      this.kept.set(outcome.ok ? (result?.reason ?? null) : this.describe(outcome.error));
+      this.load();
+    } finally {
+      this.deleting.set(false);
+    }
+  }
+
   open(target: Opening): void {
     void this.navigation.screen(target);
   }
@@ -592,10 +674,20 @@ export class KubeObjectComponent {
     return describeError(this.i18n, error);
   }
 
+  private depart(page: ObjectPage): void {
+    this.reader.close();
+    this.yaml.forget();
+    if (this.workspace === null || this.workspace.canLeave()) {
+      this.navigation.leave();
+    } else {
+      void this.navigation.screen({ screen: listOf(page), params: { cluster: page.cluster.id } });
+    }
+  }
+
   private async readFunctions(): Promise<void> {
     try {
       const listed = await this.descriptors.list();
-      this.screens.set(new Set(listed.map((entry) => entry.name)));
+      this.functions.set(new Map(listed.map((entry) => [entry.name, entry])));
     } catch (error: unknown) {
       this.failed.set(callErrorOf(error));
     }

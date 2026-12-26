@@ -16,14 +16,7 @@ import { PhxCodeEditorComponent } from '@globalart/phoenix-ui/code';
 import { KubeCardComponent } from '../shared/card.component';
 import { moment } from './format';
 import { KEYS, LOST_ERROR } from './workload';
-import {
-  YAML_CHANGED_ERROR,
-  YAML_KEYS,
-  gitLines,
-  podsText,
-  unseen,
-  type YamlManager,
-} from './yaml';
+import { YAML_KEYS, gitLines, podsText, unseen, type YamlManager } from './yaml';
 import { KubeYamlStore } from './yaml.store';
 
 const EDITOR_HEIGHT = 520;
@@ -49,7 +42,7 @@ const EDITOR_HEIGHT = 520;
       } @else {
         <phx-banner class="yaml-failed" status="danger" role="alert">
           {{ describe(problem.error) }}
-          @if (problem.error.key === changedKey) {
+          @if (problem.error.key === store.changedError) {
             <button
               phxBannerActions
               phxButton
@@ -213,7 +206,6 @@ export class KubeYamlComponent {
   protected readonly keys = YAML_KEYS;
   protected readonly retry = RETRY_KEY;
   protected readonly lostKey = LOST_ERROR;
-  protected readonly changedKey = YAML_CHANGED_ERROR;
   protected readonly height = EDITOR_HEIGHT;
 
   protected readonly compared = computed(() => {

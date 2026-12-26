@@ -57,6 +57,7 @@ import { CLUSTER_RIGHTS, RIGHTS_KEYS, type ClusterRights, type Rechecked } from 
     @if (reader.data(); as rights) {
       <div class="page">
         <phx-page-header [title]="t(keys.title)" leading="close" (leadingClick)="leave()">
+          <span phxTitleSuffix class="place">{{ rights.name }}</span>
           @if (recheckable()) {
             <div phxToolbar class="buttons">
               <button

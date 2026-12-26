@@ -262,29 +262,27 @@ export class KubeLogsComponent {
   private follow(choice: LogChoice): Observable<KeelLogLine> {
     const source = this.source();
     const { since, until } = boundsOf(this.period());
-    const asked = {
-      previous: choice.previous,
-      after: source.since === 'client' ? (since ?? null) : null,
-      until,
-    };
-    return followLog(asked, {
-      retried: this.retried,
-      note: (text) => this.zone.run(() => this.endedBecause.set(text)),
-      open: (resumed) =>
-        this.client.stream(source.func, source.params(choice, resumed ?? since ?? null)),
-      allowed: () => this.allowed(source.func),
-      refusal: (note) =>
-        [FORBIDDEN_REASON, UNAUTHORIZED_REASON].some(
-          (reason) => note === this.i18n.t(LOG_BROKEN_NOTE, { reason: this.i18n.t(reason) }),
-        ),
-      phase: (phase) =>
-        this.zone.run(() => {
-          this.phase.set(phase);
-          if (phase === 'broken' || phase === 'waiting') {
-            this.interrupted.emit();
-          }
-        }),
-    });
+    return followLog(
+      { previous: choice.previous, until },
+      {
+        retried: this.retried,
+        note: (text) => this.zone.run(() => this.endedBecause.set(text)),
+        open: (resumed) =>
+          this.client.stream(source.func, source.params(choice, resumed ?? since ?? null)),
+        allowed: () => this.allowed(source.func),
+        refusal: (note) =>
+          [FORBIDDEN_REASON, UNAUTHORIZED_REASON].some(
+            (reason) => note === this.i18n.t(LOG_BROKEN_NOTE, { reason: this.i18n.t(reason) }),
+          ),
+        phase: (phase) =>
+          this.zone.run(() => {
+            this.phase.set(phase);
+            if (phase === 'broken' || phase === 'waiting') {
+              this.interrupted.emit();
+            }
+          }),
+      },
+    );
   }
 
   private async allowed(func: string): Promise<boolean> {

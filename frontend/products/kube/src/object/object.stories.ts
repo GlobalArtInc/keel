@@ -1,11 +1,11 @@
 import { KeelClient } from '@globalart/keel/client';
-import type { Envelope } from '@globalart/keel/meta';
+import type { ConfirmPreview, Envelope } from '@globalart/keel/meta';
 import { KEEL_VIEW_CONTEXT } from '@globalart/keel/renderer';
 import { keelStoryClient, okEnvelope, withKeel } from '@globalart/keel/testing';
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
 import { NEVER, concat, from, of } from 'rxjs';
 import en from '../../../../../products/kube/crates/kube-clusters/i18n/en.json';
-import { OBJECT_GET, OBJECT_YAML, type ObjectPage } from './object';
+import { OBJECT_DELETE_PREVIEW, OBJECT_GET, OBJECT_YAML, type ObjectPage } from './object';
 import { KubeObjectComponent, type ObjectTab } from './object.component';
 import {
   ABSENT,
@@ -16,12 +16,16 @@ import {
   INGRESS,
   LOG_LINES,
   LONG,
+  MANAGED_CONFIG_MAP,
+  MANAGED_PREVIEW,
   OBJECT_FUNCTIONS,
   OPENED_OBJECT,
   OUTDATED,
   OUTSIDE,
   PARTIAL,
   POD,
+  POD_WITHOUT_STATUS,
+  PREVIEW,
   SECRETS_OFF,
   SERVICE,
   SILENT,
@@ -37,21 +41,26 @@ type Story = StoryObj<KubeObjectComponent>;
 
 const TAB_ORDER: readonly ObjectTab[] = ['overview', 'yaml', 'events', 'logs'];
 
-async function tabsOf(root: HTMLElement): Promise<NodeListOf<HTMLButtonElement>> {
+async function found(root: HTMLElement, selector: string): Promise<HTMLElement[]> {
   for (let round = 0; round < 100; round++) {
-    const tabs = root.querySelectorAll<HTMLButtonElement>('[role="tab"]');
-    if (tabs.length > 0) {
-      return tabs;
+    const matches = root.querySelectorAll<HTMLElement>(selector);
+    if (matches.length > 0) {
+      return [...matches];
     }
     await new Promise((done) => setTimeout(done, 50));
   }
-  throw new Error('the tabs did not appear');
+  throw new Error(`${selector} did not appear`);
 }
 
-function shown(page: ObjectPage, tab: ObjectTab = 'overview'): Story {
+function shown(
+  page: ObjectPage,
+  tab: ObjectTab = 'overview',
+  more: Record<string, Envelope> = {},
+): Story {
   const calls: Record<string, Envelope> = {
     [OBJECT_GET]: okEnvelope(page),
     [OBJECT_YAML]: okEnvelope(OPENED_OBJECT),
+    ...more,
   };
   const given = { messages: en, calls };
   const client = (): KeelClient => {
@@ -76,13 +85,28 @@ function shown(page: ObjectPage, tab: ObjectTab = 'overview'): Story {
   };
   if (tab !== 'overview') {
     story.play = async ({ canvasElement }) => {
-      (await tabsOf(canvasElement))[TAB_ORDER.indexOf(tab)]?.click();
+      (await found(canvasElement, '[role="tab"]'))[TAB_ORDER.indexOf(tab)]?.click();
     };
   }
   return story;
 }
 
+function deleting(page: ObjectPage, preview: ConfirmPreview): Story {
+  return {
+    ...shown(page, 'overview', { [OBJECT_DELETE_PREVIEW]: okEnvelope(preview) }),
+    play: async ({ canvasElement }) => {
+      (await found(canvasElement, 'button.delete'))[0]?.click();
+    },
+  };
+}
+
 export const Pod: Story = shown(POD);
+
+export const PodWithoutStatus: Story = shown(POD_WITHOUT_STATUS);
+
+export const ConfirmDelete: Story = deleting(CONFIG_MAP, PREVIEW);
+
+export const ConfirmDeleteManaged: Story = deleting(MANAGED_CONFIG_MAP, MANAGED_PREVIEW);
 
 export const Service: Story = shown(SERVICE);
 
