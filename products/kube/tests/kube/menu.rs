@@ -375,6 +375,7 @@ async fn boot_gives_the_section_its_switcher_and_scoped_entries_in_branches() {
                 "label": "kube.menu.namespaces",
                 "func": "kube.namespace.options",
                 "param": "namespaces",
+                "also": ["kube.custom.list"],
             },
             "all": { "func": "kube.cluster.list", "label": "kube.menu.all_clusters" },
             "edit": { "func": "kube.cluster.edit", "label": "kube.menu.edit_cluster" },
