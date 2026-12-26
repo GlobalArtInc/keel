@@ -433,8 +433,8 @@ A list with `ui.paging: "scroll"` is read by scrolling: no page numbers and no c
 size. The table asks for the first page with a `pageSize` of 200 and grows it by 200 as the end of
 the shown rows comes near, up to 1000; with more rows than that the foot of the list says how many
 are shown of how many there are and asks to narrow the search. The cap of the function on
-`pageSize` still holds, 200 unless it declares `max_page_size`, so a list read by scrolling declares
-one of 1000. A refresh asks for as many rows as are shown and keeps the scroll, the selection and
+`pageSize` still holds, 1000 unless the list declares `max_page_size`; under a smaller one no more
+rows are read. A refresh asks for as many rows as are shown and keeps the scroll, the selection and
 the current row, and the rows stay when it fails. "Select all" takes the loaded rows, and while not
 every row is loaded the foot tells how many of the total are selected. The search field stands open
 among the actions of the header, on a line of its own on a narrow screen; `/` puts the cursor into
