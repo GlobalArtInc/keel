@@ -11,6 +11,7 @@ export interface ScreenTarget {
   params: Record<string, unknown>;
   state?: Record<string, unknown>;
   agreed?: boolean;
+  fragment?: string;
 }
 
 export function objectTab(url: string, target: ScreenTarget, label: string): PhxTab {
@@ -27,6 +28,7 @@ export class KeelNavigation {
   url(target: ScreenTarget): string {
     const tree = this.router.createUrlTree([`/${SCREEN_PATH}`, target.screen], {
       queryParams: target.params,
+      fragment: target.fragment,
     });
     return this.router.serializeUrl(tree);
   }
@@ -47,8 +49,17 @@ export class KeelNavigation {
   }
 
   replace(target: ScreenTarget): Promise<boolean> {
+    if (target.agreed === true) {
+      this.workspace?.agree?.();
+    }
     const url = this.url(target);
-    return this.workspace?.replace?.(url) ?? this.router.navigateByUrl(url, { replaceUrl: true });
+    return (
+      this.workspace?.replace?.(url) ??
+      this.router.navigateByUrl(this.workspace?.address?.(url) ?? url, {
+        replaceUrl: true,
+        state: target.state,
+      })
+    );
   }
 
   back(): void {

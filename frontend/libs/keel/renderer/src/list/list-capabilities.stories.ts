@@ -39,6 +39,10 @@ const MESSAGES: Messages = {
       list: { title: 'Components' },
       column: { name: 'Component', state: 'State', covers: 'Covers' },
     },
+    workload: {
+      list: { title: 'Workloads' },
+      column: { name: 'Name', address: 'Address', external: 'External', image: 'Image' },
+    },
   },
 };
 
@@ -196,6 +200,56 @@ const METHOD_ROWS = [
   method('google', 'google', 'Google', 'on', '2026-12-24T18:02:00Z'),
   method('facebook', 'facebook', 'Facebook', 'off', null),
 ];
+
+const WORKLOADS_FUNC = 'story.workload.list';
+
+const WORKLOADS: Descriptor = {
+  ...DESCRIPTOR,
+  name: WORKLOADS_FUNC,
+  ui: {
+    title: 'story.workload.list.title',
+    columns: [
+      {
+        key: 'name',
+        type: 'link',
+        primary: true,
+        to: { screen: 'story.workload.get', params: { id: '$id' } },
+      },
+      { key: 'address', type: 'text' },
+      { key: 'external', type: 'text' },
+      { key: 'image', type: 'text' },
+    ],
+  },
+};
+
+function workload(id: string, name: string, address: string, external: string, image: string) {
+  return { id, name, address, external, image };
+}
+
+const WORKLOAD_ROWS = [
+  workload(
+    'w1',
+    'ingress-nginx-controller-admission-webhook',
+    '10.96.214.187',
+    '192.168.100.200',
+    '…/ingress-nginx/controller:v1.11.2@sha256:d5f8217feeac',
+  ),
+  workload(
+    'w2',
+    'checkout',
+    '10.96.0.10',
+    '89.235.182.84',
+    '…/shop/checkout-service-with-a-long-name:1.4.2',
+  ),
+  workload('w3', 'redis', '10.96.33.7', '', 'redis:7.4'),
+];
+
+function workloadRows(): KeelDecorator {
+  return withStoryList(
+    okEnvelope({ data: WORKLOAD_ROWS, total: WORKLOAD_ROWS.length, totals: null }),
+    WORKLOADS,
+  );
+}
 
 function withStoryList(answer: unknown, descriptor: Descriptor = DESCRIPTOR): KeelDecorator {
   return (story) => {
@@ -365,5 +419,46 @@ export const PinnedFilter: Story = {
     ).toBeInTheDocument();
     await userEvent.keyboard('{Escape}');
     await expect(pill).toHaveFocus();
+  },
+};
+
+export const LongNamesAddressesAndImages: Story = {
+  name: 'Long names, addresses and images at 1440',
+  args: { func: WORKLOADS_FUNC },
+  globals: { viewport: { value: 'desktop' } },
+  parameters: {
+    viewport: {
+      options: { desktop: { name: 'Desktop', styles: { width: '1440px', height: '900px' } } },
+    },
+  },
+  decorators: [workloadRows()],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const name = await canvas.findByRole('link', {
+      name: 'ingress-nginx-controller-admission-webhook',
+    });
+    await expect(name).toHaveAttribute('href', expect.stringContaining('story.workload.get?id=w1'));
+    for (const address of ['10.96.214.187', '192.168.100.200']) {
+      const cell = canvas.getByText(address);
+      await expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth);
+    }
+  },
+};
+
+export const LongNamesAddressesAndImagesOnAPhone: Story = {
+  name: 'Long names, addresses and images at 390',
+  args: { func: WORKLOADS_FUNC },
+  globals: { viewport: { value: 'phone' } },
+  parameters: {
+    viewport: {
+      options: { phone: { name: 'Phone', styles: { width: '390px', height: '844px' } } },
+    },
+  },
+  decorators: [workloadRows()],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(
+      await canvas.findByText('ingress-nginx-controller-admission-webhook'),
+    ).toBeInTheDocument();
   },
 };
