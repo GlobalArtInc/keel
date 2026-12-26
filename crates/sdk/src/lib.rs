@@ -72,7 +72,9 @@ pub use keel_types::{
     Account, Choice, Choices, FileAttrs, GroupResult, Id, Idempotency, Level, ListQuery,
     OptionsQuery, Page, Principal,
 };
-pub use list::{EntitySource, ListSource, ListSpec, entity_source, escape_like, fetch_page};
+pub use list::{
+    EntitySource, ListSource, ListSpec, count_rows, entity_source, escape_like, fetch_page,
+};
 pub use mail::{MailTemplate, MailText};
 pub use module::ModuleDef;
 pub use product::{Asset, Brand, Bridge, LevelLabels, MenuGroup, ProductManifest};

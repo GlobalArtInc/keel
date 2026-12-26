@@ -27,7 +27,7 @@ export const KUBE_ID = 'kube';
 
 export const KUBE_BRAND = 'KeelKube';
 
-export const KUBE_ICON = 'cloud';
+export const KUBE_ICON = 'ship-wheel';
 
 export const KUBE_VIEWS: readonly KeelView[] = [
   { func: CLUSTER_CREATE, component: KubeClusterConnectComponent },

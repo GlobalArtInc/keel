@@ -594,7 +594,8 @@ What module code sees is `ModuleDef`, `Registrar`, `Context` and `Call<P>` with 
 `TaskHandle` of a call running as a job, `None` otherwise) and `spawn_self_as_task()` (the call
 re-entered as a job, answering its `TaskRef`); `Principal`, `Account` and `Level`; `KeelError` with
 an i18n key, an optional field and a source; `ListQuery`, `Page` and `ListSource`, with `fetch_page`
-for a module source that narrows its own query; `MenuNode`, `MenuSection` and `MenuSwitcher`; `Secret`; `Id`; the `Owned` trait with
+for a module source that narrows its own query and `count_rows` for one that needs only the number of
+rows the same search and filters leave, without reading them; `MenuNode`, `MenuSection` and `MenuSwitcher`; `Secret`; `Id`; the `Owned` trait with
 `scope_by_account`, `resolve_account`, `LimitDef`, `AccountLifecycle` and `PrincipalLifecycle`; `SettingDef`,
 `SettingsSource` and `ConfigSection`; `ProductManifest` with `Brand`, `MenuGroup` and `LevelLabels`; `Download` and `DownloadOutcome` for the handler of a `download` function and
 `keel_sdk::multipart` with `FileAttrs` for the file fields of an `upload`; `DashboardWidget`, the

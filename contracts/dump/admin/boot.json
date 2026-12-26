@@ -175,14 +175,14 @@
       "id": "kube",
       "product": "kube",
       "label": "menu.kube",
-      "icon": "cloud",
+      "icon": "ship-wheel",
       "items": [
         {
           "path": "kube/resources",
           "label": "kube.menu.title",
           "func": "kube.cluster.overview",
           "kind": "get",
-          "icon": "cloud",
+          "icon": "ship-wheel",
           "order": 10,
           "own_menu": true,
           "switcher": {
