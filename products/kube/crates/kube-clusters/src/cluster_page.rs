@@ -769,9 +769,9 @@ async fn recent(sight: Sight<'_>) -> Vec<Result<Vec<Event>, Error>> {
         showing,
         until,
     } = sight;
-    let (reading, secrets) = (granted.reading(), &granted.secrets());
+    let (reading, secrets) = (&granted.reading(), &granted.secrets());
     let has_any = !reading.is_empty();
-    let wanted = &reading.common(showing.scope());
+    let wanted = &reading.clone().common(showing.scope());
     if has_any && wanted.is_empty() {
         return vec![Ok(Vec::new())];
     }

@@ -429,6 +429,11 @@ while the pill and the chip keep its name when the function tells it. Options th
 when the popup opens and when the person reloads the list, never by a refresh that events set off.
 The filter stays such a choice while its options are missing and does not turn into a text field.
 
+A list with `ui.paging: "scroll"` asks to be read by scrolling: no page numbers and no choice of the
+page size, the next rows being asked for as the end of the shown ones comes near. The request and the
+answer are the pages of every list. A shell that does not know the member draws the paginator. The
+member is in the contract already; the shell draws it in the next change.
+
 A page with a `notice` draws it where the table stands: the title, search and actions of the header
 stay, and the table with its totals, footer and paginator is not shown. The panel is the one a
 note of a form with a command is drawn in (`KeelNoteBodyComponent`): icon and colour by `tone`,
@@ -685,6 +690,43 @@ by id), or behaves as closing the tab when that one is gone, and does nothing on
 section or a pinned tab, where `canLeave()` is false and the X is not shown; without a workspace
 it goes back in the history. A host that passes `params` receives the outputs only.
 
+An action whose descriptor has `ui.after` names in `after.function` the screen the shell goes to once
+the action has succeeded, the task it started included; that screen takes the place of the address of
+the action, so a reload of the page does not ask to run the action again. The success is told by the
+toast described below, unless the result carries a notice. Such an
+action runs only when it was opened from inside the panel, by a navigation of the router from the
+home screen or from another screen: on a first load, a reload, a move through the history or the
+return from signing in it neither asks nor runs, and the address is replaced with that of
+`after.function` at once. Going back to the tab of such an action, by a click on it or by the closing
+of a neighbour, asks and runs nothing either: the screen waits with the button of the action, unless
+the task of the action still runs, and then it leaves for `after.function` as on a reload. A result
+with a `x-keel.once` value keeps the screen open, so that the person can copy it. With a workspace
+the screen after it is shown in the tab that already holds it or in its own, and once it is shown the
+tab of the action is closed, unless it is the tab of a menu section, so no second tab appears. All of this holds on the screen a route opened; a host that passes `params` keeps the
+action as it is. `update.apply` and `update.rollback` name `update.check`. The projection drops the
+member for a caller who may not open the screen, a component turned off included, and without it, or
+in a shell that does not know it, the action ends as described above.
+
+The message of success an action screen shows is the text of `<prefix>.done.<action id>`, the prefix
+being that of its confirmation key, filled with the string and number members of the result; without
+the key, or when the result lacks a member the text names, it is `keel.action.done` with the label of
+the action.
+
+A button of a `get` screen or a row action of a list that opens a screen looks up
+`<confirmation key>_known` of that screen, and hands it, in the state of that router navigation and
+never in the address, only the string and number members of its data, or of its row, that the text
+names; without the key, or without any such member, the state is left alone, since the browser keeps
+it in its history. The action screen gives them to its confirmation: when every placeholder of that
+text is filled it is asked, otherwise the usual one. They word the
+question and nothing else, and they are drawn as text. `update.confirm.apply_known` and
+`update.confirm.rollback_known` name the two versions this way.
+
+Once an action screen has its task, a poll of `task.get` that gets no answer, or a 502, 503 or 504
+that is not a call envelope, is not a failure: the progress stays and the poll is repeated at its
+usual step, and the error is shown after 60 seconds without an answer. Cancel ends that wait. An
+error the server answers is shown at once, and so is a connection lost while the action is being
+started.
+
 The role `external`, named in the vocabulary since M2, is an action whose function answers `{ url
 }`, as `hosting.site.open_zone` answers the address the zone of a site opens at
 ([07-ecosystem.md](07-ecosystem.md)): the action runner calls the function and navigates inside the
@@ -721,36 +763,59 @@ before the panel does not read a `detail` that comes without a `layout` and open
 page.
 
 The panel is the place a list is handed through `inject(KeelAside, { optional: true })`. The list
-gives it `KeelAsideRows` with `attach` and calls `open(row, target)` for a link of a row. A core
-screen of a descriptor other than a list stands beside, and so does a custom view registered with
-`aside: true`; `open` for any other target opens a tab, as `KeelNavigation.object` does. `open`
-answers `false` only when the person chose "Stay". The arrows of the header walk the rows: `has`
-answers without a request, `beside` may load another page, and `null` from it keeps the row and
-turns that arrow off until the row changes.
+gives it `KeelAsideRows` with `attach` and calls `open(row, target, label?)` for a link of a row. A
+core screen of a `get` or a `form` descriptor stands beside, and so does a custom view registered
+with `aside: true`; an action, or any other target, gets a tab named `label`. `open` answers `false`
+only when the person chose "Stay". The arrows of the header walk the rows: `has` answers without a
+request, `beside` may load another page, and `null` from it keeps the row and turns that arrow off
+until the row changes. When the walk ends without a new row, on "Stay" for one, the list goes back
+to the page it was on. A screen inside the panel may say what it shows with `about(name, kind)`: the
+header then shows the kind, and the region, the announcement and the crumb take the name, until the
+row or the step changes.
 
 The address has `_at`, `function?params`, when the panel shows something else than the row gives by
 default. When `ui.detail.params` name a field of the row the address always has it, so a reload or a
 link needs no list; without it the panel waits for the list and drops `selected` when the row is not
-there. `_at` is external input: a name that is not a function, a screen that does not exist or cannot
-stand beside, or a blank param taken from the row drops `selected` and `_at`. Neither of the two is a
-param of a function, a part of the id of a tab, or a reason to take a kept screen for another one.
+there. `_at` is external input: a name that is not a function, more than 2048 characters, a screen
+that does not exist, is not open to the person or cannot stand beside, or a blank param taken from
+the row drops `selected` and `_at`. Neither of the two is a param of a function, a part of the id of
+a tab, or a reason to take a kept screen for another one.
 
 Inside the panel `KeelNavigation` is its own. `screen` and `object` to a screen that stands beside
-are a step, anything else is a tab. `leave` goes a step back or closes. `replace` changes the current
-step without a history entry, and closes the panel and opens a tab when the target cannot stand
-beside. A screen may move between its own tabs by the fragment with no `state`: the panel puts its
-own back.
+are a step, anything else is a tab. `leave` goes a step back or closes. `replace` changes the
+current step without a history entry, and closes the panel and opens a tab when the target cannot
+stand beside. These calls from a content the panel no longer shows do nothing. A screen may move
+between its own tabs by the fragment with no `state`: the panel puts its own back.
 
-Opening and stepping push a history entry, another row replaces it, so Back closes the panel from the
-first level and returns from a step. The cross unwinds the entries the panel pushed, and replaces the
-address of a panel opened by a link. The path of steps and the full width live in `history.state`: a
-reload keeps them and a link does not carry them.
+Opening and stepping push a history entry, another row replaces it, so Back closes the panel from
+the first level and returns from a step. The cross unwinds the entries the panel pushed, and
+replaces the address of a panel opened by a link. The path of steps and the full width live in
+`history.state`: a reload keeps them and a link does not carry them. The screen of a list without
+unsaved input is not kept over another tab of the workspace: coming back finds `_at`, without the
+path of steps and the full width.
 
 While the panel lives the list is neither made nor loaded again, and it is `inert` under the veil.
 Another row, a step, a step back, the cross, Escape, a click on the veil, "open in a tab", the
-browser's Back and the menu entry of the list ask the question of unsaved input, once. Another tab of
-the workspace asks nothing and keeps the screen with the panel. Another row makes the content anew,
-250 ms after the last turn, and closing destroys it.
+browser's Back, the menu entry of the list and other namespaces in the menu ask the question of
+unsaved input, once. Another tab of the workspace asks nothing and keeps the screen with the panel.
+Another row makes the content anew, 250 ms after the last turn, and closing destroys it. Other
+namespaces close the panel as another cluster does; after "Stay" the menu keeps the old choice.
+
+The panel takes 53% of the working area, from 560 to 880 px. Its edge is a separator that the mouse
+drags and the arrow keys move; it keeps the panel at 480 px or more and 440 px of the list in sight,
+and a double click gives the usual width back. The chosen share of the area is stored in the browser
+under `keel.aside.v1.<principal>` as `{ "share": 0.53 }`; anything else there means the usual width.
+"Full width", and `KeelAside.widen()`, give the panel the whole area with a link back to the list in
+its header, and do not make the content anew. A working area under 1010 px is taken whole in the same
+way, with nothing to drag; the area is measured, not the window.
+
+Opening moves the focus into the panel and closing gives it back to the row with
+`KeelAsideRows.focus`, unless the person has put it elsewhere. Escape belongs first to a field, a
+menu or a dialog inside, and closes the panel only when none of them has taken it. The panel is a
+region named by the label of the step and the title of the screen, or by the title alone, and says
+once that it has opened when the screen is named. Its header shows the same title, with the icon of
+the menu entry of the list, until there are steps. It appears with a short movement, which
+`prefers-reduced-motion` turns off.
 
 ### `/log`, `/diff` and `/terminal`
 

@@ -81,6 +81,18 @@
         "retry": "Повторить",
         "save": "Сохранить"
       },
+      "aside": {
+        "back": "Назад",
+        "close": "Закрыть",
+        "narrow": "Обычная ширина",
+        "next": "Следующая строка",
+        "open_tab": "Открыть вкладкой",
+        "opened": "Открыто: {name}",
+        "previous": "Предыдущая строка",
+        "region": "Сведения",
+        "resize": "Ширина панели",
+        "widen": "На всю ширину"
+      },
       "brand": "Keel",
       "check": {
         "caa": "Введите флаги, тег и значение в кавычках, например 0 issue \"example.org\"",
@@ -3920,6 +3932,7 @@
           "empty": "Больше об этом объекте показать нечего",
           "init": "Выполняется до остальных",
           "keys": "Ключи",
+          "kindIn": "{kind} в {namespace}",
           "labels": "Метки",
           "leftOut": {
             "events": "События этого объекта лежат в пространстве имён default, а Keel его не читает",
@@ -7555,6 +7568,14 @@
         "runningContract": "Контракт запущенной версии",
         "upToDate": "Актуально",
         "version": "Версия"
+      },
+      "confirm": {
+        "apply_known": "Обновить Keel с {running} до {available}?",
+        "rollback_known": "Вернуть Keel с {running} на {previous}?"
+      },
+      "done": {
+        "apply": "Keel обновляется до {to}",
+        "rollback": "Keel возвращается к {to}"
       },
       "error": {
         "channel": "Канал выпусков по адресу {url} не прочитан: {reason}",

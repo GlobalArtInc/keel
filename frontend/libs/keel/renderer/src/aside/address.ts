@@ -4,6 +4,8 @@ import { AT_PARAM, SELECTED_PARAM } from '../master-detail/selection';
 import type { ScreenTarget } from '../navigation';
 import { TAB_PARAM } from '../workspace';
 
+export const AT_LIMIT = 2048;
+
 const SCREEN_NAME = /^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+$/;
 const RESERVED: readonly string[] = [SELECTED_PARAM, AT_PARAM, TAB_PARAM];
 
@@ -21,7 +23,7 @@ export function encodeAt(target: ScreenTarget): string {
 }
 
 export function parseAt(value: unknown): ScreenTarget | null {
-  if (typeof value !== 'string') {
+  if (typeof value !== 'string' || value.length > AT_LIMIT) {
     return null;
   }
   const mark = value.indexOf('?');
@@ -31,7 +33,12 @@ export function parseAt(value: unknown): ScreenTarget | null {
   }
   const given = new Map<string, string[]>();
   new URLSearchParams(mark < 0 ? '' : value.slice(mark + 1)).forEach((text, name) => {
-    given.set(name, [...(given.get(name) ?? []), text]);
+    const values = given.get(name);
+    if (values === undefined) {
+      given.set(name, [text]);
+    } else {
+      values.push(text);
+    }
   });
   if ([...given.keys()].some((name) => name === '' || RESERVED.includes(name))) {
     return null;

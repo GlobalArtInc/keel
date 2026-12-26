@@ -15,13 +15,6 @@
     "properties": {
       "cluster": {
         "$ref": "#/$defs/Id"
-      },
-      "namespaces": {
-        "type": [
-          "string",
-          "null"
-        ],
-        "maxLength": 3200
       }
     },
     "required": [
@@ -99,7 +92,7 @@
         ]
       },
       "namespaces": {
-        "$ref": "#/$defs/KubeNamespacesShown"
+        "$ref": "#/$defs/ClusterOverviewNamespaces"
       },
       "workloads": {
         "$ref": "#/$defs/ClusterOverviewWorkloads"
@@ -119,11 +112,6 @@
         "items": {
           "$ref": "#/$defs/ClusterProblem"
         }
-      },
-      "elsewhere": {
-        "type": "integer",
-        "format": "uint64",
-        "minimum": 0
       },
       "events": {
         "type": "array",
@@ -161,7 +149,6 @@
       "namespaces",
       "workloads",
       "problems",
-      "elsewhere",
       "events",
       "metrics",
       "denied",
@@ -301,17 +288,9 @@
           "ready"
         ]
       },
-      "KubeNamespacesShown": {
+      "ClusterOverviewNamespaces": {
         "type": "object",
         "properties": {
-          "shown": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "uint",
-            "minimum": 0
-          },
           "read": {
             "type": [
               "integer",

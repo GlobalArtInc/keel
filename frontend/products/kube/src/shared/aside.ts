@@ -3,19 +3,13 @@ import { KeelI18n } from '@globalart/keel/client';
 import { KeelAside } from '@globalart/keel/renderer';
 import { OBJECT_KEYS } from '../object/object';
 
-export interface Telling {
-  about?(name: string, kind: string): void;
-}
-
-export type Aside = KeelAside & Telling;
-
 export interface AsideSubject {
   name: string;
   kind: string;
   namespace: string | null;
 }
 
-export function injectAside(): Aside | null {
+export function injectAside(): KeelAside | null {
   return inject(KeelAside, { optional: true });
 }
 

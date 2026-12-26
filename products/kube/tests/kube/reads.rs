@@ -6,7 +6,7 @@ use keel_testkit::{Harness, Who, tokio};
 
 use crate::fake::{Answer, Fake, REVIEWS, Seen, reviewed, well};
 use crate::object_yaml::key;
-use crate::objects::{list, paths, row, rows, table, words};
+use crate::objects::{list, paths, row, rows, searched, table, words};
 use crate::support::{PRODUCTION, attach, data, execute, names, seeded};
 
 const CHECKOUT: &str = "00000000000000000000000011";
@@ -182,6 +182,23 @@ async fn a_release_of_a_namespace_left_out_is_not_listed() {
         for function in [RELEASES, "kube.release.namespaces"] {
             let reply = harness.call(Who::Admin, function, json!({})).await;
             assert_eq!(rows(data(&reply)).len(), expected, "{function} {chosen}");
+        }
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_search_by_state_finds_nothing_stored_of_a_namespace_left_out() {
+    let harness = seeded().await;
+    for (function, search, home, name) in [
+        ("kube.workload.list", "in progress", "shop", "checkout"),
+        ("kube.deployment.list", "2 of 3", "shop", "checkout"),
+        (RELEASES, "deployed", "ingress", "traefik"),
+    ] {
+        for (chosen, expected) in [(only(&[home]), vec![name]), (except(&[home]), vec![])] {
+            reading(&harness, &chosen).await;
+            let found = searched(&harness, "en", function, search).await;
+            assert_eq!(found, expected, "{function} {search} {chosen}");
         }
     }
     harness.finish().await;

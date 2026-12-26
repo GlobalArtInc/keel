@@ -20,9 +20,10 @@ import {
 import { KeelBoot, KeelI18n } from '@globalart/keel/client';
 import { isIconName } from '@globalart/keel/forms';
 import type { BootMenuItem, BootSwitcher, Choice } from '@globalart/keel/meta';
-import { describeError } from '@globalart/keel/renderer';
+import { AT_PARAM, describeError } from '@globalart/keel/renderer';
 import { PhxTabsService } from '@globalart/phoenix-ui';
 import { blockOf } from '../workspace/blocks';
+import { KeelKeptScreens } from '../workspace/reuse';
 import { isTabData } from '../workspace/state';
 import { KeelWorkspace } from '../workspace/workspace';
 import { KeelProductChoices } from './product-choices';
@@ -60,6 +61,8 @@ import {
 import { itemLeaves, leavesOf, type MenuEntry } from './sidebar';
 
 export const MENU_STORAGE_PREFIX = 'keel.menu.v1.';
+
+const PANEL_PARAMS: readonly string[] = ['selected', AT_PARAM];
 
 interface ScreenParams {
   url: string;
@@ -109,6 +112,7 @@ export class KeelProductMenu {
   private readonly router = inject(Router);
   private readonly tabs = inject(PhxTabsService);
   private readonly workspace = inject(KeelWorkspace);
+  private readonly kept = inject(KeelKeptScreens);
   private readonly choices = inject(KeelProductChoices);
   private readonly shownByTab = inject(KeelProductTabs);
   private readonly general = signal(false);
@@ -441,15 +445,29 @@ export class KeelProductMenu {
       return;
     }
     const value = parseNarrow(wanted) ?? NARROW_DEFAULT;
+    const closing = value !== this.narrowValue() && this.kept.current()?.holdsPanel() === true;
     this.turn += 1;
-    this.write((memory) => withNarrow(memory, path, chosen, value));
-    this.keepBlockNarrow({ section: path, chosen, value });
+    const keep = (): void => {
+      this.write((memory) => withNarrow(memory, path, chosen, value));
+      this.keepBlockNarrow({ section: path, chosen, value });
+    };
     const data: unknown = this.tabs.activeTab()?.data;
-    if (this.takesNarrow() && isTabData(data)) {
-      const url = this.withParam(data.url, narrow.param, value);
-      if (url !== null) {
-        void this.workspace.amend(url);
-      }
+    const held = isTabData(data) ? data.url : null;
+    const base = held !== null && closing ? this.withoutPanel(held) : held;
+    const narrowed =
+      base !== null && this.takesNarrow() ? this.withParam(base, narrow.param, value) : null;
+    const url = narrowed ?? (closing ? base : null);
+    if (closing && url !== null) {
+      void this.workspace.amend(url).then((landed) => {
+        if (landed) {
+          keep();
+        }
+      });
+      return;
+    }
+    keep();
+    if (url !== null) {
+      void this.workspace.amend(url);
     }
   }
 
@@ -611,6 +629,15 @@ export class KeelProductMenu {
     tree.queryParams = Object.fromEntries(
       wanted === undefined ? query : [...query, [param, wanted]],
     );
+    return this.router.serializeUrl(tree);
+  }
+
+  private withoutPanel(url: string): string {
+    const tree = this.router.parseUrl(url);
+    tree.queryParams = Object.fromEntries(
+      Object.entries(tree.queryParams).filter(([key]) => !PANEL_PARAMS.includes(key)),
+    );
+    tree.fragment = null;
     return this.router.serializeUrl(tree);
   }
 

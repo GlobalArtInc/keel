@@ -3,7 +3,7 @@ use keel_testkit::tokio;
 
 use crate::fake::{Answer, Fake, Seen};
 use crate::objects::{list, paths, rows, words};
-use crate::reads::{except, reading};
+use crate::reads::{except, only, reading};
 use crate::support::{PRODUCTION, attach, execute, seeded};
 
 const EVENTS: &str = "kube.event.list";
@@ -131,6 +131,29 @@ async fn an_event_leads_to_an_object_without_a_namespace_only_where_keel_sees_it
     reading(&harness, &except(&["bank"])).await;
     let found = list(&harness, EVENTS, json!({})).await;
     assert_eq!(rows(&found)[0]["target"], volume);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_event_about_a_namespace_left_out_does_not_name_it() {
+    let fake = Fake::start(|_| {
+        let events = [
+            event("Kept", "Namespace", "shop", 20),
+            event("Gone", "Namespace", "bank", 10),
+        ];
+        Answer::Json(200, json!({ "items": events }))
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+    for (chosen, expected) in [
+        (Value::Null, vec!["Kept", "Gone"]),
+        (except(&["bank"]), vec!["Kept"]),
+        (only(&["shop"]), vec!["Kept"]),
+    ] {
+        reading(&harness, &chosen).await;
+        let found = list(&harness, EVENTS, json!({})).await;
+        assert_eq!(reasons(&found), expected, "{chosen}");
+    }
     harness.finish().await;
 }
 
