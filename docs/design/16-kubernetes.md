@@ -198,6 +198,9 @@ Permissions, all of level `admin`: `kube.cluster.read` and `.manage`, `kube.work
 `.operate`, `.edit` and `.logs`, `kube.secret.read`, `kube.release.read`. Components that can be
 turned off: `kube` and `kube.release`.
 
+Reading the YAML of a workload takes `kube.workload.edit`, not `.read`: the text holds the values of
+`env`, which the workload page does not show.
+
 The menu has one item, Kubernetes. The tabs are Clusters, Workloads, Pods, Services, Config,
 Releases and Events; Clusters, Workloads and Releases come first, the other four as pieces of their
 own.

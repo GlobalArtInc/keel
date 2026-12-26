@@ -1,0 +1,314 @@
+use keel::prelude::*;
+use keel_kube_client::{Error, Field, Object, Outcome};
+
+use crate::workload_page::{clean, label};
+use crate::workload_yaml::{ERROR_CHANGED, TEXT};
+
+const ERROR_REFUSED: &str = "kube.workload.error.yaml_refused";
+const ERROR_RIGHT: &str = "kube.workload.error.yaml_right";
+const ERROR_UNKNOWN: &str = "kube.workload.error.yaml_unknown";
+const ERROR_TYPE: &str = "kube.workload.error.yaml_type";
+const REASONS_CAP: usize = 10;
+const REASON_CAP: usize = 200;
+const CUT_AT: usize = 500;
+const WORD: usize = 4;
+const HIDDEN: &str = "\u{2026}";
+const WITH_VALUE: [&str; 4] = [
+    "Invalid value",
+    "Unsupported value",
+    "Duplicate value",
+    "Not found",
+];
+const RULES: [&str; 3] = [
+    "admission webhook",
+    "ValidatingAdmissionPolicy",
+    "PodSecurity",
+];
+const OPEN_KEYS: [&str; 8] = [
+    "apiVersion",
+    "kind",
+    "name",
+    "namespace",
+    "type",
+    "protocol",
+    "image",
+    "uid",
+];
+
+pub(crate) fn refused(error: &Error, sent: &Object) -> Option<KeelError> {
+    if error.outcome() != Outcome::Refused {
+        return None;
+    }
+    match error.cause() {
+        Error::Conflict { .. } => Some(KeelError::conflict(ERROR_CHANGED)),
+        Error::Forbidden { text, .. } if RULES.iter().any(|rule| text.contains(rule)) => {
+            Some(denied(text, sent.value()))
+        }
+        Error::Forbidden {
+            verb,
+            resource,
+            namespace,
+            ..
+        } => Some(
+            KeelError::forbidden(ERROR_RIGHT)
+                .param("verb", *verb)
+                .param("resource", resource.as_str())
+                .param("namespace", namespace.as_deref().unwrap_or_default()),
+        ),
+        Error::Invalid { fields, text, .. } => Some(invalid(fields, text, sent.value())),
+        _ => None,
+    }
+}
+
+fn invalid(fields: &[Field], text: &str, sent: &Value) -> KeelError {
+    if !fields.is_empty() {
+        let reasons = fields
+            .iter()
+            .take(REASONS_CAP)
+            .map(|field| {
+                let text = without_value(&hushed(&field.text, sent));
+                (label(&field.path), short(&text))
+            })
+            .collect();
+        return told(reasons);
+    }
+    let unknown = unknown_fields(text);
+    if !unknown.is_empty() {
+        return KeelError::validation(ERROR_UNKNOWN)
+            .field(TEXT)
+            .param("path", unknown.join(", "));
+    }
+    if let Some((path, kind)) = mistyped(text) {
+        return KeelError::validation(ERROR_TYPE)
+            .field(TEXT)
+            .param("path", label(path))
+            .param("type", label(kind));
+    }
+    denied(text, sent)
+}
+
+fn denied(text: &str, sent: &Value) -> KeelError {
+    let text = hushed(text, sent);
+    let text = match text.split_once(" denied the request") {
+        Some((rule, reason)) => format!("{rule} denied the request{}", unquoted(reason)),
+        None => unquoted(&text),
+    };
+    told(vec![(String::new(), short(&text))])
+}
+
+fn told(reasons: Vec<(String, String)>) -> KeelError {
+    let lines: Vec<String> = reasons
+        .iter()
+        .map(|(path, text)| match path.is_empty() {
+            true => text.clone(),
+            false => format!("{path}: {text}"),
+        })
+        .collect();
+    let rows: Vec<Value> = reasons
+        .iter()
+        .map(|(path, text)| json!({ "path": path, "text": text }))
+        .collect();
+    KeelError::validation(ERROR_REFUSED)
+        .param("reason", lines.join("; "))
+        .param("reasons", rows)
+}
+
+fn short(text: &str) -> String {
+    clean(text).chars().take(REASON_CAP).collect()
+}
+
+fn unknown_fields(text: &str) -> Vec<String> {
+    text.split("unknown field \"")
+        .skip(1)
+        .filter_map(|rest| rest.split_once('"'))
+        .map(|(path, _)| label(path))
+        .take(REASONS_CAP)
+        .collect()
+}
+
+fn mistyped(text: &str) -> Option<(&str, &str)> {
+    let (_, rest) = text.split_once("Go struct field ")?;
+    let (field, kind) = rest.split_once(" of type ")?;
+    let (_, path) = field.split_once('.')?;
+    let kind = kind.split_whitespace().next()?;
+    Some((path, kind))
+}
+
+fn without_value(text: &str) -> String {
+    for head in WITH_VALUE {
+        if let Some(rest) = text
+            .strip_prefix(head)
+            .and_then(|rest| rest.strip_prefix(':'))
+        {
+            return match after_value(rest) {
+                Some(detail) => format!("{head}: {detail}"),
+                None => head.to_owned(),
+            };
+        }
+    }
+    text.to_owned()
+}
+
+fn after_value(text: &str) -> Option<&str> {
+    let mut quote = None;
+    let mut escaped = false;
+    let mut depth = 0_i32;
+    for (place, sign) in text.char_indices() {
+        match (quote, sign) {
+            (Some(_), _) if escaped => escaped = false,
+            (Some('"'), '\\') => escaped = true,
+            (Some(open), _) if open == sign => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '`') => quote = Some(sign),
+            (None, '{' | '[' | '(') => depth += 1,
+            (None, '}' | ']' | ')') => depth -= 1,
+            (None, ':') if depth <= 0 => {
+                if let Some(detail) = text[place + 1..].strip_prefix(' ') {
+                    return Some(detail);
+                }
+            }
+            (None, _) => {}
+        }
+    }
+    None
+}
+
+fn unquoted(text: &str) -> String {
+    let mut shown = String::new();
+    let mut quoted = false;
+    let mut escaped = false;
+    for sign in text.chars() {
+        if escaped {
+            escaped = false;
+        } else if quoted && sign == '\\' {
+            escaped = true;
+        } else if sign == '"' {
+            quoted = !quoted;
+            if quoted {
+                shown.push_str(HIDDEN);
+            }
+        } else if !quoted {
+            shown.push(sign);
+        }
+    }
+    shown
+}
+
+fn hushed(text: &str, sent: &Value) -> String {
+    let mut values = Vec::new();
+    collect(sent, &mut values);
+    values.sort_by_key(|value| std::cmp::Reverse(value.len()));
+    values.dedup();
+    let mut text = text.to_owned();
+    if text.chars().count() >= CUT_AT {
+        let start = values
+            .iter()
+            .filter_map(|value| begun(&text, value))
+            .min()
+            .unwrap_or(text.len());
+        text.truncate(start);
+    }
+    for value in values {
+        if text.contains(value) {
+            text = text.replace(value, HIDDEN);
+        }
+    }
+    text
+}
+
+fn begun(text: &str, value: &str) -> Option<usize> {
+    let mut ends: Vec<usize> = value
+        .char_indices()
+        .map(|(place, _)| place)
+        .skip(WORD)
+        .take_while(|end| *end <= text.len())
+        .collect();
+    ends.reverse();
+    ends.into_iter()
+        .find(|end| text.ends_with(&value[..*end]))
+        .map(|end| text.len() - end)
+}
+
+fn collect<'v>(value: &'v Value, values: &mut Vec<&'v str>) {
+    match value {
+        Value::String(text) => values.extend(
+            text.split(|sign: char| sign.is_control())
+                .map(str::trim)
+                .filter(|part| part.chars().count() >= WORD),
+        ),
+        Value::Array(list) => list.iter().for_each(|value| collect(value, values)),
+        Value::Object(fields) => fields
+            .iter()
+            .filter(|(key, value)| !(value.is_string() && is_open(key)))
+            .for_each(|(_, value)| collect(value, values)),
+        _ => {}
+    }
+}
+
+fn is_open(key: &str) -> bool {
+    OPEN_KEYS.contains(&key) || key.ends_with("Policy")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reason_of_the_cluster_comes_without_the_value_it_repeats() {
+        for (text, expected) in [
+            (
+                r#"Invalid value: "pass: \"word": must be no more than 63 characters"#,
+                "Invalid value: must be no more than 63 characters",
+            ),
+            (
+                r#"Invalid value: core.EnvVar{Name:"A", Value:"b: c"}: may not be set"#,
+                "Invalid value: may not be set",
+            ),
+            (
+                r#"Unsupported value: "Sometimes": supported values: "Always", "Never""#,
+                r#"Unsupported value: supported values: "Always", "Never""#,
+            ),
+            (r#"Duplicate value: "words""#, "Duplicate value"),
+            (r#"Invalid value: "cut in the mid"#, "Invalid value"),
+            (
+                "Required value: a name is needed",
+                "Required value: a name is needed",
+            ),
+        ] {
+            assert_eq!(without_value(text), expected);
+        }
+    }
+
+    #[test]
+    fn the_words_of_the_person_are_hidden_wherever_the_cluster_repeats_them() {
+        let sent = json!({ "spec": {
+            "name": "checkout",
+            "env": [{ "name": "PASSWORD", "value": "one two\nthree" }, { "name": "B", "value": "one two" }],
+        } });
+        assert_eq!(
+            hushed("checkout PASSWORD one two three", &sent),
+            "checkout PASSWORD \u{2026} \u{2026}"
+        );
+        let cut = format!("{}one tw", "x".repeat(CUT_AT));
+        assert_eq!(hushed(&cut, &sent), "x".repeat(CUT_AT));
+        let error = denied(
+            r#"admission webhook "rules.example.com" denied the request: the value "a\"b" is bad"#,
+            &sent,
+        );
+        assert_eq!(
+            error.params()["reason"],
+            json!(
+                "admission webhook \"rules.example.com\" denied the request: the value \u{2026} is bad"
+            )
+        );
+    }
+
+    #[test]
+    fn a_field_the_cluster_does_not_know_or_read_is_named() {
+        let text =
+            r#"strict decoding error: unknown field "spec.replicaz", unknown field "spec.b""#;
+        assert_eq!(unknown_fields(text), ["spec.replicaz", "spec.b"]);
+        let text = "json: cannot unmarshal string into Go struct field DeploymentSpec.spec.replicas of type int32";
+        assert_eq!(mistyped(text), Some(("spec.replicas", "int32")));
+    }
+}

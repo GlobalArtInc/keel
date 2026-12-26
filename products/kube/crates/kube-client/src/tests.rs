@@ -4,3 +4,4 @@ mod calls;
 mod kubeconfig;
 mod server;
 mod trust;
+mod yaml;

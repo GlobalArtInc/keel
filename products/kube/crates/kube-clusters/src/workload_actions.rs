@@ -12,13 +12,17 @@ use keel::sdk::tokio;
 use keel::sdk::tokio::time::{Instant, timeout};
 use keel_kube_client::ownership::{Owner, Tool};
 use keel_kube_client::status;
-use keel_kube_client::{Client, Error, Kind as WorkloadKind, Name, Outcome, Scope, Workload};
+use keel_kube_client::{
+    Client, Error, Kind as WorkloadKind, Name, Object, Outcome, Scope, Workload,
+};
 
 use crate::api::Clusters;
 use crate::workload;
 use crate::workload_page::{
     self, Doubt, ERROR_GONE, LIMIT, Place, clean, label, opened, owned, within,
 };
+use crate::workload_refusal;
+use crate::workload_yaml::{self, Draft, Edit};
 
 pub(crate) const RESTART: &str = "kube.workload.restart";
 pub(crate) const SCALE: &str = "kube.workload.scale";
@@ -26,19 +30,19 @@ const DELETE_POD: &str = "kube.workload.pod.delete";
 const ROLLBACK: &str = "kube.workload.rollback";
 const CHANGED: &str = "kube.workload.changed";
 const OPERATE: &str = "kube.workload.operate";
-const READ_ONLY: &str = "keel.error.token_read_only";
+pub(crate) const READ_ONLY: &str = "keel.error.token_read_only";
 const REPLICAS_MAX: u16 = 1000;
 const NAME_MAX: usize = 253;
 const UID_MAX: usize = 128;
-const ANSWER: Duration = Duration::from_secs(60);
-const AGAIN: Duration = Duration::from_secs(5);
+pub(crate) const ANSWER: Duration = Duration::from_secs(60);
+pub(crate) const AGAIN: Duration = Duration::from_secs(5);
 const PROGRESS: &str = "progress";
 const MANAGED: &str = "managed";
 const POD: &str = "pod";
 const NUMBER: &str = "number";
 const ERROR_KIND: &str = "kube.workload.error.kind";
 const ERROR_BUSY: &str = "kube.workload.error.busy";
-const ERROR_CHANGED: &str = "kube.workload.error.changed";
+pub(crate) const ERROR_CHANGED: &str = "kube.workload.error.changed";
 const ERROR_MANAGED: &str = "kube.workload.error.managed";
 const ERROR_SOURCE: &str = "kube.workload.error.source";
 const ERROR_POD: &str = "kube.workload.error.pod";
@@ -88,15 +92,17 @@ enum Act {
     Scale(u16),
     DeletePod { pod: Name, uid: String },
     Rollback(i64),
+    Yaml(Edit),
 }
 
 impl Act {
-    fn offer(&self) -> Offer {
+    fn fits(&self, kind: WorkloadKind) -> bool {
         match self {
-            Self::Restart => Offer::Restart,
-            Self::Scale(_) => Offer::Scale,
-            Self::DeletePod { .. } => Offer::DeletePod,
-            Self::Rollback(_) => Offer::Rollback,
+            Self::Restart => Offer::Restart.fits(kind),
+            Self::Scale(_) => Offer::Scale.fits(kind),
+            Self::DeletePod { .. } => Offer::DeletePod.fits(kind),
+            Self::Rollback(_) => Offer::Rollback.fits(kind),
+            Self::Yaml(_) => true,
         }
     }
 
@@ -106,6 +112,7 @@ impl Act {
             Self::Scale(_) => SCALE,
             Self::DeletePod { .. } => DELETE_POD,
             Self::Rollback(_) => ROLLBACK,
+            Self::Yaml(_) => workload_yaml::APPLY,
         }
     }
 
@@ -115,21 +122,35 @@ impl Act {
             Self::Scale(replicas) => ("to", json!(replicas)),
             Self::DeletePod { pod, .. } => (POD, json!(pod.as_str())),
             Self::Rollback(number) => ("to", json!(number)),
+            Self::Yaml(edit) => ("version", json!(label(&edit.version))),
         };
         Map::from_iter([(key.to_owned(), value)])
     }
 
     fn rewrites_the_source(&self) -> bool {
-        matches!(self, Self::Scale(_) | Self::Rollback(_))
+        matches!(self, Self::Scale(_) | Self::Rollback(_) | Self::Yaml(_))
     }
 
-    async fn send(&self, client: &Client, place: &Place) -> Result<(), Error> {
+    async fn send(
+        &self,
+        client: &Client,
+        place: &Place,
+        written: Option<&Object>,
+    ) -> Result<(), Error> {
         let (kind, namespace, name) = (place.kind, &place.namespace, &place.name);
         match self {
             Self::Restart => client.restart(kind, namespace, name).await,
             Self::Scale(replicas) => client.scale(kind, namespace, name, *replicas).await,
             Self::DeletePod { pod, uid } => client.delete_pod(namespace, pod, uid).await,
             Self::Rollback(number) => client.rollback(kind, namespace, name, *number).await,
+            Self::Yaml(_) => match written {
+                Some(object) => client.apply(object).await.map(drop),
+                None => Err(Error::Invalid {
+                    sent: false,
+                    fields: Vec::new(),
+                    text: "the object to write is missing".to_owned(),
+                }),
+            },
         }
     }
 }
@@ -170,6 +191,19 @@ struct WorkloadPodDelete {
 struct WorkloadRollback {
     id: Id,
     number: i64,
+    #[serde(default)]
+    managed: bool,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
+struct WorkloadYamlApply {
+    id: Id,
+    #[schemars(length(min = 1, max = workload_yaml::VERSION_MAX))]
+    version: String,
+    #[schemars(extend("x-keel" = json!({ "secret": true }), "maxLength" = workload_yaml::TEXT_MAX))]
+    text: Secret,
     #[serde(default)]
     managed: bool,
 }
@@ -297,6 +331,27 @@ pub(crate) fn rollback(lanes: &Arc<Lanes>) -> FunctionDef {
         })
 }
 
+pub(crate) fn apply_yaml(lanes: &Arc<Lanes>) -> FunctionDef {
+    let lanes = Arc::clone(lanes);
+    function::<WorkloadYamlApply, Done>(workload_yaml::APPLY)
+        .kind(Kind::Action)
+        .mode(Mode::Read)
+        .access(Level::Admin, workload_yaml::EDIT)
+        .key("id")
+        .unowned()
+        .handler(move |call: Call<WorkloadYamlApply>| {
+            let lanes = Arc::clone(&lanes);
+            async move {
+                let params = call.params();
+                let act = Act::Yaml(Edit {
+                    version: params.version.clone(),
+                    text: params.text.clone(),
+                });
+                perform(&call, lanes, &params.id, params.managed, act).await
+            }
+        })
+}
+
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars", rename = "WorkloadChanged")]
@@ -401,14 +456,14 @@ impl Desk {
 
     async fn attempt(&self, told: &mut Map<String, Value>) -> Result<Client> {
         let place = &self.place;
-        if !self.act.offer().fits(place.kind) {
+        if !self.act.fits(place.kind) {
             return Err(KeelError::conflict(ERROR_KIND).param("kind", place.kind.as_str()));
         }
-        let reading = place.operable().map_err(|key| {
-            KeelError::forbidden(key)
-                .param("cluster", place.cluster.name.as_str())
-                .param("namespace", place.namespace.as_str())
-        })?;
+        let reading = place.operable().map_err(|key| closed(place, key))?;
+        let draft = match &self.act {
+            Act::Yaml(edit) => Some(edit.read().await?),
+            _ => None,
+        };
         let until = Instant::now() + LIMIT;
         let client = opened(self.clusters.as_ref(), &self.db, &place.cluster.id, until)
             .await?
@@ -430,17 +485,48 @@ impl Desk {
                     .param("name", label(&owner.name)));
             }
         }
-        self.aim(&client, &live, until, told).await?;
+        let written = match (&self.act, draft) {
+            (Act::Yaml(edit), Some(draft)) => {
+                let object = self.compose(&client, edit, draft, until, told).await?;
+                Some(object)
+            }
+            _ => {
+                self.aim(&client, &live, until, told).await?;
+                None
+            }
+        };
         if !place.stands(&self.db).await? {
             return Err(KeelError::conflict(ERROR_CHANGED));
         }
-        match timeout(ANSWER, self.act.send(&client, place))
+        match timeout(ANSWER, self.act.send(&client, place, written.as_ref()))
             .await
             .unwrap_or(Err(Error::Timeout { sent: true }))
         {
             Ok(()) => Ok(client),
-            Err(error) => Err(self.failed(&error)),
+            Err(error) => Err(written
+                .as_ref()
+                .and_then(|object| workload_refusal::refused(&error, object))
+                .unwrap_or_else(|| self.failed(&error))),
         }
+    }
+
+    async fn compose(
+        &self,
+        client: &Client,
+        edit: &Edit,
+        draft: Draft,
+        until: Instant,
+        told: &mut Map<String, Value>,
+    ) -> Result<Object> {
+        let place = &self.place;
+        let live = within(until, client.get(place.kind, &place.namespace, &place.name))
+            .await
+            .map_err(|error| self.unread(&error))?;
+        let object = draft.over(&live, &edit.version)?;
+        let (paths, total) = workload_yaml::changed(&live, &object);
+        told.insert("fields".to_owned(), json!(paths));
+        told.insert("fieldsTotal".to_owned(), json!(total));
+        Ok(object)
     }
 
     async fn owner(
@@ -466,7 +552,7 @@ impl Desk {
     ) -> Result<()> {
         let place = &self.place;
         match &self.act {
-            Act::Restart => Ok(()),
+            Act::Restart | Act::Yaml(_) => Ok(()),
             Act::Scale(_) => {
                 told.insert("from".to_owned(), json!(live.wanted));
                 Ok(())
@@ -530,12 +616,10 @@ impl Desk {
         match (error.outcome(), error.cause()) {
             (Outcome::Lost, _) => KeelError::conflict(ERROR_LOST),
             (Outcome::NotSent, _) => self.unread(error),
-            (Outcome::Refused, Error::NotFound { .. }) => {
-                KeelError::not_found(match self.act.offer() {
-                    Offer::DeletePod => ERROR_POD,
-                    Offer::Restart | Offer::Scale | Offer::Rollback => ERROR_GONE,
-                })
-            }
+            (Outcome::Refused, Error::NotFound { .. }) => KeelError::not_found(match self.act {
+                Act::DeletePod { .. } => ERROR_POD,
+                Act::Restart | Act::Scale(_) | Act::Rollback(_) | Act::Yaml(_) => ERROR_GONE,
+            }),
             (Outcome::Refused, Error::Conflict { text } | Error::Invalid { text, .. }) => {
                 KeelError::conflict(ERROR_REFUSED).param("reason", clean(text))
             }
@@ -638,7 +722,7 @@ impl Desk {
         let row = &self.place.row;
         let wanted = match &self.act {
             Act::Scale(replicas) => i32::from(*replicas),
-            Act::Restart | Act::DeletePod { .. } | Act::Rollback(_) => row.wanted,
+            Act::Restart | Act::DeletePod { .. } | Act::Rollback(_) | Act::Yaml(_) => row.wanted,
         };
         let change = workload::ActiveModel {
             wanted: Set(wanted),
@@ -655,6 +739,12 @@ impl Desk {
         };
         (change, done)
     }
+}
+
+pub(crate) fn closed(place: &Place, key: &str) -> KeelError {
+    KeelError::forbidden(key)
+        .param("cluster", place.cluster.name.as_str())
+        .param("namespace", place.namespace.as_str())
 }
 
 fn manager(tool: Tool) -> &'static str {
