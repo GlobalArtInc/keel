@@ -1,0 +1,298 @@
+{
+  "keel": 1,
+  "name": "kube.flux.overview",
+  "module": "kube",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.object.read"
+  },
+  "key": "cluster",
+  "params": {
+    "title": "KubeFluxPick",
+    "type": "object",
+    "properties": {
+      "cluster": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "cluster"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "KubeFlux",
+    "type": "object",
+    "properties": {
+      "cluster": {
+        "$ref": "#/$defs/KubeFluxCluster"
+      },
+      "refusal": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/KubeFluxRefusal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "counts": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeFluxCount"
+        }
+      },
+      "failures": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeFluxFailure"
+        }
+      },
+      "suspended": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeFluxSuspended"
+        }
+      },
+      "latest": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeFluxLatest"
+        }
+      },
+      "denied": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "unread": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "cluster",
+      "counts",
+      "failures",
+      "suspended",
+      "latest",
+      "denied",
+      "unread"
+    ],
+    "$defs": {
+      "KubeFluxCluster": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "KubeFluxRefusal": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "title",
+          "text"
+        ]
+      },
+      "KubeFluxCount": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/$defs/KubeFluxFamily"
+          },
+          "total": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "ready": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "progressing": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "suspended": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "screen": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "total",
+          "ready",
+          "failed",
+          "progressing",
+          "suspended"
+        ]
+      },
+      "KubeFluxFamily": {
+        "type": "string",
+        "enum": [
+          "kustomization",
+          "helm_release",
+          "source",
+          "image",
+          "notification"
+        ]
+      },
+      "KubeFluxFailure": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "object": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "namespace"
+        ]
+      },
+      "KubeFluxSuspended": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "object": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "namespace"
+        ]
+      },
+      "KubeFluxLatest": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "object": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revision": {
+            "type": "string"
+          },
+          "appliedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "namespace",
+          "revision",
+          "appliedAt"
+        ]
+      }
+    }
+  }
+}

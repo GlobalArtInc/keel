@@ -1,0 +1,202 @@
+{
+  "keel": 1,
+  "name": "kube.cron_job.list",
+  "module": "kube",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.workload.read"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_Workload",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Workload"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "Workload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "readiness": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clusterId": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "manager": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "clusterId",
+          "namespace",
+          "kind",
+          "image"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "kube.cron_job.list.title",
+    "search": [
+      "name",
+      "namespace",
+      "image"
+    ],
+    "scope": [
+      "cluster"
+    ],
+    "columns": [
+      {
+        "key": "name",
+        "type": "link",
+        "to": {
+          "screen": "kube.workload.get",
+          "params": {
+            "id": "$id"
+          }
+        },
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "status",
+        "type": "status",
+        "sortable": true,
+        "map": {
+          "failed": "danger",
+          "progress": "warning",
+          "ready": "success",
+          "stopped": "neutral",
+          "unknown": "neutral"
+        },
+        "filter": {
+          "options": [
+            "ready",
+            "progress",
+            "failed",
+            "stopped",
+            "unknown"
+          ]
+        },
+        "beside": true,
+        "text_from": "readiness"
+      },
+      {
+        "key": "namespace",
+        "type": "text",
+        "sortable": true,
+        "filter": {
+          "remote": "kube.workload.namespaces"
+        }
+      },
+      {
+        "key": "image",
+        "type": "text"
+      },
+      {
+        "key": "manager",
+        "type": "tag",
+        "filter": {
+          "options": [
+            "flux",
+            "argo"
+          ]
+        },
+        "hues": {
+          "Argo CD": 1,
+          "Flux": 1
+        }
+      },
+      {
+        "key": "changedAt",
+        "type": "datetime",
+        "sortable": true
+      }
+    ],
+    "empty": {
+      "title": "kube.cron_job.empty"
+    },
+    "invalidate_on": [
+      "kube.workload.*",
+      "kube.cluster.*"
+    ]
+  }
+}

@@ -1,0 +1,217 @@
+{
+  "keel": 1,
+  "name": "kube.event.list",
+  "module": "kube",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.object.read"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_KubeEventRow",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeEventRow"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "KubeEventRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "object": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "namespace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "lastAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "kube.event.list.title",
+    "search": [
+      "reason",
+      "object",
+      "namespace",
+      "message"
+    ],
+    "scope": [
+      "cluster"
+    ],
+    "columns": [
+      {
+        "key": "status",
+        "type": "status",
+        "sortable": true,
+        "map": {
+          "normal": "neutral",
+          "warning": "warning"
+        },
+        "filter": {
+          "options": [
+            "normal",
+            "warning"
+          ]
+        }
+      },
+      {
+        "key": "reason",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "object",
+        "type": "text",
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "namespace",
+        "type": "text",
+        "sortable": true,
+        "filter": {
+          "remote": "kube.namespace.options"
+        }
+      },
+      {
+        "key": "message",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "count",
+        "type": "number",
+        "sortable": true
+      },
+      {
+        "key": "lastAt",
+        "type": "datetime",
+        "sortable": true
+      }
+    ],
+    "actions": [
+      {
+        "id": "open",
+        "role": "child",
+        "screen": "kube.object.get",
+        "icon": "folder-open",
+        "default": true,
+        "params": {
+          "id": "$target",
+          "cluster": "$screen.params.cluster"
+        },
+        "hidden_if": {
+          "eq": [
+            "target",
+            null
+          ]
+        },
+        "row_only": true
+      }
+    ],
+    "row_actions": [
+      "open"
+    ],
+    "empty": {
+      "title": "kube.event.empty"
+    },
+    "invalidate_on": [
+      "kube.object.*",
+      "kube.workload.*",
+      "kube.cluster.*"
+    ]
+  }
+}

@@ -1,0 +1,311 @@
+{
+  "keel": 1,
+  "name": "kube.autoscaling.overview",
+  "module": "kube",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.object.read"
+  },
+  "key": "cluster",
+  "params": {
+    "title": "AutoscalingOverviewPick",
+    "type": "object",
+    "properties": {
+      "cluster": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "cluster"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "AutoscalingOverview",
+    "type": "object",
+    "properties": {
+      "cluster": {
+        "$ref": "#/$defs/AutoscalingCluster"
+      },
+      "refusal": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/KubeObjectRefusal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "counts": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/AutoscalingCount"
+        }
+      },
+      "attention": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/AutoscalingAttention"
+        }
+      },
+      "pending": {
+        "$ref": "#/$defs/AutoscalingPending"
+      },
+      "denied": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/AutoscalingPart"
+        }
+      },
+      "unread": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/AutoscalingPart"
+        }
+      }
+    },
+    "required": [
+      "cluster",
+      "counts",
+      "attention",
+      "pending",
+      "denied",
+      "unread"
+    ],
+    "$defs": {
+      "AutoscalingCluster": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "KubeObjectRefusal": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "title",
+          "text"
+        ]
+      },
+      "AutoscalingCount": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/$defs/AutoscalingKind"
+          },
+          "total": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "limited": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "broken": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "paused": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "screen": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "total",
+          "limited",
+          "broken",
+          "paused"
+        ]
+      },
+      "AutoscalingKind": {
+        "type": "string",
+        "enum": [
+          "horizontal",
+          "vertical",
+          "scaled_object",
+          "scaled_job"
+        ]
+      },
+      "AutoscalingAttention": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/$defs/AutoscalingKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "object": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "current": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "namespace",
+          "target",
+          "state"
+        ]
+      },
+      "AutoscalingPending": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "unscheduled": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/AutoscalingPendingPod"
+            }
+          }
+        },
+        "required": [
+          "total",
+          "unscheduled",
+          "rows"
+        ]
+      },
+      "AutoscalingPendingPod": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "object": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cpu": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "memory": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "name",
+          "namespace",
+          "reason",
+          "since"
+        ]
+      },
+      "AutoscalingPart": {
+        "type": "string",
+        "enum": [
+          "horizontal",
+          "vertical",
+          "scaled_object",
+          "scaled_job",
+          "pods"
+        ]
+      }
+    }
+  }
+}
