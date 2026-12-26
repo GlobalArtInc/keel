@@ -9,6 +9,7 @@ import {
   OBJECT_GET,
   OBJECT_YAML,
   POD_LOG,
+  TERMINAL_OFF_REASON,
   type Fact,
   type ObjectPage,
   type Offer,
@@ -180,7 +181,13 @@ export const POD = objectPage('pod', 'Pod', 'checkout-6d9f7c-p7d5s', {
     },
   ],
   eventsTotal: 1,
-  actions: { yaml: OPEN, edit: closed(KIND_REASON), delete: OPEN, logs: OPEN },
+  actions: {
+    yaml: OPEN,
+    edit: closed(KIND_REASON),
+    delete: OPEN,
+    logs: OPEN,
+    terminal: OPEN,
+  },
 });
 
 export const SERVICE = objectPage('service', 'Service', 'checkout', {
@@ -436,6 +443,11 @@ export const CLOSED_YAML: ObjectPage = {
     yaml: closed('kube.object.action.right'),
     logs: closed('kube.object.action.right'),
   },
+};
+
+export const TERMINAL_OFF: ObjectPage = {
+  ...POD,
+  actions: { ...POD.actions, terminal: closed(TERMINAL_OFF_REASON) },
 };
 
 function refused(reason: Refusal['reason'], title: string, text: string): ObjectPage {

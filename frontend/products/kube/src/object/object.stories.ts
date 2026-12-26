@@ -1,12 +1,19 @@
-import { KeelClient } from '@globalart/keel/client';
+import { KEEL_WEB_SOCKET, KeelClient } from '@globalart/keel/client';
 import type { ConfirmPreview, Envelope } from '@globalart/keel/meta';
 import { KEEL_VIEW_CONTEXT } from '@globalart/keel/renderer';
-import { keelStoryClient, okEnvelope, withKeel } from '@globalart/keel/testing';
+import { keelStoryClient, mergeMessages, okEnvelope, withKeel } from '@globalart/keel/testing';
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
 import { NEVER, concat, from, of } from 'rxjs';
 import en from '../../../../../products/kube/crates/kube-clusters/i18n/en.json';
+import screen from '../../../../../products/kube/i18n/en.json';
 import { BESIDE } from '../shared/beside-story.fixtures';
-import { OBJECT_DELETE_PREVIEW, OBJECT_GET, OBJECT_YAML, type ObjectPage } from './object';
+import {
+  OBJECT_DELETE_PREVIEW,
+  OBJECT_GET,
+  OBJECT_YAML,
+  POD_TERMINAL,
+  type ObjectPage,
+} from './object';
 import { KubeObjectComponent, type ObjectTab } from './object.component';
 import {
   ABSENT,
@@ -41,6 +48,7 @@ import {
   SERVICE,
   SERVICE_OF_MANY_PORTS,
   SILENT,
+  TERMINAL_OFF,
   UNTOLD,
 } from './object.fixtures';
 
@@ -52,7 +60,47 @@ const meta: Meta<KubeObjectComponent> = {
 export default meta;
 type Story = StoryObj<KubeObjectComponent>;
 
-const TAB_ORDER: readonly ObjectTab[] = ['overview', 'yaml', 'events', 'logs'];
+const TAB_ORDER: readonly ObjectTab[] = ['overview', 'yaml', 'events', 'logs', 'terminal'];
+
+const TICKET = {
+  ticket: 'ab'.repeat(32),
+  path: '/api/v1/pipe',
+  expiresAt: '2026-12-25T10:00:30.000Z',
+};
+const OUTPUT = ['/app $ ls', 'dist  node_modules  package.json', '/app $ '].join('\r\n');
+const LAST_LINE = '\r\nThe shell ended with code 0.\r\n';
+const ANSWER_AFTER_MS = 100;
+
+class StorySocket extends EventTarget {
+  binaryType = 'blob';
+
+  constructor(private readonly ended: boolean) {
+    super();
+    setTimeout(() => this.play(), ANSWER_AFTER_MS);
+  }
+
+  send(): void {
+    return;
+  }
+
+  close(): void {
+    return;
+  }
+
+  private play(): void {
+    this.dispatchEvent(new Event('open'));
+    this.say(OUTPUT);
+    if (this.ended) {
+      this.say(LAST_LINE);
+      this.dispatchEvent(new CloseEvent('close', { code: 1000 }));
+    }
+  }
+
+  private say(text: string): void {
+    const data = new TextEncoder().encode(text).buffer;
+    this.dispatchEvent(new MessageEvent('message', { data }));
+  }
+}
 
 async function found(root: HTMLElement, selector: string): Promise<HTMLElement[]> {
   for (let round = 0; round < 100; round++) {
@@ -75,7 +123,7 @@ function shown(
     [OBJECT_YAML]: okEnvelope(OPENED_OBJECT),
     ...more,
   };
-  const given = { messages: en, calls };
+  const given = { messages: mergeMessages(en, screen), calls };
   const client = (): KeelClient => {
     const mock = keelStoryClient(given);
     mock.descriptors = () => of(OBJECT_FUNCTIONS);
@@ -89,7 +137,10 @@ function shown(
           { provide: KeelClient, useFactory: client },
           {
             provide: KEEL_VIEW_CONTEXT,
-            useValue: { params: { id: page.object, cluster: page.cluster.id } },
+            useValue: {
+              params: { id: page.object, cluster: page.cluster.id },
+              principal: { login: 'anna' },
+            },
           },
         ],
       }),
@@ -190,3 +241,26 @@ export const RefusedSecretsOff: Story = shown(SECRETS_OFF);
 export const RefusedAbsent: Story = shown(ABSENT);
 
 export const RefusedSilent: Story = shown(SILENT);
+
+function session(ended: boolean): Story {
+  const story = shown(POD, 'terminal', { [POD_TERMINAL]: okEnvelope(TICKET) });
+  const dial = (): WebSocket => new StorySocket(ended) as unknown as WebSocket;
+  return {
+    decorators: [
+      ...[story.decorators ?? []].flat(),
+      applicationConfig({ providers: [{ provide: KEEL_WEB_SOCKET, useValue: dial }] }),
+    ],
+    play: async (context) => {
+      await story.play?.(context);
+      (await found(context.canvasElement, 'button.open-terminal'))[0]?.click();
+    },
+  };
+}
+
+export const Terminal: Story = shown(POD, 'terminal');
+
+export const TerminalOpen: Story = session(false);
+
+export const TerminalEnded: Story = session(true);
+
+export const TerminalSwitchedOff: Story = shown(TERMINAL_OFF, 'terminal');

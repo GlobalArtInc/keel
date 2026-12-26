@@ -1,7 +1,13 @@
 import { signal } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
-import { KeelClient, KeelEvents, KeelRestart } from '@globalart/keel/client';
+import {
+  KEEL_READY_PROBE,
+  KEEL_WEB_SOCKET,
+  KeelClient,
+  KeelEvents,
+  KeelRestart,
+} from '@globalart/keel/client';
 import type { Envelope, Event as KeelEvent } from '@globalart/keel/meta';
 import {
   KEEL_VIEW_CONTEXT,
@@ -10,6 +16,7 @@ import {
   KeelNavigation,
   KeelTasks,
 } from '@globalart/keel/renderer';
+import { KEEL_TERMINAL_ENGINE } from '@globalart/keel/terminal';
 import { KeelMockClient, errorEnvelope } from '@globalart/keel/testing';
 import {
   PhxConfirmService,
@@ -27,6 +34,8 @@ import {
   OBJECT_YAML_APPLY,
   OBJECT_YAML_CHECK,
   POD_LOG,
+  POD_TERMINAL,
+  TERMINAL_OFF_REASON,
   listOf,
   type ObjectPage,
   type Opening,
@@ -59,6 +68,7 @@ import {
   SECRETS_OFF,
   SERVICE,
   SILENT,
+  TERMINAL_OFF,
   UNTOLD,
 } from './object/object.fixtures';
 import { FakeAside } from './shared/beside.fixtures';
@@ -66,6 +76,33 @@ import { RECONNECT_MIN_MS } from './workload/follow-log';
 import { KubeYamlStore } from './workload/yaml.store';
 
 const LOGS_TAB = 3;
+const POD_OF_ONE_CONTAINER_WITHOUT_TERMINAL: ObjectPage = {
+  ...POD_OF_ONE_CONTAINER,
+  actions: { ...POD_OF_ONE_CONTAINER.actions, terminal: undefined },
+};
+const TERMINAL_TAB = 4;
+const TICKET = {
+  ticket: 'ab'.repeat(32),
+  path: '/api/v1/pipe',
+  expiresAt: '2026-12-25T10:00:30.000Z',
+};
+
+class FakeSocket extends EventTarget {
+  binaryType = 'blob';
+  readonly closedWith: (number | undefined)[] = [];
+
+  send(): void {
+    return;
+  }
+
+  close(code?: number): void {
+    this.closedWith.push(code);
+  }
+
+  accept(): void {
+    this.dispatchEvent(new Event('open'));
+  }
+}
 
 function ok(data: unknown): Envelope {
   return { ok: true, data, meta: { requestId: 'req-kube' } };
@@ -82,7 +119,7 @@ async function render(
   page: ObjectPage,
   answers: Record<string, Envelope | Envelope[]> = {},
   url = '/',
-  home: { canLeave: boolean } | null = null,
+  home: { canLeave: boolean; confirmDiscard?: () => Promise<boolean> } | null = null,
   cluster = page.cluster.id,
   aside: FakeAside | null = null,
   descriptors = OBJECT_FUNCTIONS,
@@ -96,11 +133,22 @@ async function render(
   const replace = jest.fn();
   const agree = jest.fn();
   const retitle = jest.fn();
+  const dialled: FakeSocket[] = [];
   TestBed.configureTestingModule({
     imports: [KubeObjectComponent],
     providers: [
       providePhoenixIcons(),
       provideRouter([]),
+      { provide: KEEL_TERMINAL_ENGINE, useValue: () => new Promise<never>(() => undefined) },
+      { provide: KEEL_READY_PROBE, useValue: () => Promise.resolve(true) },
+      {
+        provide: KEEL_WEB_SOCKET,
+        useValue: () => {
+          const socket = new FakeSocket();
+          dialled.push(socket);
+          return socket as unknown as WebSocket;
+        },
+      },
       { provide: KeelClient, useValue: client },
       { provide: KeelEvents, useValue: { dataInvalidate$: new Subject<KeelEvent>() } },
       { provide: KeelRestart, useValue: { expect: jest.fn() } },
@@ -123,6 +171,7 @@ async function render(
                 retitle,
                 refreshes: new Subject<void>(),
                 canLeave: () => home.canLeave,
+                confirmDiscard: home.confirmDiscard,
                 agree,
               },
             },
@@ -155,6 +204,7 @@ async function render(
   };
   return {
     client,
+    dialled,
     screens,
     leave,
     replace,
@@ -191,7 +241,7 @@ describe('the page of an object', () => {
     expect(sections()).toEqual(['containers', 'conditions', 'events', 'facts', 'labels']);
     expect(find('button.leading')).not.toBeNull();
     expect(text('[data-row="checkout"]')).toContain('kube.object.view.container.startsAgain');
-    expect(element.querySelectorAll('[role="tab"]')).toHaveLength(4);
+    expect(element.querySelectorAll('[role="tab"]')).toHaveLength(5);
     expect(find('button.edit-yaml')).toBeNull();
     expect(find('.no-actions')).toBeNull();
 
@@ -948,5 +998,72 @@ describe('the page of an object', () => {
     await render(page, {}, '/', null, undefined, aside);
 
     expect(about).toHaveBeenLastCalledWith(page.name, kind);
+  });
+
+  it('offers no terminal where the server does not speak of one', async () => {
+    const { element } = await render(POD_OF_ONE_CONTAINER_WITHOUT_TERMINAL);
+
+    expect(element.querySelectorAll('[role="tab"]')).toHaveLength(4);
+  });
+
+  it('opens a terminal only by the button and keeps it across the tabs of the pod', async () => {
+    const answers = { [POD_TERMINAL]: ok(TICKET) };
+    const { client, dialled, fixture, find, screen, openTab } = await render(POD, answers);
+    await openTab(TERMINAL_TAB);
+    expect(client.callsOf(POD_TERMINAL)).toHaveLength(0);
+    expect(screen.unsaved()).toBe(false);
+
+    find<HTMLButtonElement>('button.open-terminal')?.click();
+    await settle(fixture);
+    dialled[0].accept();
+    await settle(fixture);
+
+    expect(client.callsOf(POD_TERMINAL).map((call) => call.params)).toEqual([
+      { id: POD.object, container: 'checkout', shell: 'auto', columns: 80, rows: 24 },
+    ]);
+    const terminal = find('keel-terminal');
+    await openTab(0);
+    expect(screen.unsaved()).toBe(true);
+    await openTab(TERMINAL_TAB);
+    expect(find('keel-terminal')).toBe(terminal);
+    expect(dialled[0].closedWith).toEqual([]);
+
+    fixture.destroy();
+    expect(dialled[0].closedWith).toEqual([1000]);
+  });
+
+  it('asks before the header leaves a page with an open terminal', async () => {
+    const confirmDiscard = jest.fn().mockResolvedValue(false);
+    const home = { canLeave: true, confirmDiscard };
+    const answers = { [POD_TERMINAL]: ok(TICKET) };
+    const { dialled, fixture, find, leave, openTab } = await render(POD, answers, '/', home);
+    await openTab(TERMINAL_TAB);
+    find<HTMLButtonElement>('button.open-terminal')?.click();
+    await settle(fixture);
+    dialled[0].accept();
+    await settle(fixture);
+
+    find<HTMLButtonElement>('button.leading')?.click();
+    await settle(fixture);
+    expect(confirmDiscard).toHaveBeenCalledTimes(1);
+    expect(leave).not.toHaveBeenCalled();
+
+    confirmDiscard.mockResolvedValue(true);
+    find<HTMLButtonElement>('button.leading')?.click();
+    await settle(fixture);
+    expect(leave).toHaveBeenCalledTimes(1);
+  });
+
+  it('says why no terminal opens and leads to the settings of the cluster', async () => {
+    const { find, text, screens, openTab } = await render(TERMINAL_OFF);
+    await openTab(TERMINAL_TAB);
+
+    expect(text('.refused')).toBe(TERMINAL_OFF_REASON);
+    expect(find('button.open-terminal')).toBeNull();
+    find<HTMLButtonElement>('keel-kube-pod-terminal button.edit-cluster')?.click();
+    expect(screens).toHaveBeenCalledWith({
+      screen: 'kube.cluster.edit',
+      params: { id: TERMINAL_OFF.cluster.id },
+    });
   });
 });

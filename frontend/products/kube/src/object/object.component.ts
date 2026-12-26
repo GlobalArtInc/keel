@@ -66,6 +66,7 @@ import {
   OBJECT_GET,
   OBJECT_KEYS,
   OBJECT_MASKS,
+  TERMINAL_KEYS,
   elsewhere,
   listOf,
   objectPick,
@@ -76,8 +77,9 @@ import {
   type Opening,
 } from './object';
 import { KubeObjectOverviewComponent } from './overview.component';
+import { KubePodTerminalComponent } from './terminal.component';
 
-export type ObjectTab = 'overview' | 'yaml' | 'events' | 'logs';
+export type ObjectTab = 'overview' | 'yaml' | 'events' | 'logs' | 'terminal';
 
 const BROKEN_KEYS: readonly string[] = [LOST_ERROR, 'keel.error.unavailable'];
 
@@ -92,6 +94,7 @@ const TABS: readonly TabEntry[] = [
   { id: 'yaml', label: YAML_KEYS.tab, icon: 'file-code' },
   { id: 'events', label: KEYS.events, icon: 'list-checks' },
   { id: 'logs', label: KEYS.tabLogs, icon: 'history' },
+  { id: 'terminal', label: TERMINAL_KEYS.tab, icon: 'terminal' },
 ];
 
 function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
@@ -111,6 +114,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
     KubeNoticesComponent,
     KubeObjectOverviewComponent,
     KubePendingComponent,
+    KubePodTerminalComponent,
     KubeRefusalComponent,
     KubeYamlComponent,
     PhxBannerComponent,
@@ -153,7 +157,24 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
         <phx-tab-group [selectedIndex]="tabIndex()" (selectedIndexChange)="selectTab($event)">
           @for (entry of tabs(); track entry.id) {
             <phx-tab [label]="t(entry.label)" [icon]="entry.icon">
-              @if (current() === entry.id) {
+              @if (entry.id === 'terminal') {
+                @if (terminalVisited()) {
+                  <div class="page">
+                    @if (current() === 'terminal') {
+                      <ng-container *ngTemplateOutlet="head" />
+                    }
+                    @if (page.actions.terminal; as offer) {
+                      <keel-kube-pod-terminal
+                        [pod]="podId"
+                        [containers]="page.containers"
+                        [offer]="offer"
+                        [editable]="screens().has(editScreen)"
+                        (edited)="editCluster(page.cluster.id)"
+                      />
+                    }
+                  </div>
+                }
+              } @else if (current() === entry.id) {
                 <ng-container *ngTemplateOutlet="content" />
               }
             </phx-tab>
@@ -274,24 +295,30 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
       }
     </ng-template>
 
+    <ng-template #head>
+      @if (page(); as page) {
+        @if (aside === null) {
+          <ng-container *ngTemplateOutlet="header" />
+        }
+
+        <keel-kube-notices
+          [lost]="lost()"
+          [stale]="reader.failure()"
+          [failed]="failed()"
+          (retried)="load()"
+        />
+        @if (managedText(); as text) {
+          @if (current() !== 'yaml' || !page.actions.edit.allowed) {
+            <phx-banner class="managed" status="warning">{{ text }}</phx-banner>
+          }
+        }
+      }
+    </ng-template>
+
     <ng-template #content>
       @if (page(); as page) {
         <div class="page">
-          @if (aside === null) {
-            <ng-container *ngTemplateOutlet="header" />
-          }
-
-          <keel-kube-notices
-            [lost]="lost()"
-            [stale]="reader.failure()"
-            [failed]="failed()"
-            (retried)="load()"
-          />
-          @if (managedText(); as text) {
-            @if (current() !== 'yaml' || !page.actions.edit.allowed) {
-              <phx-banner class="managed" status="warning">{{ text }}</phx-banner>
-            }
-          }
+          <ng-container *ngTemplateOutlet="head" />
 
           @switch (current()) {
             @case ('overview') {
@@ -388,12 +415,16 @@ export class KubeObjectComponent {
   private readonly pick = objectPick(injectKeelViewContext().params);
   protected readonly aside = injectAside();
   private readonly group = viewChild(PhxTabGroupComponent);
+  private readonly terminal = viewChild(KubePodTerminalComponent);
   protected readonly yaml = inject(KubeYamlStore);
 
   protected readonly reader = new Reader<ObjectPage>(() =>
     this.client.call<ObjectPage>(OBJECT_GET, this.pick),
   );
-  readonly page = keptPage(this.reader.data, () => this.unsaved());
+  readonly page = keptPage(
+    this.reader.data,
+    () => this.unsaved() || this.terminal()?.used() === true,
+  );
   readonly tab = signal<string>(this.route.snapshot.fragment ?? 'overview');
   private readonly functions = signal<ReadonlyMap<string, Descriptor>>(new Map());
   readonly screens = computed<ReadonlySet<string>>(() => new Set(this.functions().keys()));
@@ -411,21 +442,27 @@ export class KubeObjectComponent {
   protected readonly editScreen = CLUSTER_EDIT;
   protected readonly deleteLabel = 'kube.object.action.delete';
   protected readonly logSource = podLog(this.pick.id);
+  protected readonly podId = this.pick.id;
 
   private readonly translate = (key: string, params?: Record<string, unknown>): string =>
     this.i18n.t(key, params);
 
-  protected readonly tabs = computed(() =>
-    this.page()?.actions.logs.reason === KIND_REASON
-      ? TABS.filter((entry) => entry.id !== 'logs')
-      : TABS,
-  );
+  protected readonly tabs = computed(() => {
+    const page = this.page();
+    const logs = page?.actions.logs.reason !== KIND_REASON;
+    const terminal = page?.kind === 'Pod' && page.actions.terminal !== undefined;
+    return TABS.filter(({ id }) => (id !== 'logs' || logs) && (id !== 'terminal' || terminal));
+  });
   protected readonly current = computed<ObjectTab>(
     () => this.tabs().find((entry) => entry.id === this.tab())?.id ?? 'overview',
   );
   protected readonly tabIndex = computed(() =>
     this.tabs().findIndex((entry) => entry.id === this.current()),
   );
+  protected readonly terminalVisited = linkedSignal<ObjectTab, boolean>({
+    source: () => this.current(),
+    computation: (tab, previous) => tab === 'terminal' || previous?.value === true,
+  });
   protected readonly lost = lostRefusal(this.page, this.reader.data);
   protected readonly place = computed(() => {
     const page = this.page();
@@ -589,7 +626,7 @@ export class KubeObjectComponent {
       return;
     }
     if (this.current() === 'yaml' && !this.yaml.applying()) {
-      if (this.unsaved()) {
+      if (this.yaml.unsaved()) {
         this.group()?.selectedIndex.set(this.tabIndex());
         if (!(await this.yaml.mayLeave())) {
           return;
@@ -660,13 +697,17 @@ export class KubeObjectComponent {
   }
 
   unsaved(): boolean {
-    return this.yaml.unsaved();
+    return this.yaml.unsaved() || this.terminal()?.live() === true;
   }
 
   async leave(): Promise<void> {
-    if (!this.unsaved() || (await this.yaml.mayLeave())) {
-      this.navigation.leave();
+    if (this.yaml.unsaved() && !(await this.yaml.mayLeave())) {
+      return;
     }
+    if (this.terminal()?.live() && !(await (this.workspace?.confirmDiscard?.() ?? true))) {
+      return;
+    }
+    this.navigation.leave();
   }
 
   holdUnload(event: Event): void {
@@ -682,6 +723,7 @@ export class KubeObjectComponent {
   private depart(page: ObjectPage): void {
     this.reader.close();
     this.yaml.forget();
+    this.terminal()?.close();
     const list = listOf(page.object);
     const beside = this.aside !== null;
     if (beside || list === null || this.workspace === null || this.workspace.canLeave()) {
