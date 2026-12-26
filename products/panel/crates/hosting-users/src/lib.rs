@@ -12,6 +12,7 @@ mod host;
 mod lifecycle;
 mod limit;
 mod lookup;
+mod making;
 mod naming;
 mod password;
 mod provision;
@@ -29,6 +30,7 @@ use asked::Asked;
 use config::{HostingConfig, SECTION};
 use form::Offered;
 use lookup::Lookup;
+use making::Making;
 use naming::Policy;
 use rows::Figures;
 
@@ -68,6 +70,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .provide::<dyn HostingUsers>(Arc::new(Lookup))
         .provide::<dyn HostNaming>(policy)
         .provide::<dyn HostingHomes>(homes)
+        .provide::<Making>(Arc::new(Making::default()))
         .function(functions::list(figures))
         .function(functions::get())
         .function(functions::create())
@@ -149,6 +152,7 @@ fn init(r: &mut Registrar) -> Result<()> {
             started.attach(ctx.require::<dyn HostExecutor>()?);
             ctx.spawn(started.follow());
             Ok(())
-        });
+        })
+        .ready(lifecycle::unfinished);
     Ok(())
 }

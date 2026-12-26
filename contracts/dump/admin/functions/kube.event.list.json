@@ -197,6 +197,7 @@
   "ui": {
     "title": "kube.event.list.title",
     "search": [
+      "status",
       "reason",
       "object",
       "namespace",
@@ -295,6 +296,13 @@
       "kube.object.*",
       "kube.workload.*",
       "kube.cluster.*"
-    ]
+    ],
+    "detail": {
+      "screen": "kube.object.get",
+      "params": {
+        "id": "$target",
+        "cluster": "$screen.params.cluster"
+      }
+    }
   }
 }

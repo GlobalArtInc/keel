@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { TestBed, fakeAsync, tick, type ComponentFixture } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { KeelClient, KeelEvents, KeelI18n, type CallOptions } from '@globalart/keel/client';
 import type {
   CallError,
@@ -10,7 +10,7 @@ import type {
   Event as KeelEvent,
   Messages,
 } from '@globalart/keel/meta';
-import { KEEL_VIEW_CONTEXT, KeelNavigation } from '@globalart/keel/renderer';
+import { KEEL_VIEW_CONTEXT, KeelAside, KeelNavigation } from '@globalart/keel/renderer';
 import { KeelMockClient } from '@globalart/keel/testing';
 import { PhxConfirmService, PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
 import { Observable, Subject, throwError } from 'rxjs';
@@ -24,6 +24,7 @@ import {
   WORKLOAD_SCALE,
   type WorkloadPage,
 } from './workload/workload';
+import { FakeAside } from './shared/beside.fixtures';
 import { RECONNECT_MIN_MS } from './workload/follow-log';
 import { KubeWorkloadComponent } from './workload/workload.component';
 import {
@@ -35,6 +36,7 @@ import {
   SILENT,
   TROUBLED,
 } from './workload/workload.fixtures';
+import { WORKLOAD_YAML } from './workload/yaml';
 
 const EN = resolve(__dirname, '../../../../products/kube/crates/kube-clusters/i18n/en.json');
 
@@ -81,9 +83,13 @@ interface Setup {
   answers?: Record<string, Envelope | Envelope[]>;
   descriptors?: Descriptor[];
   messages?: Messages;
+  aside?: FakeAside;
 }
 
-function setUp(page: WorkloadPage, { answers = {}, descriptors = [], messages = {} }: Setup = {}) {
+function setUp(
+  page: WorkloadPage,
+  { answers = {}, descriptors = [], messages = {}, aside }: Setup = {},
+) {
   const client = new HeldClient({
     answers: { [WORKLOAD_GET]: ok(page), ...answers },
     descriptors,
@@ -99,6 +105,7 @@ function setUp(page: WorkloadPage, { answers = {}, descriptors = [], messages = 
       { provide: KeelEvents, useValue: { dataInvalidate$: events } },
       { provide: KeelNavigation, useValue: { leave: jest.fn() } },
       { provide: KEEL_VIEW_CONTEXT, useValue: { params: { id: page.id } } },
+      ...(aside === undefined ? [] : [{ provide: KeelAside, useValue: aside }]),
     ],
   });
   const confirm = jest.spyOn(TestBed.inject(PhxConfirmService), 'confirm').mockResolvedValue(true);
@@ -132,6 +139,87 @@ describe('the page of a workload', () => {
     TestBed.resetTestingModule();
     jest.useRealTimers();
     jest.restoreAllMocks();
+  });
+
+  async function beside(page: WorkloadPage, url: string, aside = new FakeAside()) {
+    setUp(page, { aside, answers: { [WORKLOAD_YAML]: ok({ text: '', version: '1' }) } });
+    await TestBed.inject(Router).navigateByUrl(url);
+    return open(TestBed.createComponent(KubeWorkloadComponent));
+  }
+
+  it('keeps its tab in the address beside a list and asks for room to edit', async () => {
+    const aside = new FakeAside();
+    const widen = jest.spyOn(aside, 'widen');
+    const { fixture, find, screen } = await beside(HEALTHY, '/#logs', aside);
+    const router = TestBed.inject(Router);
+
+    expect(screen.tab()).toBe('logs');
+    expect(find('button.leading')).toBeNull();
+    await screen.selectTab(0);
+    await settle(fixture);
+    expect(router.url).toBe('/');
+
+    find<HTMLButtonElement>('button.edit-yaml')?.click();
+    await settle(fixture);
+
+    expect(widen).toHaveBeenCalledTimes(1);
+    expect(router.url).toBe('/#yaml');
+  });
+
+  it('opens the overview where the address names a YAML tab it may not have', async () => {
+    const closed = { ...HEALTHY, actions: [], actionsReason: 'kube.workload.error.view_only' };
+    const { screen } = await beside(closed, '/#yaml');
+
+    expect(screen.tab()).toBe('overview');
+  });
+
+  it('reads the tab from the address on the full page and keeps it there', async () => {
+    setUp(HEALTHY);
+    await TestBed.inject(Router).navigateByUrl('/#logs');
+    const { fixture, screen } = await open(TestBed.createComponent(KubeWorkloadComponent));
+
+    expect(screen.tab()).toBe('logs');
+    await screen.selectTab(0);
+    await settle(fixture);
+    expect(TestBed.inject(Router).url).toBe('/');
+  });
+
+  it.each([
+    [
+      ok({ ...HEALTHY, live: false, reason: 'kube.workload.error.namespace', pods: [] }),
+      'kube.workload.error.namespace',
+    ],
+    [
+      failed({ code: 'forbidden', key: 'kube.object.refusal.left_out.text' }),
+      'kube.object.refusal.left_out.text',
+    ],
+  ])('leaves only the reason once the namespace is withdrawn: %#', async (answer, reason) => {
+    const { fixture, element, find, screen } = await render(HEALTHY, {
+      answers: { [WORKLOAD_GET]: [ok(HEALTHY), answer] },
+    });
+
+    for (let read = 0; read < 2; read++) {
+      screen.load();
+      await settle(fixture);
+
+      expect(screen.page()).toBeNull();
+      expect(find('phx-page-header')).toBeNull();
+      expect(element.textContent).toContain(reason);
+    }
+  });
+
+  it('keeps what it read when the next read does not arrive', async () => {
+    const { fixture, find, screen } = await render(HEALTHY, {
+      answers: {
+        [WORKLOAD_GET]: [ok(HEALTHY), failed({ code: 'unavailable', key: 'keel.error.offline' })],
+      },
+    });
+
+    screen.load();
+    await settle(fixture);
+
+    expect(screen.page()?.name).toBe(HEALTHY.name);
+    expect(find('.stale')).not.toBeNull();
   });
 
   it('draws only the actions the server offers and says why there are none', async () => {

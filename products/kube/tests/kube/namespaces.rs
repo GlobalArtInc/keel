@@ -2,7 +2,7 @@ use keel::prelude::*;
 use keel_testkit::{Who, tokio};
 
 use crate::fake::{Answer, Fake, Seen};
-use crate::objects::{list, row, rows, table, words};
+use crate::objects::{list, row, rows, searched, table, words};
 use crate::support::{PRODUCTION, attach, data, execute, seeded};
 
 const NAMESPACES: &str = "kube.namespace.list";
@@ -57,6 +57,10 @@ async fn namespaces_show_their_state_and_workloads_and_the_system_ones_too() {
         ]),
         "the cluster was never polled"
     );
+    for (lang, search) in [("en", "being deleted"), ("ru", "Terminating")] {
+        let found = searched(&harness, lang, NAMESPACES, search).await;
+        assert_eq!(found, ["bank"], "{lang} {search}");
+    }
 
     execute(&harness, "UPDATE kube_cluster SET seen_at = now()").await;
     let unread = shown().await;

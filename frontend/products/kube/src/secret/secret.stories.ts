@@ -5,6 +5,7 @@ import { errorEnvelope, keelStoryClient, okEnvelope, withKeel } from '@globalart
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
 import { of } from 'rxjs';
 import en from '../../../../../products/kube/crates/kube-clusters/i18n/en.json';
+import { BESIDE } from '../shared/beside-story.fixtures';
 import { KubeSecretPageComponent } from './page.component';
 import { SECRET_GET, SECRET_REVEAL, type SecretPage } from './secret';
 import {
@@ -70,6 +71,10 @@ function revealing(answer: Envelope): Story {
 }
 
 export const Full: Story = shown(SECRET);
+
+export const BesideList: Story = {
+  decorators: [...[shown(SECRET).decorators ?? []].flat(), ...BESIDE],
+};
 
 export const ShownValue: Story = revealing(okEnvelope(REVEALED));
 

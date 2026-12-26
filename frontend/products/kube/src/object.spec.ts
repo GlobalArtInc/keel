@@ -6,6 +6,7 @@ import type { Envelope, Event as KeelEvent } from '@globalart/keel/meta';
 import {
   KEEL_VIEW_CONTEXT,
   KEEL_WORKSPACE,
+  KeelAside,
   KeelNavigation,
   KeelTasks,
 } from '@globalart/keel/renderer';
@@ -58,6 +59,7 @@ import {
   SILENT,
   UNTOLD,
 } from './object/object.fixtures';
+import { FakeAside } from './shared/beside.fixtures';
 import { RECONNECT_MIN_MS } from './workload/follow-log';
 import { KubeYamlStore } from './workload/yaml.store';
 
@@ -80,6 +82,7 @@ async function render(
   url = '/',
   home: { canLeave: boolean } | null = null,
   cluster = page.cluster.id,
+  aside: FakeAside | null = null,
   descriptors = OBJECT_FUNCTIONS,
 ) {
   const client = new KeelMockClient({
@@ -88,6 +91,9 @@ async function render(
   });
   const screens = jest.fn();
   const leave = jest.fn();
+  const replace = jest.fn();
+  const agree = jest.fn();
+  const retitle = jest.fn();
   TestBed.configureTestingModule({
     imports: [KubeObjectComponent],
     providers: [
@@ -101,6 +107,7 @@ async function render(
         provide: KeelNavigation,
         useValue: {
           leave,
+          replace,
           screen: screens,
           url: ({ screen, params }: Opening) => `/?to=${screen}&cluster=${params['cluster']}`,
         },
@@ -110,9 +117,15 @@ async function render(
         : [
             {
               provide: KEEL_WORKSPACE,
-              useValue: { refreshes: new Subject<void>(), canLeave: () => home.canLeave },
+              useValue: {
+                retitle,
+                refreshes: new Subject<void>(),
+                canLeave: () => home.canLeave,
+                agree,
+              },
             },
           ]),
+      ...(aside === null ? [] : [{ provide: KeelAside, useValue: aside }]),
       {
         provide: KEEL_VIEW_CONTEXT,
         useValue: { params: { id: page.object, cluster } },
@@ -138,7 +151,21 @@ async function render(
     await screen.selectTab(index);
     await settle(fixture);
   };
-  return { client, screens, leave, fixture, element, screen, find, text, sections, openTab };
+  return {
+    client,
+    screens,
+    leave,
+    replace,
+    retitle,
+    agree,
+    fixture,
+    element,
+    screen,
+    find,
+    text,
+    sections,
+    openTab,
+  };
 }
 
 describe('the page of an object', () => {
@@ -159,7 +186,8 @@ describe('the page of an object', () => {
     expect(text('.place')).toBe('production · shop · Pod');
     expect(text('.ready')).toBe('kube.pod.status.crashing');
     expect(find('.managed')).not.toBeNull();
-    expect(sections()).toEqual(['containers', 'conditions', 'facts', 'labels']);
+    expect(sections()).toEqual(['containers', 'conditions', 'events', 'facts', 'labels']);
+    expect(find('button.leading')).not.toBeNull();
     expect(text('[data-row="checkout"]')).toContain('CrashLoopBackOff');
     expect(element.querySelectorAll('[role="tab"]')).toHaveLength(4);
     expect(find('button.edit-yaml')).toBeNull();
@@ -307,7 +335,8 @@ describe('the page of an object', () => {
 
   it('offers no way to the settings of the cluster to a person who may not change them', async () => {
     const descriptors = OBJECT_FUNCTIONS.filter((entry) => entry.name !== 'kube.cluster.edit');
-    const viewed = (page: ObjectPage) => render(page, {}, '/', null, page.cluster.id, descriptors);
+    const viewed = (page: ObjectPage) =>
+      render(page, {}, '/', null, page.cluster.id, null, descriptors);
 
     const refused = await viewed(LEFT_OUT);
     expect(refused.find('.refusal')?.textContent).toContain(LEFT_OUT.refusal?.title);
@@ -478,10 +507,11 @@ describe('the page of an object', () => {
     outcome: Envelope,
     agreed = false,
     home: { canLeave: boolean } | null = null,
+    aside: FakeAside | null = null,
   ) {
     const preview = page.managed === null ? PREVIEW : MANAGED_PREVIEW;
     const answers = { [OBJECT_DELETE_PREVIEW]: ok(preview), [OBJECT_DELETE]: outcome };
-    const rendered = await render(page, answers, '/', home);
+    const rendered = await render(page, answers, '/', home, page.cluster.id, aside);
     answer(true, agreed);
     await rendered.screen.remove();
     await settle(rendered.fixture);
@@ -654,5 +684,138 @@ describe('the page of an object', () => {
       managed: false,
     });
     expect(find(shown)).not.toBeNull();
+  });
+
+  it('puts the four latest events of a pod on its overview and leads to the rest', async () => {
+    const events = [1, 2, 3, 4, 5].map((turn) => ({ ...POD.events[0], message: `event ${turn}` }));
+    const { element, find, text, fixture } = await render({ ...POD, events });
+    const rows = () => element.querySelectorAll('tbody tr');
+
+    expect(element.querySelectorAll('[data-section="events"] tbody tr')).toHaveLength(4);
+    expect(text('[data-section="events"] tbody tr')).toContain('kube.event.status.warning');
+    expect(text('.all-events')).toBe('kube.object.view.allEvents');
+    find<HTMLButtonElement>('.all-events')?.click();
+    await settle(fixture);
+
+    expect(TestBed.inject(Router).url).toBe('/#events');
+    expect(rows()).toHaveLength(5);
+  });
+
+  it('stands beside a list with no close button and leaves the tab of Keel its name', async () => {
+    const url = `/?id=${encodeURIComponent(CONFIG_MAP.object)}&cluster=${CONFIG_MAP.cluster.id}`;
+    const home = { canLeave: true };
+    const aside = new FakeAside();
+    const { find, text, retitle } = await render(CONFIG_MAP, {}, url, home, undefined, aside);
+
+    expect(find('button.leading')).toBeNull();
+    expect(text('h1')).toBe(CONFIG_MAP.name);
+    expect(retitle).not.toHaveBeenCalled();
+  });
+
+  it('asks the panel for room when the YAML is edited', async () => {
+    const aside = new FakeAside();
+    const widen = jest.spyOn(aside, 'widen');
+    const { find, fixture } = await render(CONFIG_MAP, {}, '/', null, undefined, aside);
+
+    find<HTMLButtonElement>('button.edit-yaml')?.click();
+    await settle(fixture);
+
+    expect(widen).toHaveBeenCalledTimes(1);
+    expect(TestBed.inject(Router).url).toBe('/#yaml');
+  });
+
+  it('replaces the step of the panel when another cluster was chosen', async () => {
+    const aside = new FakeAside();
+    const { replace } = await render(CONFIG_MAP, {}, '/', null, 'other', aside);
+
+    expect(replace).toHaveBeenCalledWith({
+      screen: 'kube.config_map.list',
+      params: { cluster: 'other' },
+    });
+    expect(TestBed.inject(Router).url).toBe('/');
+  });
+
+  it('goes a step back in the panel once the object is deleted', async () => {
+    const home = { canLeave: false };
+    const aside = new FakeAside();
+    const { leave, screens } = await remove(CONFIG_MAP, ended('deleted'), false, home, aside);
+
+    expect(leave).toHaveBeenCalledTimes(1);
+    expect(screens).not.toHaveBeenCalled();
+  });
+
+  it('closes the log together with the content of the panel', async () => {
+    const aside = new FakeAside();
+    const { client, fixture } = await render(POD, {}, '/#logs', null, undefined, aside);
+    expect(client.feed(POD_LOG).observed).toBe(true);
+
+    fixture.destroy();
+
+    expect(client.feed(POD_LOG).observed).toBe(false);
+  });
+
+  it('reads as one sheet beside a list, with the name above the tabs and no cards', async () => {
+    const aside = new FakeAside();
+    const { find, text, element } = await render(CONFIG_MAP, {}, '/', null, undefined, aside);
+    const header = find('phx-page-header');
+    const tabs = find('phx-tab-group');
+
+    expect(element.querySelectorAll('phx-page-header')).toHaveLength(1);
+    expect(header?.compareDocumentPosition(tabs as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(text('[data-section="keys"] h2')).toBe('kube.object.view.keys');
+    expect(find('phx-content-toggle')).toBeNull();
+    expect(text('button.delete')).toBe('');
+  });
+
+  it.each([
+    [POD, ['facts', 'containers', 'conditions', 'events', 'labels']],
+    [SERVICE, ['facts', 'ports', 'pods']],
+  ])('puts the facts first and the labels last beside a list: %#', async (page, order) => {
+    const aside = new FakeAside();
+    const { sections } = await render(page, {}, '/', null, undefined, aside);
+
+    expect(sections()).toEqual(order);
+  });
+
+  it('agrees to leave a tab while a change is on its way', async () => {
+    const { client, fixture, openTab, agree } = await render(
+      CONFIG_MAP,
+      { [OBJECT_YAML_CHECK]: ok(CHECKED_OBJECT) },
+      '/',
+      { canLeave: true },
+    );
+    await openTab(1);
+    const store = fixture.debugElement.injector.get(KubeYamlStore);
+    store.editor.setValue('# edited\n');
+    await settle(fixture);
+    await store.check();
+    await settle(fixture);
+    const call = client.call.bind(client);
+    jest
+      .spyOn(client, 'call')
+      .mockImplementation((func, params, options) =>
+        func === OBJECT_YAML_APPLY ? new Subject<Envelope>() : call(func, params, options),
+      );
+    void store.apply(false);
+    await settle(fixture);
+    const navigate = jest.spyOn(TestBed.inject(Router), 'navigate');
+    expect(agree).not.toHaveBeenCalled();
+
+    await openTab(0);
+
+    expect(agree).toHaveBeenCalledTimes(1);
+    expect(agree.mock.invocationCallOrder[0]).toBeLessThan(navigate.mock.invocationCallOrder[0]);
+  });
+
+  it.each([
+    [CONFIG_MAP, 'kube.object.view.kindIn'],
+    [NODE, 'Node'],
+  ])('tells the head of the panel what stands in it: %#', async (page, kind) => {
+    const aside = new FakeAside();
+    const about = jest.spyOn(aside, 'about');
+
+    await render(page, {}, '/', null, undefined, aside);
+
+    expect(about).toHaveBeenLastCalledWith(page.name, kind);
   });
 });
