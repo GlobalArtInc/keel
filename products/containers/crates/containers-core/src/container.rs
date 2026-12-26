@@ -7,6 +7,7 @@ use keel::sdk::system::Texts;
 use crate::actions::{REMOVE, RESTART, REVERT, START, STOP, UPDATE};
 use crate::api::Projects;
 use crate::busy::{Busy, of_container};
+use crate::create::CREATE;
 use crate::entity::{Reasons, container};
 use crate::offers::{self, Offers};
 use crate::text::{notes, on_row, removing, say};
@@ -178,6 +179,11 @@ pub(crate) fn list() -> FunctionDef {
                     .sortable(),
             )
             .column(Column::new("updateTag", ColumnType::Tag).sortable())
+            .action(
+                Action::new("create", ActionRole::New)
+                    .screen(CREATE)
+                    .icon("plus"),
+            )
             .action(on_row("start", START, "play", "!canStart"))
             .action(on_row("stop", STOP, "power", "!canStop").confirm())
             .action(on_row("restart", RESTART, "rotate-cw", "!canRestart").confirm())
@@ -188,7 +194,7 @@ pub(crate) fn list() -> FunctionDef {
                     .confirm_with(removing("name", false)),
             )
             .row_actions(["restart", "start", "stop", "update", "revert", "remove"])
-            .empty("containers.container.empty", None)
+            .empty("containers.container.empty", Some("create"))
             .invalidate_on(["containers.container.*"]))
         .default_sort("name", SortDir::Asc)
         .source(Containers)

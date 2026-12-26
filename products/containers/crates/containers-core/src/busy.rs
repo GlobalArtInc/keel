@@ -28,6 +28,10 @@ pub(crate) fn container_in(row: &operation::Model) -> Option<&str> {
     row.object.as_deref()?.strip_prefix(CONTAINER)
 }
 
+pub(crate) fn of_new(name: &str) -> String {
+    format!("new-container:{name}")
+}
+
 pub(crate) fn of_image(id: &str) -> String {
     format!("image:{id}")
 }
@@ -98,6 +102,7 @@ pub(crate) async fn freed(
             id: Set(row.id),
             state: Set(state.as_str().to_owned()),
             updated_at: Set(now),
+            values_sealed: Set(None),
             ..Default::default()
         }
         .update(tx)

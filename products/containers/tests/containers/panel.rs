@@ -22,7 +22,8 @@ const PULL: &str = "containers.image.pull";
 const STATE: &str = "containers.update.state";
 const NGINX: &str = "docker.io/library/nginx:1.29";
 const CLOSED: &str = "SELECT concat_ws('|', principal_login, after->>'function', after->>'name', after->>'server', after->>'outcome') FROM audit_call WHERE function = 'containers.container.operation.close'";
-const ACTIONS: [&str; 13] = [
+const ACTIONS: [&str; 14] = [
+    "containers.container.create",
     "containers.container.start",
     "containers.container.stop",
     "containers.container.restart",
@@ -40,6 +41,7 @@ const ACTIONS: [&str; 13] = [
 
 fn wanted(function: &str) -> Value {
     match function {
+        "containers.container.create" => json!({ "image": "nginx", "name": "fresh" }),
         "containers.image.pull" => json!({ "reference": "nginx" }),
         "containers.volume.create" | "containers.network.create" => json!({ "name": "fresh" }),
         _ => json!({ "id": "one" }),

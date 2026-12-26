@@ -88,6 +88,7 @@ pub(crate) mod operation {
         pub updated_at: DateTimeUtc,
         pub object: Option<String>,
         pub task: Option<String>,
+        pub values_sealed: Option<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

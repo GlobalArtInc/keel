@@ -81,6 +81,18 @@ impl Agent {
             .collect()
     }
 
+    pub(crate) fn order(&self, ops: &[&str]) -> Vec<String> {
+        held(&self.state.asked)
+            .iter()
+            .map(|(asked, _)| asked.clone())
+            .filter(|asked| ops.contains(&asked.as_str()))
+            .collect()
+    }
+
+    pub(crate) async fn boot_with(&self, module: &'static ModuleDef) -> Harness {
+        self.composed().module(module).boot().await
+    }
+
     pub(crate) async fn boot(&self) -> Harness {
         self.composed().boot().await
     }

@@ -740,6 +740,14 @@ description, request body, kinds, taint, the table of section 5, port rules) and
 `containers-compose` (the reader of section 17) are libraries without modules. The bridge to
 KeelPanel is part of the product; `containers_account` comes with the second release.
 
+`containers.container.create` is one task: it downloads the image, makes the missing volumes, the
+network if there is none yet, then the container. The values of
+variables and secrets wait for it in `containers_operation.values_sealed`, sealed, and are erased
+when the operation ends, however it ends, or an hour after it was asked for. The login of a registry
+is put into `image.pull` only when it is sent to the agent, after the same check as
+`containers.registry.check`. The right `containers.container.manage` is enough for all of it, the
+kept login, the new volumes and the new network included.
+
 Every table that belongs to a server has `server_id` from the first day, so remote servers arrive
 without rebuilding tables. Rows of a server go with it (`ON DELETE CASCADE`). Migrations only add.
 

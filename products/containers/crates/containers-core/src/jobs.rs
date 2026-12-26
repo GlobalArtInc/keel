@@ -12,7 +12,7 @@ use keel_containers_engine::Progress;
 use keel_containers_rules::names::{Digest, OperationId};
 
 pub(crate) const BUSY: &str = "containers.failed.busy";
-const OTHER: &str = "containers.failed.other_arguments";
+pub(crate) const OTHER: &str = "containers.failed.other_arguments";
 const NOT_STOPPABLE: &str = "containers.failed.not_stoppable";
 const BROKEN_OFF: &str = "containers.failed.broken_off";
 const THREAD: &str = "containers-job";

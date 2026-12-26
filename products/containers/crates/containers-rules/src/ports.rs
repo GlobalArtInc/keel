@@ -172,7 +172,7 @@ fn field_of(place: usize) -> String {
     format!("ports[{place}].server_port")
 }
 
-fn is_closed(port: u16) -> bool {
+pub fn is_closed(port: u16) -> bool {
     port < LOWEST_PORT || SERVICE_PORTS.contains(&port)
 }
 

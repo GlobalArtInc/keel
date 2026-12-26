@@ -3,6 +3,7 @@ pub mod api;
 mod busy;
 mod component;
 mod container;
+mod create;
 mod entity;
 mod image;
 mod jobs;
@@ -64,9 +65,11 @@ fn init(r: &mut Registrar) -> Result<()> {
         .provide::<dyn api::Registries>(kept)
         .attach(move |ctx| async move { opening.attach(&ctx) })
         .function(container::list())
+        .function(create::create())
         .function(image::list())
         .function(volume::list())
         .function(network::list())
+        .function(network::options())
         .function(registry::list())
         .function(operation::run(&poller))
         .function(operation::closed())

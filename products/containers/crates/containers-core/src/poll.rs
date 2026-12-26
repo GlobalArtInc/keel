@@ -9,6 +9,7 @@ use keel_containers_servers::api::{Server, Servers};
 use keel_host::api::{HostExecutor, Origin};
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 
+use crate::operation;
 use crate::read::{self, Former};
 use crate::store::{self, Changed};
 
@@ -61,6 +62,7 @@ impl Poller {
 
     async fn run(&self, run: JobRun) -> Result<()> {
         let attached = self.attached()?;
+        operation::forget_values(&run.db(), attached.clock.now()).await?;
         if !attached.components.shown(JOB) {
             return Ok(());
         }

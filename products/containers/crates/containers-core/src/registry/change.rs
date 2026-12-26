@@ -23,7 +23,7 @@ const MANAGE: &str = "containers.registry.manage";
 const SUBMIT: &str = "containers.registry.submit";
 const ERROR_NAME: &str = "containers.registry.error.name";
 const ERROR_LOGIN: &str = "containers.registry.error.login";
-const ERROR_LOGIN_HOST: &str = "containers.registry.error.login_host";
+pub(super) const ERROR_LOGIN_HOST: &str = "containers.registry.error.login_host";
 const ERROR_PASSWORD: &str = "containers.registry.error.password";
 const ERROR_RETYPE: &str = "containers.registry.error.retype";
 const ERROR_EXISTS: &str = "containers.registry.error.exists";
@@ -436,8 +436,8 @@ pub(crate) async fn probe_check(call: Call<Value>) -> Result<Before> {
     })
 }
 
-async fn probe(
-    call: &Call<Value>,
+pub(super) async fn probe<P>(
+    call: &Call<P>,
     host: &Host,
     login_host: Option<&Host>,
     login: Option<&Login>,
@@ -469,7 +469,7 @@ fn accepted(answer: Result<(), Fault>) -> Result<Option<&'static str>> {
     Err(KeelError::validation(key_of(&fault)).field(field))
 }
 
-fn key_of(fault: &Fault) -> &'static str {
+pub(super) fn key_of(fault: &Fault) -> &'static str {
     match fault {
         Fault::Forbidden => "containers.registry.error.forbidden",
         Fault::Unreachable => "containers.registry.error.unreachable",

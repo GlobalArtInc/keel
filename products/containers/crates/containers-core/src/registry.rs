@@ -1,5 +1,6 @@
 pub(crate) mod change;
 pub(crate) mod keep;
+pub(crate) mod login;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::EntityTrait;

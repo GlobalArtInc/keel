@@ -24,7 +24,7 @@ pub(crate) const NETWORK_REMOVE: &str = "containers.network.remove";
 const ENGINE_RESTART: &str = "containers.server.engine_restart";
 
 const OPERATE: &str = "containers.container.operate";
-const MANAGE: &str = "containers.container.manage";
+pub(crate) const MANAGE: &str = "containers.container.manage";
 const IMAGE_MANAGE: &str = "containers.image.manage";
 const VOLUME_MANAGE: &str = "containers.volume.manage";
 const NETWORK_MANAGE: &str = "containers.network.manage";
@@ -36,16 +36,16 @@ const ERROR_NO_NAME: &str = "containers.container.error.no_image_name";
 pub(crate) const ERROR_SERVER: &str = "containers.container.error.server";
 const ERROR_IMAGE_ID: &str = "containers.image.error.id";
 const ERROR_IMAGE_USED: &str = "containers.image.error.used";
-const ERROR_REFERENCE: &str = "containers.image.error.reference";
+pub(crate) const ERROR_REFERENCE: &str = "containers.image.error.reference";
 const ERROR_VOLUME_ID: &str = "containers.volume.error.id";
 const ERROR_VOLUME_KEPT: &str = "containers.volume.error.kept";
-const ERROR_NAME: &str = "containers.volume.error.name";
-const ERROR_NETWORK_ID: &str = "containers.network.error.id";
+pub(crate) const ERROR_VOLUME_NAME: &str = "containers.volume.error.name";
+pub(crate) const ERROR_NETWORK_ID: &str = "containers.network.error.id";
 const ERROR_NETWORK_KEPT: &str = "containers.network.error.kept";
-const ERROR_NETWORK_NAME: &str = "containers.network.error.name";
+pub(crate) const ERROR_NETWORK_NAME: &str = "containers.network.error.name";
 
-const NAME_MAX: usize = 63;
-const REFERENCE_MAX: usize = 255;
+pub(crate) const NAME_MAX: usize = 63;
+pub(crate) const REFERENCE_MAX: usize = 255;
 const HUB: &str = "docker.io";
 const HUB_LIBRARY: &str = "docker.io/library";
 const LATEST: &str = "latest";
@@ -262,7 +262,7 @@ fn volume_create() -> FunctionDef {
         .audit_result()
         .handler(|call: Call<NewVolume>| async move {
             let name = Name::new(call.params().name.trim())
-                .map_err(|_| KeelError::validation(ERROR_NAME).field("name"))?;
+                .map_err(|_| KeelError::validation(ERROR_VOLUME_NAME).field("name"))?;
             let server = local(&call).await?;
             operation::start(
                 &call,
@@ -414,7 +414,7 @@ async fn server_of(call: &Call<One>, id: &str) -> Result<Server> {
         .ok_or_else(|| KeelError::not_found(ERROR_SERVER))
 }
 
-async fn local<P>(call: &Call<P>) -> Result<Server> {
+pub(crate) async fn local<P>(call: &Call<P>) -> Result<Server> {
     call.require::<dyn Servers>()?
         .local(call.tx()?)
         .await?
