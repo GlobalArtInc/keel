@@ -8,7 +8,6 @@ import {
   computed,
   inject,
   signal,
-  type Signal,
   type WritableSignal,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -28,6 +27,7 @@ import {
   PhxButtonComponent,
   PhxCheckboxComponent,
   PhxConfirmService,
+  PhxFieldComponent,
   PhxFieldErrorComponent,
   PhxFormFooterComponent,
   PhxFormRowComponent,
@@ -35,6 +35,7 @@ import {
   PhxFormSheetComponent,
   PhxIconButtonComponent,
   PhxInputComponent,
+  PhxInputDirective,
   PhxNumberFieldComponent,
   PhxPasswordComponent,
   PhxSelectComponent,
@@ -44,12 +45,18 @@ import {
 import {
   CONTAINER_CREATE,
   CONTAINER_LIST,
+  CPU_MAX,
+  CPU_MIN,
   KEYS,
+  MEMORY_MAX,
+  MEMORY_MIN,
+  NAME_ERROR,
   NETWORKS_PAGE,
   NETWORK_OPTIONS,
   ROWS_MAX,
   TARGET_ERROR,
   TOO_MANY_ERROR,
+  VARIABLE_NAME,
   VOLUMES_PAGE,
   VOLUME_LIST,
   answerOf,
@@ -69,14 +76,15 @@ export interface PairRow {
   id: number;
   name: FormControl<string>;
   value: FormControl<string>;
+  multiline: WritableSignal<boolean>;
+  shown: WritableSignal<boolean>;
 }
 
 export interface VolumeRow {
   id: number;
-  name: FormControl<string | null>;
+  name: FormControl<string>;
   target: FormControl<string>;
   readOnly: FormControl<boolean>;
-  options: Signal<PhxSelectOption<string>[]>;
 }
 
 interface Choice {
@@ -112,14 +120,20 @@ function numberControl(): FormControl<number | null> {
   return new FormControl<number | null>(null);
 }
 
+function droppedText(event: Event): string {
+  const data =
+    event.type === 'drop'
+      ? (event as DragEvent).dataTransfer
+      : (event as ClipboardEvent).clipboardData;
+  return data?.getData('text/plain') ?? '';
+}
+
 function filledPair(row: PairRow): boolean {
   return row.name.value.trim() !== '' || row.value.value !== '';
 }
 
 function filledVolume(row: VolumeRow): boolean {
-  return (
-    (row.name.value ?? '').trim() !== '' || row.target.value.trim() !== '' || row.readOnly.value
-  );
+  return row.name.value.trim() !== '' || row.target.value.trim() !== '' || row.readOnly.value;
 }
 
 function pairOf(row: PairRow): Pair {
@@ -128,7 +142,7 @@ function pairOf(row: PairRow): Pair {
 
 function mountOf(row: VolumeRow): Mount {
   return {
-    name: (row.name.value ?? '').trim(),
+    name: row.name.value.trim(),
     target: row.target.value.trim(),
     readOnly: row.readOnly.value,
   };
@@ -142,6 +156,7 @@ function mountOf(row: VolumeRow): Mount {
     PhxBannerComponent,
     PhxButtonComponent,
     PhxCheckboxComponent,
+    PhxFieldComponent,
     PhxFieldErrorComponent,
     PhxFormFooterComponent,
     PhxFormRowComponent,
@@ -149,6 +164,7 @@ function mountOf(row: VolumeRow): Mount {
     PhxFormSheetComponent,
     PhxIconButtonComponent,
     PhxInputComponent,
+    PhxInputDirective,
     PhxNumberFieldComponent,
     PhxPasswordComponent,
     PhxSelectComponent,
@@ -271,22 +287,31 @@ function mountOf(row: VolumeRow): Mount {
                   <div class="row" [attr.data-row]="row.id">
                     <div
                       class="field key"
+                      spellcheck="false"
+                      autocapitalize="off"
                       [attr.data-invalid]="invalid(row.name)"
                       (paste)="paste($event, 'variables', row)"
+                      (drop)="paste($event, 'variables', row)"
                     >
                       <phx-input
                         class="mono"
                         [formControl]="row.name"
-                        [placeholder]="t(keys.variableName)"
+                        [label]="t(keys.variableName, { number: $index + 1 })"
                         autocomplete="off"
                         [error]="errorOf(row.name)"
                         width="full"
                       />
                     </div>
-                    <div class="field held" [attr.data-invalid]="invalid(row.value)">
+                    <div
+                      class="field held"
+                      [attr.data-invalid]="invalid(row.value)"
+                      (paste)="pasteValue($event, row)"
+                      (drop)="pasteValue($event, row)"
+                    >
                       <phx-input
                         [formControl]="row.value"
-                        [placeholder]="t(keys.variableValue)"
+                        [multiline]="row.multiline()"
+                        [label]="t(keys.variableValue, { number: $index + 1 })"
                         autocomplete="off"
                         [error]="errorOf(row.value)"
                         width="full"
@@ -297,7 +322,8 @@ function mountOf(row: VolumeRow): Mount {
                       type="button"
                       class="remove"
                       icon="x"
-                      [label]="t(keys.removeRow)"
+                      [label]="t(keys.removeVariable, { number: $index + 1 })"
+                      [title]="t(keys.removeVariable, { number: $index + 1 })"
                       (click)="removePair('variables', row)"
                     ></button>
                   </div>
@@ -328,33 +354,84 @@ function mountOf(row: VolumeRow): Mount {
                   <div class="row" [attr.data-row]="row.id">
                     <div
                       class="field key"
+                      spellcheck="false"
+                      autocapitalize="off"
                       [attr.data-invalid]="invalid(row.name)"
                       (paste)="paste($event, 'secrets', row)"
+                      (drop)="paste($event, 'secrets', row)"
                     >
                       <phx-input
                         class="mono"
                         [formControl]="row.name"
-                        [placeholder]="t(keys.secretName)"
+                        [label]="t(keys.secretName, { number: $index + 1 })"
                         autocomplete="off"
                         [error]="errorOf(row.name)"
                         width="full"
                       />
                     </div>
-                    <div class="field held" [attr.data-invalid]="invalid(row.value)">
-                      <phx-password
-                        [formControl]="row.value"
-                        [placeholder]="t(keys.secretValue)"
-                        autocomplete="new-password"
-                        [error]="errorOf(row.value)"
-                        width="full"
-                      />
+                    <div
+                      class="field held"
+                      spellcheck="false"
+                      autocapitalize="off"
+                      [attr.data-invalid]="invalid(row.value)"
+                      (paste)="pasteValue($event, row)"
+                      (drop)="pasteValue($event, row)"
+                    >
+                      @if (!row.multiline()) {
+                        <phx-password
+                          [formControl]="row.value"
+                          [label]="t(keys.secretValue, { number: $index + 1 })"
+                          autocomplete="new-password"
+                          [error]="errorOf(row.value)"
+                          width="full"
+                        />
+                      } @else {
+                        <div class="several">
+                          @if (row.shown()) {
+                            <phx-input
+                              multiline
+                              [rows]="3"
+                              [formControl]="row.value"
+                              [label]="t(keys.secretValue, { number: $index + 1 })"
+                              autocomplete="off"
+                              [error]="errorOf(row.value)"
+                              width="full"
+                            />
+                          } @else {
+                            <div class="concealed">
+                              <span>{{ t(keys.severalLines) }}</span>
+                              @if (errorOf(row.value); as error) {
+                                <phx-field-error [text]="error" />
+                              }
+                            </div>
+                          }
+                          <button
+                            phxIconButton="tonal"
+                            type="button"
+                            class="reveal"
+                            [icon]="row.shown() ? 'eye' : 'eye-off'"
+                            [label]="
+                              t(row.shown() ? keys.hideSecret : keys.showSecret, {
+                                number: $index + 1,
+                              })
+                            "
+                            [title]="
+                              t(row.shown() ? keys.hideSecret : keys.showSecret, {
+                                number: $index + 1,
+                              })
+                            "
+                            (click)="reveal(row)"
+                          ></button>
+                        </div>
+                      }
                     </div>
                     <button
                       phxIconButton="transparent"
                       type="button"
                       class="remove"
                       icon="x"
-                      [label]="t(keys.removeRow)"
+                      [label]="t(keys.removeSecret, { number: $index + 1 })"
+                      [title]="t(keys.removeSecret, { number: $index + 1 })"
                       (click)="removePair('secrets', row)"
                     ></button>
                   </div>
@@ -391,33 +468,32 @@ function mountOf(row: VolumeRow): Mount {
                 @for (row of volumes(); track row.id) {
                   <div class="row" [attr.data-row]="row.id">
                     <div class="field key" [attr.data-invalid]="invalid(row.name)">
-                      @if (volumesFailure() === null) {
-                        <phx-select
+                      <phx-field
+                        [label]="t(keys.volumeName, { number: $index + 1 })"
+                        [error]="errorOf(row.name)"
+                        [invalid]="invalid(row.name) !== null"
+                        width="full"
+                      >
+                        <input
+                          phxInput
+                          type="text"
                           [formControl]="row.name"
-                          [options]="row.options()"
-                          [placeholder]="t(keys.volumeChoose)"
-                          [loading]="volumeNames().phase === 'loading'"
-                          searchable
-                          (searchChange)="typed.set($event)"
-                          (closed)="typed.set('')"
-                          [error]="errorOf(row.name)"
-                          width="full"
-                        />
-                      } @else {
-                        <phx-input
-                          [formControl]="row.name"
-                          [placeholder]="t(keys.volumeName)"
+                          [attr.list]="'containers-volumes-' + row.id"
                           autocomplete="off"
-                          [error]="errorOf(row.name)"
-                          width="full"
+                          spellcheck="false"
                         />
-                      }
+                      </phx-field>
+                      <datalist [id]="'containers-volumes-' + row.id">
+                        @for (volume of knownVolumes(); track volume) {
+                          <option [value]="volume"></option>
+                        }
+                      </datalist>
                     </div>
                     <div class="field held" [attr.data-invalid]="invalid(row.target)">
                       <phx-input
                         class="mono"
                         [formControl]="row.target"
-                        [placeholder]="t(keys.volumeTarget)"
+                        [label]="t(keys.volumeTarget, { number: $index + 1 })"
                         autocomplete="off"
                         [error]="errorOf(row.target)"
                         width="full"
@@ -428,11 +504,16 @@ function mountOf(row: VolumeRow): Mount {
                       type="button"
                       class="remove"
                       icon="x"
-                      [label]="t(keys.removeRow)"
+                      [label]="t(keys.removeVolume, { number: $index + 1 })"
+                      [title]="t(keys.removeVolume, { number: $index + 1 })"
                       (click)="removeVolume(row)"
                     ></button>
                     <div class="only">
-                      <phx-checkbox [formControl]="row.readOnly" [label]="t(keys.readOnly)" />
+                      <phx-checkbox
+                        [formControl]="row.readOnly"
+                        [label]="t(keys.readOnly)"
+                        [ariaLabel]="t(keys.volumeReadOnly, { number: $index + 1 })"
+                      />
                     </div>
                   </div>
                 }
@@ -472,8 +553,8 @@ function mountOf(row: VolumeRow): Mount {
               <div class="field" [attr.data-invalid]="invalid(memory)">
                 <phx-number-field
                   [formControl]="memory"
-                  [min]="0"
-                  [step]="64"
+                  [min]="memoryMin"
+                  [max]="memoryMax"
                   [unit]="t(keys.mib)"
                   [error]="errorOf(memory)"
                   width="full"
@@ -487,9 +568,9 @@ function mountOf(row: VolumeRow): Mount {
               <div class="field" [attr.data-invalid]="invalid(cpu)">
                 <phx-number-field
                   [formControl]="cpu"
-                  [min]="0"
-                  [step]="0.5"
-                  [unit]="t(keys.cores)"
+                  [min]="cpuMin"
+                  [max]="cpuMax"
+                  [step]="cpuMin"
                   [error]="errorOf(cpu)"
                   width="full"
                 />
@@ -512,7 +593,7 @@ function mountOf(row: VolumeRow): Mount {
         </phx-form-section>
 
         @if (appears(); as list) {
-          <phx-banner class="appears" status="info">
+          <phx-banner class="appears" status="info" [role]="null">
             <strong>{{ t(keys.appears) }}</strong> {{ list }}.
           </phx-banner>
         }
@@ -607,6 +688,24 @@ function mountOf(row: VolumeRow): Mount {
       gap: 8px;
       align-items: flex-start;
     }
+    .several {
+      display: flex;
+      gap: 8px;
+      align-items: flex-start;
+    }
+    .several phx-input,
+    .concealed {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .concealed {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-height: var(--phx-control-height);
+      font: var(--phx-text-14);
+      color: var(--phx-ink-muted);
+    }
     .mono ::ng-deep input {
       font: var(--phx-mono-14);
     }
@@ -651,6 +750,10 @@ function mountOf(row: VolumeRow): Mount {
 })
 export class ContainersCreateComponent {
   readonly keys = KEYS;
+  readonly memoryMin = MEMORY_MIN;
+  readonly memoryMax = MEMORY_MAX;
+  readonly cpuMin = CPU_MIN;
+  readonly cpuMax = CPU_MAX;
 
   readonly image = textControl();
   readonly name = textControl();
@@ -660,7 +763,6 @@ export class ContainersCreateComponent {
   readonly memory = numberControl();
   readonly cpu = numberControl();
   readonly restart = new FormControl<Restart>('always', { nonNullable: true });
-  readonly typed = signal('');
 
   private readonly client = inject(KeelClient);
   private readonly i18n = inject(KeelI18n);
@@ -698,6 +800,10 @@ export class ContainersCreateComponent {
 
   readonly pairsFull = computed(() => this.variables().length + this.secrets().length >= ROWS_MAX);
   readonly volumesFull = computed(() => this.volumes().length >= ROWS_MAX);
+  readonly knownVolumes = computed(() => {
+    const listing = this.volumeNames();
+    return listing.phase === 'ready' ? listing.rows : [];
+  });
   readonly volumesFailure = computed(() => {
     const listing = this.volumeNames();
     return listing.phase === 'failed' ? listing.reason : null;
@@ -732,7 +838,7 @@ export class ContainersCreateComponent {
     }
     const items = [this.t(KEYS.itemContainer, { name })];
     const volumes = this.volumeNames();
-    const mounted = this.volumes().map((row) => (row.name.value ?? '').trim());
+    const mounted = this.volumes().map((row) => row.name.value.trim());
     for (const volume of new Set(mounted.filter((entry) => entry !== ''))) {
       if (volumes.phase !== 'ready') {
         items.push(this.t(KEYS.itemVolumeMaybe, { name: volume }));
@@ -814,11 +920,14 @@ export class ContainersCreateComponent {
   }
 
   removePair(list: PairList, row: PairRow): void {
+    const at = this.pairsOf(list)().indexOf(row);
     this.pairsOf(list).update((rows) => rows.filter((held) => held !== row));
     this.forget(list);
     this.forget(row.name);
     this.forget(row.value);
     this.touch();
+    const next = this.pairsOf(list)().at(at);
+    this.focusAfterRemoval(next?.id, list === 'variables' ? '.add-variable' : '.add-secret');
   }
 
   addVolume(): void {
@@ -832,20 +941,35 @@ export class ContainersCreateComponent {
   }
 
   removeVolume(row: VolumeRow): void {
+    const at = this.volumes().indexOf(row);
     this.heldVolumes.update((rows) => rows.filter((held) => held !== row));
     this.forget('volumes');
     this.forget(row.name);
     this.forget(row.target);
     this.touch();
+    this.focusAfterRemoval(this.volumes().at(at)?.id, '.add-volume');
   }
 
   paste(event: Event, list: PairList, row: PairRow): void {
-    const text = (event as ClipboardEvent).clipboardData?.getData('text/plain');
-    const pairs = text ? pastedPairs(text) : null;
-    if (pairs === null) {
+    const text = droppedText(event);
+    const pasted = text ? pastedPairs(text) : null;
+    if (pasted === null) {
       return;
     }
     event.preventDefault();
+    if ('line' in pasted) {
+      this.refused.update((held) =>
+        new Map(held).set(row.name, {
+          finding: { path: 'name', key: KEYS.unpasted, params: { line: pasted.line } },
+          section: 'settings',
+        }),
+      );
+      return;
+    }
+    const { pairs } = pasted;
+    if (pairs.length === 0) {
+      return;
+    }
     const replaced = !filledPair(row);
     const total = this.variables().length + this.secrets().length;
     if (total + pairs.length - (replaced ? 1 : 0) > ROWS_MAX) {
@@ -862,6 +986,27 @@ export class ContainersCreateComponent {
     const last = added.at(-1);
     if (last !== undefined) {
       this.focusRow(last.id);
+    }
+  }
+
+  pasteValue(event: Event, row: PairRow): void {
+    const text = droppedText(event);
+    const field = event.target;
+    if (!(field instanceof HTMLInputElement) || !/[\r\n]/.test(text.replace(/[\r\n]+$/, ''))) {
+      return;
+    }
+    event.preventDefault();
+    const held = row.value.value;
+    const from = field.selectionStart ?? held.length;
+    const to = field.selectionEnd ?? from;
+    row.value.setValue(held.slice(0, from) + text.replace(/\r\n?/g, '\n') + held.slice(to));
+    this.focusIn(`[data-row="${row.id}"] .held`);
+  }
+
+  reveal(row: PairRow): void {
+    row.shown.update((shown) => !shown);
+    if (!row.shown() && !row.value.value.includes('\n')) {
+      row.multiline.set(false);
     }
   }
 
@@ -954,9 +1099,10 @@ export class ContainersCreateComponent {
   private refuseIncomplete(sent: Sent): boolean {
     const findings = new Map<Spot, Refused>();
     for (const row of [...sent.variables, ...sent.secrets]) {
-      if (row.name.value.trim() === '') {
+      const name = row.name.value.trim();
+      if (!VARIABLE_NAME.test(name)) {
         findings.set(row.name, {
-          finding: { path: 'name', key: KEYS.nameless },
+          finding: { path: 'name', key: name === '' ? KEYS.nameless : NAME_ERROR },
           section: 'settings',
         });
       }
@@ -980,7 +1126,7 @@ export class ContainersCreateComponent {
       return false;
     }
     this.refused.set(findings);
-    this.reveal();
+    this.showRefused();
     return true;
   }
 
@@ -1011,7 +1157,7 @@ export class ContainersCreateComponent {
     }
     this.refused.set(refused);
     this.heldGeneral.set(general);
-    this.reveal();
+    this.showRefused();
   }
 
   private placeOf(path: string, sent: Sent | null): Placed | null {
@@ -1054,7 +1200,7 @@ export class ContainersCreateComponent {
     return { spot: row.part === 'value' ? pair.value : pair.name, section: 'settings' };
   }
 
-  private reveal(): void {
+  private showRefused(): void {
     const open: Partial<Record<Section, boolean>> = {};
     for (const { section } of this.refused().values()) {
       open[section] = true;
@@ -1075,10 +1221,14 @@ export class ContainersCreateComponent {
   }
 
   private focusRow(id: number): void {
+    this.focusIn(`[data-row="${id}"]`);
+  }
+
+  private focusIn(selector: string): void {
     afterNextRender(
       () => {
         this.element.nativeElement
-          .querySelector(`[data-row="${id}"]`)
+          .querySelector(selector)
           ?.querySelector<HTMLElement>(FOCUSABLE)
           ?.focus();
       },
@@ -1086,42 +1236,51 @@ export class ContainersCreateComponent {
     );
   }
 
+  private focusAfterRemoval(next: number | undefined, add: string): void {
+    if (next !== undefined) {
+      this.focusRow(next);
+      return;
+    }
+    afterNextRender(() => this.element.nativeElement.querySelector<HTMLElement>(add)?.focus(), {
+      injector: this.injector,
+    });
+  }
+
   private pairsOf(list: PairList): WritableSignal<PairRow[]> {
     return list === 'variables' ? this.heldVariables : this.heldSecrets;
   }
 
   private pairRow(name: string, value: string): PairRow {
-    const row: PairRow = { id: ++this.lastRow, name: textControl(), value: textControl() };
+    const row: PairRow = {
+      id: ++this.lastRow,
+      name: textControl(),
+      value: textControl(),
+      multiline: signal(value.includes('\n')),
+      shown: signal(false),
+    };
     row.name.setValue(name);
     row.value.setValue(value);
     this.watch(row.name);
     this.watch(row.value);
+    row.value.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((held) => {
+      if (held.includes('\n')) {
+        row.multiline.set(true);
+      }
+    });
     return row;
   }
 
   private volumeRow(): VolumeRow {
-    const name = new FormControl<string | null>(null);
-    const target = textControl();
-    const readOnly = new FormControl(false, { nonNullable: true });
-    this.watch(name);
-    this.watch(target);
-    this.watch(readOnly);
-    const options = computed<PhxSelectOption<string>[]>(() => {
-      this.revision();
-      const listing = this.volumeNames();
-      const known = listing.phase === 'ready' ? listing.rows : [];
-      const found: PhxSelectOption<string>[] = known.map((entry) => ({
-        value: entry,
-        label: entry,
-      }));
-      for (const extra of [name.value ?? '', this.typed().trim()]) {
-        if (extra !== '' && !found.some((option) => option.value === extra)) {
-          found.push({ value: extra, label: extra, hint: this.t(KEYS.volumeNew) });
-        }
-      }
-      return found;
-    });
-    return { id: ++this.lastRow, name, target, readOnly, options };
+    const row: VolumeRow = {
+      id: ++this.lastRow,
+      name: textControl(),
+      target: textControl(),
+      readOnly: new FormControl(false, { nonNullable: true }),
+    };
+    this.watch(row.name);
+    this.watch(row.target);
+    this.watch(row.readOnly);
+    return row;
   }
 
   private watch(control: AbstractControl): void {

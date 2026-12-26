@@ -67,8 +67,7 @@ async function fill(root: HTMLElement): Promise<void> {
   type(root, '[data-field="secrets"] .key input', 'mail__auth__pass');
   type(root, '[data-field="secrets"] .held input', 'not-a-secret');
   await press(root, '.add-volume');
-  await press(root, '[data-field="volumes"] [role="combobox"]');
-  await press(document, '[role="option"]');
+  type(root, '[data-field="volumes"] .key input', 'magazine-content');
   type(root, '[data-field="volumes"] .held input', '/var/lib/ghost/content');
   type(root, '[data-field="memory"] input', '512');
   type(root, '[data-field="cpu"] input', '1');

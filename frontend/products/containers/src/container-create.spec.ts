@@ -8,11 +8,11 @@ import { PhxConfirmService, PhxToastService, providePhoenixIcons } from '@global
 import { Observable, Subject } from 'rxjs';
 import {
   CONTAINER_CREATE,
+  NAME_ERROR,
   NETWORK_OPTIONS,
   ROWS_MAX,
   TOO_MANY_ERROR,
   VOLUME_LIST,
-  pastedPairs,
 } from './container-create/create';
 import { ContainersCreateComponent } from './container-create/create.component';
 import {
@@ -116,7 +116,7 @@ async function paste(
   fixture: ComponentFixture<unknown>,
   target: Element | null | undefined,
   text: string,
-): Promise<void> {
+): Promise<Event> {
   if (!target) {
     throw new Error('nothing to paste into');
   }
@@ -124,7 +124,10 @@ async function paste(
   Object.defineProperty(event, 'clipboardData', { value: { getData: () => text } });
   target.dispatchEvent(event);
   await settle(fixture);
+  return event;
 }
+
+const PEM = '-----BEGIN CERTIFICATE-----\nMIIEvQIBADANBg\nabc==\n-----END CERTIFICATE-----\n';
 
 describe('the screen of a new container', () => {
   afterEach(() => {
@@ -219,33 +222,114 @@ describe('the screen of a new container', () => {
       ['EMPTY', ''],
     ]);
     await click('.add-secret');
-    await paste(fixture, rows('secrets')[0].querySelector('.key input'), "A='1'\nB=2");
+    await paste(fixture, rows('secrets')[0].querySelector('.key input'), 'export API_KEY=abc');
     expect(screen.secrets().map((row) => [row.name.value, row.value.value])).toEqual([
-      ['A', '1'],
-      ['B', '2'],
+      ['API_KEY', 'abc'],
     ]);
-    expect(pastedPairs('A=1')).toBeNull();
   });
 
-  it('offers the volumes there are and a typed one, and names what appears on the server', async () => {
-    const { fixture, screen, click, named, sent, strip } = await render();
+  it('takes a quoted value of several lines as one and keeps it hidden in a secret', async () => {
+    const { fixture, screen, click, rows } = await render();
+    await click('.add-secret');
+    await paste(
+      fixture,
+      rows('secrets')[0].querySelector('.key input'),
+      `KEY="${PEM.replace(/\n/g, '\r\n')}"\r\nB='2'`,
+    );
+    expect(screen.secrets().map((row) => [row.name.value, row.value.value])).toEqual([
+      ['KEY', PEM],
+      ['B', '2'],
+    ]);
+    const held = () => rows('secrets')[0].querySelector<HTMLElement>('.held');
+    expect(held()?.querySelector('input, textarea')).toBeNull();
+    expect(held()?.textContent).toContain('containers.container.new.several_lines');
+    await click('[data-field="secrets"] .reveal');
+    expect(held()?.querySelector('textarea')?.value).toBe(PEM);
+    await click('[data-field="secrets"] .reveal');
+    expect(held()?.querySelector('textarea')).toBeNull();
+  });
+
+  it('keeps the line breaks of a value pasted into its own field', async () => {
+    const { fixture, screen, click, named, rows, sent } = await render();
+    await named();
+    await click('.add-variable');
+    await click('.add-secret');
+    const field = (list: string) => rows(list)[0].querySelector('.held input');
+    const single = await paste(fixture, field('variables'), 'one line\n');
+    expect(single.defaultPrevented).toBe(false);
+    await paste(fixture, field('variables'), PEM);
+    await paste(fixture, field('secrets'), PEM);
+    screen.variables()[0].name.setValue('CA');
+    screen.secrets()[0].name.setValue('KEY');
+    await settle(fixture);
+    expect(rows('variables')[0].querySelector('textarea')?.value).toBe(PEM);
+    expect(rows('secrets')[0].querySelector('.concealed')).not.toBeNull();
+    await click('.create');
+    expect(sent()[0].params).toMatchObject({
+      variables: [{ name: 'CA', value: PEM }],
+      secrets: [{ name: 'KEY', value: PEM }],
+    });
+  });
+
+  it('never lets a piece of a secret leave as a name', async () => {
+    const { fixture, screen, click, named, rows, sent } = await render();
+    await named();
+    await click('.add-secret');
+    const name = () => rows('secrets')[0].querySelector('.key input');
+    for (const text of [
+      PEM,
+      'KEY="-----BEGIN CERTIFICATE-----\nMIIEvQIBADANBg',
+      'A=1\nbad name=2',
+      `KEY=${PEM}`,
+      'c2VjcmV0==',
+    ]) {
+      const event = await paste(fixture, name(), text);
+      expect(event.defaultPrevented).toBe(true);
+      expect(screen.secrets()).toHaveLength(1);
+      expect(screen.secrets()[0].name.value).toBe('');
+      expect(screen.errorOf(screen.secrets()[0].name)).toBe('containers.container.new.error.paste');
+    }
+    screen.secrets()[0].name.setValue('TOKEN=hush');
+    await click('.create');
+    expect(sent()).toHaveLength(0);
+    expect(screen.errorOf(screen.secrets()[0].name)).toBe(NAME_ERROR);
+  });
+
+  it('moves the focus to the next row or to the button that adds one after a removal', async () => {
+    const { element, click, rows } = await render();
+    for (let at = 0; at < 2; at++) {
+      await click('.add-variable');
+    }
+    await click('[data-field="variables"] .remove');
+    expect(rows('variables')[0].contains(document.activeElement)).toBe(true);
+    await click('[data-field="variables"] .remove');
+    expect(document.activeElement).toBe(element.querySelector('.add-variable'));
+  });
+
+  it('suggests the volumes there are without taking one over a typed new name', async () => {
+    const { fixture, element, screen, click, named, rows, sent, strip } = await render();
     expect(strip()).toBe('');
     await named();
     await click('.add-volume');
-    screen.typed.set('magazine-cache');
-    expect(
-      screen
-        .volumes()[0]
-        .options()
-        .map((option) => option.value),
-    ).toEqual(['magazine-content', 'shop-uploads', 'magazine-cache']);
-    screen.volumes()[0].name.setValue('magazine-cache');
+    const input = rows('volumes')[0].querySelector<HTMLInputElement>('.key input');
+    const list = element.querySelector('[data-field="volumes"] datalist');
+    expect(input?.getAttribute('list')).toBe(list?.id);
+    expect([...(list?.querySelectorAll('option') ?? [])].map((option) => option.value)).toEqual([
+      'magazine-content',
+      'shop-uploads',
+    ]);
+    if (input) {
+      input.value = 'magazine';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
     screen.volumes()[0].target.setValue('/var/cache');
     screen.volumes()[0].readOnly.setValue(true);
     await settle(fixture);
+    expect(screen.volumes()[0].name.value).toBe('magazine');
     expect(strip()).toContain('containers.container.new.item.container');
     expect(strip()).toContain('containers.container.new.item.volume');
     expect(strip()).toContain('containers.container.new.item.network');
+    expect(element.querySelector('.appears')?.getAttribute('role')).toBeNull();
 
     screen.volumes()[0].name.setValue('shop-uploads');
     screen.network.setValue(NETWORK_CHOICES.data[0].value);
@@ -266,7 +350,7 @@ describe('the screen of a new container', () => {
     });
     await named();
     await click('.add-volume');
-    expect(element.querySelector('[data-field="volumes"] phx-select')).toBeNull();
+    expect(element.querySelectorAll('[data-field="volumes"] datalist option')).toHaveLength(0);
     expect(element.querySelectorAll('.unlisted')).toHaveLength(2);
     screen.volumes()[0].name.setValue('data');
     screen.volumes()[0].target.setValue('/data');

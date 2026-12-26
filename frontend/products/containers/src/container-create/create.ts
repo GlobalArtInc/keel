@@ -14,6 +14,13 @@ export const NETWORKS_PAGE = 100;
 
 export const TOO_MANY_ERROR = 'containers.container.error.too_many';
 export const TARGET_ERROR = 'containers.container.error.target';
+export const NAME_ERROR = 'containers.container.error.variable';
+
+export const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
+export const MEMORY_MIN = 6;
+export const MEMORY_MAX = 1 << 24;
+export const CPU_MIN = 0.01;
+export const CPU_MAX = 1024;
 
 const FIELD = 'containers.container';
 const SCREEN = 'containers.container.new';
@@ -41,29 +48,32 @@ export const KEYS = {
   networksUnlisted: `${SCREEN}.networks_unlisted`,
   variables: `${FIELD}.variables`,
   variablesHint: `${FIELD}.hint.variables`,
-  variableName: `${FIELD}.variables.name`,
-  variableValue: `${FIELD}.variables.value`,
+  variableName: `${SCREEN}.label.variable_name`,
+  variableValue: `${SCREEN}.label.variable_value`,
+  removeVariable: `${SCREEN}.label.remove_variable`,
   addVariable: `${SCREEN}.add_variable`,
   secrets: `${FIELD}.secrets`,
   secretsHint: `${FIELD}.hint.secrets`,
-  secretName: `${FIELD}.secrets.name`,
-  secretValue: `${FIELD}.secrets.value`,
+  secretName: `${SCREEN}.label.secret_name`,
+  secretValue: `${SCREEN}.label.secret_value`,
+  removeSecret: `${SCREEN}.label.remove_secret`,
+  showSecret: `${SCREEN}.label.show_secret`,
+  hideSecret: `${SCREEN}.label.hide_secret`,
+  severalLines: `${SCREEN}.several_lines`,
   addSecret: `${SCREEN}.add_secret`,
   volumes: `${FIELD}.volumes`,
   volumesHint: `${FIELD}.hint.volumes`,
-  volumeName: `${FIELD}.volumes.name`,
-  volumeTarget: `${FIELD}.volumes.target`,
+  volumeName: `${SCREEN}.label.volume_name`,
+  volumeTarget: `${SCREEN}.label.volume_target`,
+  volumeReadOnly: `${SCREEN}.label.volume_read_only`,
+  removeVolume: `${SCREEN}.label.remove_volume`,
   readOnly: `${FIELD}.volumes.readOnly`,
   addVolume: `${SCREEN}.add_volume`,
-  volumeNew: `${SCREEN}.volume_new`,
-  volumeChoose: `${SCREEN}.volume_choose`,
   volumesUnlisted: `${SCREEN}.volumes_unlisted`,
-  removeRow: `${SCREEN}.remove_row`,
   memory: `${SCREEN}.memory`,
   mib: `${SCREEN}.mib`,
   memoryHint: `${FIELD}.hint.memory`,
   cpu: `${SCREEN}.cpu`,
-  cores: `${SCREEN}.cores`,
   cpuHint: `${FIELD}.hint.cpu`,
   restart: `${FIELD}.restart`,
   restartAlways: `${FIELD}.restart.always`,
@@ -77,6 +87,7 @@ export const KEYS = {
   itemNetworkMaybe: `${SCREEN}.item.network_maybe`,
   nameless: `${SCREEN}.error.nameless`,
   volumeless: `${SCREEN}.error.volume`,
+  unpasted: `${SCREEN}.error.paste`,
   cancel: `${SCREEN}.cancel`,
   leaveTitle: `${SCREEN}.leave.title`,
   leaveText: `${SCREEN}.leave.text`,
@@ -141,29 +152,69 @@ export function rowPathOf(path: string): RowPath | null {
   };
 }
 
-function unquoted(value: string): string {
-  const quote = value[0];
-  const quoted = value.length > 1 && (quote === '"' || quote === "'") && value.endsWith(quote);
-  return quoted ? value.slice(1, -1) : value;
+export type Pasted = { pairs: Pair[] } | { line: number };
+
+function skipped(line: string): boolean {
+  const trimmed = line.trim();
+  return trimmed === '' || trimmed.startsWith('#');
 }
 
-export function pastedPairs(text: string): Pair[] | null {
-  if (!/[\r\n]/.test(text)) {
+function closingOf(text: string, quote: string): number | null {
+  for (let at = text.indexOf(quote); at >= 0; at = text.indexOf(quote, at + 1)) {
+    if (/^(?:\s*|\s+#.*)$/.test(text.slice(at + 1))) {
+      return at;
+    }
+  }
+  return null;
+}
+
+export function pastedPairs(text: string): Pasted | null {
+  if (!/[=\r\n]/.test(text)) {
     return null;
   }
-  const lines = text
-    .split(/\r\n|\r|\n/)
-    .map((line) => line.trim())
-    .filter((line) => line !== '' && !line.startsWith('#'));
-  if (!lines.some((line) => line.includes('='))) {
+  const lines = text.split(/\r\n|\r|\n/);
+  const meaningful = lines.filter((line) => !skipped(line));
+  if (meaningful.length === 1 && VARIABLE_NAME.test(meaningful[0].trim())) {
     return null;
   }
-  return lines.map((line) => {
-    const at = line.indexOf('=');
-    return at < 0
-      ? { name: line, value: '' }
-      : { name: line.slice(0, at).trim(), value: unquoted(line.slice(at + 1).trim()) };
-  });
+  const pairs: Pair[] = [];
+  for (let at = 0; at < lines.length; at++) {
+    if (skipped(lines[at])) {
+      continue;
+    }
+    const opened = at + 1;
+    const line = lines[at].trim().replace(/^export\s+/, '');
+    const equals = line.indexOf('=');
+    const name = line.slice(0, equals).trim();
+    if (equals < 0 || !VARIABLE_NAME.test(name)) {
+      return { line: opened };
+    }
+    let value = lines[at].slice(lines[at].indexOf('=') + 1).trimStart();
+    const quote = value[0];
+    if (quote === '"' || quote === "'") {
+      const parts: string[] = [];
+      value = value.slice(1);
+      let closing = closingOf(value, quote);
+      while (closing === null) {
+        parts.push(value);
+        at++;
+        if (at === lines.length) {
+          return { line: opened };
+        }
+        value = lines[at];
+        closing = closingOf(value, quote);
+      }
+      parts.push(value.slice(0, closing));
+      value = parts.join('\n');
+    } else {
+      value = value.trimEnd();
+      if (/^=+$/.test(value)) {
+        return { line: opened };
+      }
+    }
+    pairs.push({ name, value });
+  }
+  return { pairs };
 }
 
 export async function answerOf<T>(
