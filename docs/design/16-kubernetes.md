@@ -577,8 +577,8 @@ name single objects (`resourceNames`). A second refusal closes the action:
 `kube.object.action.foreign` for one from a kubeconfig file. Without an answer the action stays open
 and the request itself decides. YAML stays readable, because the object was read. Editing and
 deletion decide by the same rules (`operable` in `workload_page.rs` and `managers.rs`) and check all
-of it again. `terminal` is open only for a pod where the gate lets a terminal through; it does not
-speak of the rights of the person and the cluster is not asked about it.
+of it again. `terminal` is open only for a pod where the gate lets a terminal through and only to a
+person with `kube.pod.terminal` whose token may also write; the cluster is not asked about it.
 
 `kube.pod.log` is the log of a pod by its address. Without `container` it takes the first main one,
 and a container the pod does not have is refused before the log is asked for. It shares
@@ -586,6 +586,39 @@ and a container the pod does not have is refused before the log is asked for. It
 and `since` for what came after a moment, at most 5000 lines of it. `previous` is not followed. Both
 are named in the audit when they open, look at the stored connection every 3 seconds and close when
 its address, key, rights or namespaces have changed or cannot be checked.
+
+**The terminal of a pod**, `kube.pod.terminal`, is a byte stream (`r.pipe`,
+[05-modules.md](05-modules.md)) of level `admin` with a permission of its own. It takes the address
+of the pod as `id`, `container`, which must be named because the audit repeats it, `shell` (`auto`,
+`sh`, `bash` or `ash`; `auto` takes bash where the image has one) and the window, `columns` and
+`rows` from 1 to 500. Before a shell is asked for, the gate lets the terminal through, the pod is
+read, and the container is found among the main and the init ones and is running; ephemeral
+containers are not taken. A refusal at any of these steps, a right on `pods/exec` the account lacks,
+a cluster that does not answer and something on the way that lets no WebSocket through are ordinary
+errors of the call, each with its own words. What the shell says goes to the screen as it is, and
+what is typed comes in the frames of `keel_sdk::terminal`: `0`, a length of two bytes and the input,
+or `1`, the columns and the rows, two bytes each, the higher byte first. A frame of another kind or
+a window out of bounds ends the terminal.
+
+One task (`terminal_session.rs`) holds the connection to the cluster. Neither direction waits for
+the other, and each keeps little, 64 KiB and the frames or pieces on their way: a screen that does
+not read stops the shell and does not fill the memory of the panel. The terminal ends when the shell does,
+when the connection to the cluster is lost, after 30 minutes in which nothing was typed (a new size
+of the window is not typing), and when the stored connection has changed, is gone or cannot be
+checked. That is looked at right after the opening and every 10 seconds, so the switch of section 3
+closes the open terminals when it is turned off. The last line on the screen is the reason in the
+language of the person, after everything the shell had said; the words of the cluster in it lose
+their control characters. A page that is closed drops the connection at once and leaves no task
+behind.
+
+A lost connection does not always stop what runs in the pod: a program that left the terminal
+(`nohup`, `setsid`) or ignores its end goes on, and Keel has no way to find it. A panel that
+restarts drops its terminals the same way.
+
+The audit gets two records, both from the kernel: the opening, done or refused, with who asked, the
+address of the pod, the container, the shell and the window, and `keel.pipe.close` with the numbers
+of bytes. What is typed and what the shell answers is written nowhere: not to the audit, not to the
+log, not to an error. The log of the panel gets the address of the pod and the reason of the end.
 
 **Secrets** have three functions of their own in `secrets.rs`, and nothing else shows them. The menu
 entry is always there; with the switch of section 3 off each of the three answers `secrets_off`
@@ -1048,8 +1081,8 @@ actions of the workload list the kind takes. Secrets stand apart from the table:
 of their own.
 
 Permissions, all of level `admin`: `kube.cluster.read` and `.manage`, `kube.workload.read`,
-`.operate`, `.edit` and `.logs`, `kube.object.read`, `.edit` and `.delete`, `kube.secret.read` and
-`.reveal`, `kube.release.read`, `kube.chart.read` and `.manage`.
+`.operate`, `.edit` and `.logs`, `kube.object.read`, `.edit` and `.delete`, `kube.pod.terminal`,
+`kube.secret.read` and `.reveal`, `kube.release.read`, `kube.chart.read` and `.manage`.
 
 Three components can be turned off. `kube.cluster` closes everything of this product that names a
 cluster: its lists, the pages, the YAML, the logs and the actions on objects of any kind.

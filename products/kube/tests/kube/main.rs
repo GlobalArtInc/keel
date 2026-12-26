@@ -18,6 +18,7 @@ mod object_delete;
 mod object_page;
 mod object_yaml;
 mod objects;
+mod pod_terminal;
 mod pods;
 mod poll;
 mod reads;

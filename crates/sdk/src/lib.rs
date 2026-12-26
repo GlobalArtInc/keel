@@ -23,6 +23,7 @@ pub mod secret;
 pub mod settings;
 pub mod svc;
 pub mod task;
+pub mod terminal;
 pub mod ui;
 
 mod call;

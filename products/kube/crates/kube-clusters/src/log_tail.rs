@@ -77,10 +77,32 @@ impl Voice {
         KeelError::unavailable(ERROR_UNREAD).param("reason", self.words(key, &json!({})))
     }
 
-    fn words(&self, key: &str, params: &Value) -> String {
+    pub(crate) fn words(&self, key: &str, params: &Value) -> String {
         self.texts
             .text(&self.lang, key, params)
             .unwrap_or_else(|| key.to_owned())
+    }
+}
+
+#[cfg(test)]
+impl Voice {
+    pub(crate) fn of_keys() -> Self {
+        struct Keys;
+
+        impl Texts for Keys {
+            fn text(&self, _: &str, key: &str, params: &Value) -> Option<String> {
+                let params = params.as_object()?.iter().map(|(name, value)| {
+                    let shown = value.as_str().map(str::to_owned);
+                    format!(" {name}={}", shown.unwrap_or_else(|| value.to_string()))
+                });
+                Some([key.to_owned()].into_iter().chain(params).collect())
+            }
+        }
+
+        Self {
+            texts: Arc::new(Keys),
+            lang: "en".to_owned(),
+        }
     }
 }
 

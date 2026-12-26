@@ -15,6 +15,9 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{RootCertStore, ServerConfig, ServerConnection, StreamOwned};
+use tokio_tungstenite::tungstenite::WebSocket;
+use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
+use tokio_tungstenite::tungstenite::protocol::Role;
 
 pub(crate) const TOKEN: &str = "eyJhbGciOiJSUzI1NiJ9.c2VjcmV0LWtleQ.signature_of-the.key";
 pub(crate) const CHANGED: [(&str, &str); 4] = [
@@ -91,12 +94,16 @@ pub(crate) struct Seen {
     pub query: String,
     pub bearer: bool,
     pub certified: bool,
+    pub upgrade: Option<String>,
     pub body: Value,
 }
+
+pub(crate) type Line = WebSocket<StreamOwned<ServerConnection, TcpStream>>;
 
 pub(crate) enum Answer {
     Json(u16, Value),
     Log(String, bool),
+    Talk(fn(&mut Line)),
     Torn,
     Hold,
 }
@@ -268,6 +275,20 @@ fn serve(socket: TcpStream, config: Arc<ServerConfig>, log: &Mutex<Vec<Seen>>, h
                 let _ = stream.flush();
             }
         }
+        Answer::Talk(talk) => {
+            let key = seen.upgrade.expect("a WebSocket is asked for");
+            let head = format!(
+                "HTTP/1.1 101 Answer\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\nSec-WebSocket-Protocol: v5.channel.k8s.io\r\n\r\n",
+                derive_accept_key(key.as_bytes())
+            );
+            if stream.write_all(head.as_bytes()).is_ok() && stream.flush().is_ok() {
+                let mut line = WebSocket::from_raw_socket(stream, Role::Server, None);
+                talk(&mut line);
+                let mut stream = line.into_inner();
+                stream.conn.send_close_notify();
+                let _ = stream.flush();
+            }
+        }
         Answer::Torn => {}
         Answer::Hold => {
             let _ = stream.read(&mut [0; 1]);
@@ -304,6 +325,7 @@ fn request(stream: &mut StreamOwned<ServerConnection, TcpStream>) -> Option<Seen
         query: query.to_owned(),
         bearer: header("authorization").is_some_and(|value| value == format!("Bearer {TOKEN}")),
         certified: stream.conn.peer_certificates().is_some(),
+        upgrade: header("sec-websocket-key").map(str::to_owned),
         body: serde_json::from_slice(&body).unwrap_or(Value::Null),
     })
 }

@@ -22,5 +22,6 @@ keel-system = { workspace = true, features = ["audit", "cron"] }
 keel-testkit = { workspace = true }
 rcgen = { workspace = true }
 rustls = { workspace = true }
+tokio-tungstenite = { workspace = true, features = ["handshake"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }

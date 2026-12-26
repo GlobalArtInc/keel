@@ -180,7 +180,11 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   far side that is off is an ordinary error of the call. The function is always a write action; what
   it may not declare is in [02-functions.md](02-functions.md), and a stream that breaks the rule
   fails the start. A call over the socket, from a plugin, in a job or by a nested `invoke` answers
-  `keel.error.pipe_route`.
+  `keel.error.pipe_route`. A stream that is a terminal reads what the screen sends with
+  `keel_sdk::terminal::Decoder`: a frame is `0`, a length of two bytes and that many bytes of input,
+  or `1`, the columns and the rows, two bytes each and from 1 to 500, the higher byte first. The
+  decoder takes the bytes cut anywhere, holds one frame at most and does not go on after a frame it
+  does not know; the bytes to the screen have no frames.
 - Raw routes under `/api/v1/x/<module>/…`, behind authentication and the guards of the pipeline
   and with an audit event. They exist for upload, download and streams of lines, not as a second
   way to expose functions, and are the kernel's own projection: a function of kind `download` or

@@ -1518,6 +1518,29 @@
         "starting": "Starting",
         "stopping": "Stopping",
         "unknown": "Unknown"
+      },
+      "terminal": {
+        "end": {
+          "broken": "The cluster answered in a way Keel does not understand, the terminal is closed",
+          "changed": "The access to the cluster changed, the terminal is closed",
+          "exited": "The shell has finished",
+          "failed": "The shell has finished with the code {code}",
+          "lost": "The connection to the cluster was lost. What was started here may still be running",
+          "misused": "The page sent something that is not a terminal, the terminal is closed",
+          "no_shell": "The image of this container has no such shell. Choose another one; some images have none at all",
+          "quiet": "Nothing was typed for 30 minutes, the terminal is closed",
+          "refused": "The cluster refused to run the shell: {text}",
+          "silent": "The cluster stopped answering, the terminal is closed. What was started here may still be running",
+          "unchecked": "The access to the cluster could not be checked again, the terminal is closed"
+        },
+        "error": {
+          "no_websocket": "Something between the panel and the cluster does not let WebSocket through, and a terminal needs it",
+          "not_running": "The container {container} is not running, so there is nowhere to open a terminal",
+          "refused": "The cluster refused to open the terminal: {text}",
+          "right": "The account of Keel in this cluster has no right to open a terminal: create and get on pods/exec. Apply the file on the rights page of the cluster again",
+          "right_foreign": "The account from the kubeconfig file has no right to open a terminal: create and get on pods/exec. Grant it in the cluster and try again",
+          "unopened": "The terminal did not open: {reason}"
+        }
       }
     },
     "priority_class": {

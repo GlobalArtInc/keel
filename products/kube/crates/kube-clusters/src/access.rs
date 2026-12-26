@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::{fmt, io};
+use std::{fmt, io, slice};
 
 use keel::prelude::*;
 use keel::sdk::serde::Deserializer;
@@ -292,8 +292,17 @@ pub(crate) fn withheld(row: &cluster::Model) -> &'static str {
 
 pub(crate) fn is_withheld(error: &Error) -> bool {
     match error {
-        Error::Forbidden { verb, text, .. } => {
-            text.contains(&format!("cannot {verb} resource"))
+        Error::Forbidden { verb, .. } => is_withheld_for(error, slice::from_ref(verb)),
+        _ => false,
+    }
+}
+
+pub(crate) fn is_withheld_for(error: &Error, verbs: &[&str]) -> bool {
+    match error {
+        Error::Forbidden { text, .. } => {
+            verbs
+                .iter()
+                .any(|verb| text.contains(&format!("cannot {verb} resource")))
                 && !OF_ADMISSION.iter().any(|words| text.contains(words))
         }
         _ => false,
@@ -447,6 +456,19 @@ mod tests {
             (Error::Timeout { sent: true }, false),
         ] {
             assert_eq!(is_withheld(&error), expected, "{error:?}");
+        }
+        for (text, expected) in [
+            ("User \"keel\" cannot get resource \"pods/exec\"", true),
+            ("User \"keel\" cannot create resource \"pods/exec\"", true),
+            ("User \"keel\" cannot list resource \"pods\"", false),
+            (
+                "denied the request: nobody cannot create resource \"pods/exec\"",
+                false,
+            ),
+        ] {
+            let error = forbidden(text);
+            let is_missing = is_withheld_for(&error, &["create", "get"]);
+            assert_eq!(is_missing, expected, "{text}");
         }
         let own = cluster::Model {
             own_account: true,
