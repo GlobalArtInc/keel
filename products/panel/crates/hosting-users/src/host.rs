@@ -2,6 +2,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -25,8 +26,8 @@ const HOST_EXISTS: &str = "host.error.exists";
 const HOST_POLICY: &str = "host.error.policy";
 const DELETE_ATTEMPTS: usize = 6;
 const DELETE_PAUSE: Duration = Duration::from_secs(2);
-const LOOK: Duration = Duration::from_secs(60);
-const LOOK_AGAIN: Duration = Duration::from_secs(1);
+const LOOK: Duration = Duration::from_secs(1);
+const UNREAD_PAUSE: Duration = Duration::from_secs(60);
 const UNFINISHED: &str = "hosting.user.error.unfinished";
 const MISSING: &str = "keel.error.service_missing";
 const SHARED: &str = "hosting.user.error.shared";
@@ -51,6 +52,11 @@ enum Recorded {
     Made(User),
     Gone(User),
     Refused(KeelError),
+}
+
+pub(crate) struct Dropped {
+    pub(crate) id: String,
+    pub(crate) name: String,
 }
 
 enum Outcome {
@@ -91,11 +97,10 @@ impl Effects {
         let db = ctx.db()?;
         let origin = origin(ctx);
         let _turn = self.making.turn(id).lock_owned().await;
-        match self.make(db, &origin, id).await {
-            Ok(outcome) => {
-                self.making.forget(id);
-                self.close(db, &origin, id, outcome).await
-            }
+        self.making.ask_again(id);
+        match self.attempt(db, &origin, id).await {
+            Ok(None) => Ok(()),
+            Ok(Some(refusal)) => Err(refusal),
             Err(error) => {
                 self.making.leave(id, self.clock.now());
                 Err(error)
@@ -104,25 +109,27 @@ impl Effects {
     }
 
     pub(crate) async fn follow(self, db: Db) {
+        let mut read: Option<DateTime<Utc>> = None;
         loop {
-            let pause = if self.making.waiting() {
-                LOOK_AGAIN
-            } else {
-                LOOK
-            };
-            let _ = tokio::time::timeout(pause, self.making.woken()).await;
-            if let Err(error) = self.look(&db).await {
-                tracing::error!(
-                    error = %error,
-                    "the hosting users left half created could not be read"
-                );
-                tokio::time::sleep(LOOK).await;
+            let now = self.clock.now();
+            let due = self.making.due(now);
+            if !due.is_empty() || read.is_none_or(|at| (now - at).abs() >= STALE) {
+                match self.look(&db, now, due).await {
+                    Ok(()) => read = Some(now),
+                    Err(error) => {
+                        tracing::error!(
+                            error = %error,
+                            "the hosting users left half created could not be read"
+                        );
+                        tokio::time::sleep(UNREAD_PAUSE).await;
+                    }
+                }
             }
+            tokio::time::sleep(LOOK).await;
         }
     }
 
-    async fn look(&self, db: &Db) -> Result<()> {
-        let now = self.clock.now();
+    async fn look(&self, db: &Db, now: DateTime<Utc>, due: Vec<String>) -> Result<()> {
         let stale: Vec<String> = user::Entity::find()
             .select_only()
             .column(user::Column::Id)
@@ -132,7 +139,7 @@ impl Effects {
             .into_tuple()
             .all(db)
             .await?;
-        let mut ids = self.making.due(now);
+        let mut ids = due;
         ids.extend(stale.into_iter().filter(|id| !self.making.known(id)));
         for id in ids {
             self.retry(db, &id).await;
@@ -147,16 +154,14 @@ impl Effects {
         if !self.making.spent(id) {
             let request = Id::generate().to_string();
             let origin = Origin::installation(PRODUCT, &request);
-            match self.make(db, &origin, id).await {
-                Ok(outcome) => {
-                    self.making.forget(id);
-                    if let Err(error) = self.close(db, &origin, id, outcome).await {
-                        tracing::error!(
-                            id,
-                            error = %error,
-                            "a hosting user left half created was tried again and refused"
-                        );
-                    }
+            match self.attempt(db, &origin, id).await {
+                Ok(None) => return,
+                Ok(Some(refusal)) => {
+                    tracing::error!(
+                        id,
+                        error = %refusal,
+                        "a hosting user left half created was tried again and refused"
+                    );
                     return;
                 }
                 Err(error) => {
@@ -183,23 +188,76 @@ impl Effects {
     }
 
     async fn give_up(&self, db: &Db, id: &str) -> Result<()> {
-        let made = matches!(self.making.told(id), Some(Told::Made(_)));
+        let told = self.making.told(id);
+        let made = self.making.made(id);
+        let name = made.as_ref().map(|made| made.name.as_str());
+        let uid = made.as_ref().map(|made| made.uid);
+        if self.making.gone(id) {
+            self.making.forget(id);
+            tracing::error!(
+                id,
+                user = name,
+                uid,
+                "the account made for a deleted hosting user could not be removed and is not tried again; an administrator removes it on the host"
+            );
+            return Ok(());
+        }
+        let on_host = match told {
+            Some(Told::Made(_)) => Some(true),
+            Some(Told::Lost(..) | Told::Unsure) => None,
+            None => Some(false),
+        };
         let update = user::Entity::update_many()
             .col_expr(user::Column::UpdatedAt, Expr::value(self.clock.now()))
             .filter(user::Column::Id.eq(id))
             .filter(user::Column::State.eq(user::STATE_PENDING));
-        let marked = failed(update, UNFINISHED, made.then_some(true))
-            .exec(db)
-            .await?
-            .rows_affected;
-        self.making.forget(id);
+        failed(update, UNFINISHED, on_host).exec(db).await?;
+        match user::Entity::find_by_id(id).one(db).await? {
+            None if made.is_some() => {
+                self.making.leave(id, self.clock.now());
+                return Ok(());
+            }
+            Some(row) if row.state == user::STATE_ERROR => self.making.rest(id),
+            Some(_) | None => self.making.forget(id),
+        }
         tracing::error!(
             id,
-            made,
-            marked,
+            user = name,
+            uid,
             "a hosting user left half created is not tried again by itself"
         );
         Ok(())
+    }
+
+    async fn attempt(&self, db: &Db, origin: &Origin, id: &str) -> Result<Option<KeelError>> {
+        let refusal = match self.make(db, origin, id).await? {
+            Outcome::Over => None,
+            Outcome::Refused(error) => Some(error),
+            Outcome::Gone(made) => {
+                tracing::warn!(
+                    user = made.name.as_str(),
+                    "the hosting user was deleted while the host agent made its account; the account is removed again"
+                );
+                self.making.lose_row(id);
+                self.remove_one(db, origin, &made.name, Some(&made)).await?;
+                None
+            }
+            Outcome::Made(made) => {
+                if made.locked {
+                    tracing::info!(
+                        id,
+                        "the account of the hosting user was suspended while the host agent made it; the new account is locked"
+                    );
+                    self.touch(db, origin, id, Touch::State).await?;
+                }
+                if made.shell {
+                    self.touch(db, origin, id, Touch::Shell).await?;
+                }
+                None
+            }
+        };
+        self.making.forget(id);
+        Ok(refusal)
     }
 
     async fn make(&self, db: &Db, origin: &Origin, id: &str) -> Result<Outcome> {
@@ -207,7 +265,7 @@ impl Effects {
         let Some(row) = user::Entity::find_by_id(id).one(db).await? else {
             return Ok(match told {
                 Some(Told::Made(made)) => Outcome::Gone(made),
-                Some(Told::Lost(..)) | None => Outcome::Over,
+                Some(Told::Lost(..) | Told::Unsure) | None => Outcome::Over,
             });
         };
         if row.state != user::STATE_PENDING {
@@ -235,7 +293,7 @@ impl Effects {
                 Err(error) if refused_as(error.key()).is_none() => return Err(error),
                 Err(error) => Err(error),
             },
-            None => asked.await,
+            Some(Told::Unsure) | None => asked.await,
         };
         match &made {
             Ok(answer) if answer.created => {
@@ -245,7 +303,7 @@ impl Effects {
                 self.making
                     .tell(id, Told::Lost(error.code(), error.key().to_owned()));
             }
-            _ => {}
+            Ok(_) | Err(_) => self.making.refute(id),
         }
         let recorded = self.record(&tx, id, &row.name, made).await?;
         commit(tx).await?;
@@ -254,33 +312,6 @@ impl Effects {
             Recorded::Gone(made) => Outcome::Gone(made),
             Recorded::Made(made) => Outcome::Made(self.settle(db, id, &made.shell).await?),
         })
-    }
-
-    async fn close(&self, db: &Db, origin: &Origin, id: &str, outcome: Outcome) -> Result<()> {
-        match outcome {
-            Outcome::Over => Ok(()),
-            Outcome::Refused(error) => Err(error),
-            Outcome::Gone(made) => {
-                tracing::warn!(
-                    user = made.name.as_str(),
-                    "the hosting user was deleted while the host agent made its account; the account is removed again"
-                );
-                self.remove_one(db, origin, &made.name, Some(&made)).await
-            }
-            Outcome::Made(made) => {
-                if made.locked {
-                    tracing::info!(
-                        id,
-                        "the account of the hosting user was suspended while the host agent made it; the new account is locked"
-                    );
-                    self.touch(db, origin, id, Touch::State).await?;
-                }
-                if made.shell {
-                    self.touch(db, origin, id, Touch::Shell).await?;
-                }
-                Ok(())
-            }
-        }
     }
 
     async fn record(
@@ -372,7 +403,7 @@ impl Effects {
             .held_by_id(account, tx)
             .await?
             .is_some_and(|found| found.state == AccountState::Active);
-        let locked = !serving && row.state == user::STATE_ACTIVE;
+        let locked = !serving && row.state != user::STATE_PENDING && row.state != user::STATE_ERROR;
         if locked {
             user::Entity::update_many()
                 .col_expr(user::Column::State, Expr::value(user::STATE_SUSPENDED))
@@ -420,13 +451,23 @@ impl Effects {
         finish(tx, sent).await
     }
 
-    pub(crate) async fn remove(&self, ctx: &AfterContext, names: &[String]) -> Result<()> {
+    pub(crate) async fn remove(&self, ctx: &AfterContext, rows: &[Dropped]) -> Result<()> {
         let db = ctx.db()?;
         let origin = origin(ctx);
-        for name in names {
-            self.remove_one(db, &origin, name, None).await?;
+        let mut first = None;
+        for row in rows {
+            let made = self.making.made(&row.id);
+            match self.remove_one(db, &origin, &row.name, made.as_ref()).await {
+                Ok(()) => self.making.forget(&row.id),
+                Err(error) => {
+                    if made.is_some() {
+                        self.making.leave(&row.id, self.clock.now());
+                    }
+                    first.get_or_insert(error);
+                }
+            }
         }
-        Ok(())
+        first.map_or(Ok(()), Err)
     }
 
     async fn remove_one(
@@ -444,7 +485,10 @@ impl Effects {
             .filter(user::Column::Name.eq(name))
             .one(&tx)
             .await?;
-        if taken.as_ref().is_some_and(user::made) {
+        if taken
+            .as_ref()
+            .is_some_and(|row| user::made(row) || self.making.made(&row.id).is_some())
+        {
             tracing::warn!(
                 user = name,
                 "another hosting user made an account of this name before the removal came; it is not removed"

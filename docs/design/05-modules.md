@@ -2272,10 +2272,11 @@ hint that picks the action, from one query per page. "Delete" of a single row le
 the account, and its confirmation says so.
 
 "Retry" (`hosting.user.repair`) acts only on a row in `error`, or `pending` for over a minute, of an
-account in service and never takes over an account the host already has. A `pending` row that is being
-made at that moment, or whose account the agent made before the database lost the outcome, goes
-straight to the create, which settles it by the rules of [06-host.md](06-host.md). For every other
-row its `before` hook asks `host.user.check` once, before
+account in service and never takes over an account the host already has. The optional flag
+`retryable` of `hosting.user.list` and `hosting.user.get` names such a row and shows the action. A
+`pending` row that is being made at that moment, or a row of either state whose account the panel
+remembers the agent made for it, goes straight to the create, which settles it by the rules of
+[06-host.md](06-host.md). For every other row its `before` hook asks `host.user.check` once, before
 the transaction and so never under the lock of the row, and the handler sets the row back to
 `pending` only when that answer found no account of that name on the host and every home of it
 free, whichever answer the failed attempt left in `on_host`; a row that changed meanwhile is

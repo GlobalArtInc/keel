@@ -42,7 +42,9 @@ pub(crate) async fn check(call: Call<Value>, asked: Arc<Asked>) -> Result<Before
     if !user::waits_for_retry(&row, call.require::<dyn Clock>()?.now()) {
         return Ok(Before::Proceed);
     }
-    if row.state == user::STATE_PENDING && call.require::<Making>()?.in_hand(&row.id) {
+    let making = call.require::<Making>()?;
+    if making.made(&row.id).is_some() || (row.state == user::STATE_PENDING && making.taken(&row.id))
+    {
         asked.note(&call, &asked::row(&row.id));
         return Ok(Before::Proceed);
     }

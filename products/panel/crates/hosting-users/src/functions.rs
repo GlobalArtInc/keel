@@ -13,7 +13,7 @@ use crate::api::{HostNaming, Naming};
 use crate::asked::{self, Asked};
 use crate::close::CLOSE;
 use crate::form::{LINKED, PRINCIPAL_GET, onto, renamed, text};
-use crate::host::{EXISTS, Effects};
+use crate::host::{Dropped, EXISTS, Effects};
 use crate::naming::Policy;
 use crate::password::PASSWORD;
 use crate::provision::PROVISION;
@@ -82,6 +82,19 @@ struct Batch {
 #[schemars(crate = "keel::sdk::schemars")]
 struct Deleted {
     deleted: u64,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "HostingUserCard",
+    rename_all = "camelCase"
+)]
+struct Card {
+    #[serde(flatten)]
+    row: user::Model,
+    retryable: Option<bool>,
 }
 
 pub(crate) fn list(figures: Arc<Figures>) -> FunctionDef {
@@ -175,7 +188,7 @@ pub(crate) fn list(figures: Arc<Figures>) -> FunctionDef {
                     .function(REPAIR)
                     .params([("id", "$id")])
                     .icon("rotate-cw")
-                    .hidden_if("state != 'error'"),
+                    .hidden_if("!retryable"),
             )
             .action(
                 Action::new("close", ActionRole::Button)
@@ -206,13 +219,17 @@ pub(crate) fn list(figures: Arc<Figures>) -> FunctionDef {
 }
 
 pub(crate) fn get() -> FunctionDef {
-    function::<Pick, user::Model>(GET)
+    function::<Pick, Card>(GET)
         .kind(Kind::Get)
         .access(Level::User, READ)
         .owned::<user::Entity>()
         .handler(|call: Call<Pick>| async move {
             let row = load(call.db(), &call.params().id).await?;
-            Ok(shown(row, masks(&call).await?))
+            let now = call.require::<dyn Clock>()?.now();
+            Ok(Card {
+                retryable: Some(user::waits_for_retry(&row, now)),
+                row: shown(row, masks(&call).await?),
+            })
         })
 }
 
@@ -271,8 +288,8 @@ pub(crate) fn delete() -> FunctionDef {
         .handler(|call: Call<Batch>| async move {
             let ids: Vec<String> = call.params().ids.iter().map(ToString::to_string).collect();
             let tx = call.tx()?;
-            let (deleted, names) = drop_rows(tx, user::Column::Id.is_in(ids)).await?;
-            remove_after_commit(&call, names)?;
+            let (deleted, rows) = drop_rows(tx, user::Column::Id.is_in(ids)).await?;
+            remove_after_commit(&call, rows)?;
             Ok(Deleted { deleted })
         })
 }
@@ -317,7 +334,7 @@ pub(crate) fn options() -> FunctionDef {
 pub(crate) async fn drop_rows<C: ConnectionTrait>(
     db: &C,
     filter: impl keel::sdk::sea_orm::sea_query::IntoCondition,
-) -> Result<(u64, Vec<String>)> {
+) -> Result<(u64, Vec<Dropped>)> {
     let condition = filter.into_condition();
     let rows = user::Entity::find()
         .filter(condition.clone())
@@ -334,17 +351,20 @@ pub(crate) async fn drop_rows<C: ConnectionTrait>(
         deleted,
         rows.into_iter()
             .filter(user::sends_drop)
-            .map(|row| row.name)
+            .map(|row| Dropped {
+                id: row.id,
+                name: row.name,
+            })
             .collect(),
     ))
 }
 
-pub(crate) fn remove_after_commit<P>(call: &Call<P>, names: Vec<String>) -> Result<()> {
-    if names.is_empty() {
+pub(crate) fn remove_after_commit<P>(call: &Call<P>, rows: Vec<Dropped>) -> Result<()> {
+    if rows.is_empty() {
         return Ok(());
     }
     let effects = Effects::of(call)?;
-    call.after_commit(move |ctx| async move { effects.remove(&ctx, &names).await });
+    call.after_commit(move |ctx| async move { effects.remove(&ctx, &rows).await });
     Ok(())
 }
 

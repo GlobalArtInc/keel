@@ -682,19 +682,24 @@ suspension does, so a database user made while its account is suspended is never
 Hosting users follow the same rules. When `hosting` starts, every hosting user still `pending`
 moves to `error` with `hosting.user.error.interrupted` and `on_host` left `NULL`, and waits for
 "Retry". A hosting user whose create hook could not read or write the database stays `pending` and
-is taken up again without a person. A loop of `hosting` looks for rows `pending` for over a minute
-and for those a hook left behind, skips a row whose attempt is under way, since every attempt holds
-the turn of its row in the memory of the panel, and tries the others; after a failed retry it waits
-2, 4, 8 and 16 minutes. After five failed retries the row moves to `error` with
-`hosting.user.error.unfinished`, with `on_host = true` when the agent made its account and `NULL`
-otherwise. Until the row is settled the panel keeps in memory what the agent answered. An account the
-agent answered with `created: true` for this very row belongs to the row: a retry asks the agent
-again and takes `created: false` as success only when the name, the uid, the gid and the home are
-those of that answer; any other account of that name is refused as taken, as on a first attempt. A
-call that failed without a definite refusal is not sent again, its error is written to the row. When
-the row was deleted meanwhile, the account made for it is removed once the agent names the same uid,
-gid and home, and any other account is left alone. A restart loses this memory, so the rows it finds
-`pending` go to `error` as said above. A shell changed while the account is being made is applied by
+is taken up again without a person. A loop of `hosting` reads the rows `pending` for over a minute
+once a minute, looks every second in memory for those a hook left behind, skips a row whose attempt
+is under way, since every attempt holds the turn of its row in the memory of the panel, and tries
+the others; after a failed retry it waits 2, 4, 8 and 16 minutes. After five failed retries the row
+moves to `error` with `hosting.user.error.unfinished`. Its `on_host` is then `true` when the agent
+made its account, `NULL` when a call was left without a definite answer, and `false` when the agent
+refused the name, named another account under it or was never asked, so the deletion of the row sends
+nothing for an account that is not its own. Until the row is settled the panel keeps in memory what
+the agent answered. An account the agent answered with `created: true` for this very row belongs to
+the row: a retry asks the agent again and takes `created: false` as success only when the name, the
+uid, the gid and the home are those of that answer; any other account of that name is refused as
+taken, as on a first attempt, and ends that memory. A call that failed without a definite refusal is
+not sent again by the loop, its error is written to the row; "Retry" sends it anew. The memory of an
+account the agent made outlives the move to `error`, so "Retry" can still finish the row. When the
+row is deleted, the account made for it is removed once the agent names the same uid, gid and home,
+and any other account is left alone; a removal that fails is repeated with the same pauses and the
+same limit, and the log then names the account and its uid. A restart loses this memory, so the rows
+it finds `pending` go to `error` as said above. A shell changed while the account is being made is applied by
 the create hook once it has made it. The create hook holds a transaction advisory lock on the name, `hosting_user.name:` and
 the name, from its call to the agent until it records `on_host`, and a removal holds the same lock
 while it looks and while it calls: when another row of that name has made its account by then, the
