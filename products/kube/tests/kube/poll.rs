@@ -81,6 +81,7 @@ enum Mood {
     Upgraded,
     Fleet,
     Flux,
+    FarFlux,
     NoFlux,
     Named,
     NamedMore,
@@ -323,6 +324,10 @@ fn answer(path: &str, mood: Mood) -> Answer {
         FLUX_RELEASES if mood == Mood::Flux => list(json!([{
             "metadata": { "name": "edge", "namespace": "ingress" },
             "spec": { "releaseName": "traefik" },
+        }])),
+        FLUX_RELEASES if mood == Mood::FarFlux => list(json!([{
+            "metadata": { "name": "edge", "namespace": "flux-system" },
+            "spec": { "releaseName": "traefik", "storageNamespace": "ingress" },
         }])),
         FLUX_RELEASES if mood == Mood::NoFlux => refused(500),
         path if path.starts_with(RELEASE_SECRETS) => release_secret(&packed_release()),
@@ -1367,16 +1372,44 @@ async fn a_poll_keeps_only_what_is_chosen_to_read_and_counts_the_namespaces_of_t
 #[tokio::test]
 async fn releases_are_kept_only_where_keel_reads_even_when_the_cluster_sends_more() {
     let (harness, fake) = connected("connected").await;
-    let mut many: Vec<String> = (0..20).map(|place| format!("n{place}")).collect();
+    let mut many: Vec<String> = (0..21).map(|place| format!("n{place}")).collect();
+    let apart = json!({ "mode": "only", "namespaces": many });
     let without = json!({ "mode": "except", "namespaces": ["ingress"] });
     many.push("ingress".to_owned());
     let with = json!({ "mode": "only", "namespaces": many });
-    for (asked, (chosen, expected)) in [(1, (with, 1)), (2, (without, 0))] {
+    for (asked, (chosen, expected, charts)) in
+        [(1, (apart, 0, 0)), (2, (with, 1, 1)), (3, (without, 0, 1))]
+    {
         let sql = format!("UPDATE kube_cluster SET reads = '{chosen}'");
         execute(&harness, &sql).await;
         released(&harness).await;
         assert_eq!(rows(&harness, RELEASED).await.len(), expected, "{chosen}");
         assert_eq!(fake.asked("/api/v1/secrets"), asked, "{chosen}");
+        assert_eq!(fake.asked(SECOND), charts, "{chosen}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn what_flux_keeps_in_a_namespace_left_out_marks_no_release_and_clears_no_mark() {
+    let (harness, fake) = connected("connected").await;
+    fake.becomes(Mood::FarFlux);
+    let managed = "SELECT coalesce(managed_by, '-') FROM kube_release";
+    let mut many: Vec<String> = (0..20).map(|place| format!("n{place}")).collect();
+    many.push("ingress".to_owned());
+    let many = json!({ "mode": "only", "namespaces": many });
+    let hidden = json!({ "mode": "except", "namespaces": ["flux-system"] });
+    for (chosen, marked) in [
+        (many.clone(), "-"),
+        (hidden.clone(), "-"),
+        (Value::Null, "flux"),
+        (many, "flux"),
+        (hidden, "flux"),
+    ] {
+        let sql = format!("UPDATE kube_cluster SET reads = nullif('{chosen}', 'null')::jsonb");
+        execute(&harness, &sql).await;
+        released(&harness).await;
+        assert_eq!(rows(&harness, managed).await, [marked], "{chosen}");
     }
     harness.finish().await;
 }

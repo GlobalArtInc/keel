@@ -11,6 +11,7 @@ use tokio::sync::Semaphore;
 use crate::fake::{Answer, Fake};
 use crate::flux::discovered;
 use crate::poll::{eventually, run};
+use crate::reads::{except, only, reading};
 use crate::support::{
     JOURNALIST, PRODUCTION, STAGING, attach, booted_with, data, execute, journal, names, planted,
     rows,
@@ -876,6 +877,20 @@ async fn the_charts_say_where_they_are_installed_and_which_repository_was_not_re
     let failed = rows(&harness, REPOSITORIES, json!({})).await;
     assert_eq!(failed[0]["stateText"], json!("Login not accepted"));
 
+    reading(&harness, &except(&["ingress", "shop"])).await;
+    assert_eq!(
+        installed(json!({})).await,
+        [
+            nowhere.clone(),
+            nowhere.clone(),
+            json!(["newest", "38.0.0"])
+        ]
+    );
+    let reply = harness.call(Who::Admin, CHARTS, json!({})).await;
+    let footer = data(&reply)["footer"].as_str().expect("a footer");
+    assert!(footer.contains("Installed: 1."), "{footer}");
+    reading(&harness, &Value::Null).await;
+
     let off = json!({ "ids": ["kube.release"] });
     data(&harness.call(Who::Admin, "keel.component.off", off).await);
     assert_eq!(installed(json!({})).await, [&nowhere; 3].map(Value::clone));
@@ -977,7 +992,7 @@ async fn the_releases_of_a_chart_are_told_only_as_far_as_keel_and_the_reader_may
         let installed = shown["installed"].as_array().expect("the releases").len();
         (installed, shown["refusal"]["reason"].clone())
     };
-    let off = "UPDATE kube_cluster SET secrets = false, namespaces = NULL, state = 'connected', error = NULL";
+    let off = "UPDATE kube_cluster SET secrets = false, namespaces = NULL, reads = NULL, state = 'connected', error = NULL";
     for (change, chart, expected) in [
         ("", &traefik, (0, json!("secrets_off"))),
         ("secrets = true", &traefik, (1, Value::Null)),
@@ -986,6 +1001,21 @@ async fn the_releases_of_a_chart_are_told_only_as_far_as_keel_and_the_reader_may
             "secrets = true, namespaces = '[\"shop\"]'",
             &traefik,
             (0, Value::Null),
+        ),
+        (
+            r#"secrets = true, reads = '{"mode":"only","namespaces":["ingress"]}'"#,
+            &traefik,
+            (1, Value::Null),
+        ),
+        (
+            r#"secrets = true, reads = '{"mode":"except","namespaces":["ingress"]}'"#,
+            &traefik,
+            (0, Value::Null),
+        ),
+        (
+            r#"secrets = true, namespaces = '["shop"]', reads = '{"mode":"only","namespaces":["ingress"]}'"#,
+            &traefik,
+            (0, json!("nothing_read")),
         ),
         (
             "secrets = true, state = 'silent', error = 'kube.cluster.error.timeout: secret text'",
@@ -1136,6 +1166,35 @@ async fn the_repositories_flux_uses_are_shown_without_a_login_and_are_not_asked(
         closed.error().expect("a refusal").key,
         "keel.error.token_scope"
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_repositories_of_flux_in_a_namespace_left_out_are_not_shown() {
+    let harness = planted(shelved().await).await;
+    let source = |home: &str| {
+        json!({ "metadata": { "name": home, "namespace": home },
+                "spec": { "url": format!("https://{home}.example.com") } })
+    };
+    let fake = flux_of(json!([source("bank"), source("shop")]), 200);
+    let mut many: Vec<String> = (0..20).map(|place| format!("n{place}")).collect();
+    many.push("shop".to_owned());
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    for (chosen, namespaces, expected, reason) in [
+        (Value::Null, "null", &["bank", "shop"][..], Value::Null),
+        (except(&["bank"]), "null", &["shop"], Value::Null),
+        (only(&many), "null", &["shop"], Value::Null),
+        (only(&["bank"]), "[\"shop\"]", &[], json!("nothing_read")),
+    ] {
+        attach(&harness, &fake, "view", namespaces).await;
+        reading(&harness, &chosen).await;
+        let params = json!({ "cluster": PRODUCTION });
+        let shown = harness.call(Who::Admin, FLUX, params).await;
+        let shown = data(&shown);
+        let items = shown["items"].as_array().expect("the sources");
+        assert_eq!(names(items), expected, "{chosen}");
+        assert_eq!(shown["refusal"]["reason"], reason, "{chosen}");
+    }
     harness.finish().await;
 }
 

@@ -803,6 +803,7 @@ mod tests {
         ] {
             assert_eq!(gate.list(maps, &named(asked)), expected, "{asked:?}");
         }
+        assert_eq!(except.secrets(), Ok(hidden.clone()));
         assert_eq!(except.list(kind("namespace"), &none), Ok(hidden));
         assert_eq!(except.list(kind("node"), &none), Ok(Scope::All));
 
@@ -812,6 +813,7 @@ mod tests {
             assert_eq!(read, Err(Refusal::NothingRead), "{id}");
         }
         assert_eq!(apart.readable(), Err(Refusal::NothingRead));
+        assert_eq!(apart.secrets(), Err(Refusal::NothingRead));
         assert_eq!(apart.permitted(), Ok(Scope::Named(named(&["shop"]))));
     }
 
