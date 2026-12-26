@@ -42250,7 +42250,7 @@
                   "id": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 512
+                    "maxLength": 641
                   },
                   "cluster": {
                     "anyOf": [
@@ -44809,7 +44809,7 @@
                   "id": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 512
+                    "maxLength": 641
                   },
                   "cluster": {
                     "anyOf": [

@@ -10,11 +10,14 @@ use keel::sdk::system::Texts;
 use crate::api::{CLUSTER_PARAM, scoped_cluster};
 use crate::object_list::{ANYWHERE, SYSTEM};
 use crate::object_place::chosen_cluster;
+use crate::search::searched;
 use crate::workload_actions::{RESTART, SCALE};
+use crate::workload_page::GET;
 use crate::{cluster, snapshot, workload};
 
 pub(crate) const LIST: &str = "kube.workload.list";
 const READ: &str = "kube.workload.read";
+const OPENED: [(&str, &str); 1] = [("id", "$id")];
 const READINESS: &str = "kube.workload.readiness";
 const NAMESPACE: &str = "namespace";
 const MAX_OPTIONS: u32 = 100;
@@ -95,6 +98,7 @@ struct Listed {
 }
 
 struct Workloads {
+    entity: &'static str,
     kind: Option<&'static str>,
 }
 
@@ -131,6 +135,8 @@ impl ListSource for Workloads {
         if let Some(cluster) = cluster {
             select = select.filter(workload::Column::ClusterId.eq(cluster));
         }
+        let (select, spec) = searched(select, call, spec, self.entity, &STATUSES)?;
+        let spec = &spec;
         let filters = &call.params().filters;
         let (page, hidden) = if filters.iter().any(|filter| filter.key == NAMESPACE) {
             (fetch_page(select, call, spec).await?, 0)
@@ -234,15 +240,20 @@ pub(crate) fn of_kind(stored: &StoredSection) -> FunctionDef {
     listed(stored.function, stored.entity(), Some(stored.kind))
 }
 
-fn listed(name: &'static str, entity: &str, kind: Option<&'static str>) -> FunctionDef {
+fn listed(name: &'static str, entity: &'static str, kind: Option<&'static str>) -> FunctionDef {
     let restarts = !matches!(kind, Some(JOB | CRON_JOB));
     let scales = restarts && kind != Some(DAEMON_SET);
+    let mixed = kind.is_none().then_some("kind");
     let mut screen = List::new(&format!("{name}.title"))
         .scope([CLUSTER_PARAM])
-        .search(["name", "namespace", "image"])
+        .search(
+            ["name", "namespace", "image", "status"]
+                .into_iter()
+                .chain(mixed),
+        )
         .column(
             Column::new("name", ColumnType::Link)
-                .to("kube.workload.get", [("id", "$id")])
+                .to(GET, OPENED)
                 .sortable()
                 .primary(),
         )
@@ -319,10 +330,11 @@ fn listed(name: &'static str, entity: &str, kind: Option<&'static str>) -> Funct
         .unowned()
         .ui(screen
             .row_actions(offered)
+            .aside(GET, OPENED)
             .empty(&format!("{entity}.empty"), None)
             .invalidate_on(["kube.workload.*", "kube.cluster.*"]))
         .default_sort("name", SortDir::Asc)
-        .source(Workloads { kind })
+        .source(Workloads { entity, kind })
 }
 
 pub(crate) fn namespaces() -> FunctionDef {

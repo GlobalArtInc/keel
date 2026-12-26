@@ -315,7 +315,7 @@ yes or no (`standing.rs`): `ready` is green, `not_ready` red, `unknown`, also wh
 without a value, and `paused` grey. An object of Flux may also be `progressing`, in the colour of a
 warning. Programmed of a gateway and Accepted of its class are only `ready`, `not_ready` or
 `unknown`. Active of KEDA is `active`, `not_active` or `unknown` and never red, because a scaler at
-rest is in order. The word can be sorted and filtered by and is not searched; a table without the
+rest is in order. The word can be sorted, filtered and searched by; a table without the
 column leaves it empty. The host names of a route come as an array written in text and are shown one
 after another. The address of a source of Flux, `Endpoint` for a `Bucket`, is shown without a login
 and a password. A capacity is sorted by its bytes, and one that cannot be read comes last. The claim
@@ -366,12 +366,31 @@ choice the namespaces `kube-*` are left out, and the list says how many rows tha
 and filters are hidden so. The Namespace filter, and the Type filter of Events, stay in sight above
 the list.
 
+The search looks through the whole snapshot, not the page: at the name, the namespace, the columns of
+text, the kind in a section of several kinds and the state. A state is found by the word its column
+shows, in the language of the caller, by the value a filter takes, such as `terminating`, and a pod
+also by the reason the cluster printed, such as `CrashLoopBackOff` or `Pending`. The words come from
+the dictionary of the column at the moment of the search (`Search` in `object_list.rs`). A snapshot
+serves people of different languages and holds no words. The lists of workloads and of releases are
+searched in the database by the same rule (`search.rs`): the words are looked up first, and the
+query asks for the states they belong to. The number of pods beside the state is not searched.
+
 The name in every section is a link to the page of the row, and in Events the object is; a row that
 has no address shows the text alone, and so does an event about an object without a namespace that
 the account of chosen namespaces may not read. A section that is closed says why in place of the
 table, with a button: to the rights of Keel for `outdated`, to the settings of the cluster for
 `outside`, `left_out`, `nothing_read` and `secrets_off`, to the page of the cluster for `foreign`,
 `absent` and `silent`.
+
+A click on a row opens that page beside the list: every section of the catalog, the lists of
+workloads and the list of Secrets have `ui.detail` with the screen and the parameters of the link of
+the name. In Events that is the object of the event, so a row without a `target` opens nothing.
+Clusters have no `detail`, because a cluster is a place of its own. `kube.object.get` and
+`kube.secret.get` take in `id` the address of an object or the `id` of its row, which is the address
+with `/<uid>`. They drop the `uid` and show the object that has the name now, so a link to an open
+row outlives an object that was made anew. An empty `uid`, or anything after it, is refused like a
+wrong address. The other functions take what they always took: the YAML and the log an address, a
+deletion and the reveal of a value the `id` of a row, where the `uid` means this very object.
 
 A section of several kinds shows the kinds that were read and says of each other one why it is not
 shown, one line for all the kinds with the same reason; it is closed only when every kind is

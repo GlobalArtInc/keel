@@ -2,7 +2,7 @@ use keel::prelude::*;
 use keel_testkit::{Who, tokio};
 
 use crate::fake::{Answer, Fake, Seen};
-use crate::objects::{list, paths, row, rows, table, words};
+use crate::objects::{list, paths, row, rows, searched, table, words};
 use crate::support::{PRODUCTION, attach, names, seeded};
 
 const PODS: &str = "kube.pod.list";
@@ -148,8 +148,18 @@ async fn pods_show_their_state_owner_and_load() {
     let load = json!({ "sort": { "key": "cpu", "dir": "desc" } });
     let load = list(&harness, PODS, load).await;
     assert_eq!(names(&rows(&load)[..2]), ["half", "web"]);
-    let found = list(&harness, PODS, json!({ "search": "cronjob" })).await;
-    assert_eq!(names(rows(&found)), ["nightly"]);
+    assert!(rows(&page).iter().all(|row| row.get("code").is_none()));
+    for (lang, search, expected) in [
+        ("en", "cronjob", "nightly"),
+        ("en", "oomkilled", "greedy"),
+        ("en", "ContainerCreating", "new"),
+        ("en", "evict", "odd"),
+        ("en", "out of memory", "greedy"),
+        ("ru", "завершён", "nightly"),
+    ] {
+        let found = searched(&harness, lang, PODS, search).await;
+        assert_eq!(found, [expected], "{lang} {search}");
+    }
     assert_eq!(paths(&fake), [LISTED, JOBS, USAGE]);
     harness.finish().await;
 }

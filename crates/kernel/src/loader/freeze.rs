@@ -2542,14 +2542,15 @@ impl References<'_> {
     }
 
     fn layout(&mut self, kind: Kind, ui: &ScreenUi) {
-        let Some(layout) = ui.layout else {
-            return;
+        let subject = match ui.layout {
+            Some(layout) => format!("ui.layout {}", layout.as_str()),
+            None if ui.detail.is_some() => "ui.detail".to_owned(),
+            None => return,
         };
         let mut problems = Vec::new();
         if kind != Kind::List {
             problems.push(format!(
-                "ui.layout {} needs a list function, not {}",
-                layout.as_str(),
+                "{subject} needs a list function, not {}",
                 self::kind(kind)
             ));
         }
@@ -2561,6 +2562,9 @@ impl References<'_> {
             ));
         }
         if let Some(detail) = &ui.detail {
+            if ui.layout == Some(Layout::Tree) {
+                problems.push("ui.detail does not go with ui.layout tree".to_owned());
+            }
             match self.known.get(&detail.screen) {
                 None => self.function("ui.detail screen", &detail.screen, None),
                 Some(Kind::Get | Kind::List) => {}
@@ -5396,6 +5400,38 @@ mod tests {
                 .column(Column::new("title", ColumnType::Text))
                 .master_detail("layered.item.nowhere", []),
         ))
+        .function(list(
+            "layered.item.aside",
+            List::new("layered.item.aside.title")
+                .column(Column::new("title", ColumnType::Text))
+                .aside("layered.item.list", [("parent", "$id")]),
+        ))
+        .function(list(
+            "layered.item.both",
+            List::new("layered.item.both.title")
+                .column(Column::new("parentId", ColumnType::Text))
+                .tree("parentId")
+                .aside("layered.item.list", []),
+        ))
+        .function(list(
+            "layered.item.gone",
+            List::new("layered.item.gone.title")
+                .column(Column::new("title", ColumnType::Text))
+                .aside("layered.item.nowhere", []),
+        ))
+        .function(list(
+            "layered.item.odd",
+            List::new("layered.item.odd.title")
+                .column(Column::new("title", ColumnType::Text))
+                .aside("layered.item.save", []),
+        ))
+        .function(
+            function::<Nothing, Nothing>("layered.item.write")
+                .kind(Kind::Form)
+                .unowned()
+                .ui(List::new("layered.item.write.title").aside("layered.item.list", []))
+                .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+        )
         .function(
             function::<Nothing, Nothing>("layered.item.save")
                 .kind(Kind::Form)
@@ -5409,6 +5445,8 @@ mod tests {
             "en",
             r#"{ "layered": { "item": { "list": { "title": "L" }, "split": { "title": "S" }, "orphan": { "title": "O" },
                                           "stray": { "title": "St" }, "lost": { "title": "Lo" }, "save": { "title": "Sa" },
+                                          "aside": { "title": "A" }, "both": { "title": "B" }, "gone": { "title": "G" },
+                                          "odd": { "title": "Od" }, "write": { "title": "W" },
                                           "column": { "title": "T", "parentId": "P" } } } }"#,
         );
         Ok(())
@@ -5421,10 +5459,14 @@ mod tests {
         assert_eq!(
             problems(&[&LAYERED], &[]),
             [
+                "function layered.item.both: ui.detail does not go with ui.layout tree",
+                "function layered.item.gone: ui.detail screen names layered.item.nowhere, which is not registered",
                 "function layered.item.lost: ui.detail screen names layered.item.nowhere, which is not registered",
+                "function layered.item.odd: ui.detail screen names layered.item.save, which is a form function, not get or list",
                 "function layered.item.orphan: ui.parent names parentId, which is not a column of the list",
                 "function layered.item.save: ui.layout tree needs a list function, not form",
                 "function layered.item.stray: ui.detail screen names layered.item.save, which is a form function, not get or list",
+                "function layered.item.write: ui.detail needs a list function, not form",
             ]
         );
     }

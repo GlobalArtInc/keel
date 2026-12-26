@@ -6,11 +6,14 @@ use keel::sdk::sea_orm::{
     ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use keel::sdk::system::Texts;
-use keel_kube_clusters::api::{CLUSTER_PARAM, Clusters, inside, scoped_cluster, snapshots};
+use keel_kube_clusters::api::{
+    CLUSTER_PARAM, Clusters, inside, scoped_cluster, searched, snapshots,
+};
 
 use crate::{poll, release};
 
 const READ: &str = "kube.release.read";
+const ENTITY: &str = "kube.release";
 const NAMESPACE: &str = "namespace";
 const MAX_OPTIONS: u32 = 100;
 const CLUSTER_EDIT: &str = "kube.cluster.edit";
@@ -56,7 +59,9 @@ impl ListSource for Releases {
         if let Some(cluster) = scoped_cluster(&call.params().scope) {
             select = select.filter(release::Column::ClusterId.eq(cluster));
         }
-        let page = fetch_page(select, call, spec).await?;
+        let states = STATUSES.map(|(status, _)| status);
+        let (select, spec) = searched(select, call, spec, ENTITY, &states)?;
+        let page = fetch_page(select, call, &spec).await?;
         let notes = poll::notes(call).await?;
         let query = call.params();
         let is_narrowed = !query.search.trim().is_empty() || !query.filters.is_empty();
@@ -97,7 +102,7 @@ pub(crate) fn list() -> FunctionDef {
         .unowned()
         .ui(List::new("kube.release.list.title")
             .scope([CLUSTER_PARAM])
-            .search(["name", "chart", "namespace"])
+            .search(["name", "chart", "namespace", "status"])
             .column(Column::new("name", ColumnType::Text).sortable().primary())
             .column(
                 Column::new("status", ColumnType::Status)

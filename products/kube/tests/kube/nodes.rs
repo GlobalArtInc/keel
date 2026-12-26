@@ -2,7 +2,7 @@ use keel::prelude::*;
 use keel_testkit::{Harness, Who, tokio};
 
 use crate::fake::{Answer, Fake, Seen};
-use crate::objects::{list, paths, row, rows, table, words};
+use crate::objects::{list, paths, row, rows, searched, table, words};
 use crate::reads::{only, reading};
 use crate::support::{PRODUCTION, attach, data, execute, names, seeded};
 
@@ -110,6 +110,8 @@ async fn nodes_show_their_state_load_and_pods_from_the_list_of_the_pods() {
     let sorted = json!({ "sort": { "key": "pods", "dir": "desc" } });
     let sorted = list(&harness, NODES, sorted).await;
     assert_eq!(names(&rows(&sorted)[..2]), ["one", "two"]);
+    let cordoned = searched(&harness, "en", NODES, "takes no new").await;
+    assert_eq!(cordoned, ["two"]);
     list(&harness, "kube.pod.list", json!({})).await;
     let read = paths(&fake).into_iter().filter(|path| path == PODS).count();
     assert_eq!(read, 1, "one snapshot of the pods serves both lists");

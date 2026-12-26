@@ -452,6 +452,45 @@ async fn an_action_that_is_closed_says_why() {
 }
 
 #[tokio::test]
+async fn the_key_of_a_row_opens_the_object_that_has_the_name_now() {
+    let fake = Fake::start(shop);
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "[\"shop\"]").await;
+
+    let shown = page(&harness, "config_map/shop/settings").await;
+    let again = page(&harness, "config_map/shop/settings/u-replaced").await;
+    assert_eq!(again, shown);
+    assert_eq!(
+        again["id"],
+        json!(address("config_map/shop/settings/u-settings"))
+    );
+    for (rest, reason) in [
+        ("config_map/shop/gone", "absent"),
+        ("config_map/blog/settings", "outside"),
+    ] {
+        let refused = page(&harness, rest).await;
+        assert_eq!(refused["refusal"]["reason"], json!(reason), "{rest}");
+        assert_eq!(page(&harness, &format!("{rest}/u-1")).await, refused);
+    }
+    let map = address("config_map/shop/settings");
+    let misplaced = "kube.object.error.address";
+    for (id, cluster) in [
+        (format!("{map}/"), PRODUCTION),
+        (format!("{map}/u/1"), PRODUCTION),
+        (format!("{map}/u-1"), STAGING),
+        (address("secret/shop/key/u-1"), PRODUCTION),
+    ] {
+        let params = json!({ "id": id, "cluster": cluster });
+        let reply = harness.call(Who::Admin, GET, params).await;
+        assert_eq!(key(&reply), misplaced, "{id} {cluster}");
+    }
+    let params = json!({ "id": format!("{map}/u-1") });
+    let yaml = harness.call(Who::Admin, "kube.object.yaml", params).await;
+    assert_eq!(key(&yaml), misplaced);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn an_action_the_cluster_does_not_allow_is_closed_and_one_it_did_not_tell_of_is_not() {
     let harness = seeded().await;
     let kind = "kube.object.action.kind";

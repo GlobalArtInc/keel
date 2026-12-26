@@ -62,6 +62,7 @@ async fn events_come_newest_first_and_lead_to_objects_of_the_catalogue() {
 
     for (params, expected) in [
         (json!({ "search": "bucket" }), vec!["Synced"]),
+        (json!({ "search": "warning" }), vec!["BackOff"]),
         (
             json!({ "filters": [{ "key": "status", "value": "warning" }] }),
             vec!["BackOff"],

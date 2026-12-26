@@ -196,7 +196,8 @@
     "search": [
       "name",
       "chart",
-      "namespace"
+      "namespace",
+      "status"
     ],
     "scope": [
       "cluster"

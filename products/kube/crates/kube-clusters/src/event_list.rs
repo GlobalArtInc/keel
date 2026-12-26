@@ -110,7 +110,7 @@ impl Own for Events {
     }
 
     fn search(&self) -> &'static [&'static str] {
-        &[REASON, OBJECT, NAMESPACE, MESSAGE]
+        &[STATUS, REASON, OBJECT, NAMESPACE, MESSAGE]
     }
 
     fn dress(&self, _: &mut Cells, _: &dyn Texts, _: &str) {}
@@ -151,6 +151,7 @@ impl Own for Events {
                         .row_only(),
                 )
                 .row_actions([OPEN])
+                .aside(GET, OPENED)
                 .empty("kube.event.empty", None)
                 .invalidate_on(["kube.object.*", "kube.workload.*", "kube.cluster.*"]))
             .default_sort(LAST_AT, SortDir::Desc)

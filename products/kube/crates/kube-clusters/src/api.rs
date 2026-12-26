@@ -13,6 +13,7 @@ use crate::object_place::is_wide;
 pub use crate::kinds::{OwnColumn, SECTIONS, Section};
 pub use crate::lanes::Lanes;
 pub use crate::object_place::{AddressKind, Gate, ObjectAddress, ObjectRow, Refusal};
+pub use crate::search::searched;
 pub use crate::snapshot::{Snapshot, all as snapshots, inside, outside};
 pub use crate::snapshots::Sheets;
 pub use keel_kube_client::{Client, Scope};

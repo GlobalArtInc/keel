@@ -143,7 +143,7 @@ fn reveal() -> FunctionDef {
 
 async fn page(call: &Call<Pick>) -> Result<Shown> {
     let params = call.params();
-    let address = ObjectAddress::parse(&params.id)?;
+    let address = ObjectAddress::opened(&params.id)?;
     let until = Instant::now() + LIMIT;
     let (gate, read) = match Gate::secret(call.db(), &address, params.cluster).await? {
         Ok(gate) => {

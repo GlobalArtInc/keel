@@ -173,6 +173,7 @@
     "search": [
       "name",
       "namespace",
+      "status",
       "reason",
       "message",
       "owner"
@@ -300,6 +301,13 @@
       "kube.workload.*",
       "kube.cluster.*"
     ],
+    "detail": {
+      "screen": "kube.object.get",
+      "params": {
+        "id": "$object",
+        "cluster": "$screen.params.cluster"
+      }
+    },
     "fixed_if": {
       "eq": [
         "object",

@@ -172,7 +172,8 @@
     "title": "kube.trigger_authentication.list.title",
     "search": [
       "name",
-      "namespace"
+      "namespace",
+      "kind"
     ],
     "scope": [
       "cluster"
@@ -247,6 +248,13 @@
       "kube.object.*",
       "kube.workload.*",
       "kube.cluster.*"
-    ]
+    ],
+    "detail": {
+      "screen": "kube.object.get",
+      "params": {
+        "id": "$object",
+        "cluster": "$screen.params.cluster"
+      }
+    }
   }
 }
