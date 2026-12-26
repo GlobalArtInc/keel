@@ -98,6 +98,107 @@ fn an_update_keeps_the_old_container_and_a_return_brings_it_back() {
     only_running(&room);
 }
 
+fn standing_alone(number: usize, aliases: &[&str]) -> Create {
+    let mut spec = plain("magazine");
+    spec["networks"] = json!([{ "name": "shop", "aliases": aliases }]);
+    asked(json!({ "op": op(number), "spec": spec, "start": true }))
+}
+
+fn aliases_of(room: &Room, id: &ContainerId) -> Vec<String> {
+    let world = room.fake.world();
+    let inspect = &world.containers[id.as_str()];
+    let aliases = inspect["NetworkSettings"]["Networks"]["shop"]["Aliases"].as_array();
+    let aliases = aliases.unwrap().iter().filter_map(Value::as_str);
+    let is_given = |alias: &&str| !id.as_str().starts_with(*alias);
+    aliases.filter(is_given).map(str::to_owned).collect()
+}
+
+fn in_the_shop(room: &Room, name: &str, aliases: &Value) {
+    let mut world = room.fake.world();
+    let networks = json!({ "shop": { "NetworkID": world.networks["shop"], "Aliases": aliases } });
+    world.put(name, |inspect| {
+        inspect["HostConfig"]["NetworkMode"] = json!("shop");
+        inspect["NetworkSettings"]["Networks"] = networks;
+    });
+}
+
+#[test]
+fn an_update_gives_a_container_without_a_stack_its_name_in_the_network() {
+    for room in [shop(), shop_on_podman()] {
+        let server = room.server();
+        let first = server.create(&standing_alone(1, &[])).unwrap().id.unwrap();
+        assert!(aliases_of(&room, &first).is_empty());
+        only_running(&room);
+        let second = new_id(update(&server, 2, &first).unwrap());
+        assert_eq!(aliases_of(&room, &second), ["magazine"]);
+        let detail = server.get(&asked(json!({ "id": second }))).unwrap();
+        assert_eq!(
+            detail.spec.unwrap().networks[0].aliases[0].as_str(),
+            "magazine"
+        );
+        let request: UpdateRevert = asked(json!({ "op": op(3), "id": second }));
+        let begun = server.update_revert(&request);
+        assert_eq!(new_id(finish(&server, &op(3), begun).unwrap()), first);
+        assert!(aliases_of(&room, &first).is_empty());
+
+        let mut spec = plain("magazine");
+        spec["networks"] = json!([{ "name": "shop" }]);
+        let request: Recreate = asked(json!({ "op": op(4), "id": first, "spec": spec }));
+        let begun = server.recreate(&request);
+        let changed = new_id(finish(&server, &op(4), begun).unwrap());
+        assert_eq!(aliases_of(&room, &changed), ["magazine"]);
+        only_running(&room);
+    }
+}
+
+#[test]
+fn an_update_leaves_the_names_of_a_stack_alone() {
+    let room = shop();
+    let old = own(&room);
+    let new = new_id(update(&room.server(), 2, &old).unwrap());
+    assert_eq!(aliases_of(&room, &new), ["blog"]);
+}
+
+#[test]
+fn a_name_another_container_has_in_the_network_refuses_a_creation_and_not_an_update() {
+    for (name, aliases) in [
+        ("shop-magazine-1", json!(["Magazine"])),
+        ("magazine", json!([])),
+    ] {
+        let room = shop();
+        let server = room.server();
+        let old = server.create(&standing_alone(1, &[])).unwrap().id.unwrap();
+        in_the_shop(&room, name, &aliases);
+        let refused = server
+            .create(&standing_alone(2, &["magazine"]))
+            .unwrap_err();
+        let refusal = &refused.refusals()[0];
+        assert_eq!(refusal.key, "containers.refusal.name_taken");
+        assert_eq!(refusal.field, "name");
+        assert_eq!(refusal.params["name"], "magazine");
+        assert_eq!(refusal.params["network"], "shop");
+        assert_eq!(room.fake.world().containers.len(), 2);
+        let new = new_id(update(&server, 3, &old).unwrap());
+        assert!(aliases_of(&room, &new).is_empty());
+        assert!(room.fake.world().is_running(new.as_str()));
+    }
+    let room = shop();
+    let server = room.server();
+    in_the_shop(&room, "blog", &json!(["blog"]));
+    let made = server.create(&standing_alone(1, &["magazine"])).unwrap();
+    assert_eq!(aliases_of(&room, &made.id.unwrap()), ["magazine"]);
+}
+
+#[test]
+fn an_update_in_a_network_of_podman_without_names_goes_on_without_one() {
+    let room = shop_on_podman();
+    let server = room.server();
+    let old = server.create(&standing_alone(1, &[])).unwrap().id.unwrap();
+    room.fake.world().without_names = true;
+    let new = new_id(update(&server, 2, &old).unwrap());
+    assert!(aliases_of(&room, &new).is_empty());
+}
+
 #[test]
 fn a_stop_that_waited_for_an_update_stops_neither_version_by_the_former_number() {
     let room = shop();

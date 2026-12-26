@@ -130,7 +130,7 @@ impl ContainerRecord {
             .chain(next)
     }
 
-    fn engine_ids(&self) -> impl Iterator<Item = &ContainerId> {
+    pub(crate) fn engine_ids(&self) -> impl Iterator<Item = &ContainerId> {
         let former = self
             .pending
             .as_ref()

@@ -7,6 +7,7 @@ use keel_containers_engine::{
 };
 use keel_containers_rules::inspect::Engine;
 use keel_containers_rules::kind::{self, Bounds, Facts, IdRange, Record};
+use keel_containers_rules::names::{ContainerId, Name};
 use keel_containers_rules::policy::{SharedIds, Span};
 use keel_containers_rules::taint::{HostPath, Seen, Taint};
 use serde_json::Value;
@@ -77,6 +78,44 @@ impl Look {
 
     pub(crate) fn recorded(&self, id: &str) -> Option<(&Numbered, &Made)> {
         recorded(&self.records, id)
+    }
+
+    pub(crate) fn keeps_names(&self, network: &Name) -> bool {
+        let mut named = self.networks_named(network);
+        named.any(|known| !known.without_names)
+    }
+
+    pub(crate) fn has_name(&self, network: &Name, name: &Name, except: &[&ContainerId]) -> bool {
+        let is_same = |known: &str| known.eq_ignore_ascii_case(name.as_str());
+        let is_network = |known: &str| {
+            known == network.as_str() || self.networks_named(network).any(|one| one.id == known)
+        };
+        self.containers
+            .iter()
+            .filter(|one| except.iter().all(|id| id.as_str() != one.seen.id))
+            .any(|one| {
+                let joined = one.inspect.raw.pointer("/NetworkSettings/Networks");
+                let joined = joined.and_then(Value::as_object).into_iter().flatten();
+                joined
+                    .filter(|(key, attachment)| {
+                        let id = attachment.get("NetworkID").and_then(Value::as_str);
+                        is_network(key.as_str()) || id.is_some_and(is_network)
+                    })
+                    .any(|(_, attachment)| {
+                        let aliases = attachment.get("Aliases").and_then(Value::as_array);
+                        let mut aliases = aliases.into_iter().flatten().filter_map(Value::as_str);
+                        is_same(&one.seen.name) || aliases.any(is_same)
+                    })
+            })
+    }
+
+    fn networks_named(
+        &self,
+        name: &Name,
+    ) -> impl Iterator<Item = &keel_containers_engine::Network> {
+        self.networks
+            .iter()
+            .filter(move |known| known.name == name.as_str())
     }
 
     pub(crate) fn shares_ids(&self) -> bool {

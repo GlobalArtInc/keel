@@ -324,6 +324,8 @@ fn a_network_of_podman_has_its_real_name_and_interface() {
             ("podman", Some("podman0")),
         ]
     );
+    let nameless = listed.iter().map(|network| network.without_names);
+    assert_eq!(nameless.collect::<Vec<_>>(), [false, true, true]);
     assert!(
         fake.request()
             .starts_with("GET /v5.0.0/libpod/networks/json HTTP/1.1\r\n")
