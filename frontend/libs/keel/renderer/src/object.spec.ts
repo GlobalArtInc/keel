@@ -236,7 +236,14 @@ describe('keel-object', () => {
     const router = TestBed.inject(Router);
     const navigated = jest.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
     element.querySelector<HTMLButtonElement>('button[data-action="apply"]')?.click();
-    expect(navigated).toHaveBeenCalledWith('/f/update.apply');
+    expect(navigated).toHaveBeenCalledWith('/f/update.apply', {
+      state: {
+        keelFacts: {
+          screen: 'update.apply',
+          facts: expect.objectContaining({ running: '0.1.0', available: '0.2.0' }),
+        },
+      },
+    });
 
     element.querySelector<HTMLButtonElement>('button[data-action="refresh"]')?.click();
     await fixture.whenStable();
@@ -247,7 +254,14 @@ describe('keel-object', () => {
       ['refresh', 'Check again'],
     ]);
     element.querySelector<HTMLButtonElement>('button[data-action="rollback"]')?.click();
-    expect(navigated).toHaveBeenLastCalledWith('/f/update.rollback');
+    expect(navigated).toHaveBeenLastCalledWith('/f/update.rollback', {
+      state: {
+        keelFacts: {
+          screen: 'update.rollback',
+          facts: expect.objectContaining({ previous: '0.0.9' }),
+        },
+      },
+    });
     expect(element.querySelector('phx-page-header')).not.toBeNull();
   });
 

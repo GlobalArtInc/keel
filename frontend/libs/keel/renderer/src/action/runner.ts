@@ -40,6 +40,7 @@ import {
 import { KeelDownloads } from '../tasks/download';
 import { KeelTasks } from '../tasks/follow';
 import { KEEL_WORKSPACE } from '../workspace';
+import { filledText, type Facts } from './facts';
 
 export const ROW_PLACEHOLDER = '$id';
 export const SCREEN_PARAM_PREFIX = '$screen.params.';
@@ -52,6 +53,8 @@ export interface ActionRequest {
   action: Action;
   rows?: readonly Row[];
   screen?: Record<string, unknown>;
+  facts?: Facts;
+  patient?: boolean;
 }
 
 export type ActionOutcome<T = unknown> = Envelope<T> | null;
@@ -298,7 +301,10 @@ export class KeelActionRunner {
       return envelope;
     }
     if (isTaskRef(envelope.data)) {
-      const finished = await this.tasks.follow<T>(envelope.data, { title: label });
+      const finished = await this.tasks.follow<T>(envelope.data, {
+        title: label,
+        patient: request.patient,
+      });
       this.expectRestart(finished);
       if (finished?.ok) {
         await this.tell(request.descriptor, func, finished.data, label);
@@ -447,9 +453,14 @@ export class KeelActionRunner {
 
   private confirmText(request: ActionRequest, label: string, count: number): string {
     const own = confirmKeyOf(request.descriptor, request.action);
+    const id = idsOf(request.descriptor, request.rows ?? []).join(', ');
+    const params = { action: label, count, id };
+    const known = filledText(this.i18n, `${own}_known`, { ...request.facts, ...params });
+    if (known !== null) {
+      return known;
+    }
     if (this.i18n.has(own)) {
-      const ids = idsOf(request.descriptor, request.rows ?? []);
-      return this.i18n.t(own, { action: label, count, id: ids.join(', ') });
+      return this.i18n.t(own, params);
     }
     return count > 1
       ? this.i18n.t(CONFIRM_MANY_KEY, { action: label, count })

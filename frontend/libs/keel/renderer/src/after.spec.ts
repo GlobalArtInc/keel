@@ -23,7 +23,11 @@ const MESSAGES = {
     action: { done: '{action} completed' },
     confirm: { one: 'Continue with {action}?' },
   },
-  update: { action: { apply: 'Update' } },
+  update: {
+    action: { apply: 'Update' },
+    confirm: { apply_known: 'Update from {running} to {available}?' },
+    done: { apply: 'Updating to {to}' },
+  },
 };
 
 function ok(data: unknown): Envelope {
@@ -36,12 +40,14 @@ async function settle(harness: RouterTestingHarness): Promise<void> {
   harness.detectChanges();
 }
 
-async function setup(): Promise<{ client: KeelMockClient; harness: RouterTestingHarness }> {
+async function setup(
+  result: Record<string, unknown> = { restart: false },
+): Promise<{ client: KeelMockClient; harness: RouterTestingHarness }> {
   const client = new KeelMockClient({
     boot: BOOT,
     descriptors: [APPLY],
     catalogue: { lang: 'en', messages: MESSAGES },
-    answers: { 'update.apply': ok({ restart: false }) },
+    answers: { 'update.apply': ok(result) },
   });
   TestBed.configureTestingModule({
     providers: [
@@ -96,6 +102,26 @@ describe('the screen of an action that names the screen after it', () => {
     expect(toasts()).toContain('Update completed');
     expect(navigated).toHaveBeenLastCalledWith('/f/update.check', { replaceUrl: true });
     expect(TestBed.inject(Router).url).toBe('/f/update.check');
+  });
+
+  it('words the success with the members of the result', async () => {
+    const { harness } = await setup({ to: '0.2.0' });
+    await press(harness, 0);
+    expect(toasts()).toContain('Updating to 0.2.0');
+  });
+
+  it('asks with what the screen that opened it handed over', async () => {
+    const { harness } = await setup();
+    const facts = { running: '0.1.0', available: '0.2.0' };
+    await harness.navigateByUrl('/');
+    await TestBed.inject(Router).navigateByUrl('/f/update.apply', {
+      state: { keelFacts: { screen: 'update.apply', facts } },
+    });
+    await settle(harness);
+    await settle(harness);
+    expect(document.querySelector('phx-confirm')?.textContent).toContain(
+      'Update from 0.1.0 to 0.2.0?',
+    );
   });
 
   it('neither asks nor runs when the address is the first one loaded', async () => {

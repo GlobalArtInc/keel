@@ -59,6 +59,7 @@ import {
 } from 'rxjs';
 import { KeelActionComponent, routeAction } from './action/action.component';
 import { openedFromInside } from './action/arrival';
+import { successText } from './action/facts';
 import { labelKeyOf } from './action/runner';
 import { KEEL_SCREEN_DEPTH } from './depth';
 import { KEEL_WORKSPACE, TAB_PARAM } from './workspace';
@@ -576,8 +577,9 @@ export class KeelScreenComponent {
     }
     const descriptor = this.descriptor();
     if (noticeOf(descriptor, envelope.data).length === 0) {
-      const action = this.i18n.t(labelKeyOf(descriptor, routeAction(descriptor, {})));
-      this.toasts.success(this.i18n.t(DONE_KEY, { action }));
+      const action = routeAction(descriptor, {});
+      const label = this.i18n.t(labelKeyOf(descriptor, action));
+      this.toasts.success(successText(this.i18n, descriptor, action, label, envelope.data));
     }
     this.goAfter();
   }
