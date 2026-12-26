@@ -19,6 +19,7 @@ use super::{
 use crate::api::{StackEnd, StackLedger, StackOrder, StackOutcome, StackStep, StackValues, Until};
 use crate::busy::{IN_PROGRESS, of_network, of_new, of_row, of_stack, of_volume};
 use crate::entity::operation;
+use crate::jobs::BUSY;
 use crate::ops;
 use crate::read::ask;
 use crate::store::HEALTH;
@@ -47,7 +48,8 @@ const IS_UNHEALTHY: &str = "containers.failed.unhealthy";
 const NOT_HEALTHY: &str = "containers.failed.not_healthy";
 const NOT_RUNNING: &str = "containers.failed.not_running";
 const GONE: [&str; 2] = [NO_CONTAINER, NOT_FOUND];
-const BEFORE_BEGUN: [&str; 6] = [
+const BEFORE_BEGUN: [&str; 7] = [
+    BUSY,
     IN_PROGRESS,
     NOT_FOUND,
     NO_CONTAINER,
@@ -56,9 +58,10 @@ const BEFORE_BEGUN: [&str; 6] = [
     "containers.failed.previous_container",
 ];
 const DONE: &str = "done";
+const SENT: &str = "sent";
 const HEALTHY: &str = "healthy";
 const UNHEALTHY: &str = "unhealthy";
-const ENGINE_RESTARTS: &str = "restarting";
+const NOT_AT_WORK: [&str; 2] = ["paused", "restarting"];
 const ENDED: [&str; 3] = ["dead", "exited", "stopped"];
 const GLANCE: Duration = Duration::from_secs(3);
 const STEADY_FOR: TimeDelta = TimeDelta::seconds(10);
@@ -74,6 +77,7 @@ struct Plan {
     stack: String,
     steps: Vec<Planned>,
     done: Vec<Finished>,
+    sent: Option<usize>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -96,6 +100,8 @@ struct Way<'a> {
     steps: &'a [Planned],
     done: &'a [Finished],
 }
+
+type Held = (Vec<String>, fn(&str) -> String);
 
 pub(super) struct Given {
     pub(super) variables: Value,
@@ -130,7 +136,7 @@ pub async fn start_stack<P>(call: &Call<P>, order: StackOrder) -> Result<Accepte
     let sealed = call
         .require::<dyn SecretCipher>()?
         .seal(&serde_json::to_vec(&order.values)?)?;
-    let held: [(Vec<String>, fn(&str) -> String); 4] = [
+    let held: [Held; 4] = [
         (order.containers, of_row),
         (order.new_containers, of_new),
         (order.volumes, of_volume),
@@ -148,6 +154,7 @@ pub async fn start_stack<P>(call: &Call<P>, order: StackOrder) -> Result<Accepte
         stack: order.stack,
         steps: steps.collect(),
         done: Vec::new(),
+        sent: None,
     };
     start_with(
         call,
@@ -232,6 +239,7 @@ pub(super) fn end_of(row: &operation::Model, closing: &Closing) -> Result<StackE
         end.touched |= is_change(step);
         match step {
             StackStep::Create { service, .. } | StackStep::Recreate { service, .. } => {
+                end.removed.retain(|removed| removed != service.as_str());
                 let made = done.id.map(|id| (service.to_string(), id.to_string()));
                 end.made.extend(made);
             }
@@ -254,20 +262,31 @@ impl Courier<'_> {
             is_begun: false,
         };
         let Plan {
-            steps, mut done, ..
+            steps,
+            mut done,
+            sent,
+            ..
         } = match written(row) {
             Ok(plan) => plan,
             Err(ending) => return Ok((ending, trail)),
         };
         let services = services_of(&steps);
         let mut args = row.args.clone();
-        let mut is_sent = self.is_sent;
         for (place, Planned { op, step }) in steps.iter().enumerate() {
             if done.len() <= place {
                 name_of(step).clone_into(&mut trail.name);
-                let is_known_to_the_agent = is_sent && !matches!(step, StackStep::Wait { .. });
-                if !self.is_fresh && !is_known_to_the_agent {
-                    return Ok((Ending::Refused(Told::plain(EXPIRED)), trail));
+                let is_sent = sent == Some(place);
+                if !is_sent {
+                    if let Some(ending) = self.halted() {
+                        return Ok((ending, trail));
+                    }
+                    if !self.is_fresh {
+                        return Ok((Ending::Refused(Told::plain(EXPIRED)), trail));
+                    }
+                    if !matches!(step, StackStep::Wait { .. }) {
+                        args[SENT] = json!(place);
+                        self.written_down(row, &args).await?;
+                    }
                 }
                 let courier = Courier {
                     is_sent,
@@ -288,7 +307,6 @@ impl Courier<'_> {
                 }
                 args[DONE] = serde_json::to_value(&done)?;
                 self.written_down(row, &args).await?;
-                is_sent = false;
             }
             if done[place].is_new {
                 left.extend(left_by(step));
@@ -442,12 +460,8 @@ impl Courier<'_> {
         let mut watch = Watch::default();
         let mut unreached = 0;
         loop {
-            let is_cancelled = self.is_cancelled();
-            if self.is_left() {
-                return Err(Ending::Left);
-            }
-            if is_cancelled {
-                return Err(Ending::Stopped);
+            if let Some(ending) = self.halted() {
+                return Err(ending);
             }
             let seen = ask::<ContainerDetail>(self.host, ops::GET, json!({ "id": id })).await;
             let now = self.clock.now();
@@ -588,7 +602,7 @@ impl Watch {
         let health = one.health.as_deref();
         let health = health.filter(|health| HEALTH.contains(health));
         self.has_check = health.is_some();
-        if one.running && one.status != ENGINE_RESTARTS {
+        if one.running && !NOT_AT_WORK.contains(&one.status.as_str()) {
             self.downs = 0;
             let former = self.run.take();
             let former = former.filter(|(started, _)| *started == one.started_at);
@@ -673,7 +687,10 @@ fn of_service<'a>(
 }
 
 fn trace_of(step: &StackStep, ending: &Ending) -> Trace {
-    let is_unknown = matches!(ending, Ending::Lost | Ending::Stalled | Ending::Stuck(..));
+    let is_unknown = matches!(
+        ending,
+        Ending::Doubtful(_) | Ending::Lost | Ending::Stalled | Ending::Stuck(..)
+    );
     let refused = match ending {
         Ending::Refused(told) => Some(told.key.as_str()),
         _ => None,
@@ -778,7 +795,7 @@ fn place_of(step: &StackStep, services: &[&str]) -> Option<Place> {
     })
 }
 
-fn some_of(names: &[String], texts: &dyn Texts, lang: &str) -> String {
+pub(super) fn some_of(names: &[String], texts: &dyn Texts, lang: &str) -> String {
     let (shown, more) = names.split_at(names.len().min(NAMES_SHOWN));
     let shown = shown.join(", ");
     if more.is_empty() {
@@ -811,9 +828,11 @@ mod tests {
         restart: &str,
         start: &str,
     ) -> ContainerDetail {
+        let is_running = ["paused", "running"].contains(&status);
         let seen = json!({
             "id": "a", "name": "web", "kind": "own", "reasons": [], "shares_ids": false,
-            "is_previous": false, "status": status, "running": status == "running",
+            "is_previous": false, "status": status,
+            "running": is_running,
             "health": health, "exit_code": code, "started_at": start, "image": "nginx",
             "labels": {}, "ports": [], "record": null, "previous": null, "mounts": [],
             "spec": {
@@ -877,6 +896,43 @@ mod tests {
             if first.is_none() {
                 assert_eq!(glance(), second, "{until:?} {code} {restart}");
             }
+        }
+    }
+
+    #[test]
+    fn a_paused_container_does_not_work() {
+        let mut watch = Watch::default();
+        let now = DateTime::<Utc>::UNIX_EPOCH;
+        let paused = view("paused", Some("healthy"), 0, "always", "first");
+        assert_eq!(told(watch.verdict(Until::Up, &paused, now)), None);
+        let failed = Some(Err(NOT_RUNNING.to_owned()));
+        assert_eq!(told(watch.verdict(Until::Up, &paused, now)), failed);
+    }
+
+    #[test]
+    fn a_change_that_may_have_begun_is_a_change() {
+        let on = |step: &str| -> StackStep {
+            let one = json!({ "service": "web", "name": "web", "id": "a".repeat(64) });
+            serde_json::from_value(json!({ step: one })).expect("a step")
+        };
+        let recreate = json!({ "recreate": {
+            "service": "web", "id": "a".repeat(64),
+            "spec": {
+                "name": "web", "image": { "reference": "docker.io/library/nginx:1.29" },
+                "restart": "always",
+            },
+        } });
+        let recreate: StackStep = serde_json::from_value(recreate).expect("a step");
+        let off = || Told::plain("containers.failed.engine_off");
+        for (step, ending, is_changed) in [
+            (on("stop"), Ending::Refused(off()), true),
+            (on("start"), Ending::Refused(Told::plain(BUSY)), false),
+            (on("restart"), Ending::Stopped, false),
+            (recreate.clone(), Ending::Refused(off()), false),
+            (recreate, Ending::Doubtful(off()), true),
+        ] {
+            let trace = trace_of(&step, &ending);
+            assert_eq!(trace == Trace::Changed, is_changed, "{step:?}");
         }
     }
 

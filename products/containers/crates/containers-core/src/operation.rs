@@ -230,6 +230,7 @@ enum Ending {
     Done(Value),
     Same,
     Refused(Told),
+    Doubtful(Told),
     Lost,
     Stalled,
     Stuck(&'static str, Box<Told>),
@@ -472,6 +473,8 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
             }
         };
         sent(db, &row, clock.now()).await?;
+    } else if is_fresh {
+        gone_on(db, &row, clock.now()).await?;
     }
     let executor = call.require::<dyn HostExecutor>()?;
     let host = executor.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
@@ -519,7 +522,7 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
         }
         Ending::Left => return Err(cut_short(call)),
         Ending::Stopped => (State::Cancelled, Some(Reason::plain(STOPPED))),
-        Ending::Refused(told) => {
+        Ending::Refused(told) | Ending::Doubtful(told) => {
             let told = if row.op == ops::UPDATE_REVERT {
                 of_revert(told, &row)
             } else {
@@ -553,7 +556,10 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
             key: LEFT.to_owned(),
             params: Map::from_iter([
                 ("cause".to_owned(), json!(cause)),
-                ("left".to_owned(), json!(left.join(", "))),
+                (
+                    "left".to_owned(),
+                    json!(stack::some_of(&left, texts.as_ref(), lang)),
+                ),
             ]),
         }
     });
@@ -821,17 +827,19 @@ impl Courier<'_> {
     }
 
     async fn change(&self, errand: &Errand<'_>) -> Ending {
-        match self.carry(errand).await {
-            Ok(_) | Err(Ending::Lost) => self.settle(errand.number).await,
-            Err(Ending::Refused(told)) => match self.settle(errand.number).await {
-                Ending::Lost => Ending::Refused(told),
-                ending => ending,
-            },
-            Err(ending) => ending,
+        let refused = match self.carry(errand).await {
+            Ok(_) | Err(Ending::Lost) => None,
+            Err(Ending::Refused(told)) => Some(told),
+            Err(ending) => return ending,
+        };
+        match (self.settle(errand.number).await, refused) {
+            (None, Some(told)) => Ending::Refused(told),
+            (Some(Ending::Lost), Some(told)) => Ending::Doubtful(told),
+            (settled, _) => settled.unwrap_or(Ending::Lost),
         }
     }
 
-    async fn settle(&self, number: &str) -> Ending {
+    async fn settle(&self, number: &str) -> Option<Ending> {
         let until = Instant::now() + CHANGE_PATIENCE;
         let mut shown = Shown::default();
         let mut unreached = 0;
@@ -841,14 +849,14 @@ impl Courier<'_> {
         };
         loop {
             if self.is_left() {
-                return Ending::Left;
+                return Some(Ending::Left);
             }
             let asked = json!({ "op": number });
             let pause = match ask::<Underway>(self.host, ops::UPDATE_STATE, asked).await {
                 Ok(Underway {
                     outcome: Some(outcome),
                     ..
-                }) => return settled(outcome),
+                }) => return Some(settled(outcome)),
                 Ok(Underway { step, stuck, .. }) => {
                     unreached = 0;
                     if still.is_over(step.as_ref(), self.clock.now()) {
@@ -857,8 +865,10 @@ impl Courier<'_> {
                         } else {
                             STUCK
                         };
-                        return stuck
-                            .map_or(Ending::Stalled, |told| Ending::Stuck(key, Box::new(told)));
+                        return Some(
+                            stuck
+                                .map_or(Ending::Stalled, |told| Ending::Stuck(key, Box::new(told))),
+                        );
                     }
                     let sight = Sight {
                         step,
@@ -871,7 +881,7 @@ impl Courier<'_> {
                 Err(error) => {
                     let told = Told::by_the_agent(&error);
                     if told.is_some_and(|told| told.key == NOT_A_CHANGE) {
-                        return Ending::Lost;
+                        return None;
                     }
                     tracing::warn!(operation = number, %error, "the state of an update is not known yet");
                     unreached = counted(&error, unreached);
@@ -879,7 +889,7 @@ impl Courier<'_> {
                 }
             };
             if unreached >= TRIES_TO_REACH || Instant::now() >= until {
-                return Ending::Lost;
+                return Some(Ending::Lost);
             }
             sleep(pause).await;
         }
@@ -889,6 +899,7 @@ impl Courier<'_> {
         let until = Instant::now() + errand.patience;
         let in_the_background = ops::is_in_the_background(errand.op);
         let mut is_sent = self.is_sent;
+        let mut is_begun = false;
         let mut is_told_to_stop = false;
         let mut shown = Shown::default();
         let mut refused = 0;
@@ -899,7 +910,10 @@ impl Courier<'_> {
                 return Err(Ending::Left);
             }
             if is_cancelled && !is_sent {
-                return Err(Ending::Stopped);
+                if !is_begun {
+                    return Err(Ending::Stopped);
+                }
+                is_sent = true;
             }
             if is_cancelled && !is_told_to_stop && errand.op == ops::IMAGE_PULL {
                 is_told_to_stop = self.tell_to_stop(errand.number).await;
@@ -932,8 +946,10 @@ impl Courier<'_> {
                     if is_told_to_stop && failure.key == INTERRUPTED {
                         return Err(Ending::Stopped);
                     }
+                    is_begun |= errand.op != ops::IMAGE_PULL && failure.key != BUSY;
                     refused += 1;
-                    if !is_passing(&failure) || refused >= TRIES || is_over {
+                    let is_enough = refused >= TRIES || is_over || (is_cancelled && is_begun);
+                    if is_enough || !is_passing(&failure) {
                         return Err(Ending::Refused(failure));
                     }
                     is_sent = false;
@@ -941,7 +957,7 @@ impl Courier<'_> {
                 }
                 Err(error) => match Told::by_the_agent(&error) {
                     Some(told) if is_sent && told.key == NOT_FOUND => {
-                        if !self.is_fresh || is_over {
+                        if !self.is_fresh || is_over || (is_cancelled && is_begun) {
                             return Err(Ending::Lost);
                         }
                         is_sent = false;
@@ -1055,6 +1071,14 @@ impl Courier<'_> {
             tracing::warn!(%error, "it is not known whether the tasks are being stopped");
             false
         })
+    }
+
+    fn halted(&self) -> Option<Ending> {
+        let is_cancelled = self.is_cancelled();
+        if self.is_left() {
+            return Some(Ending::Left);
+        }
+        is_cancelled.then_some(Ending::Stopped)
     }
 
     fn words_of(&self, told: Told) -> String {
@@ -1193,6 +1217,17 @@ async fn sent(db: &Db, row: &operation::Model, now: DateTime<Utc>) -> Result<()>
     Ok(())
 }
 
+async fn gone_on(db: &Db, row: &operation::Model, now: DateTime<Utc>) -> Result<()> {
+    operation::ActiveModel {
+        id: Set(row.id.clone()),
+        updated_at: Set(now),
+        ..Default::default()
+    }
+    .update(db)
+    .await?;
+    Ok(())
+}
+
 impl Closing {
     fn of(row: &operation::Model, outcome: State, reason: Option<Reason>) -> Self {
         Self {
@@ -1206,10 +1241,17 @@ impl Closing {
 }
 
 async fn close(voice: &Voice, closing: Closing) -> Result<()> {
-    voice
-        .tell(CLOSE, serde_json::to_value(closing)?)
-        .await
-        .map(drop)
+    let id = closing.id.clone();
+    let told = voice.tell(CLOSE, serde_json::to_value(closing)?).await;
+    if let Err(error) = &told {
+        tracing::error!(
+            operation = id,
+            %error,
+            source = ?std::error::Error::source(error),
+            "the end of an operation is not recorded"
+        );
+    }
+    told.map(drop)
 }
 
 pub(crate) fn closed() -> FunctionDef {

@@ -11,7 +11,7 @@ use keel_containers_rules::spec::{RecordedSpec, Restart};
 use keel_containers_servers::api::{Fault, Server, Servers};
 use keel_host::api::{HostExecutor, Origin};
 
-use crate::busy::{Busy, of_container};
+use crate::busy::Busy;
 use crate::container::{self as listed, READ};
 use crate::entity::{container, volume};
 use crate::offers::{self, Offers};
@@ -181,10 +181,7 @@ pub(crate) fn get() -> FunctionDef {
             let server = server_of(&call, &row).await?;
             let texts = call.require::<dyn Texts>()?;
             let lang = call.principal().lang.as_str();
-            let may = if Busy::now(&call)
-                .await?
-                .holds(&row.server_id, &of_container(&row))
-            {
+            let may = if Busy::now(&call).await?.holds_container(&row) {
                 Offers::default()
             } else {
                 offers::container(&row)

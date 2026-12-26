@@ -27,9 +27,13 @@ const NETWORK: &str = "containers.network.create";
 const FOLDER: &str = "containers.folder.create";
 const MAKE: &str = "containers.create";
 const REMAKE: &str = "containers.recreate";
+const START: &str = "containers.start";
+const STOP: &str = "containers.stop";
+const RESTART: &str = "containers.restart";
 const REMOVE: &str = "containers.remove";
 const NETWORK_REMOVE: &str = "containers.network.remove";
 const GET: &str = "containers.get";
+const STATE: &str = "containers.update.state";
 const WAIT: &str = "containers.op.wait";
 const OPS: [&str; 7] = [PULL, VOLUME, NETWORK, FOLDER, MAKE, REMAKE, GET];
 const NGINX: &str = "docker.io/library/nginx:1.29";
@@ -78,6 +82,8 @@ struct Asked {
     #[serde(default)]
     containers: Vec<String>,
     #[serde(default)]
+    fresh: Vec<String>,
+    #[serde(default)]
     volumes: Vec<String>,
 }
 
@@ -113,7 +119,7 @@ fn apply() -> FunctionDef {
                 steps,
                 values: values()?,
                 containers: asked.containers.clone(),
-                new_containers: Vec::new(),
+                new_containers: asked.fresh.clone(),
                 volumes: asked.volumes.clone(),
                 networks: Vec::new(),
             };
@@ -378,7 +384,8 @@ async fn the_first_failure_stops_the_plan_and_names_what_is_changed() {
     agent.answers_next(MAKE, made('2'));
     let exited = failed("containers.failed.exited", json!({ "code": 1 }));
     agent.answers_next(MAKE, exited);
-    let mut steps = vec![pull(), json!({ "volume": { "name": "shop_data" } })];
+    let volumes = (1..=6).map(|place| json!({ "volume": { "name": format!("shop_{place}") } }));
+    let mut steps: Vec<Value> = [pull()].into_iter().chain(volumes).collect();
     steps.extend(["one", "two", "three", "four", "five"].map(create));
 
     crate::data(&harness, APPLY, asked("third", &steps)).await;
@@ -389,12 +396,14 @@ async fn the_first_failure_stops_the_plan_and_names_what_is_changed() {
     assert_eq!(end.made, services(&[("one", '1'), ("two", '2')]));
     assert!(end.touched);
     let cause = "shop-three: The container stopped right after the start with the code 1. Already changed: shop-one, shop-two, shop-three. The others work as before";
+    let left =
+        "volume shop_1, volume shop_2, volume shop_3, volume shop_4, volume shop_5 and 1 more";
     let reason = reason(&harness).await;
     assert_eq!(
         reason,
         json!({
             "key": "containers.container.error.left",
-            "params": { "left": "volume shop_data", "cause": cause },
+            "params": { "left": left, "cause": cause },
         })
     );
     assert_eq!(serde_json::to_value(end.reason).expect("a reason"), reason);
@@ -417,7 +426,7 @@ async fn a_recreated_container_is_told_by_its_new_number_or_as_put_back() {
         ("former", json!({ "failed": sick }), "failed", Vec::new()),
     ] {
         let view = json!({ "step": "commit", "outcome": outcome });
-        agent.answers("containers.update.state", Answer::Gives(view));
+        agent.answers(STATE, Answer::Gives(view));
         crate::data(&harness, APPLY, asked(stack, &steps)).await;
         ended(&harness, APPLY, state).await;
         let end = end_of(stack);
@@ -541,6 +550,7 @@ async fn a_stack_holds_its_containers_and_volumes_until_it_ends() {
     let agent = Agent::start();
     let harness = booted(&agent).await;
     let web = id_of(&harness, "container", "web").await;
+    let db = id_of(&harness, "container", "db").await;
     let volume = id_of(&harness, "volume", "data").await;
     agent.answers(GET, seen("running", Some("starting"), 0, "always"));
     let order = |stack: &str, containers: &[&String], volumes: &[&str]| {
@@ -557,19 +567,24 @@ async fn a_stack_holds_its_containers_and_volumes_until_it_ends() {
     };
     let (containers, volumes) = ("containers.container.list", "containers.volume.list");
 
-    crate::data(&harness, APPLY, order("held", &[&web], &["data"])).await;
+    let mut whole = order("held", &[&web], &["data"]);
+    whole["fresh"] = json!(["db"]);
+    assert_eq!(offered(containers, &db, "canStart").await, json!(true));
+    crate::data(&harness, APPLY, whole.clone()).await;
     assert_eq!(offered(containers, &web, "canStop").await, json!(false));
+    assert_eq!(offered(containers, &db, "canStart").await, json!(false));
     assert_eq!(offered(volumes, &volume, "canRemove").await, json!(false));
     let look = json!({ "stack": "held" });
     assert_eq!(
         crate::data(&harness, LOOK, look.clone()).await,
-        json!({ "busy": ["data"], "containers": ["web"], "underway": APPLY })
+        json!({ "busy": ["data"], "containers": ["db", "web"], "underway": APPLY })
     );
     for (function, params) in [
         (APPLY, order("held", &[], &[])),
         (APPLY, order("other", &[&web], &[])),
         (APPLY, order("other", &[], &["data"])),
         ("containers.container.stop", json!({ "id": web })),
+        ("containers.container.start", json!({ "id": db })),
         ("containers.volume.remove", json!({ "id": volume })),
     ] {
         assert_eq!(
@@ -585,12 +600,28 @@ async fn a_stack_holds_its_containers_and_volumes_until_it_ends() {
         crate::data(&harness, LOOK, look).await,
         json!({ "busy": [], "containers": [], "underway": null })
     );
+
+    agent.answers(START, running());
+    agent.answers(WAIT, running());
+    crate::data(&harness, "containers.container.start", json!({ "id": db })).await;
+    whole["containers"] = json!([]);
+    assert_eq!(
+        refused(&harness, APPLY, whole).await,
+        "containers.failed.in_progress"
+    );
+    agent.answers(WAIT, done(json!({ "container": 2 })));
+    ended(&harness, "containers.container.start", "done").await;
     harness.finish().await;
 }
 
 #[tokio::test]
 async fn only_an_operation_that_moved_within_an_hour_goes_on() {
-    for (stack, minutes, state, number) in [("fresh", 50, "done", 2), ("stale", 61, "failed", 1)] {
+    let both = [("web", '9'), ("db", '9')];
+    for (stack, minutes, state, made_by_then) in [
+        ("fresh", 50, "done", &both[..]),
+        ("stale", 61, "failed", &both[..1]),
+        ("unsent", 61, "failed", &both[..0]),
+    ] {
         let agent = Agent::start();
         let harness = booted(&agent).await;
         agent.answers(MAKE, running());
@@ -603,21 +634,114 @@ async fn only_an_operation_that_moved_within_an_hour_goes_on() {
         .await;
         moved_back(&harness, "created_at", 180).await;
         moved_back(&harness, "updated_at", minutes).await;
+        if stack == "unsent" {
+            let sql = "UPDATE containers_operation SET args = args || '{\"sent\": null}'";
+            let db = harness.db();
+            db.execute_unprepared(sql).await.expect("an unsent step");
+        }
         let database = stopped_halfway(harness).await;
 
-        agent.answers(WAIT, made('9'));
+        let before = agent.asked(WAIT).len();
         let harness = agent.boot_on_with(database, &TRIAL).await;
+        if state == "done" {
+            asked_again(&agent, WAIT).await;
+            harness.clock().advance(TimeDelta::minutes(20));
+            polled(&harness).await;
+            assert_ne!(rows(&harness, SEALED).await, ["-"]);
+        }
+        agent.answers(WAIT, made('9'));
         ended(&harness, APPLY, state).await;
-        assert_eq!(agent.asked(MAKE).len(), number, "{stack}");
+        assert_eq!(agent.asked(WAIT).len() > before, stack != "unsent");
         assert_eq!(rows(&harness, SEALED).await, ["-"]);
-        assert_eq!(end_of(stack).made["web"], hex('9'));
-        if state == "failed" {
+        let end = end_of(stack);
+        assert_eq!(end.made, services(made_by_then));
+        assert_eq!(end.touched, stack != "unsent");
+        if stack == "stale" {
             let params = &reason(&harness).await["params"];
             assert_eq!(params["name"], json!("shop-db"));
             assert_eq!(params["changed"], json!("shop-web"));
         }
         harness.finish().await;
     }
+}
+
+#[tokio::test]
+async fn a_cancel_after_a_passing_refusal_learns_how_the_step_ended() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    let off = || failed("containers.failed.engine_off", json!({}));
+    let new = json!({ "container": 1, "id": hex('9'), "image": new_digest() });
+    let view = json!({ "step": "commit", "outcome": { "done": new } });
+    agent.answers(STATE, Answer::Gives(view));
+    let recreate = json!({ "service": "web", "id": hex('a'), "spec": spec("web") });
+    let start = json!({ "service": "web", "name": "shop-web", "id": hex('a') });
+    let unknown = Answer::Refuses("containers.failed.not_found", json!({}));
+    for (stack, op, step, answer, state, outcome, numbers) in [
+        (
+            "finished",
+            REMAKE,
+            json!({ "recreate": recreate }),
+            off(),
+            "cancelled",
+            StackOutcome::Cancelled,
+            vec![("web", '9')],
+        ),
+        (
+            "unknown",
+            START,
+            json!({ "start": start }),
+            unknown,
+            "lost",
+            StackOutcome::Lost,
+            Vec::new(),
+        ),
+    ] {
+        agent.answers(op, off());
+        agent.answers(WAIT, answer);
+        let steps = [pull(), step, create("db")];
+        let accepted = crate::data(&harness, APPLY, asked(stack, &steps)).await;
+        eventually("the agent has refused", async || {
+            !agent.asked(op).is_empty()
+        })
+        .await;
+        cancel(&harness, &accepted).await;
+        ended(&harness, APPLY, state).await;
+        assert_eq!(agent.asked(op).len(), 1);
+        let end = end_of(stack);
+        assert_eq!(end.outcome, outcome);
+        assert_eq!(end.made, services(&numbers));
+        assert!(end.touched);
+    }
+    assert!(agent.asked(MAKE).is_empty());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn containers_are_stopped_started_and_restarted_in_the_order_of_the_plan() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    let ops = [STOP, START, RESTART];
+    for op in ops {
+        agent.answers(op, done(json!({ "container": 1 })));
+    }
+    let one = |grace: Option<u32>| json!({ "service": "web", "name": "web", "id": hex('a'), "grace": grace });
+    let steps = [
+        json!({ "stop": one(Some(20)) }),
+        json!({ "start": one(None) }),
+        json!({ "restart": one(None) }),
+    ];
+
+    crate::data(&harness, APPLY, asked("again", &steps)).await;
+    ended(&harness, APPLY, "done").await;
+    assert_eq!(agent.order(&ops), ops);
+    assert_eq!(agent.asked(STOP)[0]["grace"], json!(20));
+    assert_eq!(agent.asked(RESTART)[0]["grace"], Value::Null);
+    for op in ops {
+        assert_eq!(agent.asked(op)[0]["id"], json!(hex('a')));
+    }
+    let end = end_of("again");
+    assert!(end.touched && end.made.is_empty() && end.removed.is_empty());
+    harness.finish().await;
 }
 
 #[tokio::test]
@@ -629,9 +753,11 @@ async fn a_container_already_gone_is_removed_and_a_network_that_stays_fails_noth
     let used = Answer::Refuses("containers.failed.engine_conflict", json!({}));
     agent.answers(NETWORK_REMOVE, used);
     let steps = [
+        pull(),
         json!({ "remove": { "service": "old", "name": "shop-old", "container": { "number": 7 } } }),
         json!({ "remove": { "service": "web", "name": "shop-web", "container": { "id": hex('9') } } }),
         json!({ "remove_network": { "name": "shop_default", "id": hex('f') } }),
+        create("web"),
     ];
 
     crate::data(&harness, APPLY, asked("gone", &steps)).await;
@@ -639,7 +765,9 @@ async fn a_container_already_gone_is_removed_and_a_network_that_stays_fails_noth
     let removed = agent.asked(REMOVE);
     assert_eq!(removed[0]["container"], json!({ "number": 7 }));
     assert_eq!(removed[1]["container"], json!({ "id": hex('9') }));
-    assert_eq!(end_of("gone").removed, ["old", "web"]);
+    let end = end_of("gone");
+    assert_eq!(end.removed, ["old"]);
+    assert_eq!(end.made, services(&[("web", '9')]));
     harness.finish().await;
 }
 

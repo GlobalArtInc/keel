@@ -22,8 +22,8 @@ const UNFINISHED: [State; 2] = [State::Waiting, State::Sent];
 
 pub(crate) struct Busy(BTreeSet<(String, String)>);
 
-pub(crate) fn of_container(row: &container::Model) -> String {
-    of_row(&row.id)
+pub(crate) fn of_container(row: &container::Model) -> Vec<String> {
+    vec![of_row(&row.id), of_new(&row.name)]
 }
 
 pub(crate) fn of_row(id: &str) -> String {
@@ -78,6 +78,10 @@ impl Busy {
 
     pub(crate) fn holds_any(&self, server: &str, objects: &[String]) -> bool {
         objects.iter().any(|object| self.holds(server, object))
+    }
+
+    pub(crate) fn holds_container(&self, row: &container::Model) -> bool {
+        self.holds_any(&row.server_id, &of_container(row))
     }
 
     pub(crate) fn volumes_and_networks(&self, server: &str) -> Vec<String> {

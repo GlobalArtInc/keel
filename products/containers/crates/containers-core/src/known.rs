@@ -4,7 +4,7 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 
 use crate::api::{Known, Present, Underway};
-use crate::busy::{self, Busy, of_container, of_stack};
+use crate::busy::{self, Busy, of_stack};
 use crate::entity::{container, network, volume};
 use crate::offers::OWN;
 
@@ -29,7 +29,7 @@ pub async fn known<P>(call: &Call<P>, server: &str) -> Result<Known> {
         containers: containers
             .into_iter()
             .map(|row| Present {
-                is_busy: busy.holds(server, &of_container(&row)),
+                is_busy: busy.holds_container(&row),
                 is_own: row.kind == OWN,
                 is_running: row.running,
                 id: row.id,
