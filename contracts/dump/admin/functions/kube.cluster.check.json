@@ -98,6 +98,14 @@
           "control": "checkbox",
           "help": "kube.cluster.help.secrets"
         }
+      },
+      "terminal": {
+        "type": "boolean",
+        "default": false,
+        "x-ui": {
+          "control": "checkbox",
+          "help": "kube.cluster.help.terminal"
+        }
       }
     },
     "required": [
@@ -231,6 +239,7 @@
           "certificate",
           "change",
           "secrets",
+          "terminal",
           "metrics"
         ]
       },

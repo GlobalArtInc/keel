@@ -37883,6 +37883,14 @@
                       "control": "checkbox",
                       "help": "kube.cluster.help.secrets"
                     }
+                  },
+                  "terminal": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "help": "kube.cluster.help.terminal"
+                    }
                   }
                 },
                 "required": [
@@ -37944,6 +37952,9 @@
                         "secrets": {
                           "type": "boolean"
                         },
+                        "terminal": {
+                          "type": "boolean"
+                        },
                         "reads": {
                           "$ref": "#/components/schemas/ClusterReads"
                         },
@@ -37998,6 +38009,7 @@
                         "scope",
                         "namespaces",
                         "secrets",
+                        "terminal",
                         "reads",
                         "state",
                         "notices",
@@ -38130,6 +38142,14 @@
                     "x-ui": {
                       "control": "checkbox",
                       "help": "kube.cluster.help.secrets"
+                    }
+                  },
+                  "terminal": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "help": "kube.cluster.help.terminal"
                     }
                   }
                 },
@@ -38322,6 +38342,14 @@
                       "help": "kube.cluster.help.secrets"
                     }
                   },
+                  "terminal": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "help": "kube.cluster.help.terminal"
+                    }
+                  },
                   "reads": {
                     "anyOf": [
                       {
@@ -38390,6 +38418,9 @@
                         "secrets": {
                           "type": "boolean"
                         },
+                        "terminal": {
+                          "type": "boolean"
+                        },
                         "reads": {
                           "$ref": "#/components/schemas/ClusterReads"
                         },
@@ -38426,6 +38457,7 @@
                         "scope",
                         "namespaces",
                         "secrets",
+                        "terminal",
                         "reads",
                         "state"
                       ]
@@ -38713,6 +38745,14 @@
                       "help": "kube.cluster.help.secrets"
                     }
                   },
+                  "terminal": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "help": "kube.cluster.help.terminal"
+                    }
+                  },
                   "reads": {
                     "anyOf": [
                       {
@@ -38782,6 +38822,9 @@
                           }
                         },
                         "secrets": {
+                          "type": "boolean"
+                        },
+                        "terminal": {
                           "type": "boolean"
                         },
                         "reads": {
@@ -38856,6 +38899,7 @@
                         "scope",
                         "namespaces",
                         "secrets",
+                        "terminal",
                         "reads",
                         "state",
                         "notices",
@@ -39033,6 +39077,14 @@
                       "help": "kube.cluster.help.secrets"
                     }
                   },
+                  "terminal": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "help": "kube.cluster.help.terminal"
+                    }
+                  },
                   "reads": {
                     "anyOf": [
                       {
@@ -39207,6 +39259,9 @@
                         "secrets": {
                           "type": "boolean"
                         },
+                        "terminal": {
+                          "type": "boolean"
+                        },
                         "reads": {
                           "$ref": "#/components/schemas/ClusterReads"
                         },
@@ -39243,6 +39298,7 @@
                         "scope",
                         "namespaces",
                         "secrets",
+                        "terminal",
                         "reads",
                         "state"
                       ]
@@ -39524,6 +39580,14 @@
                     "x-ui": {
                       "control": "checkbox",
                       "help": "kube.cluster.help.secrets"
+                    }
+                  },
+                  "terminal": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "help": "kube.cluster.help.terminal"
                     }
                   }
                 },
@@ -59748,6 +59812,7 @@
           "certificate",
           "change",
           "secrets",
+          "terminal",
           "metrics"
         ]
       },
@@ -59930,6 +59995,9 @@
           "secrets": {
             "type": "boolean"
           },
+          "terminal": {
+            "type": "boolean"
+          },
           "granted": {
             "$ref": "#/components/schemas/ClusterOverviewGranted"
           }
@@ -59938,6 +60006,7 @@
           "own",
           "access",
           "secrets",
+          "terminal",
           "granted"
         ]
       },
@@ -59990,6 +60059,12 @@
             ]
           },
           "secrets": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "terminal": {
             "type": [
               "boolean",
               "null"
@@ -64099,13 +64174,17 @@
           },
           "logs": {
             "$ref": "#/components/schemas/KubeObjectAction"
+          },
+          "terminal": {
+            "$ref": "#/components/schemas/KubeObjectAction"
           }
         },
         "required": [
           "yaml",
           "edit",
           "delete",
-          "logs"
+          "logs",
+          "terminal"
         ]
       },
       "KubeObjectCluster": {

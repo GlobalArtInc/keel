@@ -848,13 +848,17 @@
           },
           "logs": {
             "$ref": "#/$defs/KubeObjectAction"
+          },
+          "terminal": {
+            "$ref": "#/$defs/KubeObjectAction"
           }
         },
         "required": [
           "yaml",
           "edit",
           "delete",
-          "logs"
+          "logs",
+          "terminal"
         ]
       },
       "KubeObjectAction": {
