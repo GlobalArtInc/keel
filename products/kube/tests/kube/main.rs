@@ -7,6 +7,7 @@ mod events;
 mod fake;
 mod flux;
 mod lists;
+mod live;
 mod menu;
 mod migrations;
 mod namespaces;
