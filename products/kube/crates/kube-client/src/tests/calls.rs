@@ -515,7 +515,7 @@ async fn secrets_are_listed_without_values_and_read_one_by_one() {
     } });
     let secret = |kind: &str| {
         json!({
-            "metadata": entry["metadata"], "type": kind,
+            "apiVersion": "v1", "kind": "Secret", "metadata": entry["metadata"], "type": kind,
             "data": { "password": "aHVudGVyMg==", "release": "SDRzSUFBQUE=" },
         })
     };
@@ -556,6 +556,78 @@ async fn secrets_are_listed_without_values_and_read_one_by_one() {
         client.release(&shop(), &name("db")).await,
         Err(Error::NotFound { .. })
     ));
+}
+
+#[tokio::test]
+async fn a_secret_is_the_one_that_was_asked_for_and_its_errors_repeat_nothing() {
+    let answer = |own: &str, kind: &str, password: &str| {
+        let head = json!({
+            "name": own, "namespace": "shop", "uid": "u-1",
+            "creationTimestamp": "2026-12-25T15:20:00Z",
+            "labels": { "app": "checkout" },
+            "annotations": {
+                "argocd.argoproj.io/tracking-id": "web:/Secret:shop/db",
+                "kubectl.kubernetes.io/last-applied-configuration": "aHVudGVyMg==",
+            },
+            "ownerReferences": [{
+                "apiVersion": "apps/v1", "kind": "Deployment", "name": "checkout",
+                "uid": "o-1", "controller": true,
+            }],
+        });
+        let data = json!({ "password": password, "empty": null });
+        Reply::Json(
+            200,
+            json!({
+                "apiVersion": "v1", "kind": kind, "metadata": head, "type": "Opaque",
+                "immutable": true, "data": data,
+            }),
+        )
+    };
+    let cluster = Cluster::start(move |seen| match path(seen).rsplit('/').next() {
+        Some("db" | "other") => answer("db", "Secret", "aHVudGVyMg=="),
+        Some("map") => answer("map", "ConfigMap", "aHVudGVyMg=="),
+        Some("torn") => answer("torn", "Secret", "aHVudGVyMg!"),
+        Some("refused") => Reply::Json(403, json!({ "message": "hunter2" })),
+        Some("invalid") => {
+            let causes = json!([{ "field": "hunter2", "message": "hunter2" }]);
+            Reply::Json(
+                422,
+                json!({ "message": "hunter2", "details": { "causes": causes } }),
+            )
+        }
+        _ => Reply::Json(500, json!({ "message": "hunter2" })),
+    });
+    let client = cluster.client();
+    let secret = client.secret(&shop(), &name("db")).await.unwrap();
+    assert_eq!(
+        (secret.uid.as_str(), secret.kind.as_str(), secret.immutable),
+        ("u-1", "Opaque", true)
+    );
+    assert!(secret.created_at.is_some());
+    assert_eq!(secret.labels["app"], "checkout");
+    assert_eq!(secret.owner.unwrap().kind, "Deployment");
+    let manager = Owner {
+        tool: Tool::ArgoApplication,
+        name: "web".to_owned(),
+        namespace: None,
+    };
+    assert_eq!(secret.marked, Some(manager));
+    assert_eq!(secret.data["empty"].expose(), b"");
+
+    for (asked, status) in [
+        ("other", None),
+        ("map", None),
+        ("torn", None),
+        ("refused", Some(403)),
+        ("invalid", Some(422)),
+        ("busy", Some(500)),
+    ] {
+        let error = client.secret(&shop(), &name(asked)).await.unwrap_err();
+        assert_eq!(error.status(), status, "{asked}");
+        let said = format!("{error} {error:?}");
+        assert!(!said.contains("hunter2"), "{said}");
+        assert!(!said.contains("aHVudGVyMg"), "{said}");
+    }
 }
 
 #[tokio::test]

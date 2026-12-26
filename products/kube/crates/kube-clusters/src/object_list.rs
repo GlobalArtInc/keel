@@ -664,6 +664,15 @@ pub(crate) fn plain(own: &OwnColumn) -> Column {
 }
 
 pub(crate) fn list(section: &'static Section, reader: Reader) -> FunctionDef {
+    listed(section, reader, READ, GET)
+}
+
+pub(crate) fn listed(
+    section: &'static Section,
+    reader: Reader,
+    right: &str,
+    page: &str,
+) -> FunctionDef {
     let entity = section.entity();
     let is_placed = section
         .kinds
@@ -707,7 +716,7 @@ pub(crate) fn list(section: &'static Section, reader: Reader) -> FunctionDef {
         .column(Column::new(CREATED_AT, ColumnType::Datetime).sortable())
         .action(
             Action::new(OPEN, ActionRole::Child)
-                .screen(GET)
+                .screen(page)
                 .params([("id", "$object"), (CLUSTER_PARAM, "$screen.params.cluster")])
                 .icon("folder-open")
                 .hidden_if("object == null")
@@ -734,7 +743,7 @@ pub(crate) fn list(section: &'static Section, reader: Reader) -> FunctionDef {
     };
     function::<ListQuery, Page<Listed>>(section.function)
         .kind(Kind::List)
-        .access(Level::Admin, READ)
+        .access(Level::Admin, right)
         .unowned()
         .ui(screen
             .empty(&format!("{entity}.empty"), None)

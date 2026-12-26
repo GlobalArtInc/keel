@@ -35,19 +35,19 @@ const REASON_KIND: &str = "kube.object.action.kind";
 const REASON_READ_ONLY: &str = "kube.object.action.read_only";
 const REASON_RIGHT: &str = "kube.object.action.right";
 const REASON_SOURCE: &str = "kube.object.action.source";
-const REASON_UNREAD: &str = "kube.object.action.unread";
+pub(crate) const REASON_UNREAD: &str = "kube.object.action.unread";
 const EVENTS_HOME: &str = "default";
-const EVENTS_CAP: usize = 50;
+pub(crate) const EVENTS_CAP: usize = 50;
 const PODS_CAP: usize = 500;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars", rename = "KubeObjectPick")]
-struct Pick {
+pub(crate) struct Pick {
     #[schemars(length(min = 1, max = ID_MAX))]
-    id: String,
+    pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    cluster: Option<Id>,
+    pub cluster: Option<Id>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -87,7 +87,7 @@ struct Shown {
 #[derive(Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars", rename = "KubeObjectCluster")]
-struct ClusterView {
+pub(crate) struct ClusterView {
     id: String,
     name: String,
 }
@@ -95,7 +95,7 @@ struct ClusterView {
 #[derive(Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars", rename = "KubeObjectRefusal")]
-struct RefusalView {
+pub(crate) struct RefusalView {
     reason: &'static str,
     title: String,
     text: String,
@@ -104,7 +104,7 @@ struct RefusalView {
 #[derive(Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars", rename = "KubeObjectOwner")]
-struct OwnerView {
+pub(crate) struct OwnerView {
     kind: String,
     name: String,
     open: Option<Opening>,
@@ -127,7 +127,7 @@ struct PodView {
     rename = "KubeObjectEvent",
     rename_all = "camelCase"
 )]
-struct EventView {
+pub(crate) struct EventView {
     r#type: &'static str,
     reason: String,
     message: String,
@@ -142,7 +142,7 @@ struct EventView {
     rename = "KubeObjectPart",
     rename_all = "lowercase"
 )]
-enum Part {
+pub(crate) enum Part {
     Status,
     Owner,
     Pods,
@@ -163,12 +163,12 @@ struct Actions {
 #[derive(Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars", rename = "KubeObjectAction")]
-struct Offer {
+pub(crate) struct Offer {
     allowed: bool,
     reason: Option<&'static str>,
 }
 
-struct Viewer<'c> {
+pub(crate) struct Viewer<'c> {
     catalogue: Arc<dyn PermissionCatalogue>,
     principal: &'c Principal,
 }
@@ -226,19 +226,12 @@ fn get() -> FunctionDef {
                     return Ok(Shown::refused(&address, &gate, told));
                 }
             };
-            let viewer = Viewer {
-                catalogue: call.require::<dyn PermissionCatalogue>()?,
-                principal: call.principal(),
-            };
+            let viewer = Viewer::of(&call)?;
             let now = call.require::<dyn Clock>()?.now();
             let mut shown = Shown::read(&address, &gate, &read, &viewer);
             let owner = shown.look(&gate, &address, &read, now, until).await?;
             if let Some(owner) = owner {
-                shown.owner = Some(OwnerView {
-                    open: opening(call.db(), &address, &owner).await?,
-                    kind: label(&owner.kind),
-                    name: label(owner.name.as_str()),
-                });
+                shown.owner = Some(OwnerView::of(call.db(), &address, &owner).await?);
             }
             Ok(shown)
         })
@@ -341,8 +334,27 @@ pub(crate) fn known(address: &ObjectAddress) -> &'static str {
     }
 }
 
+impl ClusterView {
+    pub(crate) fn of(row: &cluster::Model) -> Self {
+        Self {
+            id: row.id.clone(),
+            name: row.name.clone(),
+        }
+    }
+}
+
+impl OwnerView {
+    pub(crate) async fn of(db: &Db, address: &ObjectAddress, owner: &Parent) -> Result<Self> {
+        Ok(Self {
+            open: opening(db, address, owner).await?,
+            kind: label(&owner.kind),
+            name: label(owner.name.as_str()),
+        })
+    }
+}
+
 impl RefusalView {
-    fn of(refusal: &Refusal, texts: &dyn Texts, lang: &str) -> Self {
+    pub(crate) fn of(refusal: &Refusal, texts: &dyn Texts, lang: &str) -> Self {
         let said = |key: &str, params: &Value| {
             texts
                 .text(lang, key, params)
@@ -366,28 +378,35 @@ impl RefusalView {
     }
 }
 
-impl Viewer<'_> {
+impl<'c> Viewer<'c> {
+    pub(crate) fn of<P>(call: &'c Call<P>) -> Result<Self> {
+        Ok(Self {
+            catalogue: call.require::<dyn PermissionCatalogue>()?,
+            principal: call.principal(),
+        })
+    }
+
     fn stop(&self, function: &str, permission: &str) -> Option<&'static str> {
         let may = self.catalogue.holds(self.principal, permission)
             && self.principal.scope.admits(function);
         (!may).then_some(REASON_RIGHT)
     }
 
-    fn stop_change(&self, function: &str, permission: &str) -> Option<&'static str> {
+    pub(crate) fn stop_change(&self, function: &str, permission: &str) -> Option<&'static str> {
         self.stop(function, permission)
             .or_else(|| (!self.principal.scope.admits_write()).then_some(REASON_READ_ONLY))
     }
 }
 
 impl Offer {
-    fn unless(reason: Option<&'static str>) -> Self {
+    pub(crate) fn unless(reason: Option<&'static str>) -> Self {
         Self {
             allowed: reason.is_none(),
             reason,
         }
     }
 
-    fn close(&mut self, reason: &'static str) {
+    pub(crate) fn close(&mut self, reason: &'static str) {
         if self.allowed {
             *self = Self::unless(Some(reason));
         }
@@ -431,14 +450,10 @@ impl Actions {
 
 impl Shown {
     fn new(address: &ObjectAddress, gate: &Gate, actions: Actions) -> Self {
-        let row = gate.row();
         Self {
             id: address.to_string(),
             object: address.to_string(),
-            cluster: ClusterView {
-                id: row.id.clone(),
-                name: row.name.clone(),
-            },
+            cluster: ClusterView::of(gate.row()),
             kind: match &address.kind {
                 AddressKind::Known(entry) => entry.kind.to_owned(),
                 AddressKind::Custom { plural, .. } => plural.clone(),
@@ -618,7 +633,7 @@ impl Shown {
 }
 
 impl EventView {
-    fn of(event: &Event) -> Self {
+    pub(crate) fn of(event: &Event) -> Self {
         Self {
             r#type: if event.warning { "Warning" } else { "Normal" },
             reason: label(&event.reason),

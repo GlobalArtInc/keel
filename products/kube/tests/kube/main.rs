@@ -13,6 +13,7 @@ mod objects;
 mod pods;
 mod poll;
 mod rights;
+mod secrets;
 mod services;
 mod support;
 mod workload;

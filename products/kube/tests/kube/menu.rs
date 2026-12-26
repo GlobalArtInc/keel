@@ -173,6 +173,7 @@ async fn boot_gives_the_section_its_switcher_and_scoped_entries_in_branches() {
                 "kube.deployment.list"
             ],
             ["kube/resources/config/config-maps", "kube.config_map.list"],
+            ["kube/resources/config/secrets", "kube.secret.list"],
             ["kube/resources/network/services", "kube.service.list"],
             ["kube/resources/network/ingresses", "kube.ingress.list"],
             [RELEASES, "kube.release.list"],

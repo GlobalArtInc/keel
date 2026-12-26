@@ -116,9 +116,10 @@ workloads do not depend on it.
 **Secrets.** Without the separate switch "Let Keel show values of Secrets" Keel sees nothing of a
 `Secret`, not even its name: a `view` or `work` account has no right on Secrets at all, and with an
 `Everything` account, which the cluster would let read them, Keel does not ask. With the switch on
-the account may `get` and `list` Secrets, and a value is shown to a person who holds
-`kube.secret.read`. Helm releases depend on the same switch. There is no narrower right for names
-alone: `list` on Secrets returns their contents.
+the account may `get` and `list` Secrets: a person with `kube.secret.read` sees which there are and
+the names of their keys, and a value takes `kube.secret.reveal` (section 5). Helm releases depend on
+the same switch. There is no narrower right for names alone: `list` on Secrets returns their
+contents.
 
 **Whoever can change workloads can also reach the Secrets of the same namespaces through a pod.**
 A pod can also run under any service account of its namespace and, where the namespace has no Pod
@@ -330,8 +331,27 @@ and `since` for what came after a moment, at most 5000 lines of it. `previous` i
 are named in the audit when they open, look at the stored connection every 3 seconds and close when
 its address, key, rights or namespaces have changed or cannot be checked.
 
-With the switch of section 3 on, Secrets are listed by metadata only and the value of one Secret is
-read by a separate call.
+**Secrets** have three functions of their own in `secrets.rs`, and nothing else shows them. The menu
+entry is always there; with the switch of section 3 off each of the three answers `secrets_off`
+before anything is sent to the cluster.
+
+`kube.secret.list` is a list like the others, without a deletion. A cluster that refuses tables gives
+names without types and numbers of keys.
+
+`kube.secret.get` is the page of one Secret: its type, manager, owner, labels, events and keys with
+their sizes. The values are read to be measured and are erased; the last applied configuration, which
+repeats them, is not kept even for that. An answer with another kind, name or namespace is refused.
+The manager is told by the marks on the Secret alone, because the lists of the applications of
+Argo CD leave Secrets out.
+
+`kube.secret.reveal` gives one value by the `id` of the page and a key. A Secret whose `uid` is not
+the one of the `id` is refused, and so is a token that may only read. A value that is not text, or
+has control characters other than tabs and line ends, is not given and `binary` says so; text over
+256 KiB is refused. The rights are read once more after the cluster has answered. The audit then gets
+who asked, the cluster, the namespace, the name and the key, never the value or its size, and when it
+does not take the record, the value is not given. The panel stores nothing of the answer: the call
+only reads, and the value is marked `once`. What the cluster says in an error about Secrets is
+dropped in the client, because it could repeat a value.
 
 ## 6. Changing
 
@@ -440,7 +460,7 @@ All clusters are in one list, and one that does not answer does not hinder the o
 
 | Crate | Module | Functions | `requires` |
 |-------|--------|-----------|------------|
-| `kube-clusters` | `kube` | `kube.cluster.*`, `kube.workload.*`, `kube.deployment.*`, `kube.pod.*`, `kube.service.*`, `kube.config_map.*`, `kube.ingress.*`, `kube.namespace.*`, `kube.object.*` | `cron` |
+| `kube-clusters` | `kube` | `kube.cluster.*`, `kube.workload.*`, `kube.deployment.*`, `kube.pod.*`, `kube.service.*`, `kube.config_map.*`, `kube.secret.*`, `kube.ingress.*`, `kube.namespace.*`, `kube.object.*` | `cron` |
 | `kube-releases` | `kube_release` | `kube.release.*` | `kube`, `cron` |
 
 `kube-client` is a library without a module. Rows of a cluster go with it (`ON DELETE CASCADE`).
@@ -455,15 +475,16 @@ All clusters are in one list, and one that does not answer does not hinder the o
 The read functions are `kube.cluster.list`, `kube.cluster.options`, `kube.cluster.overview`,
 `kube.cluster.load`, `kube.workload.list` and `kube.release.list`. Lists can be searched, sorted and
 filtered by cluster, namespace, type, state and manager; system namespaces are left out by default.
-`kube.pod.list`, `kube.service.list`, `kube.config_map.list`, `kube.ingress.list` and
-`kube.namespace.options` read one cluster, the one in `scope.cluster`: a call without it is refused,
-and an id that names no cluster gives nothing. The sections of this sort are one table, `SECTIONS`
-in `kinds.rs`. `kube.deployment.list` needs `scope.cluster` as well, but its rows are the stored
-workloads of one kind: they open `kube.workload.get` and have the actions of the workload list.
+`kube.pod.list`, `kube.service.list`, `kube.config_map.list`, `kube.secret.list`,
+`kube.ingress.list` and `kube.namespace.options` read one cluster, the one in `scope.cluster`: a call
+without it is refused, and an id that names no cluster gives nothing. The sections of this sort are
+one table, `SECTIONS` in `kinds.rs`, and Secrets stand apart from it. `kube.deployment.list` needs
+`scope.cluster` as well, but its rows are the stored workloads of one kind: they open
+`kube.workload.get` and have the actions of the workload list.
 
 Permissions, all of level `admin`: `kube.cluster.read` and `.manage`, `kube.workload.read`,
-`.operate`, `.edit` and `.logs`, `kube.object.read`, `.edit` and `.delete`, `kube.secret.read`,
-`kube.release.read`.
+`.operate`, `.edit` and `.logs`, `kube.object.read`, `.edit` and `.delete`, `kube.secret.read` and
+`.reveal`, `kube.release.read`.
 
 Two components can be turned off. `kube.cluster` closes everything of this product that names a
 cluster: its lists, the pages, the YAML, the logs and the actions on objects of any kind.
@@ -477,8 +498,9 @@ The general menu has one item, Kubernetes, which opens a menu of its own
 ([05-modules.md](05-modules.md)). On top of it stands the choice of the cluster, with the links to all
 clusters, to editing the chosen one and to connecting one; the list of clusters has no entry of its
 own. The entries are Overview and four branches: Workloads (All workloads, Pods, Deployments), Config
-(Config Maps), Network (Services, Ingresses) and Helm (Releases). Each entry takes the chosen cluster
-as `cluster`. A list keeps to it, and with an id that names no cluster it is empty, not an error.
+(Config Maps, Secrets), Network (Services, Ingresses) and Helm (Releases). Each entry takes the
+chosen cluster as `cluster`. A list keeps to it, and with an id that names no cluster it is empty,
+not an error.
 
 A choice says how its cluster is, from what the panel has stored: green with the number of nodes,
 yellow with the number of problems or when the cluster does not answer, red when it refuses or
@@ -494,6 +516,7 @@ Helm.
 | Pods | Name, State, Namespace, Belongs to, Node, Restarts, CPU, Memory, Created |
 | Services | Name, Namespace, Type, Address, Ports, Leads to, Created |
 | Config Maps | Name, Namespace, Keys, Created |
+| Secrets | Name, Namespace, Type, Keys, Created |
 | Ingresses | Name, Namespace, Class, Hosts, Address, Ports, Created |
 
 ## 11. What is not done, and why

@@ -2807,6 +2807,8 @@ dependencies = [
  "keel-testkit",
  "rcgen",
  "rustls",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
