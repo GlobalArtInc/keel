@@ -369,7 +369,7 @@ pub(crate) fn list() -> FunctionDef {
                         [
                             ("id", "$chartId"),
                             (CLUSTER_PARAM, "$clusterId"),
-                            (NAMESPACES_PARAM, "$screen.params.namespaces"),
+                            (NAMESPACES_PARAM, "$screen.params.namespaces?"),
                         ],
                     )
                     .sortable(),

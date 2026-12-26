@@ -411,7 +411,9 @@ A click on a row opens that page beside the list: every section of the catalog, 
 workloads and the list of Secrets have `ui.detail` with the screen and the parameters of the link of
 the name. In Events that is the object of the event, so a row without a `target` opens nothing.
 Clusters have no `detail`, because a cluster is a place of its own. The list of charts opens the page
-of a chart the same way; the repositories have no `detail`, because a row leads to a form.
+of a chart the same way and hands it the cluster and the namespaces of the menu, those of them that
+are chosen; without a cluster the page has no card of the releases. The repositories have no
+`detail`, because a row leads to a form.
 
 A section of several kinds shows the kinds that were read and says of each other one why it is not
 shown, one line for all the kinds with the same reason; it is closed only when every kind is

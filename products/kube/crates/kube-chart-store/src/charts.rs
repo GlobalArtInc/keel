@@ -25,8 +25,8 @@ const UNKNOWN: &str = "unknown";
 const DAY: &str = "%Y-%m-%d %H:%M";
 const OPENED: [(&str, &str); 3] = [
     ("id", "$id"),
-    (CLUSTER_PARAM, CLUSTER_CONTEXT),
-    (NAMESPACES_PARAM, "$screen.params.namespaces"),
+    (CLUSTER_PARAM, "$screen.params.cluster?"),
+    (NAMESPACES_PARAM, "$screen.params.namespaces?"),
 ];
 
 #[derive(Serialize, JsonSchema)]
