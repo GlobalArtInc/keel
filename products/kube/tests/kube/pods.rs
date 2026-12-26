@@ -156,6 +156,7 @@ async fn pods_show_their_state_owner_and_load() {
         ("en", "evict", "odd"),
         ("en", "out of memory", "greedy"),
         ("ru", "завершён", "nightly"),
+        ("ru", "завершен", "nightly"),
     ] {
         let found = searched(&harness, lang, PODS, search).await;
         assert_eq!(found, [expected], "{lang} {search}");

@@ -114,6 +114,10 @@ pub(crate) trait Own: Send + Sync {
         None
     }
 
+    fn shown(&self, _: &Line, _: &dyn Texts, _: &str) -> Option<String> {
+        None
+    }
+
     fn sort(&self) -> (&'static str, SortDir) {
         (NAME, SortDir::Asc)
     }
@@ -699,6 +703,11 @@ impl Wording<'_> {
         self.own.and_then(|list| list.code(line))
     }
 
+    fn shown(&self, line: &Line) -> Option<String> {
+        self.own
+            .and_then(|list| list.shown(line, self.texts, self.lang))
+    }
+
     fn word(&self, column: &str, state: &str) -> String {
         search::word(self.texts, self.lang, self.entity, column, state)
     }
@@ -715,7 +724,7 @@ struct Search<'s> {
 impl<'s> Search<'s> {
     fn of(text: &str, keys: &[String], columns: &'s [OwnColumn], wording: Wording<'s>) -> Self {
         Self {
-            needle: text.trim().to_lowercase(),
+            needle: search::folded(text.trim()),
             fields: keys
                 .iter()
                 .filter_map(|key| Field::of(key, columns))
@@ -735,7 +744,7 @@ impl<'s> Search<'s> {
             said,
         } = self;
         let needle = needle.as_str();
-        let holds = |text: &str| text.to_lowercase().contains(needle);
+        let holds = |text: &str| search::folded(text).contains(needle);
         needle.is_empty()
             || fields.iter().any(|field| {
                 let state = match *field {
@@ -754,6 +763,7 @@ impl<'s> Search<'s> {
                     .entry((column, state))
                     .or_insert_with(|| holds(state) || holds(&wording.word(column, state)))
                     || wording.code(line).is_some_and(holds)
+                    || wording.shown(line).is_some_and(|text| holds(&text))
             })
     }
 }

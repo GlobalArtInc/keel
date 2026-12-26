@@ -41,7 +41,7 @@ impl ListSource for Releases {
             select = select.filter(release::Column::ClusterId.eq(cluster));
         }
         let states = STATUSES.map(|(status, _)| status);
-        let (select, spec) = searched(select, call, spec, ENTITY, &states)?;
+        let (select, spec) = searched(select, call, spec, ENTITY, &states, None)?;
         let page = fetch_page(select, call, &spec).await?;
         let notes = poll::notes(call).await?;
         let query = call.params();

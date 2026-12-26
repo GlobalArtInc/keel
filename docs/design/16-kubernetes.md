@@ -328,7 +328,9 @@ also by the reason the cluster printed, such as `CrashLoopBackOff` or `Pending`.
 the dictionary of the column at the moment of the search (`Search` in `object_list.rs`). A snapshot
 serves people of different languages and holds no words. The lists of workloads and of releases are
 searched in the database by the same rule (`search.rs`): the words are looked up first, and the
-query asks for the states they belong to. The number of pods beside the state is not searched.
+query asks for the states they belong to. The text beside or in place of the word is searched as it
+is shown: `1 of 3` of a workload, `3 pods` of a Service. Case does not matter, and in words and texts
+`ё` and `е` are one letter; the names and the values of stored rows are compared as they are.
 
 The name in every section is a link to the page of the row, and in Events the object is; a row that
 has no address shows the text alone, and so does an event about an object without a namespace that

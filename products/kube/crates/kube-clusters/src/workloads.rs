@@ -1,14 +1,14 @@
 use keel::prelude::*;
 use keel::sdk::escape_like;
-use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
+use keel::sdk::sea_orm::sea_query::{Alias, Expr, Func, SimpleExpr};
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use keel::sdk::system::Texts;
 
 use crate::api::{CLUSTER_PARAM, scoped_cluster};
 use crate::object_list::{ANYWHERE, SYSTEM};
 use crate::object_place::chosen_cluster;
-use crate::search::searched;
+use crate::search::{folded, searched};
 use crate::workload;
 use crate::workload_actions::{RESTART, SCALE};
 use crate::workload_page::GET;
@@ -24,6 +24,9 @@ const STATEFUL_SET: &str = "StatefulSet";
 const DAEMON_SET: &str = "DaemonSet";
 const JOB: &str = "Job";
 const CRON_JOB: &str = "CronJob";
+const COUNTED: [&str; 3] = ["ready", "progress", "failed"];
+const READY_MARK: &str = "\u{1}";
+const WANTED_MARK: &str = "\u{2}";
 const STATUSES: [&str; 5] = ["ready", "progress", "failed", "stopped", "unknown"];
 const KINDS: [&str; 5] = [DEPLOYMENT, STATEFUL_SET, DAEMON_SET, JOB, CRON_JOB];
 const MANAGERS: [(&str, &str); 2] = [("flux", "Flux"), ("argo", "Argo CD")];
@@ -117,7 +120,10 @@ impl ListSource for Workloads {
         if let Some(cluster) = cluster {
             select = select.filter(workload::Column::ClusterId.eq(cluster));
         }
-        let (select, spec) = searched(select, call, spec, self.entity, &STATUSES)?;
+        let texts = call.require::<dyn Texts>()?;
+        let lang = call.principal().lang.as_str();
+        let shown = shown(texts.as_ref(), lang);
+        let (select, spec) = searched(select, call, spec, self.entity, &STATUSES, Some(shown))?;
         let spec = &spec;
         let filters = &call.params().filters;
         let (page, hidden) = if filters.iter().any(|filter| filter.key == NAMESPACE) {
@@ -131,23 +137,14 @@ impl ListSource for Workloads {
             let hidden = fetch_page(of_system(true), call, spec).await?;
             (page, hidden.total)
         };
-        let texts = call.require::<dyn Texts>()?;
-        let lang = call.principal().lang.as_str();
         let data = page
             .data
             .into_iter()
             .map(|row| Listed {
-                readiness: matches!(row.status.as_str(), "ready" | "progress" | "failed").then(
-                    || {
-                        texts
-                            .text(
-                                lang,
-                                READINESS,
-                                &json!({ "ready": row.ready, "wanted": row.wanted }),
-                            )
-                            .unwrap_or_else(|| READINESS.to_owned())
-                    },
-                ),
+                readiness: COUNTED.contains(&row.status.as_str()).then(|| {
+                    let counts = json!({ "ready": row.ready, "wanted": row.wanted });
+                    readiness(texts.as_ref(), lang, &counts)
+                }),
                 image: shortened(&row.image),
                 manager: row.manager.map(|manager| {
                     MANAGERS
@@ -185,6 +182,25 @@ impl ListSource for Workloads {
             shown.footer(told)
         })
     }
+}
+
+fn readiness(texts: &dyn Texts, lang: &str, counts: &Value) -> String {
+    texts
+        .text(lang, READINESS, counts)
+        .unwrap_or_else(|| READINESS.to_owned())
+}
+
+fn shown(texts: &dyn Texts, lang: &str) -> SimpleExpr {
+    let marks = json!({ "ready": READY_MARK, "wanted": WANTED_MARK });
+    let told = folded(&readiness(texts, lang, &marks));
+    let filled = |text: SimpleExpr, mark: &str, column: workload::Column| {
+        let count = Expr::col(column.as_column_ref()).cast_as(Alias::new("text"));
+        let call = Func::cust(Alias::new("replace"));
+        SimpleExpr::from(call.arg(text).arg(Expr::val(mark)).arg(count))
+    };
+    let text = filled(Expr::val(told).into(), READY_MARK, workload::Column::Ready);
+    let text = filled(text, WANTED_MARK, workload::Column::Wanted);
+    Expr::case(workload::Column::Status.is_in(COUNTED), text).into()
 }
 
 fn shortened(image: &str) -> String {
