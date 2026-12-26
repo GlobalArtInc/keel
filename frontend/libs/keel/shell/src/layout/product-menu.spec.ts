@@ -1,6 +1,7 @@
 import type { BootMenuGroup, BootMenuItem, BootSwitcher } from '@globalart/keel/meta';
 import {
   destinationOf,
+  firstKnown,
   highlightedFunc,
   parseMemory,
   pickValue,
@@ -136,6 +137,19 @@ describe('the entries of a product menu', () => {
     expect(splitAtDividers(entries()).map((block) => block.length)).toEqual([3, 1]);
   });
 
+  it('the line of an entry that is hidden moves to the next one shown', () => {
+    const items = [
+      node('a/b/nodes', 'kube.node.list'),
+      node('a/b/flux', 'kube.flux.list', { divided: true }),
+      node('a/b/registries', 'kube.registry.list'),
+    ];
+    const shown = productEntries(items, label, ['a/b/flux'], null);
+    expect(shown.map((entry) => [entry.path, entry.divided])).toEqual([
+      ['a/b/nodes', false],
+      ['a/b/registries', true],
+    ]);
+  });
+
   it('a new choice leads to the highlighted entry, else to the first scoped one', () => {
     expect(destinationOf(entries(), 'kube.pod.list')?.func).toBe('kube.pod.list');
     expect(destinationOf(entries(), 'kube.registry.list')?.func).toBe('kube.node.list');
@@ -160,6 +174,21 @@ describe('the value of the switcher', () => {
     expect(settledValue(null, 'gone', PARTIAL)).toBe('gone');
     expect(settledValue('gone', 'c1', LIST)).toBe('c1');
     expect(pickValue(null, 'gone', LIST)).toBe('c1');
+  });
+
+  it('remembers nothing from an address before the choices are read', () => {
+    const failed: ChoiceList = {
+      choices: [],
+      complete: false,
+      failure: { code: 'not_found', key: 'keel.error.function_not_found' },
+    };
+    expect(settledValue('gone', 'c1', null)).toBe('c1');
+    expect(settledValue('gone', 'c1', failed)).toBe('c1');
+  });
+
+  it('takes the first of the held values that is still a choice', () => {
+    expect(firstKnown([null, 'gone', 'c2', 'c1'], LIST)).toBe('c2');
+    expect(firstKnown(['gone'], LIST)).toBeNull();
   });
 });
 

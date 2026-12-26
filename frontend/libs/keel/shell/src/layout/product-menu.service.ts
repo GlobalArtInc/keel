@@ -30,6 +30,7 @@ import {
   MEMORY_VERSION,
   branchOf,
   destinationOf,
+  firstKnown,
   funcUrl,
   highlightedFunc,
   ownSectionOf,
@@ -63,6 +64,11 @@ interface ScopedScreen {
   value: string;
 }
 
+interface TabValue {
+  section: string;
+  value: string;
+}
+
 function isSettled(event: RouterEvent): boolean {
   return (
     event instanceof NavigationEnd ||
@@ -72,14 +78,14 @@ function isSettled(event: RouterEvent): boolean {
   );
 }
 
-function readMemory(key: string | null): ProductMemory {
+function readMemory(key: string | null): ProductMemory | null {
   if (key === null) {
-    return {};
+    return null;
   }
   try {
     return parseMemory(localStorage.getItem(key));
   } catch {
-    return {};
+    return null;
   }
 }
 
@@ -110,7 +116,11 @@ export class KeelProductMenu {
     const principal = this.boot.principal();
     return principal === null ? null : `${MENU_STORAGE_PREFIX}${principal.id}`;
   });
-  private readonly memory = linkedSignal(() => readMemory(this.storageKey()));
+  private readonly memory = linkedSignal(() => readMemory(this.storageKey()) ?? {});
+  private readonly tabValues = linkedSignal<string | null, ReadonlyMap<string, TabValue>>({
+    source: this.storageKey,
+    computation: () => new Map(),
+  });
   private readonly branches = linkedSignal<string | null, ReadonlyMap<string, boolean>>({
     source: this.storageKey,
     computation: () => new Map(),
@@ -143,11 +153,38 @@ export class KeelProductMenu {
     const data: unknown = this.tabs.activeTab()?.data;
     return switcher === null || !isTabData(data) ? null : this.paramIn(data.url, switcher.param);
   });
+  private readonly inherited = computed(() => {
+    const switcher = this.switcher();
+    const active = this.tabs.activeId();
+    if (switcher === null || active === null) {
+      return null;
+    }
+    const block = blockOf(this.tabs.tabs(), active);
+    const [nearest] = block
+      .slice(
+        0,
+        block.findIndex((tab) => tab.id === active),
+      )
+      .reverse()
+      .flatMap((tab) => {
+        const value = isTabData(tab.data) ? this.paramIn(tab.data.url, switcher.param) : null;
+        return value === null ? [] : [value];
+      });
+    return nearest ?? null;
+  });
+  private readonly had = computed(() => {
+    const active = this.tabs.activeId();
+    const held = active === null ? undefined : this.tabValues().get(active);
+    return held !== undefined && held.section === this.path() ? held.value : null;
+  });
   private readonly value = computed(() => {
     const path = this.path();
-    return path === null || this.switcher() === null
-      ? null
-      : pickValue(this.address(), rememberedValue(this.memory(), path), this.list());
+    if (path === null || this.switcher() === null) {
+      return null;
+    }
+    const list = this.list();
+    const candidates = [this.inherited(), this.had(), rememberedValue(this.memory(), path)];
+    return pickValue(this.address(), firstKnown(candidates, list), list);
   });
   private readonly chosen = computed(
     () => this.list()?.choices.find((choice) => choice.value === this.value()) ?? null,
@@ -220,6 +257,15 @@ export class KeelProductMenu {
     });
     effect(() => {
       const path = this.path();
+      const active = this.tabs.activeId();
+      const value = this.value();
+      const known = this.address() !== null || this.list() !== null;
+      if (path !== null && active !== null && value !== null && known) {
+        untracked(() => this.keep(active, path, value));
+      }
+    });
+    effect(() => {
+      const path = this.path();
       const highlighted = this.highlighted();
       if (path !== null && highlighted !== null) {
         untracked(() => this.reveal(highlighted));
@@ -247,9 +293,9 @@ export class KeelProductMenu {
     if (!newTab && this.path() === section.path) {
       return Promise.resolve(true);
     }
-    const left = newTab ? null : this.workspace.latestUrl(entry);
+    const left = newTab ? null : this.workspace.latestTab(entry);
     if (left !== null) {
-      return this.router.navigateByUrl(left);
+      return this.workspace.activate(left);
     }
     const switcher = section.switcher ?? null;
     return switcher === null
@@ -268,21 +314,28 @@ export class KeelProductMenu {
       return;
     }
     this.showProduct();
-    this.write(withValue(this.memory(), path, value));
+    this.write((memory) => withValue(memory, path, value));
+    const active = this.tabs.activeId();
+    if (active !== null) {
+      this.keep(active, path, value);
+    }
     const chosen = this.list()?.choices.find((choice) => choice.value === value) ?? null;
     const target = destinationOf(this.entriesOf(section, value, chosen), this.highlighted());
     if (target !== null) {
-      void this.router.navigateByUrl(this.workspace.address(target.url), { replaceUrl: true });
+      void this.workspace.openFromMenu(this.workspace.address(target.url), true);
     }
   }
 
   follow(link: SwitcherLink): void {
     this.showProduct();
     const menu = this.boot.menu();
+    const url = this.workspace.address(link.url);
     if (link.kind !== 'all' && this.trail().some((func) => ownSectionOf(menu, func) !== null)) {
       this.workspace.expectChild(this.workspace.activeId());
+      void this.router.navigateByUrl(url);
+    } else {
+      void this.workspace.openFromMenu(url);
     }
-    void this.router.navigateByUrl(this.workspace.address(link.url));
   }
 
   reload(): void {
@@ -306,7 +359,7 @@ export class KeelProductMenu {
       return;
     }
     this.branches.update((branches) => new Map(branches).set(branch.path, open));
-    this.write(withBranch(this.memory(), path, branch.path, open));
+    this.write((memory) => withBranch(memory, path, branch.path, open));
   }
 
   private async openScoped(
@@ -316,16 +369,21 @@ export class KeelProductMenu {
     newTab: boolean,
   ): Promise<boolean> {
     const turn = this.turn;
-    const list = await this.choices.first(switcher.func);
+    const remembered = rememberedValue(this.memory(), section.path);
+    const held = this.choices.of(switcher.func);
+    let list = held?.failure === null ? held : null;
+    if (list === null && remembered === null) {
+      list = await this.choices.first(switcher.func);
+    }
     if (turn !== this.turn) {
       return false;
     }
-    const value = pickValue(null, rememberedValue(this.memory(), section.path), list);
+    const value = pickValue(null, remembered, list);
     const fallback = switcher.all ?? switcher.create;
-    if (value === null && list.complete && fallback) {
+    if (value === null && fallback) {
       return this.openEntry({ ...entry, url: funcUrl(fallback.func) }, newTab);
     }
-    const chosen = list.choices.find((choice) => choice.value === value) ?? null;
+    const chosen = list?.choices.find((choice) => choice.value === value) ?? null;
     const [first] = this.entriesOf(section, value, chosen).flatMap((item) => leavesOf(item));
     return this.openEntry(first ?? entry, newTab);
   }
@@ -381,14 +439,26 @@ export class KeelProductMenu {
     this.completed.add(url);
     const tree = this.router.parseUrl(url);
     tree.queryParams = { ...tree.queryParams, [param]: value };
-    void this.router.navigateByUrl(tree, { replaceUrl: true });
+    void this.workspace.amend(this.router.serializeUrl(tree));
+  }
+
+  private keep(tab: string, section: string, value: string): void {
+    const held = this.tabValues().get(tab);
+    if (held?.section === section && held.value === value) {
+      return;
+    }
+    const open = new Set(this.tabs.tabs().map((item) => item.id));
+    const kept = new Map([...this.tabValues()].filter(([id]) => open.has(id)));
+    this.tabValues.set(kept.set(tab, { section, value }));
   }
 
   private settle(path: string, address: string | null, list: ChoiceList | null): void {
     const held = rememberedValue(this.memory(), path);
     const next = settledValue(address, held, list);
     if (next !== held) {
-      this.write(withValue(this.memory(), path, next));
+      this.write((memory) =>
+        withValue(memory, path, settledValue(address, rememberedValue(memory, path), list)),
+      );
     }
   }
 
@@ -400,11 +470,12 @@ export class KeelProductMenu {
     }
   }
 
-  private write(memory: ProductMemory): void {
-    this.memory.set(memory);
+  private write(change: (memory: ProductMemory) => ProductMemory): void {
     const key = this.storageKey();
+    const next = change(readMemory(key) ?? this.memory());
+    this.memory.set(next);
     if (key !== null) {
-      writeMemory(key, memory);
+      writeMemory(key, next);
     }
   }
 

@@ -6,7 +6,9 @@ import {
   afterRenderEffect,
   computed,
   inject,
+  linkedSignal,
   signal,
+  viewChild,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
@@ -19,6 +21,7 @@ import {
   PhxBrandLogoComponent,
   PhxIconButtonComponent,
   PhxLayoutComponent,
+  PhxLayoutState,
   PhxSidebarComponent,
   PhxSidebarGroupComponent,
   PhxSidebarItemComponent,
@@ -36,7 +39,7 @@ import { KeelWorkspace } from '../workspace/workspace';
 import { KeelBrandComponent, markImage } from './brand.component';
 import { KeelProductChoices } from './product-choices';
 import { KeelProductHeadComponent } from './product-head.component';
-import { ownSectionOf } from './product-menu';
+import { ownSectionOf, type ProductEntry } from './product-menu';
 import { KeelProductMenu } from './product-menu.service';
 import {
   brandOf,
@@ -91,7 +94,7 @@ export function plainClick(event: MouseEvent): boolean {
   providers: [KeelProductChoices, KeelProductMenu],
   template: `
     <phx-layout [storageKey]="storageKey">
-      <phx-sidebar phxSidebar density="compact" [label]="menuLabel()">
+      <phx-sidebar phxSidebar density="compact" [label]="menuLabel()" [(query)]="query">
         <phx-brand-logo [alt]="brand().name">
           <keel-brand phxLogoFull size="menu" [brand]="brand()" />
           <span phxLogoMark class="mark" aria-hidden="true">
@@ -127,6 +130,7 @@ export function plainClick(event: MouseEvent): boolean {
                     [label]="entry.label"
                     [icon]="entry.icon"
                     [badge]="badgeOf(entry)"
+                    [active]="railed() && holds(entry, view.highlighted)"
                     [expanded]="product.isOpen(entry)"
                     (expandedChange)="product.setOpen(entry, $event)"
                   >
@@ -398,6 +402,11 @@ export class KeelLayoutComponent {
   protected readonly workspace = inject(KeelWorkspace);
   protected readonly product = inject(KeelProductMenu);
   protected readonly tabs = inject(PhxTabsService);
+  private readonly layoutState = inject(PhxLayoutState);
+  private readonly sidebar = viewChild(PhxSidebarComponent);
+  protected readonly railed = computed(() => this.sidebar()?.compact() ?? false);
+  private readonly shownMenu = computed(() => this.product.view()?.path ?? null);
+  protected readonly query = linkedSignal({ source: this.shownMenu, computation: () => '' });
   protected readonly storageKey = SIDEBAR_STORAGE_KEY;
   protected readonly markImage = markImage;
   readonly leaving = this.busy.asReadonly();
@@ -492,6 +501,10 @@ export class KeelLayoutComponent {
     void this.workspace.openInNewTab(entry);
   }
 
+  holds(branch: ProductEntry, highlighted: string | null): boolean {
+    return leavesOf(branch).some((entry) => entry.func === highlighted);
+  }
+
   showSections(fromKeyboard: boolean): void {
     const path = this.product.view()?.path;
     this.product.showGeneral();
@@ -505,6 +518,9 @@ export class KeelLayoutComponent {
       return;
     }
     event.preventDefault();
+    if (this.layoutState.mobile() && ownSectionOf(this.boot.menu(), entry.func) !== null) {
+      this.layoutState.openSidebar();
+    }
     const opened = this.product.openSection(entry, false);
     if (event.detail === 0) {
       void opened.then(() => this.focusProduct(entry));
@@ -518,7 +534,7 @@ export class KeelLayoutComponent {
   openTab(index: number): void {
     const tab = this.section()?.tabs[index];
     if (tab !== undefined) {
-      void this.router.navigateByUrl(this.workspace.address(tab.url), { replaceUrl: true });
+      void this.workspace.openFromMenu(this.workspace.address(tab.url), true);
     }
   }
 
