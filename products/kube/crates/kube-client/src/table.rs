@@ -202,7 +202,14 @@ impl Client {
                 &mut reader,
                 query.rows,
             )
-            .await?;
+            .await
+            .map_err(|error| {
+                if kind.is_secret() {
+                    error.wordless()
+                } else {
+                    error
+                }
+            })?;
         Ok(Table {
             columns: reader.columns,
             rows: found.items,

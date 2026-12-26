@@ -36,6 +36,7 @@ mod poll;
 mod probe;
 mod recheck;
 mod rights;
+mod secrets;
 mod service_list;
 mod snapshot;
 mod snapshots;
@@ -155,6 +156,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     object_yaml::register(r, &lanes);
     object_actions::register(r, &lanes);
     kinds::register(r, &reader);
+    secrets::register(r, &reader);
     flux_page::register(r, flux);
     autoscaling::register(r, reader);
     rights::register(r);

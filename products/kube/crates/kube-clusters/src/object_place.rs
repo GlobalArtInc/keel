@@ -19,6 +19,7 @@ const ERROR_CLUSTER: &str = "kube.object.error.cluster";
 const REFUSAL: &str = "kube.object.refusal";
 const ADDRESS_CAP: usize = 512;
 const UID_CAP: usize = 128;
+pub(crate) const ROW_CAP: usize = ADDRESS_CAP + 1 + UID_CAP;
 const PLACES_CAP: usize = 20;
 const SECRET: &str = "secret";
 
@@ -295,6 +296,21 @@ impl Gate {
         Ok(gate.sees(address).map(|()| gate))
     }
 
+    pub(crate) async fn secret(
+        db: &Db,
+        address: &ObjectAddress,
+        cluster: Option<Id>,
+    ) -> Result<Result<Self, Refusal>> {
+        if cluster.is_some_and(|cluster| cluster != address.cluster) {
+            return Err(misplaced("cluster"));
+        }
+        if !address.kind.is_secret() {
+            return Err(misplaced("id"));
+        }
+        let gate = Self::read(db, address.cluster).await?;
+        Ok(gate.sees_secret(address).map(|()| gate))
+    }
+
     pub(crate) fn of(row: cluster::Model) -> Self {
         Self {
             granted: Granted::stored(&row),
@@ -312,7 +328,7 @@ impl Gate {
 
     pub fn list(&self, kind: &Entry, asked: &BTreeSet<Namespace>) -> Result<Scope, Refusal> {
         let scope = if kind.id == SECRET {
-            self.granted()?.secrets().ok_or(Refusal::SecretsOff)?
+            self.secrets()?
         } else {
             self.reading()?
         };
@@ -358,6 +374,19 @@ impl Gate {
             None => scope == Scope::All || address.kind.is_seen_anywhere(),
         };
         seen.then_some(()).ok_or(Refusal::Outside)
+    }
+
+    fn sees_secret(&self, address: &ObjectAddress) -> Result<(), Refusal> {
+        let scope = self.secrets()?;
+        let seen = address
+            .namespace
+            .as_ref()
+            .is_some_and(|namespace| covers(&scope, namespace));
+        seen.then_some(()).ok_or(Refusal::Outside)
+    }
+
+    fn secrets(&self) -> Result<Scope, Refusal> {
+        self.granted()?.secrets().ok_or(Refusal::SecretsOff)
     }
 
     fn granted(&self) -> Result<&Granted, Refusal> {
@@ -531,6 +560,24 @@ mod tests {
                 Ok(Scope::Named(named(&["shop"]))),
                 "{access}"
             );
+        }
+    }
+
+    #[test]
+    fn a_secret_is_seen_only_with_the_switch_and_in_the_given_namespaces() {
+        let sees = |gate: &Gate, namespace: &str| {
+            let address = format!("{HOME}/secret/{namespace}/db");
+            gate.sees_secret(&ObjectAddress::parse(&address).expect("an address"))
+        };
+        for access in ["view", "work", "full"] {
+            let closed = gate(access, &["shop"]);
+            assert_eq!(sees(&closed, "shop"), Err(Refusal::SecretsOff), "{access}");
+            let open = Gate::of(cluster::Model {
+                secrets: true,
+                ..closed.row
+            });
+            assert_eq!(sees(&open, "shop"), Ok(()), "{access}");
+            assert_eq!(sees(&open, "bank"), Err(Refusal::Outside), "{access}");
         }
     }
 

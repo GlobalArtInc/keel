@@ -5,6 +5,7 @@ use crate::tls::CertificateFault;
 
 const TEXT_CAP: usize = 500;
 const CAUSE_CAP: usize = 100;
+const LEFT_OUT: &str = "the words of the cluster are left out";
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
@@ -106,6 +107,48 @@ impl Error {
         match self.outcome() {
             Outcome::NotSent => self,
             Outcome::Refused | Outcome::Lost => Self::Unsent(Box::new(self)),
+        }
+    }
+
+    pub(crate) fn wordless(self) -> Self {
+        let text = LEFT_OUT.to_owned();
+        match self {
+            Self::Unauthorized { .. } => Self::Unauthorized { text },
+            Self::Forbidden {
+                verb,
+                resource,
+                namespace,
+                ..
+            } => Self::Forbidden {
+                verb,
+                resource,
+                namespace,
+                text,
+            },
+            Self::NotFound { .. } => Self::NotFound { text },
+            Self::Conflict { .. } => Self::Conflict { text },
+            Self::Invalid {
+                status: Some(status),
+                ..
+            } => Self::Invalid {
+                status: Some(status),
+                fields: Vec::new(),
+                text,
+            },
+            Self::Broken {
+                status: Some(status),
+                ..
+            } => Self::Broken {
+                status: Some(status),
+                text,
+            },
+            Self::Unsent(cause) => Self::Unsent(Box::new(cause.wordless())),
+            own @ (Self::Unreachable { .. }
+            | Self::Timeout { .. }
+            | Self::Certificate(_)
+            | Self::Invalid { status: None, .. }
+            | Self::TooLarge
+            | Self::Broken { status: None, .. }) => own,
         }
     }
 

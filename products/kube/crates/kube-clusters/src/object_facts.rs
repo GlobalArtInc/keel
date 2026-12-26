@@ -18,7 +18,7 @@ pub(crate) const SERVICE: &str = "service";
 pub(crate) const CONFIG_MAP: &str = "config_map";
 pub(crate) const INGRESS: &str = "ingress";
 pub(crate) const NODE: &str = "node";
-const KEYS_CAP: usize = 1000;
+pub(crate) const KEYS_CAP: usize = 1000;
 const RULES_CAP: usize = 500;
 const WORDS_CAP: usize = 32;
 const EXTERNAL_NAME: &str = "ExternalName";
@@ -388,13 +388,27 @@ pub(crate) fn labels(object: &Object) -> Vec<LabelView> {
         .into_iter()
         .flatten()
         .take(PARTS_CAP)
-        .filter_map(|(name, value)| {
-            Some(LabelView {
-                name: label(name),
-                value: label(value.as_str()?),
-            })
-        })
+        .filter_map(|(name, value)| Some(LabelView::new(name, value.as_str()?)))
         .collect()
+}
+
+impl KeyView {
+    pub(crate) fn new(name: &str, bytes: usize, binary: bool) -> Self {
+        Self {
+            name: label(name),
+            bytes,
+            binary,
+        }
+    }
+}
+
+impl LabelView {
+    pub(crate) fn new(name: &str, value: &str) -> Self {
+        Self {
+            name: label(name),
+            value: label(value),
+        }
+    }
 }
 
 impl Facts {
@@ -478,11 +492,8 @@ impl Facts {
                 .take(KEYS_CAP)
                 .map(|((name, value), binary)| {
                     let value = value.as_str().unwrap_or_default();
-                    KeyView {
-                        name: label(name),
-                        bytes: if binary { unpacked(value) } else { value.len() },
-                        binary,
-                    }
+                    let bytes = if binary { unpacked(value) } else { value.len() };
+                    KeyView::new(name, bytes, binary)
                 })
                 .collect(),
             ..Self::default()

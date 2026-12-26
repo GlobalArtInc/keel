@@ -286,9 +286,13 @@ pub(crate) fn marked(
     labels: &BTreeMap<String, String>,
     annotations: &BTreeMap<String, String>,
 ) -> Option<Owner> {
+    tracked(labels, annotations.get(ARGO_TRACKING).map(String::as_str))
+}
+
+pub(crate) fn tracked(labels: &BTreeMap<String, String>, tracking: Option<&str>) -> Option<Owner> {
     flux(labels, FLUX_KUSTOMIZATION, Tool::FluxKustomization)
         .or_else(|| flux(labels, FLUX_RELEASE, Tool::FluxRelease))
-        .or_else(|| argo(annotations.get(ARGO_TRACKING)?))
+        .or_else(|| argo(tracking?))
 }
 
 pub(crate) fn image_updater(annotations: &BTreeMap<String, String>) -> bool {

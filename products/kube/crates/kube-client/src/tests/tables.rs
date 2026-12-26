@@ -233,6 +233,13 @@ async fn secrets_are_taken_only_as_a_table_and_never_read_as_objects() {
     assert!(!format!("{refused:?}").contains("aHVudGVyMg"));
     assert_eq!(cluster.seen()[0].header("accept"), Some(ONLY_TABLE));
 
+    let talkative = Cluster::start(|_| Reply::Json(500, json!({ "message": "hunter2" })));
+    for (kind, is_told) in [(SECRETS, false), (CONFIG_MAPS, true)] {
+        let refused = read(&talkative.client(), &kind, 20).await.unwrap_err();
+        assert_eq!(refused.status(), Some(500));
+        assert_eq!(format!("{refused:?}").contains("hunter2"), is_told);
+    }
+
     let (home, db) = (shop(), ObjectName::from(&name("db")));
     let read = client.object(&SECRETS, Some(&home), &db).await.err();
     let deleted = client.delete(&SECRETS, Some(&home), &db, "u-1").await.err();

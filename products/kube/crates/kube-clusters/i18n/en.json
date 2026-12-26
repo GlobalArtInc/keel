@@ -1470,6 +1470,24 @@
       }
     },
     "secret": {
+      "action": {
+        "open": "Open"
+      },
+      "column": {
+        "keys": "Keys",
+        "namespace": "Namespace",
+        "type": "Type"
+      },
+      "empty": "Nothing to show",
+      "error": {
+        "key": "This Secret has no such key",
+        "replaced": "Another Secret has taken this name since the page was read. No value is shown; open the page again",
+        "too_large": "The value is longer than {limit} KiB and is not shown here",
+        "unrecorded": "The panel could not write this to the audit trail, so the value is not shown"
+      },
+      "list": {
+        "title": "Secrets"
+      },
       "view": {
         "copied": "Copied",
         "copy": "Copy",

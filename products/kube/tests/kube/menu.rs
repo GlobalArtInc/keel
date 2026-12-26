@@ -34,6 +34,7 @@ const ENTRIES: &[[&str; 2]] = &[
     ["kube/resources/workloads/jobs", "kube.job.list"],
     ["kube/resources/workloads/cron-jobs", "kube.cron_job.list"],
     ["kube/resources/config/config-maps", "kube.config_map.list"],
+    ["kube/resources/config/secrets", "kube.secret.list"],
     ["kube/resources/config/quotas", "kube.quota.list"],
     ["kube/resources/config/limits", "kube.limit_range.list"],
     ["kube/resources/config/autoscalers", "kube.autoscaler.list"],
