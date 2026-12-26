@@ -35,7 +35,7 @@ fn bared(address: &str) -> Option<String> {
     let (login, host) = authority
         .rsplit_once('@')
         .map_or(("", authority), |(_, host)| (LOGIN_MASK, host));
-    if !is_host(host) {
+    if !is_host(host) || is_scheme_again(host) {
         return None;
     }
     let (path, tail) = place
@@ -54,6 +54,13 @@ fn is_scheme(text: &str) -> bool {
         && text
             .bytes()
             .all(|sign| sign.is_ascii_alphanumeric() || matches!(sign, b'+' | b'-' | b'.'))
+}
+
+fn is_scheme_again(host: &str) -> bool {
+    let name = host.split_once(':').map_or(host, |(name, _)| name);
+    ["http", "https"]
+        .iter()
+        .any(|scheme| name.eq_ignore_ascii_case(scheme))
 }
 
 fn is_host(text: &str) -> bool {
@@ -571,6 +578,10 @@ mod tests {
             ("https://ci:k/y@a.org", MASK),
             ("https:///ci:key@a.org", MASK),
             ("https://https://ci:key@a.org", MASK),
+            ("https://https/ci:key@a.org", MASK),
+            ("https://HTTP/ci:key@a.org", MASK),
+            ("https://http:443/ci:key@a.org", MASK),
+            ("https://https.a.org/x", "https://https.a.org/x"),
             ("https://ci:key@a.org:/x", MASK),
             ("https://[::1]:/x", MASK),
             ("https:/ci:key@a.org", MASK),

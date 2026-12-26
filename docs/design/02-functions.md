@@ -580,7 +580,8 @@ the host becomes `***`, and so do the query and the fragment, whole: `https://**
 login is looked for only before the first `/`, `\`, `?` or `#`; an `@` after it belongs to the path and
 leaves the host as it is. What does not read as `scheme://host` with a port of digits becomes `***` as
 a whole; a colon without a port does not read so either, for `https://https://login:password@host` has
-one. So a login typed into an address is not kept even when the call is refused. Responses are not
+one, and neither does a host that is `http` or `https` itself, as in `https://https/login:password@host`.
+So a login typed into an address is not kept even when the call is refused. Responses are not
 touched by this rule. A `once` field is the complement for a value the caller must see exactly one time: the kernel answers it in the
 response of the call that produced it and replaces it with `***` in the same stored copies, so a
 replay by `Idempotency-Key` answers the rest of the result with that value masked and no table
