@@ -49,6 +49,11 @@ td {
   border-bottom: 1px solid var(--phx-line);
   overflow-wrap: anywhere;
 }
+th + th,
+td + td {
+  min-width: 64px;
+}
+
 th:last-child,
 td:last-child {
   padding-right: 0;
