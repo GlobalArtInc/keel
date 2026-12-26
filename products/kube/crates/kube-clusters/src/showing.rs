@@ -3,11 +3,12 @@ use std::collections::BTreeSet;
 use keel::prelude::*;
 use keel::sdk::serde_json::Map;
 use keel::sdk::system::Texts;
+use keel_kube_client::catalog::Entry;
 use keel_kube_client::{Namespace, Scope};
 
 use crate::access::Granted;
 use crate::cluster;
-use crate::object_place::chosen_cluster;
+use crate::object_place::{Gate, chosen_cluster};
 use crate::poll::is_system;
 
 pub const NAMESPACES_PARAM: &str = "namespaces";
@@ -101,18 +102,23 @@ impl Showing {
 
     pub(crate) fn told(
         &self,
-        row: &cluster::Model,
-        readable: &Scope,
+        gate: &Gate,
+        kind: &Entry,
         is_empty: bool,
         texts: &dyn Texts,
         lang: &str,
     ) -> Option<String> {
         let names = self.names()?;
-        let count = self.count_in(readable)?;
+        let readable = gate.within(kind).ok()?;
+        if let Err(refusal) = gate.list(kind, names) {
+            let [_, text] = refusal.words(texts, lang);
+            return Some(text);
+        }
+        let count = self.count_in(&readable)?;
         if is_empty && count == names.len() {
             return Some(nothing(names, texts, lang));
         }
-        let (key, params) = match existing(row, readable) {
+        let (key, params) = match existing(gate.row(), &readable) {
             Some(total) => (COUNT_OF, json!({ "count": count, "total": total })),
             None => (COUNT, json!({ "count": count })),
         };
@@ -145,6 +151,7 @@ fn existing(row: &cluster::Model, readable: &Scope) -> Option<usize> {
     let Scope::Named(named) = Granted::stored(row).ok()?.reading() else {
         return None;
     };
+    row.namespaces_total?;
     let found = usize::try_from(row.namespaces_read?).ok()?;
     match readable {
         Scope::Named(names) if found == named.len() => Some(names.len()),

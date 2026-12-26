@@ -372,11 +372,15 @@ that is not one and a value without `scope.cluster` are refused as errors of the
 only narrows what is read, which only narrows the rights: a name outside either is not asked for,
 and when none is left the list says so as it does for a filter. Under the list stands how many of
 the chosen namespaces it could read, and of how many only when each of those is known to exist: when
-Keel reads given names and the last poll found them all. Otherwise a chosen name could be one the
+Keel reads given names and the last poll found them all in the list of the namespaces of the
+cluster, which its account has to be allowed to see. Otherwise a chosen name could be one the
 cluster does not have, and the number stands alone. What a list could read is not the same for all
 of them: Secrets and releases are read only where the account is given them. An empty list says
 where nothing is only when all the chosen namespaces were read; the lists of stored workloads look
-for that at the last poll that got an answer (`workloads_read`). The choice narrows a list as a
+for that at the last poll that got an answer (`workloads_read`), and the list of releases at its own
+last poll, which is kept in memory; one failure after a good answer is forgiven, and until there is
+an answer the list says that the releases could not be read. When none of the chosen namespaces may
+be read, the lists of stored rows say why, in the words of the gate. The choice narrows a list as a
 search does, so an unread list of releases keeps its table and its note. A name that is gone from
 the cluster stays in the choice. The Namespace filter is offered only where no cluster is chosen;
 the functions still take it and show what both of them name. Kinds without a namespace are not

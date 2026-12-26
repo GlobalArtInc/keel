@@ -7,8 +7,8 @@ use keel::sdk::sea_orm::{
 };
 use keel::sdk::system::Texts;
 use keel_kube_clusters::api::{
-    CLUSTER_PARAM, Clusters, NAMESPACES_PARAM, Showing, inside, scoped_cluster, searched, snapshot,
-    snapshots,
+    CLUSTER_PARAM, Clusters, NAMESPACES_PARAM, Showing, Snapshot, inside, scoped_cluster, searched,
+    snapshot, snapshots,
 };
 
 use crate::{poll, release};
@@ -80,8 +80,17 @@ impl ListSource for Releases {
             let hidden = fetch_page(select.filter(of_system), call, &spec).await?;
             (page, hidden.total)
         };
-        let mut notes = poll::notes(call).await?;
         let is_narrowed = !query.search.trim().is_empty() || !query.filters.is_empty();
+        let is_bare = page.total == 0 && !is_narrowed;
+        let row = match (&cluster, showing.names()) {
+            (Some(cluster), Some(_)) => snapshot(call.db(), cluster).await?,
+            _ => None,
+        };
+        let reading = row.as_ref().and_then(Snapshot::reading);
+        let wanted = reading
+            .map(|reading| reading.common(showing.scope()))
+            .filter(|_| is_bare);
+        let mut notes = poll::notes(call, wanted.as_ref()).await?;
         let keeps_table = page.total > 0
             || hidden > 0
             || is_narrowed
@@ -93,8 +102,9 @@ impl ListSource for Releases {
         if !keeps_table {
             return Ok(page.notice(closed(call, chosen, &notes).await?));
         }
-        let is_empty = page.total == 0 && !is_narrowed && notes.is_empty();
-        let told = left_out(call, &chosen, &showing, hidden, is_empty).await?;
+        let is_empty =
+            is_bare && notes.is_empty() && poll::has_read(call, &chosen, wanted.as_ref())?;
+        let told = left_out(call, row.as_ref(), &showing, hidden, is_empty)?;
         Ok(if page.total == 0 {
             notes.extend(told);
             page.notes(notes)
@@ -108,9 +118,9 @@ impl ListSource for Releases {
     }
 }
 
-async fn left_out(
+fn left_out(
     call: &Call<ListQuery>,
-    cluster: &str,
+    row: Option<&Snapshot>,
     showing: &Showing,
     hidden: u64,
     is_empty: bool,
@@ -121,7 +131,6 @@ async fn left_out(
         let told = texts.text(lang, SYSTEM, &json!({ "count": hidden }));
         return Ok(told.or_else(|| Some(SYSTEM.to_owned())));
     }
-    let row = snapshot(call.db(), cluster).await?;
     Ok(row.and_then(|row| row.told(showing, is_empty, texts.as_ref(), lang)))
 }
 
