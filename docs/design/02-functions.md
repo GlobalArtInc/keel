@@ -574,10 +574,12 @@ replays from and in the audit event, whatever type the handler returned it as. A
 not of the shape its schema gives, a string or an array where an object with a `secret` field is
 declared, is replaced whole, the parameters themselves included: the call is refused, and what was
 sent still does not reach the audit record. In a parameter with `format: uri` the audit record and
-the stored parameters of a task keep the address without its login: everything between the scheme and
-the last `@` becomes `***`, so a password typed into an address is not kept even when the call is
-refused. Responses are not touched by this rule. A `once` field is
-the complement for a value the caller must see exactly one time: the kernel answers it in the
+the stored parameters of a task keep the address without what may be secret in it: the login before
+the host becomes `***`, and so do the query and the fragment, whole: `https://***@host/path?***`. The
+login is looked for only before the first `/`, `\`, `?` or `#`; an `@` after it belongs to the path and
+leaves the host as it is. What does not read as `scheme://host` with a port of digits becomes `***` as
+a whole. So a login typed into an address is not kept even when the call is refused. Responses are not
+touched by this rule. A `once` field is the complement for a value the caller must see exactly one time: the kernel answers it in the
 response of the call that produced it and replaces it with `***` in the same stored copies, so a
 replay by `Idempotency-Key` answers the rest of the result with that value masked and no table
 of the kernel ever holds it.
@@ -715,7 +717,7 @@ requires the key for ([07-ecosystem.md](07-ecosystem.md)).
 
 After commit or rollback the kernel raises an in-process audit event carrying who called
 (principal and, under `su` or on-behalf, the actor), what, with which parameters — `secret`
-fields and the logins inside addresses masked — and how it ended. The event is raised for failed calls as well, which is the
+fields and the logins and queries inside addresses masked — and how it ended. The event is raised for failed calls as well, which is the
 reason it is not written inside the transaction: an audit row inside a rolled-back transaction
 would vanish with it. A write call that fails at any stage after its name resolved — a guard, the
 validation, a hook — is audited with that failure as its outcome; an idempotent replay executes

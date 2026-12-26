@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use super::schema::{Node, Step, Tree, push_index, push_segment, reaches};
 
 pub const MASK: &str = "***";
-const SCHEMES: [&str; 2] = ["https://", "http://"];
+const LOGIN_MASK: &str = "***@";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Veil {
@@ -17,23 +17,51 @@ enum Veil {
 impl Veil {
     fn cover(self, value: &mut Value) {
         let covered = match (self, value.as_str()) {
-            (Veil::Login, Some(address)) => match without_login(address) {
-                Some(address) => address,
-                None => return,
-            },
-            _ => MASK.to_owned(),
+            (Veil::Login, Some(address)) => bared(address),
+            _ => None,
         };
-        *value = Value::String(covered);
+        *value = Value::String(covered.unwrap_or_else(|| MASK.to_owned()));
     }
 }
 
-fn without_login(address: &str) -> Option<String> {
-    let (before, place) = address.rsplit_once('@')?;
-    let scheme = SCHEMES
-        .into_iter()
-        .find(|scheme| before.starts_with(scheme))
-        .unwrap_or_default();
-    Some(format!("{scheme}{MASK}@{place}"))
+fn bared(address: &str) -> Option<String> {
+    let (scheme, rest) = address.trim().split_once("://")?;
+    let is_odd = |sign: char| sign.is_control() || sign.is_whitespace();
+    if !is_scheme(scheme) || rest.contains(is_odd) {
+        return None;
+    }
+    let end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
+    let (authority, place) = rest.split_at(end);
+    let (login, host) = authority
+        .rsplit_once('@')
+        .map_or(("", authority), |(_, host)| (LOGIN_MASK, host));
+    if !is_host(host) {
+        return None;
+    }
+    let (path, tail) = place
+        .find(['?', '#'])
+        .map_or((place, ""), |at| place.split_at(at));
+    let (sign, hidden) = match tail.chars().next() {
+        Some('?') => ("?", MASK),
+        Some(_) => ("#", MASK),
+        None => ("", ""),
+    };
+    Some(format!("{scheme}://{login}{host}{path}{sign}{hidden}"))
+}
+
+fn is_scheme(text: &str) -> bool {
+    text.starts_with(|sign: char| sign.is_ascii_alphabetic())
+        && text
+            .bytes()
+            .all(|sign| sign.is_ascii_alphanumeric() || matches!(sign, b'+' | b'-' | b'.'))
+}
+
+fn is_host(text: &str) -> bool {
+    let start = text.rfind(']').map_or(0, |end| end + 1);
+    let (name, port) = text[start..]
+        .split_once(':')
+        .unwrap_or((&text[start..], ""));
+    (start > 0 || !name.is_empty()) && port.bytes().all(|sign| sign.is_ascii_digit())
 }
 
 pub fn describes_row(result: &Value, key: &str) -> bool {
@@ -529,12 +557,22 @@ mod tests {
         } }));
         for (sent, kept) in [
             ("https://ci:key@a.org/x", "https://***@a.org/x"),
-            ("https://ci@a.org", "https://***@a.org"),
-            ("https://ci:k@e/y?#@a.org", "https://***@a.org"),
-            ("https:/ci:key@a.org", "***@a.org"),
-            (" HTTPS://ci:key@a.org", "***@a.org"),
-            ("ci:key@a.org", "***@a.org"),
+            ("https://ci@a.org:8443", "https://***@a.org:8443"),
+            ("https://ci:k@y@a.org", "https://***@a.org"),
+            (" HTTPS://ci:key@[::1]:443/", "HTTPS://***@[::1]:443/"),
             ("https://a.org/x", "https://a.org/x"),
+            ("https://evil.org/@a.org/x", "https://evil.org/@a.org/x"),
+            ("https://evil.org\\@a.org/x", "https://evil.org\\@a.org/x"),
+            ("https://a.org/x?to=a@b.org#y", "https://a.org/x?***"),
+            ("https://a.org?token=key", "https://a.org?***"),
+            ("https://a.org/x#key", "https://a.org/x#***"),
+            ("https://ci:k/y@a.org", MASK),
+            ("https:///ci:key@a.org", MASK),
+            ("https:/ci:key@a.org", MASK),
+            ("https:\\\\ci:key@a.org", MASK),
+            ("https://\t/ci:key@a.org", MASK),
+            ("ci:key@a.org", MASK),
+            ("a.org/x", MASK),
         ] {
             let sent = json!({ "url": sent, "note": "a@b.org" });
             let mut masked = sent.clone();
