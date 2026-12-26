@@ -4,6 +4,7 @@ import {
   ElementRef,
   Injector,
   afterNextRender,
+  afterRender,
   afterRenderEffect,
   computed,
   inject,
@@ -36,6 +37,7 @@ import {
 import { filter, map } from 'rxjs';
 import { KeelRailComponent } from '../rail/rail.component';
 import { KeelSu } from '../rail/su';
+import { KeelKeptScreens } from '../workspace/reuse';
 import { KeelWorkspace } from '../workspace/workspace';
 import { KeelBrandComponent, markImage } from './brand.component';
 import { KeelProductChoices } from './product-choices';
@@ -247,6 +249,7 @@ export function plainClick(event: MouseEvent): boolean {
         <phx-tab-group
           #strip
           class="section-tabs"
+          [attr.inert]="covered() ? '' : null"
           [label]="entry.label"
           [selectedIndex]="selectedTab()"
           (change)="openTab($event.index, strip)"
@@ -261,7 +264,11 @@ export function plainClick(event: MouseEvent): boolean {
           }
         </phx-tab-group>
       }
-      <keel-product-shown [value]="product.shownOnly()" (showAll)="showAll()" />
+      <keel-product-shown
+        [attr.inert]="covered() ? '' : null"
+        [value]="product.shownOnly()"
+        (showAll)="showAll()"
+      />
       <router-outlet />
     </phx-layout>
   `,
@@ -417,6 +424,8 @@ export class KeelLayoutComponent {
   private readonly su = inject(KeelSu);
   private readonly toasts = inject(PhxToastService);
   private readonly busy = signal(false);
+  private readonly screens = inject(KeelKeptScreens);
+  protected readonly covered = signal(false);
 
   protected readonly workspace = inject(KeelWorkspace);
   protected readonly product = inject(KeelProductMenu);
@@ -468,6 +477,7 @@ export class KeelLayoutComponent {
       this.selectedTab();
       this.revealSelectedTab();
     });
+    afterRender(() => this.covered.set(this.screens.current()?.holdsPanel() === true));
   }
 
   protected readonly menuLabel = computed(() => this.i18n.t(MENU_KEY));

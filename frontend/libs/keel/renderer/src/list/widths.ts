@@ -1,13 +1,18 @@
-import type { Column, Messages } from '@globalart/keel/meta';
-import type { PhxColumn } from '@globalart/phoenix-ui';
+import type { Column } from '@globalart/keel/meta';
+import type { PhxColumn, PhxStatusValue } from '@globalart/phoenix-ui';
 import type { Row } from '../action/runner';
 import {
   EDIT_ALLOWANCE,
   FILTER_ALLOWANCE,
   SORT_ALLOWANCE,
+  STATUS_MARK_WIDTH,
+  chipsWidthOf,
   emptyWordOf,
   remoteOf,
+  textWidthOf,
 } from '../columns';
+import { dateFormatter } from '../intl';
+import { bytesText, type BytesWords } from './bytes';
 import {
   CELL_ICON_GAP,
   CELL_ICON_SIZE,
@@ -16,6 +21,9 @@ import {
   isBlankCell,
   isNested,
 } from './dressed';
+import { hasAlternatives } from './links';
+import { dateOf, isRelative, relativeText } from './relative';
+import { TAG_MIN_WIDTH, TAG_PADDING } from './tag';
 
 export const GLYPH_WIDTH = 8;
 export const SHORT_TEXT_LENGTH = 16;
@@ -36,7 +44,7 @@ export function textsOf(
   columns: readonly PhxColumn<Row>[],
   wire: readonly Column[],
   rows: readonly Row[],
-  messages: Messages,
+  words: BytesWords,
 ): CellTexts {
   const texts: Record<string, CellText> = {};
   for (const column of columns.filter(isFlexible)) {
@@ -44,17 +52,20 @@ export function textsOf(
     if (source === undefined) {
       continue;
     }
-    const empty = emptyWordOf(source, messages) ?? '';
+    const empty = emptyWordOf(source, words.messages) ?? '';
     const remote = remoteOf(source) !== null;
-    let length = lengthOf(column.label);
+    let length = 0;
     let beside = 0;
     for (const row of rows) {
       const value = column.value ? column.value(row) : row[column.key];
       const unnamed = remote && value === row[column.key];
       if (!unnamed) {
-        length = Math.max(length, lengthOf(isBlankCell(value) ? empty : String(value)));
+        length = Math.max(
+          length,
+          isBlankCell(value) ? lengthOf(empty) : shownLengthOf(column, source, value, words),
+        );
       }
-      beside = Math.max(beside, besideOf(source, row));
+      beside = Math.max(beside, besideOf(column, source, row));
     }
     texts[column.key] = { length, beside: beside + (column.editable ? EDIT_ALLOWANCE : 0) };
   }
@@ -85,33 +96,89 @@ export function sizedColumns(
     if (!isFlexible(column) || text === undefined) {
       return column;
     }
-    if (text.length > SHORT_TEXT_LENGTH) {
-      const share = Math.min(LONG_TEXT_MAX_SHARE, Math.ceil(text.length / SHORT_TEXT_LENGTH) - 1);
-      return {
-        ...column,
-        width: `minmax(${LONG_TEXT_MIN_WIDTH}px, ${share}fr)`,
-        minWidth: LONG_TEXT_MIN_WIDTH,
-      };
-    }
-    const controls =
-      (column.sortable ? SORT_ALLOWANCE : 0) + (column.filterable ? FILTER_ALLOWANCE : 0);
+    const long = text.length > SHORT_TEXT_LENGTH;
+    const share = long
+      ? Math.min(LONG_TEXT_MAX_SHARE, Math.ceil(text.length / SHORT_TEXT_LENGTH) - 1)
+      : 1;
     const width = Math.max(
-      text.length * GLYPH_WIDTH + CELL_FIELDS + text.beside,
-      lengthOf(column.label) * GLYPH_WIDTH + CELL_FIELDS + controls,
+      headerWidthOf(column),
+      long ? LONG_TEXT_MIN_WIDTH : text.length * GLYPH_WIDTH + CELL_FIELDS + text.beside,
     );
-    return { ...column, width: `minmax(${width}px, 1fr)`, minWidth: width };
+    return { ...column, width: `minmax(${width}px, ${share}fr)`, minWidth: width };
   });
 }
 
 function isFlexible(column: PhxColumn<Row>): boolean {
-  return typeof column.width === 'string' && (column.type === 'text' || column.type === 'link');
+  return typeof column.width === 'string';
 }
 
-function besideOf(column: Column, row: Row): number {
-  if (isNested(column, row)) {
+function headerWidthOf(column: PhxColumn<Row>): number {
+  const controls =
+    (column.sortable ? SORT_ALLOWANCE : 0) + (column.filterable ? FILTER_ALLOWANCE : 0);
+  return Math.ceil(textWidthOf(column.label) + CELL_FIELDS + controls);
+}
+
+function shownLengthOf(
+  column: PhxColumn<Row>,
+  source: Column,
+  value: unknown,
+  words: BytesWords,
+): number {
+  if (column.type === 'chips') {
+    return glyphsOf(chipsWidthOf(value));
+  }
+  const length = lengthOf(shownTextOf(column, source, value, words));
+  return source.type === 'tag'
+    ? glyphsOf(Math.max(TAG_MIN_WIDTH, length * GLYPH_WIDTH + TAG_PADDING))
+    : length;
+}
+
+function shownTextOf(
+  column: PhxColumn<Row>,
+  source: Column,
+  value: unknown,
+  words: BytesWords,
+): string {
+  switch (column.type) {
+    case 'status':
+      return (value as PhxStatusValue).label ?? '';
+    case 'icon':
+    case 'toggle':
+      return '';
+    case 'date':
+      return momentTextOf(column, source, value, words.locale);
+    default:
+      return source.type === 'bytes' ? bytesText(value, words) : String(value);
+  }
+}
+
+function momentTextOf(
+  column: PhxColumn<Row>,
+  source: Column,
+  value: unknown,
+  locale: string,
+): string {
+  const date = dateOf(value);
+  if (date === null) {
+    return String(value);
+  }
+  return isRelative(source) && !hasAlternatives(source)
+    ? relativeText(Date.now(), date.getTime(), locale)
+    : dateFormatter(column.locale, column.dateFormat ?? {}).format(date);
+}
+
+function besideOf(column: PhxColumn<Row>, source: Column, row: Row): number {
+  if (isNested(source, row)) {
     return CELL_NEST_INDENT;
   }
-  return hasIcon(column) ? CELL_ICON_SIZE + CELL_ICON_GAP : 0;
+  if (column.type === 'status') {
+    return STATUS_MARK_WIDTH;
+  }
+  return hasIcon(source) ? CELL_ICON_SIZE + CELL_ICON_GAP : 0;
+}
+
+function glyphsOf(width: number): number {
+  return Math.ceil(width / GLYPH_WIDTH);
 }
 
 function lengthOf(text: string): number {

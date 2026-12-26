@@ -1,10 +1,13 @@
+import { DOCUMENT } from '@angular/common';
 import {
+  DestroyRef,
   Injectable,
   computed,
   effect,
   inject,
   linkedSignal,
   signal,
+  untracked,
   type ElementRef,
   type Signal,
 } from '@angular/core';
@@ -94,21 +97,56 @@ function areaOf(element: HTMLElement): HTMLElement | null {
   return parent;
 }
 
-@Injectable()
-export class KeelAsideWidth {
+@Injectable({ providedIn: 'root' })
+export class KeelAsideShare {
   private readonly boot = inject(KeelBoot);
   private readonly key = computed(() => {
     const principal = this.boot.principal();
     return principal === null ? null : `${ASIDE_STORAGE_PREFIX}${principal.id}`;
   });
   private readonly share = linkedSignal(() => readShare(this.key()));
+
+  readonly value = this.share.asReadonly();
+
+  constructor() {
+    const view = inject(DOCUMENT).defaultView;
+    const heard = (event: StorageEvent): void => {
+      const key = untracked(this.key);
+      if (key !== null && (event.key === key || event.key === null)) {
+        this.share.set(readShare(key));
+      }
+    };
+    view?.addEventListener('storage', heard);
+    inject(DestroyRef).onDestroy(() => view?.removeEventListener('storage', heard));
+  }
+
+  set(share: number): void {
+    this.share.set(share);
+  }
+
+  keep(): void {
+    const key = this.key();
+    if (key !== null) {
+      writeShare(key, this.share());
+    }
+  }
+
+  reset(): void {
+    this.share.set(null);
+    this.keep();
+  }
+}
+
+@Injectable()
+export class KeelAsideWidth {
+  private readonly shared = inject(KeelAsideShare);
   private readonly area = signal(0);
 
   readonly narrow = computed(() => isNarrow(this.area()));
   readonly limits = computed(() => widthLimits(this.area()));
   readonly size = computed(() => {
     const area = this.area();
-    return area > 0 && !isNarrow(area) ? panelWidth(area, this.share()) : null;
+    return area > 0 && !isNarrow(area) ? panelWidth(area, this.shared.value()) : null;
   });
 
   follow(host: HTMLElement, layer: Signal<ElementRef<HTMLElement> | undefined>): void {
@@ -142,19 +180,15 @@ export class KeelAsideWidth {
   resize(width: number): void {
     const area = this.area();
     if (area > 0) {
-      this.share.set(clamp(width, widthLimits(area)) / area);
+      this.shared.set(clamp(width, widthLimits(area)) / area);
     }
   }
 
   keep(): void {
-    const key = this.key();
-    if (key !== null) {
-      writeShare(key, this.share());
-    }
+    this.shared.keep();
   }
 
   reset(): void {
-    this.share.set(null);
-    this.keep();
+    this.shared.reset();
   }
 }
