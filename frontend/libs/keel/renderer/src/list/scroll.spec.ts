@@ -227,6 +227,28 @@ describe('a list read by scrolling', () => {
     expect(document.activeElement).not.toBe(input);
   });
 
+  it('leaves a slash to another field and to a list under an inert element', async () => {
+    const fixture = await render(mockOf(page(TWO)), { params: { search: 'pod' } });
+    const input = field(fixture);
+
+    const other = document.body.appendChild(document.createElement('input'));
+    other.focus();
+    press(other, '/');
+    expect(document.activeElement).toBe(other);
+    other.remove();
+
+    const cover = document.body.appendChild(document.createElement('div'));
+    cover.setAttribute('inert', '');
+    cover.appendChild(fixture.nativeElement);
+    press(document.body, '/');
+    expect(document.activeElement).not.toBe(input);
+
+    cover.removeAttribute('inert');
+    press(document.body, '/');
+    expect(document.activeElement).toBe(input);
+    cover.remove();
+  });
+
   it('neither restores nor saves a page number', async () => {
     const saves: WorkspaceListState[] = [];
     const mock = mockOf(page(TWO, 4210));
