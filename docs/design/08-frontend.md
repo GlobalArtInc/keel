@@ -514,7 +514,8 @@ named by `KeelAside.row` is marked with `aria-current` and scrolled into view. T
 `KeelAsideRows`: the target of a row is the detail filled from the row and the parameters of the
 screen, none while a value of the row is empty, and such a row does not look openable; `beside` walks
 the shown order past those rows, loading the next or the previous page when the shown one has no
-other; `has` answers from the shown rows, the page number and the total without a request.
+other; a walk that finds none on any page answers only once the page it started from is shown again;
+`has` answers from the shown rows, the page number and the total without a request.
 
 A root list, the one at depth 0 of the screen tree (`KEEL_SCREEN_DEPTH`), keeps its search, sort,
 filters and page in the workspace tab it was opened in (`KeelWorkspace.listState` and
@@ -836,10 +837,11 @@ A working area under 1010 px is taken in the same way, with nothing to drag; the
 not the window. On a phone the panel takes the whole window.
 
 Opening moves the focus into the panel and closing gives it back to the row with
-`KeelAsideRows.focus`, unless the person has put it elsewhere. Escape belongs first to a field, a
-menu or a dialog inside, and closes the panel only when none of them has taken it. The panel is a
-modal dialog named by the label of the step and the title of the screen, or by the title alone, and
-says once that it has opened when the screen is named. Its header shows the same title, with the
+`KeelAsideRows.focus`, unless the person has put it elsewhere; a row that is no longer shown,
+deleted or filtered out, gives the focus to the table of the list instead. Escape belongs first to a
+field, a menu or a dialog inside, and closes the panel only when none of them has taken it. The panel
+is a modal dialog named by the label of the step and the title of the screen, or by the title alone,
+and says once that it has opened when the screen is named. Its header shows the same title, with the
 icon of the menu entry of the list, until there are steps. It appears with a short movement, which
 `prefers-reduced-motion` turns off.
 
