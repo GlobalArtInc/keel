@@ -64,10 +64,20 @@ impl<'a> Projection<'a> {
         guards::component(self.registry, view.name(), self.principal)
     }
 
-    pub(super) fn callable(&self, name: &str) -> bool {
+    pub(crate) fn callable(&self, name: &str) -> bool {
         self.registry
             .function(name)
             .is_some_and(|function| self.admit(function).is_ok())
+    }
+
+    pub(crate) fn takes(&self, function: &Function, param: &str) -> bool {
+        function.scoped_by(param)
+            || function
+                .descriptor()
+                .params
+                .get("properties")
+                .and_then(|properties| properties.get(param))
+                .is_some_and(|property| !self.hides(property))
     }
 
     pub(super) fn visible(&self) -> Vec<Descriptor> {
@@ -79,8 +89,7 @@ impl<'a> Projection<'a> {
     }
 
     pub fn project(&self, function: &Function) -> Descriptor {
-        let level = self.principal.level;
-        let hidden = |property: &Value| above(property, level) || self.belongs_off(property);
+        let hidden = |property: &Value| self.hides(property);
         let mut descriptor = function.descriptor().clone();
         if let Some(params) = descriptor.params.as_object_mut() {
             strip_schema(params, &hidden, 0);
@@ -174,6 +183,10 @@ impl<'a> Projection<'a> {
 
     fn shown(&self, key: &str) -> bool {
         guards::turned_off(self.registry, key, self.principal).is_none()
+    }
+
+    fn hides(&self, property: &Value) -> bool {
+        above(property, self.principal.level) || self.belongs_off(property)
     }
 
     fn belongs_off(&self, property: &Value) -> bool {

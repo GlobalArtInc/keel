@@ -76,6 +76,28 @@ fn require_item(required: &mut Vec<Required>, item: &BootMenuItem) {
         key: item.label.clone(),
         shared: None,
     });
+    if let Some(switcher) = &item.switcher {
+        let owner = format!("menu switcher {}", item.path);
+        let links = [
+            ("all", &switcher.all),
+            ("edit", &switcher.edit),
+            ("create", &switcher.create),
+        ];
+        required.push(Required {
+            owner: owner.clone(),
+            key: switcher.label.clone(),
+            shared: None,
+        });
+        for (name, link) in links {
+            if let Some(link) = link {
+                required.push(Required {
+                    owner: format!("{owner} {name}"),
+                    key: link.label.clone(),
+                    shared: None,
+                });
+            }
+        }
+    }
     for child in &item.children {
         require_item(required, child);
     }
@@ -169,6 +191,7 @@ pub fn extract(
 pub(super) mod tests {
     use std::collections::BTreeMap;
 
+    use keel_types::{BootSwitcher, BootSwitcherLink};
     use serde_json::Value;
 
     use super::super::tests::projects as fixture;
@@ -198,6 +221,10 @@ pub(super) mod tests {
             icon: None,
             badge: None,
             order: 0,
+            own_menu: false,
+            switcher: None,
+            scoped: false,
+            divided: false,
             children: Vec::new(),
         };
         let section = BootMenuItem {
@@ -220,6 +247,57 @@ pub(super) mod tests {
                     "keel.principal.list.title"
                 ),
                 ("menu node system/health", "keel.health.title"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_menu_of_a_product_requires_the_labels_of_its_switcher_and_of_its_branches() {
+        let item = |path: &str, label: &str, children: Vec<BootMenuItem>| BootMenuItem {
+            path: path.into(),
+            label: label.into(),
+            func: "note.list".into(),
+            kind: None,
+            icon: None,
+            badge: None,
+            order: 0,
+            own_menu: false,
+            switcher: None,
+            scoped: false,
+            divided: false,
+            children,
+        };
+        let entry = item("demo/notes/drafts/mine", "note.menu.mine", Vec::new());
+        let branch = item("demo/notes/drafts", "note.menu.drafts", vec![entry]);
+        let section = BootMenuItem {
+            own_menu: true,
+            switcher: Some(BootSwitcher {
+                label: "note.menu.book".into(),
+                func: "note.book.options".into(),
+                param: "book".into(),
+                all: Some(BootSwitcherLink {
+                    func: "note.book.list".into(),
+                    label: "note.menu.books".into(),
+                }),
+                edit: None,
+                create: None,
+            }),
+            ..item("demo/notes", "note.menu.title", vec![branch])
+        };
+        let mut required = Vec::new();
+        require_item(&mut required, &section);
+        let pairs: Vec<(&str, &str)> = required
+            .iter()
+            .map(|required| (required.owner.as_str(), required.key.as_str()))
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                ("menu section demo/notes", "note.menu.title"),
+                ("menu switcher demo/notes", "note.menu.book"),
+                ("menu switcher demo/notes all", "note.menu.books"),
+                ("menu section demo/notes/drafts", "note.menu.drafts"),
+                ("menu node demo/notes/drafts/mine", "note.menu.mine"),
             ]
         );
     }

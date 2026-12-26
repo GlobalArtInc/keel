@@ -538,10 +538,10 @@ wraps on a narrow screen; it is drawn without totals too and not on an empty lis
 widget of the home screen prints the `note` of a `StatValue` under its number when it is not
 empty.
 
-A root list whose workspace tab can be left (not a menu section, not pinned) shows the back
+A root list whose workspace tab can be left (not the tab of a menu section, not pinned) shows the back
 arrow (`leading="back"` of `phx-page-header`) before its title, and the arrow leaves the tab the way
 the cross of a form does: `KeelNavigation.leave()` closes the tab and returns to the opener. A list
-of a menu section, one nested in a screen and one without a workspace show none.
+in the tab of a menu section, one nested in a screen and one without a workspace show none.
 
 The object renderer shows a `get` from its result schema on `phx-prop-list`: the properties in
 schema order, nested objects flattened to dotted paths, a date-time in the principal's language
@@ -622,7 +622,7 @@ leaves, unless the result carries a
 `x-keel.once` value, which keeps the screen open so that the person can copy it; the X of the form
 or the wizard leaves without a toast. Leaving is `KeelNavigation.leave()`: with a workspace
 `leaveChild()` closes the tab and returns to the tab that opened it (`opener` of the tab data, kept
-by id), or behaves as closing the tab when that one is gone, and does nothing on a screen of a menu
+by id), or behaves as closing the tab when that one is gone, and does nothing on the tab of a menu
 section or a pinned tab, where `canLeave()` is false and the X is not shown; without a workspace
 it goes back in the history. A host that passes `params` receives the outputs only.
 
@@ -755,16 +755,18 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   is the path and the query parameters sorted by key, without `selected` (that is the master-detail
   choice, not another page); the full last URL, `selected` included, is the tab's `url`. The root
   `/` with widgets is a pinned `home` tab, and the login, logout and unknown routes, the modals and
-  the drawers create none. A tab is titled by its menu entry; a function that is a tab of a menu
-  section lives in one workspace tab whose id is the section's path (with its `_tab` number, below)
-  and whose title is the section's label, so moving between the section's tabs replaces the route
-  of that workspace tab, and the saved list state of such a screen is kept per function; an object
+  the drawers create none. A tab is titled by its menu entry; a function of a menu section, a tab of
+  it, an entry at any depth of its own menu or the `all` list of its switcher, lives in one workspace
+  tab whose id is the section's
+  path (with its `_tab` number, below) and whose title is the section's label, so moving inside the
+  section replaces the route of that workspace tab, and the saved list state of such a screen is
+  kept per function; an object
   tab is titled by the label `KeelNavigation.object` gives it; a function the menu does not hold is
   titled by its own `ui.title` (the title of its component for a view), without one by the name of
   its list, and by the function name only when there is neither. The list is `<prefix>.list`,
   `<prefix>` being the function name without its last segment, and its name is the label of the
-  menu item that opens it (a section headed by the list included), else of the section tab that
-  opens it, so nothing is requested for it (`titleKeyOf`, the one rule of the screen and the
+  menu item that opens it (a section headed by the list included), else of the entry of a section,
+  at any depth, that opens it, so nothing is requested for it (`titleKeyOf`, the one rule of the screen and the
   workspace); a tab that still carries the function name takes that title (through
   `KeelWorkspaceHost.retitle`) as soon as the descriptor of a root screen is known, a tab with a
   label of its own keeping it. When the function of such a tab is unknown or refused, the tab is
@@ -781,8 +783,17 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   one group form a block, a chain with at most one child per tab. Another screen opened from the
   same tab replaces the child in place, which closes the old child, everything behind it and their
   saved list states. A pinned tab has no children: a page opened from the home screen stands alone
-  and still keeps its opener, so its arrow or cross leads back home. A page opened from the menu,
-  the address bar or the history stands alone. A screen that is already open is activated where it
+  and still keeps its opener, so its arrow or cross leads back home. A screen of a section goes into
+  the tab of the section, with one exception: the section has `own_menu` and the opener, or a tab
+  before it in its block, belongs to that section (Settings and Secondary servers pressed inside
+  DNS). Such a screen is a child tab of its own, with the identity and the title (`ui.title`) of any
+  other screen, and its arrow or cross returns to the opener, while the menu and the address bar
+  still lead to the tab of the section, a click there while the child is on the same address
+  included. From the home screen, from another product and inside a section without `own_menu` the
+  tab of the section is used. A page opened from the menu,
+  the address bar or the history stands alone, except the `edit` and `create` of a switcher: picked
+  while the active tab, or one before it in its block, belongs to the section, they are children of
+  the active tab, so leaving them returns there. A screen that is already open is activated where it
   stands and is not opened or moved.
 - Closing a tab closes everything behind it in its block; when the open screen was among them the
   shell goes to the tab before the closed one in the block, else to the neighbour, and the last one
@@ -795,7 +806,7 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   the smallest free number from 2 (`TAB_PARAM` of the renderer). It is part of the tab id and stays
   while the user moves inside the section: `KeelWorkspaceHost.address` adds it to the address of a
   screen of the section that the active tab, or a tab before it in its block, belongs to, and the
-  section strip, `KeelNavigation`, the `redirect` of an action and the link of a notification
+  section strip, the menu of a product, `KeelNavigation`, the `redirect` of an action and the link of a notification
   navigate to that address. It never becomes a screen parameter,
   so no function receives it, and "Copy link" drops it; a change of it alone resolves the screen
   again, so each tab keeps its own search, page, sort and filters. A value that is not a number
@@ -809,20 +820,69 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   others stand alone. On restore the tab of the current URL becomes the active one. Nothing is
   synchronised between browser tabs and nothing is sent to the server.
 - On a wide screen a page starts right where the strip ends, so every screen begins with a surface
-  block and none carries a top margin of its own. The strip of a menu section is the top of that
+  block and none carries a top margin of its own. The strip of a menu section with tabs is the top of that
   block: it has the surface colour and the rounded top corners, and its background reaches under the
   header of the screen below. Below 640 px the strip is hidden, the navigation goes through the
   menu, and 16 px stay between the top of the page and its first element. The refresh button stands
   at the end of the strip; only the list renderer is refreshed by it for now; `tree`, `report` and
   `object` follow later. The strip, its context menu and the list of the tabs that do not fit close
   tabs by the rules above.
-- A menu section is one sidebar item, active while the open function is its own or one of its tabs';
-  opened from the sidebar it always opens the section's first tab, in the tab of the section that
-  was active last; if that tab is already on it, it keeps the same address and selected row; its badge is the count of open problems summed over its
-  tabs. Over the screen of a section with two or more tabs the shell draws a strip of tabs,
-  `phx-tab-group` used as navigation with empty tabs, each tab keeping its natural width: the strip
-  scrolls sideways inside the screen and brings the selected tab into view; with one tab there is no
-  strip.
+- A menu section is one item of the general menu, active while the open function is its own or one
+  of those under it at any depth; opened from there it goes, in the tab of the section that was
+  active last, to the section's first entry, keeping the same address and selected row if that tab
+  is already on it (a section with `own_menu` brings back what was left, below); its badge is the count of open problems summed over everything under it. A section
+  comes in one of two kinds. Over the screen of a section without `own_menu` that has two or more
+  tabs the shell draws a strip of tabs, `phx-tab-group` used as navigation with empty tabs, each tab
+  keeping its natural width: the strip scrolls sideways inside the screen and brings the selected
+  tab into view; with one tab there is no strip. A section with `own_menu` (the product menus of
+  DNS, Containers and Kubernetes) draws no strip: opening it replaces the left menu with its own.
+- The menu of a product is, from the top, "All sections" (`keel.shell.menu.all`), the icon and name
+  of the section, the switcher if `/boot` names one, then the entries and branches, a line standing
+  above an entry that is `divided`. Which menu is shown: that of the section the active workspace
+  tab's function belongs to; else that of the nearest earlier tab of its block that does; else that
+  of the section with `own_menu` in a group whose `product` is the first segment of the function
+  name; else the general menu. "All sections" shows the general menu without leaving the screen,
+  until the next navigation; a click on another item keeps it up while that screen opens. A click on
+  the item of a product goes to the address, as it is, of the tab of its section that was active
+  last; when the open screen already belongs to that product, a card or a form opened from it
+  included, only the menu changes; without such a tab it opens the first entry, with the value of
+  the switcher. "Open in a new tab" on the item always opens the
+  first entry. When "All sections" is activated from the keyboard the focus goes to the item of the
+  product, and when the menu of a product is opened that way, to the highlighted entry, else to
+  "All sections"; a pointer click moves no focus. The highlighted entry is that of the active function, else of the
+  nearest earlier tab of the block. A branch opens and closes on its own, the branch of the
+  highlighted entry is opened when the highlight moves into it, and what the person opened or closed
+  is kept per principal and section in `localStorage['keel.menu.v1.' + principal.id]`, read as
+  defensively as the workspace; it is read again right before a write, which changes the own section
+  only, so two browser tabs do not undo each other. An entry that is `divided` and hidden hands its
+  line to the next one shown. The search text of the sidebar is cleared whenever the shown menu
+  changes. A branch shows the problem count of its entries. In the collapsed
+  rail the arrow, the icon of the product, the dot of the switcher and the entries with icons stay;
+  the entries of a branch show once the sidebar is expanded by hover or focus, and the branch of the
+  highlighted entry looks active meanwhile. On a narrow screen the item of a product in the general
+  menu, "All sections", a branch and the switcher leave the sliding menu open and an entry of the
+  product closes it.
+- The switcher names the thing the entries work on, a cluster or a server. Its choices are the
+  `options` function `switcher.func`, every page of them up to ten, read when the menu is first
+  shown, again when the list opens and on a `data.invalidate` of the entity of that function. A
+  choice has a dot in the colour of its `tone`, a `hint` on the right and `absent`, the menu paths
+  it does not have: those entries and branches, and whatever lies under them, are left out. The value
+  is the query parameter `switcher.param` of the address of the active tab, else that of the nearest
+  earlier tab of its block, else the last one this workspace tab had (kept until the page is
+  reloaded), else the one remembered, else the first choice. Once the choices are read, a value seen
+  in an address is remembered and a remembered one that is no longer among them is dropped. When the active tab is on a scoped entry whose address has no
+  such parameter, the shell adds it once the choices are read, replacing the address and keeping the
+  rest of the query. An entry is `scoped` when its function has the parameter or its list names it
+  in `ui.scope`. A link of a `scoped` entry carries `param=<value>`, so a
+  second tab of the section keeps its own value; without any choice the scoped entries are disabled
+  and opening the product opens `all`, or `create`, which it also does when the choices cannot be
+  read and nothing is remembered. With a remembered value the product opens at once, without waiting
+  for the choices. Choosing another value reopens the highlighted
+  entry with it, or else the first scoped one, replacing the address in the same workspace tab.
+  The `all` list belongs to the section: it opens in the workspace tab of the product, highlights no
+  entry, and a value chosen there opens the first scoped entry.
+  Under a line the list links `all`, `edit` for the present choice (`id=<value>`, `{name}` in its
+  label) and `create`, each only when `/boot` names it.
 - The sidebar is compact (`density="compact"`, 200 px wide, the rail 56 px, rows of 32 px, item
   text of 14 px). The header is one row of 56 px: the brand on the left, the search and
   the pin on the right as 32 px buttons. The brand is the 19 px sign, painted through a CSS mask
@@ -839,8 +899,8 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   `key`) with the tab Users inside, the system backups are "Panel backups" (`backup.menu.title`,
   icon `save`) beside the hosting "Backups", `panel/server` has the icon `server` and `activity`
   stays with Health, and the DNS section `dns/zones` is the single item "DNS" (icon `network`,
-  order 45, between Databases and Mail) with the tabs Zones, Zone report and Templates
-  (`dns/zones/templates`).
+  order 45, between Databases and Mail), a section with a menu of its own where Zones, the zone
+  report and Templates (`dns/zones/templates`) are entries.
 - The rail carries notifications, tasks, help and the user menu: the login and level, the language
   switch between the languages the catalogue serves, writing `settings.pref.set { key: "lang" }`
   and reloading the catalogue in place; the theme switch on `phx-theme-settings`, writing

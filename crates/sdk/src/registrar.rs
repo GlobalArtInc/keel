@@ -32,6 +32,7 @@ pub struct MenuNode {
     label: Option<String>,
     badge: Option<String>,
     level: Option<Level>,
+    divided: bool,
 }
 
 impl MenuNode {
@@ -44,6 +45,7 @@ impl MenuNode {
             label: None,
             badge: None,
             level: None,
+            divided: false,
         }
     }
 
@@ -69,6 +71,11 @@ impl MenuNode {
 
     pub fn level(mut self, level: Level) -> Self {
         self.level = Some(level);
+        self
+    }
+
+    pub fn divided(mut self) -> Self {
+        self.divided = true;
         self
     }
 
@@ -99,6 +106,101 @@ impl MenuNode {
     pub fn min_level(&self) -> Option<Level> {
         self.level
     }
+
+    pub fn is_divided(&self) -> bool {
+        self.divided
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SwitcherLink {
+    func: String,
+    label: String,
+}
+
+impl SwitcherLink {
+    fn new(func: &str, label: &str) -> Self {
+        Self {
+            func: func.to_owned(),
+            label: label.to_owned(),
+        }
+    }
+
+    fn parts(&self) -> (&str, &str) {
+        (&self.func, &self.label)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuSwitcher {
+    label: String,
+    func: String,
+    param: String,
+    all: Option<SwitcherLink>,
+    edit: Option<SwitcherLink>,
+    create: Option<SwitcherLink>,
+}
+
+impl MenuSwitcher {
+    pub fn new(label: &str, func: &str, param: &str) -> Self {
+        Self {
+            label: label.to_owned(),
+            func: func.to_owned(),
+            param: param.to_owned(),
+            all: None,
+            edit: None,
+            create: None,
+        }
+    }
+
+    pub fn all(mut self, func: &str, label: &str) -> Self {
+        self.all = Some(SwitcherLink::new(func, label));
+        self
+    }
+
+    pub fn edit(mut self, func: &str, label: &str) -> Self {
+        self.edit = Some(SwitcherLink::new(func, label));
+        self
+    }
+
+    pub fn create(mut self, func: &str, label: &str) -> Self {
+        self.create = Some(SwitcherLink::new(func, label));
+        self
+    }
+
+    pub fn label_key(&self) -> &str {
+        &self.label
+    }
+
+    pub fn func(&self) -> &str {
+        &self.func
+    }
+
+    pub fn param(&self) -> &str {
+        &self.param
+    }
+
+    pub fn all_link(&self) -> Option<(&str, &str)> {
+        self.all.as_ref().map(SwitcherLink::parts)
+    }
+
+    pub fn edit_link(&self) -> Option<(&str, &str)> {
+        self.edit.as_ref().map(SwitcherLink::parts)
+    }
+
+    pub fn create_link(&self) -> Option<(&str, &str)> {
+        self.create.as_ref().map(SwitcherLink::parts)
+    }
+
+    pub fn links(&self) -> impl Iterator<Item = (&'static str, &str, &str)> {
+        [
+            ("all", self.all_link()),
+            ("edit", self.edit_link()),
+            ("create", self.create_link()),
+        ]
+        .into_iter()
+        .filter_map(|(name, link)| link.map(|(func, label)| (name, func, label)))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,6 +209,8 @@ pub struct MenuSection {
     label: String,
     icon: String,
     order: i32,
+    own_menu: bool,
+    switcher: Option<MenuSwitcher>,
 }
 
 impl MenuSection {
@@ -116,11 +220,23 @@ impl MenuSection {
             label: label.to_owned(),
             icon: icon.to_owned(),
             order: 0,
+            own_menu: false,
+            switcher: None,
         }
     }
 
     pub fn order(mut self, order: i32) -> Self {
         self.order = order;
+        self
+    }
+
+    pub fn own_menu(mut self) -> Self {
+        self.own_menu = true;
+        self
+    }
+
+    pub fn switcher(mut self, switcher: MenuSwitcher) -> Self {
+        self.switcher = Some(switcher);
         self
     }
 
@@ -138,6 +254,14 @@ impl MenuSection {
 
     pub fn order_value(&self) -> i32 {
         self.order
+    }
+
+    pub fn has_own_menu(&self) -> bool {
+        self.own_menu
+    }
+
+    pub fn switcher_value(&self) -> Option<&MenuSwitcher> {
+        self.switcher.as_ref()
     }
 }
 
@@ -546,6 +670,12 @@ impl Registrar {
 
     pub fn section(&mut self, section: MenuSection) -> &mut Self {
         self.check_prefix("menu section label", section.label_key());
+        if let Some(switcher) = section.switcher_value() {
+            self.check_prefix("menu switcher label", switcher.label_key());
+            for (_, _, label) in switcher.links() {
+                self.check_prefix("menu switcher label", label);
+            }
+        }
         self.sections.push(section);
         self
     }
@@ -1453,6 +1583,50 @@ mod tests {
                 kind: "menu section label",
                 name: "elsewhere.menu.users".to_owned(),
             }]
+        );
+    }
+
+    #[test]
+    fn a_section_keeps_its_own_menu_and_its_switcher_whose_labels_carry_the_module_prefix() {
+        let mut registrar = Registrar::new("acme");
+        registrar
+            .section(
+                MenuSection::new("acme/fleet", "acme.menu.fleet", "users")
+                    .own_menu()
+                    .switcher(
+                        MenuSwitcher::new("acme.menu.yard", "acme.yard.options", "yard")
+                            .all("acme.yard.list", "acme.menu.yards")
+                            .create("acme.yard.create", "elsewhere.menu.create"),
+                    ),
+            )
+            .menu(MenuNode::new("acme/fleet/all", "acme.fleet.list").divided());
+        assert_eq!(
+            registrar.errors(),
+            [RegistrationError::Prefix {
+                module: "acme".to_owned(),
+                kind: "menu switcher label",
+                name: "elsewhere.menu.create".to_owned(),
+            }]
+        );
+        let section = &registrar.sections[0];
+        assert!(section.has_own_menu());
+        assert!(registrar.menu[0].is_divided());
+        let switcher = section.switcher_value().unwrap();
+        assert_eq!(switcher.label_key(), "acme.menu.yard");
+        assert_eq!(switcher.func(), "acme.yard.options");
+        assert_eq!(switcher.param(), "yard");
+        assert_eq!(
+            switcher.all_link(),
+            Some(("acme.yard.list", "acme.menu.yards"))
+        );
+        assert_eq!(switcher.edit_link(), None);
+        let links: Vec<_> = switcher.links().collect();
+        assert_eq!(
+            links,
+            [
+                ("all", "acme.yard.list", "acme.menu.yards"),
+                ("create", "acme.yard.create", "elsewhere.menu.create")
+            ]
         );
     }
 

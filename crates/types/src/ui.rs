@@ -14,6 +14,8 @@ pub struct ScreenUi {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub search: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scope: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub columns: Vec<Column>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<Action>,
@@ -403,6 +405,24 @@ mod tests {
         assert!(serde_json::from_value::<ColumnFilter>(json!({ "values": ["a"] })).is_err());
         assert!(serde_json::from_value::<ChartType>(json!("doughnut")).is_err());
         assert!(serde_json::from_value::<Layout>(json!("tabs")).is_err());
+    }
+
+    #[test]
+    fn a_list_names_its_scope_only_when_it_has_one() {
+        let list = ScreenUi {
+            title: "t".into(),
+            scope: vec!["cluster".into()],
+            ..Default::default()
+        };
+        let wire = serde_json::to_value(&list).unwrap();
+        assert_eq!(wire, json!({ "title": "t", "scope": ["cluster"] }));
+        assert_eq!(serde_json::from_value::<ScreenUi>(wire).unwrap(), list);
+        let bare: ScreenUi = serde_json::from_value(json!({ "title": "t" })).unwrap();
+        assert!(bare.scope.is_empty());
+        assert_eq!(
+            serde_json::to_value(&bare).unwrap(),
+            json!({ "title": "t" })
+        );
     }
 
     #[test]
