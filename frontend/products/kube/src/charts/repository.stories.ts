@@ -1,11 +1,14 @@
 import type { Envelope } from '@globalart/keel/meta';
 import { KEEL_VIEW_CONTEXT } from '@globalart/keel/renderer';
-import { errorEnvelope, okEnvelope, withKeel } from '@globalart/keel/testing';
+import { errorEnvelope, mergeMessages, okEnvelope, withKeel } from '@globalart/keel/testing';
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
 import en from '../../../../../products/kube/crates/kube-clusters/i18n/en.json';
+import charts from '../../../../../products/kube/crates/kube-chart-store/i18n/en.json';
 import { CHART_FLUX, REPOSITORY_CREATE, REPOSITORY_GET, type FluxRepositories } from './repository';
 import { KubeChartRepositoryComponent } from './repository.component';
 import { FLUX_CLUSTER, FLUX_REPOSITORIES, NO_FLUX, STORED_REPOSITORY } from './repository.fixtures';
+
+const MESSAGES = mergeMessages(en, charts);
 
 const meta: Meta<KubeChartRepositoryComponent> = {
   title: 'Kube/Chart repository',
@@ -39,7 +42,7 @@ function story(
   play?: (root: HTMLElement) => Promise<void>,
 ): Story {
   const given = {
-    messages: en,
+    messages: MESSAGES,
     calls: {
       [CHART_FLUX]: okEnvelope(flux),
       [REPOSITORY_GET]: okEnvelope(STORED_REPOSITORY),

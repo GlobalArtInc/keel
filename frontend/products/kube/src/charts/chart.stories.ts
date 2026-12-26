@@ -1,9 +1,10 @@
 import { KeelClient } from '@globalart/keel/client';
 import { KEEL_VIEW_CONTEXT } from '@globalart/keel/renderer';
-import { keelStoryClient, okEnvelope, withKeel } from '@globalart/keel/testing';
+import { keelStoryClient, mergeMessages, okEnvelope, withKeel } from '@globalart/keel/testing';
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
 import { of } from 'rxjs';
 import en from '../../../../../products/kube/crates/kube-clusters/i18n/en.json';
+import charts from '../../../../../products/kube/crates/kube-chart-store/i18n/en.json';
 import { BESIDE } from '../shared/beside-story.fixtures';
 import { CHART_GET, type ChartPage } from './chart';
 import {
@@ -27,11 +28,13 @@ const meta: Meta<KubeChartPageComponent> = {
   component: KubeChartPageComponent,
 };
 
+const MESSAGES = mergeMessages(en, charts);
+
 export default meta;
 type Story = StoryObj<KubeChartPageComponent>;
 
 function shown(page: ChartPage): Story {
-  const given = { messages: en, calls: { [CHART_GET]: okEnvelope(page) } };
+  const given = { messages: MESSAGES, calls: { [CHART_GET]: okEnvelope(page) } };
   const client = (): KeelClient => {
     const mock = keelStoryClient(given);
     mock.descriptors = () => of(CHART_FUNCTIONS);

@@ -5,7 +5,7 @@ import { provideRouter } from '@angular/router';
 import { KeelClient, KeelI18n } from '@globalart/keel/client';
 import type { Envelope, Messages } from '@globalart/keel/meta';
 import { KEEL_VIEW_CONTEXT, KeelNavigation } from '@globalart/keel/renderer';
-import { KeelMockClient, errorEnvelope, okEnvelope } from '@globalart/keel/testing';
+import { KeelMockClient, errorEnvelope, mergeMessages, okEnvelope } from '@globalart/keel/testing';
 import { PhxConfirmService, PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
 import {
   CHART_FLUX,
@@ -24,6 +24,10 @@ import {
 
 const PASSWORD = 'example-password';
 const EN = resolve(__dirname, '../../../../products/kube/crates/kube-clusters/i18n/en.json');
+const CHART_EN = resolve(
+  __dirname,
+  '../../../../products/kube/crates/kube-chart-store/i18n/en.json',
+);
 
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   for (let round = 0; round < 4; round++) {
@@ -45,7 +49,13 @@ async function render(
       [REPOSITORY_EDIT]: okEnvelope({ id: STORED_REPOSITORY.id }),
       ...answers,
     },
-    catalogue: { lang: 'en', messages: JSON.parse(readFileSync(EN, 'utf8')) as Messages },
+    catalogue: {
+      lang: 'en',
+      messages: mergeMessages(
+        JSON.parse(readFileSync(EN, 'utf8')) as Messages,
+        JSON.parse(readFileSync(CHART_EN, 'utf8')) as Messages,
+      ),
+    },
   });
   const leave = jest.fn();
   TestBed.configureTestingModule({
