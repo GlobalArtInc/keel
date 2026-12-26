@@ -342,10 +342,7 @@ async fn served(
             status: None,
             text: "the cluster did not name its own kinds".to_owned(),
         }),
-        Err(Unfound::Closed) => Err(Error::Broken {
-            status: None,
-            text: "the kind of the object is not read this way".to_owned(),
-        }),
+        Err(Unfound::Closed) => Err(Error::Closed),
     }
 }
 

@@ -1196,6 +1196,10 @@
           "text": "This cluster does not offer such objects. The program that adds them may not be installed",
           "title": "Nothing of this kind here"
         },
+        "closed": {
+          "text": "The cluster calls this kind Secret or gives it a name Keel does not accept, so the object was not read",
+          "title": "Such objects are not shown"
+        },
         "foreign": {
           "text": "The account from the kubeconfig file has no right to {verb} {resource} in the API group {group}. Grant it in the cluster and try again",
           "title": "Keel may not look here"

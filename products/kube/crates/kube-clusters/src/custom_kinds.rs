@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -94,10 +94,50 @@ impl Declared {
     }
 }
 
+struct Answer {
+    since: Instant,
+    named: Discovery,
+}
+
+impl Answer {
+    fn settles(&self, name: &CustomKind, now: Instant) -> Option<Result<Declared, Unfound>> {
+        let found = Declared::find(&self.named, name);
+        (found.is_ok() || now.duration_since(self.since) < AGAIN).then_some(found)
+    }
+}
+
+type Reading = Arc<OnceCell<Arc<Answer>>>;
+
 struct Held {
     print: [u8; 32],
-    since: Instant,
-    answer: Arc<OnceCell<Discovery>>,
+    last: Option<Arc<Answer>>,
+    lost: BTreeSet<CustomKind>,
+    next: Reading,
+}
+
+impl Held {
+    fn new(print: [u8; 32]) -> Self {
+        Self {
+            print,
+            last: None,
+            lost: BTreeSet::new(),
+            next: Reading::default(),
+        }
+    }
+
+    fn settle(&mut self, now: Instant) {
+        if let Some(answer) = self.next.get() {
+            self.last = Some(Arc::clone(answer));
+            self.lost.clear();
+            self.next = Reading::default();
+        }
+        let is_young = |last: &Arc<Answer>| now.duration_since(last.since) < EVERY;
+        self.last = self.last.take().filter(is_young);
+    }
+
+    fn is_needed(&self) -> bool {
+        self.last.is_some() || Arc::strong_count(&self.next) > 1
+    }
 }
 
 #[derive(Default)]
@@ -111,31 +151,33 @@ impl CustomKinds {
         gate: &Gate,
         name: &CustomKind,
     ) -> Result<Result<Declared, Refusal>> {
-        let until = Instant::now() + ANSWER;
-        let mut found = Err(Unfound::Unnamed);
-        for lives in [EVERY, AGAIN] {
-            let held = self.held(gate.row(), lives, Instant::now());
-            if !held.initialized() {
+        let now = Instant::now();
+        let (last, next) = self.held(gate.row(), name, now);
+        let found = match last.and_then(|last| last.settles(name, now)) {
+            Some(found) => found,
+            None => {
+                let until = now + ANSWER;
                 let client = match reader.client(db, gate, until).await? {
                     Ok(client) => client,
                     Err(refusal) => return Ok(Err(refusal)),
                 };
-                let read = held
+                let read = next
                     .get_or_try_init(|| async {
-                        within(until, client.discovery()).await.map(narrowed)
+                        let since = Instant::now();
+                        within(until, client.discovery()).await.map(|answer| {
+                            Arc::new(Answer {
+                                since,
+                                named: narrowed(answer),
+                            })
+                        })
                     })
                     .await;
-                if let Err(error) = read {
-                    return Ok(Err(unread(gate, &error)));
+                match read {
+                    Ok(answer) => Declared::find(&answer.named, name),
+                    Err(error) => return Ok(Err(unread(gate, &error))),
                 }
             }
-            found = held
-                .get()
-                .map_or(Err(Unfound::Unnamed), |answer| Declared::find(answer, name));
-            if found.is_ok() {
-                break;
-            }
-        }
+        };
         match found {
             Ok(own) => Ok(Ok(own)),
             Err(Unfound::Absent) => Ok(Err(Refusal::Absent)),
@@ -144,33 +186,33 @@ impl CustomKinds {
         }
     }
 
-    pub(crate) fn forget(&self, cluster: &str) {
-        self.locked().remove(cluster);
+    pub(crate) fn lose(&self, cluster: &str, name: &CustomKind) {
+        if let Some(own) = self.locked().get_mut(cluster) {
+            own.settle(Instant::now());
+            own.lost.insert(name.clone());
+        }
     }
 
     fn held(
         &self,
         row: &cluster::Model,
-        lives: Duration,
+        name: &CustomKind,
         now: Instant,
-    ) -> Arc<OnceCell<Discovery>> {
+    ) -> (Option<Arc<Answer>>, Reading) {
         let print = snapshot::print(row);
         let mut held = self.locked();
-        held.retain(|_, own| now.duration_since(own.since) < EVERY);
-        let known = held
-            .get(&row.id)
-            .filter(|own| own.print == print && now.duration_since(own.since) < lives);
-        if let Some(own) = known {
-            return Arc::clone(&own.answer);
+        held.retain(|_, own| {
+            own.settle(now);
+            own.is_needed()
+        });
+        let own = held
+            .entry(row.id.clone())
+            .or_insert_with(|| Held::new(print));
+        if own.print != print {
+            *own = Held::new(print);
         }
-        let answer = Arc::new(OnceCell::new());
-        let own = Held {
-            print,
-            since: now,
-            answer: Arc::clone(&answer),
-        };
-        held.insert(row.id.clone(), own);
-        answer
+        let last = own.last.clone().filter(|_| !own.lost.contains(name));
+        (last, Arc::clone(&own.next))
     }
 
     fn locked(&self) -> MutexGuard<'_, BTreeMap<String, Held>> {
@@ -263,28 +305,43 @@ mod tests {
     }
 
     #[test]
-    fn what_a_cluster_named_is_kept_for_a_while_and_only_for_the_same_connection() {
+    fn what_a_cluster_named_is_kept_until_it_names_its_kinds_anew() {
         let kinds = CustomKinds::default();
         let (row, start) = (cluster::sample("view"), Instant::now());
         let after = |seconds| start + Duration::from_secs(seconds);
-        let first = kinds.held(&row, EVERY, start);
-        let is_first = |other: &Arc<OnceCell<Discovery>>| Arc::ptr_eq(&first, other);
-        assert!(is_first(&kinds.held(&row, EVERY, after(599))));
-        assert!(is_first(&kinds.held(&row, AGAIN, after(14))));
-        assert!(!is_first(&kinds.held(&row, AGAIN, after(15))));
+        let name = |plural| CustomKind::new("example.com", plural).expect("an own kind");
+        let (backups, gadgets) = (name("backups"), name("gadgets"));
+        let reads = |reading: &Reading, plural, seconds| {
+            let named = answer(vec![served(plural, "Backup", true)]);
+            let since = after(seconds);
+            assert!(reading.set(Arc::new(Answer { since, named })).is_ok());
+        };
+        let knows = |row: &cluster::Model, name: &CustomKind, seconds| {
+            let (last, _) = kinds.held(row, name, after(seconds));
+            let found = last.and_then(|last| last.settles(name, after(seconds)));
+            found.map(|found| found.is_ok())
+        };
+        let (_, first) = kinds.held(&row, &backups, start);
+        assert_eq!(knows(&row, &backups, 0), None);
+        reads(&first, "backups", 0);
+        assert_eq!(knows(&row, &gadgets, 14), Some(false));
+        assert_eq!(knows(&row, &gadgets, 15), None);
 
-        let again = kinds.held(&row, EVERY, after(16));
-        assert!(!is_first(&again));
+        let (_, second) = kinds.held(&row, &gadgets, after(16));
+        let (_, same) = kinds.held(&row, &gadgets, after(17));
+        assert!(Arc::ptr_eq(&second, &same));
+        assert_eq!(knows(&row, &backups, 599), Some(true));
+        assert_eq!(knows(&row, &backups, 600), None);
+        reads(&second, "gadgets", 600);
+        assert_eq!(knows(&row, &gadgets, 1199), Some(true));
+
+        kinds.lose(&row.id, &gadgets);
+        assert_eq!(knows(&row, &gadgets, 601), None);
+        assert_eq!(knows(&row, &backups, 601), Some(false));
         let changed = cluster::Model {
             access: "full".to_owned(),
             ..row.clone()
         };
-        let other = kinds.held(&changed, EVERY, after(17));
-        assert!(!Arc::ptr_eq(&again, &other));
-        kinds.forget(&row.id);
-        let forgotten = kinds.held(&changed, EVERY, after(18));
-        assert!(!Arc::ptr_eq(&other, &forgotten));
-        let late = kinds.held(&changed, EVERY, after(618));
-        assert!(!Arc::ptr_eq(&forgotten, &late));
+        assert_eq!(knows(&changed, &backups, 601), None);
     }
 }

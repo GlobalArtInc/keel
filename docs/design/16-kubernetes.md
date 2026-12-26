@@ -433,14 +433,15 @@ and one that hangs takes only its share of the time. A kind without a namespace 
 the Namespace filter names one.
 
 One gate, `object_place.rs`, stands before every list and object of a cluster. It reads the stored
-rights on every call, asks the cluster nothing and refuses for eight reasons, each with its own
+rights on every call, asks the cluster nothing and refuses for nine reasons, each with its own
 words: `outdated` (the account of Keel lacks a newer right), `foreign` (the same with an account
 from a kubeconfig, naming the verb, the resource and the group), `outside` (beyond the chosen
 namespaces), `left_out` (a namespace that was chosen not to be read), `nothing_read` (none is left
-to read), `secrets_off`, `absent` (the cluster does not serve the kind) and `silent` (no answer,
-with the reason). A function that has no page to show the refusal on, such as the log or the YAML,
-answers it as an error: `outside`, `left_out` and `nothing_read` are `forbidden`, a right the
-account lacks and silence are `unavailable`. The address of an object is
+to read), `secrets_off`, `closed` (the cluster calls a kind of its own `Secret`), `absent` (the
+cluster does not serve the kind) and `silent` (no answer, with the reason). A function that has no
+page to show the refusal on, such as the log or the YAML, answers it as an error: `outside`,
+`left_out`, `nothing_read` and `closed` are `forbidden`, a right the account lacks and silence are
+`unavailable`. The address of an object is
 `<cluster>/<kind>/<namespace or nothing>/<name>`, at most 512 bytes, where the kind is an id of the
 catalog or `<plural>.<group>` of a custom resource; groups of the catalog and of Kubernetes are
 refused there, and Secrets have no address in `kube.object.*`. A row carries the address as
@@ -595,9 +596,11 @@ before anything is sent (`custom_kinds.rs`, `chosen_kind` in `object_place.rs`):
    name of the kind and whether it has namespaces are taken from there and never from the caller. A
    kind the cluster calls `Secret`, whatever its resource and group, is refused in this list, on the
    page of an object and in its YAML. The answer is remembered for ten minutes for each cluster,
-   with only the custom kinds in it; a new address, key or right, and a `404` of the kind, forget it,
-   and a name that is missing is looked for again when the answer is older than 15 seconds. When the
-   cluster does not name its kinds, the list is `silent` and does not guess.
+   with only the custom kinds in it, and a new address, key or right forgets it. A name that is
+   missing is looked for again when the answer is older than 15 seconds, and a kind that answered
+   `404` at once. The other kinds keep to the earlier answer until a newer one has come, and a
+   cluster is asked once however many wait. When the cluster does not name its kinds, the list is
+   `silent` and does not guess.
 3. The gate judges it like any other kind: the namespaces given and read, the chosen ones, and
    `outside` for a kind without a namespace while the account was given only some of them. The
    manifest and the rights in the cluster are not widened for this list; a right that is missing is
@@ -610,6 +613,14 @@ more, and leave out `Name` and `Age`, which the list has itself. They are neithe
 and an export leaves them out. A cluster that sends no table gives the names alone. A row leads to
 the page of its object beside the list, and one whose name cannot be an address leads nowhere. An
 object of such a kind is looked at, with its YAML, and is neither changed nor deleted here.
+
+What a kind prints in its columns is seen with `kube.object.read`, even when its author printed too
+much: the cluster shows it to everyone who may read the object. The whole content is only in the
+YAML, which takes `kube.object.edit`. A column the cluster marks with the format `password` is
+dropped with its cells as the table is read, in the lists of every kind.
+
+The list opens the kinds of an aggregated API too, because the summed answer of the cluster does not
+tell them from a definition. They pass the same gate, and their YAML takes the same right.
 
 ### Overviews and the chosen namespaces
 

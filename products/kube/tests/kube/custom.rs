@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use keel::prelude::*;
 use keel_testkit::{Harness, Reply, Who, tokio};
@@ -10,9 +10,12 @@ use crate::support::{PRODUCTION, attach, data, execute, names, seeded};
 
 const DEFINITIONS: &str = "kube.definition.list";
 const CUSTOM: &str = "kube.custom.list";
+const OBJECT: &str = "kube.object.get";
+const YAML: &str = "kube.object.yaml";
 const GROUPS: &str = "/apis";
 const BACKUPS: &str = "/apis/example.com/v1/backups";
 const PLANS: &str = "/apis/example.com/v1/plans";
+const NIGHTLY: &str = "/apis/example.com/v1/namespaces/shop/backups/nightly";
 const DEFINED: &str = "/apis/apiextensions.k8s.io/v1/customresourcedefinitions";
 
 fn discovery() -> Answer {
@@ -56,6 +59,7 @@ fn office(seen: &Seen) -> Answer {
         let columns = json!([
             { "name": "Name", "type": "string" },
             { "name": "Status", "type": "string" },
+            { "name": "Key", "type": "string", "format": "password" },
             { "name": "Files", "type": "integer", "priority": 1 },
             { "name": "Kept", "type": "boolean" },
             { "name": "AGE", "type": "date" },
@@ -63,7 +67,7 @@ fn office(seen: &Seen) -> Answer {
         let rows: Vec<Value> = places
             .iter()
             .map(|place| {
-                let cells = json!([place, "Done", 12, null, "3d"]);
+                let cells = json!([place, "Done", "hunter2", 12, null, "3d"]);
                 row(place, &format!("of-{place}"), cells)
             })
             .collect();
@@ -73,6 +77,14 @@ fn office(seen: &Seen) -> Answer {
         GROUPS => discovery(),
         BACKUPS => backups(&["shop", "bank", "kube-system"]),
         "/apis/example.com/v1/namespaces/shop/backups" => backups(&["shop"]),
+        NIGHTLY => Answer::Json(
+            200,
+            json!({
+                "apiVersion": "example.com/v1", "kind": "Backup",
+                "metadata": { "name": "nightly", "namespace": "shop", "uid": "u-1" },
+                "spec": { "keeps": 12 },
+            }),
+        ),
         PLANS => table(&["Name"], &[row("", "gold", json!(["gold"]))], ""),
         _ => Answer::Json(404, json!({ "message": "not found" })),
     }
@@ -135,9 +147,6 @@ async fn only_a_kind_the_cluster_defines_is_read_and_a_secret_under_another_name
     assert!(told.starts_with(&unnamed), "{told}");
     let secret = asked(&harness, json!("vaults.example.com"), json!({})).await;
     assert_eq!(key(&secret), "kube.custom.error.kind");
-    let opened = json!({ "id": format!("{PRODUCTION}/vaults.example.com/shop/key") });
-    let opened = harness.call(Who::Admin, "kube.object.get", opened).await;
-    assert_eq!(data(&opened)["refusal"]["reason"], json!("silent"));
     assert!(
         paths(&fake).iter().all(|path| path == GROUPS),
         "{:?}",
@@ -226,22 +235,92 @@ async fn an_account_without_the_right_is_told_so_and_a_lost_kind_is_looked_for_a
     let rights = &refused["notice"]["open"]["screen"];
     assert_eq!(rights, &json!("kube.cluster.rights"));
 
-    let is_back = Arc::new(AtomicBool::new(false));
-    let back = Arc::clone(&is_back);
-    let fake = Fake::start(move |seen| {
-        if seen.path.ends_with("/gone") && back.load(Ordering::Relaxed) {
-            return table(&["Name"], &[row("shop", "one", json!(["one"]))], "");
-        }
-        office(seen)
-    });
+    let stage = Arc::new(AtomicUsize::new(0));
+    let now = Arc::clone(&stage);
+    let fake = Fake::start(
+        move |seen| match (now.load(Ordering::Relaxed), seen.path.as_str()) {
+            (1, GROUPS) => Answer::Json(500, json!({ "message": "later" })),
+            (2, path) if path.ends_with("/gone") => {
+                table(&["Name"], &[row("shop", "one", json!(["one"]))], "")
+            }
+            _ => office(seen),
+        },
+    );
     attach(&harness, &fake, "view", "null").await;
     let gone = page(&harness, "gone.example.com", json!({})).await;
     assert_eq!(gone["notice"]["title"], title(&harness, "absent"));
-    is_back.store(true, Ordering::Relaxed);
+    stage.store(1, Ordering::Relaxed);
+    let unread = page(&harness, "gone.example.com", json!({})).await;
+    assert_eq!(unread["notice"]["title"], title(&harness, "silent"));
+    let kept = page(&harness, "backups.example.com", json!({})).await;
+    assert_eq!(names(rows(&kept)), ["of-bank", "of-shop"]);
+    stage.store(2, Ordering::Relaxed);
     let back = page(&harness, "gone.example.com", json!({})).await;
     assert_eq!(names(rows(&back)), ["one"]);
     let looked = paths(&fake).iter().filter(|path| *path == GROUPS).count();
-    assert_eq!(looked, 2);
+    assert_eq!(looked, 3);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_object_of_an_own_kind_is_read_with_its_yaml_and_is_never_written() {
+    let fake = Fake::start(office);
+    let harness = seeded().await;
+    attach(&harness, &fake, "full", "null").await;
+    let id = format!("{PRODUCTION}/backups.example.com/shop/nightly");
+    let pick = json!({ "id": id });
+
+    let page = harness.call(Who::Admin, OBJECT, pick.clone()).await;
+    let page = data(&page);
+    assert_eq!(
+        [&page["kind"], &page["name"], &page["refusal"]],
+        [&json!("Backup"), &json!("nightly"), &Value::Null]
+    );
+    let yaml = harness.call(Who::Admin, YAML, pick).await;
+    let yaml = data(&yaml);
+    let text = yaml["text"].as_str().expect("a text");
+    assert!(text.contains("keeps: 12"), "{text}");
+
+    let read = paths(&fake);
+    let edit = json!({ "id": id, "version": yaml["version"], "text": text });
+    let row = json!({ "ids": [format!("{id}/u-1")] });
+    for (function, params) in [
+        ("kube.object.yaml.check", &edit),
+        ("kube.object.yaml.apply", &edit),
+        ("kube.object.delete", &row),
+    ] {
+        let reply = harness.call(Who::Admin, function, params.clone()).await;
+        assert_eq!(key(&reply), "kube.workload.error.kind", "{function}");
+    }
+    assert_eq!(paths(&fake), read);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_object_called_a_secret_or_put_in_a_wrong_place_is_not_asked_for() {
+    let fake = Fake::start(office);
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", r#"["shop"]"#).await;
+
+    for (rest, reason, error) in [
+        (
+            "vaults.example.com/shop/key",
+            "closed",
+            "kube.custom.error.kind",
+        ),
+        (
+            "plans.example.com/shop/gold",
+            "absent",
+            "kube.object.error.gone",
+        ),
+    ] {
+        let pick = json!({ "id": format!("{PRODUCTION}/{rest}") });
+        let page = harness.call(Who::Admin, OBJECT, pick.clone()).await;
+        assert_eq!(data(&page)["refusal"]["reason"], json!(reason), "{rest}");
+        let yaml = harness.call(Who::Admin, YAML, pick).await;
+        assert_eq!(key(&yaml), error, "{rest}");
+    }
+    assert_eq!(paths(&fake), [GROUPS; 4]);
     harness.finish().await;
 }
 

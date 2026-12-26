@@ -328,7 +328,7 @@ impl ListSource for Customs {
             Ok(sheet) => sheet,
             Err(refusal) => {
                 if refusal == Refusal::Absent {
-                    self.kinds.forget(gate.id());
+                    self.kinds.lose(gate.id(), &name);
                 }
                 return Ok(refused(heading, &refusal));
             }

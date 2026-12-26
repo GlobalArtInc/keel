@@ -21,7 +21,7 @@ use crate::showing::Showing;
 use crate::{cluster, probe};
 
 pub(crate) const ERROR_ADDRESS: &str = "kube.object.error.address";
-const ERROR_KIND: &str = "kube.custom.error.kind";
+pub(crate) const ERROR_KIND: &str = "kube.custom.error.kind";
 const ERROR_CLUSTER: &str = "kube.object.error.cluster";
 const UNCHECKED: &str = "kube.cluster.error.polling";
 const REFUSAL: &str = "kube.object.refusal";
@@ -269,6 +269,7 @@ pub enum Refusal {
     LeftOut,
     NothingRead,
     SecretsOff,
+    Closed,
     Absent,
     Silent(String),
 }
@@ -282,6 +283,7 @@ impl Refusal {
             Self::LeftOut => LEFT_OUT,
             Self::NothingRead => "nothing_read",
             Self::SecretsOff => "secrets_off",
+            Self::Closed => "closed",
             Self::Absent => "absent",
             Self::Silent(_) => "silent",
         }
@@ -333,7 +335,7 @@ impl Refusal {
             Self::Outside | Self::LeftOut | Self::NothingRead | Self::SecretsOff => {
                 (EDIT_CLUSTER, EDIT, "id")
             }
-            Self::Foreign { .. } | Self::Absent | Self::Silent(_) => {
+            Self::Foreign { .. } | Self::Closed | Self::Absent | Self::Silent(_) => {
                 (OPEN_CLUSTER, OVERVIEW, CLUSTER_PARAM)
             }
         };
@@ -365,7 +367,9 @@ impl From<Refusal> for KeelError {
         }
         let key = format!("{REFUSAL}.{}.text", refusal.reason());
         let error = match refusal {
-            Refusal::Outside | Refusal::LeftOut | Refusal::NothingRead => KeelError::forbidden(key),
+            Refusal::Outside | Refusal::LeftOut | Refusal::NothingRead | Refusal::Closed => {
+                KeelError::forbidden(key)
+            }
             _ => KeelError::unavailable(key),
         };
         refusal
@@ -551,6 +555,7 @@ impl Gate {
                 }
             }
             Error::NotFound { .. } => Refusal::Absent,
+            Error::Closed => Refusal::Closed,
             _ => Refusal::Silent(probe::reason(error)),
         }
     }
