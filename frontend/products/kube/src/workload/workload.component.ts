@@ -11,6 +11,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl } from '@angular/forms';
+import { ActivatedRoute, Router } from '@angular/router';
 import { KeelClient, KeelDates, KeelEvents, KeelI18n } from '@globalart/keel/client';
 import {
   KEEL_WORKSPACE,
@@ -46,6 +47,7 @@ import {
   readiness,
   versionText,
 } from './format';
+import { injectAside, injectAsideAbout } from '../shared/aside';
 import { injectTabName } from '../shared/tab-name';
 import { KubeLogsComponent } from './logs.component';
 import { KubeOverviewComponent } from './overview.component';
@@ -105,6 +107,10 @@ const TABS: readonly TabEntry[] = [
   { id: 'versions', label: KEYS.tabVersions, icon: 'list-checks' },
 ];
 
+function tabNamed(name: string | null): WorkloadTab {
+  return TABS.find((entry) => entry.id === name)?.id ?? 'overview';
+}
+
 const REFUSALS: readonly string[] = [NAMESPACE_REASON, FORBIDDEN_REASON, UNAUTHORIZED_REASON];
 
 function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
@@ -135,9 +141,15 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
     PhxTabGroupComponent,
   ],
   providers: [KubeYamlStore],
-  host: { '(window:beforeunload)': 'holdUnload($event)' },
+  host: {
+    '[class.beside]': 'aside !== null',
+    '(window:beforeunload)': 'holdUnload($event)',
+  },
   template: `
     @if (page()) {
+      @if (aside !== null) {
+        <ng-container *ngTemplateOutlet="header" />
+      }
       <phx-tab-group [selectedIndex]="tabIndex()" (selectedIndexChange)="selectTab($event)">
         @for (entry of tabs(); track entry.id) {
           <phx-tab [label]="t(entry.label)" [icon]="entry.icon">
@@ -163,95 +175,107 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
       }
     }
 
-    <ng-template #content>
+    <ng-template #header>
       @if (page(); as page) {
-        <div class="page">
-          <phx-page-header [title]="page.name" leading="close" (leadingClick)="leave()">
-            <span phxTitleSuffix class="place">
-              {{ page.cluster }} · {{ page.namespace }} ·
-              {{ t('kube.workload.kind.' + page.kind) }}
-            </span>
-            <span phxActions class="ready" [attr.data-tone]="readiness()?.tone">
-              {{ readiness()?.text }}
-            </span>
-            @if (tab() !== 'yaml' && (restartable() || editable() || returnTo())) {
-              <div phxToolbar class="buttons">
-                @if (restartable()) {
-                  <button
-                    phxButton="primary"
-                    type="button"
-                    icon="rotate-cw"
-                    class="restart"
-                    [loading]="acting() === 'restart'"
-                    [disabled]="busy() || !page.live"
-                    (click)="restart()"
-                  >
-                    {{ t(keys.restart) }}
-                  </button>
-                }
-                @if (editable()) {
-                  <button
-                    phxButton
-                    type="button"
-                    icon="pencil"
-                    class="edit-yaml"
-                    [disabled]="!page.live"
-                    (click)="tab.set('yaml')"
-                  >
-                    {{ t(yamlKeys.edit) }}
-                  </button>
-                }
-                @if (returnTo(); as version) {
-                  <button
-                    phxButton
-                    type="button"
-                    icon="undo-2"
-                    class="go-back"
-                    [loading]="acting() === 'rollback'"
-                    [disabled]="busy() || !page.live"
-                    (click)="goBack(version)"
-                  >
-                    {{ t(keys.back) }}
-                  </button>
-                }
-              </div>
-            }
-            @if (tab() === 'yaml') {
-              <div phxToolbar class="buttons">
+        <phx-page-header
+          [title]="page.name"
+          [leading]="aside === null ? 'close' : null"
+          (leadingClick)="leave()"
+        >
+          <span phxTitleSuffix class="place">
+            {{ page.cluster }} · {{ page.namespace }} ·
+            {{ t('kube.workload.kind.' + page.kind) }}
+          </span>
+          <span phxActions class="ready" [attr.data-tone]="readiness()?.tone">
+            {{ readiness()?.text }}
+          </span>
+          @if (tab() !== 'yaml' && (restartable() || editable() || returnTo())) {
+            <div phxToolbar class="buttons">
+              @if (restartable()) {
                 <button
                   phxButton="primary"
                   type="button"
-                  icon="circle-check"
-                  class="check-change"
-                  [loading]="yaml.checking()"
-                  [disabled]="!yaml.checkable()"
-                  (click)="yaml.check()"
+                  icon="rotate-cw"
+                  class="restart"
+                  [loading]="acting() === 'restart'"
+                  [disabled]="busy() || !page.live"
+                  (click)="restart()"
                 >
-                  {{ t(yamlKeys.check) }}
+                  {{ t(keys.restart) }}
                 </button>
+              }
+              @if (editable()) {
+                <button
+                  phxButton
+                  type="button"
+                  icon="pencil"
+                  class="edit-yaml"
+                  [disabled]="!page.live"
+                  (click)="edit()"
+                >
+                  {{ t(yamlKeys.edit) }}
+                </button>
+              }
+              @if (returnTo(); as version) {
                 <button
                   phxButton
                   type="button"
                   icon="undo-2"
-                  class="discard"
-                  [disabled]="!yaml.dirty() || yaml.applying()"
-                  (click)="yaml.discard()"
+                  class="go-back"
+                  [loading]="acting() === 'rollback'"
+                  [disabled]="busy() || !page.live"
+                  (click)="goBack(version)"
                 >
-                  {{ t(yamlKeys.discard) }}
+                  {{ t(keys.back) }}
                 </button>
-                <button
-                  phxButton
-                  type="button"
-                  icon="copy"
-                  class="copy-yaml"
-                  [disabled]="yaml.opened() === null"
-                  (click)="yaml.copy()"
-                >
-                  {{ t(yamlKeys.copy) }}
-                </button>
-              </div>
-            }
-          </phx-page-header>
+              }
+            </div>
+          }
+          @if (tab() === 'yaml') {
+            <div phxToolbar class="buttons editing">
+              <button
+                phxButton="primary"
+                type="button"
+                icon="circle-check"
+                class="check-change"
+                [loading]="yaml.checking()"
+                [disabled]="!yaml.checkable()"
+                (click)="yaml.check()"
+              >
+                {{ t(yamlKeys.check) }}
+              </button>
+              <button
+                phxButton
+                type="button"
+                icon="undo-2"
+                class="discard"
+                [disabled]="!yaml.dirty() || yaml.applying()"
+                (click)="yaml.discard()"
+              >
+                {{ t(yamlKeys.discard) }}
+              </button>
+              <button
+                phxButton
+                type="button"
+                icon="copy"
+                class="copy-yaml"
+                [disabled]="yaml.opened() === null"
+                (click)="yaml.copy()"
+              >
+                {{ t(yamlKeys.copy) }}
+              </button>
+            </div>
+          }
+        </phx-page-header>
+      }
+    </ng-template>
+
+    <ng-template #content>
+      @if (page(); as page) {
+        <div class="page">
+          @if (aside === null) {
+            <ng-container *ngTemplateOutlet="header" />
+          }
 
           @if (page.actionsReason; as reason) {
             <phx-banner class="no-actions" status="info">{{ t(reason) }}</phx-banner>
@@ -310,7 +334,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
                 [busy]="busy()"
                 (logsOpened)="openLogs($event)"
                 (podOpened)="openPod($event)"
-                (allPods)="tab.set('pods')"
+                (allPods)="show('pods')"
                 (scaled)="scale()"
               />
             }
@@ -371,7 +395,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
       }
     </ng-template>
   `,
-  styleUrl: '../shared/page.css',
+  styleUrls: ['../shared/page.css', '../shared/aside.css'],
   styles: `
     phx-tab-group {
       flex: 0 0 auto;
@@ -402,6 +426,9 @@ export class KubeWorkloadComponent {
   private readonly id = String(injectKeelViewContext().params['id'] ?? '');
   private readonly group = viewChild(PhxTabGroupComponent);
   protected readonly yaml = inject(KubeYamlStore);
+  private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
+  protected readonly aside = injectAside();
 
   private turn = 0;
   private reading = false;
@@ -412,7 +439,9 @@ export class KubeWorkloadComponent {
   readonly failure = signal<CallError | null>(null);
   readonly acting = signal<Acting | null>(null);
   readonly outcome = signal<Outcome | null>(null);
-  readonly tab = signal<WorkloadTab>('overview');
+  readonly tab = signal<WorkloadTab>(
+    this.aside === null ? 'overview' : tabNamed(this.route.snapshot.fragment),
+  );
   readonly replicas = new FormControl<number | null>(null);
   readonly choice = linkedSignal<readonly PodView[], LogChoice | null>({
     source: () => this.page()?.pods ?? [],
@@ -503,6 +532,16 @@ export class KubeWorkloadComponent {
   });
 
   constructor() {
+    injectAsideAbout(() => {
+      const page = this.page();
+      return page === null
+        ? null
+        : {
+            name: page.name,
+            kind: this.i18n.t(`kube.workload.kind.${page.kind}`),
+            namespace: page.namespace,
+          };
+    });
     injectTabName(WORKLOAD_GET, () => {
       const page = this.page();
       return page === null
@@ -635,7 +674,7 @@ export class KubeWorkloadComponent {
 
   openLogs(choice: LogChoice): void {
     this.choice.set(choice);
-    this.tab.set('logs');
+    this.show('logs');
   }
 
   openPod(pod: PodView): void {
@@ -659,11 +698,28 @@ export class KubeWorkloadComponent {
       }
       this.yaml.forget();
     }
-    this.tab.set(next);
+    this.show(next);
+  }
+
+  show(tab: WorkloadTab): void {
+    this.tab.set(tab);
+    if (this.aside !== null) {
+      void this.router.navigate([], {
+        relativeTo: this.route,
+        fragment: tab === 'overview' ? undefined : tab,
+        queryParamsHandling: 'preserve',
+        replaceUrl: true,
+      });
+    }
+  }
+
+  edit(): void {
+    this.show('yaml');
+    this.aside?.widen?.();
   }
 
   unsaved(): boolean {
-    return this.yaml.dirty();
+    return this.yaml.unsaved();
   }
 
   async leave(): Promise<void> {
@@ -716,6 +772,10 @@ export class KubeWorkloadComponent {
     }
     this.reading = false;
     if (envelope.ok) {
+      const first = this.page() === null;
+      if (first && envelope.data.actionsReason !== null && this.tab() === 'yaml') {
+        this.tab.set('overview');
+      }
       this.page.set(envelope.data);
       this.failure.set(null);
       if (!this.replicas.dirty) {
@@ -728,7 +788,7 @@ export class KubeWorkloadComponent {
       }
     } else {
       this.failure.set(envelope.error);
-      if (envelope.error.code === 'not_found' && !this.yaml.dirty()) {
+      if (envelope.error.code === 'not_found' && !this.unsaved()) {
         this.page.set(null);
       }
     }

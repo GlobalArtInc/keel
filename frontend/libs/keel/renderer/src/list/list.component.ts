@@ -1,5 +1,5 @@
 import { BreakpointObserver } from '@angular/cdk/layout';
-import { NgTemplateOutlet } from '@angular/common';
+import { DOCUMENT, Location, NgTemplateOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -96,6 +96,7 @@ import {
   of,
   startWith,
   switchMap,
+  take,
   tap,
   type Observable,
 } from 'rxjs';
@@ -107,6 +108,7 @@ import {
   lacksScreenParams,
   type Row,
 } from '../action/runner';
+import { KeelAside, type KeelAsideRows } from '../aside/aside';
 import {
   ACTIONS_WIDTH,
   MOBILE_QUERY,
@@ -131,7 +133,7 @@ import { dateFormatter, numberFormatter, usableZone } from '../intl';
 import { describeError } from '../messages';
 import { MULTI_TITLE_KEY, isMultiForm, openMultiForm } from '../multi/multi-form.component';
 import { KeelMethodIconComponent } from '../icon/method-icon.component';
-import { KeelNavigation } from '../navigation';
+import { KeelNavigation, type ScreenTarget } from '../navigation';
 import { KEEL_SCREEN_DEPTH } from '../depth';
 import { selectedFieldsOf, selectionTarget } from '../selected';
 import { KEEL_WORKSPACE, TAB_PARAM, type WorkspaceListState } from '../workspace';
@@ -154,13 +156,21 @@ import {
 import { bytesText } from './bytes';
 import { chipsOf, namedColumns, type ChipOptions } from './chips';
 import { NO_COUNTS, countsOf } from './counts';
+import { markClosedRows, markCurrentRow, rowElementAt, rowIndexOf } from './current';
 import { withDot } from './dot';
 import { compactColumnsOf, type CompactColumn, type CompactData } from './compact';
 import { KeelCompactTableComponent, type CompactAct } from './compact.component';
 import { markFixedRows } from './fixed';
 import { KeelExports, exportQueryOf, formatKeyOf, formatsOf } from './export';
 import { invalidations } from './invalidate';
-import { hasAlternatives, linkOf, mayBePlain, resolvedLink } from './links';
+import {
+  hasAlternatives,
+  linkOf,
+  mayBePlain,
+  opensElsewhere,
+  resolvedLink,
+  screenTargetOf,
+} from './links';
 import {
   CARD_NEST_INDENT,
   CELL_ICON_GAP,
@@ -180,6 +190,7 @@ import { pillsOf, type PinnedPill } from './pinned';
 import { dateOf, isRelative, relativeClock, relativeText } from './relative';
 import { offeredFilter, scopeOf, searchOf } from './scope';
 import { tagSlotOf, tagTextOf, tagTokensCss, TAG_HEIGHT, TAG_MIN_WIDTH } from './tag';
+import { grownTexts, sizedColumns, textsOf, type CellTexts } from './widths';
 
 export interface ReadonlyToggle {
   key: string;
@@ -189,6 +200,11 @@ export interface ReadonlyToggle {
 type RowKey = string | number;
 
 type Depth = 'parent' | 'nested';
+
+interface MeasuredTexts {
+  held: string;
+  seen: CellTexts;
+}
 
 function sameNeeds(left: Record<string, number>, right: Record<string, number>): boolean {
   const keys = Object.keys(left);
@@ -217,6 +233,7 @@ const COPY_LINK_KEY = 'keel.list.copyLink';
 const LINK_COPIED_KEY = 'keel.list.linkCopied';
 const LINK_FAILED_KEY = 'keel.list.linkFailed';
 const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
+const OWN_CLICK_TARGETS = 'a, button, input, label';
 
 export interface Moment {
   age: string;
@@ -510,7 +527,6 @@ export interface BesideTag {
           (contextMenu)="onContextMenu($event)"
           (rowAction)="onRowAction($event)"
           (cellChange)="onCellChange($event)"
-          (linkClick)="onLink($event)"
           (failed)="onFailed()"
           (loaded)="remember($event)"
         >
@@ -526,7 +542,9 @@ export interface BesideTag {
           }
           @for (key of wrappedKeys(); track key) {
             <ng-template [phxTableCell]="key" let-value>
-              <span class="wrapped" [attr.title]="value">{{ value }}</span>
+              <span class="wrapped" [attr.data-lines]="linesOf(key)" [attr.title]="value">{{
+                value
+              }}</span>
             </ng-template>
           }
           @for (key of tagKeys(); track key) {
@@ -548,10 +566,10 @@ export interface BesideTag {
           }
           @for (key of linkedKeys(); track key) {
             <ng-template [phxTableCell]="key" let-value let-row="row">
-              @if (linkTarget(key, row) !== null) {
+              @if (linkHref(key, row); as href) {
                 <a
                   class="link"
-                  href="#"
+                  [attr.href]="href"
                   [attr.title]="value"
                   (click)="followLink($event, key, row, value)"
                   >{{ value }}</a
@@ -583,12 +601,13 @@ export interface BesideTag {
                   <keel-method-icon [kind]="kind" [size]="iconSize" />
                 }
                 @let text = textOfCell(column, value);
+                @let href = linkHref(column.key, row);
                 @if (emptyOf(column.key, value); as word) {
                   <span class="empty">{{ word }}</span>
-                } @else if (linkTarget(column.key, row) !== null) {
+                } @else if (href !== null) {
                   <a
                     class="link"
-                    href="#"
+                    [attr.href]="href"
                     [attr.title]="titleOfCell(column, row, text)"
                     (click)="followLink($event, column.key, row, value)"
                     >{{ text }}</a
@@ -596,6 +615,7 @@ export interface BesideTag {
                 } @else {
                   <span
                     [class]="wraps(column) ? 'wrapped' : 'plain'"
+                    [attr.data-lines]="wraps(column) ? linesOf(column.key) : null"
                     [attr.title]="titleOfCell(column, row, text)"
                     >{{ text }}</span
                   >
@@ -756,6 +776,25 @@ export interface BesideTag {
     :host ::ng-deep .row[data-idle] {
       cursor: default;
     }
+    :host ::ng-deep .row[role='row'][aria-current='true'],
+    :host ::ng-deep .sheet.sheet_appearance_sheet .body .row[role='row'][aria-current='true']:hover,
+    :host ::ng-deep .card[role='row'][aria-current='true'] {
+      background-color: var(--phx-selected);
+    }
+    :host ::ng-deep .row[role='row'][data-closed],
+    :host ::ng-deep .card[data-closed] .card__primary {
+      cursor: default;
+    }
+    :host
+      ::ng-deep
+      .sheet.sheet_appearance_sheet
+      .body
+      .row[role='row'][data-closed]:not(.row_selected):not([aria-current]):hover {
+      background-color: var(--phx-surface);
+    }
+    :host ::ng-deep .cards__body .card[role='row'][data-closed]:hover {
+      box-shadow: none;
+    }
     :host ::ng-deep .status__dot_none {
       display: none;
     }
@@ -845,6 +884,16 @@ export interface BesideTag {
       line-clamp: 6;
       -webkit-box-orient: vertical;
     }
+    .wrapped[data-lines='2'] {
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+    }
+    .wrapped[data-lines='1'] {
+      display: block;
+      margin: 0;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     .remote {
       min-width: 0;
       overflow: hidden;
@@ -914,6 +963,7 @@ export interface BesideTag {
     '[style]': 'tagTokens',
     '[attr.data-list]': 'descriptor().name',
     '[attr.data-compact]': 'compact()',
+    '(auxclick)': 'onAuxClick($event)',
   },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -947,6 +997,9 @@ export class KeelListComponent {
   private readonly events = inject(KeelEvents);
   private readonly runner = inject(KeelActionRunner);
   private readonly navigation = inject(KeelNavigation);
+  private readonly locations = inject(Location);
+  private readonly document = inject(DOCUMENT);
+  private readonly aside = inject(KeelAside, { optional: true });
   private readonly toasts = inject(PhxToastService);
   private readonly modals = inject(PhxModalService);
   private readonly injector = inject(Injector);
@@ -958,6 +1011,23 @@ export class KeelListComponent {
   private readonly refreshes = new Subject<void>();
   private readonly known = new Map<RowKey, Row>();
   private readonly shownRows = signal<readonly Row[]>([]);
+  private readonly shownPage = signal(1);
+  private readonly arrivals = new Subject<number>();
+  private scrolledTo: string | null = null;
+  private readonly detail = computed<Link | null>(() => {
+    const ui = this.descriptor().ui;
+    if (this.aside === null || this.compact() !== null || this.picking()) {
+      return null;
+    }
+    return (ui?.layout ?? null) === null ? (ui?.detail ?? null) : null;
+  });
+  private readonly placed = computed(() => this.detail() !== null);
+  private readonly asideRows: KeelAsideRows = {
+    beside: (row, step) => this.rowBeside(row, step),
+    has: (row, step) => this.hasRowBeside(row, step),
+    target: (row) => this.detailTarget(this.rowOf(row)),
+    focus: (row) => this.focusRow(row),
+  };
   readonly tableGone = computed(() => this.notice() !== null && this.shownRows().length === 0);
   readonly pinnedKey = signal<string | null>(null);
   private readonly pinnedPopup = viewChild<PhxDropdownComponent>('pinnedPopup');
@@ -1161,10 +1231,29 @@ export class KeelListComponent {
     }
     return shown.flatMap((key) => all.find((column) => column.key === key) ?? []);
   });
+  private readonly texts = linkedSignal<MeasuredTexts, CellTexts>({
+    source: () => {
+      const columns = this.pickedColumns();
+      const descriptor = this.descriptor();
+      return {
+        held: JSON.stringify([descriptor.name, columns.map(({ key, label }) => [key, label])]),
+        seen: textsOf(
+          columns,
+          descriptor.ui?.columns ?? [],
+          this.shownRows(),
+          this.i18n.messages(),
+        ),
+      };
+    },
+    computation: ({ held, seen }, previous) =>
+      previous?.source.held === held ? grownTexts(previous.value, seen) : seen,
+  });
   readonly columns = computed<PhxColumn<Row>[]>(() => {
     const picked = this.pickedColumns();
-    const dotted = this.compact() !== null && this.compactShow().length > 0 && this.compactDot();
-    return dotted ? withDot(picked) : picked;
+    if (this.compact() === null) {
+      return sizedColumns(picked, this.texts());
+    }
+    return this.compactShow().length > 0 && this.compactDot() ? withDot(picked) : picked;
   });
   readonly compactTable = computed<CompactColumn[]>(() => {
     const scope = this.columnScope();
@@ -1205,7 +1294,7 @@ export class KeelListComponent {
   );
   readonly linkedKeys = computed(() =>
     (this.descriptor().ui?.columns ?? [])
-      .filter((column) => mayBePlain(column) && !this.dresses(column))
+      .filter((column) => (column.type === 'link' || mayBePlain(column)) && !this.dresses(column))
       .map((column) => column.key),
   );
   readonly wrappedKeys = computed(() =>
@@ -1419,7 +1508,7 @@ export class KeelListComponent {
     return column !== null && ((column.to ?? null) !== null || hasAlternatives(column));
   });
   readonly clickable = computed(
-    () => this.picking() || this.defaultAction() !== null || this.opensPrimary(),
+    () => this.picking() || this.placed() || this.defaultAction() !== null || this.opensPrimary(),
   );
   readonly emptyAction = computed(() => emptyActionOf(this.descriptor()));
   readonly emptyTitle = computed(() => {
@@ -1465,7 +1554,10 @@ export class KeelListComponent {
       if (typeof MutationObserver === 'undefined') {
         return;
       }
-      const mutations = new MutationObserver(() => this.markFixed());
+      const mutations = new MutationObserver(() => {
+        this.markFixed();
+        this.markBeside();
+      });
       mutations.observe(this.host.nativeElement, { childList: true, subtree: true });
       this.destroyRef.onDestroy(() => mutations.disconnect());
     });
@@ -1551,6 +1643,22 @@ export class KeelListComponent {
       this.picking();
       untracked(() => this.markFixed());
     });
+    effect((onCleanup) => {
+      const aside = this.aside;
+      if (aside !== null && this.placed()) {
+        onCleanup(untracked(() => aside.attach(this.asideRows)));
+      }
+    });
+    afterRenderEffect(() => {
+      this.shownRows();
+      this.params();
+      this.narrow();
+      if (this.placed()) {
+        this.aside?.row();
+        untracked(() => this.markBeside());
+      }
+    });
+    this.destroyRef.onDestroy(() => this.arrivals.complete());
     effect(() => {
       const state: WorkspaceListState = {
         search: this.tableSearch(),
@@ -1563,6 +1671,13 @@ export class KeelListComponent {
   }
 
   protected readonly wraps = wrapsOf;
+
+  protected linesOf(key: string): number | null {
+    if (this.narrow()) {
+      return null;
+    }
+    return this.primaryColumn()?.key === key ? 1 : 2;
+  }
 
   protected emptyOf(key: string, value: unknown): string | null {
     const column = this.columnOf(key);
@@ -2042,7 +2157,9 @@ export class KeelListComponent {
         this.host.nativeElement,
         this.shownRows(),
         (row) => this.fixedRow(row),
-        (row) => this.picking() || this.primaryLink(row) === null,
+        (row) =>
+          this.picking() ||
+          (this.placed() ? this.detailTarget(row) : this.primaryLink(row)) === null,
         (row) => this.bareRow(row),
       );
     }
@@ -2098,9 +2215,21 @@ export class KeelListComponent {
       : resolvedLink(link, { row, key: this.key(), screen: this.params() });
   }
 
-  protected followLink(event: Event, key: string, row: unknown, value: unknown): void {
-    event.preventDefault();
+  protected linkHref(key: string, row: unknown): string | null {
+    const link = this.linkTarget(key, row);
+    return link === null ? null : this.hrefOf(screenTargetOf(link));
+  }
+
+  private hrefOf(target: ScreenTarget): string {
+    return this.locations.prepareExternalUrl(this.navigation.url(target));
+  }
+
+  protected followLink(event: MouseEvent, key: string, row: unknown, value: unknown): void {
     event.stopPropagation();
+    if (opensElsewhere(event)) {
+      return;
+    }
+    event.preventDefault();
     if (isObject(row)) {
       this.open(this.linkTarget(key, row), row, value);
     }
@@ -2111,15 +2240,19 @@ export class KeelListComponent {
   }
 
   protected onRowClick(event: PhxRowEvent<Row>): void {
-    this.activate(event.row);
+    this.activate(event.row, event.event);
   }
 
-  protected activate(row: Row): void {
+  protected activate(row: Row, event?: Event): void {
     const fixed = this.fixedRow(row);
     if (this.picking()) {
       if (!fixed) {
         this.picked.emit(String(row[this.key()]));
       }
+      return;
+    }
+    if (this.placed()) {
+      this.openDetail(row, event);
       return;
     }
     const action = this.defaultAction();
@@ -2134,6 +2267,153 @@ export class KeelListComponent {
 
   protected onCompactAct(event: CompactAct): void {
     this.onRowAction(event);
+  }
+
+  protected onAuxClick(event: MouseEvent): void {
+    const target = event.target;
+    if (event.button !== 1 || !this.placed() || !(target instanceof Element)) {
+      return;
+    }
+    if (target.closest(OWN_CLICK_TARGETS) !== null) {
+      return;
+    }
+    const row = this.shownRows()[rowIndexOf(target)];
+    const detail = row === undefined ? null : this.detailTarget(row);
+    if (detail !== null) {
+      event.preventDefault();
+      this.openInBrowser(detail);
+    }
+  }
+
+  private openDetail(row: Row, event?: Event): void {
+    const target = this.detailTarget(row);
+    if (target === null) {
+      return;
+    }
+    if (event !== undefined && opensElsewhere(event)) {
+      this.openInBrowser(target);
+      return;
+    }
+    void this.aside?.open(String(row[this.key()]), target);
+  }
+
+  private openInBrowser(target: ScreenTarget): void {
+    this.document.defaultView?.open(this.hrefOf(target), '_blank', 'noopener');
+  }
+
+  private detailTarget(row: Row): ScreenTarget | null {
+    const detail = this.detail();
+    if (detail === null) {
+      return null;
+    }
+    const link = resolvedLink(detail, { row, key: this.key(), screen: this.params() });
+    return link === null ? null : screenTargetOf(link);
+  }
+
+  private indexOfRow(key: string): number {
+    const field = this.key();
+    return this.shownRows().findIndex((row) => String(row[field]) === key);
+  }
+
+  private rowOf(key: string): Row {
+    return (
+      this.shownRows()[this.indexOfRow(key)] ??
+      this.known.get(key) ??
+      this.known.get(Number(key)) ?? { [this.key()]: key }
+    );
+  }
+
+  private hasRowBeside(key: string, step: 1 | -1): boolean {
+    const index = this.indexOfRow(key);
+    if (index < 0) {
+      return false;
+    }
+    return this.openableFrom(this.shownRows(), index + step, step) !== null || this.hasPage(step);
+  }
+
+  private async rowBeside(key: string, step: 1 | -1): Promise<string | null> {
+    const index = this.indexOfRow(key);
+    if (index < 0) {
+      return null;
+    }
+    const near = this.openableFrom(this.shownRows(), index + step, step);
+    if (near !== null) {
+      return near;
+    }
+    const start = this.shownPage();
+    let turned = false;
+    while (this.hasPage(step)) {
+      const rows = await this.turnPage(step);
+      if (rows === null) {
+        return null;
+      }
+      turned = true;
+      const found = this.openableFrom(rows, step > 0 ? 0 : rows.length - 1, step);
+      if (found !== null) {
+        return found;
+      }
+      if (rows.length === 0) {
+        break;
+      }
+    }
+    if (turned) {
+      this.table()?.goTo(start);
+    }
+    return null;
+  }
+
+  private openableFrom(rows: readonly Row[], from: number, step: 1 | -1): string | null {
+    for (let index = from; index >= 0 && index < rows.length; index += step) {
+      if (this.detailTarget(rows[index]) !== null) {
+        return String(rows[index][this.key()]);
+      }
+    }
+    return null;
+  }
+
+  private hasPage(step: 1 | -1): boolean {
+    const table = this.table();
+    if (table === undefined) {
+      return false;
+    }
+    const page = this.shownPage();
+    return step < 0 ? page > 1 : page * table.pageSize() < table.total();
+  }
+
+  private async turnPage(step: 1 | -1): Promise<readonly Row[] | null> {
+    const page = this.shownPage() + step;
+    const arrival = firstValueFrom(this.arrivals.pipe(take(1)), { defaultValue: null });
+    this.table()?.goTo(page);
+    return (await arrival) === page ? this.shownRows() : null;
+  }
+
+  private focusRow(key: string): void {
+    const row = rowElementAt(this.host.nativeElement, this.indexOfRow(key));
+    const target = row?.hasAttribute('tabindex')
+      ? row
+      : row?.querySelector<HTMLElement>('.card__primary[tabindex]');
+    target?.focus();
+  }
+
+  private markBeside(): void {
+    const aside = this.aside;
+    if (aside === null || !this.placed()) {
+      return;
+    }
+    const key = aside.row();
+    const host = this.host.nativeElement;
+    markClosedRows(host, (index) => {
+      const row = this.shownRows()[index];
+      return row !== undefined && this.detailTarget(row) === null;
+    });
+    const element = key === null ? null : rowElementAt(host, this.indexOfRow(key));
+    markCurrentRow(host, element);
+    if (key === null) {
+      this.scrolledTo = null;
+    } else if (element !== null && key !== this.scrolledTo) {
+      this.scrolledTo = key;
+      element.scrollIntoView?.({ block: 'nearest' });
+    }
   }
 
   private primaryLink(row: Row): Link | null {
@@ -2160,18 +2440,16 @@ export class KeelListComponent {
     }
   }
 
-  protected onLink(change: PhxCellChange<Row>): void {
-    this.open(this.linkTarget(change.column.key, change.row), change.row, change.value);
-  }
-
   private open(to: Link | null, row: Row, value: unknown): void {
     if (to === null) {
       return;
     }
-    void this.navigation.object(
-      { screen: to.screen, params: to.params ?? {} },
-      String(value ?? row[this.key()]),
-    );
+    const target = screenTargetOf(to);
+    if (this.placed()) {
+      void this.aside?.open(String(row[this.key()]), target);
+      return;
+    }
+    void this.navigation.object(target, String(value ?? row[this.key()]));
   }
 
   protected onCellChange(change: PhxCellChange<Row>): void {
@@ -2206,6 +2484,8 @@ export class KeelListComponent {
     this.loadFailed.set(this.failing);
     this.failing = false;
     this.wantLabels(page.data);
+    const current = this.table()?.page() ?? 1;
+    this.shownPage.set(current);
     this.shownRows.set(page.data);
     if (this.notice() !== null && page.data.length === 0) {
       this.clearSelection();
@@ -2215,6 +2495,7 @@ export class KeelListComponent {
       const value = row[key];
       this.known.set(typeof value === 'number' ? value : String(value), row);
     }
+    this.arrivals.next(current);
     this.restorePage();
   }
 

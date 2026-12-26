@@ -69,7 +69,7 @@ impl ListSource for Releases {
             select = select.filter(named);
         }
         let states = STATUSES.map(|(status, _)| status);
-        let (select, spec) = searched(select, call, spec, ENTITY, &states)?;
+        let (select, spec) = searched(select, call, spec, ENTITY, &states, None)?;
         let is_asked = query.filters.iter().any(|filter| filter.key == NAMESPACE);
         let (page, hidden) = if cluster.is_none() || is_asked || !showing.hides_system() {
             (fetch_page(select, call, &spec).await?, 0)

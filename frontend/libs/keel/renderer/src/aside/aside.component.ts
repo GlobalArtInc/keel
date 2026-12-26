@@ -1,0 +1,904 @@
+import { DOCUMENT, Location, NgTemplateOutlet } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  Injector,
+  computed,
+  contentChild,
+  effect,
+  forwardRef,
+  inject,
+  input,
+  linkedSignal,
+  signal,
+  untracked,
+  viewChild,
+  type TemplateRef,
+} from '@angular/core';
+import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
+import {
+  ActivatedRoute,
+  NavigationCancel,
+  NavigationCancellationCode,
+  NavigationEnd,
+  NavigationError,
+  NavigationSkipped,
+  Router,
+  type Event as RouterEvent,
+  type UrlTree,
+} from '@angular/router';
+import { KeelBoot, KeelCallError, KeelDescriptors, KeelI18n } from '@globalart/keel/client';
+import { isObject } from '@globalart/keel/forms';
+import type { Descriptor } from '@globalart/keel/meta';
+import {
+  PhxConfirmService,
+  PhxIconButtonComponent,
+  PhxLoaderComponent,
+} from '@globalart/phoenix-ui';
+import {
+  distinctUntilChanged,
+  filter,
+  firstValueFrom,
+  from,
+  map,
+  of,
+  pairwise,
+  startWith,
+  switchMap,
+  timer,
+  type Observable,
+} from 'rxjs';
+import { keyOf } from '../action/runner';
+import { KeelListComponent } from '../list/list.component';
+import type { KeelCanPick } from '../master-detail/master-detail.component';
+import { AT_PARAM, SELECTED_PARAM, rowTarget, selectionOf } from '../master-detail/selection';
+import { KeelNavigation, type ScreenTarget } from '../navigation';
+import { injectKeelViews, viewOf } from '../views';
+import { KEEL_WORKSPACE } from '../workspace';
+import { encodeAt, hasRowField, holdsRowParams, parseAt } from './address';
+import { KeelAside, type KeelAsideRows } from './aside';
+import { KEEL_ASIDE_CONTENT, type KeelAsideContent } from './content';
+import { ASIDE_STATE, entryOf, pageOf, reachOf, type AsideEntry } from './trail';
+
+const PAUSE_MS = 250;
+const TYPING = 'input, textarea, select, [contenteditable]';
+
+interface Shown {
+  kind: 'show';
+  row: string;
+  target: ScreenTarget;
+  key: string;
+  unaddressed: boolean;
+}
+
+type Wanted = Shown | { kind: 'none' } | { kind: 'drop' };
+
+type Loaded = Shown[] | { refused: string } | null;
+
+interface Going {
+  replace: boolean;
+  keepFragment: boolean;
+  state?: Record<string, unknown>;
+}
+
+const NOTHING: Wanted = { kind: 'none' };
+const BROKEN: Wanted = { kind: 'drop' };
+const NO_STEPS: ReadonlySet<number> = new Set();
+
+function show(row: string, target: ScreenTarget, unaddressed: boolean): Shown {
+  return { kind: 'show', row, target, key: `${row}\n${encodeAt(target)}`, unaddressed };
+}
+
+function isStay(event: RouterEvent): boolean {
+  return (
+    event instanceof NavigationCancel && event.code === NavigationCancellationCode.GuardRejected
+  );
+}
+
+function isSettled(event: RouterEvent): boolean {
+  if (event instanceof NavigationCancel) {
+    return (
+      event.code !== NavigationCancellationCode.SupersededByNewNavigation &&
+      event.code !== NavigationCancellationCode.Redirect
+    );
+  }
+  return (
+    event instanceof NavigationEnd ||
+    event instanceof NavigationError ||
+    event instanceof NavigationSkipped
+  );
+}
+
+function areaOf(element: HTMLElement): HTMLElement | null {
+  let parent = element.parentElement;
+  while (parent !== null) {
+    const { overflowY } = getComputedStyle(parent);
+    if (overflowY === 'auto' || overflowY === 'scroll') {
+      break;
+    }
+    parent = parent.parentElement;
+  }
+  return parent;
+}
+
+@Component({
+  selector: 'keel-aside',
+  imports: [NgTemplateOutlet, PhxIconButtonComponent, PhxLoaderComponent],
+  template: `
+    <div class="under" [attr.inert]="frame() ? '' : null"><ng-content /></div>
+    @if (frame()) {
+      <div #layer class="layer" [class.wide]="wide()">
+        <button
+          type="button"
+          class="veil"
+          tabindex="-1"
+          aria-hidden="true"
+          (click)="close()"
+        ></button>
+        <section class="panel" role="region" [attr.aria-label]="labels().region">
+          <header class="head">
+            @if (crumbs().length > 0) {
+              <button
+                phxIconButton
+                type="button"
+                class="back"
+                icon="arrow-left"
+                [label]="labels().back"
+                (click)="retrace(1)"
+              ></button>
+              <nav class="crumbs">
+                @for (crumb of crumbs(); track $index) {
+                  @if (crumb === null) {
+                    <span>…</span>
+                  } @else {
+                    <button type="button" class="crumb" (click)="retrace(crumb.count)">
+                      {{ crumb.name }}
+                    </button>
+                  }
+                  <span aria-hidden="true">›</span>
+                }
+                <span class="current">{{ name() }}</span>
+              </nav>
+            }
+            <span class="spacer"></span>
+            <button
+              phxIconButton
+              type="button"
+              class="previous"
+              icon="chevron-up"
+              [label]="labels().previous"
+              [disabled]="!arrows().previous"
+              (click)="move(-1)"
+            ></button>
+            <button
+              phxIconButton
+              type="button"
+              class="next"
+              icon="chevron-down"
+              [label]="labels().next"
+              [disabled]="!arrows().next"
+              (click)="move(1)"
+            ></button>
+            <button
+              phxIconButton
+              type="button"
+              class="width"
+              [icon]="wide() ? 'minimize-2' : 'maximize-2'"
+              [label]="wide() ? labels().narrow : labels().widen"
+              (click)="toggleWide()"
+            ></button>
+            <button
+              phxIconButton
+              type="button"
+              class="open-tab"
+              icon="external-link"
+              [label]="labels().openTab"
+              (click)="openInTab()"
+            ></button>
+            <button
+              phxIconButton
+              type="button"
+              class="close"
+              icon="x"
+              [label]="labels().close"
+              (click)="close()"
+            ></button>
+          </header>
+          <div class="body">
+            @for (item of contents(); track item.key) {
+              <ng-container
+                *ngTemplateOutlet="
+                  screen();
+                  context: { $implicit: item.target };
+                  injector: contentInjector
+                "
+              />
+            } @empty {
+              <phx-loader [size]="24" />
+            }
+          </div>
+        </section>
+      </div>
+    }
+  `,
+  styles: `
+    :host,
+    .under {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .layer {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      justify-content: flex-end;
+      z-index: var(--phx-z-drawer);
+    }
+    .veil {
+      position: absolute;
+      inset: 0;
+      background: color-mix(in srgb, var(--phx-ground) 50%, transparent);
+      border: 0;
+      padding: 0;
+      cursor: default;
+    }
+    .panel {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      width: min(100%, clamp(560px, 53%, 880px));
+      background: var(--phx-surface);
+      box-shadow: var(--phx-shadow);
+    }
+    .wide .panel {
+      width: 100%;
+    }
+    .head {
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
+      padding: 0.5rem 1rem;
+    }
+    .crumbs {
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
+      min-width: 0;
+      white-space: nowrap;
+    }
+    .crumb {
+      border: 0;
+      background: none;
+      padding: 0;
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+    }
+    .current {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .spacer {
+      flex: 1;
+    }
+    .body {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding: 0 1rem 1rem;
+    }
+  `,
+  providers: [{ provide: KeelAside, useExisting: forwardRef(() => KeelAsideComponent) }],
+  host: { '(document:keydown.escape)': 'onEscape($event)' },
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class KeelAsideComponent implements KeelAside {
+  readonly descriptor = input.required<Descriptor>();
+  readonly params = input.required<Record<string, unknown>>();
+  readonly selected = input.required<string | null>();
+  readonly at = input<unknown>();
+  readonly screen = input.required<TemplateRef<{ $implicit: ScreenTarget }>>();
+  readonly consent = input<KeelCanPick>(() => true);
+
+  private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
+  private readonly location = inject(Location);
+  private readonly outer = inject(KeelNavigation);
+  private readonly boot = inject(KeelBoot);
+  private readonly descriptors = inject(KeelDescriptors);
+  private readonly i18n = inject(KeelI18n);
+  private readonly views = injectKeelViews();
+  private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
+  private readonly confirms = inject(PhxConfirmService);
+  private readonly document = inject(DOCUMENT);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly layer = viewChild<ElementRef<HTMLElement>>('layer');
+  private readonly list = contentChild(KeelListComponent);
+
+  private readonly rows = signal<KeelAsideRows | null>(null);
+  private readonly entry = signal<AsideEntry | null>(null);
+  private readonly pending = signal<object | null>(null);
+  private readonly dry = signal(NO_STEPS);
+  protected readonly wide = signal(false);
+  private page: number | null = null;
+  private turn = 0;
+  private travelling = false;
+  private lost = false;
+
+  readonly row = computed(() => this.selected());
+
+  private readonly wanted = computed<Wanted>(() => {
+    const row = this.selected();
+    const given = this.at();
+    const addressed = given !== undefined && given !== null;
+    if (row === null) {
+      return addressed ? BROKEN : NOTHING;
+    }
+    const descriptor = this.descriptor();
+    const detail = descriptor.ui?.detail ?? null;
+    if (detail === null) {
+      return NOTHING;
+    }
+    if (addressed) {
+      const target = parseAt(given);
+      return target !== null && holdsRowParams(detail, target) ? show(row, target, false) : BROKEN;
+    }
+    if (hasRowField(detail, keyOf(descriptor))) {
+      const rows = this.rows();
+      const target = rows?.target(row) ?? null;
+      if (target !== null) {
+        return show(row, target, true);
+      }
+      return rows !== null && this.listed() ? BROKEN : NOTHING;
+    }
+    const target = rowTarget(descriptor, detail, row, this.params());
+    return target === null ? BROKEN : show(row, target, false);
+  });
+
+  private readonly loaded = toSignal(
+    toObservable(this.wanted).pipe(
+      map((wanted) => (wanted.kind === 'show' ? wanted : null)),
+      distinctUntilChanged((a, b) => a?.key === b?.key),
+      startWith(null),
+      pairwise(),
+      switchMap(([previous, next]) => this.load(previous, next)),
+    ),
+    { initialValue: null },
+  );
+
+  protected readonly frame = computed(
+    () => this.wanted().kind === 'show' && Array.isArray(this.loaded()),
+  );
+  protected readonly contents = computed(() => {
+    const loaded = this.loaded();
+    return Array.isArray(loaded) ? loaded : [];
+  });
+  private readonly title = linkedSignal<string | undefined, string | null>({
+    source: () => this.contents()[0]?.key,
+    computation: () => null,
+  });
+  protected readonly name = computed(() => this.entry()?.label ?? this.title() ?? '');
+  protected readonly crumbs = computed(() => {
+    const back = this.entry()?.back ?? [];
+    const steps = back.map((step, index) => ({ name: step.name, count: back.length - index }));
+    return steps.length > 2 ? [steps[0], null, steps[steps.length - 1]] : steps;
+  });
+  protected readonly arrows = computed(() => ({
+    previous: this.canMove(-1),
+    next: this.canMove(1),
+  }));
+  protected readonly labels = computed(() => ({
+    region: this.i18n.t('keel.aside.region'),
+    back: this.i18n.t('keel.aside.back'),
+    previous: this.i18n.t('keel.aside.previous'),
+    next: this.i18n.t('keel.aside.next'),
+    widen: this.i18n.t('keel.aside.widen'),
+    narrow: this.i18n.t('keel.aside.narrow'),
+    openTab: this.i18n.t('keel.aside.open_tab'),
+    close: this.i18n.t('keel.aside.close'),
+  }));
+
+  protected readonly contentInjector: Injector = Injector.create({
+    parent: inject(Injector),
+    providers: [
+      { provide: KeelNavigation, useValue: this.stepping() },
+      { provide: KeelAside, useValue: this.within() },
+      {
+        provide: KEEL_ASIDE_CONTENT,
+        useValue: { named: (title: string) => this.title.set(title) } satisfies KeelAsideContent,
+      },
+    ],
+  });
+
+  constructor() {
+    this.wide.set(entryOf(this.location.getState())?.wide ?? false);
+    this.settle();
+    this.router.events
+      .pipe(
+        filter((event) => event instanceof NavigationEnd || event instanceof NavigationSkipped),
+        takeUntilDestroyed(),
+      )
+      .subscribe(() => {
+        if (this.connected()) {
+          this.settle();
+        }
+      });
+    effect(() => {
+      const wanted = this.wanted();
+      const loaded = this.loaded();
+      untracked(() => {
+        const refused = loaded !== null && !Array.isArray(loaded) ? loaded.refused : null;
+        if (wanted.kind === 'drop' || (wanted.kind === 'show' && wanted.key === refused)) {
+          this.discard();
+        } else if (wanted.kind === 'show' && wanted.unaddressed) {
+          this.address(wanted);
+        }
+      });
+    });
+    effect((onCleanup) => {
+      const layer = this.layer()?.nativeElement;
+      const area = layer === undefined ? null : areaOf(this.host.nativeElement);
+      if (layer === undefined || area === null) {
+        return;
+      }
+      const place = (): void => {
+        const { top, left, width, height } = area.getBoundingClientRect();
+        Object.assign(layer.style, {
+          top: `${top}px`,
+          left: `${left}px`,
+          width: `${width}px`,
+          height: `${height}px`,
+          right: 'auto',
+          bottom: 'auto',
+        });
+      };
+      place();
+      if (typeof ResizeObserver !== 'undefined') {
+        const watch = new ResizeObserver(place);
+        watch.observe(area);
+        onCleanup(() => watch.disconnect());
+      }
+    });
+  }
+
+  attach(rows: KeelAsideRows): () => void {
+    this.rows.set(rows);
+    return () => {
+      if (this.rows() === rows) {
+        this.rows.set(null);
+      }
+    };
+  }
+
+  async open(row: string, target: ScreenTarget): Promise<boolean> {
+    if (row === '' || !holdsRowParams(this.descriptor().ui?.detail ?? null, target)) {
+      return true;
+    }
+    const turn = this.interrupt();
+    const fits = await this.stands(target.screen);
+    if (turn !== this.turn) {
+      return true;
+    }
+    if (!fits) {
+      return this.unlessStayed(() => this.outer.screen(target));
+    }
+    const at = this.atOf(row, target);
+    const entry = this.entry();
+    if (entry === null) {
+      const base = this.baseOf(this.router.parseUrl(this.router.url));
+      return this.go(
+        { row, at, base, label: null, back: [], owned: 1, linked: false },
+        { replace: false, keepFragment: false, state: target.state },
+      );
+    }
+    if (entry.row === row && entry.at === at && entry.back.length === 0) {
+      return true;
+    }
+    return this.go(
+      { ...entry, row, at, label: null, back: [] },
+      { replace: true, keepFragment: true, state: target.state },
+    );
+  }
+
+  widen(): void {
+    this.setWide(true);
+  }
+
+  holds(): boolean {
+    return this.frame();
+  }
+
+  spent(): boolean {
+    return this.lost;
+  }
+
+  protected toggleWide(): void {
+    this.setWide(!this.wide());
+  }
+
+  protected async close(): Promise<boolean> {
+    const entry = this.entry();
+    if (entry === null) {
+      return true;
+    }
+    this.interrupt();
+    if (entry.owned > 0) {
+      const gone = await this.travel(-entry.owned);
+      if (!gone || !entry.linked) {
+        return gone;
+      }
+    }
+    return this.go(null, { replace: true, keepFragment: false });
+  }
+
+  protected retrace(count: number): Promise<boolean> {
+    const entry = this.entry();
+    if (entry === null || count < 1 || count > entry.back.length) {
+      return Promise.resolve(true);
+    }
+    if (count <= reachOf(entry)) {
+      return this.travel(-count);
+    }
+    const { at, label } = entry.back[entry.back.length - count];
+    return this.go(
+      { ...entry, at, label, back: entry.back.slice(0, -count), owned: 0, linked: true },
+      { replace: true, keepFragment: false },
+    );
+  }
+
+  protected async move(step: 1 | -1): Promise<void> {
+    const rows = this.rows();
+    const entry = this.entry();
+    if (rows === null || entry === null || !this.canMove(step)) {
+      return;
+    }
+    const token = {};
+    this.pending.set(token);
+    let from = entry.row;
+    let found: { row: string; target: ScreenTarget } | null = null;
+    while (found === null) {
+      const next = await rows.beside(from, step);
+      if (this.pending() !== token) {
+        return;
+      }
+      if (next === null || next === from) {
+        break;
+      }
+      const target = rows.target(next);
+      const fits = target !== null && (await this.stands(target.screen));
+      if (this.pending() !== token) {
+        return;
+      }
+      if (target !== null && fits) {
+        found = { row: next, target };
+      }
+      from = next;
+    }
+    this.pending.set(null);
+    if (found === null) {
+      this.dry.update((dry) => new Set(dry).add(step));
+      return;
+    }
+    if (await this.consent()()) {
+      this.workspace?.agree?.();
+      await this.open(found.row, found.target);
+    }
+  }
+
+  protected async openInTab(): Promise<void> {
+    const wanted = this.wanted();
+    if (wanted.kind !== 'show' || !(await this.consent()())) {
+      return;
+    }
+    this.workspace?.agree?.();
+    const label = this.entry()?.label ?? null;
+    await (label === null
+      ? this.outer.screen(wanted.target)
+      : this.outer.object(wanted.target, label));
+  }
+
+  protected onEscape(event: Event): void {
+    const target = event.target;
+    if (
+      !this.frame() ||
+      !this.connected() ||
+      event.defaultPrevented ||
+      this.confirms.confirms().length > 0 ||
+      !(target instanceof Element) ||
+      !(target === this.document.body || this.host.nativeElement.contains(target)) ||
+      target.closest(TYPING) !== null
+    ) {
+      return;
+    }
+    event.preventDefault();
+    void this.close();
+  }
+
+  private listed(): boolean {
+    return (this.list()?.fetch().total() ?? null) !== null;
+  }
+
+  private canMove(step: 1 | -1): boolean {
+    const rows = this.rows();
+    const entry = this.entry();
+    return (
+      rows !== null &&
+      entry !== null &&
+      entry.back.length === 0 &&
+      this.pending() === null &&
+      !this.dry().has(step) &&
+      rows.has(entry.row, step)
+    );
+  }
+
+  private load(previous: Shown | null, next: Shown | null): Observable<Loaded> {
+    if (next === null) {
+      return of(null);
+    }
+    const paged = previous !== null && previous.row !== next.row;
+    const content = from(this.stands(next.target.screen)).pipe(
+      switchMap((fits): Observable<Loaded> => {
+        if (!fits) {
+          return of({ refused: next.key });
+        }
+        return paged ? timer(PAUSE_MS).pipe(map(() => [next])) : of([next]);
+      }),
+    );
+    return paged ? content.pipe(startWith<Loaded>([])) : content;
+  }
+
+  private stands(func: string): Promise<boolean> {
+    const view = viewOf(this.views, func);
+    if (view !== undefined || this.boot.views().includes(func)) {
+      return Promise.resolve(view?.aside === true);
+    }
+    return this.descriptors.get(func).then(
+      (descriptor) => descriptor.kind !== 'list',
+      (error: unknown) => !(error instanceof KeelCallError && error.error.code === 'not_found'),
+    );
+  }
+
+  private stepping(): KeelNavigation {
+    return Object.assign(Object.create(this.outer) as KeelNavigation, {
+      screen: (target: ScreenTarget) => this.follow(target, null),
+      object: (target: ScreenTarget, label: string) => this.follow(target, label),
+      replace: (target: ScreenTarget) => this.swap(target),
+      leave: () => this.leave(),
+    });
+  }
+
+  private within(): KeelAside {
+    return {
+      row: signal(null).asReadonly(),
+      open: (row, target) =>
+        row === '' ? Promise.resolve(true) : this.unlessStayed(() => this.follow(target, null)),
+      attach: () => () => undefined,
+      widen: () => this.widen(),
+    };
+  }
+
+  private async follow(target: ScreenTarget, label: string | null): Promise<boolean> {
+    if (!this.reachable()) {
+      return false;
+    }
+    const turn = this.turn;
+    const fits = await this.stands(target.screen);
+    const entry = this.entry();
+    if (turn !== this.turn || entry === null || !this.reachable()) {
+      return false;
+    }
+    if (!fits) {
+      return label === null ? this.outer.screen(target) : this.outer.object(target, label);
+    }
+    const at = this.atOf(entry.row, target);
+    if (at === entry.at) {
+      return true;
+    }
+    if (target.agreed === true) {
+      this.workspace?.agree?.();
+    }
+    if (entry.back.at(-1)?.at === at) {
+      return this.retrace(1);
+    }
+    const left = { at: entry.at, label: entry.label, name: this.name() };
+    return this.go(
+      { ...entry, at, label, back: [...entry.back, left], owned: entry.owned + 1 },
+      { replace: false, keepFragment: false, state: target.state },
+    );
+  }
+
+  private async swap(target: ScreenTarget): Promise<boolean> {
+    if (!this.reachable()) {
+      return false;
+    }
+    const turn = this.turn;
+    const fits = await this.stands(target.screen);
+    const entry = this.entry();
+    if (turn !== this.turn || entry === null || !this.reachable()) {
+      return false;
+    }
+    if (fits) {
+      const at = this.atOf(entry.row, target);
+      if (at !== entry.at && target.agreed === true) {
+        this.workspace?.agree?.();
+      }
+      return this.go({ ...entry, at }, { replace: true, keepFragment: true, state: target.state });
+    }
+    if (target.agreed !== true && !(await this.consent()())) {
+      return false;
+    }
+    this.workspace?.agree?.();
+    return (await this.close()) && this.outer.screen(target);
+  }
+
+  private leave(): void {
+    const entry = this.entry();
+    if (!this.reachable() || entry === null) {
+      return;
+    }
+    this.workspace?.agree?.();
+    void (entry.back.length > 0 ? this.retrace(1) : this.close());
+  }
+
+  private atOf(row: string, target: ScreenTarget): string | null {
+    const at = encodeAt(target);
+    return at === this.usual(row) ? null : at;
+  }
+
+  private usual(row: string): string | null {
+    const descriptor = this.descriptor();
+    const detail = descriptor.ui?.detail ?? null;
+    if (detail === null || hasRowField(detail, keyOf(descriptor))) {
+      return null;
+    }
+    const target = rowTarget(descriptor, detail, row, this.params());
+    return target === null ? null : encodeAt(target);
+  }
+
+  private address(wanted: Shown): void {
+    const entry = this.entry();
+    if (entry !== null && entry.row === wanted.row && this.connected()) {
+      void this.go(
+        { ...entry, at: encodeAt(wanted.target) },
+        { replace: true, keepFragment: true },
+      );
+    }
+  }
+
+  private discard(): void {
+    if (this.connected()) {
+      void this.go(null, { replace: true, keepFragment: false });
+    }
+  }
+
+  private go(entry: AsideEntry | null, going: Going): Promise<boolean> {
+    const kept = entry === null ? {} : { [ASIDE_STATE]: { ...entry, wide: this.wide() } };
+    return this.unlessStayed(() =>
+      this.router.navigate([], {
+        relativeTo: this.route,
+        queryParams: { [SELECTED_PARAM]: entry?.row ?? null, [AT_PARAM]: entry?.at ?? null },
+        queryParamsHandling: 'merge',
+        replaceUrl: going.replace,
+        preserveFragment: going.keepFragment,
+        state: { ...going.state, ...kept },
+      }),
+    );
+  }
+
+  private travel(delta: number): Promise<boolean> {
+    if (this.travelling) {
+      return Promise.resolve(false);
+    }
+    this.travelling = true;
+    const settled = firstValueFrom(
+      this.router.events.pipe(
+        filter(isSettled),
+        map((event) => !isStay(event)),
+      ),
+    ).finally(() => (this.travelling = false));
+    this.location.historyGo(delta);
+    return settled;
+  }
+
+  private async unlessStayed(run: () => Promise<unknown>): Promise<boolean> {
+    let stayed = false;
+    const watch = this.router.events.subscribe((event) => (stayed ||= isStay(event)));
+    try {
+      await run();
+    } finally {
+      watch.unsubscribe();
+    }
+    return !stayed;
+  }
+
+  private interrupt(): number {
+    this.pending.set(null);
+    return ++this.turn;
+  }
+
+  private settle(): void {
+    const tree = this.router.parseUrl(this.router.url);
+    const row = selectionOf(tree.queryParams);
+    if (row === null) {
+      this.take(null);
+      return;
+    }
+    const given: unknown = tree.queryParams[AT_PARAM];
+    const at = typeof given === 'string' ? given : null;
+    const base = this.baseOf(tree);
+    const state = this.location.getState();
+    const page = pageOf(state);
+    const held = entryOf(state);
+    if (held !== null && held.row === row && held.at === at && held.base === base) {
+      this.page = page;
+      this.take(held);
+      return;
+    }
+    const memory = this.entry();
+    let next: AsideEntry;
+    if (memory !== null && memory.row === row && memory.at === at) {
+      next =
+        this.page === page && memory.base === base
+          ? memory
+          : { ...memory, base, owned: 0, linked: true };
+    } else {
+      next = { row, at, base, label: null, back: [], owned: 0, linked: true };
+    }
+    this.page = page;
+    this.take(next);
+    this.stamp(next);
+  }
+
+  private take(next: AsideEntry | null): void {
+    const previous = untracked(this.entry);
+    if (previous?.row !== next?.row || previous?.back.length !== next?.back.length) {
+      this.pending.set(null);
+    }
+    if (previous?.row !== next?.row) {
+      this.dry.set(NO_STEPS);
+    }
+    if (next === null) {
+      this.wide.set(false);
+    }
+    this.entry.set(next);
+  }
+
+  private baseOf(tree: UrlTree): string {
+    const kept = Object.keys(tree.queryParams)
+      .filter((name) => name !== SELECTED_PARAM && name !== AT_PARAM)
+      .sort()
+      .map((name) => [name, tree.queryParams[name] as unknown]);
+    return JSON.stringify([this.router.url.split(/[?#]/)[0], kept]);
+  }
+
+  private stamp(entry: AsideEntry): void {
+    const state = this.location.getState();
+    this.location.replaceState(this.location.path(true), '', {
+      ...(isObject(state) ? state : {}),
+      [ASIDE_STATE]: { ...entry, wide: untracked(this.wide) },
+    });
+  }
+
+  private setWide(wide: boolean): void {
+    this.wide.set(wide);
+    const entry = untracked(this.entry);
+    if (entry !== null && this.connected()) {
+      this.stamp(entry);
+    }
+  }
+
+  private connected(): boolean {
+    return this.host.nativeElement.isConnected;
+  }
+
+  private reachable(): boolean {
+    if (this.connected()) {
+      return true;
+    }
+    this.lost = true;
+    return false;
+  }
+}

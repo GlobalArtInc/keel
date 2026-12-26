@@ -254,6 +254,7 @@ async fn the_page_of_a_secret_has_its_keys_and_their_sizes_and_no_value() {
     let misplaced = "kube.object.error.address";
     for params in [
         json!({ "id": address("secret/shop/db"), "cluster": STAGING }),
+        json!({ "id": address("secret/shop/db/u-db") }),
         json!({ "id": address("config_map/shop/settings") }),
         json!({ "id": address("secrets./shop/db") }),
     ] {

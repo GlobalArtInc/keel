@@ -378,14 +378,17 @@ not touched: the sections that have no other kind do not take the parameter, and
 several kinds they stay in sight. An event is shown when both the namespace it lies in and the one
 of its object are chosen, so an event about a node is seen with `default`.
 
-The search looks through the whole snapshot, not the page: at the name, the namespace, the columns of
-text, the kind in a section of several kinds and the state. A state is found by the word its column
-shows, in the language of the caller, by the value a filter takes, such as `terminating`, and a pod
-also by the reason the cluster printed, such as `CrashLoopBackOff` or `Pending`. The words come from
-the dictionary of the column at the moment of the search (`Search` in `object_list.rs`). A snapshot
-serves people of different languages and holds no words. The lists of workloads and of releases are
-searched in the database by the same rule (`search.rs`): the words are looked up first, and the
-query asks for the states they belong to. The number of pods beside the state is not searched.
+The search looks through the whole snapshot, not the page, and only among the rows of the namespaces
+chosen in the menu: at the name, the namespace, the columns of text, the kind in a section of
+several kinds and the state. A state is found by the word its column shows, in the language of the
+caller, by the value a filter takes, such as `terminating`, and a pod also by the reason the cluster
+printed, such as `CrashLoopBackOff` or `Pending`. The words come from the dictionary of the column
+at the moment of the search (`Search` in `object_list.rs`). A snapshot serves people of different
+languages and holds no words. The lists of workloads and of releases are searched in the database by
+the same rule (`search.rs`): the words are looked up first, and the query asks for the states they
+belong to. The text beside or in place of the word is searched as it is shown: `1 of 3` of a
+workload, `3 pods` of a Service. Case does not matter, and in words and texts `ё` and `е` are one
+letter; the names and the values of stored rows are compared as they are.
 
 The name in every section is a link to the page of the row, and in Events the object is; a row that
 has no address shows the text alone, and so does an event about an object without a namespace that
@@ -397,10 +400,7 @@ table, with a button: to the rights of Keel for `outdated`, to the settings of t
 A click on a row opens that page beside the list: every section of the catalog, the lists of
 workloads and the list of Secrets have `ui.detail` with the screen and the parameters of the link of
 the name. In Events that is the object of the event, so a row without a `target` opens nothing.
-Clusters have no `detail`, because a cluster is a place of its own. The page takes the address of
-the object and not the `id` of the row, so a link to an open row outlives an object that was made
-anew. Only a deletion and the reveal of a value take the `id`, where the `uid` means this very
-object.
+Clusters have no `detail`, because a cluster is a place of its own.
 
 A section of several kinds shows the kinds that were read and says of each other one why it is not
 shown, one line for all the kinds with the same reason; it is closed only when every kind is

@@ -355,6 +355,19 @@ describe('the YAML of a workload', () => {
     expect(leave).not.toHaveBeenCalled();
   });
 
+  it('counts a change on its way as unsaved even with the text put back', async () => {
+    const { client, click, type, screen, confirm, leave } = await checked(HEALTHY);
+    client.holding = WORKLOAD_YAML_APPLY;
+    await click('button.apply-change');
+    await type(OPENED.text);
+    confirm.mockResolvedValue(false);
+
+    await screen.leave();
+
+    expect(screen.unsaved()).toBe(true);
+    expect(leave).not.toHaveBeenCalled();
+  });
+
   it('gives the lines for Git with the path of each group, only for values the server named', () => {
     const resources = (memory: string) =>
       [

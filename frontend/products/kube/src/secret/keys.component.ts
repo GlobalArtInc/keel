@@ -21,6 +21,7 @@ import { PhxBannerComponent, PhxButtonComponent, PhxToastService } from '@global
 import { filter, fromEvent, type Subscription } from 'rxjs';
 import { sizeText } from '../object/format';
 import { OBJECT_KEYS, type DataKey, type Offer } from '../object/object';
+import { injectAside } from '../shared/aside';
 import { callErrorOf } from '../shared/call';
 import {
   REVEAL_MS,
@@ -165,6 +166,7 @@ export class KubeSecretKeysComponent {
   private readonly toasts = inject(PhxToastService);
   private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
+  private readonly aside = injectAside();
 
   readonly shown = signal<ShownValue | null>(null);
   readonly pending = signal<string | null>(null);
@@ -174,6 +176,7 @@ export class KubeSecretKeysComponent {
   private focused: HTMLElement | null = null;
   private readonly basis = computed(() =>
     JSON.stringify([
+      this.aside?.row(),
       this.secret(),
       this.reveal().allowed,
       this.entries().map(({ name, bytes, binary }) => [name, bytes, binary]),

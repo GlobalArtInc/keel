@@ -251,6 +251,13 @@ async fn workloads_of_system_namespaces_stay_out_until_a_namespace_is_asked_for(
             Value::Null,
         ),
         (
+            "kube.workload.list",
+            json!({ "search": "0 of 0" }),
+            0,
+            Value::Null,
+            Value::Null,
+        ),
+        (
             "kube.daemon_set.list",
             json!({ "scope": scope }),
             0,
@@ -315,13 +322,19 @@ async fn stored_rows_are_found_by_the_state_in_the_language_of_the_caller() {
     for (lang, function, search, expected) in [
         ("en", all, "in progress", vec!["checkout"]),
         ("ru", all, "обновляется", vec!["checkout"]),
+        ("ru", DEPLOYMENTS, "обновляется", vec!["checkout"]),
         ("en", all, "обновляется", vec![]),
+        ("en", all, "2 of 3", vec!["checkout"]),
+        ("ru", DEPLOYMENTS, "2 из 3", vec!["checkout"]),
+        ("en", all, "2 из 3", vec![]),
+        ("en", all, "3 of 3", vec![]),
         ("ru", all, " PROGRESS ", vec!["checkout"]),
         ("en", all, "deployment", vec!["checkout"]),
         ("en", DEPLOYMENTS, "deployment", vec![]),
         ("en", DEPLOYMENTS, "%", vec![]),
         ("en", releases, "deployed", vec!["traefik"]),
         ("ru", releases, "развёрнут", vec!["traefik"]),
+        ("ru", releases, "развернут", vec!["traefik"]),
     ] {
         let found = searched(&harness, lang, function, search).await;
         assert_eq!(found, expected, "{lang} {function} {search}");

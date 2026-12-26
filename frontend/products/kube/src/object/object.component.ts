@@ -31,6 +31,7 @@ import {
 import {
   PhxBannerComponent,
   PhxButtonComponent,
+  PhxIconButtonComponent,
   PhxPageHeaderComponent,
   PhxConfirmService,
   PhxPanelComponent,
@@ -39,6 +40,7 @@ import {
   type PhxIconName,
 } from '@globalart/phoenix-ui';
 import { CLUSTER_EDIT } from '../cluster/cluster';
+import { injectAside, injectAsideAbout } from '../shared/aside';
 import { callErrorOf } from '../shared/call';
 import { KubeEventsPanelComponent } from '../shared/events-panel.component';
 import { keptPage, lostRefusal } from '../shared/held';
@@ -111,6 +113,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
     KubeYamlComponent,
     PhxBannerComponent,
     PhxButtonComponent,
+    PhxIconButtonComponent,
     PhxPageHeaderComponent,
     PhxPanelComponent,
     PhxTabComponent,
@@ -123,7 +126,10 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
     },
     KubeYamlStore,
   ],
-  host: { '(window:beforeunload)': 'holdUnload($event)' },
+  host: {
+    '[class.beside]': 'aside !== null',
+    '(window:beforeunload)': 'holdUnload($event)',
+  },
   template: `
     @if (page(); as page) {
       @if (page.refusal; as refusal) {
@@ -138,6 +144,9 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
           />
         </div>
       } @else {
+        @if (aside !== null) {
+          <ng-container *ngTemplateOutlet="header" />
+        }
         <phx-tab-group [selectedIndex]="tabIndex()" (selectedIndexChange)="selectTab($event)">
           @for (entry of tabs(); track entry.id) {
             <phx-tab [label]="t(entry.label)" [icon]="entry.icon">
@@ -154,7 +163,11 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
 
     <ng-template #header>
       @if (page(); as page) {
-        <phx-page-header [title]="page.name" leading="close" (leadingClick)="leave()">
+        <phx-page-header
+          [title]="page.name"
+          [leading]="aside === null ? 'close' : null"
+          (leadingClick)="leave()"
+        >
           <span phxTitleSuffix class="place">{{ place() }}</span>
           @if (status(); as status) {
             <span phxActions class="ready" [attr.data-tone]="status.tone">{{ status.text }}</span>
@@ -166,7 +179,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
             <span phxActions class="age">{{ age }}</span>
           }
           @if (tools() !== null || removable()) {
-            <div phxToolbar class="buttons">
+            <div phxToolbar class="buttons" [class.editing]="tools() === 'yaml'">
               @if (tools() === 'yaml') {
                 @if (page.actions.edit.allowed) {
                   <button
@@ -208,22 +221,35 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
                   type="button"
                   icon="pencil"
                   class="edit-yaml"
-                  (click)="show('yaml')"
+                  (click)="edit()"
                 >
                   {{ t(yamlKeys.edit) }}
                 </button>
               }
               @if (removable()) {
-                <button
-                  phxButton
-                  type="button"
-                  icon="trash-2"
-                  class="delete"
-                  [loading]="sending()"
-                  (click)="remove()"
-                >
-                  {{ t(deleteLabel) }}
-                </button>
+                @if (aside === null) {
+                  <button
+                    phxButton
+                    type="button"
+                    icon="trash-2"
+                    class="delete"
+                    [loading]="sending()"
+                    (click)="remove()"
+                  >
+                    {{ t(deleteLabel) }}
+                  </button>
+                } @else {
+                  <button
+                    phxIconButton="tonal"
+                    type="button"
+                    icon="trash-2"
+                    class="delete"
+                    [label]="t(deleteLabel)"
+                    [title]="t(deleteLabel)"
+                    [loading]="sending()"
+                    (click)="remove()"
+                  ></button>
+                }
               }
             </div>
           }
@@ -237,7 +263,9 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
     <ng-template #content>
       @if (page(); as page) {
         <div class="page">
-          <ng-container *ngTemplateOutlet="header" />
+          @if (aside === null) {
+            <ng-container *ngTemplateOutlet="header" />
+          }
 
           <keel-kube-notices
             [lost]="lost()"
@@ -260,6 +288,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
                 [page]="page"
                 [screens]="screens()"
                 (opened)="open($event)"
+                (eventsOpened)="show('events')"
               />
             }
             @case ('yaml') {
@@ -313,7 +342,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
       }
     </ng-template>
   `,
-  styleUrls: ['../shared/page.css', '../shared/header.css'],
+  styleUrls: ['../shared/page.css', '../shared/header.css', '../shared/aside.css'],
   styles: `
     phx-tab-group {
       flex: 0 0 auto;
@@ -342,6 +371,7 @@ export class KubeObjectComponent {
   private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
   private readonly confirms = inject(PhxConfirmService);
   private readonly pick = objectPick(injectKeelViewContext().params);
+  protected readonly aside = injectAside();
   private readonly group = viewChild(PhxTabGroupComponent);
   protected readonly yaml = inject(KubeYamlStore);
 
@@ -486,7 +516,7 @@ export class KubeObjectComponent {
   constructor() {
     const moved = elsewhere(this.pick);
     if (moved !== null) {
-      replaceScreen(moved, this.navigation, this.router, this.workspace);
+      replaceScreen(moved, this.navigation, this.router, this.workspace, this.aside);
       return;
     }
     effect(() => {
@@ -494,6 +524,7 @@ export class KubeObjectComponent {
         this.asked.set(true);
       }
     });
+    injectAsideAbout(this.page);
     injectTabName(OBJECT_GET, () => {
       const page = this.page();
       return page === null
@@ -550,6 +581,11 @@ export class KubeObjectComponent {
     });
   }
 
+  edit(): void {
+    this.show('yaml');
+    this.aside?.widen?.();
+  }
+
   async remove(): Promise<void> {
     const page = this.page();
     const descriptor = this.functions().get(OBJECT_DELETE);
@@ -592,7 +628,7 @@ export class KubeObjectComponent {
   }
 
   unsaved(): boolean {
-    return this.yaml.dirty();
+    return this.yaml.unsaved();
   }
 
   async leave(): Promise<void> {
@@ -615,7 +651,8 @@ export class KubeObjectComponent {
     this.reader.close();
     this.yaml.forget();
     const list = listOf(page.object);
-    if (list === null || this.workspace === null || this.workspace.canLeave()) {
+    const beside = this.aside !== null;
+    if (beside || list === null || this.workspace === null || this.workspace.canLeave()) {
       this.navigation.leave();
     } else {
       const params = { cluster: page.cluster.id };

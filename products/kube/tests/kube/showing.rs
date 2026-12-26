@@ -212,6 +212,55 @@ async fn stored_workloads_and_releases_keep_to_the_showing() {
 }
 
 #[tokio::test]
+async fn a_search_finds_only_what_the_menu_and_the_rights_leave() {
+    let fake = Fake::start(maps);
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+    execute(
+        &harness,
+        &format!(
+            "INSERT INTO kube_workload (id, cluster_id, namespace, kind, name, uid, ready, wanted, status,
+                                        image, system, seen_at)
+             SELECT 'twin-' || place, '{PRODUCTION}', place, 'Deployment', 'of-' || place, 'u', 2, 3,
+                    'progress', 'app:1', place = 'kube-system', now()
+             FROM unnest(ARRAY['data', 'kube-system']) AS place"
+        ),
+    )
+    .await;
+    let whole = shown(&harness, CONFIG_MAPS, "*", json!({})).await;
+    assert_eq!(whole["total"], json!(4));
+    for (function, chosen, search, expected) in [
+        (WORKLOADS, "shop", "2 of 3", vec!["checkout"]),
+        (WORKLOADS, "data", "progress", vec!["of-data"]),
+        (WORKLOADS, "data", "shop", vec![]),
+        (
+            WORKLOADS,
+            "*",
+            "2 of 3",
+            vec!["checkout", "of-data", "of-kube-system"],
+        ),
+        ("kube.deployment.list", "shop", "2 of 3", vec!["checkout"]),
+        (RELEASES, "ingress", "deployed", vec!["traefik"]),
+        (RELEASES, "shop", "deployed", vec![]),
+        (CONFIG_MAPS, "n00", "of-", vec!["of-n00"]),
+    ] {
+        let page = shown(&harness, function, chosen, json!({ "search": search })).await;
+        assert_eq!(names(rows(&page)), expected, "{function} {chosen} {search}");
+    }
+
+    execute(
+        &harness,
+        &format!("UPDATE kube_cluster SET namespaces = '[\"shop\"]' WHERE id = '{PRODUCTION}'"),
+    )
+    .await;
+    for chosen in ["*", "data,shop"] {
+        let page = shown(&harness, WORKLOADS, chosen, json!({ "search": "2 of 3" })).await;
+        assert_eq!(names(rows(&page)), ["checkout"], "{chosen}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_crooked_showing_and_one_without_a_cluster_are_refused() {
     let harness = seeded().await;
     for function in [CONFIG_MAPS, WORKLOADS, RELEASES] {
