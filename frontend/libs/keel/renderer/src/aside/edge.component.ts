@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
+  computed,
   inject,
   input,
   signal,
@@ -27,6 +28,15 @@ interface Grip {
       cursor: col-resize;
       touch-action: none;
     }
+    @media (any-pointer: coarse) {
+      :host::after {
+        content: '';
+        position: absolute;
+        inset-block: 0;
+        inset-inline-start: 0;
+        width: 16px;
+      }
+    }
     :host(:hover),
     :host(.held) {
       background: var(--phx-border);
@@ -45,6 +55,7 @@ interface Grip {
     '[attr.aria-valuenow]': 'width.size()',
     '[attr.aria-valuemin]': 'width.limits().min',
     '[attr.aria-valuemax]': 'width.limits().max',
+    '[attr.aria-valuetext]': 'spoken()',
     '[class.held]': 'held()',
     '(pointerdown)': 'grab($event)',
     '(pointermove)': 'drag($event)',
@@ -54,6 +65,8 @@ interface Grip {
     '(dblclick)': 'width.reset()',
     '(keydown.arrowLeft)': 'nudge($event, 1)',
     '(keydown.arrowRight)': 'nudge($event, -1)',
+    '(keydown.home)': 'place($event, width.limits().min)',
+    '(keydown.end)': 'place($event, width.limits().max)',
   },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -62,6 +75,10 @@ export class KeelAsideEdgeComponent {
 
   protected readonly width = inject(KeelAsideWidth);
   protected readonly held = signal(false);
+  protected readonly spoken = computed(() => {
+    const size = this.width.size();
+    return size === null ? null : `${size} px`;
+  });
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private grip: Grip | null = null;
 
@@ -96,11 +113,14 @@ export class KeelAsideEdgeComponent {
 
   protected nudge(event: Event, direction: 1 | -1): void {
     const width = this.width.size();
-    if (width === null) {
-      return;
+    if (width !== null) {
+      this.place(event, width + direction * WIDTH_STEP);
     }
+  }
+
+  protected place(event: Event, width: number): void {
     event.preventDefault();
-    this.width.resize(width + direction * WIDTH_STEP);
+    this.width.resize(width);
     this.width.keep();
   }
 }

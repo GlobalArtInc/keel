@@ -950,6 +950,11 @@ describe('a panel beside a list', () => {
     expect(widthOfPanel()).toBe('795px');
     await key('keel-aside-edge', 'ArrowRight');
     expect(widthOfPanel()).toBe('763px');
+    expect(element('keel-aside-edge').getAttribute('aria-valuetext')).toBe('763 px');
+    await key('keel-aside-edge', 'Home');
+    expect(widthOfPanel()).toBe('480px');
+    await key('keel-aside-edge', 'End');
+    expect(widthOfPanel()).toBe('1000px');
 
     await mouse('pointerdown', 700);
     await mouse('pointermove', 2000);
