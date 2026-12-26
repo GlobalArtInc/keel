@@ -92,6 +92,8 @@ export type Way = 'account' | 'kubeconfig';
 
 export type Rights = 'view' | 'work' | 'full';
 
+export type Reach = 'all' | 'named';
+
 export interface Grant {
   access: Rights;
   namespaces: string[];
@@ -166,16 +168,16 @@ export const PLACES = ['name', 'server', 'namespaces', 'answer', 'kubeconfig', '
 
 export type Place = (typeof PLACES)[number];
 
-export interface Refusal {
-  placed: Partial<Record<Place, FieldError>>;
+export interface Refusal<P extends string = Place> {
+  placed: Partial<Record<P, FieldError>>;
   general: FieldError[];
 }
 
-export const NO_REFUSAL: Refusal = { placed: {}, general: [] };
+export const NO_REFUSAL: Refusal<never> = { placed: {}, general: [] };
 
-export function refusalOf(error: CallError, shown: readonly Place[]): Refusal {
+export function refusalOf<P extends string>(error: CallError, shown: readonly P[]): Refusal<P> {
   const fields: FieldError[] = error.fields?.length ? error.fields : [{ path: '' }];
-  const refusal: Refusal = { placed: {}, general: [] };
+  const refusal: Refusal<P> = { placed: {}, general: [] };
   for (const field of fields) {
     const finding: FieldError =
       field.code || field.key
@@ -189,6 +191,32 @@ export function refusalOf(error: CallError, shown: readonly Place[]): Refusal {
     }
   }
   return refusal;
+}
+
+export function placedTexts<P extends string>(
+  placed: Partial<Record<P, FieldError>>,
+  places: readonly P[],
+  t: (key: string, params?: Record<string, unknown>) => string,
+): Partial<Record<P, string>> {
+  const texts: Partial<Record<P, string>> = {};
+  for (const place of places) {
+    const finding = placed[place];
+    if (finding !== undefined) {
+      texts[place] = t(finding.key ?? finding.code ?? '', finding.params);
+    }
+  }
+  return texts;
+}
+
+export function revealRefusal(root: HTMLElement, field: string | undefined): void {
+  if (field === undefined) {
+    root.querySelector('keel-findings')?.scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  root
+    .querySelector(`[data-field="${field}"]`)
+    ?.querySelector<HTMLElement>('input:not([type="file"]), textarea')
+    ?.focus();
 }
 
 function line(row: Pick<CheckRow, 'check' | 'namespace'>, result: CheckRow | null): CheckLine {
@@ -277,4 +305,39 @@ export function readText(file: File): Promise<string> {
     reader.onerror = () => reject(reader.error);
     reader.readAsText(file);
   });
+}
+
+export class KubeFileIntake {
+  private sequence = 0;
+
+  constructor(
+    private readonly taken: (text: string) => void,
+    private readonly refused: (key: string) => void,
+  ) {}
+
+  forget(): void {
+    this.sequence += 1;
+  }
+
+  async pick(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (file === undefined) {
+      return;
+    }
+    if (file.size > DOCUMENT_MAX) {
+      this.refused(FILE_TOO_LARGE_ERROR);
+      return;
+    }
+    const sequence = ++this.sequence;
+    try {
+      const text = await readText(file);
+      if (sequence === this.sequence) {
+        this.taken(text);
+      }
+    } catch {
+      this.refused(FILE_UNREADABLE_ERROR);
+    }
+  }
 }

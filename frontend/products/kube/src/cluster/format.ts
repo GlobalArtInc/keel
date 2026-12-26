@@ -43,7 +43,7 @@ export interface Measured {
 }
 
 const LINES: readonly LoadLine[] = ['cpu', 'memory'];
-const CERTIFICATE: Intl.DateTimeFormatOptions = {
+export const CERTIFICATE: Intl.DateTimeFormatOptions = {
   month: 'short',
   day: 'numeric',
   year: 'numeric',
