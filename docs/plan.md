@@ -8120,9 +8120,9 @@ candidate string, and the release binary carrying `dns` and `panel` at `1.0.0`.
   thirteen single modules alone. The job `rehearsal`, on a push to `dev` only, builds the
   shell with `pnpm install --frozen-lockfile` and `pnpm build` in `frontend/`, then runs
   `hack/rehearsal.sh "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"` and
-  `hack/check-test-databases.sh` against Postgres. The Build workflow compares the dictionaries with
-  the translation projects on every pull request, builds the musl release with its size check on a
-  push to `dev` or `main`, and `release.yml` publishes an annotated `keel-v*` tag to the release
+  `hack/check-test-databases.sh` against Postgres. The Build workflow builds the
+  musl release with its size check on a push to `dev` or `main`, and `release.yml` compares the
+  dictionaries with the translation projects and publishes an annotated `keel-v*` tag to the release
   channel.
 - A push to a task branch, `containers-*`, `kube-*`, `feat/*`, `fix/*` or `ci/*`, runs the
   workflow `Task check` over what the branch changed; CI does not run on a pull request into the
