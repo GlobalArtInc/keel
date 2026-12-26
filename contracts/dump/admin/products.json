@@ -2,7 +2,7 @@
   {
     "id": "demo",
     "name": "Keel Demo",
-    "version": "0.8.0-rc.10",
+    "version": "0.8.0-rc.11",
     "state": "enabled",
     "enabledAt": "2026-01-01T00:00:00Z",
     "enabledBy": "install",
@@ -14,7 +14,7 @@
   {
     "id": "dns",
     "name": "KeelDNS",
-    "version": "0.8.0-rc.10",
+    "version": "0.8.0-rc.11",
     "state": "enabled",
     "enabledAt": "2026-01-01T00:00:00Z",
     "enabledBy": "install",
@@ -29,7 +29,7 @@
   {
     "id": "kube",
     "name": "KeelKube",
-    "version": "0.8.0-rc.10",
+    "version": "0.8.0-rc.11",
     "state": "enabled",
     "enabledAt": "2026-01-01T00:00:00Z",
     "enabledBy": "install",
@@ -41,7 +41,7 @@
   {
     "id": "panel",
     "name": "KeelPanel",
-    "version": "0.8.0-rc.10",
+    "version": "0.8.0-rc.11",
     "state": "enabled",
     "enabledAt": "2026-01-01T00:00:00Z",
     "enabledBy": "install",
@@ -62,7 +62,7 @@
   {
     "id": "containers",
     "name": "KeelContainers",
-    "version": "0.8.0-rc.10",
+    "version": "0.8.0-rc.11",
     "state": "enabled",
     "enabledAt": "2026-01-01T00:00:00Z",
     "enabledBy": "install",
