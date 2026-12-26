@@ -11,6 +11,7 @@ const CONFIG_MAPS: &str = "kube.config_map.list";
 const LISTED: &str = "/api/v1/configmaps";
 const WORKLOADS: &str = "kube.workload.list";
 const RELEASES: &str = "kube.release.list";
+const CHARTS: &str = "kube.chart.list";
 const EVENTS: &str = "kube.event.list";
 const TRIGGERS: &str = "kube.trigger_authentication.list";
 
@@ -281,7 +282,22 @@ async fn stored_workloads_and_releases_keep_to_the_showing() {
     let ordinary = json!({ "scope": { "cluster": PRODUCTION } });
     let reply = harness.call(Who::Admin, RELEASES, ordinary).await;
     assert_eq!(names(rows(data(&reply))), ["traefik"]);
-    assert_eq!(data(&reply)["footer"], json!(hidden));
+    let versions = words(
+        &harness,
+        "kube.release.footer.new_versions",
+        &json!({ "count": 0 }),
+    );
+    let dash = words(&harness, "kube.release.footer.dash", &json!({}));
+    let told = |last: &str| json!(format!("{versions} {dash} {last}"));
+    assert_eq!(data(&reply)["footer"], told(&hidden));
+    execute(&harness, "UPDATE kube_cluster SET secrets = true").await;
+    let one = words(
+        &harness,
+        "kube.object.showing.count",
+        &json!({ "count": 1 }),
+    );
+    let page = shown(&harness, RELEASES, "ingress", json!({})).await;
+    assert_eq!(page["footer"], told(&one));
     let reply = harness.call(Who::Admin, RELEASES, json!({})).await;
     assert_eq!(names(rows(data(&reply))), ["cilium", "traefik"]);
     harness.finish().await;
@@ -339,7 +355,7 @@ async fn a_search_finds_only_what_the_menu_and_the_rights_leave() {
 #[tokio::test]
 async fn a_crooked_showing_and_one_without_a_cluster_are_refused() {
     let harness = seeded().await;
-    for function in [CONFIG_MAPS, WORKLOADS, RELEASES] {
+    for function in [CONFIG_MAPS, WORKLOADS, RELEASES, CHARTS] {
         for (scope, field) in [
             (
                 json!({ "cluster": PRODUCTION, "namespaces": "shop,shop" }),

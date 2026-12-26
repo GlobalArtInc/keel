@@ -90,7 +90,11 @@ async fn a_row_of_every_section_opens_beside_the_list_what_its_name_leads_to() {
         let (screen, params) = match name {
             "kube.release.list" => continue,
             "kube.cluster.list" => ("kube.cluster.overview", json!({ "cluster": "$id" })),
-            "kube.chart.list" => ("kube.chart.get", of_the_row("$id")),
+            "kube.chart.list" => {
+                let mut params = of_the_row("$id");
+                params["namespaces"] = json!("$screen.params.namespaces");
+                ("kube.chart.get", params)
+            }
             "kube.chart.repository.list" => ("kube.chart.repository.edit", json!({ "id": "$id" })),
             "kube.event.list" => ("kube.object.get", of_the_row("$target")),
             "kube.secret.list" => ("kube.secret.get", of_the_row("$object")),
@@ -106,7 +110,7 @@ async fn a_row_of_every_section_opens_beside_the_list_what_its_name_leads_to() {
         let link = json!({ "screen": screen, "params": params });
         assert_eq!(own["to"], link, "{name}");
         let beside = match name {
-            "kube.cluster.list" => Value::Null,
+            "kube.cluster.list" | "kube.chart.repository.list" => Value::Null,
             _ => link,
         };
         assert_eq!(ui["detail"], beside, "{name}");

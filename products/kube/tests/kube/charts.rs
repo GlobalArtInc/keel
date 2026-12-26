@@ -10,6 +10,7 @@ use tokio::sync::Semaphore;
 
 use crate::fake::{Answer, Fake};
 use crate::flux::discovered;
+use crate::objects::words;
 use crate::poll::{eventually, run};
 use crate::reads::{except, only, reading};
 use crate::support::{
@@ -28,6 +29,7 @@ const CHART: &str = "kube.chart.get";
 const FLUX: &str = "kube.chart.flux";
 const RELEASES: &str = "kube.release.list";
 const JOB: &str = "kube.chart.refresh";
+const RELEASE_POLL: &str = "kube.release.poll";
 const EXPORT: &str = "/api/v1/x/keel/export";
 const PASSWORD: &str = "hunter2-of-the-charts";
 const ETAG: &str = "\"first\"";
@@ -911,6 +913,40 @@ async fn page(harness: &Harness, chart: &str, cluster: &str) -> Value {
     data(&harness.call(Who::Admin, CHART, params).await).clone()
 }
 
+async fn footer(harness: &Harness, scope: Value) -> String {
+    let params = json!({ "scope": scope });
+    let reply = harness.call(Who::Admin, CHARTS, params).await;
+    let footer = data(&reply)["footer"].as_str().expect("a footer");
+    footer.to_owned()
+}
+
+async fn polled(harness: &Harness) -> Fake {
+    let fake = Fake::start(|seen| match seen.path.as_str() {
+        "/api/v1/secrets" => Answer::Json(
+            200,
+            json!({ "kind": "PartialObjectMetadataList", "items": [] }),
+        ),
+        _ => Answer::Json(404, json!({ "message": "not found" })),
+    });
+    attach(harness, &fake, "view", "null").await;
+    let opened = "UPDATE kube_cluster SET secrets = true, state = 'connected'";
+    execute(harness, opened).await;
+    run(harness, RELEASE_POLL).await;
+    let nothing = words(
+        harness,
+        "kube.object.showing.nothing",
+        &json!({ "name": "shop" }),
+    );
+    eventually("the releases are read", async || {
+        let scope = json!({ "cluster": PRODUCTION, "namespaces": "shop" });
+        let params = json!({ "scope": scope });
+        let reply = harness.call(Who::Admin, RELEASES, params).await;
+        data(&reply)["notes"] == json!([nothing])
+    })
+    .await;
+    fake
+}
+
 #[tokio::test]
 async fn a_chart_opens_with_its_versions_its_releases_and_the_command() {
     let harness = planted(shelved().await).await;
@@ -960,6 +996,7 @@ async fn a_chart_opens_with_its_versions_its_releases_and_the_command() {
         "versions": [version("39.0.0-rc.1", json!([])), newest, version("37.1.0", json!(["traefik"]))],
         "versionsCut": false,
         "cluster": { "id": PRODUCTION, "name": "production" },
+        "namespaces": { "shown": null, "read": null, "total": null },
         "refusal": null,
         "installed": [
             release("edge", "edge", "38.0.0", "newest", Value::Null, json!("flux")),
@@ -1002,11 +1039,11 @@ async fn the_releases_of_a_chart_are_told_only_as_far_as_keel_and_the_reader_may
     for (change, chart, expected) in [
         ("", &traefik, (0, json!("secrets_off"))),
         ("secrets = true", &traefik, (1, Value::Null)),
-        ("secrets = true", &spare, (0, Value::Null)),
+        ("secrets = true", &spare, (0, json!("silent"))),
         (
             "secrets = true, namespaces = '[\"shop\"]'",
             &traefik,
-            (0, Value::Null),
+            (0, json!("silent")),
         ),
         (
             r#"secrets = true, reads = '{"mode":"only","namespaces":["ingress"]}'"#,
@@ -1016,7 +1053,7 @@ async fn the_releases_of_a_chart_are_told_only_as_far_as_keel_and_the_reader_may
         (
             r#"secrets = true, reads = '{"mode":"except","namespaces":["ingress"]}'"#,
             &traefik,
-            (0, Value::Null),
+            (0, json!("silent")),
         ),
         (
             r#"secrets = true, namespaces = '["shop"]', reads = '{"mode":"only","namespaces":["ingress"]}'"#,
@@ -1065,12 +1102,13 @@ async fn a_chart_is_called_absent_only_when_every_release_is_read_everywhere() {
     let url = "https://absent.example.com";
     let charts: &[(&str, &[&str])] = &[("spare", &["1.0.0"]), ("traefik", &["37.1.0"])];
     added(&harness, "absent", url, index(charts)).await;
+    let _fake = polled(&harness).await;
     execute(
         &harness,
         &format!(
-            "UPDATE kube_cluster SET secrets = true, state = 'connected';
-             INSERT INTO kube_release (id, cluster_id, namespace, name, chart, chart_version, revision, status, seen_at)
-             VALUES ('00000000000000000000000022', '{PRODUCTION}', 'edge', 'traefik', 'traefik', '37.1.0', 1, 'deployed', now()),
+            "INSERT INTO kube_release (id, cluster_id, namespace, name, chart, chart_version, revision, status, seen_at)
+             VALUES ('00000000000000000000000021', '{PRODUCTION}', 'ingress', 'traefik', 'traefik', '37.1.0', 1, 'deployed', now()),
+                    ('00000000000000000000000022', '{PRODUCTION}', 'edge', 'traefik', 'traefik', '37.1.0', 1, 'deployed', now()),
                     ('00000000000000000000000023', '{PRODUCTION}', 'lab', 'late', '', '', 1, 'deployed', now()),
                     ('00000000000000000000000024', '{PRODUCTION}', 'lab', 'gone', '', '', 1, 'uninstalled', now()),
                     ('00000000000000000000000025', '{STAGING}', 'lab', 'far', '', '', 1, 'deployed', now())"
@@ -1107,27 +1145,159 @@ async fn a_chart_is_called_absent_only_when_every_release_is_read_everywhere() {
 }
 
 #[tokio::test]
+async fn a_chart_is_unread_and_not_absent_until_the_releases_of_a_new_cluster_are_read() {
+    let harness = planted(shelved().await).await;
+    let url = "https://unread.example.com";
+    added(&harness, "unread", url, index(&[("spare", &["1.0.0"])])).await;
+    let spare = chart_of(&harness, "spare").await;
+    execute(
+        &harness,
+        "DELETE FROM kube_release; UPDATE kube_cluster SET secrets = true, state = 'connected'",
+    )
+    .await;
+    let clusters = json!({ "clusters": "production" });
+    let unread = words(&harness, "kube.release.note.unread", &clusters);
+    let told = async || {
+        let shown = page(&harness, &spare, PRODUCTION).await;
+        let footer = footer(&harness, json!({ "cluster": PRODUCTION })).await;
+        (shown["refusal"]["reason"].clone(), footer.contains(&unread))
+    };
+    assert_eq!(told().await, (json!("silent"), true));
+    let _fake = polled(&harness).await;
+    assert_eq!(told().await, (Value::Null, false));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_charts_count_only_the_releases_of_the_namespaces_chosen_in_the_menu() {
+    let harness = planted(shelved().await).await;
+    let charts: &[(&str, &[&str])] = &[
+        ("cilium", &["1.18.0"]),
+        ("traefik", &["37.1.0"]),
+        ("web", &["2.0.0"]),
+    ];
+    added(
+        &harness,
+        "chosen",
+        "https://chosen.example.com",
+        index(charts),
+    )
+    .await;
+    let web = chart_of(&harness, "web").await;
+    let _fake = polled(&harness).await;
+    execute(
+        &harness,
+        &format!(
+            "INSERT INTO kube_release (id, cluster_id, namespace, name, chart, chart_version, revision, status, seen_at)
+             VALUES ('00000000000000000000000021', '{PRODUCTION}', 'ingress', 'traefik', 'traefik', '37.1.0', 1, 'deployed', now()),
+                    ('00000000000000000000000022', '{PRODUCTION}', 'kube-system', 'cilium', 'cilium', '1.18.0', 1, 'deployed', now()),
+                    ('00000000000000000000000023', '{PRODUCTION}', 'shop', 'web', 'web', '2.0.0', 1, 'deployed', now())"
+        ),
+    )
+    .await;
+    let count = |count: usize| {
+        let params = json!({ "count": count });
+        words(&harness, "kube.object.showing.count", &params)
+    };
+    let refusal = |reason: &str| {
+        let key = format!("kube.object.refusal.{reason}.text");
+        words(&harness, &key, &json!({}))
+    };
+    let none = Value::Null;
+    let own = "namespaces = '[\"ingress\"]', reads = NULL";
+    let without = format!("namespaces = NULL, reads = '{}'", except(&["shop"]));
+    let all = "namespaces = NULL, reads = NULL";
+    for (change, chosen, charts, said, shown, installed, reason) in [
+        (all, none.clone(), 3, None, none.clone(), 1, none.clone()),
+        (
+            all,
+            json!("ingress,kube-system"),
+            2,
+            Some(count(2)),
+            json!(2),
+            0,
+            none.clone(),
+        ),
+        (
+            all,
+            json!("shop"),
+            1,
+            Some(count(1)),
+            json!(1),
+            1,
+            none.clone(),
+        ),
+        (
+            own,
+            json!("shop"),
+            0,
+            Some(refusal("outside")),
+            json!(0),
+            0,
+            json!("outside"),
+        ),
+        (
+            without.as_str(),
+            json!("shop"),
+            0,
+            Some(refusal("left_out")),
+            json!(0),
+            0,
+            json!("left_out"),
+        ),
+        (
+            without.as_str(),
+            json!("ingress,shop"),
+            1,
+            Some(count(1)),
+            json!(1),
+            0,
+            none.clone(),
+        ),
+    ] {
+        execute(&harness, &format!("UPDATE kube_cluster SET {change}")).await;
+        let scope = json!({ "cluster": PRODUCTION, "namespaces": chosen });
+        let told = footer(&harness, scope).await;
+        let expected = match &said {
+            Some(said) => format!("Installed: {charts}. {said}. "),
+            None => format!("Installed: {charts}. "),
+        };
+        assert!(told.starts_with(&expected), "{change} {chosen}: {told}");
+        assert_eq!(
+            told.contains("Namespaces:"),
+            expected.contains("Namespaces:")
+        );
+        let params = json!({ "id": web, "cluster": PRODUCTION, "namespaces": chosen });
+        let page = harness.call(Who::Admin, CHART, params).await;
+        let page = data(&page);
+        assert_eq!(page["namespaces"]["shown"], shown, "{change} {chosen}");
+        assert_eq!(page["refusal"]["reason"], reason, "{change} {chosen}");
+        let found = page["installed"].as_array().map(Vec::len);
+        assert_eq!(found, Some(installed), "{change} {chosen}");
+        let everywhere = said.is_none();
+        assert_eq!(page["everywhere"], json!(everywhere), "{change} {chosen}");
+    }
+    let crooked = json!({ "id": web, "cluster": PRODUCTION, "namespaces": "shop,shop" });
+    assert_eq!(refused(&harness, CHART, crooked).await.0, "namespaces");
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_chart_of_two_repositories_counts_once_and_the_list_says_what_it_does_not_know() {
     let harness = planted(shelved().await).await;
     for name in ["one", "two"] {
         let url = format!("https://{name}.twice.example.com");
         added(&harness, name, &url, index(&[("traefik", &["37.1.0"])])).await;
     }
-    let footer = async |scope: Value| {
-        let params = json!({ "scope": scope });
-        let reply = harness.call(Who::Admin, CHARTS, params).await;
-        let footer = data(&reply)["footer"].as_str().expect("a footer");
-        footer.to_owned()
-    };
     let closed = "Keel may not see Secrets on production, so it does not read the releases there.";
     let late = "1 release is not read yet.";
     let own = json!({ "cluster": PRODUCTION });
-    let said = footer(own.clone()).await;
+    let said = footer(&harness, own.clone()).await;
     assert!(
         said.starts_with(&format!("Installed: 1. {closed}")),
         "{said}"
     );
-    let said = footer(json!({ "cluster": STAGING })).await;
+    let said = footer(&harness, json!({ "cluster": STAGING })).await;
     assert!(said.starts_with("Installed: 0."), "{said}");
     assert!(!said.contains(closed), "{said}");
 
@@ -1136,7 +1306,7 @@ async fn a_chart_of_two_repositories_counts_once_and_the_list_says_what_it_does_
         "UPDATE kube_cluster SET secrets = true; UPDATE kube_release SET chart = '', chart_version = ''",
     )
     .await;
-    let said = footer(own).await;
+    let said = footer(&harness, own).await;
     assert!(said.starts_with(&format!("Installed: 0. {late}")), "{said}");
     assert!(!said.contains(closed), "{said}");
     harness.finish().await;
@@ -1157,7 +1327,8 @@ async fn a_release_names_its_newer_version_when_the_repositories_agree() {
     let counted = |count: usize| {
         json!(format!(
             "New versions: {count}. A dash in New version: none of your repositories has this chart \
-             in the installed version, or they differ on the newest one."
+             in the installed version, or they differ on the newest one, or the chart of the release \
+             is not read yet."
         ))
     };
     let nothing = json!([null, null]);
