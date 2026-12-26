@@ -13,9 +13,9 @@ repository.workspace = true
 keel = { workspace = true }
 keel-containers-agent = { workspace = true }
 keel-containers-engine = { workspace = true }
-keel-containers-registry = { workspace = true }
 keel-containers-rules = { workspace = true }
 keel-containers-servers = { workspace = true }
 keel-host = { workspace = true }
+keel-registry = { workspace = true }
 keel-system = { workspace = true, features = ["cron", "tasks"] }
 tracing = { workspace = true }

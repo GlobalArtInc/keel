@@ -1,6 +1,6 @@
 [package]
-name = "keel-containers-registry"
-description = "A small client of image registries: whether a login is accepted and which digest a tag points at"
+name = "keel-registry"
+description = "A small client of registries: whether a login is accepted, which digest a tag points at, and a file by its address"
 version.workspace = true
 license.workspace = true
 edition.workspace = true
@@ -19,6 +19,7 @@ rustls-platform-verifier = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 zeroize = { workspace = true }

@@ -1,7 +1,7 @@
 use keel::prelude::*;
 use keel::sdk::serde_json::Map;
-use keel_containers_registry::{Fault, Host, Refused};
 use keel_containers_rules::names::ImageRef;
+use keel_registry::{Fault, Host, Refused};
 
 use super::change::{ERROR_LOGIN_HOST, key_of, probe};
 use super::keep::ERROR_HOST;
