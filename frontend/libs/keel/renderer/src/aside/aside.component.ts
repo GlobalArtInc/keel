@@ -1,4 +1,4 @@
-import { DOCUMENT, Location, NgTemplateOutlet } from '@angular/common';
+import { Location, NgTemplateOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -61,11 +61,11 @@ import { encodeAt, hasRowField, holdsRowParams, parseAt } from './address';
 import { KeelAside, type KeelAsideRows } from './aside';
 import { KEEL_ASIDE_CONTENT, type KeelAsideContent } from './content';
 import { KeelAsideEdgeComponent } from './edge.component';
+import { followFocus, isEscapeForPanel } from './focus';
 import { ASIDE_STATE, entryOf, pageOf, reachOf, type AsideEntry } from './trail';
 import { KeelAsideWidth } from './width';
 
 const PAUSE_MS = 250;
-const TYPING = 'input, textarea, select, [contenteditable]';
 
 interface Shown {
   kind: 'show';
@@ -134,7 +134,9 @@ function isSettled(event: RouterEvent): boolean {
           (click)="close()"
         ></button>
         <section
+          #panel
           class="panel"
+          tabindex="-1"
           role="region"
           [attr.aria-label]="labels().region"
           [style.width.px]="full() ? null : width.size()"
@@ -266,6 +268,10 @@ function isSettled(event: RouterEvent): boolean {
       background: var(--phx-surface);
       box-shadow: var(--phx-shadow);
     }
+    .panel:focus-visible {
+      outline: var(--phx-focus-ring);
+      outline-offset: -2px;
+    }
     .wide .panel {
       width: 100%;
     }
@@ -343,9 +349,9 @@ export class KeelAsideComponent implements KeelAside {
   private readonly views = injectKeelViews();
   private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
   private readonly confirms = inject(PhxConfirmService);
-  private readonly document = inject(DOCUMENT);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly layer = viewChild<ElementRef<HTMLElement>>('layer');
+  private readonly panel = viewChild<ElementRef<HTMLElement>>('panel');
   protected readonly width = inject(KeelAsideWidth);
   private readonly list = contentChild(KeelListComponent);
 
@@ -475,6 +481,7 @@ export class KeelAsideComponent implements KeelAside {
       });
     });
     this.width.follow(this.host.nativeElement, this.layer);
+    followFocus(this.panel, this.contents, this.selected, (row) => this.rows()?.focus(row));
   }
 
   attach(rows: KeelAsideRows): () => void {
@@ -614,15 +621,11 @@ export class KeelAsideComponent implements KeelAside {
   }
 
   protected onEscape(event: Event): void {
-    const target = event.target;
     if (
       !this.frame() ||
       !this.connected() ||
-      event.defaultPrevented ||
       this.confirms.confirms().length > 0 ||
-      !(target instanceof Element) ||
-      !(target === this.document.body || this.host.nativeElement.contains(target)) ||
-      target.closest(TYPING) !== null
+      !isEscapeForPanel(event, this.host.nativeElement)
     ) {
       return;
     }

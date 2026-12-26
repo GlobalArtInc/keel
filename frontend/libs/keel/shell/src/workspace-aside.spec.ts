@@ -471,6 +471,55 @@ describe('a panel beside a list', () => {
     expect(questions()).toBe(0);
   });
 
+  it('takes the focus into the panel and gives it back to the row', async () => {
+    await start();
+    await go(ZONES);
+    const given: string[] = [];
+    await attach({ ...stubRows(), focus: (row) => given.push(row) });
+    await open(ONE);
+    expect(document.activeElement).toBe(element('.panel'));
+
+    await press('.next');
+    await paused();
+    expect(element('.panel').contains(document.activeElement)).toBe(true);
+    expect(given).toEqual([]);
+
+    element<HTMLButtonElement>('.close').focus();
+    await press('.close');
+    expect(given).toEqual([TWO]);
+  });
+
+  it('leaves Escape to a field, a menu and a dialog inside before it closes', async () => {
+    await start();
+    await go(ZONES);
+    await open(ONE);
+    const escape = async (target: Element, taken = false): Promise<void> => {
+      const event = new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+      });
+      if (taken) {
+        event.preventDefault();
+      }
+      target.dispatchEvent(event);
+      await settle();
+    };
+
+    await escape(element('.body input'));
+    await escape(element('.close'), true);
+    const overlay = document.createElement('div');
+    overlay.className = 'cdk-overlay-container';
+    overlay.innerHTML = '<div role="dialog" aria-modal="true"></div>';
+    document.body.append(overlay);
+    await escape(document.body);
+    overlay.remove();
+    expect(url()).toBe(`${ZONES}?selected=${ONE}`);
+
+    await escape(element('.close'));
+    expect(url()).toBe(ZONES);
+  });
+
   it('turns to another row after the pause and builds only the last one', async () => {
     await start();
     await go(ZONES);
