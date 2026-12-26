@@ -104,6 +104,7 @@ import {
 import { withFacts } from '../action/facts';
 import {
   KeelActionRunner,
+  idsLimitOf,
   idsOf,
   keyOf,
   labelKeyOf,
@@ -2226,10 +2227,14 @@ export class KeelListComponent {
       return;
     }
     const ids = idsOf(this.descriptor(), this.selectedRows());
+    const title = this.i18n.t(MULTI_TITLE_KEY, { count: ids.length });
+    if (this.runner.refusesCount(ids.length, idsLimitOf(form), title)) {
+      return;
+    }
     const outcome = await openMultiForm(this.modals, this.injector, {
       descriptor: form,
       ids,
-      title: this.i18n.t(MULTI_TITLE_KEY, { count: ids.length }),
+      title,
     });
     if (outcome !== undefined) {
       this.clearSelection();
