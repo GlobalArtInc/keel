@@ -1472,6 +1472,7 @@ mod tests {
             chroma: 0.1,
         },
         modules: &[&DOCK],
+        companion: false,
         bridges: &[],
         menu: &[],
         levels: LevelLabels {
