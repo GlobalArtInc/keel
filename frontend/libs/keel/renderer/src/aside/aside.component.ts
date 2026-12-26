@@ -175,13 +175,15 @@ function isSettled(event: RouterEvent): boolean {
                 }
                 <span class="current">{{ name() }}</span>
               </nav>
-            } @else if (kind(); as shownKind) {
-              <span class="kind">
-                @if (icon(); as shownIcon) {
-                  <phx-icon [name]="shownIcon" [size]="16" />
-                }
-                <span>{{ shownKind }}</span>
-              </span>
+            } @else {
+              @if (kind(); as shownKind) {
+                <span class="kind">
+                  @if (icon(); as shownIcon) {
+                    <phx-icon [name]="shownIcon" [size]="16" />
+                  }
+                  <span>{{ shownKind }}</span>
+                </span>
+              }
             }
             <span class="spacer"></span>
             <button
