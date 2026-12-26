@@ -10,7 +10,7 @@ export interface KeelAsideRows {
 
 export abstract class KeelAside {
   abstract readonly row: Signal<string | null>;
-  abstract open(row: string, target: ScreenTarget): Promise<boolean>;
+  abstract open(row: string, target: ScreenTarget, label?: string): Promise<boolean>;
   abstract attach(rows: KeelAsideRows): () => void;
   widen?(): void;
 }

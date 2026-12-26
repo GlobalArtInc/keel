@@ -73,7 +73,7 @@ const CELL_PADDING = 24;
 export const SORT_ALLOWANCE = 28;
 export const FILTER_ALLOWANCE = 28;
 export const EDIT_ALLOWANCE = 28;
-const STATUS_MARK_WIDTH = 16;
+export const STATUS_MARK_WIDTH = 16;
 const STATUS_DEFAULT_LENGTH = 12;
 const NUMBER_LENGTH = 8;
 const ICON_WIDTH = 16;
@@ -341,7 +341,7 @@ function joinsTags(scope: Pick<ColumnScope, 'dense' | 'narrow'>): boolean {
   return scope.dense === true || scope.narrow === true;
 }
 
-function chipsWidthOf(value: unknown): number {
+export function chipsWidthOf(value: unknown): number {
   if (!Array.isArray(value) || value.length === 0) {
     return 0;
   }
@@ -430,7 +430,7 @@ function ageWidthOf(locale: string): number {
   return Math.max(...widths) + CELL_PADDING;
 }
 
-function textWidthOf(text: string): number {
+export function textWidthOf(text: string): number {
   let width = 0;
   for (const glyph of text) {
     if (WIDE_CYRILLIC.includes(glyph)) {

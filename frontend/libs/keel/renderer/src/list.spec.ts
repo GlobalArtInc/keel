@@ -1258,7 +1258,7 @@ describe('the columns that do not fit', () => {
     const fixture = await render(client());
     const element: HTMLElement = fixture.nativeElement;
     expect(shown(element)).toEqual(['name', 'records', 'status', 'dnssec', 'account']);
-    fixture.componentInstance.width.set(440);
+    fixture.componentInstance.width.set(560);
     await settle(fixture);
     expect(shown(element)).toEqual(['name', 'records', 'status']);
     fixture.componentInstance.width.set(2000);
