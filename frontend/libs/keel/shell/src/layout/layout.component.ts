@@ -4,7 +4,6 @@ import {
   ElementRef,
   Injector,
   afterNextRender,
-  afterRender,
   afterRenderEffect,
   computed,
   inject,
@@ -17,7 +16,7 @@ import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
 import { KeelBoot, KeelI18n, KeelProblems } from '@globalart/keel/client';
 import { unreachable } from '@globalart/keel/forms';
 import type { BootBrand } from '@globalart/keel/meta';
-import { describeError } from '@globalart/keel/renderer';
+import { KeelAsideCover, describeError } from '@globalart/keel/renderer';
 import {
   PhxBannerComponent,
   PhxBrandLogoComponent,
@@ -37,7 +36,6 @@ import {
 import { filter, map } from 'rxjs';
 import { KeelRailComponent } from '../rail/rail.component';
 import { KeelSu } from '../rail/su';
-import { KeelKeptScreens } from '../workspace/reuse';
 import { KeelWorkspace } from '../workspace/workspace';
 import { KeelBrandComponent, markImage } from './brand.component';
 import { KeelProductChoices } from './product-choices';
@@ -424,8 +422,7 @@ export class KeelLayoutComponent {
   private readonly su = inject(KeelSu);
   private readonly toasts = inject(PhxToastService);
   private readonly busy = signal(false);
-  private readonly screens = inject(KeelKeptScreens);
-  protected readonly covered = signal(false);
+  protected readonly covered = inject(KeelAsideCover).covered;
 
   protected readonly workspace = inject(KeelWorkspace);
   protected readonly product = inject(KeelProductMenu);
@@ -477,7 +474,6 @@ export class KeelLayoutComponent {
       this.selectedTab();
       this.revealSelectedTab();
     });
-    afterRender(() => this.covered.set(this.screens.current()?.holdsPanel() === true));
   }
 
   protected readonly menuLabel = computed(() => this.i18n.t(MENU_KEY));
