@@ -4,7 +4,7 @@ use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::serde_json;
-use keel_kube_clusters::api::{Gate, InstalledRelease, Newest, Refusal, Scope};
+use keel_kube_clusters::api::{Gate, InstalledRelease, Newest, Refusal};
 
 use crate::change::{ID_MAX, missing};
 use crate::charts::{readable, state_of};
@@ -154,13 +154,6 @@ impl InstalledView {
     }
 }
 
-fn is_within(scope: &Scope, namespace: &str) -> bool {
-    match scope {
-        Scope::All => true,
-        Scope::Named(names) => names.iter().any(|name| name.as_str() == namespace),
-    }
-}
-
 async fn place(call: &Call<Pick>, chart: &chart::Model) -> Result<Option<Place>> {
     let (Some(cluster), Some(releases)) = (call.params().cluster, readable(call)?) else {
         return Ok(None);
@@ -169,22 +162,19 @@ async fn place(call: &Call<Pick>, chart: &chart::Model) -> Result<Option<Place>>
         return Ok(None);
     };
     let cluster = ClusterView::of(&gate);
-    let scope = match gate.secrets() {
-        Ok(scope) => scope,
-        Err(refusal) => {
-            return Ok(Some(Place {
-                cluster,
-                refusal: Some(refusal),
-                installed: Vec::new(),
-            }));
-        }
-    };
+    if let Err(refusal) = gate.secrets() {
+        return Ok(Some(Place {
+            cluster,
+            refusal: Some(refusal),
+            installed: Vec::new(),
+        }));
+    }
     let offers = offers(call.db(), BTreeSet::from([chart.name.as_str()])).await?;
     let installed: Vec<InstalledView> = releases
         .installed(call.db(), Some(gate.id()))
         .await?
         .into_iter()
-        .filter(|release| release.chart == chart.name && is_within(&scope, &release.namespace))
+        .filter(|release| release.chart == chart.name)
         .filter_map(|release| {
             let judged = judged(&offers, &release.chart, &release.version);
             let is_here = judged.offers.iter().any(|offer| offer.chart_id == chart.id);

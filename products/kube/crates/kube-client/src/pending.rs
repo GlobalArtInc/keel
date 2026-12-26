@@ -2,12 +2,12 @@ use std::ops::Add;
 
 use serde::Deserialize;
 
-use crate::address::{Path, Resource, Scope};
+use crate::address::{Namespace, Path, Resource, Scope};
 use crate::client::Client;
 use crate::error::Error;
 use crate::model::Texts;
 use crate::ownership::POD_TEMPLATE_HASH;
-use crate::pages::Objects;
+use crate::pages::{Objects, Placed};
 use crate::quantity;
 use crate::scalers::{RawCondition, found};
 use crate::source::without_logins;
@@ -28,6 +28,7 @@ const TEXT_CAP: usize = 512;
 pub struct PendingPods {
     pub pods: Vec<PendingPod>,
     pub cut: bool,
+    pub closed: Vec<Namespace>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -141,13 +142,19 @@ struct Told {
     text: Option<String>,
 }
 
+impl Placed for RawPending {
+    fn home(&self) -> Option<&str> {
+        self.metadata.home()
+    }
+}
+
 impl Client {
     pub async fn pending_pods(&self, scope: &Scope, most: usize) -> Result<PendingPods, Error> {
         let found = self
             .wire
             .capped(
-                &scope.places(),
-                |namespace| Path::of(PODS, namespace).query("fieldSelector", ONLY_PENDING),
+                scope,
+                |namespace| Path::of(PODS, namespace).fields(ONLY_PENDING),
                 &mut Objects(RawPending::read),
                 most,
             )
@@ -155,6 +162,7 @@ impl Client {
         Ok(PendingPods {
             pods: found.items,
             cut: found.cut,
+            closed: found.closed,
         })
     }
 }

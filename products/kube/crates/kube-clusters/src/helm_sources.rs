@@ -145,6 +145,7 @@ async fn sources(
 
 fn kept(kind: &'static Entry, source: FluxSource) -> Line {
     Line {
+        pause_unread: false,
         kind,
         uid: String::new(),
         name: source.name,

@@ -2,9 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use keel_types::expr::ParseError;
 use keel_types::ui::{
-    Action as WireAction, Band as WireBand, Chart as WireChart, ChartType, Column as WireColumn,
-    ColumnFilter, ColumnType, Confirm, ConfirmDetails, Empty, ExportFormat, FieldUi, InlineEdit,
-    Layout, Link, NoteTone, PageNote, ScreenPage, ScreenResult, ScreenUi, Tone, Total,
+    Action as WireAction, AfterAction, Band as WireBand, Chart as WireChart, ChartType,
+    Column as WireColumn, ColumnFilter, ColumnType, Confirm, ConfirmDetails, Empty, ExportFormat,
+    FieldUi, InlineEdit, Layout, Link, NoteTone, PageNote, Paging, ScreenPage, ScreenResult,
+    ScreenUi, Tone, Total,
 };
 use keel_types::ui::{ColumnLink, HUE_MAX, HUE_MIN};
 use keel_types::{Access, Expr, Level, MemberAccess};
@@ -880,6 +881,13 @@ impl ActionScreen {
         self.def.screen.result = Some(result);
         self
     }
+
+    pub fn after(mut self, func: &str) -> Self {
+        self.def.screen.after = Some(AfterAction {
+            function: func.to_owned(),
+        });
+        self
+    }
 }
 
 impl From<ActionScreen> for UiDef {
@@ -995,6 +1003,11 @@ impl List {
         S: Into<String>,
     {
         self.def.screen.invalidate_on = patterns.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn continuous(mut self) -> Self {
+        self.def.screen.paging = Some(Paging::Scroll);
         self
     }
 
@@ -2455,6 +2468,22 @@ mod tests {
         let bare: UiDef = ActionScreen::new("note.export.title").into();
         assert_eq!(bare.screen().result, None);
         assert!(bare.field_names().is_empty());
+    }
+
+    #[test]
+    fn an_action_names_the_screen_after_it_and_a_list_asks_for_no_pages() {
+        let action: UiDef = ActionScreen::new("note.export.title")
+            .after("note.list")
+            .into();
+        assert_eq!(
+            serde_json::to_value(action.compile(&known([])).unwrap()).unwrap(),
+            json!({ "title": "note.export.title", "after": { "function": "note.list" } })
+        );
+        let list: UiDef = List::new("note.list.title").continuous().into();
+        assert_eq!(
+            serde_json::to_value(list.compile(&known([])).unwrap()).unwrap(),
+            json!({ "title": "note.list.title", "paging": "scroll" })
+        );
     }
 
     #[test]

@@ -2,14 +2,16 @@ use keel::prelude::*;
 use keel::sdk::escape_like;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use keel::sdk::sea_orm::{
+    ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+};
 use keel::sdk::system::Texts;
 
 use crate::api::{CLUSTER_PARAM, scoped_cluster};
 use crate::object_list::{ANYWHERE, SYSTEM};
 use crate::object_place::chosen_cluster;
-use crate::workload;
 use crate::workload_actions::{RESTART, SCALE};
+use crate::{cluster, snapshot, workload};
 
 pub(crate) const LIST: &str = "kube.workload.list";
 const READ: &str = "kube.workload.read";
@@ -96,6 +98,21 @@ struct Workloads {
     kind: Option<&'static str>,
 }
 
+async fn readable(db: &Db, chosen: Option<&str>) -> Result<Condition> {
+    let mut clusters = cluster::Entity::find();
+    if let Some(chosen) = chosen {
+        clusters = clusters.filter(cluster::Column::Id.eq(chosen));
+    }
+    let mut readable = Condition::all();
+    for row in clusters.all(db).await? {
+        if let Some(inside) = snapshot::read_in(&row, workload::Column::Namespace) {
+            let elsewhere = workload::Column::ClusterId.ne(row.id);
+            readable = readable.add(Condition::any().add(elsewhere).add(inside));
+        }
+    }
+    Ok(readable)
+}
+
 #[async_trait]
 impl ListSource for Workloads {
     type Row = Listed;
@@ -110,6 +127,7 @@ impl ListSource for Workloads {
             }
             None => scoped_cluster(scope),
         };
+        select = select.filter(readable(call.db(), cluster.as_deref()).await?);
         if let Some(cluster) = cluster {
             select = select.filter(workload::Column::ClusterId.eq(cluster));
         }
@@ -314,11 +332,13 @@ pub(crate) fn namespaces() -> FunctionDef {
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();
+            let cluster = scoped_cluster(&query.scope);
             let mut select = workload::Entity::find()
                 .select_only()
                 .column(workload::Column::Namespace)
+                .filter(readable(call.db(), cluster.as_deref()).await?)
                 .distinct();
-            if let Some(cluster) = scoped_cluster(&query.scope) {
+            if let Some(cluster) = cluster {
                 select = select.filter(workload::Column::ClusterId.eq(cluster));
             }
             let limit = if query.values.is_empty() {

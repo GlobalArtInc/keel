@@ -3,7 +3,7 @@ use serde::Deserialize;
 use crate::address::{ObjectKind, Path, Scope};
 use crate::client::Client;
 use crate::error::Error;
-use crate::pages::Objects;
+use crate::pages::{Objects, Placed};
 use crate::source::shown_address;
 use crate::text::clean;
 
@@ -40,6 +40,12 @@ struct RawSpec {
     url: Option<String>,
 }
 
+impl Placed for RawSource {
+    fn home(&self) -> Option<&str> {
+        self.metadata.as_ref()?.namespace.as_deref()
+    }
+}
+
 impl Client {
     pub async fn flux_sources(
         &self,
@@ -50,7 +56,7 @@ impl Client {
         let found = self
             .wire
             .capped(
-                &scope.places(),
+                scope,
                 |namespace| Path::of(kind, namespace),
                 &mut Objects(RawSource::read),
                 most,

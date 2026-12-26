@@ -4,7 +4,7 @@ use serde::de::IgnoredAny;
 use crate::address::{ObjectKind, Path, Scope};
 use crate::client::Client;
 use crate::error::Error;
-use crate::pages::Objects;
+use crate::pages::{Objects, Placed};
 
 const GROUP: &str = "helm.toolkit.fluxcd.io";
 const VERSIONS: [&str; 3] = ["v2", "v2beta2", "v2beta1"];
@@ -57,6 +57,12 @@ struct RawSnapshot {
     name: Option<String>,
 }
 
+impl Placed for RawRelease {
+    fn home(&self) -> Option<&str> {
+        self.metadata.as_ref()?.namespace.as_deref()
+    }
+}
+
 impl Client {
     pub async fn flux_releases(&self, scope: &Scope, most: usize) -> Result<FluxReleases, Error> {
         for version in VERSIONS {
@@ -64,7 +70,7 @@ impl Client {
             let read = self
                 .wire
                 .capped(
-                    &scope.places(),
+                    scope,
                     |namespace| Path::of(&kind, namespace),
                     &mut Objects(RawRelease::read),
                     most,

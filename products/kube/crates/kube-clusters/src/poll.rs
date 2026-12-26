@@ -14,7 +14,8 @@ use keel::sdk::tokio::time::{Instant, timeout_at};
 use keel_kube_client::ownership::{self, Application};
 use keel_kube_client::status::{self, Status};
 use keel_kube_client::{
-    CertificateFault, Client, Error, Kind, Name, Namespace, Node, NodeUsage, Scope, Workload,
+    CertificateFault, Client, Error, Kind, Name, Namespace, NamespaceEntry, Node, NodeUsage, Scope,
+    Workload,
 };
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 
@@ -22,6 +23,7 @@ use crate::absent::{self, Turns};
 use crate::access::{self, Granted, Refused};
 use crate::address::{self, Fault};
 use crate::lanes::{Closed, Lanes, Stage};
+use crate::object_place::is_wide;
 use crate::snapshots::Sheets;
 use crate::store::Changed;
 use crate::{cluster, probe, store};
@@ -32,16 +34,23 @@ const WORKLOADS_CHANGED: &str = "kube.workload.polled";
 const EVERY_MINUTE: &str = "* * * * *";
 pub(crate) const NOT_STARTED: &str = "kube.cluster.error.detached";
 const PODS_AT_ONCE: usize = 4;
+pub(crate) const PLACES_AT_ONCE: usize = 4;
 const MAX_OBJECTS: usize = 20_000;
 const PER_CLUSTER: Duration = Duration::from_secs(45);
 const SYSTEM_PREFIX: &str = "kube-";
 
 pub(crate) type Place = (&'static str, Option<String>);
 
+pub(crate) struct Counted {
+    pub total: Option<i32>,
+    pub read: Option<i32>,
+}
+
 pub(crate) struct Reading {
     pub version: String,
     pub nodes: Option<Nodes>,
     pub usage: Option<Usage>,
+    pub namespaces: Option<Counted>,
     pub workloads: Vec<Found>,
     pub complete: BTreeSet<Place>,
     pub applications_read: bool,
@@ -337,17 +346,14 @@ async fn gathered(
     now: DateTime<Utc>,
     until: Instant,
 ) -> Reading {
-    let narrowed = match &granted.scope {
-        Scope::Named(names) => Some(names),
-        Scope::All => None,
-    };
-    let reading = granted.reading();
-    let view_only = matches!(reading, Scope::Named(_));
-    let listed = Kind::ALL.map(|kind| list(client, kind, narrowed, view_only, until));
-    let (nodes, usage, applications, listed) = tokio::join!(
+    let permitted = granted.permitted();
+    let way = Way::of(granted);
+    let listed = Kind::ALL.map(|kind| list(client, kind, &way, until));
+    let (nodes, usage, namespaces, applications, listed) = tokio::join!(
         within(until, client.nodes()),
         within(until, client.node_usage()),
-        within(until, client.applications(&reading)),
+        within(until, client.namespaces()),
+        within(until, client.applications(&permitted)),
         join_all(listed),
     );
     let applications_read = applications.is_ok();
@@ -365,6 +371,14 @@ async fn gathered(
         .ok()
         .flatten()
         .and_then(|usage| used(&usage));
+    let namespaces = match namespaces {
+        Ok(found) => Some(Counted::of(&way.reading, Some(&found))),
+        Err(error) => {
+            tracing::warn!(cluster, error = %error, "the namespaces were not counted");
+            matches!(error.cause(), Error::Forbidden { .. })
+                .then(|| Counted::of(&way.reading, None))
+        }
+    };
     let mut complete = BTreeSet::new();
     let mut workloads = Vec::new();
     let mut left = MAX_OBJECTS;
@@ -406,6 +420,7 @@ async fn gathered(
         version,
         nodes,
         usage,
+        namespaces,
         workloads,
         complete,
         applications_read,
@@ -413,17 +428,79 @@ async fn gathered(
     }
 }
 
-async fn list(
+impl Counted {
+    fn of(reading: &Scope, found: Option<&[NamespaceEntry]>) -> Self {
+        let is_read = |entry: &&NamespaceEntry| {
+            Namespace::parse(&entry.name).is_ok_and(|name| reading.covers(&name))
+        };
+        Self {
+            total: found.map(|found| number(found.len())),
+            read: match (found, reading) {
+                (Some(found), _) => Some(number(found.iter().filter(is_read).count())),
+                (None, Scope::Named(names)) => Some(number(names.len())),
+                (None, Scope::All | Scope::Except(_)) => None,
+            },
+        }
+    }
+}
+
+pub(crate) struct Way {
+    reading: Scope,
+    whole: Option<Scope>,
+    places: BTreeSet<Namespace>,
+}
+
+impl Way {
+    pub(crate) fn of(granted: &Granted) -> Self {
+        let reading = granted.reading();
+        let whole = match &reading {
+            Scope::All | Scope::Except(_) => Some(reading.clone()),
+            Scope::Named(_) => is_wide(&granted.permitted(), &reading).then_some(Scope::All),
+        };
+        let places = match (&whole, &granted.scope) {
+            (None, _) => reading.clone(),
+            (Some(_), Scope::Named(_)) => granted.placed(),
+            (Some(_), Scope::All | Scope::Except(_)) => Scope::Named(BTreeSet::new()),
+        };
+        Self {
+            places: match places {
+                Scope::Named(names) => names,
+                Scope::All | Scope::Except(_) => BTreeSet::new(),
+            },
+            reading,
+            whole,
+        }
+    }
+
+    fn holds(&self, workload: &Workload) -> bool {
+        Namespace::parse(&workload.namespace).is_ok_and(|home| self.reading.covers(&home))
+    }
+
+    fn whole_of(&self, kind: Kind) -> Vec<Place> {
+        match &self.reading {
+            Scope::All | Scope::Except(_) => vec![(kind.as_str(), None)],
+            Scope::Named(names) => names.iter().map(|name| alone(kind, name)).collect(),
+        }
+    }
+}
+
+fn alone(kind: Kind, namespace: &Namespace) -> Place {
+    (kind.as_str(), Some(namespace.as_str().to_owned()))
+}
+
+pub(crate) async fn list(
     client: &Client,
     kind: Kind,
-    narrowed: Option<&BTreeSet<Namespace>>,
-    view_only: bool,
+    way: &Way,
     until: Instant,
 ) -> (Vec<Workload>, Vec<Place>) {
-    if !(view_only && narrowed.is_some()) {
-        match within(until, client.workloads(kind, &Scope::All)).await {
-            Ok(found) => return (found, vec![(kind.as_str(), None)]),
-            Err(Error::Forbidden { .. }) if narrowed.is_some() => {}
+    if let Some(whole) = &way.whole {
+        match within(until, client.workloads(kind, whole)).await {
+            Ok(mut found) => {
+                found.retain(|workload| way.holds(workload));
+                return (found, way.whole_of(kind));
+            }
+            Err(Error::Forbidden { .. }) if !way.places.is_empty() => {}
             Err(error) => {
                 tracing::warn!(kind = kind.as_str(), error = %error, "a kind of workloads was not read");
                 return (Vec::new(), Vec::new());
@@ -432,12 +509,21 @@ async fn list(
     }
     let mut found = Vec::new();
     let mut complete = Vec::new();
-    for namespace in narrowed.into_iter().flatten() {
-        let scope = Scope::Named(BTreeSet::from([namespace.clone()]));
-        match within(until, client.workloads(kind, &scope)).await {
+    let asked: Vec<_> = way
+        .places
+        .iter()
+        .map(|namespace| async move {
+            let scope = Scope::Named(BTreeSet::from([namespace.clone()]));
+            let read = within(until, client.workloads(kind, &scope)).await;
+            (namespace, read)
+        })
+        .collect();
+    let mut asked = stream::iter(asked).buffer_unordered(PLACES_AT_ONCE);
+    while let Some((namespace, read)) = asked.next().await {
+        match read {
             Ok(listed) => {
-                found.extend(listed);
-                complete.push((kind.as_str(), Some(namespace.as_str().to_owned())));
+                found.extend(listed.into_iter().filter(|workload| way.holds(workload)));
+                complete.push(alone(kind, namespace));
             }
             Err(error) => {
                 tracing::warn!(kind = kind.as_str(), namespace = %namespace, error = %error, "a kind of workloads was not read");
@@ -509,8 +595,11 @@ fn plain(text: &str) -> String {
     text.chars().filter(|sign| !sign.is_control()).collect()
 }
 
+fn number(count: usize) -> i32 {
+    i32::try_from(count).unwrap_or(i32::MAX)
+}
+
 fn counted(nodes: &[Node]) -> Nodes {
-    let number = |count: usize| i32::try_from(count).unwrap_or(i32::MAX);
     Nodes {
         total: number(nodes.len()),
         ready: number(nodes.iter().filter(|node| node.ready).count()),
@@ -559,4 +648,48 @@ pub(crate) fn polled() -> FunctionDef {
             }
             Ok(Polled { cluster, workloads })
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn named(names: &[String]) -> BTreeSet<Namespace> {
+        let named = |name: &String| Namespace::parse(name).expect("a namespace");
+        names.iter().map(named).collect()
+    }
+
+    #[test]
+    fn a_poll_asks_for_all_at_once_or_for_each_namespace_by_what_it_may_and_should_read() {
+        let texts = |names: &[&str]| -> Vec<String> {
+            names.iter().map(|name| (*name).to_owned()).collect()
+        };
+        let none: &[String] = &[];
+        let many: Vec<String> = (0..21).map(|place| format!("n{place}")).collect();
+        let shop = texts(&["shop"]);
+        let both = texts(&["bank", "shop"]);
+        let hidden = Scope::Except(named(&texts(&["bank"])));
+        let except = Some(json!({ "mode": "except", "namespaces": ["bank"] }));
+        let only = |names: &[String]| Some(json!({ "mode": "only", "namespaces": names }));
+        for (access, namespaces, reads, whole, places) in [
+            ("view", None, None, Some(Scope::All), none),
+            ("view", None, except.clone(), Some(hidden.clone()), none),
+            ("view", None, only(&shop), None, &shop[..]),
+            ("view", None, only(&many[..20]), None, &many[..20]),
+            ("view", None, only(&many), Some(Scope::All), none),
+            ("view", Some(&both), except.clone(), None, &shop[..]),
+            ("view", Some(&shop), only(&both[..1]), None, none),
+            ("work", Some(&both), None, Some(Scope::All), &both[..]),
+            ("work", Some(&both), except, Some(hidden), &shop[..]),
+        ] {
+            let row = cluster::Model {
+                namespaces: namespaces.map(|names| json!(names)),
+                reads,
+                ..cluster::sample(access)
+            };
+            let way = Way::of(&Granted::stored(&row).expect("the rights"));
+            let asked = (way.whole, way.places);
+            assert_eq!(asked, (whole, named(places)), "{access} {:?}", row.reads);
+        }
+    }
 }

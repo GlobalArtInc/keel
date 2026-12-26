@@ -305,6 +305,7 @@ impl Own for Scalers {
             .scalers
             .into_iter()
             .map(|scaler| Line {
+                pause_unread: false,
                 kind: entry,
                 cells: cells(&scaler),
                 uid: scaler.uid,
@@ -314,7 +315,11 @@ impl Own for Scalers {
                 created_at: scaler.created_at,
             })
             .collect();
-        Ok((lines, found.cut))
+        Ok(Lines {
+            lines,
+            cut: found.cut,
+            closed: found.closed,
+        })
     }
 
     fn column(&self, _: &OwnColumn) -> Option<Column> {
@@ -564,7 +569,7 @@ impl Shown {
 
     fn note(&mut self, part: Part, loaded: &Loaded) {
         match loaded {
-            Ok(sheet) if !sheet.cut => {}
+            Ok(sheet) if !sheet.cut && sheet.closed.is_empty() => {}
             Err(Refusal::Absent) if part != Part::Pods => {}
             Ok(_) | Err(Refusal::Absent | Refusal::Silent(_)) => self.unread.push(part),
             Err(_) => self.denied.push(part),
@@ -583,6 +588,7 @@ mod tests {
 
     fn line(kind: &str, name: &str, cells: Vec<Option<Cell>>) -> Line {
         Line {
+            pause_unread: false,
             kind: catalog::by_id(kind).expect("a kind"),
             uid: "u".to_owned(),
             name: name.to_owned(),
@@ -752,6 +758,7 @@ mod tests {
                     WaitState::Image
                 };
                 Line {
+                    pause_unread: false,
                     created_at: format!("2026-12-25T17:{:02}:00Z", 59 - number).parse().ok(),
                     ..pod(&format!("p-{number:02}"), state)
                 }

@@ -6,7 +6,7 @@ use crate::client::Client;
 use crate::error::Error;
 use crate::model::{Condition, ROLE_LABEL, Texts};
 use crate::objects::Object;
-use crate::pages::Objects;
+use crate::pages::{Objects, Placed};
 use crate::quantity;
 use crate::table::{Head, RawHead, Table, TableQuery};
 use crate::workloads::{NODES, POD, quoted};
@@ -189,12 +189,18 @@ impl RawNode {
     }
 }
 
+impl Placed for RawNode {
+    fn home(&self) -> Option<&str> {
+        self.metadata.home()
+    }
+}
+
 impl Client {
     pub async fn node_list(&self, most: usize) -> Result<NodeList, Error> {
         let found = self
             .wire
             .capped(
-                &[None],
+                &Scope::All,
                 |_| Path::of(NODES, None),
                 &mut Objects(RawNode::read),
                 most,

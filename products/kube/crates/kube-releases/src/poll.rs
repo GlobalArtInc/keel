@@ -12,7 +12,9 @@ use keel::sdk::sea_orm::{
 use keel::sdk::system::Texts;
 use keel::sdk::tokio::time::{Instant, timeout_at};
 use keel_kube_client::{Client, Error, Name, Namespace, ReleaseEntry, Scope};
-use keel_kube_clusters::api::{Clusters, Connected, Lanes, Snapshot, scoped_cluster, snapshots};
+use keel_kube_clusters::api::{
+    Clusters, Connected, Lanes, Snapshot, outside, scoped_cluster, snapshots,
+};
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 
 use crate::charts::{self, Charts, Key, Known, Latest, Misses};
@@ -172,6 +174,13 @@ impl Attached {
             ..Trouble::default()
         };
         if let Seen::Listed(listing) = &mut seen {
+            let reading = snapshot.reading();
+            listing.found.retain(|entry| {
+                Namespace::parse(&entry.namespace)
+                    .ok()
+                    .zip(reading.as_ref())
+                    .is_some_and(|(home, reading)| reading.covers(&home))
+            });
             listing.stale = listing
                 .failed
                 .intersection(&before.failed)
@@ -211,14 +220,15 @@ impl Attached {
             missed: missed.clone(),
             now: self.clock.now(),
         };
+        let whole = if cluster.at_once { &Scope::All } else { scope };
         Ok(Seen::Listed(
-            self.list(db, &cluster.id, scope, &known).await,
+            self.list(db, &cluster.id, whole, &known).await,
         ))
     }
 
     async fn list(&self, db: &Db, cluster: &str, scope: &Scope, known: &Known) -> Listing {
         let places: Vec<Option<&Namespace>> = match scope {
-            Scope::All => vec![None],
+            Scope::All | Scope::Except(_) => vec![None],
             Scope::Named(namespaces) => namespaces.iter().map(Some).collect(),
         };
         let named =
@@ -238,9 +248,10 @@ impl Attached {
             }
         };
         for place in places {
-            let asked = place.map_or(Scope::All, |namespace| {
-                Scope::Named(BTreeSet::from([namespace.clone()]))
-            });
+            let asked = place.map_or_else(
+                || scope.clone(),
+                |namespace| Scope::Named(BTreeSet::from([namespace.clone()])),
+            );
             let listed = timeout_at(until, client.releases(&asked))
                 .await
                 .unwrap_or(Err(Error::Timeout { sent: true }));
@@ -307,13 +318,14 @@ async fn write(
     if !snapshot.holds(&tx).await? {
         return Ok(None);
     }
-    let outside = match snapshot.namespaces() {
-        Some(names) => {
+    let hidden = snapshot
+        .reading()
+        .and_then(|scope| outside(&scope, release::Column::Namespace));
+    let outside = match hidden {
+        Some(hidden) => {
             let deleted = release::Entity::delete_many()
                 .filter(release::Column::ClusterId.eq(cluster))
-                .filter(
-                    release::Column::Namespace.is_not_in(names.iter().map(|name| name.as_str())),
-                )
+                .filter(hidden)
                 .exec(&tx)
                 .await?;
             deleted.rows_affected > 0

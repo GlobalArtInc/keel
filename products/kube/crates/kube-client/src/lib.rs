@@ -47,7 +47,7 @@ pub use flux_releases::{FluxRelease, FluxReleases};
 pub use flux_sources::{FluxSource, FluxSources};
 pub use history::Revision;
 pub use logs::{LogLine, LogQuery};
-pub use metrics::{NodeUsage, PodUsage};
+pub use metrics::{NodeUsage, PodLoad, PodUsage};
 pub use model::{
     Container, ContainerState, Ended, Event, Kind, NamespaceEntry, Node, Pod, RunningPods, Subject,
     Workload,

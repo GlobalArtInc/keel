@@ -1,4 +1,5 @@
 import type { Reach, Rights, Way } from '../cluster-connect/connect';
+import { completeReads, sameReads, type Reads } from '../shared/namespaces';
 
 export const CLUSTER_GET = 'kube.cluster.get';
 export const CLUSTER_EDIT_CHECK = 'kube.cluster.edit.check';
@@ -59,6 +60,7 @@ export interface Connection {
   scope: Reach;
   namespaces: string[];
   secrets: boolean;
+  reads?: Reads | null;
   state: string;
   version?: string | null;
 }
@@ -83,6 +85,7 @@ export interface Draft {
   scope: Reach;
   namespaces: string[];
   secrets: boolean;
+  reads: Reads;
 }
 
 export const EDIT_PLACES = [
@@ -94,6 +97,7 @@ export const EDIT_PLACES = [
   'kubeconfig',
   'context',
   'namespaces',
+  'reads',
 ] as const;
 
 export type EditPlace = (typeof EDIT_PLACES)[number];
@@ -108,6 +112,7 @@ export function shownPlaces(draft: Draft): EditPlace[] {
     kubeconfig: draft.choice === 'file',
     context: draft.choice === 'file',
     namespaces: draft.scope === 'named',
+    reads: draft.reads.mode !== 'all',
   };
   return EDIT_PLACES.filter((place) => shown[place]);
 }
@@ -116,9 +121,13 @@ function wayOf(choice: KeyChoice): Way {
   return choice === 'file' ? 'kubeconfig' : 'account';
 }
 
-export function draftParams(id: string, draft: Draft): Record<string, unknown> {
+export function storedReads(stored: Connection): Reads {
+  return stored.reads ?? { mode: 'all', namespaces: [] };
+}
+
+export function draftParams(stored: Connection, draft: Draft): Record<string, unknown> {
   const params: Record<string, unknown> = {
-    id,
+    id: stored.id,
     authority: draft.authority,
     key: draft.choice === 'keep' ? 'keep' : 'new',
     access: draft.access,
@@ -146,6 +155,9 @@ export function draftParams(id: string, draft: Draft): Record<string, unknown> {
   if (draft.scope === 'named') {
     params['namespaces'] = draft.namespaces;
   }
+  if (!sameReads(draft.reads, storedReads(stored))) {
+    params['reads'] = draft.reads;
+  }
   return params;
 }
 
@@ -155,7 +167,7 @@ export function complete(draft: Draft): boolean {
     ...(draft.choice === 'token' ? [draft.answer] : []),
     ...(draft.authority === 'new' ? [draft.certificate] : []),
   ];
-  return needed.every((value) => value.trim() !== '');
+  return needed.every((value) => value.trim() !== '') && completeReads(draft.reads);
 }
 
 function sameNames(left: readonly string[], right: readonly string[]): boolean {
@@ -171,6 +183,7 @@ export function changed(stored: Connection, name: string, draft: Draft): boolean
     draft.access !== stored.access ||
     draft.scope !== stored.scope ||
     draft.secrets !== stored.secrets ||
+    !sameReads(draft.reads, storedReads(stored)) ||
     (draft.scope === 'named' && !sameNames(draft.namespaces, stored.namespaces))
   );
 }

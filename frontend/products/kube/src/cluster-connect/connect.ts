@@ -3,6 +3,8 @@ import { rootOf, unreachable } from '@globalart/keel/forms';
 import type { CallError, Envelope, FieldError } from '@globalart/keel/meta';
 import { firstValueFrom } from 'rxjs';
 
+import type { FoundNamespace } from '../shared/namespaces';
+
 export const CLUSTER_CREATE = 'kube.cluster.create';
 export const CLUSTER_CHECK = 'kube.cluster.check';
 export const CLUSTER_MANIFEST = 'kube.cluster.manifest';
@@ -83,6 +85,8 @@ export const KEYS = {
   managed: `${SCREEN}.managed`,
   managedBy: `${SCREEN}.managedBy`,
   managedNone: `${SCREEN}.managedNone`,
+  foundNamespaces: `${SCREEN}.foundNamespaces`,
+  foundSystem: `${SCREEN}.foundSystem`,
   connect: `${SCREEN}.connect`,
   cancel: `${SCREEN}.cancel`,
   later: `${SCREEN}.later`,
@@ -134,6 +138,7 @@ export interface Found {
   nodes: number | null;
   workloads: number | null;
   managers: Managed[] | null;
+  namespaces?: FoundNamespace[] | null;
 }
 
 export interface Checked {
@@ -164,7 +169,15 @@ export function chosenContext(rows: readonly ContextRow[], name: string): Contex
   return rows.length === 1 ? rows[0] : undefined;
 }
 
-export const PLACES = ['name', 'server', 'namespaces', 'answer', 'kubeconfig', 'context'] as const;
+export const PLACES = [
+  'name',
+  'server',
+  'namespaces',
+  'answer',
+  'kubeconfig',
+  'context',
+  'reads',
+] as const;
 
 export type Place = (typeof PLACES)[number];
 

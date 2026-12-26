@@ -15,6 +15,7 @@ use crate::connect::{
     with, without,
 };
 use crate::fake::{Authority, Fake, TOKEN, packed, well};
+use crate::reads::only;
 use crate::support::{
     PRODUCTION, booted, data, execute, journal, kinds, planted, sealed_token, seeded,
 };
@@ -564,5 +565,97 @@ async fn the_form_reads_neither_the_key_nor_the_certificate_and_a_check_saves_no
     }
     assert_eq!(fake.seen().len(), asked);
     assert!(elsewhere.seen().is_empty());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn what_is_read_changes_at_once_without_the_cluster_and_without_a_command() {
+    let harness = seeded().await;
+    let server = "https://198.51.100.61:6443";
+    execute(
+        &harness,
+        &format!(
+            "UPDATE kube_cluster SET server = '{server}', own_account = true, problems = 2,
+                                     namespaces_total = 24, namespaces_read = 24,
+                                     workloads_read = 'true' WHERE id = '{PRODUCTION}';
+             UPDATE kube_workload SET status = 'failed' WHERE name = 'kube-proxy'"
+        ),
+    )
+    .await;
+    let state = "SELECT concat_ws('|', name, reads->>'mode', reads->'namespaces', problems,
+                                  workloads_read) FROM kube_cluster WHERE server LIKE '%.61:6443'";
+    let workloads = "SELECT name FROM kube_workload ORDER BY name";
+
+    let outside = json!({
+        "scope": "named", "namespaces": ["blog"], "reads": only(&["shop"]),
+    });
+    let outside = with(kept(server), outside);
+    for (function, params) in [(EDIT, outside.clone()), (CHECK, without(outside, "name"))] {
+        assert_eq!(
+            refused(&harness, function, params).await,
+            at("reads", "not_given"),
+            "{function}"
+        );
+    }
+
+    let narrowed = with(kept(server), json!({ "reads": only(&["shop"]) }));
+    let narrowed = harness.call(Who::Admin, EDIT, narrowed).await;
+    let narrowed = data(&narrowed);
+    assert_eq!(told(narrowed), None);
+    assert_eq!(narrowed["manifest"], Value::Null);
+    assert_eq!(narrowed["reads"], only(&["shop"]));
+    assert_eq!(narrowed["version"], json!("1.34.2"));
+    let counted = |answer: &Value| json!([answer["namespacesRead"], answer["namespacesTotal"]]);
+    assert_eq!(counted(narrowed), json!([null, 24]));
+    let rows = async |sql: &str| harness.database().rows(sql).await;
+    assert_eq!(rows(workloads).await, ["checkout", "collector"]);
+    assert_eq!(rows(state).await, [r#"production|only|["shop"]|1"#]);
+
+    let event = audited(server).await;
+    assert_eq!(event.params["changed"], json!(["reads"]));
+    assert_eq!(event.params["reads"], only(&["shop"]));
+    let all = json!({ "mode": "all", "namespaces": [] });
+    assert_eq!(event.params["from"]["reads"], all);
+    let published: Value = rows(TOLD).await[0].parse().expect("the event");
+    assert_eq!(published["reads"], only(&["shop"]));
+    assert_eq!(published["from"]["reads"], all);
+
+    let renamed = with(kept(server), json!({ "name": "office" }));
+    let polled = "UPDATE kube_cluster SET namespaces_read = 1";
+    execute(&harness, polled).await;
+    let kept = harness.call(Who::Admin, EDIT, renamed.clone()).await;
+    assert_eq!(counted(data(&kept)), json!([1, 24]));
+    assert_eq!(rows(state).await, [r#"office|only|["shop"]|1"#]);
+    let whole = with(renamed, json!({ "reads": all }));
+    data(&harness.call(Who::Admin, EDIT, whole).await);
+    assert_eq!(rows(state).await, ["office|1"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_check_lists_the_whole_cluster_once_for_more_than_twenty_chosen_namespaces() {
+    let fake = Fake::start(well);
+    let harness = attached(&fake).await;
+    let mut many: Vec<String> = (0..59).map(|place| format!("n{place}")).collect();
+    many.push("shop".to_owned());
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let params = with(
+        without(kept(&fake.address), "name"),
+        json!({ "reads": only(&many) }),
+    );
+
+    let checked = harness.call(Who::Admin, CHECK, params).await;
+
+    let found = &data(&checked)["found"];
+    assert_eq!(found["workloads"], json!(2), "{found}");
+    let managers = json!([{ "manager": "flux", "workloads": 1 }]);
+    assert_eq!(found["managers"], managers);
+    let seen = fake.seen();
+    let lists: Vec<&str> = seen
+        .iter()
+        .map(|seen| seen.path.as_str())
+        .filter(|path| path.ends_with("/deployments"))
+        .collect();
+    assert_eq!(lists, ["/apis/apps/v1/deployments"]);
     harness.finish().await;
 }

@@ -5,6 +5,7 @@ use keel_kube_clusters::api::{Gate, InstalledRelease, Refusal, Releases};
 
 use crate::poll::Poller;
 use crate::release;
+use crate::releases::readable;
 
 const UNREAD: &str = "kube.release.error.unread";
 
@@ -16,6 +17,7 @@ pub(crate) struct Installed {
 impl Releases for Installed {
     async fn installed(&self, db: &Db, cluster: Option<&str>) -> Result<Vec<InstalledRelease>> {
         let mut select = release::Entity::find()
+            .filter(readable(db).await?)
             .filter(release::Column::Chart.ne(""))
             .filter(release::Column::Status.ne("uninstalled"));
         if let Some(cluster) = cluster {
