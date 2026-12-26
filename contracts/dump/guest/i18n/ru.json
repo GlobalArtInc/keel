@@ -3821,6 +3821,7 @@
             "hours": "Возраст: {count} ч",
             "minutes": "Возраст: {count} мин"
           },
+          "allEvents": "Все {count}",
           "anyHost": "Любое",
           "binary": "Не текст",
           "column": {
