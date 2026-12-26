@@ -11,9 +11,8 @@ use keel_kube_client::{
     Scope, ServicePod,
 };
 
-use crate::access::Granted;
+use crate::access::{Granted, withheld};
 use crate::api::Clusters;
-use crate::connect::APPLY;
 use crate::managers::{Doubt, Managers};
 use crate::object_actions::{DELETE, DELETED};
 use crate::object_facts::{
@@ -25,6 +24,7 @@ use crate::object_place::{AddressKind, ERROR_ADDRESS, Gate, ObjectAddress, Objec
 use crate::object_yaml::{self, EDIT, EDITED};
 use crate::pod_list::printed;
 use crate::pod_log::LOG;
+use crate::probe::{UPDATE, withholds};
 use crate::workload_log::LOGS;
 use crate::workload_page::{LIMIT, clean, covers, label, opened, operable, within};
 use crate::{cluster, probe, workload};
@@ -99,7 +99,6 @@ struct RefusalView {
     reason: &'static str,
     title: String,
     text: String,
-    command: Option<&'static str>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -363,7 +362,6 @@ impl RefusalView {
             reason: refusal.reason(),
             title,
             text,
-            command: (*refusal == Refusal::Outdated).then_some(APPLY),
         }
     }
 }
@@ -528,13 +526,22 @@ impl Shown {
             pod,
         } = read;
         let managers = Managers::new(reading.clone());
-        let (status, events, pods, (owner, unowned), managed) = tokio::join!(
+        let (edits, deletes) = (self.actions.edit.allowed, self.actions.delete.allowed);
+        let (status, events, pods, (owner, unowned), managed, no_edit, no_delete) = tokio::join!(
             status(client, object, pod.as_ref(), now, until),
             events(client, &reading, object, until),
             pods(client, address, object, until),
             owner(client, object, pod.is_some(), until),
             managers.owner(client, object, until),
+            async { edits && withholds(client, UPDATE, address, until).await },
+            async { deletes && withholds(client, probe::DELETE, address, until).await },
         );
+        if no_edit {
+            self.actions.edit.close(withheld(gate.row()));
+        }
+        if no_delete {
+            self.actions.delete.close(withheld(gate.row()));
+        }
         match status {
             Ok(status) => self.status = status,
             Err(error) => self.miss(Part::Status, &error),

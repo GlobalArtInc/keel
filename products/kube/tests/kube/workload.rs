@@ -438,6 +438,37 @@ async fn a_second_action_on_a_workload_waits_for_no_one_and_is_refused_until_the
 }
 
 #[tokio::test]
+async fn a_right_the_cluster_has_not_given_yet_is_told_and_other_refusals_keep_their_words() {
+    let shop = Shop::new(false);
+    let fake = Fake::start(move |seen| {
+        let text = match (seen.method.as_str(), seen.path.as_str()) {
+            ("GET", _) => return shop.answer(seen),
+            (_, path) if path.ends_with("/scale") => "exceeded quota: small",
+            _ => "User \"keel\" cannot patch resource \"deployments\" in API group \"apps\"",
+        };
+        Answer::Json(403, json!({ "message": text }))
+    });
+    let harness = working(&fake).await;
+    let refusal = "kube.workload.error.refused";
+    for (own, expected) in [(false, refusal), (true, "kube.object.action.waiting")] {
+        execute(
+            &harness,
+            &format!("UPDATE kube_cluster SET own_account = {own}"),
+        )
+        .await;
+        for (function, params, expected) in [
+            (RESTART, json!({ "id": CHECKOUT }), expected),
+            (ROLLBACK, json!({ "id": CHECKOUT, "number": 2 }), expected),
+            (SCALE, json!({ "id": CHECKOUT, "replicas": 5 }), refusal),
+        ] {
+            let key = refused(&harness, function, params).await;
+            assert_eq!(key, expected, "{function} {own}");
+        }
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_pod_that_is_gone_when_it_is_deleted_is_named_and_not_the_workload() {
     let shop = Shop::new(false);
     let fake = Fake::start(move |seen| match seen.method.as_str() {

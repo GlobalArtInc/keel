@@ -8,6 +8,7 @@ use keel_kube_client::yaml::{self, BRACKETS_CAP, DEPTH_CAP, Defect, Flaw, VALUES
 use keel_kube_client::{Client, Error, Kind as WorkloadKind, Object, owners};
 use sha2::{Digest as _, Sha256};
 
+use crate::access::{is_withheld, withheld};
 use crate::api::Clusters;
 use crate::assigned;
 use crate::workload_actions::{self, AGAIN, ANSWER, READ_ONLY, closed};
@@ -153,6 +154,8 @@ pub(crate) trait Target: Send + Sync {
     async fn live(&self, client: &Client) -> Result<Object, Error>;
 
     async fn holds(&self, db: &Db) -> Result<bool>;
+
+    fn withheld(&self) -> Option<KeelError>;
 }
 
 #[async_trait]
@@ -167,6 +170,11 @@ impl Target for Place {
 
     async fn holds(&self, db: &Db) -> Result<bool> {
         self.stands(db).await
+    }
+
+    fn withheld(&self) -> Option<KeelError> {
+        let own = self.cluster.own_account;
+        own.then(|| closed(self, withheld(&self.cluster)))
     }
 }
 
@@ -271,7 +279,11 @@ impl Pen<'_> {
                 Ok(Answered { live, taken })
             }
             Err(error) => {
-                let refusal = workload_refusal::refused(&error, &without_keys(sent));
+                let refusal = self
+                    .place
+                    .withheld()
+                    .filter(|_| is_withheld(&error))
+                    .or_else(|| workload_refusal::refused(&error, &without_keys(sent)));
                 Err(refusal.map_or(Miss::Cluster(error), Miss::Refused))
             }
         }

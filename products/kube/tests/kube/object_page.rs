@@ -5,7 +5,7 @@ use keel::sdk::system::AuditOutcome;
 use keel::types::{ErrorCode, Scope};
 use keel_testkit::{Harness, HttpOptions, PRINCIPAL_HEADER, Who, tokio};
 
-use crate::fake::{Answer, Fake, Seen};
+use crate::fake::{Answer, Fake, REVIEWS, Seen};
 use crate::objects::{list, row, rows, table};
 use crate::support::{PRODUCTION, STAGING, attach, data, execute, journal, seeded};
 
@@ -361,7 +361,7 @@ async fn a_service_a_config_map_and_an_ingress_show_their_own_parts() {
         json!("db.example.com")
     );
     assert_eq!((&away["pods"], &away["unread"]), (&json!([]), &json!([])));
-    assert_eq!(fake.seen().len(), asked + 3, "its pods are not asked for");
+    assert_eq!(fake.seen().len(), asked + 5, "its pods are not asked for");
 
     let map = page(&harness, "config_map/shop/settings").await;
     assert_eq!(
@@ -454,6 +454,40 @@ async fn an_action_that_is_closed_says_why() {
 }
 
 #[tokio::test]
+async fn an_action_the_cluster_does_not_allow_is_closed_and_one_it_did_not_tell_of_is_not() {
+    let harness = seeded().await;
+    let kind = "kube.object.action.kind";
+    let waiting = "kube.object.action.waiting";
+    let foreign = "kube.object.action.foreign";
+    for (own, denied, status, expected) in [
+        (true, "update", 201, json!([null, waiting, null, kind])),
+        (true, "delete", 201, json!([null, null, waiting, kind])),
+        (false, "delete", 201, json!([null, null, foreign, kind])),
+        (true, "nothing", 201, json!([null, null, null, kind])),
+        (true, "delete", 500, json!([null, null, null, kind])),
+    ] {
+        let fake = Fake::start(move |seen| {
+            if seen.path != REVIEWS {
+                return shop(seen);
+            }
+            let asked = &seen.body["spec"]["resourceAttributes"];
+            let is_here = asked["resource"] == "configmaps" && asked["namespace"] == "shop";
+            let allowed = is_here && asked["verb"] != denied;
+            Answer::Json(status, json!({ "status": { "allowed": allowed } }))
+        });
+        attach(&harness, &fake, "work", "null").await;
+        execute(
+            &harness,
+            &format!("UPDATE kube_cluster SET own_account = {own}"),
+        )
+        .await;
+        let map = page(&harness, "config_map/shop/settings").await;
+        assert_eq!(json!(reasons(&map)), expected, "{own} {denied} {status}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn the_page_tells_the_manager_that_the_deletion_will_find() {
     let application = json!({
         "metadata": { "name": "web", "namespace": "argocd" },
@@ -510,7 +544,9 @@ async fn the_page_tells_the_manager_that_the_deletion_will_find() {
         let ids = json!({ "ids": [map["id"]] });
         let reply = harness.call(Who::Admin, DELETE, ids).await;
         assert_eq!(data(&reply)["results"][0]["error"], json!(error));
-        assert!(fake.seen().iter().all(|seen| seen.method == "GET"));
+        let mut sent = fake.seen();
+        sent.retain(|seen| seen.method != "GET" && seen.path != REVIEWS);
+        assert!(sent.is_empty(), "{sent:?}");
     }
     harness.finish().await;
 }
@@ -539,7 +575,7 @@ async fn an_object_that_is_not_shown_says_why_and_a_secret_is_not_asked_for() {
     let absent = page(&harness, "pod/shop/gone").await;
     assert_eq!(
         absent["refusal"],
-        json!({ "reason": "absent", "title": "There is no such object", "command": null,
+        json!({ "reason": "absent", "title": "There is no such object",
                 "text": "The cluster has no object with this address. It may have been deleted meanwhile" })
     );
     assert_eq!(
@@ -555,14 +591,9 @@ async fn an_object_that_is_not_shown_says_why_and_a_secret_is_not_asked_for() {
     attach(&harness, &closed, "view", "null").await;
     let foreign = page(&harness, "ingress/shop/web").await;
     assert_eq!(foreign["refusal"]["reason"], json!("foreign"));
-    assert_eq!(foreign["refusal"]["command"], Value::Null);
     execute(&harness, "UPDATE kube_cluster SET own_account = true").await;
     let outdated = page(&harness, "ingress/shop/web").await;
     assert_eq!(outdated["refusal"]["reason"], json!("outdated"));
-    assert_eq!(
-        outdated["refusal"]["command"],
-        json!("kubectl apply -f keel-access.yaml")
-    );
 
     let torn = Fake::start(|_| Answer::Torn);
     attach(&harness, &torn, "view", "null").await;

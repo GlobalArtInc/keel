@@ -6,7 +6,9 @@ use keel::sdk::serde::Deserializer;
 use keel::sdk::serde_json;
 use keel::sdk::system::SecretCipher;
 use keel_kube_client::account;
-use keel_kube_client::{Authority, Client, Credential, Namespace, Scope, SecretBytes, SecretText};
+use keel_kube_client::{
+    Authority, Client, Credential, Error, Namespace, Scope, SecretBytes, SecretText,
+};
 
 use crate::address::{self, Address, Fault};
 use crate::cluster;
@@ -14,6 +16,8 @@ use crate::cluster;
 const TOKEN: &str = "token";
 const CERTIFICATE: &str = "certificate";
 const ERROR_CREDENTIAL: &str = "kube.cluster.error.credential";
+const WAITING: &str = "kube.object.action.waiting";
+const FOREIGN: &str = "kube.object.action.foreign";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
@@ -243,6 +247,17 @@ impl Granted {
     }
 }
 
+pub(crate) fn withheld(row: &cluster::Model) -> &'static str {
+    if row.own_account { WAITING } else { FOREIGN }
+}
+
+pub(crate) fn is_withheld(error: &Error) -> bool {
+    match error {
+        Error::Forbidden { verb, text, .. } => text.contains(&format!("cannot {verb} resource")),
+        _ => false,
+    }
+}
+
 fn named(listed: &Value) -> Option<BTreeSet<Namespace>> {
     let names: Option<BTreeSet<Namespace>> = listed
         .as_array()?
@@ -328,6 +343,35 @@ mod tests {
             let error = KeelError::from(refused);
             assert!(!format!("{refused} {refused:?} {error} {error:?}").contains(SECRET));
         }
+    }
+
+    #[test]
+    fn only_a_refusal_for_a_missing_right_is_told_as_one() {
+        let forbidden = |text: &str| Error::Forbidden {
+            verb: "patch",
+            resource: "deployments/scale.apps".to_owned(),
+            namespace: Some("shop".to_owned()),
+            text: text.to_owned(),
+        };
+        let missing = r#"deployments.apps "web" is forbidden: User "keel" cannot patch resource "deployments/scale" in API group "apps" in the namespace "shop""#;
+        let unsent = Error::Unsent(Box::new(forbidden(missing)));
+        for (error, expected) in [
+            (forbidden(missing), true),
+            (forbidden("exceeded quota: small"), false),
+            (
+                forbidden("User \"keel\" cannot get resource \"pods\""),
+                false,
+            ),
+            (unsent, false),
+            (Error::Timeout { sent: true }, false),
+        ] {
+            assert_eq!(is_withheld(&error), expected, "{error:?}");
+        }
+        let own = cluster::Model {
+            own_account: true,
+            ..row(None)
+        };
+        assert_eq!([withheld(&own), withheld(&row(None))], [WAITING, FOREIGN]);
     }
 
     #[test]

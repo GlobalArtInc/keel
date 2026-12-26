@@ -12,6 +12,9 @@ const MANIFEST: &str = "kube.cluster.manifest";
 const EDIT: &str = "kube.cluster.edit";
 const GROUPS: &str = "/apis";
 const APPLY: &str = "kubectl apply -f keel-access.yaml";
+const CLEANUP: &str = "kubectl delete clusterrolebindings.rbac.authorization.k8s.io,\
+rolebindings.rbac.authorization.k8s.io,clusterroles.rbac.authorization.k8s.io,\
+roles.rbac.authorization.k8s.io --all-namespaces -l app.kubernetes.io/managed-by=keelkube";
 const CUSTOM_RULE: &str = "- apiGroups:
   - example.com
   resources:
@@ -149,6 +152,7 @@ async fn a_cluster_that_does_not_name_its_kinds_still_gives_the_command() {
         "own": true,
         "manifest": bare,
         "applyCommand": APPLY,
+        "cleanupCommand": CLEANUP,
         "customKnown": false,
     });
     for (name, fake) in [
@@ -176,7 +180,7 @@ async fn an_account_that_is_not_of_keel_gets_no_command_and_an_unknown_cluster_i
     assert_eq!(
         rights(&harness).await,
         json!({ "name": "production", "own": false, "manifest": null, "applyCommand": null,
-                "customKnown": false })
+                "cleanupCommand": null, "customKnown": false })
     );
     assert!(fake.seen().is_empty());
 

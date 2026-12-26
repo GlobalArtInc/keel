@@ -55,6 +55,13 @@ impl AddressKind {
         })
     }
 
+    pub(crate) fn resource(&self) -> (&str, &str) {
+        match self {
+            Self::Known(entry) => (entry.group, entry.plural),
+            Self::Custom { group, plural } => (group.as_str(), plural.as_str()),
+        }
+    }
+
     fn is_secret(&self) -> bool {
         matches!(self, Self::Known(entry) if entry.id == SECRET)
     }

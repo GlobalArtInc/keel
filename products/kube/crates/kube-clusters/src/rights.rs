@@ -33,6 +33,7 @@ struct Shown {
     own: bool,
     manifest: Option<String>,
     apply_command: Option<String>,
+    cleanup_command: Option<String>,
     custom_known: bool,
 }
 
@@ -135,6 +136,7 @@ fn rights() -> FunctionDef {
                     own: false,
                     manifest: None,
                     apply_command: None,
+                    cleanup_command: None,
                     custom_known: false,
                 });
             }
@@ -146,6 +148,7 @@ fn rights() -> FunctionDef {
                 own: true,
                 manifest: Some(drawn.manifest),
                 apply_command: Some(APPLY.to_owned()),
+                cleanup_command: Some(account::cleanup()),
                 custom_known: drawn.custom_known,
             })
         })

@@ -1,5 +1,6 @@
 use keel::prelude::*;
-use keel_kube_client::Shape;
+use keel_kube_client::catalog::KINDS;
+use keel_kube_client::{Kind as WorkloadKind, Shape};
 
 use crate::object_list::{self, Own, Reader, Reads};
 use crate::pod_list::{self, Pods};
@@ -101,6 +102,15 @@ impl Section {
     }
 }
 
+pub(crate) fn resources() -> Vec<(&'static str, &'static str)> {
+    let has_a_section = |id: &str| SECTIONS.iter().any(|section| section.kinds.contains(&id));
+    KINDS
+        .iter()
+        .filter(|entry| has_a_section(entry.id) || WorkloadKind::parse(entry.kind).is_some())
+        .map(|entry| (entry.group, entry.plural))
+        .collect()
+}
+
 pub(crate) fn register(r: &mut Registrar, reader: &Reader) {
     for (path, label, icon, order) in BRANCHES {
         r.section(MenuSection::new(path, label, icon).order(order));
@@ -150,6 +160,28 @@ mod tests {
                 let entry = catalog::by_id(kind).expect("a kind of the catalogue");
                 assert_ne!(entry.id, "secret");
             }
+        }
+    }
+
+    #[test]
+    fn what_the_account_should_see_is_every_workload_and_section_and_lies_in_a_namespace() {
+        let resources = resources();
+        for resource in [
+            ("", "pods"),
+            ("", "configmaps"),
+            ("", "services"),
+            ("networking.k8s.io", "ingresses"),
+            ("apps", "deployments"),
+            ("batch", "cronjobs"),
+        ] {
+            assert!(resources.contains(&resource), "{resource:?}");
+        }
+        for (group, plural) in resources {
+            let entry = KINDS
+                .iter()
+                .find(|entry| (entry.group, entry.plural) == (group, plural))
+                .expect("a kind of the catalogue");
+            assert!(entry.namespaced && entry.id != "secret", "{entry:?}");
         }
     }
 }

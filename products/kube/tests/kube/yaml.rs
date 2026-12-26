@@ -7,7 +7,7 @@ use keel::types::{CallError, Scope};
 use keel_testkit::{Harness, Reply, Who, tokio};
 
 use crate::fake::{Answer, Fake, Seen};
-use crate::support::{attach, data, journal, seeded};
+use crate::support::{attach, data, execute, journal, seeded};
 
 const YAML: &str = "kube.workload.yaml";
 const CHECK: &str = "kube.workload.yaml.check";
@@ -466,6 +466,11 @@ async fn a_refusal_of_the_cluster_names_the_field_and_not_the_value() {
     assert_eq!(error.key, "kube.workload.error.yaml_right");
     assert_eq!(error.params["verb"], json!("update"));
     assert_eq!(error.params["namespace"], json!("shop"));
+    execute(&harness, "UPDATE kube_cluster SET own_account = true").await;
+    for function in [CHECK, APPLY] {
+        let reply = asked(&harness, function, &version, &text).await;
+        assert_eq!(key(&reply), "kube.object.action.waiting", "{function}");
+    }
 
     let quota = "deployments.apps is forbidden: exceeded quota: small";
     let fake = refusing(403, json!({ "message": quota }));

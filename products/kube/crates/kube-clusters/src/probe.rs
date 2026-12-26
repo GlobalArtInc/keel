@@ -12,12 +12,22 @@ use keel_kube_client::{
 use crate::access::{Granted, Rights};
 use crate::address::{self, Address, Fault};
 use crate::given::{Fields, Place, SERVER};
+use crate::kinds;
+use crate::object_place::ObjectAddress;
 
 pub(crate) const PROOF: Duration = Duration::from_secs(4);
 const LIMIT: Duration = Duration::from_secs(20);
 const SUFFIX_MAX: usize = 32;
-const CHANGE: [&str; 2] = ["patch", "update"];
+const PLACES_CAP: usize = 20;
+const QUESTIONS_CAP: usize = 200;
+pub(crate) const UPDATE: &str = "update";
+pub(crate) const DELETE: &str = "delete";
+const CHANGE: [&str; 2] = ["patch", UPDATE];
 const LOOK: [&str; 2] = ["get", "list"];
+const LIST: [&str; 1] = ["list"];
+const ANY: [&str; 1] = ["*"];
+const EVERYTHING: [(&str, &str); 1] = [("*", "*")];
+const SECRETS: [(&str, &str); 1] = [("", "secrets")];
 const WORKLOADS: [(&str, &str); 1] = [("apps", "deployments")];
 const SETTINGS: [(&str, &str); 3] = [
     ("", "configmaps"),
@@ -104,6 +114,14 @@ pub(crate) struct Found {
 pub(crate) struct Proof {
     pub place: String,
     pub version: String,
+}
+
+pub(crate) type Judged = Option<Result<bool, Error>>;
+
+pub(crate) struct Held {
+    pub see: Judged,
+    pub change: Judged,
+    pub secrets: Judged,
 }
 
 impl CheckRow {
@@ -344,7 +362,7 @@ fn places(scope: &Scope) -> Vec<Option<&Namespace>> {
 
 async fn allowed(
     client: &Client,
-    verbs: [&str; 2],
+    verbs: &[&str],
     resources: &[(&str, &str)],
     places: &[Option<&Namespace>],
     until: Instant,
@@ -368,6 +386,33 @@ async fn allowed(
         .collect())
 }
 
+async fn changeable(
+    client: &Client,
+    places: &[Option<&Namespace>],
+    until: Instant,
+) -> Vec<Result<bool, Error>> {
+    let workloads = match allowed(client, &CHANGE, &WORKLOADS, places, until).await {
+        Ok(workloads) => workloads,
+        Err(error) => return places.iter().map(|_| Err(error.clone())).collect(),
+    };
+    let open: Vec<Option<&Namespace>> = places
+        .iter()
+        .zip(&workloads)
+        .filter_map(|(place, workloads)| workloads.then_some(*place))
+        .collect();
+    let mut settings = allowed(client, &CHANGE, &SETTINGS, &open, until)
+        .await
+        .map(Vec::into_iter);
+    workloads
+        .into_iter()
+        .map(|workloads| match &mut settings {
+            _ if !workloads => Ok(false),
+            Ok(settings) => Ok(settings.next().unwrap_or(false)),
+            Err(error) => Err(error.clone()),
+        })
+        .collect()
+}
+
 async fn changes(client: &Client, granted: &Granted, until: Instant) -> Vec<CheckRow> {
     let places = places(&granted.scope);
     if granted.rights == Rights::View {
@@ -376,37 +421,11 @@ async fn changes(client: &Client, granted: &Granted, until: Instant) -> Vec<Chec
             .map(|place| CheckRow::new(Subject::Change, Verdict::AsChosen).within(place))
             .collect();
     }
-    let row = |place: Option<&Namespace>, answer: Result<bool, Error>| {
-        CheckRow::judged(Subject::Change, &answer, RIGHT).within(place)
-    };
-    let workloads = match allowed(client, CHANGE, &WORKLOADS, &places, until).await {
-        Ok(workloads) => workloads,
-        Err(error) => {
-            return places
-                .into_iter()
-                .map(|place| row(place, Err(error.clone())))
-                .collect();
-        }
-    };
-    let open: Vec<Option<&Namespace>> = places
-        .iter()
-        .zip(&workloads)
-        .filter_map(|(place, workloads)| workloads.then_some(*place))
-        .collect();
-    let mut settings = allowed(client, CHANGE, &SETTINGS, &open, until)
-        .await
-        .map(Vec::into_iter);
+    let answers = changeable(client, &places, until).await;
     places
         .into_iter()
-        .zip(workloads)
-        .map(|(place, workloads)| {
-            let answer = match &mut settings {
-                _ if !workloads => Ok(false),
-                Ok(settings) => Ok(settings.next().unwrap_or(false)),
-                Err(error) => Err(error.clone()),
-            };
-            row(place, answer)
-        })
+        .zip(&answers)
+        .map(|(place, answer)| CheckRow::judged(Subject::Change, answer, RIGHT).within(place))
         .collect()
 }
 
@@ -415,10 +434,116 @@ async fn secrets(client: &Client, granted: &Granted, until: Instant) -> CheckRow
         return CheckRow::new(Subject::Secrets, Verdict::AsChosen);
     }
     let places = places(&granted.scope);
-    let answer = allowed(client, LOOK, &[("", "secrets")], &places, until)
+    let answer = allowed(client, &LOOK, &SECRETS, &places, until)
         .await
         .map(|answers| answers.iter().all(|allowed| *allowed));
     CheckRow::judged(Subject::Secrets, &answer, RIGHT)
+}
+
+fn fitting(places: usize, rights: [usize; 3]) -> [bool; 3] {
+    let mut left = if places > PLACES_CAP {
+        0
+    } else {
+        QUESTIONS_CAP
+    };
+    rights.map(|each| {
+        let questions = each * places;
+        let fits = (1..=left).contains(&questions);
+        if fits {
+            left -= questions;
+        }
+        fits
+    })
+}
+
+async fn change(
+    client: &Client,
+    rights: Rights,
+    places: &[Option<&Namespace>],
+    until: Instant,
+) -> Result<Vec<bool>, Error> {
+    match rights {
+        Rights::View => allowed(client, &CHANGE, &WORKLOADS, places, until).await,
+        Rights::Work => changeable(client, places, until)
+            .await
+            .into_iter()
+            .collect(),
+        Rights::Full => allowed(client, &ANY, &EVERYTHING, places, until).await,
+    }
+}
+
+async fn asked(
+    fits: bool,
+    is_chosen: bool,
+    answers: impl Future<Output = Result<Vec<bool>, Error>>,
+) -> Judged {
+    if !fits {
+        return None;
+    }
+    Some(answers.await.map(|answers| {
+        if is_chosen {
+            !answers.contains(&false)
+        } else {
+            answers.contains(&true)
+        }
+    }))
+}
+
+pub(crate) async fn held(client: &Client, granted: &Granted, until: Instant) -> Held {
+    let places = places(&granted.scope);
+    let kinds = kinds::resources();
+    let of_change = match granted.rights {
+        Rights::View => CHANGE.len() * WORKLOADS.len(),
+        Rights::Work => CHANGE.len() * (WORKLOADS.len() + SETTINGS.len()),
+        Rights::Full => ANY.len() * EVERYTHING.len(),
+    };
+    let of_secrets = LOOK.len() * SECRETS.len();
+    let of_kinds = LIST.len() * kinds.len();
+    let [may_change, may_open, may_see] = fitting(places.len(), [of_change, of_secrets, of_kinds]);
+    let (see, change, secrets) = tokio::join!(
+        asked(
+            may_see,
+            true,
+            allowed(client, &LIST, &kinds, &places, until)
+        ),
+        asked(
+            may_change,
+            granted.rights != Rights::View,
+            change(client, granted.rights, &places, until)
+        ),
+        asked(
+            may_open,
+            granted.secrets,
+            allowed(client, &LOOK, &SECRETS, &places, until)
+        ),
+    );
+    Held {
+        see,
+        change,
+        secrets,
+    }
+}
+
+pub(crate) async fn withholds(
+    client: &Client,
+    verb: &str,
+    address: &ObjectAddress,
+    until: Instant,
+) -> bool {
+    let (resource, place) = (address.kind.resource(), address.namespace.as_ref());
+    match allowed(client, &[verb], &[resource], &[place], until).await {
+        Ok(answers) => answers.contains(&false),
+        Err(error) => {
+            tracing::warn!(
+                cluster = %address.cluster,
+                verb,
+                kind = %address.kind,
+                reason = reason(&error),
+                "the cluster did not say whether the account may do this"
+            );
+            false
+        }
+    }
 }
 
 async fn metrics(client: &Client, until: Instant) -> CheckRow {
@@ -485,6 +610,46 @@ fn known<T>(what: &str, read: Result<T, Error>) -> Option<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_right_that_does_not_fit_the_limit_of_questions_is_not_asked() {
+        for (places, expected) in [
+            (0, [false, false, false]),
+            (1, [true, true, true]),
+            (10, [true, true, true]),
+            (11, [true, true, false]),
+            (20, [true, true, false]),
+            (21, [false, false, false]),
+        ] {
+            assert_eq!(fitting(places, [8, 2, 9]), expected, "{places}");
+        }
+        assert_eq!(fitting(20, [11, 2, 9]), [false, true, false]);
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio")]
+    async fn a_chosen_right_holds_everywhere_and_a_former_one_anywhere() {
+        let refused = Error::Timeout { sent: true };
+        for (answers, is_chosen, expected) in [
+            (vec![true, true], true, true),
+            (vec![true, false], true, false),
+            (vec![true, false], false, true),
+            (vec![false, false], false, false),
+        ] {
+            let judged = asked(true, is_chosen, async { Ok(answers) }).await;
+            assert_eq!(judged, Some(Ok(expected)));
+        }
+        for is_chosen in [true, false] {
+            let failed = async { Err(refused.clone()) };
+            assert_eq!(
+                asked(true, is_chosen, failed).await,
+                Some(Err(refused.clone()))
+            );
+            assert_eq!(
+                asked(false, is_chosen, async { Ok(vec![true]) }).await,
+                None
+            );
+        }
+    }
 
     #[test]
     fn only_a_version_is_taken_for_the_version_of_a_cluster() {

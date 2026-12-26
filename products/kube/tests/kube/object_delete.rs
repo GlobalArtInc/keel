@@ -3,9 +3,9 @@ use keel::sdk::system::{AuditEvent, AuditOutcome};
 use keel::types::{ErrorCode, Scope};
 use keel_testkit::{Harness, Who, tokio};
 
-use crate::fake::{Answer, Fake, Seen};
+use crate::fake::{Answer, Fake, REVIEWS, Seen, reviewed};
 use crate::object_yaml::{address, announced, holding, key, refusal, writes};
-use crate::support::{PRODUCTION, attach, data, journal, seeded};
+use crate::support::{PRODUCTION, attach, data, execute, journal, seeded};
 
 const DELETE: &str = "kube.object.delete";
 const PREVIEW: &str = "kube.object.delete.preview";
@@ -318,6 +318,57 @@ async fn what_may_not_be_deleted_is_refused_before_the_cluster_is_asked() {
         let known = harness.registry().function(function).expect("a function");
         let permission = known.def().access().permission.as_deref();
         assert_eq!(permission, Some("kube.object.delete"), "{function}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_right_to_delete_the_cluster_does_not_give_is_told_before_the_confirmation() {
+    let objects = [
+        made("config_map", "one", json!({})),
+        made("config_map", "two", json!({})),
+        made("ingress", "four", json!({})),
+    ];
+    let fake = cluster(&objects, |seen| {
+        let asked = &seen.body["spec"]["resourceAttributes"];
+        if seen.path == REVIEWS {
+            let is_delete = asked["verb"] == "delete" && asked["namespace"] == "shop";
+            return Some(reviewed(is_delete && asked["resource"] == "configmaps"));
+        }
+        let text = "User \"keel\" cannot delete resource \"ingresses\" in API group";
+        (seen.method == "DELETE").then(|| Answer::Json(403, json!({ "message": text })))
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "work", HERE).await;
+    let ids = [
+        row("config_map", "one"),
+        row("config_map", "two"),
+        row("ingress", "four"),
+    ];
+    let preview = async |ids: &[String]| {
+        let params = json!({ "ids": ids });
+        harness.call(Who::Admin, PREVIEW, params).await
+    };
+    let shown = preview(&ids[..2]).await;
+    assert_eq!(data(&shown)["title"], json!("Delete 2 objects?"));
+    let reviews = fake
+        .seen()
+        .iter()
+        .filter(|seen| seen.path == REVIEWS)
+        .count();
+    assert_eq!(reviews, 1, "one kind in one namespace is asked once");
+    for (own, expected) in [
+        (false, "kube.object.action.foreign"),
+        (true, "kube.object.action.waiting"),
+    ] {
+        execute(
+            &harness,
+            &format!("UPDATE kube_cluster SET own_account = {own}"),
+        )
+        .await;
+        assert_eq!(key(&preview(&ids).await), expected);
+        let answer = swept(&harness, &ids[2..], true).await;
+        assert_eq!(fates(&answer), [("refused", expected)]);
     }
     harness.finish().await;
 }

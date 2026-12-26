@@ -10,12 +10,13 @@ use keel::sdk::tokio::time::{Instant, timeout};
 use keel_kube_client::ownership::Owner;
 use keel_kube_client::{Client, Error, Namespace, Object, ObjectKind, Outcome, Scope};
 
-use crate::access::Granted;
+use crate::access::{Granted, is_withheld, withheld};
 use crate::cluster;
 use crate::managers::Managers;
 use crate::object_facts::{CONFIG_MAP, INGRESS, POD, SERVICE};
 use crate::object_page::{known, object};
 use crate::object_place::{AddressKind, Gate, ObjectAddress, ObjectRow};
+use crate::probe::{self, withholds};
 use crate::snapshot::same;
 use crate::workload_actions::{self, ANSWER, Actor, ERROR_KIND, Lane, Lanes, barred, manager};
 use crate::workload_page::{self, LIMIT, label, opened, operable, within};
@@ -93,6 +94,13 @@ impl Seat {
         kinds.contains(&known(&self.address))
     }
 
+    fn refusal(&self) -> KeelError {
+        let row = self.gate.row();
+        let namespace = self.address.namespace.as_ref();
+        let namespace = namespace.map_or("", Namespace::as_str);
+        barred(&row.name, namespace, withheld(row))
+    }
+
     pub(crate) fn named(&self) -> Map<String, Value> {
         let (row, address) = (self.gate.row(), &self.address);
         [
@@ -125,6 +133,10 @@ impl Target for Seat {
     async fn holds(&self, db: &Db) -> Result<bool> {
         let now = cluster::Entity::find_by_id(self.cluster()).one(db).await?;
         Ok(now.is_some_and(|now| same(self.gate.row(), &now)))
+    }
+
+    fn withheld(&self) -> Option<KeelError> {
+        Some(self.refusal())
     }
 }
 
@@ -294,7 +306,7 @@ impl Kept {
         }
     }
 
-    fn refused(actor: &Actor, error: &Error) -> Self {
+    fn refused(actor: &Actor, seat: &Seat, error: &Error) -> Self {
         let fate = match (error.outcome(), error.cause()) {
             (Outcome::NotSent, _) => return Self::unread(actor, error),
             (Outcome::Lost, _) => Fate::Lost,
@@ -306,7 +318,11 @@ impl Kept {
         };
         Self {
             fate,
-            error: actor.failed(error, ERROR_GONE),
+            error: if is_withheld(error) {
+                seat.refusal()
+            } else {
+                actor.failed(error, ERROR_GONE)
+            },
         }
     }
 }
@@ -375,6 +391,31 @@ async fn sites(actor: &Actor, asked: &[Asked]) -> Result<Vec<Arc<Site>>> {
         sites.push(site);
     }
     Ok(sites)
+}
+
+async fn permitted(steps: &[(&Asked, Arc<Site>)], until: Instant) -> Result<()> {
+    let mut met = BTreeSet::new();
+    let mut places = Vec::new();
+    for (asked, site) in steps {
+        let seat = &asked.seat;
+        let ObjectAddress {
+            kind, namespace, ..
+        } = &seat.address;
+        if met.insert((seat.cluster(), kind.resource(), namespace)) {
+            places.push((seat, site));
+        }
+    }
+    for part in places.chunks(AT_ONCE) {
+        let mut going = Vec::with_capacity(part.len());
+        for (seat, site) in part {
+            going.push(withholds(&site.client, probe::DELETE, &seat.address, until));
+        }
+        let answers = join_all(going).await;
+        if let Some(((seat, _), _)) = part.iter().zip(answers).find(|(_, no)| *no) {
+            return Err(seat.refusal());
+        }
+    }
+    Ok(())
 }
 
 async fn looked(actor: &Actor, asked: &Asked, site: &Site, until: Instant) -> Result<Found, Kept> {
@@ -477,7 +518,7 @@ impl Sweep {
         timeout(ANSWER, sent)
             .await
             .unwrap_or(Err(Error::Timeout { sent: true }))
-            .map_err(|error| Kept::refused(actor, &error))
+            .map_err(|error| Kept::refused(actor, &asked.seat, &error))
     }
 
     fn tell(
@@ -582,14 +623,18 @@ fn preview(lanes: &Arc<Lanes>) -> FunctionDef {
                 let sites = sites(&actor, &asked).await?;
                 let until = Instant::now() + LIMIT;
                 let steps: Vec<(&Asked, Arc<Site>)> = asked.iter().zip(sites).collect();
-                let mut found = Vec::with_capacity(steps.len());
-                for part in steps.chunks(AT_ONCE) {
-                    let mut going = Vec::with_capacity(part.len());
-                    for (asked, site) in part {
-                        going.push(looked(&actor, asked, site, until));
+                let looking = async {
+                    let mut found = Vec::with_capacity(steps.len());
+                    for part in steps.chunks(AT_ONCE) {
+                        let mut going = Vec::with_capacity(part.len());
+                        for (asked, site) in part {
+                            going.push(looked(&actor, asked, site, until));
+                        }
+                        found.extend(join_all(going).await);
                     }
-                    found.extend(join_all(going).await);
-                }
+                    Ok::<_, KeelError>(found)
+                };
+                let (found, ()) = tokio::try_join!(looking, permitted(&steps, until))?;
                 Ok(previewed(&actor, &asked, &found))
             }
         })

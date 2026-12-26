@@ -142,16 +142,18 @@ names of the roles are the same, and applying it over the earlier one gives the 
 
 **The rights of a connected cluster.** `kube.cluster.rights` gives the name of a cluster that is
 already connected, the manifest of today for it, with the stored level, namespaces and switch, and
-the command that applies it: the account and the token stay. For an account that came from a
-kubeconfig file `own` is false, there is no manifest and the cluster is not asked. The custom kinds
-are asked from the cluster at that moment, for at most 4 seconds together with opening the
-connection. `customKnown` is false when the cluster does not answer or refuses, answers with the
-bare list of its groups, or has a silent group outside the catalog. The manifest then names no
-custom kinds at all and is given all the same, because it is needed most when a right is missing.
-Applying it takes away the rights on custom kinds given earlier, so the screen has to say so. With
-`full` in the whole cluster the manifest does not depend on the custom kinds, so the cluster is not
-asked and `customKnown` is true. `kube.cluster.edit` answers with the same manifest and the same
-`customKnown` when the rights of an account of Keel change.
+the command that applies it: the account and the token stay. `cleanupCommand` removes the roles and
+bindings given earlier; it runs before the manifest and is needed only when the access was narrowed.
+For an account that came from a kubeconfig file `own` is false, there is no manifest and no command,
+and the cluster is not asked. The custom kinds are asked from the cluster at that moment, for at
+most 4 seconds together with opening the connection. `customKnown` is false when the cluster does
+not answer or refuses, answers with the bare list of its groups, or has a silent group outside the
+catalog. The manifest then names no custom kinds at all and is given all the same, because it is
+needed most when a right is missing. Applying it takes away the rights on custom kinds given
+earlier, so the screen has to say so. With `full` in the whole cluster the manifest does not depend
+on the custom kinds, so the cluster is not asked and `customKnown` is true. `kube.cluster.edit`
+answers with the same manifest and the same `customKnown` when the rights of an account of Keel
+change.
 
 The version of a manifest is not stored: it would say what Keel showed and not what was applied, and
 a kubeconfig file has none. An older account is recognised by the refusal of the cluster.
@@ -220,6 +222,18 @@ Every poll adds its share of CPU and memory to the mean of its five minutes, in 
 stores the rest. The history is kept for 31 days. `kube.cluster.load` answers it for an hour, a day,
 a week or 30 days as at most 120 means; a time without samples is an empty point, not a zero.
 
+**What was chosen is not what the cluster has granted.** `account` of the cluster page has both: the
+stored level and, in `granted`, what the cluster allows now, asked with `SelfSubjectAccessReview` at
+once with the other parts. `see` asks to `list` the kinds that have a section and the workloads,
+`change` asks what the check of section 3 asks and at `full` for `*` on `*`, `secrets` to `get` and
+`list` Secrets. Each is asked whatever was chosen, because applying a manifest does not take back
+what an earlier one gave. The place is the whole cluster or every chosen namespace. A chosen right
+is `true` only when every place has it; one that was not chosen is `true` when any place still has
+it. `null` means that it was not asked or not answered, never yes or no, and `unread` then names
+`rights`. With more than 20 namespaces nothing is asked, and one page asks at most 200 questions:
+`change` comes first, then `secrets`, then `see`, and what does not fit is `null`. Former rights in
+a namespace that is no longer chosen are not looked for.
+
 **Lists of other kinds** are read as the table the cluster itself makes, with the metadata of each
 object and nothing else of it. Cells are found by the name of their column. Pages hold 500 objects; a
 page that is too large is asked for again by 50. The reader names the most rows it takes, and the
@@ -287,21 +301,26 @@ that names no group or `uid` is kept, and so is one with the name in place of th
 write it.
 
 `kube.object.get` is the page of one object. When the gate or the cluster refuses, the answer is
-still a page: the name, the cluster and `refusal`, the rest empty; `outdated` brings the command
-that repairs it. The object is read first, then its events, its manager (section 7), the pods of a
-`Service` and the owner of a pod, at once and within the same 15 seconds. The state of a pod is
-asked for as a table of one row and read by the rule of the list, so the two never differ; the page
-adds the reason, such as no room on the nodes. A part that is refused is named in `denied`, one that
-failed in `unread`, and neither hides the rest. A `ConfigMap` shows its keys with their sizes and
-never a value; an `Ingress` names the Secret of its certificate and does not read it. The events of
-a static pod carry the `kubernetes.io/config.mirror` mark in the place of the `uid`. The owner opens
-the page of the workload when the panel has a row of it.
+still a page: the name, the cluster and `refusal`, the rest empty. The object is read first, then
+its events, its manager (section 7), the pods of a `Service` and the owner of a pod, at once and
+within the same 15 seconds. The state of a pod is asked for as a table of one row and read by the
+rule of the list, so the two never differ; the page adds the reason, such as no room on the nodes. A
+part that is refused is named in `denied`, one that failed in `unread`, and neither hides the rest.
+A `ConfigMap` shows its keys with their sizes and never a value; an `Ingress` names the Secret of
+its certificate and does not read it. The events of a static pod carry the
+`kubernetes.io/config.mirror` mark in the place of the `uid`. The owner opens the page of the
+workload when the panel has a row of it.
 
 `actions` of that page says of YAML, editing, deletion and the log whether they are open to this
 person here, and otherwise why: the kind, the rights of the connection, the namespace, the rights of
-the person, a manager that could not be told, or an object without the `uid` a deletion needs.
-Editing and deletion decide by the same rules (`operable` in `workload_page.rs` and `managers.rs`)
-and check all of it again.
+the person, a right the cluster does not give the account, a manager that could not be told, or an
+object without the `uid` a deletion needs. The cluster is asked about `update` and `delete` of this
+kind in this namespace, with the other parts of the page, and only when the action is open
+otherwise. A refusal closes it: `kube.object.action.waiting` for the account of Keel, whose manifest
+is still to be applied, and `kube.object.action.foreign` for one from a kubeconfig file. Without an
+answer the action stays open and the request itself decides. YAML stays readable, because the object
+was read. Editing and deletion decide by the same rules (`operable` in `workload_page.rs` and
+`managers.rs`) and check all of it again.
 
 `kube.pod.log` is the log of a pod by its address. Without `container` it takes the first main one,
 and a container the pod does not have is refused before the log is asked for. It shares
@@ -350,9 +369,17 @@ lists and pages have the action. A row without an address cannot be chosen. Each
 stays. Every object has an answer of its own: `deleted`, `gone`, `replaced`, `managed` (nobody
 agreed), `refused` (by the cluster), `unsent` or `lost`; `lost` means the answer did not come and
 the object may be deleted. A row of the wrong kind, a missing right or a silent cluster refuses the
-whole call before the first `DELETE`. `kube.object.delete.preview` fills the confirmation. Two calls
-of `kube.object.*` never write one object at once. The audit holds the address, the action and the
-paths of the changed fields, never the text or a value.
+whole call before the first `DELETE`. `kube.object.delete.preview` fills the confirmation. It asks
+the cluster once about `delete` for each kind and namespace among the rows and refuses with the
+words of the page when the account has no right to one of them. Two calls of `kube.object.*` never
+write one object at once. The audit holds the address, the action and the paths of the changed
+fields, never the text or a value.
+
+The actions themselves do not ask about the rights again. When the cluster refuses a request because
+the account has no right to it (`cannot <verb> resource`), the answer has the same words,
+`kube.object.action.waiting` or `kube.object.action.foreign`; for a workload only
+`kube.object.action.waiting`, with an account of Keel. A `403` of a quota or of an admission webhook
+keeps the words of the cluster.
 
 ## 7. Flux and Argo CD
 

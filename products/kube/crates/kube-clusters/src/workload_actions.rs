@@ -14,12 +14,13 @@ use keel_kube_client::ownership::{Owner, Tool};
 use keel_kube_client::status;
 use keel_kube_client::{Client, Error, Kind as WorkloadKind, Name, Outcome, Scope, Workload};
 
+use crate::access::is_withheld;
 use crate::api::Clusters;
 use crate::managers::owned;
 use crate::snapshots::Sheets;
 use crate::workload;
 use crate::workload_page::{self, ERROR_GONE, LIMIT, Place, clean, label, opened, within};
-use crate::workload_yaml::{self, Draft, Edit, Pen};
+use crate::workload_yaml::{self, Draft, Edit, Pen, Target};
 
 pub(crate) const RESTART: &str = "kube.workload.restart";
 pub(crate) const SCALE: &str = "kube.workload.scale";
@@ -711,6 +712,9 @@ impl Desk {
     }
 
     fn failed(&self, error: &Error) -> KeelError {
+        if let Some(withheld) = self.place.withheld().filter(|_| is_withheld(error)) {
+            return withheld;
+        }
         let gone = match self.act {
             Act::DeletePod { .. } => ERROR_POD,
             Act::Restart | Act::Scale(_) | Act::Rollback(_) | Act::Yaml(_) => ERROR_GONE,

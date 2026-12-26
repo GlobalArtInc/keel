@@ -8,8 +8,8 @@ use keel::sdk::system::AuditEvent;
 use keel::types::{CallError, Scope};
 use keel_testkit::{Harness, Reply, Who, tokio};
 
-use crate::fake::{Answer, Fake, Seen};
-use crate::support::{PRODUCTION, STAGING, attach, data, journal, seeded};
+use crate::fake::{Answer, Fake, REVIEWS, Seen};
+use crate::support::{PRODUCTION, STAGING, attach, data, execute, journal, seeded};
 
 const YAML: &str = "kube.object.yaml";
 const CHECK: &str = "kube.object.yaml.check";
@@ -133,7 +133,7 @@ pub(crate) fn address(kind: &str, name: &str) -> String {
 pub(crate) fn writes(fake: &Fake) -> Vec<Seen> {
     fake.seen()
         .into_iter()
-        .filter(|seen| seen.method != "GET")
+        .filter(|seen| seen.method != "GET" && seen.path != REVIEWS)
         .collect()
 }
 
@@ -402,6 +402,32 @@ async fn an_object_of_flux_is_written_with_consent_and_no_value_is_told() {
             !told.contains(PASSWORD) && !told.contains("other-words"),
             "{told}"
         );
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_right_to_write_the_cluster_does_not_give_is_told_with_what_to_do_about_it() {
+    let fake = holding(&objects(), |seen, _| {
+        let text = "User \"keel\" cannot update resource \"configmaps\" in API group \"\"";
+        (seen.method == "PUT").then(|| Answer::Json(403, json!({ "message": text })))
+    });
+    let harness = working(&fake).await;
+    let id = address("config_map", "settings");
+    let (text, version) = opened(&harness, &id).await;
+    for (own, expected) in [
+        (false, "kube.object.action.foreign"),
+        (true, "kube.object.action.waiting"),
+    ] {
+        execute(
+            &harness,
+            &format!("UPDATE kube_cluster SET own_account = {own}"),
+        )
+        .await;
+        for function in [CHECK, APPLY] {
+            let reply = asked(&harness, function, &id, &version, &text).await;
+            assert_eq!(key(&reply), expected, "{function}");
+        }
     }
     harness.finish().await;
 }

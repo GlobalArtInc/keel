@@ -1,6 +1,7 @@
 use keel::prelude::*;
 use keel_kube_client::{Error, Field, Object, Outcome};
 
+use crate::access::is_withheld;
 use crate::workload_page::{clean, label};
 use crate::workload_yaml::{ERROR_CHANGED, TEXT};
 
@@ -19,7 +20,6 @@ const WITH_VALUE: [&str; 4] = [
     "Duplicate value",
     "Not found",
 ];
-const NO_RIGHT: &str = "cannot update resource";
 const OPEN_KEYS: [&str; 8] = [
     "apiVersion",
     "kind",
@@ -45,8 +45,8 @@ pub(crate) fn refused(error: &Error, sent: &Object) -> Option<KeelError> {
             verb,
             resource,
             namespace,
-            text,
-        } if text.contains(NO_RIGHT) => Some(
+            ..
+        } if is_withheld(error) => Some(
             KeelError::forbidden(ERROR_RIGHT)
                 .param("verb", *verb)
                 .param("resource", resource.as_str())
