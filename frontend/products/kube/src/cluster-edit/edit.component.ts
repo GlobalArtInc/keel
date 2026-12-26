@@ -40,7 +40,6 @@ import {
   PhxPanelComponent,
   PhxRadioComponent,
   PhxRadioGroupComponent,
-  PhxTagsFieldComponent,
   PhxToastService,
 } from '@globalart/phoenix-ui';
 import { merge } from 'rxjs';
@@ -73,6 +72,9 @@ import { KubeManifestComponent } from '../cluster-connect/manifest.component';
 import { KubeSecretComponent } from '../cluster-connect/secret.component';
 import { CLUSTER_EDIT, CLUSTER_OVERVIEW } from '../cluster/cluster';
 import { CERTIFICATE } from '../cluster/format';
+import { KubeNamespaceList, READS_KEYS, readsOf, type ReadMode } from '../shared/namespaces';
+import { KubeNamespacesComponent } from '../shared/namespaces.component';
+import { KubeReadsComponent } from '../shared/reads.component';
 import {
   CLUSTER_EDIT_CHECK,
   CLUSTER_GET,
@@ -84,6 +86,7 @@ import {
   complete,
   draftParams,
   shownPlaces,
+  storedReads,
   type Connection,
   type Draft,
   type EditPlace,
@@ -92,7 +95,7 @@ import {
   type Keeping,
 } from './edit';
 
-type Section = 'may';
+type Section = 'may' | 'reads';
 
 function textControl(): FormControl<string> {
   return new FormControl('', { nonNullable: true });
@@ -111,6 +114,8 @@ function watched<T>(control: FormControl<T>): Signal<T> {
     KubeCommandComponent,
     KubeContextsComponent,
     KubeManifestComponent,
+    KubeNamespacesComponent,
+    KubeReadsComponent,
     KubeSecretComponent,
     PhxBannerComponent,
     PhxButtonComponent,
@@ -126,7 +131,6 @@ function watched<T>(control: FormControl<T>): Signal<T> {
     PhxPanelComponent,
     PhxRadioComponent,
     PhxRadioGroupComponent,
-    PhxTagsFieldComponent,
   ],
   template: `
     @if (stored(); as cluster) {
@@ -410,10 +414,16 @@ function watched<T>(control: FormControl<T>): Signal<T> {
               @if (scopeValue() === 'named') {
                 <phx-form-row [label]="t(connect.namespaces)" required data-field="namespaces">
                   <div class="cell">
-                    <phx-tags-field
+                    <keel-kube-namespaces
                       [formControl]="namespaces"
+                      [label]="t(connect.namespaces)"
+                      [choices]="list.choices()"
+                      [busy]="list.busy()"
+                      [reason]="listReason()"
                       [error]="errors().namespaces ?? null"
-                      width="full"
+                      [partial]="list.partial()"
+                      [total]="list.total()"
+                      (sought)="list.seek($event)"
                     />
                     <p class="help">{{ t(connect.namespacesHint) }}</p>
                   </div>
@@ -431,6 +441,28 @@ function watched<T>(control: FormControl<T>): Signal<T> {
                   {{ t(connect.secretsWarning) }}
                 </phx-banner>
               }
+            </phx-form-section>
+
+            <phx-form-section
+              [title]="t(reading.title)"
+              [open]="isOpen('reads')"
+              (openChange)="setOpen('reads', $event)"
+            >
+              <keel-kube-reads
+                [edited]="true"
+                [modeControl]="readMode"
+                [namesControl]="readNames"
+                [mode]="readModeValue()"
+                [chosen]="readNamesValue()"
+                [choices]="list.choices()"
+                [limit]="readLimit()"
+                [busy]="list.busy()"
+                [reason]="listReason()"
+                [error]="errors().reads ?? null"
+                [partial]="list.partial()"
+                [total]="list.total()"
+                (sought)="list.seek($event)"
+              />
             </phx-form-section>
 
             <div class="buttons actions">
@@ -582,11 +614,16 @@ export class KubeClusterEditComponent {
   readonly scope = new FormControl<Reach>('all', { nonNullable: true });
   readonly namespaces = new FormControl<string[]>([], { nonNullable: true });
   readonly secrets = new FormControl(false, { nonNullable: true });
+  readonly readMode = new FormControl<ReadMode>('all', { nonNullable: true });
+  readonly readNames = new FormControl<string[]>([], { nonNullable: true });
   readonly manifest = textControl();
+  readonly reading = READS_KEYS;
 
   readonly authorityValue = watched(this.authority);
   readonly choiceValue = watched(this.choice);
   readonly scopeValue = watched(this.scope);
+  readonly readModeValue = watched(this.readMode);
+  readonly readNamesValue = watched(this.readNames);
 
   private readonly heldName = watched(this.name);
   private readonly heldServer = watched(this.server);
@@ -610,6 +647,7 @@ export class KubeClusterEditComponent {
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly destroyRef = inject(DestroyRef);
   private readonly id = String(this.viewContext.params['id'] ?? '');
+  readonly list = new KubeNamespaceList(this.client, this.id);
 
   private readonly heldStored = signal<Connection | null>(null);
   private readonly heldFailure = signal<CallError | null>(null);
@@ -657,8 +695,19 @@ export class KubeClusterEditComponent {
     scope: this.scopeValue(),
     namespaces: this.heldNamespaces(),
     secrets: this.heldSecrets(),
+    reads: readsOf(this.readModeValue(), this.readNamesValue()),
   }));
 
+  readonly readLimit = computed(() => {
+    const { access, scope, namespaces } = this.draft();
+    return access === 'view' && scope === 'named' && namespaces.length > 0 ? namespaces : null;
+  });
+  readonly listReason = computed(() => {
+    const failure = this.list.failure();
+    return failure === null
+      ? null
+      : this.t(READS_KEYS.unlisted, { reason: this.describe(failure) });
+  });
   readonly running = computed(() => this.checkState().phase === 'running');
   readonly checking = computed(() => this.checkState().phase !== 'idle');
   readonly lines = computed(() => {
@@ -730,9 +779,18 @@ export class KubeClusterEditComponent {
       this.scope.valueChanges,
       this.namespaces.valueChanges,
       this.secrets.valueChanges,
+      this.readMode.valueChanges,
+      this.readNames.valueChanges,
     )
       .pipe(takeUntilDestroyed())
       .subscribe(() => this.dropCheck());
+    merge(this.scope.valueChanges, this.readMode.valueChanges)
+      .pipe(takeUntilDestroyed())
+      .subscribe(() => {
+        if (this.scope.value === 'named' || this.readMode.value !== 'all') {
+          this.list.ensure();
+        }
+      });
     this.kubeconfig.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
       this.files.forget();
       this.contexts.set(null);
@@ -752,6 +810,7 @@ export class KubeClusterEditComponent {
     });
     this.destroyRef.onDestroy(() => {
       this.gone = true;
+      this.list.destroy();
       this.wipe();
     });
     this.load();
@@ -811,14 +870,15 @@ export class KubeClusterEditComponent {
   }
 
   async check(): Promise<void> {
-    if (!this.checkable()) {
+    const stored = this.stored();
+    if (stored === null || !this.checkable()) {
       return;
     }
     const sequence = ++this.checkSequence;
     this.heldRefusal.set(NO_REFUSAL);
     this.checkState.set({ phase: 'running' });
     try {
-      const params = draftParams(this.id, this.draft());
+      const params = draftParams(stored, this.draft());
       const checked = await ask<Checked>(this.client, CLUSTER_EDIT_CHECK, params);
       if (sequence !== this.checkSequence) {
         return;
@@ -839,13 +899,14 @@ export class KubeClusterEditComponent {
   }
 
   async save(): Promise<void> {
-    if (!this.savable()) {
+    const stored = this.stored();
+    if (stored === null || !this.savable()) {
       return;
     }
     this.heldSaving.set(true);
     this.heldRefusal.set(NO_REFUSAL);
     try {
-      const params = { name: this.name.value, ...draftParams(this.id, this.draft()) };
+      const params = { name: this.name.value, ...draftParams(stored, this.draft()) };
       this.idempotencyKey ??= newIdempotencyKey();
       const edited = await ask<Edited>(this.client, CLUSTER_EDIT, params, {
         idempotencyKey: this.idempotencyKey,
@@ -884,6 +945,9 @@ export class KubeClusterEditComponent {
     this.scope.setValue(cluster.scope);
     this.namespaces.setValue(cluster.namespaces);
     this.secrets.setValue(cluster.secrets);
+    const reads = storedReads(cluster);
+    this.readNames.setValue(reads.namespaces);
+    this.readMode.setValue(reads.mode);
     this.heldStored.set(cluster);
   }
 
