@@ -175,13 +175,13 @@ describe('the page of a cluster', () => {
   });
 
   it.each([
-    [{ read: 20, total: 24 }, 'Reads 20 of 24 namespaces'],
-    [{ read: 20, total: null }, 'Reads 20 namespaces'],
-    [{ read: 1, total: null }, 'Reads 1 namespace'],
-    [{ read: 0, total: 24 }, 'Reads 0 of 24 namespaces'],
-    [{ read: 24, total: 24 }, undefined],
-    [{ read: null, total: 24 }, undefined],
-    [{ read: null, total: null }, undefined],
+    [{ shown: null, read: 20, total: 24 }, 'Reads 20 of 24 namespaces'],
+    [{ shown: null, read: 20, total: null }, 'Reads 20 namespaces'],
+    [{ shown: null, read: 1, total: null }, 'Reads 1 namespace'],
+    [{ shown: null, read: 0, total: 24 }, 'Reads 0 of 24 namespaces'],
+    [{ shown: null, read: 24, total: 24 }, undefined],
+    [{ shown: null, read: null, total: 24 }, undefined],
+    [{ shown: null, read: null, total: null }, undefined],
   ])('says how many namespaces Keel reads: %j', async (namespaces, line) => {
     const { text } = await render({ ...FULL, namespaces });
 
@@ -189,7 +189,7 @@ describe('the page of a cluster', () => {
   });
 
   it('leads from the namespaces that are read to the settings of who may change them', async () => {
-    const page = { ...FULL, namespaces: { read: 20, total: 24 } };
+    const page = { ...FULL, namespaces: { shown: null, read: 20, total: 24 } };
     const owner = await render(page);
     owner.find<HTMLButtonElement>('button.change-reads')?.click();
     expect(owner.screen).toHaveBeenCalledWith({
