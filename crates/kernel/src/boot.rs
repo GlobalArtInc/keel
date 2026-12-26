@@ -32,8 +32,14 @@ pub(crate) fn platform_brand() -> BootBrand {
 }
 
 pub(crate) fn leading(products: &[&'static ProductManifest]) -> Option<&'static ProductManifest> {
-    let mut mains = products.iter().copied().filter(|main| {
-        products.iter().all(|other| {
+    let companions_alone = products.iter().all(|product| product.companion);
+    let candidates: Vec<&'static ProductManifest> = products
+        .iter()
+        .copied()
+        .filter(|product| companions_alone || !product.companion)
+        .collect();
+    let mut mains = candidates.iter().copied().filter(|main| {
+        candidates.iter().all(|other| {
             other.id == main.id || main.bridges.iter().any(|bridge| bridge.to == other.id)
         })
     });
@@ -385,6 +391,7 @@ mod tests {
                 chroma: 0.0,
             },
             modules: &[],
+            companion: false,
             bridges,
             menu: &[],
             levels: LevelLabels {
@@ -394,6 +401,13 @@ mod tests {
             account_kinds: &[],
             i18n: &[],
             assets: &[],
+        }))
+    }
+
+    fn companion(id: &'static str) -> &'static ProductManifest {
+        Box::leak(Box::new(ProductManifest {
+            companion: true,
+            ..*product(id, &[])
         }))
     }
 
@@ -582,6 +596,21 @@ mod tests {
         assert!(leading(&[product("a", &TO_B), b, c]).is_none());
         assert!(leading(&[b, c]).is_none());
         assert!(leading(&[]).is_none());
+    }
+
+    #[test]
+    fn a_companion_leads_only_an_installation_without_another_product() {
+        let a = product("a", &TO_B);
+        let b = product("b", &[]);
+        let c = product("c", &[]);
+        let x = companion("x");
+        let y = companion("y");
+        assert_eq!(leading(&[a, b, x, y]).map(|main| main.id), Some("a"));
+        assert_eq!(leading(&[x, b]).map(|main| main.id), Some("b"));
+        assert_eq!(leading(&[x]).map(|main| main.id), Some("x"));
+        assert!(leading(&[x, y]).is_none());
+        assert!(leading(&[b, c, x]).is_none());
+        assert_eq!(leading(&[a, b]).map(|main| main.id), Some("a"));
     }
 
     #[test]

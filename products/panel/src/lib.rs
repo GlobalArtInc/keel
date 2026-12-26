@@ -26,6 +26,7 @@ pub static MANIFEST: ProductManifest = ProductManifest {
         &keel_hosting_services::MODULE,
         &keel_import::MODULE,
     ],
+    companion: false,
     bridges: &[Bridge {
         to: "dns",
         local: &keel_dns_local::MODULE,

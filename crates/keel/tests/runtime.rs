@@ -91,6 +91,7 @@ static PROBE: ProductManifest = ProductManifest {
         chroma: 0.1,
     },
     modules: &[&PROBE_MODULE],
+    companion: false,
     bridges: &[],
     menu: &[MenuGroup {
         id: "probe",

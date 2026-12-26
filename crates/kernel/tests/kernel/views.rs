@@ -73,6 +73,7 @@ static ATLAS_BUNDLE: ProductManifest = ProductManifest {
         chroma: 0.1,
     },
     modules: &[&ATLAS],
+    companion: false,
     bridges: &[],
     menu: &[MenuGroup {
         id: "atlas",

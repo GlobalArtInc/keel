@@ -14,6 +14,7 @@ pub static MANIFEST: ProductManifest = ProductManifest {
         chroma: 0.18,
     },
     modules: &[&keel_kube_clusters::MODULE, &keel_kube_releases::MODULE],
+    companion: true,
     bridges: &[],
     menu: &[MenuGroup {
         id: "kube",
@@ -55,6 +56,7 @@ mod tests {
     #[test]
     fn the_bundle_names_its_two_modules_without_host_and_one_group() {
         assert_eq!(MANIFEST.id, "kube");
+        assert!(MANIFEST.companion);
         assert_eq!(
             MANIFEST.module_ids().collect::<Vec<_>>(),
             ["kube", "kube_release"]

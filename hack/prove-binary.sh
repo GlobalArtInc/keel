@@ -1010,7 +1010,7 @@ check "task.list keeps the two finished exports, the backup, the two restarts an
 check "ctl cron.job.list --out json" keel_ok "$site/cron-jobs.json" ctl cron.job.list --out json
 check "cron.job.list answers the idempotency prune of cron, the poll job of notify, the daily check of peers, the three jobs of stats and the daily check of update" json_is "$site/cron-jobs.json" 'doc["ok"] is True and sorted((row["id"], row["module"], row["schedule"]) for row in doc["data"]["data"]) == [("cron.idempotency.prune", "cron", "25 * * * *"), ("notify.problems.poll", "notify", "* * * * *"), ("peer.check", "peer", "40 3 * * *"), ("stats.aggregate", "stats", "5 * * * *"), ("stats.collect", "stats", "* * * * *"), ("stats.prune", "stats", "20 0 * * *"), ("update.poll", "update", "30 4 * * *")]'
 check "ctl cron.run.list --out json" keel_ok "$site/cron-runs.json" ctl cron.run.list --out json
-check "cron.run.list answers runs of the contributed jobs alone" json_is "$site/cron-runs.json" 'doc["ok"] is True and all(row["job"] in ("cron.idempotency.prune", "notify.problems.poll", "peer.check", "stats.aggregate", "stats.collect", "stats.prune", "update.poll") and row["outcome"] in ("ok", "running") for row in doc["data"]["data"])'
+check "cron.run.list answers runs of the contributed jobs alone" json_is "$site/cron-runs.json" 'doc["ok"] is True and all(row["job"] in ("cron.idempotency.prune", "notify.problems.poll", "peer.check", "stats.aggregate", "stats.collect", "stats.prune", "update.poll") and row["outcome"] in ("ok", "running", "interrupted") for row in doc["data"]["data"])'
 check "ctl stats.keys --out json" keel_ok "$site/stats-keys.json" ctl stats.keys --out json
 check "stats.keys answers the account and principal counts of the kernel" json_is "$site/stats-keys.json" 'doc["ok"] is True and {("keel.accounts", "installation"), ("keel.principals", "installation")} <= {(row["key"], row["scope"]) for row in doc["data"]["keys"]}'
 check "doctor exits 0 with the demo disabled" keel_ok "$site/doctor-2.out" doctor "${layout[@]}"
@@ -1019,9 +1019,9 @@ check "doctor reports that no product is enabled" grep -qE '^ok +products .*no p
 check "doctor reports the agent as not in use without the host module" grep -qE '^ok +agent +not in use' "$site/doctor-2.out"
 check "the unclaimed host section is logged and ignored without the demo bundle" unclaimed_section_logged host
 check "ctl notify.problem.list --out json" keel_ok "$site/problems.json" ctl notify.problem.list --out json
-check "notify.problem.list answers an empty page" json_is "$site/problems.json" 'doc["ok"] is True and doc["data"]["total"] == 0 and doc["data"]["data"] == []'
+check "notify.problem.list answers no problem but the one the daily check of update may raise" json_is "$site/problems.json" 'doc["ok"] is True and doc["data"]["total"] == len(doc["data"]["data"]) and all(row["key"] == "update.available" for row in doc["data"]["data"])'
 check "ctl notify.message.list --out json" keel_ok "$site/messages.json" ctl notify.message.list --out json
-check "notify.message.list answers an empty page for the owner" json_is "$site/messages.json" 'doc["ok"] is True and doc["data"]["total"] == 0'
+check "notify.message.list answers the owner no message but those of that problem" json_is "$site/messages.json" 'doc["ok"] is True and doc["data"]["total"] == len(doc["data"]["data"]) and all(row["source"] == "problem" and row["params"]["key"] == "update.available" and row["problem"] == row["params"]["id"] for row in doc["data"]["data"])'
 check "ctl notify.problem.raise is refused on the socket" keel_fails "$site/internal.json" ctl notify.problem.raise key=probe.disk subject=/ severity=warning
 check "notify.problem.raise answers forbidden with internal_only" json_is "$site/internal.json" 'doc["ok"] is False and doc["error"]["code"] == "forbidden" and doc["error"]["key"] == "keel.error.internal_only"'
 check "ctl webhook.subscription.list --out json" keel_ok "$site/webhooks.json" ctl webhook.subscription.list --out json

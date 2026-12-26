@@ -467,6 +467,7 @@ static PROBE_BUNDLE: ProductManifest = ProductManifest {
         chroma: 0.12,
     },
     modules: &[&PROBE],
+    companion: false,
     bridges: &[],
     menu: &[MenuGroup {
         id: "probe",
