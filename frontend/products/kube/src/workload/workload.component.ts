@@ -47,7 +47,7 @@ import {
   readiness,
   versionText,
 } from './format';
-import { injectAside } from '../shared/aside';
+import { injectAside, injectAsideAbout } from '../shared/aside';
 import { injectTabName } from '../shared/tab-name';
 import { KubeLogsComponent } from './logs.component';
 import { KubeOverviewComponent } from './overview.component';
@@ -532,6 +532,16 @@ export class KubeWorkloadComponent {
   });
 
   constructor() {
+    injectAsideAbout(() => {
+      const page = this.page();
+      return page === null
+        ? null
+        : {
+            name: page.name,
+            kind: this.i18n.t(`kube.workload.kind.${page.kind}`),
+            namespace: page.namespace,
+          };
+    });
     injectTabName(WORKLOAD_GET, () => {
       const page = this.page();
       return page === null

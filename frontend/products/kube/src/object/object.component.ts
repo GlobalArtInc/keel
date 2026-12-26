@@ -39,7 +39,7 @@ import {
   PhxTabGroupComponent,
   type PhxIconName,
 } from '@globalart/phoenix-ui';
-import { injectAside } from '../shared/aside';
+import { injectAside, injectAsideAbout } from '../shared/aside';
 import { callErrorOf } from '../shared/call';
 import { KubeEventsPanelComponent } from '../shared/events-panel.component';
 import { keptPage, lostRefusal } from '../shared/held';
@@ -512,6 +512,7 @@ export class KubeObjectComponent {
         this.asked.set(true);
       }
     });
+    injectAsideAbout(this.page);
     injectTabName(OBJECT_GET, () => {
       const page = this.page();
       return page === null

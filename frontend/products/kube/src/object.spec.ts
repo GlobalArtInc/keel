@@ -721,4 +721,16 @@ describe('the page of an object', () => {
     expect(find('phx-content-toggle')).toBeNull();
     expect(text('button.delete')).toBe('');
   });
+
+  it.each([
+    [CONFIG_MAP, 'kube.object.view.kindIn'],
+    [NODE, 'Node'],
+  ])('tells the head of the panel what stands in it: %#', async (page, kind) => {
+    const aside = new FakeAside();
+    const about = jest.spyOn(aside, 'about');
+
+    await render(page, {}, '/', null, undefined, aside);
+
+    expect(about).toHaveBeenLastCalledWith(page.name, kind);
+  });
 });

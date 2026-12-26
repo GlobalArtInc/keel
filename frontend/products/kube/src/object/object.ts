@@ -36,6 +36,7 @@ export const OBJECT_KEYS = {
   containers: `${VIEW}.containers`,
   ports: `${VIEW}.ports`,
   keys: `${VIEW}.keys`,
+  kindIn: `${VIEW}.kindIn`,
   rules: `${VIEW}.rules`,
   tls: `${VIEW}.tls`,
   conditions: `${VIEW}.conditions`,

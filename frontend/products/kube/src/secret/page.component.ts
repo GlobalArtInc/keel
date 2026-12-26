@@ -32,7 +32,7 @@ import {
 import { filter } from 'rxjs';
 import { ageText, eventRows, missingPart, missingText, placeText } from '../object/format';
 import { elsewhere, objectPick, type Opening } from '../object/object';
-import { injectAside } from '../shared/aside';
+import { injectAside, injectAsideAbout } from '../shared/aside';
 import { callErrorOf } from '../shared/call';
 import { KubeEventsPanelComponent } from '../shared/events-panel.component';
 import { keptPage, lostRefusal } from '../shared/held';
@@ -220,6 +220,7 @@ export class KubeSecretPageComponent {
       replaceScreen(moved, this.navigation, this.router, this.workspace, this.aside);
       return;
     }
+    injectAsideAbout(this.page);
     injectTabName(SECRET_GET, () => {
       const page = this.page();
       return page === null

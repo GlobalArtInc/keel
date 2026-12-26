@@ -1172,6 +1172,7 @@
         "empty": "There is nothing more to show about this object",
         "init": "Runs before the others",
         "keys": "Keys",
+        "kindIn": "{kind} in {namespace}",
         "labels": "Labels",
         "notReady": "Not ready",
         "openCluster": "Open the cluster",

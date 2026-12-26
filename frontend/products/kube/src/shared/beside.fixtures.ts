@@ -6,4 +6,8 @@ export class FakeAside {
   widen(): void {
     return;
   }
+
+  about(): void {
+    return;
+  }
 }
