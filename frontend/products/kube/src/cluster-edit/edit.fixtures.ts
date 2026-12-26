@@ -16,6 +16,7 @@ export const STORED: Connection = {
   scope: 'all',
   namespaces: [],
   secrets: false,
+  terminal: false,
   state: 'connected',
   version: '1.33.6',
 };

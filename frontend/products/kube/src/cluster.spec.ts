@@ -70,10 +70,20 @@ const STATES: StateCase[] = [
 ];
 
 const RIGHTS: RightsCase[] = [
-  ['view', [], false, ['see:yes', 'change:no', 'secrets:no']],
-  ['view', ['shop'], true, ['see:yes', 'seeElsewhere:no', 'change:no', 'secrets:yes']],
-  ['work', [], false, ['see:yes', 'change:yes', 'secrets:no']],
-  ['full', ['shop'], false, ['see:yes', 'change:yes', 'changeElsewhere:no', 'secrets:no']],
+  ['view', [], false, ['see:yes', 'change:no', 'secrets:no', 'terminal:no']],
+  [
+    'view',
+    ['shop'],
+    true,
+    ['see:yes', 'seeElsewhere:no', 'change:no', 'secrets:yes', 'terminal:no'],
+  ],
+  ['work', [], false, ['see:yes', 'change:yes', 'secrets:no', 'terminal:no']],
+  [
+    'full',
+    ['shop'],
+    false,
+    ['see:yes', 'change:yes', 'changeElsewhere:no', 'secrets:no', 'terminal:no'],
+  ],
 ];
 
 interface Setup {
@@ -474,7 +484,9 @@ describe('the page of a cluster', () => {
   it.each(RIGHTS)('lists the rights of %s in %j', (access, namespaces, secrets, expected) => {
     const granted = { see: true, change: access !== 'view', secrets };
 
-    expect(listed({ own: true, access, namespaces, secrets, granted })).toEqual(expected);
+    const account = { own: true, access, namespaces, secrets, terminal: false, granted };
+
+    expect(listed(account)).toEqual(expected);
   });
 
   it.each(STATES)(
@@ -485,19 +497,48 @@ describe('the page of a cluster', () => {
   );
 
   it('claims no right of a server that does not tell what is granted', () => {
-    const account: AccountView = { own: true, access: 'work', namespaces: [], secrets: true };
+    const account: AccountView = {
+      own: true,
+      access: 'work',
+      namespaces: [],
+      secrets: true,
+      terminal: true,
+    };
 
-    expect(listed(account)).toEqual(['see:unchecked', 'change:unchecked', 'secrets:unchecked']);
+    expect(listed(account)).toEqual([
+      'see:unchecked',
+      'change:unchecked',
+      'secrets:unchecked',
+      'terminal:unchecked',
+    ]);
   });
 
-  it('does not warn of Secrets that the full level opens anyway', () => {
-    const granted = { see: true, change: true, secrets: true };
+  it('waits for a chosen terminal the cluster has not granted yet', () => {
+    const granted = { see: true, change: true, secrets: false, terminal: false };
+    const account: AccountView = {
+      own: true,
+      access: 'work',
+      namespaces: [],
+      secrets: false,
+      terminal: true,
+      granted,
+    };
 
-    expect(listed({ own: true, access: 'full', namespaces: [], secrets: false, granted })).toEqual([
-      'see:yes',
-      'change:yes',
-      'secrets:no',
-    ]);
+    expect(listed(account)).toContain('terminal:waiting');
+  });
+
+  it('does not warn of Secrets or a terminal that the full level opens anyway', () => {
+    const granted = { see: true, change: true, secrets: true, terminal: true };
+    const account: AccountView = {
+      own: true,
+      access: 'full',
+      namespaces: [],
+      secrets: false,
+      terminal: false,
+      granted,
+    };
+
+    expect(listed(account)).toEqual(['see:yes', 'change:yes', 'secrets:no', 'terminal:no']);
   });
 
   it('leads to the rights screen while the cluster lags and reads the card again', async () => {

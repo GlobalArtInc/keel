@@ -88,6 +88,8 @@ export const KEYS = {
   allIn: `${VIEW}.may.allIn`,
   secrets: `${VIEW}.may.secrets`,
   secretsIn: `${VIEW}.may.secretsIn`,
+  terminal: `${VIEW}.may.terminal`,
+  terminalIn: `${VIEW}.may.terminalIn`,
   ownAccount: `${VIEW}.may.account`,
   fileAccount: `${VIEW}.may.foreign`,
   opensSecrets: `${VIEW}.may.warning`,
@@ -129,6 +131,7 @@ export interface GrantedView {
   see?: boolean | null;
   change?: boolean | null;
   secrets?: boolean | null;
+  terminal?: boolean | null;
 }
 
 export interface AccountView {
@@ -136,6 +139,7 @@ export interface AccountView {
   access: AccessLevel;
   namespaces?: string[] | null;
   secrets: boolean;
+  terminal: boolean;
   granted?: GrantedView | null;
 }
 

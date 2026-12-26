@@ -147,7 +147,13 @@ export function accessRows(account: AccountView, locale: string, t: Translate): 
     account.secrets,
     covered ? null : granted?.secrets,
   );
-  return [...see, ...change, secrets];
+  const terminal = row(
+    'terminal',
+    account.terminal && named ? KEYS.terminalIn : KEYS.terminal,
+    account.terminal,
+    account.access === 'full' && !account.terminal ? null : granted?.terminal,
+  );
+  return [...see, ...change, secrets, terminal];
 }
 
 export function accountNote(account: AccountView, t: Translate): string {

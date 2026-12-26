@@ -42,6 +42,10 @@ export const KEYS = {
   secretsShow: `${SCREEN}.secretsShow`,
   secretsHint: `${SCREEN}.secretsHint`,
   secretsWarning: `${SCREEN}.secretsWarning`,
+  terminal: `${SCREEN}.terminal`,
+  terminalShow: 'kube.cluster.terminal',
+  terminalHint: `${SCREEN}.terminalHint`,
+  terminalWarning: `${SCREEN}.terminalWarning`,
   apply: `${SCREEN}.apply`,
   file: `${SCREEN}.file`,
   fileHint: `${SCREEN}.fileHint`,
@@ -70,6 +74,7 @@ export const KEYS = {
   change: `${SCREEN}.row.change`,
   changeAll: `${SCREEN}.row.changeAll`,
   seeSecrets: `${SCREEN}.row.secrets`,
+  openTerminal: `${SCREEN}.row.terminal`,
   metrics: `${SCREEN}.row.metrics`,
   yes: `${SCREEN}.result.yes`,
   yesVersion: `${SCREEN}.result.yesVersion`,
@@ -102,6 +107,7 @@ export interface Grant {
   access: Rights;
   namespaces: string[];
   secrets: boolean;
+  terminal: boolean;
 }
 
 export interface Manifest {
@@ -117,7 +123,7 @@ export interface ContextRow {
   reasons: string[];
 }
 
-export type Subject = 'answers' | 'certificate' | 'change' | 'secrets' | 'metrics';
+export type Subject = 'answers' | 'certificate' | 'change' | 'secrets' | 'terminal' | 'metrics';
 
 export type Verdict = 'yes' | 'no' | 'as_chosen' | 'unknown';
 
@@ -239,6 +245,7 @@ function line(row: Pick<CheckRow, 'check' | 'namespace'>, result: CheckRow | nul
     certificate: KEYS.certificate,
     change: row.namespace === null ? KEYS.changeAll : KEYS.change,
     secrets: KEYS.seeSecrets,
+    terminal: KEYS.openTerminal,
     metrics: KEYS.metrics,
   };
   return { id, label: labels[row.check], labelParams: { namespace: row.namespace }, result };
@@ -255,6 +262,7 @@ export function checkLines(grant: Grant, state: CheckState): CheckLine[] {
     { check: 'certificate' as const, namespace: null },
     ...places.map((namespace) => ({ check: 'change' as const, namespace })),
     { check: 'secrets' as const, namespace: null },
+    ...(grant.terminal ? [{ check: 'terminal' as const, namespace: null }] : []),
     { check: 'metrics' as const, namespace: null },
   ].map((row) => line(row, null));
 }
