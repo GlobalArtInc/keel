@@ -32,6 +32,10 @@
   flex-basis: 100%;
   order: 2;
 }
+:host(.beside) .buttons > button:first-child {
+  border-top-left-radius: var(--phx-radius-full);
+  border-bottom-left-radius: var(--phx-radius-full);
+}
 :host(.beside) .buttons > button:has(+ button.delete) {
   border-top-right-radius: var(--phx-radius-full);
   border-bottom-right-radius: var(--phx-radius-full);
