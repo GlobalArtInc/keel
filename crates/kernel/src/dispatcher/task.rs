@@ -9,9 +9,7 @@ use sea_orm::TransactionTrait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::{
-    Executed, Inner, Origin, SignedIn, Target, enrich, idempotency, replay, spawn_after_commit,
-};
+use super::{Executed, Inner, Origin, SignedIn, Target, enrich, idempotency, replay};
 
 pub const BATCH_LOG_PREFIX: &str = "chunk";
 
@@ -180,7 +178,7 @@ impl Inner {
             if let Some(context) = executed.context
                 && !executed.after.is_empty()
             {
-                spawn_after_commit(executed.after, context);
+                self.spawn_after_commit(target.function.name(), executed.after, context);
             }
             results.push(executed.data);
             processed += chunk.len();

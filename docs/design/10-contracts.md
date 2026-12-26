@@ -422,7 +422,8 @@ function and the caller's level beside the canonical body, is `409 idempotency_m
 replays only at the level its answer was stripped for. The stored response is masked like every
 stored copy, `once` members included, so a replay answers the first answer with its `once` members
 as `***` and never hands out a secret again. A concurrent repeat waits for the first call and is
-then replayed or refused by what it committed, so the handler runs once
+then replayed or refused by what it committed, so the handler runs once, also when the connection of
+the first call was lost: a write goes on without its client
 ([02-functions.md](02-functions.md)). A record lives the hours of the
 kernel's setting `keel.idempotency.hours` (1 to 720, 24 by default). A function that declares
 `.idempotent(Idempotency::Required)` carries `idempotency: required` in its descriptor and a

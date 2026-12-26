@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use axum::Router;
 use chrono::{DateTime, Utc};
 use keel_kernel::dispatcher::{LiveBus, SchemaError};
+use keel_kernel::http::TLS_SHUTDOWN_GRACE;
 use keel_kernel::instance::InstanceKey;
 use keel_kernel::loader::BootError;
 use keel_kernel::secret::{Key, KeyError};
@@ -539,12 +540,14 @@ impl Harness {
             ..
         } = self;
         readiness.draining();
-        drop(dispatcher);
+        dispatcher.drain(TLS_SHUTDOWN_GRACE).await;
         let kernel = kernel.into_inner().unwrap_or_else(PoisonError::into_inner);
         let mut first: Option<Error> = None;
         if let Err(error) = kernel.stop().await {
             first.get_or_insert(error.into());
         }
+        dispatcher.close(TLS_SHUTDOWN_GRACE).await;
+        drop(dispatcher);
         if let Err(error) = storage.close().await {
             first.get_or_insert(error.into());
         }

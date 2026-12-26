@@ -240,6 +240,28 @@ MemoryMax=50%
 `WATCHDOG_USEC`, `STOPPING=1` when it drains. `TimeoutStartSec=300` leaves the migrations of a
 large installation time before the first `READY=1`.
 
+A stop goes from the outside in, within the 30 seconds of the unit's `TimeoutStopSec`:
+
+1. The control socket and the listener take no new connection and give the open ones 5 seconds, both at
+   once.
+2. The calls that run apart from their request, whether their client waits or left
+   ([02-functions.md](02-functions.md)), and the `after_commit` callbacks have what remains of these 5
+   seconds. A write over it is cut and rolled back, with a warning that names its function and request
+   id, and the stop gives the cut ones 250 ms to end. A callback goes on, and so does a `mode: read`
+   call: one that holds a question open is released only by the stop of its module.
+3. The modules stop in reverse order, the task worker giving its running jobs 20 seconds.
+4. Those `mode: read` calls and what the jobs left behind, callbacks and calls through the `Caller`,
+   have 5 seconds more, but not past the 28th second of the stop; what still runs is cut with the same
+   warning and the same 250 ms, which these limits include, and nothing new starts. What they write
+   after the audit has stopped has no audit row, and the log says so.
+5. The pool closes.
+
+With every limit used up that is 5 seconds, 250 ms, the worker's 20 and 2.75 seconds: 28 of the 30.
+A plugin that does not end when told to adds up to 5 seconds of its own to step 3, outside this sum.
+
+A write that was cut leaves no audit row, only the warning. One cut while its `COMMIT` was on its way
+may stand in the database all the same; the warning is then its only trace.
+
 `keel-privileged.service`, always installed; it serves the host catalogue only while an enabled
 product names `host` and the `update` policy otherwise:
 
