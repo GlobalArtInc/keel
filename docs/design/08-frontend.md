@@ -1313,7 +1313,8 @@ Translations are managed in OwnLate: one project for the core (the kernel, the s
 the frontend runtime, the `phx.*` keys) and one project per product, recorded in
 `contracts/i18n.json` with the dictionary directories and the key prefixes each project holds.
 `keel-dev i18n pull` fetches every first-party project and rewrites the committed dictionaries,
-`<directory>/<lang>.json` nested by key and sorted, so the pull of a synced tree changes nothing;
+`<directory>/<lang>.json` nested by key and sorted, so the pull of a synced tree changes nothing,
+and asks up to three times when the connection breaks or the answer is 429 or 5xx;
 the Build workflow runs it before the build when the service token is present and fails on a
 difference, and the bundles are compiled into the binary, because the server Keel is installed
 on may have no outbound access and cannot fetch translations at runtime. `keel-dev i18n missing`
