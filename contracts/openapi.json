@@ -37445,6 +37445,16 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "notice": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/Notice"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -37545,6 +37555,16 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "notice": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/Notice"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -37644,6 +37664,16 @@
                           "type": [
                             "string",
                             "null"
+                          ]
+                        },
+                        "notice": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/Notice"
+                            },
+                            {
+                              "type": "null"
+                            }
                           ]
                         }
                       },
@@ -38646,6 +38676,16 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "notice": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/Notice"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -39071,6 +39111,16 @@
                           "type": [
                             "string",
                             "null"
+                          ]
+                        },
+                        "notice": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/Notice"
+                            },
+                            {
+                              "type": "null"
+                            }
                           ]
                         }
                       },
