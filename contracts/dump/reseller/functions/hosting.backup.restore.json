@@ -30,39 +30,37 @@
     }
   },
   "result": {
-    "title": "Restored",
+    "title": "TaskRef",
     "type": "object",
     "properties": {
-      "id": {
-        "type": "string"
-      },
-      "files": {
-        "type": "integer",
-        "format": "uint64",
-        "minimum": 0
-      },
-      "databases": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        }
-      },
-      "mailboxes": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        }
+      "task": {
+        "$ref": "#/$defs/TaskLink"
       }
     },
     "required": [
-      "id",
-      "files",
-      "databases",
-      "mailboxes"
-    ]
+      "task"
+    ],
+    "$defs": {
+      "TaskLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
   },
   "ui": {
-    "title": "hosting.backup.restore.title",
-    "result": "task"
+    "title": "hosting.backup.restore.title"
   }
 }

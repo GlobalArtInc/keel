@@ -2,6 +2,7 @@ mod accounts;
 mod component;
 mod files;
 mod info;
+mod postgres;
 mod software;
 mod software_task;
 mod system;
@@ -19,14 +20,17 @@ pub use accounts::{
     AccountState, Created, Group, Groups, HomeCheck, HostPolicy, IdRange, NameMode, Removed, User,
     UserCheck, Users,
 };
-pub use component::{HostPrograms, ServiceUnit, component_programs, component_services};
+pub use component::{
+    HostPrograms, ServiceUnit, component_programs, component_services, software_change_note,
+};
 pub use files::{Attributes, Dest, Entry, FileContent, Files, Template};
 pub use info::{Capacity, Cpu, Disk, Load, SystemInfo, Ticks};
+pub use postgres::{Postgres, PostgresCluster, PostgresLogin};
 pub use software::{
     Software, SoftwareAction, SoftwareFailure, SoftwareHolder, SoftwareList, SoftwareLog,
-    SoftwareMissing, SoftwareModule, SoftwarePackage, SoftwarePhase, SoftwarePresence,
-    SoftwareProgram, SoftwareProgress, SoftwareSpace, SoftwareStage, SoftwareStep,
-    SoftwareStepPhase,
+    SoftwareMissing, SoftwareModule, SoftwareOptions, SoftwarePackage, SoftwarePhase,
+    SoftwarePresence, SoftwareProgram, SoftwareProgress, SoftwareSpace, SoftwareStage,
+    SoftwareStep, SoftwareStepPhase,
 };
 pub use software_task::{Patience, follow_software};
 pub use system::{
@@ -37,6 +41,10 @@ pub use system::{
 #[async_trait]
 pub trait HostExecutor: Send + Sync {
     async fn execute(&self, origin: &Origin, op: &str, args: Value) -> Result<Value>;
+
+    async fn execute_long(&self, origin: &Origin, op: &str, args: Value) -> Result<Value> {
+        self.execute(origin, op, args).await
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,6 +126,10 @@ impl Host<'_> {
         Software::new(self)
     }
 
+    pub fn postgres(&self) -> Postgres<'_> {
+        Postgres::new(self)
+    }
+
     pub fn cron(&self) -> Cron<'_> {
         Cron::new(self)
     }
@@ -159,11 +171,26 @@ impl Host<'_> {
         self.call(name, args).await
     }
 
-    async fn call<R: DeserializeOwned>(&self, op: &str, args: Value) -> Result<R> {
-        let data = self.executor.execute(&self.origin, op, args).await?;
-        serde_json::from_value(data)
-            .map_err(|error| failure(ERROR_FRAME, format!("{op}: {}", without_value(&error))))
+    pub async fn long_op<A, R>(&self, name: &str, args: &A) -> Result<R>
+    where
+        A: Serialize + Sync,
+        R: DeserializeOwned,
+    {
+        let args = serde_json::to_value(args).map_err(|error| failure(ERROR_ARGS, error))?;
+        answered(
+            name,
+            self.executor.execute_long(&self.origin, name, args).await?,
+        )
     }
+
+    async fn call<R: DeserializeOwned>(&self, op: &str, args: Value) -> Result<R> {
+        answered(op, self.executor.execute(&self.origin, op, args).await?)
+    }
+}
+
+fn answered<R: DeserializeOwned>(op: &str, data: Value) -> Result<R> {
+    serde_json::from_value(data)
+        .map_err(|error| failure(ERROR_FRAME, format!("{op}: {}", without_value(&error))))
 }
 
 #[cfg(test)]

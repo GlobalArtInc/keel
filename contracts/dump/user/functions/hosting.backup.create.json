@@ -60,6 +60,12 @@
           "type": "string"
         }
       },
+      "postgres": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
       "mailboxes": {
         "type": "array",
         "items": {
@@ -93,6 +99,7 @@
       "siteId",
       "domain",
       "databases",
+      "postgres",
       "mailboxes",
       "scheduled",
       "state",

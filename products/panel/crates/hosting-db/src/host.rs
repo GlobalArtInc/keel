@@ -86,7 +86,7 @@ enum Touched {
 
 #[derive(Clone)]
 pub(crate) struct Errand {
-    db: Db,
+    pub(crate) db: Db,
     origin: Origin,
 }
 
@@ -96,6 +96,10 @@ impl Errand {
             db: ctx.db()?.clone(),
             origin: Origin::new(PRODUCT, ctx.principal(), ctx.request_id()),
         })
+    }
+
+    pub(crate) fn by(db: Db, origin: Origin) -> Self {
+        Self { db, origin }
     }
 
     pub(crate) fn at_start(db: Db) -> Self {
@@ -565,11 +569,23 @@ impl Effects {
         ready: fn(&login::Model) -> bool,
         hosts: Option<&[String]>,
     ) -> Result<()> {
-        let db = ctx.db()?;
+        self.send_right_for(&Errand::of(ctx)?, login, database, ready, hosts)
+            .await
+    }
+
+    pub(crate) async fn send_right_for(
+        &self,
+        errand: &Errand,
+        login: &str,
+        database: &str,
+        ready: fn(&login::Model) -> bool,
+        hosts: Option<&[String]>,
+    ) -> Result<()> {
+        let db = &errand.db;
         let Some(seen) = login::Entity::find_by_id(login).one(db).await? else {
             return Ok(());
         };
-        let road = self.road(ctx, &seen.server_id).await?;
+        let road = self.road_for(errand, &seen.server_id).await?;
         let _lane = self.lanes.enter(&road, db).await?;
         let tx = begin(db).await?;
         let base = database::Entity::find_by_id(database)
@@ -728,7 +744,7 @@ impl Effects {
             return Ok(Touched::Done);
         };
         let road = self.road_for(errand, &seen.server_id).await?;
-        let turned_off = || matches!(touch, Touch::State) && !road.networked() && self.paused();
+        let turned_off = || matches!(touch, Touch::State) && road.on_this_host && self.paused();
         let _lane = self.lanes.enter(&road, db).await?;
         let tx = begin(db).await?;
         if matches!(touch, Touch::State) {
@@ -960,8 +976,8 @@ impl Effects {
         Ok(())
     }
 
-    pub(crate) async fn lock_owed(&self, errand: &Errand) -> Result<()> {
-        for (serving, row) in self.unsettled(errand, LOCAL).await? {
+    pub(crate) async fn lock_owed(&self, errand: &Errand, server: &str) -> Result<()> {
+        for (serving, row) in self.unsettled(errand, server).await? {
             if serving {
                 break;
             }

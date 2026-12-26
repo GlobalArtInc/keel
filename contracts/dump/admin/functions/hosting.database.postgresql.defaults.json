@@ -1,0 +1,43 @@
+{
+  "keel": 1,
+  "name": "hosting.database.postgresql.defaults",
+  "module": "hosting_database",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Nothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "PostgresqlDefaults",
+    "type": "object",
+    "properties": {
+      "port": {
+        "type": "integer",
+        "format": "uint16",
+        "minimum": 0,
+        "maximum": 65535
+      },
+      "php": {
+        "type": "boolean"
+      },
+      "phpOffered": {
+        "type": "boolean"
+      },
+      "phpHint": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "port",
+      "php",
+      "phpOffered"
+    ]
+  }
+}

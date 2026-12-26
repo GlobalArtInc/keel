@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -79,6 +80,10 @@ impl OperationCall<'_> {
 
     pub fn caller_uid(&self) -> u32 {
         self.call.admitted
+    }
+
+    pub fn timeout(&self, tool: &str) -> Duration {
+        self.call.policy.timeout(tool)
     }
 
     pub fn resolve(&self, root: &str, name: &str) -> Result<PathBuf, Failure> {

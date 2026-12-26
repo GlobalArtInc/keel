@@ -1,6 +1,7 @@
 use keel_sdk::prelude::*;
 
 use super::Host;
+use crate::frame::{ERROR_FOREIGN, failure};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde", rename_all = "lowercase")]
@@ -8,6 +9,7 @@ use super::Host;
 pub enum SoftwarePresence {
     Installed,
     Partial,
+    Foreign,
     Absent,
 }
 
@@ -86,6 +88,8 @@ pub struct SoftwareProgram {
     pub title: String,
     pub release: String,
     pub state: SoftwarePresence,
+    #[serde(default)]
+    pub reason: Option<String>,
     pub version: Option<String>,
     pub packages: Vec<SoftwarePackage>,
     pub services: Vec<String>,
@@ -94,6 +98,15 @@ pub struct SoftwareProgram {
     pub allowed: bool,
     pub missing: Option<SoftwareMissing>,
     pub modules: Vec<SoftwareModule>,
+}
+
+impl SoftwareProgram {
+    pub fn foreign(&self) -> Option<KeelError> {
+        (self.state == SoftwarePresence::Foreign).then(|| {
+            let detail = self.reason.as_deref().unwrap_or(&self.title);
+            failure(ERROR_FOREIGN, detail)
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -163,6 +176,11 @@ pub struct SoftwareProgress {
     pub log: SoftwareLog,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SoftwareOptions {
+    pub port: Option<u16>,
+}
+
 #[derive(Deserialize)]
 #[serde(crate = "keel_sdk::serde")]
 struct Started {
@@ -183,11 +201,29 @@ impl<'a> Software<'a> {
     }
 
     pub async fn install(&self, program: &str, modules: &[&str]) -> Result<String> {
-        self.start("host.software.install", program, modules).await
+        self.install_with(program, modules, &SoftwareOptions::default())
+            .await
+    }
+
+    pub async fn install_with(
+        &self,
+        program: &str,
+        modules: &[&str],
+        options: &SoftwareOptions,
+    ) -> Result<String> {
+        let mut args = json!({ "program": program, "modules": modules });
+        if let Some(port) = options.port {
+            args["port"] = json!(port);
+        }
+        self.start("host.software.install", args).await
     }
 
     pub async fn remove(&self, program: &str, modules: &[&str]) -> Result<String> {
-        self.start("host.software.remove", program, modules).await
+        self.start(
+            "host.software.remove",
+            json!({ "program": program, "modules": modules }),
+        )
+        .await
     }
 
     pub async fn progress(&self, job: &str, from: u64) -> Result<SoftwareProgress> {
@@ -199,11 +235,8 @@ impl<'a> Software<'a> {
             .await
     }
 
-    async fn start(&self, op: &str, program: &str, modules: &[&str]) -> Result<String> {
-        let started: Started = self
-            .host
-            .call(op, json!({ "program": program, "modules": modules }))
-            .await?;
+    async fn start(&self, op: &str, args: Value) -> Result<String> {
+        let started: Started = self.host.call(op, args).await?;
         Ok(started.job)
     }
 }
@@ -235,6 +268,7 @@ mod tests {
             json!({ "job": "00676c0f2a1b2c3d" }),
             progress,
             json!({ "job": "00676c0f2a1b2c3e" }),
+            json!({ "job": "00676c0f2a1b2c3f" }),
         ]);
         let executor: &dyn HostExecutor = &recorder;
         let host = executor.on(origin());
@@ -256,6 +290,14 @@ mod tests {
             software.remove("php", &["gd"]).await.unwrap(),
             "00676c0f2a1b2c3e"
         );
+        let port = SoftwareOptions { port: Some(5433) };
+        assert_eq!(
+            software
+                .install_with("postgresql", &[], &port)
+                .await
+                .unwrap(),
+            "00676c0f2a1b2c3f"
+        );
         let change = json!({ "program": "php", "modules": ["gd"] });
         assert_eq!(
             recorder.calls(),
@@ -267,6 +309,10 @@ mod tests {
                     json!({ "job": "00676c0f2a1b2c3d", "from": 0 })
                 ),
                 ("host.software.remove".to_owned(), change),
+                (
+                    "host.software.install".to_owned(),
+                    json!({ "program": "postgresql", "modules": [], "port": 5433 })
+                ),
             ]
         );
     }

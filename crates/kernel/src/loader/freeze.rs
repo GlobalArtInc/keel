@@ -2022,10 +2022,17 @@ impl Freezer {
             let Some(programs) = def.program_source() else {
                 continue;
             };
-            let opens = programs.opens().into_iter().map(|open| {
-                let place = match open.when {
-                    ProgramState::Absent => LinkPlace::Install,
-                    _ => LinkPlace::Modules,
+            let opens = programs.opens();
+            let installs: BTreeSet<String> = opens
+                .iter()
+                .filter(|open| open.when == ProgramState::Absent)
+                .map(|open| open.screen.clone())
+                .collect();
+            let opens = opens.into_iter().map(|open| {
+                let place = if installs.contains(&open.screen) {
+                    LinkPlace::Install
+                } else {
+                    LinkPlace::Modules
                 };
                 (place, open.screen)
             });

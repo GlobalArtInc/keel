@@ -2,6 +2,7 @@ use std::fmt::Write as _;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use rustix::process::geteuid;
 use sha2::{Digest, Sha256};
@@ -22,7 +23,48 @@ pub(crate) struct Hashing<T> {
     hasher: Sha256,
 }
 
+pub(crate) struct Timed<T> {
+    inner: T,
+    deadline: Instant,
+}
+
 pub(crate) struct Seal(String);
+
+impl<T> Timed<T> {
+    pub(crate) fn new(inner: T, deadline: Instant) -> Self {
+        Self { inner, deadline }
+    }
+
+    pub(crate) fn into_inner(self) -> T {
+        self.inner
+    }
+
+    fn in_time(&self) -> io::Result<()> {
+        if Instant::now() < self.deadline {
+            Ok(())
+        } else {
+            Err(io::Error::from(io::ErrorKind::TimedOut))
+        }
+    }
+}
+
+impl<R: Read> Read for Timed<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.in_time()?;
+        self.inner.read(buf)
+    }
+}
+
+impl<W: Write> Write for Timed<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.in_time()?;
+        self.inner.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
 
 impl<T> Hashing<T> {
     pub(crate) fn new(inner: T) -> Self {

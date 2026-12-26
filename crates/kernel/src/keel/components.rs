@@ -206,7 +206,11 @@ pub(crate) fn link_programs(ui: &mut ScreenUi, links: &ProgramLinks) {
         });
     }
     if let Some(screen) = &links.install {
-        actions.push(opens(INSTALL, screen, Expr::Ne(STATE.to_owned(), absent)));
+        let there = Expr::And(vec![
+            Expr::Ne(STATE.to_owned(), absent),
+            Expr::Ne(STATE.to_owned(), json!(Standing::Partial)),
+        ]);
+        actions.push(opens(INSTALL, screen, there));
     }
     if let Some(function) = &links.remove {
         actions.push(WireAction {

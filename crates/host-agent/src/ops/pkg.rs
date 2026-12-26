@@ -5,8 +5,10 @@ use serde_json::{Value, json};
 
 use super::Call;
 use crate::policy::{tool, valid_package};
+use crate::postgres;
 use crate::process;
 use crate::protocol::{ERROR_EXEC_FAILED, Failure};
+use crate::software;
 
 const PACKAGE_LIMIT: usize = 64;
 const NONINTERACTIVE: [(&str, &str); 1] = [("DEBIAN_FRONTEND", "noninteractive")];
@@ -23,6 +25,7 @@ const INSTALL: [&str; 10] = [
     "-o",
     "Dpkg::Options::=--force-confold",
 ];
+const SIMULATE: &str = "--simulate";
 const REMOVE: [&str; 5] = [
     "remove",
     "--yes",
@@ -104,7 +107,10 @@ fn change(call: &Call<'_>, packages: &[String], action: Action) -> Result<Value,
     }
     let verb: &[&str] = match action {
         Action::Install => &INSTALL,
-        Action::Remove => &REMOVE,
+        Action::Remove => {
+            keep_postgresql(call, &names)?;
+            &REMOVE
+        }
     };
     let apt_get = &call.policy.tools().apt_get;
     let argv = verb
@@ -130,6 +136,34 @@ fn change(call: &Call<'_>, packages: &[String], action: Action) -> Result<Value,
         })
         .collect();
     Ok(json!({ "changed": !changes.is_empty(), "changes": changes }))
+}
+
+fn keep_postgresql(call: &Call<'_>, names: &[String]) -> Result<(), Failure> {
+    let apt_get = &call.policy.tools().apt_get;
+    let argv = REMOVE
+        .into_iter()
+        .chain([SIMULATE])
+        .chain(names.iter().map(String::as_str));
+    let output = process::checked(
+        apt_get,
+        process::tool(
+            apt_get,
+            argv,
+            &NONINTERACTIVE,
+            call.policy.timeout(tool::APT_GET),
+        )?,
+    )?;
+    let planned = software::planned_removals(&process::stdout(&output))?;
+    match names
+        .iter()
+        .chain(&planned)
+        .find(|name| name.starts_with(postgres::PROGRAM))
+    {
+        Some(name) => Err(Failure::policy(format!(
+            "this would remove {name}, and the database of the panel may run on it"
+        ))),
+        None => Ok(()),
+    }
 }
 
 fn checked_names(call: &Call<'_>, packages: &[String]) -> Result<Vec<String>, Failure> {

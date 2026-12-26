@@ -121,6 +121,10 @@ impl ComponentPrograms for Programs {
     fn opens(&self) -> Vec<ProgramOpen> {
         vec![
             install("yard.ftp.list"),
+            ProgramOpen {
+                when: ProgramState::Partial,
+                ..install("yard.ftp.list")
+            },
             install("yard.later.install"),
             modules(),
         ]
@@ -624,6 +628,17 @@ async fn the_programs_of_a_part_stand_under_it_and_link_only_to_screens_that_exi
         ["on", "off", "modules", "install", "remove"]
     );
     assert_eq!(ui.fixed_if, None);
+    let install = ui
+        .actions
+        .iter()
+        .find(|action| action.id == "install")
+        .and_then(|action| action.hidden_if.as_ref())
+        .expect("the condition of the installation");
+    for (state, hidden) in [("absent", false), ("partial", false), ("running", true)] {
+        let row = json!({ "fields": { "state": state, "openScreen": "yard.ftp.list" } });
+        let row: keel_types::expr::Context = serde_json::from_value(row).expect("a row");
+        assert_eq!(install.eval(&row).ok(), Some(hidden), "{state}");
+    }
     let removal = yard
         .ask("keel.component.removal", json!({ "id": "server-1" }))
         .await;

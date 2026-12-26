@@ -167,6 +167,7 @@ mod tests {
             kind: ServerKind::Postgresql,
             host: host.to_owned(),
             port: 5432,
+            socket: None,
             login: "panel".to_owned(),
             password: Password::new("x"),
             maintenance_db: "postgres".to_owned(),
