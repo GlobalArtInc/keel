@@ -127,7 +127,10 @@ group, the groups of the catalog, the other groups of Kubernetes itself and of i
 resource called `secrets` and names that are not DNS-1123 names are refused: `events.k8s.io`, say,
 would name the Secrets that events speak of. `snapshot.storage.k8s.io` is an add-on and stays
 custom. In a cluster connected for chosen namespaces at `view` the custom kinds are
-read only in those namespaces.
+read only in those namespaces. The rights are given name by name and only by the manifest of
+`kube.cluster.rights`: the one shown before connecting names no custom kind, and a kind defined
+later is not in the one applied earlier. Until the command is run again such a kind is `outdated`,
+with the way to it; an account with `full` in the whole cluster reads every kind at once.
 
 Workloads can be changed in the whole cluster or in the chosen namespaces; elsewhere Keel can only
 look. The cluster page shows the access that was chosen and lets it be changed. Connecting and
@@ -430,14 +433,15 @@ and one that hangs takes only its share of the time. A kind without a namespace 
 the Namespace filter names one.
 
 One gate, `object_place.rs`, stands before every list and object of a cluster. It reads the stored
-rights on every call, asks the cluster nothing and refuses for eight reasons, each with its own
+rights on every call, asks the cluster nothing and refuses for nine reasons, each with its own
 words: `outdated` (the account of Keel lacks a newer right), `foreign` (the same with an account
 from a kubeconfig, naming the verb, the resource and the group), `outside` (beyond the chosen
 namespaces), `left_out` (a namespace that was chosen not to be read), `nothing_read` (none is left
-to read), `secrets_off`, `absent` (the cluster does not serve the kind) and `silent` (no answer,
-with the reason). A function that has no page to show the refusal on, such as the log or the YAML,
-answers it as an error: `outside`, `left_out` and `nothing_read` are `forbidden`, a right the
-account lacks and silence are `unavailable`. The address of an object is
+to read), `secrets_off`, `closed` (the cluster calls a kind of its own `Secret`), `absent` (the
+cluster does not serve the kind) and `silent` (no answer, with the reason). A function that has no
+page to show the refusal on, such as the log or the YAML, answers it as an error: `outside`,
+`left_out`, `nothing_read` and `closed` are `forbidden`, a right the account lacks and silence are
+`unavailable`. The address of an object is
 `<cluster>/<kind>/<namespace or nothing>/<name>`, at most 512 bytes, where the kind is an id of the
 catalog or `<plural>.<group>` of a custom resource; groups of the catalog and of Kubernetes are
 refused there, and Secrets have no address in `kube.object.*`. A row carries the address as
@@ -573,6 +577,53 @@ and the key, never the value or its size, and when it does not take the record, 
 given. The panel stores nothing of the answer: the call only reads, and the value is marked `once`.
 What the cluster says in an error about Secrets is dropped in the client, because it could repeat a
 value.
+
+### Definitions and the kinds of a cluster
+
+`kube.definition.list` lists the CustomResourceDefinitions: the kind, its group, the version it is
+stored in and whether its objects have a namespace. They are read as whole objects, because their
+table has none of these, and only the words shown are kept. How many objects there are is not
+counted. The kind leads to its objects: to the section of Keel when there is one, as for Flux, KEDA
+and the Gateway API, otherwise to `kube.custom.list`, and nowhere when that list would refuse it.
+
+`kube.custom.list` shows the objects of one kind, `scope.kind`, written `<plural>.<group>`, of the
+cluster in `scope.cluster`. It is one function for every such kind, so what it may read is decided
+before anything is sent (`custom_kinds.rs`, `chosen_kind` in `object_place.rs`):
+
+1. The name is at most 253 characters, both parts are DNS-1123 names, the group is not empty and
+   belongs neither to the catalog nor to Kubernetes, and the resource is not called `secrets`:
+   the rules of the manifest (section 3), kept in one type, `CustomKind`, which nothing builds
+   without them. So neither a Secret nor a kind with rules of its own is reached through this list.
+   Anything else is a refusal of `scope.kind` and the cluster is not asked.
+2. The cluster has to name the kind in its summed answer about what it serves. The versions, the
+   name of the kind and whether it has namespaces are taken from there and never from the caller. A
+   kind the cluster calls `Secret`, whatever its resource and group, is refused in this list, on the
+   page of an object and in its YAML. The answer is remembered for ten minutes for each cluster,
+   with only the custom kinds in it, and a new address, key or right forgets it. A name that is
+   missing is looked for again when the answer is older than 15 seconds, and a kind that answered
+   `404` at once. The other kinds keep to the earlier answer until a newer one has come, and a
+   cluster is asked once however many wait. When the cluster does not name its kinds, the list is
+   `silent` and does not guess.
+3. The gate judges it like any other kind: the namespaces given and read, the chosen ones, and
+   `outside` for a kind without a namespace while the account was given only some of them. The
+   manifest and the rights in the cluster are not widened for this list; a right that is missing is
+   told as in the other lists.
+
+The objects come as the table the cluster prints, with the limits of the client on columns, names,
+cells and rows. The columns of the definition arrive with the page ([10-contracts.md](10-contracts.md)):
+they stand before the age, keep the headings of the cluster, are hidden when their priority is 1 or
+more, and leave out `Name` and `Age`, which the list has itself. They are neither sorted nor filtered,
+and an export leaves them out. A cluster that sends no table gives the names alone. A row leads to
+the page of its object beside the list, and one whose name cannot be an address leads nowhere. An
+object of such a kind is looked at, with its YAML, and is neither changed nor deleted here.
+
+What a kind prints in its columns is seen with `kube.object.read`, even when its author printed too
+much: the cluster shows it to everyone who may read the object. The whole content is only in the
+YAML, which takes `kube.object.edit`. A column the cluster marks with the format `password` is
+dropped with its cells as the table is read, in the lists of every kind.
+
+The list opens the kinds of an aggregated API too, because the summed answer of the cluster does not
+tell them from a definition. They pass the same gate, and their YAML takes the same right.
 
 ### Overviews and the chosen namespaces
 
@@ -952,6 +1003,7 @@ rows are hidden so. They take `scope.namespaces` with `scope.cluster`. The lists
 and an id that names no cluster gives nothing. `kube.namespace.options` gives up to 1000 names, each
 with a hint of how many pods it has and a tag on `kube-*`, and `total`, the hint from the snapshot
 of the Pods section; that is waited for two seconds at most, and the names then come without hints.
+`kube.custom.list` takes `scope.kind` as well (section 5).
 With `scope.all`, which takes `kube.cluster.manage`, it also names what is not read, without a hint,
 but never what the account may not look into: only what can be saved is offered. The sections of
 this sort are one table, `SECTIONS` in `kinds.rs`: a kind takes a line in `catalog.rs`, a line there
@@ -997,6 +1049,7 @@ fails, grey while it is new. Without the right to read Secrets its menu has no R
 | Helm | Releases, Charts, Repositories |
 | Flux | Overview, Kustomizations, Helm Releases, Sources, Image Automation, Notifications |
 | Access | Service Accounts, Roles, Cluster Roles, Role Bindings, Cluster Role Bindings |
+| Custom | Definitions |
 
 What a cluster does not serve is not in its menu either: an entry is left out when the cluster has
 none of its kinds, and a branch when all its entries are. The poll asks which kinds of the catalog
@@ -1060,6 +1113,8 @@ stale counts as served.
 | Notifications | Name, Namespace, Kind, Ready, Created |
 | Role Bindings | Name, Namespace, Role, Created |
 | Cluster Role Bindings | Name, Role, Created |
+| Definitions | Name, API group, Stored version, Scope, Created |
+| the objects of a definition | Name, Namespace, the columns of the definition, Created |
 | the others | Name, Namespace where the kind has one, Created |
 
 ## 11. What is not done, and why

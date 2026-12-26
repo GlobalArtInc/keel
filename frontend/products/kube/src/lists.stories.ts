@@ -1,10 +1,14 @@
+import type { PageColumns } from '@globalart/keel/meta';
 import { KEEL_VIEW_CONTEXT, KeelScreenComponent } from '@globalart/keel/renderer';
 import { okEnvelope, withKeel } from '@globalart/keel/testing';
 import { applicationConfig, moduleMetadata, type Meta, type StoryObj } from '@storybook/angular';
 import {
+  CERTIFICATE_COLUMNS,
+  CERTIFICATES,
   CLUSTER,
   CLUSTER_OPTIONS,
   CONFIG_MAPS,
+  DEFINITIONS,
   DEPLOYMENTS,
   EVENTS,
   GATEWAYS,
@@ -26,6 +30,11 @@ interface ListArgs {
   params: Record<string, string>;
 }
 
+interface ListedOptions {
+  params?: Record<string, string>;
+  page?: { heading: string; columns: PageColumns };
+}
+
 const meta: Meta<ListArgs> = {
   title: 'Kube/Lists',
   decorators: [
@@ -45,13 +54,13 @@ const meta: Meta<ListArgs> = {
 export default meta;
 type Story = StoryObj<ListArgs>;
 
-function listed(func: string, rows: readonly object[]): Story {
+function listed(func: string, rows: readonly object[], options: ListedOptions = {}): Story {
   return {
-    args: { func, params: { cluster: CLUSTER } },
+    args: { func, params: { cluster: CLUSTER, ...options.params } },
     decorators: [
       withKeel({
         calls: {
-          [func]: okEnvelope({ data: [...rows], total: rows.length }),
+          [func]: okEnvelope({ data: [...rows], total: rows.length, ...options.page }),
           'kube.cluster.options': okEnvelope(CLUSTER_OPTIONS),
           'kube.namespace.options': okEnvelope(NAMESPACE_OPTIONS),
           'kube.workload.namespaces': okEnvelope(NAMESPACE_OPTIONS),
@@ -88,3 +97,10 @@ export const StorageClasses: Story = listed('kube.storage_class.list', STORAGE_C
 export const Kustomizations: Story = listed('kube.kustomization.list', KUSTOMIZATIONS);
 
 export const RoleBindings: Story = listed('kube.role_binding.list', ROLE_BINDINGS);
+
+export const Definitions: Story = listed('kube.definition.list', DEFINITIONS);
+
+export const CustomObjects: Story = listed('kube.custom.list', CERTIFICATES, {
+  params: { kind: 'certificates.cert-manager.io' },
+  page: { heading: 'Certificate (cert-manager.io)', columns: CERTIFICATE_COLUMNS },
+});

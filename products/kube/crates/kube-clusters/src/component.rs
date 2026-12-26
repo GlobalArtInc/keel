@@ -3,7 +3,7 @@ use keel::sdk::sea_orm::{EntityTrait, PaginatorTrait};
 
 use crate::kinds::{SECTIONS, Section};
 use crate::workloads::{STORED, StoredSection};
-use crate::{autoscaling, cluster, secrets};
+use crate::{autoscaling, cluster, custom_list, secrets};
 
 pub(crate) fn definition() -> ComponentDef {
     ComponentDef::new("kube.cluster", "kube.cluster.component.title")
@@ -17,7 +17,11 @@ pub(crate) fn definition() -> ComponentDef {
         ])
         .covers(SECTIONS.iter().map(Section::entity))
         .covers(STORED.iter().map(StoredSection::entity))
-        .covers([autoscaling::ENTITY, secrets::SECTION.entity()])
+        .covers([
+            autoscaling::ENTITY,
+            custom_list::ENTITY,
+            secrets::SECTION.entity(),
+        ])
         .facts(facts)
 }
 

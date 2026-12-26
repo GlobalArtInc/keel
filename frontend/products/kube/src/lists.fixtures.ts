@@ -1,3 +1,5 @@
+import type { PageColumns } from '@globalart/keel/meta';
+
 export const CLUSTER = 'production';
 
 export const CLUSTER_OPTIONS = {
@@ -1300,5 +1302,202 @@ export const ROLE_BINDINGS: RoleBindingRow[] = [
     namespace: 'shop-prod',
     role: 'Role/reader',
     createdAt: '2026-12-02T08:40:00Z',
+  },
+];
+
+export type DefinitionScope = 'cluster' | 'namespaced';
+
+export interface DefinitionRow {
+  id: string;
+  name: string;
+  group: string;
+  version: string;
+  scope: DefinitionScope;
+  createdAt: string;
+  custom: string | null;
+  section: string | null;
+}
+
+export const DEFINITIONS: DefinitionRow[] = [
+  {
+    id: 'def-certificate',
+    name: 'Certificate',
+    group: 'cert-manager.io',
+    version: 'v1',
+    scope: 'namespaced',
+    createdAt: '2026-09-28T10:00:00Z',
+    custom: 'certificates.cert-manager.io',
+    section: null,
+  },
+  {
+    id: 'def-cluster-issuer',
+    name: 'ClusterIssuer',
+    group: 'cert-manager.io',
+    version: 'v1',
+    scope: 'cluster',
+    createdAt: '2026-09-28T10:00:00Z',
+    custom: 'clusterissuers.cert-manager.io',
+    section: null,
+  },
+  {
+    id: 'def-issuer',
+    name: 'Issuer',
+    group: 'cert-manager.io',
+    version: 'v1',
+    scope: 'namespaced',
+    createdAt: '2026-09-28T10:00:00Z',
+    custom: 'issuers.cert-manager.io',
+    section: null,
+  },
+  {
+    id: 'def-challenge',
+    name: 'Challenge',
+    group: 'acme.cert-manager.io',
+    version: 'v1',
+    scope: 'namespaced',
+    createdAt: '2026-09-28T10:00:00Z',
+    custom: 'challenges.acme.cert-manager.io',
+    section: null,
+  },
+  {
+    id: 'def-backup',
+    name: 'Backup',
+    group: 'postgresql.cnpg.io',
+    version: 'v1',
+    scope: 'namespaced',
+    createdAt: '2026-10-04T12:30:00Z',
+    custom: 'backups.postgresql.cnpg.io',
+    section: null,
+  },
+  {
+    id: 'def-pg-cluster',
+    name: 'Cluster',
+    group: 'postgresql.cnpg.io',
+    version: 'v1',
+    scope: 'namespaced',
+    createdAt: '2026-10-04T12:30:00Z',
+    custom: 'clusters.postgresql.cnpg.io',
+    section: null,
+  },
+  {
+    id: 'def-service-monitor',
+    name: 'ServiceMonitor',
+    group: 'monitoring.coreos.com',
+    version: 'v1',
+    scope: 'namespaced',
+    createdAt: '2026-10-15T09:00:00Z',
+    custom: 'servicemonitors.monitoring.coreos.com',
+    section: null,
+  },
+  {
+    id: 'def-prometheus-rule',
+    name: 'PrometheusRule',
+    group: 'monitoring.coreos.com',
+    version: 'v1',
+    scope: 'namespaced',
+    createdAt: '2026-10-15T09:00:00Z',
+    custom: 'prometheusrules.monitoring.coreos.com',
+    section: null,
+  },
+  {
+    id: 'def-http-route',
+    name: 'HTTPRoute',
+    group: 'gateway.networking.k8s.io',
+    version: 'v1',
+    scope: 'namespaced',
+    createdAt: '2026-11-03T08:00:00Z',
+    custom: null,
+    section: 'kube.http_route.list',
+  },
+];
+
+export interface CertificateRow {
+  id: string;
+  object: string;
+  name: string;
+  namespace: string;
+  createdAt: string;
+  c0: string;
+  c1: string;
+  c2: string;
+  c3: string;
+}
+
+export const CERTIFICATE_COLUMNS: PageColumns = {
+  before: 'createdAt',
+  items: [
+    { key: 'c0', label: 'Ready', type: 'text', hidden: false },
+    { key: 'c1', label: 'Secret', type: 'text', hidden: false },
+    { key: 'c2', label: 'Issuer', type: 'text', hidden: true },
+    { key: 'c3', label: 'Status', type: 'text', hidden: true },
+  ],
+};
+
+export const CERTIFICATES: CertificateRow[] = [
+  {
+    id: 'production/certificates.cert-manager.io/shop-prod/checkout-tls/6a1f0c2e-3b7d-4e19-8f52-0d9c71a4b301',
+    object: 'production/certificates.cert-manager.io/shop-prod/checkout-tls',
+    name: 'checkout-tls',
+    namespace: 'shop-prod',
+    createdAt: '2026-12-10T09:14:00Z',
+    c0: 'True',
+    c1: 'checkout-tls',
+    c2: 'letsencrypt-prod',
+    c3: 'Certificate is up to date and has not expired',
+  },
+  {
+    id: 'production/certificates.cert-manager.io/shop-prod/cart-tls/6a1f0c2e-3b7d-4e19-8f52-0d9c71a4b302',
+    object: 'production/certificates.cert-manager.io/shop-prod/cart-tls',
+    name: 'cart-tls',
+    namespace: 'shop-prod',
+    createdAt: '2026-12-02T08:20:00Z',
+    c0: 'True',
+    c1: 'cart-tls',
+    c2: 'letsencrypt-prod',
+    c3: 'Certificate is up to date and has not expired',
+  },
+  {
+    id: 'production/certificates.cert-manager.io/billing-prod/invoice-tls/6a1f0c2e-3b7d-4e19-8f52-0d9c71a4b303',
+    object: 'production/certificates.cert-manager.io/billing-prod/invoice-tls',
+    name: 'invoice-tls',
+    namespace: 'billing-prod',
+    createdAt: '2026-12-01T14:00:00Z',
+    c0: 'False',
+    c1: 'invoice-tls',
+    c2: 'letsencrypt-prod',
+    c3: 'Issuing certificate as Secret does not exist',
+  },
+  {
+    id: 'production/certificates.cert-manager.io/monitoring/prometheus-tls/6a1f0c2e-3b7d-4e19-8f52-0d9c71a4b304',
+    object: 'production/certificates.cert-manager.io/monitoring/prometheus-tls',
+    name: 'prometheus-tls',
+    namespace: 'monitoring',
+    createdAt: '2026-11-03T08:00:00Z',
+    c0: 'True',
+    c1: 'prometheus-tls',
+    c2: 'internal-ca',
+    c3: 'Certificate is up to date and has not expired',
+  },
+  {
+    id: 'production/certificates.cert-manager.io/ingress/webhook-tls/6a1f0c2e-3b7d-4e19-8f52-0d9c71a4b305',
+    object: 'production/certificates.cert-manager.io/ingress/webhook-tls',
+    name: 'webhook-tls',
+    namespace: 'ingress',
+    createdAt: '2026-09-28T10:05:00Z',
+    c0: 'True',
+    c1: 'webhook-tls',
+    c2: 'selfsigned-root',
+    c3: 'Certificate is up to date and has not expired',
+  },
+  {
+    id: 'production/certificates.cert-manager.io/billing-prod/api-tls/6a1f0c2e-3b7d-4e19-8f52-0d9c71a4b306',
+    object: 'production/certificates.cert-manager.io/billing-prod/api-tls',
+    name: 'api-tls',
+    namespace: 'billing-prod',
+    createdAt: '2026-12-20T16:45:00Z',
+    c0: 'False',
+    c1: 'api-tls',
+    c2: 'letsencrypt-prod',
+    c3: 'Renewing certificate: waiting for DNS-01 challenge propagation',
   },
 ];

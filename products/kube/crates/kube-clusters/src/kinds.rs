@@ -3,6 +3,7 @@ use keel_kube_client::account;
 use keel_kube_client::catalog::{Entry, KINDS};
 use keel_kube_client::{Kind as WorkloadKind, Scope, Shape};
 
+use crate::definition_list::{self, Definitions};
 use crate::event_list::{self, Events};
 use crate::namespace_list::{self, Namespaces};
 use crate::node_list::{self, Nodes};
@@ -13,7 +14,7 @@ use crate::service_list::{self, Services};
 use crate::standing::Standing;
 use crate::{namespaces, workloads};
 
-const BRANCHES: [(&str, &str, &str, i32); 10] = [
+const BRANCHES: [(&str, &str, &str, i32); 11] = [
     (
         "kube/resources/workloads",
         "kube.menu.workloads",
@@ -44,6 +45,7 @@ const BRANCHES: [(&str, &str, &str, i32); 10] = [
     ("kube/resources/helm", "kube.menu.helm", "package", 90),
     ("kube/resources/flux", "kube.menu.flux", "git-branch", 100),
     ("kube/resources/access", "kube.menu.access", "shield", 110),
+    ("kube/resources/custom", "kube.menu.custom", "puzzle", 120),
 ];
 
 const ICONS: [(&str, &str); 3] = [
@@ -614,6 +616,14 @@ pub static SECTIONS: &[Section] = &[
         columns: &[column("role", "Role", Shape::Text)],
         own: None,
     },
+    Section {
+        function: definition_list::LIST,
+        path: "kube/resources/custom/definitions",
+        order: 10,
+        kinds: &["definition"],
+        columns: definition_list::COLUMNS,
+        own: Some(&Definitions),
+    },
 ];
 
 const fn column(key: &'static str, from: &'static str, shape: Shape) -> OwnColumn {
@@ -780,7 +790,7 @@ mod tests {
             })
             .map(|entry| entry.id)
             .collect();
-        assert_eq!(missing, ["secret", "definition"]);
+        assert_eq!(missing, ["secret"]);
         let places: BTreeSet<(&str, i32)> = SECTIONS
             .iter()
             .map(|section| (section.path, section.order))

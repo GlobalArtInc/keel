@@ -1314,7 +1314,7 @@ export class KeelListComponent {
       : withPageColumns(
           declared,
           page.items.map((item) => pageColumnOf(descriptor, item, scope)),
-          page.before,
+          page.before ?? null,
         );
   });
   private readonly pickedColumns = computed<PhxColumn<Row>[]>(() => {

@@ -51,7 +51,8 @@ const WHOLE_NUMBERS: f64 = 9_007_199_254_740_992.0;
 const BESIDE: Duration = Duration::from_secs(1);
 const PAUSES: Duration = Duration::from_secs(2);
 const PAUSED: &str = "Paused";
-const OPENED: [(&str, &str); 2] = [("id", "$object"), (CLUSTER_PARAM, "$screen.params.cluster")];
+pub(crate) const OPENED: [(&str, &str); 2] =
+    [("id", "$object"), (CLUSTER_PARAM, "$screen.params.cluster")];
 
 #[derive(Clone, Copy)]
 pub(crate) struct Reads {
@@ -162,8 +163,8 @@ pub(crate) trait Own: Send + Sync {
 
 #[derive(Clone)]
 pub(crate) struct Reader {
-    stored: Arc<Stored>,
-    sheets: Arc<Sheets>,
+    pub stored: Arc<Stored>,
+    pub sheets: Arc<Sheets>,
 }
 
 type Step = (&'static Entry, Scope);
@@ -171,12 +172,12 @@ type Part = Result<Lines, Refusal>;
 
 #[derive(Default)]
 pub(crate) struct Picked {
-    names: BTreeSet<Namespace>,
+    pub names: BTreeSet<Namespace>,
     by_filter: bool,
 }
 
 impl Picked {
-    fn of(showing: &Showing, filters: &[Filter]) -> Result<Option<Self>> {
+    pub(crate) fn of(showing: &Showing, filters: &[Filter]) -> Result<Option<Self>> {
         let asked = asked(filters)?;
         let by_filter = !asked.is_empty();
         let names = match showing.names() {
@@ -232,7 +233,7 @@ impl Steps {
     }
 }
 
-fn cut(is_wide: bool) -> &'static str {
+pub(crate) fn cut(is_wide: bool) -> &'static str {
     if is_wide { CUT_WIDE } else { CUT }
 }
 
@@ -605,7 +606,7 @@ fn holds_text(shape: Shape) -> bool {
     }
 }
 
-fn shown(cell: &Cell) -> Value {
+pub(crate) fn shown(cell: &Cell) -> Value {
     match cell {
         Cell::Number(number) if number.fract() == 0.0 && number.abs() < WHOLE_NUMBERS => {
             json!(*number as i64)
@@ -617,7 +618,7 @@ fn shown(cell: &Cell) -> Value {
 }
 
 #[derive(Clone, Copy)]
-enum Field {
+pub(crate) enum Field {
     Name,
     Namespace,
     Kind,
@@ -626,7 +627,7 @@ enum Field {
 }
 
 impl Field {
-    fn of(key: &str, columns: &[OwnColumn]) -> Option<Self> {
+    pub(crate) fn of(key: &str, columns: &[OwnColumn]) -> Option<Self> {
         match key {
             NAME => Some(Self::Name),
             NAMESPACE => Some(Self::Namespace),
@@ -637,7 +638,7 @@ impl Field {
     }
 }
 
-enum Rank {
+pub(crate) enum Rank {
     Number(f64),
     Text(String),
 }
@@ -650,6 +651,16 @@ impl Rank {
             (Self::Number(_), Self::Text(_)) => Ordering::Less,
             (Self::Text(_), Self::Number(_)) => Ordering::Greater,
         }
+    }
+}
+
+pub(crate) fn ranked(one: Option<&Rank>, other: Option<&Rank>, down: bool) -> Ordering {
+    match (one, other) {
+        (Some(one), Some(other)) if down => other.order(one),
+        (Some(one), Some(other)) => one.order(other),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
     }
 }
 
@@ -753,13 +764,21 @@ fn home(text: &str) -> Option<Namespace> {
     Namespace::parse(namespace).ok()
 }
 
-struct Sieve<'q> {
-    field: Field,
+pub(crate) struct Sieve<'q> {
+    pub field: Field,
     values: Vec<&'q str>,
     keeps: bool,
 }
 
 impl<'q> Sieve<'q> {
+    pub(crate) fn all(filters: &'q [Filter], columns: &[OwnColumn]) -> Result<Vec<Self>> {
+        filters
+            .iter()
+            .enumerate()
+            .map(|(index, filter)| Self::of(index, filter, columns))
+            .collect()
+    }
+
     fn of(index: usize, filter: &'q Filter, columns: &[OwnColumn]) -> Result<Self> {
         let refused = || {
             KeelError::validation("keel.error.list.not_filterable")
@@ -786,10 +805,11 @@ impl<'q> Sieve<'q> {
     }
 
     fn passes(&self, line: &Line) -> bool {
-        let listed = line
-            .text(self.field)
-            .is_some_and(|text| self.values.contains(&text));
-        listed == self.keeps
+        self.holds(line.text(self.field))
+    }
+
+    pub(crate) fn holds(&self, text: Option<&str>) -> bool {
+        text.is_some_and(|text| self.values.contains(&text)) == self.keeps
     }
 }
 
@@ -918,12 +938,7 @@ fn chosen<'s>(
     showing: &Showing,
     wording: Wording<'s>,
 ) -> Result<Chosen<'s>> {
-    let sieves: Vec<Sieve<'_>> = query
-        .filters
-        .iter()
-        .enumerate()
-        .map(|(index, filter)| Sieve::of(index, filter, columns))
-        .collect::<Result<_>>()?;
+    let sieves = Sieve::all(&query.filters, columns)?;
     let hides_system =
         showing.hides_system() && !query.filters.iter().any(|filter| filter.key == NAMESPACE);
     let mut search = Search::of(&query.search, search, columns, wording);
@@ -967,14 +982,7 @@ fn chosen<'s>(
         }
     }
     found.sort_by(|(one, _, line), (other, _, next)| {
-        let ranked = match (one, other) {
-            (Some(one), Some(other)) if down => other.order(one),
-            (Some(one), Some(other)) => one.order(other),
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            (None, None) => Ordering::Equal,
-        };
-        ranked.then_with(|| line.place().cmp(&next.place()))
+        ranked(one.as_ref(), other.as_ref(), down).then_with(|| line.place().cmp(&next.place()))
     });
     let lines = found.into_iter().map(|(_, place, line)| (place, line));
     Ok(Chosen {
@@ -995,7 +1003,7 @@ pub(crate) struct Listed {
     pub object: Option<String>,
     pub name: String,
     pub namespace: Option<String>,
-    created_at: Option<DateTime<Utc>>,
+    pub created_at: Option<DateTime<Utc>>,
     #[serde(flatten)]
     pub cells: Cells,
 }
@@ -1180,7 +1188,7 @@ fn unseen(missed: &[Missed], texts: &dyn Texts, lang: &str) -> Vec<String> {
         .collect()
 }
 
-fn unopened(sheet: &Sheet, texts: &dyn Texts, lang: &str) -> Option<String> {
+pub(crate) fn unopened(sheet: &Sheet, texts: &dyn Texts, lang: &str) -> Option<String> {
     let names = named(&sheet.closed);
     (!names.is_empty()).then(|| {
         texts

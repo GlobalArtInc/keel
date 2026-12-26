@@ -198,7 +198,7 @@ pub(crate) async fn announce(actor: &Actor, objects: &[&ObjectAddress]) {
 fn kind_of(address: &ObjectAddress) -> String {
     match &address.kind {
         AddressKind::Known(entry) => entry.kind.to_owned(),
-        AddressKind::Custom { .. } => address.kind.to_string(),
+        AddressKind::Custom(_) => address.kind.to_string(),
     }
 }
 

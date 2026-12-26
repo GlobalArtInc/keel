@@ -191,7 +191,7 @@ source string.
 | `access` | minimum `level` and required `permission`; evaluated by the guards |
 | `idempotency` | `required` when the function declares `.idempotent(Idempotency::Required)`, absent otherwise; a call without an `Idempotency-Key` then answers `422` (see "Idempotency" below) |
 | `key` | the row key column; its presence makes the function owned, so `OwnedGuard` loads the row's account before the handler ([02-functions.md](02-functions.md)); a function with `ui.read` must name one of its `params` here, since the form loads its values by it: the kernel does not start with a module that breaks the rule and refuses a plugin that does |
-| `params`, `result` | JSON Schema; `keel://ListQuery` is the shared list query, and the result of a list is the page schema, titled `Page_<Row>` after the Rust row type, with `data`, `total`, `totals` and, only when set, `heading` (replaces the title of the screen), `notes` (text lines shown as an information block above the table, or under the empty title when there is no row), `footer` (one line, in the language of the caller, after the totals at the foot of the list) and `notice` (why there is nothing to show, see "Lists" below); the example abbreviates its body |
+| `params`, `result` | JSON Schema; `keel://ListQuery` is the shared list query, and the result of a list is the page schema, titled `Page_<Row>` after the Rust row type, with `data`, `total`, `totals` and, only when set, `heading` (replaces the title of the screen), `notes` (text lines shown as an information block above the table, or under the empty title when there is no row), `footer` (one line, in the language of the caller, after the totals at the foot of the list), `notice` (why there is nothing to show, see "Lists" below) and `columns` (the columns the page brings itself, see "Lists" below); the example abbreviates its body |
 | `ui.title`, `ui.search` | title key and the columns full-text search runs over |
 | `ui.scope` | a list only: the names of `scope` its source reads, absent when there are none. An entry of a menu whose switcher chooses one of them is `scoped`; it is a declaration, not a check, so a name outside it is still passed to the source. The names are not empty, not repeated and not `search`, else the registration fails |
 | `ui.columns[]` | `key`, `type` (mapped onto `PhxColumn.type`; `tag` is a coloured pill, `bytes` a whole number of bytes told in binary units, `tags` an array of strings drawn as chips that takes no `sortable`, `edit`, `total` or `filter`), `sortable`, `primary`, `nested_from` (the primary column only, see [08-frontend.md](08-frontend.md)), `relative` (a `datetime` column only; the full list and the compact list of a home card tell the moment as an age, a column with `links` keeping the cell of its links, see [08-frontend.md](08-frontend.md)), `message` (`text` and `link` columns only; the value names words of the catalogue, or is the text of an error, and is shown as words, see [08-frontend](08-frontend.md)), `icon_from` (`text` and `link` columns only; names the field of the row that holds the name of the icon of the value), `empty_text` (`text`, `date` and `datetime` columns only; the key of the word shown for an empty value), `component` (a key; the column is left out while the component that covers it is turned off), `beside` (`status` columns only; the narrow list also draws the value as a small tag beside the primary value of the row, when its tone is not `success`), `text_from` (`status` columns only; names the field of the row whose text is shown instead of the word of the value when the row has it, the tone still coming from `map`), `total` (footer aggregate), `map` (value → status tone), `hues` (`tag` columns: value → slot 1 to 10, a value outside the slots is a registration error), `filter` with either static `options` or a `remote` options function and, optionally, `unless`, the name of a parameter of `ui.scope`: while the `scope` of the screen has a value for it the client offers neither the filter nor the pill of `pinned`, the column and its sorting stay, and the server accepts the filter as before, a name outside `ui.scope` being a registration error; `pinned` (a column with a `filter` only; the filter also stands in the header of the list, and the value is the key of the words shown there while nothing is chosen), `to` for `link` columns (target `screen` with `params`), `links` (an ordered list of `{ when, screen?, params? }`: the first alternative whose condition holds for the row wins, one without a `screen` makes the cell plain text, none holding falls back to `to`), `edit` for in-cell editing through another function, and `access` that projects the column away for callers below it |
@@ -719,10 +719,13 @@ POST /api/v1/call/dns.record.list
 
 ```rust
 pub struct ListQuery { page: u32, page_size: u32, search: String, sort: Option<Sort>, filters: Vec<Filter>, scope: Map<String, Value> }
-pub struct Page<T>   { data: Vec<T>, total: u64, totals: Option<Map<String, Value>>, heading: Option<String>, notes: Vec<String>, footer: Option<String>, notice: Option<Notice> }
+pub struct Page<T>   { data: Vec<T>, total: u64, totals: Option<Map<String, Value>>, heading: Option<String>, notes: Vec<String>, footer: Option<String>, notice: Option<Notice>, columns: Option<PageColumns> }
 pub struct Notice    { tone: NoticeTone, title: String, text: Option<String>, command: Option<String>, open: Option<NoticeLink> }
 pub enum NoticeTone  { Warning, Info, Danger }
 pub struct NoticeLink { label: String, screen: String, params: Map<String, Value> }
+pub struct PageColumns { before: Option<String>, items: Vec<PageColumn> }
+pub struct PageColumn  { key: String, label: String, type: PageColumnType, hidden: bool }
+pub enum PageColumnType { Text, Number, Boolean }
 ```
 
 `notice` tells why a list has nothing to show, an unreachable server for one:
@@ -739,6 +742,23 @@ are absent when unset. The kernel removes `open` from the answer of every list, 
 when the caller may not call the function `screen` names, by the rule that cuts an action with a
 `screen` out of a descriptor: an unregistered or internal function and a view of its own are removed
 as well. The rest of the notice stays.
+
+`columns` are the columns only the answer knows, such as those a cluster declares for a kind of its
+own:
+
+```json
+{ "data": [ { "id": "7", "name": "nightly", "c0": "Ready", "c1": 3 } ], "total": 1, "totals": null,
+  "columns": { "before": "createdAt", "items": [
+    { "key": "c0", "label": "Phase", "type": "text", "hidden": false },
+    { "key": "c1", "label": "Volumes", "type": "number", "hidden": true } ] } }
+```
+
+`before` is the key of the declared column they stand in front of, or `null` for the end. `label` is
+shown as it is and is not a key of the dictionary, since it comes from outside; `type` is `text`,
+`number` or `boolean`; a `hidden` column is off until it is turned on in the menu of columns. The
+value of a column is the member `key` of a row. Such a column takes no sorting and no filter: the
+descriptor does not declare it, and the kernel accepts only the declared fields. An answer without
+`columns` leaves the list as its descriptor says.
 
 A `Filter` is `{ key, op, value }` where `op` defaults to `eq` and `value` is a string or a list
 of strings, as in the `type` filter above; the match semantics of a list value are not fixed by

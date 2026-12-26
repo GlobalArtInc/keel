@@ -212,6 +212,7 @@ where
         notes: Vec::new(),
         footer: None,
         notice: None,
+        columns: None,
     })
 }
 

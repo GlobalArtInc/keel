@@ -17,7 +17,7 @@ use crate::access::{Granted, Rights};
 use crate::address::{self, Address, Fault};
 use crate::given::{Fields, Place, SERVER};
 use crate::kinds::{self, Resources};
-use crate::object_place::ObjectAddress;
+use crate::object_place::{ERROR_KIND, ObjectAddress};
 use crate::poll::{self, PLACES_AT_ONCE, Way, is_system};
 use crate::snapshots::ROWS;
 
@@ -192,6 +192,7 @@ pub(crate) fn reason(error: &Error) -> String {
         }
         Error::Forbidden { .. } => "kube.cluster.error.forbidden".to_owned(),
         Error::Certificate(fault) => format!("kube.cluster.error.certificate.{}", fault.key()),
+        Error::Closed => ERROR_KIND.to_owned(),
         Error::NotFound { .. }
         | Error::Conflict { .. }
         | Error::Invalid { .. }

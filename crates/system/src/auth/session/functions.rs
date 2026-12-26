@@ -119,6 +119,7 @@ impl ListSource for SessionSource {
             notes: page.notes,
             footer: page.footer,
             notice: page.notice,
+            columns: page.columns,
         })
     }
 }
@@ -164,6 +165,7 @@ impl ListSource for ActiveSource {
             notes: page.notes,
             footer: page.footer,
             notice: page.notice,
+            columns: page.columns,
         })
     }
 }

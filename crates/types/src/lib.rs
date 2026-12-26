@@ -46,7 +46,8 @@ pub use instance::{
 };
 pub use level::Level;
 pub use list::{
-    Filter, FilterOp, FilterValue, ListQuery, Notice, NoticeLink, NoticeTone, Page, Sort, SortDir,
+    Filter, FilterOp, FilterValue, ListQuery, Notice, NoticeLink, NoticeTone, Page, PageColumn,
+    PageColumnType, PageColumns, Sort, SortDir,
 };
 pub use log::{LogLevel, LogLine};
 pub use options::{Choice, Choices, OptionsQuery};

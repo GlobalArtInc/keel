@@ -394,7 +394,10 @@
             "narrow": {
               "label": "kube.menu.namespaces",
               "func": "kube.namespace.options",
-              "param": "namespaces"
+              "param": "namespaces",
+              "also": [
+                "kube.custom.list"
+              ]
             }
           },
           "children": [
@@ -1094,6 +1097,24 @@
                   "func": "kube.cluster_role_binding.list",
                   "kind": "list",
                   "order": 50,
+                  "scoped": true
+                }
+              ]
+            },
+            {
+              "path": "kube/resources/custom",
+              "label": "kube.menu.custom",
+              "func": "kube.definition.list",
+              "kind": "list",
+              "icon": "puzzle",
+              "order": 120,
+              "children": [
+                {
+                  "path": "kube/resources/custom/definitions",
+                  "label": "kube.definition.list.title",
+                  "func": "kube.definition.list",
+                  "kind": "list",
+                  "order": 10,
                   "scoped": true
                 }
               ]

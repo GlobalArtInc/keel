@@ -148,6 +148,30 @@ impl Notice {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PageColumnType {
+    #[default]
+    Text,
+    Number,
+    Boolean,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PageColumn {
+    pub key: String,
+    pub label: String,
+    #[serde(rename = "type")]
+    pub kind: PageColumnType,
+    pub hidden: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PageColumns {
+    pub before: Option<String>,
+    pub items: Vec<PageColumn>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(rename = "Page_{T}")]
 pub struct Page<T> {
@@ -162,6 +186,8 @@ pub struct Page<T> {
     pub footer: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<Box<Notice>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub columns: Option<Box<PageColumns>>,
 }
 
 impl<T> Page<T> {
@@ -174,6 +200,7 @@ impl<T> Page<T> {
             notes: Vec::new(),
             footer: None,
             notice: None,
+            columns: None,
         }
     }
 
@@ -198,6 +225,11 @@ impl<T> Page<T> {
 
     pub fn notice(mut self, notice: Notice) -> Self {
         self.notice = Some(Box::new(notice));
+        self
+    }
+
+    pub fn columns(mut self, columns: PageColumns) -> Self {
+        self.columns = Some(Box::new(columns));
         self
     }
 }
@@ -340,5 +372,40 @@ mod tests {
         assert_eq!(serde_json::from_value::<Notice>(wire).unwrap(), full);
         let bare = serde_json::to_value(Page::new(Vec::<Value>::new(), 0)).unwrap();
         assert!(bare.get("notice").is_none());
+    }
+
+    #[test]
+    fn a_page_names_its_columns_only_when_it_brings_them() {
+        let column = |key: &str, kind, hidden| PageColumn {
+            key: key.to_owned(),
+            label: key.to_uppercase(),
+            kind,
+            hidden,
+        };
+        let page = Page::new(vec![json!({ "c0": "ok" })], 1).columns(PageColumns {
+            before: Some("createdAt".to_owned()),
+            items: vec![
+                column("c0", PageColumnType::Text, false),
+                column("c1", PageColumnType::Number, false),
+                column("c2", PageColumnType::Boolean, true),
+            ],
+        });
+        let wire = serde_json::to_value(&page).unwrap();
+        assert_eq!(
+            wire["columns"],
+            json!({
+                "before": "createdAt",
+                "items": [
+                    { "key": "c0", "label": "C0", "type": "text", "hidden": false },
+                    { "key": "c1", "label": "C1", "type": "number", "hidden": false },
+                    { "key": "c2", "label": "C2", "type": "boolean", "hidden": true },
+                ],
+            })
+        );
+        assert_eq!(serde_json::from_value::<Page<Value>>(wire).unwrap(), page);
+        let last = serde_json::to_value(PageColumns::default()).unwrap();
+        assert_eq!(last, json!({ "before": null, "items": [] }));
+        let bare = serde_json::to_value(Page::new(Vec::<Value>::new(), 0)).unwrap();
+        assert!(bare.get("columns").is_none());
     }
 }
