@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
 use keel::prelude::*;
@@ -50,6 +50,7 @@ pub(crate) struct Checked {
     folders: Vec<Folder>,
     changes: Option<Vec<ChangeRow>>,
     changes_unknown: bool,
+    pub(crate) unrecorded: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -172,6 +173,7 @@ pub(crate) struct Text {
 pub(crate) struct Looked {
     pub(crate) checked: Checked,
     pub(crate) ready: Option<Ready>,
+    pub(crate) env_files: BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -242,8 +244,27 @@ impl Looked {
     }
 }
 
-pub(crate) async fn look(text: Text, applied: Option<Snapshot>, sight: Sight) -> Result<Looked> {
-    reading(move || answer(text, applied, sight)).await?
+pub(crate) async fn look(
+    text: Text,
+    applied: Option<Snapshot>,
+    expected: i32,
+    sight: Sight,
+) -> Result<Looked> {
+    reading(move || answer(text, applied, expected, sight)).await?
+}
+
+pub(crate) async fn env_files_in(text: Text) -> Result<BTreeSet<String>> {
+    reading(move || env_files_of(&text.read())).await
+}
+
+fn env_files_of(read: &Result<Stack, Partly>) -> BTreeSet<String> {
+    match read {
+        Ok(stack) => {
+            let files = stack.services.iter().flat_map(|service| &service.env_files);
+            files.map(|file| file.name.clone()).collect()
+        }
+        Err(partly) => partly.env_files.clone(),
+    }
 }
 
 pub(crate) async fn applied_of<P>(call: &Call<P>, row: &stack::Model) -> Result<Applied> {
@@ -283,14 +304,19 @@ async fn reading<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -
     .map_err(|_| KeelError::internal(ERROR_READER))
 }
 
-fn answer(text: Text, applied: Option<Snapshot>, sight: Sight) -> Result<Looked> {
-    let stack = match text.read() {
+fn answer(text: Text, applied: Option<Snapshot>, expected: i32, sight: Sight) -> Result<Looked> {
+    let read = text.read();
+    let env_files = env_files_of(&read);
+    let stack = match read {
         Ok(stack) => stack,
         Err(partly) => {
             let whole = Whole::part(&text.name, &partly.services, &text.files);
             let mut refusals = told(partly.refusals);
             refusals.add(translated(&whole)?.refusals);
-            return Ok(refused(refusals, &whole, &partly.notes, &sight));
+            return Ok(Looked {
+                env_files,
+                ..refused(refusals, &whole, &partly.notes, &sight)
+            });
         }
     };
     let whole = Whole::of(&text.name, &stack, &text.files);
@@ -302,16 +328,20 @@ fn answer(text: Text, applied: Option<Snapshot>, sight: Sight) -> Result<Looked>
     if !own.is_empty() {
         let mut refusals = Refusals::default();
         refusals.add(own);
-        return Ok(refused(refusals, &whole, &stack.notes, &sight));
+        return Ok(Looked {
+            env_files,
+            ..refused(refusals, &whole, &stack.notes, &sight)
+        });
     }
     let mut blocked = sight.blocked(&whole);
     let before = applied
         .as_ref()
         .and_then(|applied| former(&text.name, applied));
     let changes_unknown = applied.is_some() && before.is_none();
-    let placed = applied.map(|applied| applied.services).unwrap_or_default();
+    let nothing = BTreeMap::new();
+    let placed = applied.as_ref().map(|applied| &applied.services);
     let members = sight.members(&text.name);
-    let turns = turns(&stack, found.services, &placed, &members);
+    let turns = turns(&stack, found.services, placed.unwrap_or(&nothing), &members);
     let gone: Vec<Present> = members
         .into_iter()
         .filter(|one| !turns.iter().any(|turn| turn.is_about(one)))
@@ -332,6 +362,7 @@ fn answer(text: Text, applied: Option<Snapshot>, sight: Sight) -> Result<Looked>
     blocked.extend(ready.port_moves());
     let changes = rows(&ready, &stack);
     let folders = ready.folders.clone();
+    let unrecorded = ready.is_unrecorded(applied.as_ref(), expected)?;
     let ready = blocked.is_empty().then_some(ready);
     Ok(Looked {
         checked: Checked {
@@ -344,9 +375,11 @@ fn answer(text: Text, applied: Option<Snapshot>, sight: Sight) -> Result<Looked>
             folders,
             changes: Some(changes),
             changes_unknown,
+            unrecorded,
             blocked,
         },
         ready,
+        env_files,
     })
 }
 
@@ -363,8 +396,10 @@ fn refused(refusals: Refusals, whole: &Whole<'_>, notes: &[Note], sight: &Sight)
             folders: Vec::new(),
             changes: None,
             changes_unknown: false,
+            unrecorded: false,
         },
         ready: None,
+        env_files: BTreeSet::new(),
     }
 }
 

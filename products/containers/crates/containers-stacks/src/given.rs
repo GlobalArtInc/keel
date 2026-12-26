@@ -165,6 +165,14 @@ impl Draft {
         )
     }
 
+    pub(crate) fn secret_files_kept(&self, stored: &Stored) -> Vec<&str> {
+        let kept = self.files.iter().filter(|given| {
+            let row = stored.file(&given.name);
+            given.content.is_none() && row.is_some_and(|row| row.secret)
+        });
+        kept.map(|given| given.name.as_str()).collect()
+    }
+
     fn fits(&self, given: &Given) -> Result<()> {
         let values = self.variables.iter().zip(&given.variables).enumerate();
         let values = values.map(|(index, (asked, taken))| {

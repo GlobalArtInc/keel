@@ -133,6 +133,7 @@ impl Ready {
             held.retain(|_, holder| *holder != to);
             for port in &turn.ports {
                 match held.get(port) {
+                    Some(from) if *from == to => {}
                     Some(from) => {
                         found.insert((port.0, *from, to));
                     }
@@ -159,6 +160,19 @@ impl Ready {
         let before = self.before.as_ref();
         let before = before.and_then(|before| service_of(before, turn.service()));
         before.map(ports_of).unwrap_or_default()
+    }
+
+    pub(crate) fn is_unrecorded(&self, applied: Option<&Snapshot>, expected: i32) -> Result<bool> {
+        let mut turns = self.turns.iter();
+        let is_still = self.gone.is_empty() && turns.all(|turn| turn.deed == Deed::Keep);
+        if !is_still || !self.steps()?.is_empty() {
+            return Ok(false);
+        }
+        let is_counted = usize::try_from(expected).is_ok_and(|count| count == self.turns.len());
+        match applied {
+            Some(applied) if is_counted => Ok(!applied.is_like(&self.snapshot()?)),
+            _ => Ok(true),
+        }
     }
 
     pub(crate) fn order(
@@ -298,31 +312,31 @@ impl Ready {
         }
     }
 
-    pub(crate) fn snapshot(self) -> Result<Snapshot> {
-        let services = self.turns.into_iter().map(|turn| {
+    pub(crate) fn snapshot(&self) -> Result<Snapshot> {
+        let services = self.turns.iter().map(|turn| {
             let placed = Placed {
-                mark: turn.described.mark,
+                mark: turn.described.mark.clone(),
                 engine_id: None,
                 is_in_doubt: false,
             };
             (turn.described.service.to_string(), placed)
         });
-        let variables = self.text.variables.into_iter();
+        let variables = self.text.variables.iter();
         let variables = variables.map(|variable| SnapshotVariable {
-            name: variable.name,
-            value: variable.value,
+            name: variable.name.clone(),
+            value: variable.value.clone(),
             secret: variable.secret,
         });
-        let files = self.text.files.into_iter().map(|file| {
+        let files = self.text.files.iter().map(|file| {
             Ok(SnapshotFile {
-                name: file.name,
+                name: file.name.clone(),
                 sha256: Digest::of(&file.content).hex().to_owned(),
                 secret: file.secret,
-                content: Some(text(file.content)?),
+                content: Some(text(file.content.clone())?),
             })
         });
         Ok(Snapshot {
-            file: self.text.text,
+            file: self.text.text.clone(),
             variables: variables.collect(),
             files: files.collect::<Result<_>>()?,
             services: services.collect(),

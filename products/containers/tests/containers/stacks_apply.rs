@@ -1,5 +1,5 @@
 use keel::prelude::*;
-use keel_testkit::Harness;
+use keel_testkit::{Harness, tokio};
 
 use crate::create::{SEALED, ended, new_digest, nowhere};
 use crate::support::{
@@ -461,6 +461,36 @@ async fn a_port_that_two_services_would_hold_at_once_is_told_before_the_apply() 
 }
 
 #[tokio::test]
+async fn one_port_on_two_addresses_belongs_to_one_service_only() {
+    let service = |name: &str, ports: &str| {
+        format!("  {name}:\n    image: nginx:1.29\n    ports: [{ports}]\n")
+    };
+    let both = service("both", "'127.0.0.1:8080:80', '[::1]:8080:80'");
+    let one = format!("services:\n{both}");
+    let mut shop = Shop::applied(&one, &[("both", '1')]).await;
+    shop.save(&one.replace("nginx:1.29", "nginx:1.30")).await;
+    let plan = shop.plan().await;
+    assert_eq!(plan["checked"]["blocked"], json!([]));
+    assert_eq!(plan["checked"]["unrecorded"], json!(false));
+
+    let four = service("four", "'127.0.0.1:8081:80'");
+    let six = service("six", "'[::1]:8081:80'");
+    shop.save(&format!("services:\n{four}{six}")).await;
+    let plan = shop.plan().await;
+    let refusals = plan["checked"]["refusals"]
+        .as_array()
+        .expect("the refusals");
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert_eq!(refusals[0]["key"], json!("containers.compose.port_taken"));
+    assert_eq!(refusals[0]["line"], json!(7));
+    assert_eq!(
+        refusals[0]["params"],
+        json!({ "port": "8081", "first": "4" })
+    );
+    shop.harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_change_without_work_is_written_down_and_only_the_same_text_is_refused() {
     let services = [("one", '1'), ("two", '2'), ("three", '3')];
     let mut shop = Shop::applied(&three(), &services).await;
@@ -492,6 +522,19 @@ async fn a_failed_addition_is_a_stack_that_runs_partly_and_a_lost_server_is_unkn
     let shown = shop.shown().await;
     assert_eq!(shown["state"], json!("partial"));
     assert_eq!(shown["canStop"], json!(true));
+
+    shop.save(one).await;
+    let plan = shop.plan().await;
+    assert_eq!(plan["checked"]["unrecorded"], json!(true));
+    let before = shop.done_by_now();
+    shop.apply().await;
+    shop.ended(APPLY, "done").await;
+    assert!(shop.done_since(before).is_empty());
+    let shown = shop.shown().await;
+    assert_eq!(shown["state"], json!("running"));
+    assert_eq!(shown["error"], Value::Null);
+    let plan = shop.plan().await;
+    assert_eq!(plan["checked"]["unrecorded"], json!(false));
 
     let lost = "UPDATE containers_container SET status = 'unknown'";
     run(shop.harness.db(), lost).await;

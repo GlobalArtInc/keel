@@ -635,6 +635,47 @@ async fn a_draft_with_refusals_is_saved_and_only_a_draft_is_deleted() {
 }
 
 #[tokio::test]
+async fn a_kept_secret_file_that_first_becomes_an_env_file_is_told_to_the_audit() {
+    let (harness, server) = boot().await;
+    let bare = "services:\n  app:\n    image: nginx:1.29\n";
+    let attached = format!("{bare}    env_file: kept.env\n");
+    let files = json!([{ "name": "kept.env", "content": "KEY=a$GUESS\n", "secret": true }]);
+    let given = with(
+        draft(&server, "attached"),
+        json!({ "file": bare, "variables": [], "files": files }),
+    );
+    let saved = data(&harness, SAVE, given.clone()).await;
+    let files = json!([{ "name": "kept.env", "secret": true }]);
+    let changes = json!({ "stack": saved["id"], "file": attached, "files": files });
+    let given = with(given, changes);
+    let guess = json!([{ "name": "GUESS", "value": "b", "secret": false }]);
+    let guessed = with(given.clone(), json!({ "variables": guess }));
+    let told = || {
+        let events = journal("attached").into_iter();
+        let events = events.filter(|event| event.function == CHECK);
+        let params = events.map(|event| event.params);
+        let named = params.filter(|params| params["variables"].is_array());
+        named.collect::<Vec<Value>>()
+    };
+    for (params, refusals) in [(given, 1), (guessed.clone(), 0)] {
+        let before = told().len();
+        let checked = data(&harness, CHECK, params).await;
+        let found = checked["refusals"].as_array().expect("the refusals");
+        assert_eq!(found.len(), refusals, "{checked}");
+        let named = json!({
+            "name": "attached", "server": server, "variables": [], "files": ["kept.env"],
+        });
+        assert_eq!(told()[before..], [named]);
+    }
+    let revision = json!({ "revision": saved["revision"] });
+    data(&harness, SAVE, with(guessed.clone(), revision)).await;
+    let before = told().len();
+    data(&harness, CHECK, guessed).await;
+    assert_eq!(told().len(), before);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_guess_at_a_kept_secret_file_is_answered_alike() {
     let (harness, server) = boot().await;
     let text = |guess: &str| {

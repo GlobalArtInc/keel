@@ -726,8 +726,10 @@ the stack belongs to the number in `user`, or to 0.
 them, of the revision of the stack and of the containers it has. `containers.stack.apply` counts the
 mark again under the lock of the server and refuses when it differs. A save during an apply is
 allowed and does not reach it. An apply without work, after a change of a comment or of
-`depends_on`, ends at once and writes the new text down as applied. It is refused only when the
-text, the values, the files and the services are all the same.
+`depends_on`, ends at once and writes the new text down as applied. `unrecorded` in the answer tells
+that there is something to write down without a step: the text, the values, the files or the services
+differ from the applied ones, or a failed apply left another number of expected services. Without
+steps and without it an apply is refused.
 
 **What counts as applied.** With the applied text Keel keeps, sealed, a mark of every service, made
 of its whole description with its values and files, and the engine number of the container made from
@@ -759,7 +761,9 @@ memory, is checked by its agent, so such a refusal comes during the apply.
 
 A port that moves between two services of one stack is refused before the apply when the service that
 holds it lets it go later than the other one needs it, or keeps it: `depends_on` sets the order, and
-Keel does not stop a service ahead of its turn.
+Keel does not stop a service ahead of its turn. Two services of one stack cannot publish one number of
+one protocol, even on different addresses, because the agent counts a taken port by its number alone.
+One service may publish it on several addresses.
 
 Two sources never share one name of a mounted file, whatever they hold: an answer that depended on
 the content would tell a guess at a secret file from a miss. A secret `env_file` shows in the changes
@@ -767,7 +771,10 @@ as one reason under its own name, without the names of its variables.
 
 **Known limits.** Networks made by a later apply that failed may stay on the server when the stack is
 removed, because only the networks of the applied text are taken away. The length of a secret can be
-measured by an administrator of stacks through the refusal of a value that is too long.
+measured by an administrator of stacks through the refusal of a value that is too long. A `$word` in
+a value of a secret `env_file` is looked up among the variables of the request, so a refusal that
+goes away confirms a guess at the word. A check that attaches a kept secret file as an `env_file` for
+the first time, compared with the saved text, therefore names the file in the audit log.
 
 **A stack that already runs.** Later: it is taken under management: paste the file, read the
 differences in image, ports, volumes and variables (names, not secret values), confirm. The project name and the
@@ -843,7 +850,7 @@ without rebuilding tables. Rows of a server go with it (`ON DELETE CASCADE`). Mi
 | `containers_volume` | `server_id`, `name` (unique per server), `driver`, `size`, `own`, `used_by` |
 | `containers_network` | `server_id`, `engine_id` (unique per server), `name`, `driver`, `subnet`, `own`, `used_by` |
 | `containers_registry` | `name`, unique `host`, `login`, `login_host` (another host that may be given the password), `password_sealed` (never returned), `checked_at`, `error` |
-| `containers_stack` | `server_id`, `name` (unique per server), `file`, `applied_sealed` (the file and the values that were applied last with the marks of the services, sealed whole), `applying_sealed` (the same for an apply that is under way), `expected` (how many services the last apply that touched a container was to leave), `state` (what was asked for last: `draft`, `running` or `stopped`; the shown state is counted from the containers when it is read, and is `unknown` while the server does not answer), `error` (why the last operation failed), `revision` (a save names the one it started from, so two windows do not overwrite each other) |
+| `containers_stack` | `server_id`, `name` (unique per server), `file`, `applied_sealed` (the file and the values that were applied last with the marks of the services, sealed whole), `applying_sealed` (the same for an apply that is under way), `expected` (how many services have to run: those of the applied text, and after a failed apply those that stayed together with those it was to make), `state` (what was asked for last: `draft`, `running` or `stopped`; the shown state is counted from the containers when it is read, and is `unknown` while the server does not answer), `error` (why the last operation failed), `revision` (a save names the one it started from, so two windows do not overwrite each other) |
 | `containers_stack_variable` | `stack_id`, `name` (unique per stack), exactly one of `value` and `sealed` |
 | `containers_stack_file` | `stack_id`, `name` (unique per stack), `content` (sealed when `secret`), `size`, `mark` (given by the agent, section 8), `secret` |
 

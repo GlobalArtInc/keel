@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 use std::sync::OnceLock;
 
@@ -47,14 +47,10 @@ impl Ledger {
         let new = self.opened(applying)?;
         let new = new.ok_or_else(|| KeelError::internal(ERROR_STORED))?;
         let former = self.opened(row.applied_sealed.as_deref())?;
-        let count = i32::try_from(new.services.len())
+        let (applied, expected) = written(new, former, end);
+        let expected = i32::try_from(expected)
             .map_err(|error| KeelError::internal(ERROR_STORED).source(error))?;
-        next.expected = Set(count);
-        let applied = if end.outcome == StackOutcome::Done {
-            whole(new, former, end)
-        } else {
-            partly(new, former, end)
-        };
+        next.expected = Set(expected);
         next.applied_sealed = Set(Some(applied.sealed(self.cipher()?)?));
         Ok(())
     }
@@ -144,6 +140,18 @@ fn reason_of(end: &StackEnd, name: &str) -> Result<String> {
     Ok(serde_json::to_string(&reason)?)
 }
 
+fn written(new: Snapshot, former: Option<Snapshot>, end: &StackEnd) -> (Snapshot, usize) {
+    let wanted: Vec<String> = new.services.keys().cloned().collect();
+    let applied = if end.outcome == StackOutcome::Done {
+        whole(new, former, end)
+    } else {
+        partly(new, former, end)
+    };
+    let expected: BTreeSet<&String> = applied.services.keys().chain(&wanted).collect();
+    let expected = expected.len();
+    (applied, expected)
+}
+
 fn whole(mut new: Snapshot, former: Option<Snapshot>, end: &StackEnd) -> Snapshot {
     let mut former = former.map(|former| former.services).unwrap_or_default();
     for (service, placed) in &mut new.services {
@@ -195,6 +203,35 @@ mod tests {
         }
     }
 
+    fn end_of(outcome: StackOutcome, made: &[(&str, &str)]) -> StackEnd {
+        let made = made.iter();
+        StackEnd {
+            stack: "1".to_owned(),
+            function: APPLY.to_owned(),
+            outcome,
+            reason: None,
+            made: made
+                .map(|(service, id)| ((*service).to_owned(), (*id).to_owned()))
+                .collect(),
+            removed: Vec::new(),
+            touched: true,
+        }
+    }
+
+    #[test]
+    fn after_a_failure_what_stayed_is_expected_beside_what_was_asked_for() {
+        let made: [(&str, &str); 2] = [("a", "d"), ("c", "e")];
+        for (outcome, made, wanted) in [
+            (StackOutcome::Failed, &made[..0], 3),
+            (StackOutcome::Done, &made[..], 2),
+        ] {
+            let former = snapshot(&[("a", "one", Some("a")), ("b", "one", Some("b"))]);
+            let new = snapshot(&[("a", "two", None), ("c", "one", None)]);
+            let (_, expected) = written(new, Some(former), &end_of(outcome, made));
+            assert_eq!(expected, wanted);
+        }
+    }
+
     #[test]
     fn a_service_the_last_apply_did_not_finish_is_in_doubt() {
         let former = snapshot(&[
@@ -208,15 +245,7 @@ mod tests {
             ("job", "two", None),
             ("web", "two", None),
         ]);
-        let end = StackEnd {
-            stack: "1".to_owned(),
-            function: APPLY.to_owned(),
-            outcome: StackOutcome::Lost,
-            reason: None,
-            made: BTreeMap::from([("job".to_owned(), "d".to_owned())]),
-            removed: Vec::new(),
-            touched: true,
-        };
+        let end = end_of(StackOutcome::Lost, &[("job", "d")]);
         let applied = partly(new, Some(former), &end);
         let services = applied.services.iter();
         let services: Vec<_> = services

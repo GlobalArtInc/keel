@@ -21,6 +21,7 @@ export const SERVERS_PAGE = 100;
 export const STACK_MASKS: readonly string[] = ['containers.stack.*', 'containers.container.*'];
 
 export const PLAN_CHANGED = 'containers.stack.error.plan_changed';
+export const NOTHING_TO_DO = 'containers.stack.error.nothing_to_do';
 
 const SCREEN = 'containers.stack.screen';
 
@@ -233,6 +234,7 @@ export interface Checked {
   folders: { name: string; uid: number; gid: number }[];
   changes: Change[] | null;
   changesUnknown: boolean;
+  unrecorded: boolean;
 }
 
 export interface StackSaved {

@@ -307,6 +307,32 @@ describe('the screen of a stack', () => {
     expect(paramsOf(STACK_APPLY).at(-1)).toEqual({ id: SHOP.id, revision: 3, plan: 'plan-two' });
   });
 
+  it('applies what is only unrecorded without asking', async () => {
+    const checked = { ...CLEAN, changes: [], unrecorded: true };
+    const { open, paramsOf, find, press, follow } = await render({
+      answers: { [STACK_PLAN]: ok({ ...PLAN, checked }) },
+    });
+    expect(find('.apply')?.textContent).toContain('screen.apply.button');
+    await press('.apply');
+    expect(open).not.toHaveBeenCalled();
+    expect(paramsOf(STACK_APPLY)).toEqual([{ id: SHOP.id, revision: 3, plan: 'plan-one' }]);
+    expect(follow).toHaveBeenCalledWith(TASK, expect.anything());
+  });
+
+  it('says there is nothing to apply when the server says so', async () => {
+    const checked = { ...CLEAN, changes: [], unrecorded: true };
+    const { press, follow } = await render({
+      answers: {
+        [STACK_PLAN]: ok({ ...PLAN, checked }),
+        [STACK_APPLY]: failed('containers.stack.error.nothing_to_do'),
+      },
+    });
+    const success = jest.spyOn(TestBed.inject(PhxToastService), 'success');
+    await press('.apply');
+    expect(success).toHaveBeenCalledWith(expect.stringContaining('screen.apply.nothing'));
+    expect(follow).not.toHaveBeenCalled();
+  });
+
   it('holds actions while an operation runs and leaves the typed text alone', async () => {
     const running = { ...SHOP, operation: { task: 't1', function: STACK_APPLY } };
     const { component, events, find, fixture, type } = await render({

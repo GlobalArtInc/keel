@@ -121,7 +121,7 @@ pub(crate) fn apply() -> FunctionDef {
             let cipher = call.require::<dyn SecretCipher>()?;
             let stored = Stored::load(call.tx()?, &row.id, Arc::clone(&cipher)).await?;
             let applied = stored.applied(&row)?;
-            let looked = look(stored.text(&row)?, applied, sight).await?;
+            let looked = look(stored.text(&row)?, applied, row.expected, sight).await?;
             let plan = looked.plan(&row.id, row.revision)?;
             let (Some(plan), Some(ready)) = (plan, looked.ready) else {
                 return Err(KeelError::conflict(ERROR_NOT_APPLICABLE).param("name", row.name));
@@ -130,13 +130,10 @@ pub(crate) fn apply() -> FunctionDef {
                 return Err(KeelError::conflict(ERROR_PLAN_CHANGED).param("name", row.name));
             }
             let order = ready.order(server, &row.id, APPLY)?;
-            let snapshot = ready.snapshot()?;
-            if order.steps.is_empty() {
-                let applied = stored.applied(&row)?;
-                if applied.is_some_and(|applied| applied.is_like(&snapshot)) {
-                    return Err(nothing_to_do(&row));
-                }
+            if order.steps.is_empty() && !looked.checked.unrecorded {
+                return Err(nothing_to_do(&row));
             }
+            let snapshot = ready.snapshot()?;
             let accepted = start_stack(&call, order).await?;
             stack::ActiveModel {
                 id: Set(row.id),

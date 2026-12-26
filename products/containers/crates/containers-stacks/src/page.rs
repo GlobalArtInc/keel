@@ -173,7 +173,8 @@ pub(crate) fn plan() -> FunctionDef {
             let sight = Sight::of(&call, &server, Some(&row.id)).await?;
             let cipher = call.require::<dyn SecretCipher>()?;
             let stored = Stored::load(call.db(), &row.id, cipher).await?;
-            let looked = look(stored.text(&row)?, stored.applied(&row)?, sight).await?;
+            let applied = stored.applied(&row)?;
+            let looked = look(stored.text(&row)?, applied, row.expected, sight).await?;
             Ok(Planned {
                 revision: row.revision,
                 plan: looked.plan(&row.id, row.revision)?,

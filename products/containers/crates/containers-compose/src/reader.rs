@@ -107,6 +107,8 @@ pub struct Partly {
     pub services: Vec<Service>,
     pub notes: Vec<Note>,
     pub refusals: Vec<Refusal>,
+    #[serde(skip)]
+    pub env_files: BTreeSet<String>,
 }
 
 pub fn read(input: &Input<'_>) -> Result<Stack, Vec<Refusal>> {
@@ -148,8 +150,11 @@ pub fn read_partly(input: &Input<'_>) -> Result<Stack, Partly> {
         Some((stack, clear)) => (stack.services, stack.notes, clear),
         None => (Vec::new(), reader.notes, Vec::new()),
     };
+    let env_files = services.iter().flat_map(|service| &service.env_files);
+    let env_files = env_files.map(|file| file.name.clone()).collect();
     let services = services.into_iter().zip(clear);
     Err(Partly {
+        env_files,
         services: services
             .filter_map(|(service, clear)| clear.then_some(service))
             .collect(),

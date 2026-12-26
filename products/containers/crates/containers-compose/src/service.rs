@@ -1254,7 +1254,7 @@ pub(crate) fn check_together(
     for index in twice {
         clear[index] = false;
     }
-    let mut taken: HashMap<(u16, Protocol), Vec<&Port>> = HashMap::new();
+    let mut taken: HashMap<(u16, Protocol), Vec<(usize, &Port)>> = HashMap::new();
     let ports = services.iter().enumerate();
     for (index, port) in ports.flat_map(|(index, s)| s.ports.iter().map(move |port| (index, port)))
     {
@@ -1262,10 +1262,10 @@ pub(crate) fn check_together(
             continue;
         };
         let others = taken.entry((published, port.protocol)).or_default();
-        if let Some(first) = others
+        let first = others
             .iter()
-            .find(|other| overlap(other.address, port.address))
-        {
+            .find(|(owner, other)| *owner != index || overlap(other.address, port.address));
+        if let Some((_, first)) = first {
             clear[index] = false;
             reader.refusals.push(
                 Refusal::new(
@@ -1279,6 +1279,6 @@ pub(crate) fn check_together(
                 .with("first", first.line.to_string()),
             );
         }
-        others.push(port);
+        others.push((index, port));
     }
 }

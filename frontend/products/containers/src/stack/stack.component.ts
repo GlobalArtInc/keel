@@ -54,6 +54,7 @@ import { StackMembersComponent } from './members.component';
 import {
   CHECK_DELAY_MS,
   KEYS,
+  NOTHING_TO_DO,
   PLAN_CHANGED,
   SERVERS_PAGE,
   SERVER_OPTIONS,
@@ -605,7 +606,7 @@ export class ContainersStackComponent {
   private readonly applyReady = computed(
     () =>
       this.result()?.checked.applicable === true &&
-      this.count() > 0 &&
+      (this.count() > 0 || this.result()?.checked.unrecorded === true) &&
       this.detail()?.operation == null,
   );
   protected readonly showApply = computed(
@@ -1166,10 +1167,32 @@ export class ContainersStackComponent {
       return;
     }
     const count = countOf(checked);
-    if (count === 0) {
+    const silent = count === 0;
+    if (silent && !checked.unrecorded) {
       this.toasts.success(this.t(KEYS.applyNothing));
       return;
     }
+    if (!silent && !(await this.confirmed(saved, checked, moved))) {
+      return;
+    }
+    const applied = await this.call<Accepted>(STACK_APPLY, { id: saved.id, revision, plan });
+    if (this.gone) {
+      return;
+    }
+    if (applied.ok) {
+      void this.follow(applied.data, this.t(KEYS.applyTitle, { name: saved.name }));
+    } else if (hasCode(applied.error, PLAN_CHANGED) && !(silent && moved)) {
+      await this.confirmPlan(true);
+      return;
+    } else if (hasCode(applied.error, NOTHING_TO_DO)) {
+      this.toasts.success(this.t(KEYS.applyNothing));
+    } else {
+      this.report(applied.error);
+    }
+    await this.load();
+  }
+
+  private async confirmed(saved: StackDetail, checked: Checked, moved: boolean): Promise<boolean> {
     const items = changeItems(
       checked,
       (key, params) => this.t(key, params),
@@ -1182,25 +1205,10 @@ export class ContainersStackComponent {
       itemsShown: items.length,
       itemsWrap: true,
       ...(moved ? { banner: this.t(KEYS.applyMoved), bannerStatus: 'warning' as const } : {}),
-      confirmLabel: this.labelOf(count),
+      confirmLabel: this.labelOf(countOf(checked)),
       cancelLabel: this.t(KEYS.cancel),
     }).afterClosed;
-    if (!answered.confirmed || this.gone) {
-      return;
-    }
-    const applied = await this.call<Accepted>(STACK_APPLY, { id: saved.id, revision, plan });
-    if (this.gone) {
-      return;
-    }
-    if (applied.ok) {
-      void this.follow(applied.data, this.t(KEYS.applyTitle, { name: saved.name }));
-    } else if (hasCode(applied.error, PLAN_CHANGED)) {
-      await this.confirmPlan(true);
-      return;
-    } else {
-      this.report(applied.error);
-    }
-    await this.load();
+    return answered.confirmed && !this.gone;
   }
 
   private async follow(accepted: { task: { id: string } }, title: string) {

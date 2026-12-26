@@ -96,6 +96,7 @@ export const CLEAN: Checked = {
     },
   ],
   changesUnknown: false,
+  unrecorded: false,
 };
 
 export const PLAN: StackPlan = { revision: 3, plan: 'plan-one', checked: CLEAN };

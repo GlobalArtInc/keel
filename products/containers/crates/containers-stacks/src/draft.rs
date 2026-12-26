@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use keel::prelude::*;
@@ -9,7 +10,7 @@ use keel::sdk::serde_json;
 use keel::sdk::system::{AuditEvent, AuditOutcome, AuditSink, CallExt, SecretCipher};
 use keel_containers_servers::api::{Server, Servers};
 
-use crate::check::{Checked, ERROR_READER, Text, look as looked};
+use crate::check::{Checked, ERROR_READER, Looked, Text, env_files_in, look as looked};
 use crate::entity::stack;
 use crate::given::{Draft, Fate, Given};
 use crate::sight::{IN_PROGRESS, Sight, underway};
@@ -103,7 +104,11 @@ pub(crate) fn check() -> FunctionDef {
             if let Some(current) = &current {
                 tell_tried(&call, current, &settled.stored)?;
             }
-            examine(&call, draft, current.as_ref(), settled).await
+            let looked = examine(&call, draft, current.as_ref(), &settled).await?;
+            if let Some(current) = &current {
+                tell_attached(&call, current, &settled.stored, &looked.env_files).await?;
+            }
+            Ok(looked.checked)
         })
 }
 
@@ -186,7 +191,8 @@ pub(crate) async fn look(call: Call<Value>) -> Result<Before> {
         refuse_revision(current, given.revision)?;
     }
     let settled = settle(&call, draft, current.as_ref()).await?;
-    let checked = examine(&call, draft, current.as_ref(), settled).await?;
+    let looked = examine(&call, draft, current.as_ref(), &settled).await?;
+    let checked = looked.checked;
     checked.refuse_unsaved()?;
     Ok(Before::Enrich(json!({ "checked": checked })))
 }
@@ -240,12 +246,13 @@ async fn examine<P>(
     call: &Call<P>,
     draft: &Draft,
     current: Option<&stack::Model>,
-    Settled { stored, server }: Settled,
-) -> Result<Checked> {
-    let given = draft.given(&stored)?;
+    Settled { stored, server }: &Settled,
+) -> Result<Looked> {
+    let given = draft.given(stored)?;
     let applied = current.map(|current| stored.applied(current));
     let applied = applied.transpose()?.flatten();
-    let sight = Sight::of(call, &server, draft.stack.as_deref()).await?;
+    let expected = current.map_or(0, |current| current.expected);
+    let sight = Sight::of(call, server, draft.stack.as_deref()).await?;
     let text = Text {
         name: draft.name.clone(),
         text: draft.file.clone(),
@@ -256,7 +263,7 @@ async fn examine<P>(
             .collect(),
         files: given.files.into_iter().map(|taken| taken.item).collect(),
     };
-    Ok(looked(text, applied, sight).await?.checked)
+    looked(text, applied, expected, sight).await
 }
 
 async fn settle<P>(
@@ -345,6 +352,34 @@ fn tell_tried(call: &Call<Draft>, row: &stack::Model, stored: &Stored) -> Result
     if variables.is_empty() && files.is_empty() {
         return Ok(());
     }
+    tell_check(call, row, &variables, &files)
+}
+
+async fn tell_attached(
+    call: &Call<Draft>,
+    row: &stack::Model,
+    stored: &Stored,
+    attached: &BTreeSet<String>,
+) -> Result<()> {
+    let mut files = call.params().secret_files_kept(stored);
+    files.retain(|name| attached.contains(*name));
+    if files.is_empty() {
+        return Ok(());
+    }
+    let before = env_files_in(stored.text(row)?).await?;
+    files.retain(|name| !before.contains(*name));
+    if files.is_empty() {
+        return Ok(());
+    }
+    tell_check(call, row, &[], &files)
+}
+
+fn tell_check(
+    call: &Call<Draft>,
+    row: &stack::Model,
+    variables: &[&str],
+    files: &[&str],
+) -> Result<()> {
     let named = json!({
         "name": row.name,
         "server": row.server_id,
