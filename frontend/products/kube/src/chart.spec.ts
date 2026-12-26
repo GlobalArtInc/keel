@@ -1,0 +1,118 @@
+import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { KeelClient, KeelEvents } from '@globalart/keel/client';
+import type { Event as KeelEvent } from '@globalart/keel/meta';
+import { KEEL_VIEW_CONTEXT, KeelNavigation } from '@globalart/keel/renderer';
+import { KeelMockClient, okEnvelope } from '@globalart/keel/testing';
+import { providePhoenixIcons } from '@globalart/phoenix-ui';
+import { Subject } from 'rxjs';
+import { CHART_GET, FIRST_VERSIONS, homeLink, type ChartPage } from './charts/chart';
+import {
+  CHART,
+  CHART_FUNCTIONS,
+  DEPRECATED_CHART,
+  NO_CLUSTER_CHART,
+  REFUSED_CHART,
+} from './charts/chart.fixtures';
+import { KubeChartPageComponent } from './charts/page.component';
+
+async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
+  for (let round = 0; round < 4; round++) {
+    await new Promise((done) => setTimeout(done, 0));
+    fixture.detectChanges();
+  }
+}
+
+async function render(page: ChartPage) {
+  const client = new KeelMockClient({
+    answers: { [CHART_GET]: okEnvelope(page) },
+    descriptors: CHART_FUNCTIONS,
+  });
+  const screens = jest.fn();
+  TestBed.configureTestingModule({
+    imports: [KubeChartPageComponent],
+    providers: [
+      providePhoenixIcons(),
+      provideRouter([]),
+      { provide: KeelClient, useValue: client },
+      { provide: KeelEvents, useValue: { dataInvalidate$: new Subject<KeelEvent>() } },
+      { provide: KeelNavigation, useValue: { leave: jest.fn(), screen: screens } },
+      {
+        provide: KEEL_VIEW_CONTEXT,
+        useValue: { params: { id: page.chart.id, cluster: page.cluster?.id } },
+      },
+    ],
+  });
+  const fixture = TestBed.createComponent(KubeChartPageComponent);
+  fixture.detectChanges();
+  await settle(fixture);
+  const element: HTMLElement = fixture.nativeElement;
+  const find = <T extends HTMLElement = HTMLElement>(selector: string) =>
+    element.querySelector<T>(selector);
+  const all = (selector: string) => [...element.querySelectorAll(selector)];
+  return { client, screens, fixture, find, all };
+}
+
+describe('the page of a chart', () => {
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('links the home page over https only and names its host', async () => {
+    const { find } = await render(CHART);
+
+    const link = find<HTMLAnchorElement>('[data-row="home"] a');
+    expect(link?.getAttribute('href')).toBe(CHART.chart.home);
+    expect(link?.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(link?.target).toBe('_blank');
+    expect(link?.textContent?.trim()).toBe('storefront.example.com');
+  });
+
+  it('shows no link for a home page that is not https', async () => {
+    const { find } = await render(DEPRECATED_CHART);
+
+    expect(find('[data-row="home"] a')).toBeNull();
+    expect(find('.deprecated')).not.toBeNull();
+    for (const home of ['javascript:alert(1)', 'data:text/html,x', '//example.com', 'shop']) {
+      expect(homeLink(home)).toBeNull();
+    }
+  });
+
+  it('shows the first versions until all are asked for', async () => {
+    const { fixture, find, all } = await render(CHART);
+
+    expect(all('tr[data-version]')).toHaveLength(FIRST_VERSIONS);
+    find<HTMLButtonElement>('button.all')?.click();
+    fixture.detectChanges();
+
+    expect(all('tr[data-version]')).toHaveLength(CHART.versions.length);
+  });
+
+  it('has no card of releases and asks for no cluster where none is chosen', async () => {
+    const { client, find } = await render(NO_CLUSTER_CHART);
+
+    expect(client.callsOf(CHART_GET)[0].params).toEqual({ id: CHART.chart.id });
+    expect(find('[data-section="installed"]')).toBeNull();
+    expect(find('[data-section="versions"] table')).not.toBeNull();
+  });
+
+  it('keeps a refusal to read the releases inside their card', async () => {
+    const { find } = await render(REFUSED_CHART);
+
+    expect(find('[data-section="installed"] .refusal')?.getAttribute('data-reason')).toBe(
+      'secrets_off',
+    );
+    expect(find('[data-section="installed"] table')).toBeNull();
+    expect(find('[data-section="versions"] table')).not.toBeNull();
+    expect(find('[data-section="command"] code')?.textContent).toBe(CHART.command);
+  });
+
+  it('leads to the list of repositories', async () => {
+    const { find, screens } = await render(CHART);
+
+    find<HTMLButtonElement>('[data-row="repository"] button')?.click();
+
+    expect(screens).toHaveBeenCalledWith({
+      screen: 'kube.chart.repository.list',
+      params: { cluster: CHART.cluster?.id },
+    });
+  });
+});

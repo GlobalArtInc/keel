@@ -7,5 +7,8 @@
   "kube.cluster.rights",
   "kube.autoscaling.overview",
   "kube.flux.overview",
-  "kube.secret.get"
+  "kube.secret.get",
+  "kube.chart.get",
+  "kube.chart.repository.create",
+  "kube.chart.repository.edit"
 ]

@@ -2,6 +2,10 @@ import type { EnvironmentProviders } from '@angular/core';
 import { provideKeelViews, type KeelView } from '@globalart/keel/renderer';
 import { AUTOSCALING_KEYS, AUTOSCALING_OVERVIEW } from './autoscaling/autoscaling';
 import { KubeAutoscalingComponent } from './autoscaling/autoscaling.component';
+import { CHART_GET, CHART_KEYS } from './charts/chart';
+import { KubeChartPageComponent } from './charts/page.component';
+import { REPOSITORY_CREATE, REPOSITORY_EDIT, REPOSITORY_KEYS } from './charts/repository';
+import { KubeChartRepositoryComponent } from './charts/repository.component';
 import { CLUSTER_EDIT, CLUSTER_OVERVIEW, KEYS as CLUSTER_KEYS } from './cluster/cluster';
 import { KubeClusterComponent } from './cluster/cluster.component';
 import { KubeClusterConnectComponent } from './cluster-connect/connect.component';
@@ -39,6 +43,17 @@ export const KUBE_VIEWS: readonly KeelView[] = [
   },
   { func: FLUX_OVERVIEW, component: KubeFluxComponent, title: FLUX_KEYS.title },
   { func: SECRET_GET, component: KubeSecretPageComponent, title: SECRET_KEYS.title },
+  { func: CHART_GET, component: KubeChartPageComponent, title: CHART_KEYS.title },
+  {
+    func: REPOSITORY_CREATE,
+    component: KubeChartRepositoryComponent,
+    title: REPOSITORY_KEYS.addTitle,
+  },
+  {
+    func: REPOSITORY_EDIT,
+    component: KubeChartRepositoryComponent,
+    title: REPOSITORY_KEYS.editTitle,
+  },
 ];
 
 export function provideKeelKube(): EnvironmentProviders {
