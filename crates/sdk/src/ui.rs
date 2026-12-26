@@ -173,6 +173,7 @@ impl UiDef {
         }
         check_scope(&self.screen.scope)?;
         check_pinned(&self.screen)?;
+        check_unless(&self.screen)?;
         let mut screen = self.screen.clone();
         let row_known: BTreeSet<String> = known.union(row_fields).cloned().collect();
         for source in &self.links {
@@ -331,6 +332,21 @@ fn check_pinned(screen: &ScreenUi) -> Result<(), UiError> {
         ))),
         None => Ok(()),
     }
+}
+
+fn check_unless(screen: &ScreenUi) -> Result<(), UiError> {
+    let banded = screen.bands.iter().flat_map(|band| &band.columns);
+    for column in screen.columns.iter().chain(banded) {
+        if let Some(param) = column.filter.as_ref().and_then(ColumnFilter::unless)
+            && !screen.scope.iter().any(|name| name == param)
+        {
+            return Err(UiError::Misuse(format!(
+                "the filter of column {} gives way to {param}, which the scope of the list does not name",
+                column.key
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn check(
@@ -939,6 +955,7 @@ impl List {
     }
 
     pub fn column(mut self, column: Column) -> Self {
+        let column = column.settled();
         self.def.screen.columns.push(column.inner);
         self.def.links.extend(column.links);
         self.def.mistakes.extend(column.mistakes);
@@ -1069,6 +1086,7 @@ impl Band {
     }
 
     pub fn column(mut self, column: Column) -> Self {
+        let column = column.settled();
         self.inner.columns.push(column.inner);
         self.links.extend(column.links);
         self.mistakes.extend(column.mistakes);
@@ -1113,6 +1131,7 @@ impl Chart {
 #[derive(Clone, Debug)]
 pub struct Column {
     inner: WireColumn,
+    unless: Option<String>,
     links: Vec<LinkSource>,
     mistakes: Vec<String>,
 }
@@ -1120,6 +1139,7 @@ pub struct Column {
 impl Column {
     pub fn new(key: &str, kind: ColumnType) -> Self {
         Self {
+            unless: None,
             links: Vec::new(),
             mistakes: Vec::new(),
             inner: WireColumn {
@@ -1326,6 +1346,7 @@ impl Column {
     {
         self.inner.filter = Some(ColumnFilter::Options {
             options: options.into_iter().map(Into::into).collect(),
+            unless: None,
         });
         self
     }
@@ -1333,7 +1354,29 @@ impl Column {
     pub fn filter_remote(mut self, func: &str) -> Self {
         self.inner.filter = Some(ColumnFilter::Remote {
             remote: func.to_owned(),
+            unless: None,
         });
+        self
+    }
+
+    pub fn filter_unless(mut self, param: &str) -> Self {
+        self.unless = Some(param.to_owned());
+        self
+    }
+
+    fn settled(mut self) -> Self {
+        let Some(param) = self.unless.take() else {
+            return self;
+        };
+        match &mut self.inner.filter {
+            Some(ColumnFilter::Options { unless, .. } | ColumnFilter::Remote { unless, .. }) => {
+                *unless = Some(param);
+            }
+            None => self.mistakes.push(format!(
+                "column {} names {param} for its filter but has no filter",
+                self.inner.key
+            )),
+        }
         self
     }
 
@@ -2021,6 +2064,35 @@ mod tests {
                 Err(UiError::Misuse(message)) if message.contains("is pinned but has no filter")
             ));
         }
+    }
+
+    #[test]
+    fn a_filter_gives_way_only_to_a_name_in_the_scope_of_its_list() {
+        let place = || Column::new("place", ColumnType::Text).filter_unless("cluster");
+        let list = |column: Column| List::new("t").column(column);
+        for column in [
+            place().filter_remote("m.places").pinned("m.r.anywhere"),
+            place().filter_options(["a"]),
+        ] {
+            let def: UiDef = list(column).scope(["cluster"]).into();
+            let screen = def.compile(&def.column_keys()).unwrap();
+            let filter = screen.columns[0].filter.as_ref().unwrap();
+            assert_eq!(filter.unless(), Some("cluster"));
+        }
+        let def: UiDef = list(place().filter_remote("m.places"))
+            .scope(["server"])
+            .into();
+        for def in [UiDef::compiled(def.screen().clone()), def] {
+            assert!(matches!(
+                def.compile(&def.column_keys()),
+                Err(UiError::Misuse(message)) if message.contains("gives way to cluster")
+            ));
+        }
+        let def: UiDef = list(place()).scope(["cluster"]).into();
+        assert!(matches!(
+            def.compile(&def.column_keys()),
+            Err(UiError::Misuse(message)) if message.contains("but has no filter")
+        ));
     }
 
     #[test]

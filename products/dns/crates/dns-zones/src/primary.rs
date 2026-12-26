@@ -845,7 +845,11 @@ pub(crate) fn options() -> FunctionDef {
                 .collect();
             let more = manual.len() > limit;
             manual.truncate(limit);
-            Ok(Choices { data: manual, more })
+            Ok(Choices {
+                data: manual,
+                more,
+                total: None,
+            })
         })
 }
 

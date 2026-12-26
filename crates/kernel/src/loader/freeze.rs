@@ -14,8 +14,8 @@ use keel_sdk::system::{
 use keel_sdk::ui::SELECTED_TOKEN;
 use keel_sdk::{
     BackupSource, ComponentDef, ConfigSection, ConfigTemplate, DashboardShortcut, DashboardWidget,
-    FunctionDef, MenuNode, MenuSection, ProductManifest, ProgramState, SettingsSource,
-    StatCollector,
+    FunctionDef, MenuNode, MenuSection, MenuSwitcher, ProductManifest, ProgramState,
+    SettingsSource, StatCollector,
 };
 use keel_types::descriptor::{Control, KeelAttrs, UiAttrs, X_KEEL, X_UI};
 use keel_types::ui::{
@@ -659,6 +659,31 @@ pub enum FreezeProblem {
     MenuSwitcherUnscoped {
         module: String,
         path: String,
+        param: String,
+    },
+    #[error(
+        "module {module}: the switcher of menu section {path} narrows by {function}, which is not a registered options function"
+    )]
+    MenuNarrowFunction {
+        module: String,
+        path: String,
+        function: String,
+    },
+    #[error(
+        "module {module}: the switcher of menu section {path} narrows by the parameter {param}, which it already chooses"
+    )]
+    MenuNarrowParam {
+        module: String,
+        path: String,
+        param: String,
+    },
+    #[error(
+        "module {module}: the switcher of menu section {path} narrows by {function}, which does not take scope.{param}"
+    )]
+    MenuNarrowUnscoped {
+        module: String,
+        path: String,
+        function: String,
         param: String,
     },
     #[error(
@@ -1748,6 +1773,46 @@ impl Freezer {
         faults
     }
 
+    fn narrow_faults(
+        &self,
+        module: &str,
+        section: &MenuSection,
+        switcher: &MenuSwitcher,
+    ) -> Vec<FreezeProblem> {
+        let Some(narrow) = switcher.narrow_value() else {
+            return Vec::new();
+        };
+        let mut faults = Vec::new();
+        let options = self
+            .functions
+            .get(narrow.func())
+            .filter(|function| function.descriptor.kind == Kind::Options);
+        match options {
+            None => faults.push(FreezeProblem::MenuNarrowFunction {
+                module: module.to_owned(),
+                path: section.path().to_owned(),
+                function: narrow.func().to_owned(),
+            }),
+            Some(function) if !admits_scope(&function.descriptor.params, switcher.param()) => {
+                faults.push(FreezeProblem::MenuNarrowUnscoped {
+                    module: module.to_owned(),
+                    path: section.path().to_owned(),
+                    function: narrow.func().to_owned(),
+                    param: switcher.param().to_owned(),
+                });
+            }
+            Some(_) => {}
+        }
+        if narrow.param() == switcher.param() {
+            faults.push(FreezeProblem::MenuNarrowParam {
+                module: module.to_owned(),
+                path: section.path().to_owned(),
+                param: narrow.param().to_owned(),
+            });
+        }
+        faults
+    }
+
     fn section_faults(&self, module: &str, section: &MenuSection) -> Vec<FreezeProblem> {
         if depth_of(section.path()) == BRANCH_DEPTH {
             return self.branch_faults(module, section);
@@ -1781,6 +1846,7 @@ impl Freezer {
                 });
             }
         }
+        faults.extend(self.narrow_faults(&module, section, switcher));
         let scoped = self
             .menu
             .iter()
@@ -2160,6 +2226,13 @@ impl Freezer {
             required.push((owner.clone(), switcher.label_key().to_owned(), None));
             for (link, _, label) in switcher.links() {
                 required.push((format!("{owner} {link}"), label.to_owned(), None));
+            }
+            if let Some(narrow) = switcher.narrow_value() {
+                required.push((
+                    format!("{owner} narrow"),
+                    narrow.label_key().to_owned(),
+                    None,
+                ));
             }
         }
         for group in &self.groups {
@@ -3371,7 +3444,7 @@ impl References<'_> {
                 None,
             );
         }
-        if let Some(ColumnFilter::Remote { remote }) = &column.filter {
+        if let Some(ColumnFilter::Remote { remote, .. }) = &column.filter {
             self.function(
                 &format!("{member} {} filter", column.key),
                 remote,
@@ -4150,6 +4223,57 @@ mod tests {
         freeze(&[&HOLD], &[]).expect("the list takes the parameter");
     }
 
+    fn chosen(name: &str) -> FunctionDef {
+        function::<OptionsQuery, Choices>(name)
+            .kind(Kind::Options)
+            .unowned()
+            .handler(|_: Call<OptionsQuery>| async { Ok(Choices::default()) })
+    }
+
+    fn thin_init(r: &mut Registrar) -> Result<()> {
+        let narrows = [
+            ("system/good", "thin.options", "rows"),
+            ("system/lost", "thin.gone", "rows"),
+            ("system/other", "thin.placed", "rows"),
+            ("system/same", "thin.options", "place"),
+            ("system/shut", "thin.shut", "rows"),
+        ];
+        for (path, func, param) in narrows {
+            r.section(
+                MenuSection::new(path, "thin.menu.one", "users")
+                    .own_menu()
+                    .switcher(
+                        MenuSwitcher::new("thin.menu.one", "thin.options", "place").narrow(
+                            "thin.menu.one",
+                            func,
+                            param,
+                        ),
+                    ),
+            )
+            .menu(MenuNode::new(&format!("{path}/one"), "thin.placed").label("thin.menu.one"));
+        }
+        r.function(chosen("thin.options"))
+            .function(options("thin.shut"))
+            .function(placed("thin.placed"))
+            .i18n("en", r#"{ "thin": { "menu": { "one": "One" } } }"#);
+        Ok(())
+    }
+
+    module!(THIN, "thin", [], thin_init);
+
+    #[test]
+    fn a_narrowing_choice_needs_options_that_take_the_scope_and_a_parameter_of_its_own() {
+        assert_eq!(
+            problems(&[&THIN], &[]),
+            [
+                "module thin: the switcher of menu section system/lost narrows by thin.gone, which is not a registered options function",
+                "module thin: the switcher of menu section system/other narrows by thin.placed, which is not a registered options function",
+                "module thin: the switcher of menu section system/same narrows by the parameter place, which it already chooses",
+                "module thin: the switcher of menu section system/shut narrows by thin.shut, which does not take scope.place",
+            ]
+        );
+    }
+
     fn astray_init(r: &mut Registrar) -> Result<()> {
         r.function(
             function::<Nothing, Nothing>("astray.item.get")
@@ -4182,7 +4306,8 @@ mod tests {
                     MenuSwitcher::new("mute.menu.pick", "mute.options", "place")
                         .all("mute.placed", "mute.menu.all")
                         .edit("mute.placed", "mute.menu.edit")
-                        .create("mute.placed", "mute.menu.create"),
+                        .create("mute.placed", "mute.menu.create")
+                        .narrow("mute.menu.narrow", "mute.chosen", "rows"),
                 ),
         )
         .section(MenuSection::new(
@@ -4191,6 +4316,7 @@ mod tests {
             "users",
         ))
         .function(options("mute.options"))
+        .function(chosen("mute.chosen"))
         .function(placed("mute.placed"))
         .menu(MenuNode::new("system/area/more/one", "mute.placed").label("mute.menu.area"))
         .i18n("en", r#"{ "mute": { "menu": { "area": "Area" } } }"#);
@@ -4208,6 +4334,7 @@ mod tests {
                 "menu switcher system/area all: the en dictionary has no entry for mute.menu.all",
                 "menu switcher system/area edit: the en dictionary has no entry for mute.menu.edit",
                 "menu switcher system/area create: the en dictionary has no entry for mute.menu.create",
+                "menu switcher system/area narrow: the en dictionary has no entry for mute.menu.narrow",
                 "menu section system/area/more: the en dictionary has no entry for mute.menu.more",
             ]
         );
@@ -7431,6 +7558,25 @@ fn list_problem(kind: Kind, ui: &ScreenUi) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+fn admits_scope(params: &Schema, name: &str) -> bool {
+    let params = params.as_value();
+    let defs = params.get("$defs");
+    let Some(scope) = params
+        .get("properties")
+        .and_then(|properties| properties.get("scope"))
+        .and_then(|scope| dereferenced(scope, defs))
+    else {
+        return false;
+    };
+    let named = scope
+        .get("properties")
+        .is_some_and(|properties| properties.get(name).is_some());
+    let open = scope
+        .get("additionalProperties")
+        .is_some_and(|rest| rest != &Value::Bool(false));
+    named || open
 }
 
 fn takes_parameters(params: &Schema) -> bool {

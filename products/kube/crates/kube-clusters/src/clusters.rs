@@ -248,6 +248,7 @@ pub(crate) fn options() -> FunctionDef {
                     .map(|row| choice(row, texts.as_ref(), lang))
                     .collect(),
                 more,
+                total: None,
             })
         })
 }

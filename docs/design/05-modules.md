@@ -231,6 +231,10 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   when its `List::scope` names it ([02-functions.md](02-functions.md)). The node itself declares
   nothing. `.all`, `.edit` and `.create` take a function and a label and stand under the choices;
   `edit` is opened with `id` set to the value of the present choice, and its label may use `{name}`.
+  `.narrow(label, func, param)` puts a second choice under the first, of any number of the things
+  inside the chosen one: `func` is an `options` function that takes the parameter of the switcher in
+  its `scope`, and every entry whose function has the parameter `param` is marked `narrowed`. It
+  narrows what is shown and is not a right ([02-functions.md](02-functions.md)).
   A plugin declares plain nodes only
   ([10-contracts.md](10-contracts.md)). When a divided entry is left out for a caller, its line moves
   to the next shown entry or branch of the same menu, and is dropped when that one comes first or

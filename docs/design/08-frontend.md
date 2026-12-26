@@ -417,6 +417,11 @@ and Escape closes it with the focus back on the pill. At 640 px and below the pi
 their own under the search button. The pill stands for the chip of its filter, so there is none
 beside it. A column cut from the descriptor has no pill.
 
+A filter with `unless` gives way to a choice made elsewhere: while the `scope` the list was opened
+with has a value for the parameter it names, the header of the column offers no filter and the pill
+of `pinned` is not drawn. The column and its sorting stay, and a list opened without the parameter
+has its filter as any other.
+
 A filter whose options come from a function, in the pill and in the header of its column alike, has a
 search field and loads further pages; a chosen value that is not among the options shown stays in
 the popup, ticked, under its value when the popup has no name for it, so that it can be unticked,
@@ -951,6 +956,14 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   entry, and a value chosen there opens the first scoped entry.
   Under a line the list links `all`, `edit` for the present choice (`id=<value>`, `{name}` in its
   label) and `create`, each only when `/boot` names it.
+- `switcher.narrow` puts a second choice under the switcher, of any number of values, such as the
+  namespaces of the chosen cluster. Its choices are the `options` function `narrow.func`, called
+  with `scope.<switcher.param>` set to the present choice; `total` of the answer is the number the
+  chosen are counted against and `tag` of a choice the key of the word beside its label. The value
+  goes into the query parameter `narrow.param`, and only to the entries marked `narrowed`; on any
+  other entry the choice has no effect. It only narrows what is shown and is not a right: nothing
+  is hidden from a caller by it, and what the caller may read is decided by the function of the
+  screen on every call.
 - The sidebar is compact (`density="compact"`, 264 px wide, the rail 56 px, rows of 32 px, item
   text of 14 px). At this width the list of a switcher is as wide as its button.
   The header is one row of 56 px: the brand on the left, the search and

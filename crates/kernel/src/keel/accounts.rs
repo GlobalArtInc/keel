@@ -881,6 +881,7 @@ pub fn options() -> FunctionDef {
                     })
                     .collect(),
                 more,
+                total: None,
             })
         })
 }

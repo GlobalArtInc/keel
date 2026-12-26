@@ -1275,7 +1275,11 @@ pub(crate) async fn free_links(
     free.sort_by(|one, other| one.value.cmp(&other.value));
     let more = free.len() > limit;
     free.truncate(limit);
-    Ok(Choices { data: free, more })
+    Ok(Choices {
+        data: free,
+        more,
+        total: None,
+    })
 }
 
 pub(crate) async fn resolve(call: Call<Value>) -> Result<Before> {

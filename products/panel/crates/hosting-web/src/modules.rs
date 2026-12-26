@@ -234,6 +234,7 @@ pub(crate) fn releases() -> FunctionDef {
             Ok(Choices {
                 data: vec![choice],
                 more: false,
+                total: None,
             })
         })
 }
@@ -288,7 +289,11 @@ pub(crate) fn options() -> FunctionDef {
                 .map(|module| choice(&program, module, &words))
                 .collect();
             data.sort_by(|left, right| left.value.cmp(&right.value));
-            Ok(Choices { data, more: false })
+            Ok(Choices {
+                data,
+                more: false,
+                total: None,
+            })
         })
 }
 
