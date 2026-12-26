@@ -1,5 +1,5 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, input, model } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input, model, output } from '@angular/core';
 import { PhxContentToggleComponent, PhxPanelComponent } from '@globalart/phoenix-ui';
 import { injectAside } from './aside';
 
@@ -10,11 +10,31 @@ import { injectAside } from './aside';
     @if (aside === null) {
       <phx-panel padding="compact">
         <phx-content-toggle [title]="heading()" [(open)]="open">
+          @if (count(); as count) {
+            <span phxContentToggleExtra class="note">{{ count }}</span>
+          }
           <ng-container *ngTemplateOutlet="body" />
         </phx-content-toggle>
       </phx-panel>
     } @else {
-      <h2>{{ heading() }}</h2>
+      @if (!bare()) {
+        <div class="head">
+          <h2>{{ heading() }}</h2>
+          @if (count(); as count) {
+            <span class="note">{{ count }}</span>
+          }
+          @if (action(); as action) {
+            <button
+              type="button"
+              class="more"
+              [attr.aria-label]="actionLabel()"
+              (click)="acted.emit()"
+            >
+              {{ action }}
+            </button>
+          }
+        </div>
+      }
       <ng-container *ngTemplateOutlet="body" />
     }
     <ng-template #body>
@@ -31,10 +51,33 @@ import { injectAside } from './aside';
       display: block;
       min-width: 0;
     }
+    .head {
+      display: flex;
+      gap: 12px;
+      align-items: baseline;
+      margin-bottom: 8px;
+    }
     h2 {
-      margin: 0 0 8px;
+      flex: 1;
+      margin: 0;
       font: var(--phx-heading-18);
       color: var(--phx-ink);
+    }
+    .note {
+      font: var(--phx-text-14);
+      color: var(--phx-ink-muted);
+      white-space: nowrap;
+    }
+    .more {
+      padding: 0;
+      font: var(--phx-text-14);
+      color: var(--phx-accent-text);
+      cursor: pointer;
+      background: none;
+      border: 0;
+    }
+    .more:focus-visible {
+      outline: var(--phx-focus-ring);
     }
     phx-content-toggle ::ng-deep .header {
       gap: 12px;
@@ -74,8 +117,14 @@ import { injectAside } from './aside';
 export class KubeCardComponent {
   readonly heading = input.required<string>();
   readonly note = input<string | null>(null);
+  readonly count = input<string | null>(null);
+  readonly action = input<string | null>(null);
+  readonly actionLabel = input<string | null>(null);
+  readonly bare = input(false);
 
   readonly open = model(true);
+
+  readonly acted = output<void>();
 
   protected readonly aside = injectAside();
 }

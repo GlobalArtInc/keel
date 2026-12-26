@@ -30,6 +30,13 @@ pub struct TableQuery<'q> {
     pub labels: &'q [&'q str],
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Pick<'q> {
+    Every,
+    Fields(&'q str),
+    Labels(&'q str),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Table {
     pub columns: Vec<Column>,
@@ -146,7 +153,7 @@ impl Client {
         scope: &Scope,
         query: TableQuery<'_>,
     ) -> Result<Table, Error> {
-        self.chosen(kind, scope, query, None).await
+        self.chosen(kind, scope, query, Pick::Every).await
     }
 
     pub async fn table_of(&self, object: &Object) -> Result<Table, Error> {
@@ -179,7 +186,7 @@ impl Client {
         kind: &ObjectKind,
         scope: &Scope,
         query: TableQuery<'_>,
-        fields: Option<&str>,
+        pick: Pick<'_>,
     ) -> Result<Table, Error> {
         let scope = if kind.is_namespaced() {
             scope
@@ -198,9 +205,10 @@ impl Client {
                 scope,
                 |namespace| {
                     let path = Path::of(kind, namespace).query("includeObject", "Metadata");
-                    match fields {
-                        Some(fields) => path.fields(fields),
-                        None => path,
+                    match pick {
+                        Pick::Every => path,
+                        Pick::Fields(fields) => path.fields(fields),
+                        Pick::Labels(labels) => path.query("labelSelector", labels),
                     }
                 },
                 &mut reader,

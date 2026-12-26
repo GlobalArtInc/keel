@@ -32,6 +32,7 @@ import {
   OUTSIDE,
   PARTIAL,
   POD,
+  POD_OF_ONE_CONTAINER,
   POD_WITHOUT_STATUS,
   PREVIEW,
   SECRETS_OFF,
@@ -111,9 +112,15 @@ function deleting(page: ObjectPage, preview: ConfirmPreview): Story {
 
 export const Pod: Story = shown(POD);
 
-export const PodBesideList: Story = {
-  decorators: [...[shown(POD).decorators ?? []].flat(), ...BESIDE],
-};
+function beside(page: ObjectPage): Story {
+  return { decorators: [...[shown(page).decorators ?? []].flat(), ...BESIDE] };
+}
+
+export const PodBesideList: Story = beside(POD);
+
+export const PodOfOneContainerBesideList: Story = beside(POD_OF_ONE_CONTAINER);
+
+export const ServiceBesideList: Story = beside(SERVICE);
 
 export const PodWithoutStatus: Story = shown(POD_WITHOUT_STATUS);
 

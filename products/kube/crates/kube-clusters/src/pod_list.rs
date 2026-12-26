@@ -19,6 +19,7 @@ pub(crate) const STATUS_PLACE: usize = 0;
 pub(crate) const NODE_PLACE: usize = 3;
 const STATUS: &str = "status";
 const STATUS_TEXT: &str = "statusText";
+const STATUS_WORDS: &str = "kube.pod.status";
 const CODE: &str = "code";
 pub(crate) const CODE_PLACE: usize = 7;
 const CPU: &str = "cpu";
@@ -60,8 +61,29 @@ impl Places {
     }
 }
 
-pub(crate) fn printed(table: &Table) -> Option<(PodStatus, Option<&str>)> {
-    state(table.rows.first()?, &Places::of(&table.columns))
+pub(crate) struct Told<'t> {
+    pub status: PodStatus,
+    pub reason: Option<&'t str>,
+    pub code: Option<&'t str>,
+    pub restarts: Option<i32>,
+}
+
+pub(crate) fn printed(table: &Table) -> Option<Told<'_>> {
+    let (pod, places) = (table.rows.first()?, Places::of(&table.columns));
+    let cell = |place: Option<usize>| pod.cells.get(place?)?.as_ref();
+    let (status, reason) = state(pod, &places)?;
+    Some(Told {
+        status,
+        reason,
+        code: match cell(places.status) {
+            Some(Cell::Text(code)) => Some(code.as_str()).filter(|code| !code.is_empty()),
+            _ => None,
+        },
+        restarts: match cell(places.restarts).and_then(restarts) {
+            Some(Cell::Number(count)) => Some(count as i32),
+            _ => None,
+        },
+    })
 }
 
 pub(crate) fn states(table: &Table) -> Vec<Option<PodStatus>> {
@@ -271,6 +293,10 @@ fn restarts(cell: &Cell) -> Option<Cell> {
         }
         Cell::Flag(_) => None,
     }
+}
+
+pub(crate) fn word(status: PodStatus) -> String {
+    format!("{STATUS_WORDS}.{}", status.key())
 }
 
 pub(crate) fn tone(status: PodStatus) -> Tone {

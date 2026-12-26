@@ -3,6 +3,7 @@ import { KeelI18n } from '@globalart/keel/client';
 import { KubeUnavailableComponent } from '../cluster/unavailable.component';
 import type { FactLine } from '../object/format';
 import { OBJECT_KEYS, type Label, type Opening } from '../object/object';
+import { injectAside } from './aside';
 import { KubeCardComponent } from './card.component';
 
 @Component({
@@ -10,7 +11,7 @@ import { KubeCardComponent } from './card.component';
   imports: [KubeCardComponent, KubeUnavailableComponent],
   template: `
     @if (lines().length) {
-      <keel-kube-card data-section="facts" [heading]="t(keys.about)">
+      <keel-kube-card data-section="facts" [heading]="t(keys.about)" [bare]="!titled()">
         <dl class="facts">
           @for (line of lines(); track line.id) {
             <dt>{{ line.label }}</dt>
@@ -32,12 +33,20 @@ import { KubeCardComponent } from './card.component';
     }
     @if (labels().length) {
       <keel-kube-card data-section="labels" [heading]="t(keys.labels)">
-        <dl class="facts">
-          @for (label of labels(); track $index) {
-            <dt>{{ label.name }}</dt>
-            <dd>{{ label.value }}</dd>
-          }
-        </dl>
+        @if (beside) {
+          <ul class="chips">
+            @for (label of labels(); track $index) {
+              <li>{{ label.name }}={{ label.value }}</li>
+            }
+          </ul>
+        } @else {
+          <dl class="facts">
+            @for (label of labels(); track $index) {
+              <dt>{{ label.name }}</dt>
+              <dd>{{ label.value }}</dd>
+            }
+          </dl>
+        }
       </keel-kube-card>
     }
   `,
@@ -63,6 +72,19 @@ import { KubeCardComponent } from './card.component';
     .mono {
       font-family: var(--phx-font-mono);
     }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 0;
+      margin: 0;
+      list-style: none;
+    }
+    .chips li {
+      padding: 2px 12px;
+      background: var(--phx-selected);
+      border-radius: var(--phx-radius-small);
+    }
   `,
   styleUrl: './facts.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -70,11 +92,13 @@ import { KubeCardComponent } from './card.component';
 export class KubeAboutComponent {
   readonly lines = input.required<readonly FactLine[]>();
   readonly labels = input.required<readonly Label[]>();
+  readonly titled = input(true);
 
   readonly opened = output<Opening>();
 
   private readonly i18n = inject(KeelI18n);
 
+  protected readonly beside = injectAside() !== null;
   protected readonly keys = OBJECT_KEYS;
 
   protected t(key: string): string {

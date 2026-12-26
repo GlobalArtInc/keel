@@ -8,9 +8,11 @@ import { KubeCardComponent } from '../shared/card.component';
 import { injectAside } from '../shared/aside';
 import { KEYS } from '../workload/workload';
 import { factLines, missingPart, sectionsOf, type Linked } from './format';
-import { OBJECT_KEYS, type ObjectPage, type Opening } from './object';
-import { KubePodEventsComponent } from './pod-events.component';
+import { OBJECT_KEYS, PODS_READY_FACT, type ObjectPage, type Opening } from './object';
+import { EVENTS_SHOWN, KubePodEventsComponent } from './pod-events.component';
 import { KubeObjectTableComponent } from './table.component';
+
+const EVENTFUL_KINDS: readonly string[] = ['Pod', 'Service'];
 
 @Component({
   selector: 'keel-kube-object-overview',
@@ -34,17 +36,25 @@ import { KubeObjectTableComponent } from './table.component';
       } @else if (beside) {
         <div class="column">
           @if (facts().length) {
-            <keel-kube-about [lines]="facts()" [labels]="[]" (opened)="opened.emit($event)" />
+            <keel-kube-about
+              [lines]="facts()"
+              [labels]="[]"
+              [titled]="false"
+              (opened)="opened.emit($event)"
+            />
           }
-          <ng-container *ngTemplateOutlet="cards" />
+          <ng-container *ngTemplateOutlet="cards; context: { list: leading() }" />
+          <ng-container *ngTemplateOutlet="happened" />
+          <ng-container *ngTemplateOutlet="cards; context: { list: trailing() }" />
           @if (page().labels.length) {
             <keel-kube-about [lines]="[]" [labels]="page().labels" />
           }
         </div>
       } @else {
-        @if (sections().length || pod()) {
+        @if (sections().length || eventful()) {
           <div class="column">
-            <ng-container *ngTemplateOutlet="cards" />
+            <ng-container *ngTemplateOutlet="cards; context: { list: sections() }" />
+            <ng-container *ngTemplateOutlet="happened" />
           </div>
         }
         @if (facts().length || page().labels.length) {
@@ -58,25 +68,43 @@ import { KubeObjectTableComponent } from './table.component';
       }
     </div>
 
-    <ng-template #cards>
-      @for (section of sections(); track section.id) {
-        <keel-kube-card [attr.data-section]="section.id" [heading]="section.heading">
+    <ng-template #cards let-list="list">
+      @for (section of list; track section.id) {
+        <keel-kube-card
+          [attr.data-section]="section.id"
+          [heading]="section.heading"
+          [count]="section.count"
+        >
           @if (section.missing; as why) {
             <keel-kube-unavailable [why]="why" />
+          }
+          @if (section.empty; as text) {
+            <p class="none">{{ text }}</p>
           }
           @if (section.rows.length) {
             <keel-kube-object-table
               [columns]="section.columns"
               [rows]="section.rows"
+              [details]="section.details"
               (opened)="opened.emit($event)"
             />
           }
         </keel-kube-card>
       }
-      @if (pod()) {
-        <keel-kube-card data-section="events" [heading]="t(eventKeys.events)">
+    </ng-template>
+
+    <ng-template #happened>
+      @if (eventful()) {
+        <keel-kube-card
+          data-section="events"
+          [heading]="t(eventKeys.events)"
+          [action]="allEvents()?.text ?? null"
+          [actionLabel]="allEvents()?.label ?? null"
+          (acted)="eventsOpened.emit()"
+        >
           <keel-kube-pod-events
             [events]="page().events"
+            [total]="page().eventsTotal"
             [missing]="eventsMissing()"
             (allOpened)="eventsOpened.emit()"
           />
@@ -89,7 +117,8 @@ import { KubeObjectTableComponent } from './table.component';
       display: block;
       container: kube-object / inline-size;
     }
-    .empty {
+    .empty,
+    .none {
       margin: 0;
       font: var(--phx-text-14);
       color: var(--phx-ink-muted);
@@ -119,12 +148,35 @@ export class KubeObjectOverviewComponent {
   protected readonly sections = computed(() =>
     sectionsOf(this.page(), this.can, this.dates, this.translate),
   );
-  protected readonly facts = computed(() => factLines(this.page(), this.can, this.translate));
-  protected readonly pod = computed(() => this.page().kind === 'Pod');
+  protected readonly leading = computed(() =>
+    this.sections().filter((section) => section.id !== 'conditions'),
+  );
+  protected readonly trailing = computed(() =>
+    this.sections().filter((section) => section.id === 'conditions'),
+  );
+  protected readonly facts = computed(() => {
+    const lines = factLines(this.page(), this.can, this.translate);
+    return this.beside && this.sections().some((section) => section.id === 'pods')
+      ? lines.filter((line) => line.id !== PODS_READY_FACT)
+      : lines;
+  });
+  protected readonly eventful = computed(() => EVENTFUL_KINDS.includes(this.page().kind));
+  protected readonly allEvents = computed(() => {
+    const count = this.page().eventsTotal;
+    return this.beside && count > EVENTS_SHOWN
+      ? {
+          text: this.i18n.t(OBJECT_KEYS.allEvents, { count }),
+          label: this.i18n.t(OBJECT_KEYS.allEventsLabel, { count }),
+        }
+      : null;
+  });
   protected readonly eventsMissing = computed(() => missingPart(this.page(), 'events'));
   protected readonly empty = computed(
     () =>
-      !this.sections().length && !this.pod() && !this.facts().length && !this.page().labels.length,
+      !this.sections().length &&
+      !this.eventful() &&
+      !this.facts().length &&
+      !this.page().labels.length,
   );
 
   protected t(key: string): string {

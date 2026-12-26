@@ -852,7 +852,7 @@ fn strategy(kind: WorkloadKind, object: &Value) -> Option<StrategyView> {
     })
 }
 
-fn written(value: &Value) -> Option<String> {
+pub(crate) fn written(value: &Value) -> Option<String> {
     match value {
         Value::String(text) => Some(label(text)),
         Value::Number(number) => Some(number.to_string()),

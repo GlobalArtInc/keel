@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+use std::time::Duration;
+
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -19,7 +22,8 @@ use crate::node_facts;
 use crate::object_actions::{DELETE, DELETED};
 use crate::object_facts::{
     self, CONFIG_MAP, ConditionView, ContainerView, FactView, Facts, INGRESS, KeyView, LabelView,
-    ManagedView, NODE, Opening, POD, PortView, RuleView, SERVICE, StatusView, TlsView,
+    ManagedView, NODE, Opening, POD, PortView, ReadinessView, RuleView, SERVICE, StatusView,
+    TlsView,
 };
 use crate::object_list::READ;
 use crate::object_place::{
@@ -45,6 +49,7 @@ const EVENTS_LEFT_OUT: &str = "kube.object.fact.events_left_out";
 const EVENTS_HOME: &str = "default";
 pub(crate) const EVENTS_CAP: usize = 50;
 const PODS_CAP: usize = 500;
+const AGES_LIMIT: Duration = Duration::from_secs(3);
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -73,6 +78,8 @@ struct Shown {
     created_at: Option<DateTime<Utc>>,
     refusal: Option<RefusalView>,
     status: Option<StatusView>,
+    restarts: Option<i32>,
+    readiness: Option<ReadinessView>,
     managed: Option<ManagedView>,
     owner: Option<OwnerView>,
     facts: Vec<FactView>,
@@ -85,6 +92,7 @@ struct Shown {
     conditions: Vec<ConditionView>,
     labels: Vec<LabelView>,
     events: Vec<EventView>,
+    events_total: usize,
     denied: Vec<Part>,
     unread: Vec<Part>,
     left_out: Vec<Part>,
@@ -118,13 +126,18 @@ pub(crate) struct OwnerView {
 }
 
 #[derive(Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde")]
-#[schemars(crate = "keel::sdk::schemars", rename = "KubeObjectPod")]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "KubeObjectPod",
+    rename_all = "camelCase"
+)]
 struct PodView {
     name: String,
     namespace: String,
     ready: bool,
     node: Option<String>,
+    created_at: Option<DateTime<Utc>>,
     object: Option<String>,
 }
 
@@ -176,7 +189,11 @@ pub(crate) struct Offer {
     reason: Option<&'static str>,
 }
 
-type Placed = (Option<Namespace>, ServicePod);
+pub(crate) struct Placed {
+    pub namespace: Option<Namespace>,
+    pub pod: ServicePod,
+    pub created_at: Option<DateTime<Utc>>,
+}
 
 struct Behind {
     pods: Vec<Placed>,
@@ -488,6 +505,8 @@ impl Shown {
             created_at: None,
             refusal: None,
             status: None,
+            restarts: None,
+            readiness: None,
             managed: None,
             owner: None,
             facts: Vec::new(),
@@ -500,6 +519,7 @@ impl Shown {
             conditions: Vec::new(),
             labels: Vec::new(),
             events: Vec::new(),
+            events_total: 0,
             denied: Vec::new(),
             unread: Vec::new(),
             left_out: Vec::new(),
@@ -518,13 +538,14 @@ impl Shown {
         let Read { object, pod, .. } = read;
         let Facts {
             facts,
+            readiness,
             containers,
             ports,
             keys,
             rules,
             tls,
         } = match (pod, known(address)) {
-            (Some(pod), _) => Facts::of_pod(address, object, pod),
+            (Some(pod), _) => Facts::of_pod(address, gate, object, pod),
             (None, SERVICE) => Facts::of_service(object),
             (None, CONFIG_MAP) => Facts::of_config_map(object),
             (None, INGRESS) => Facts::of_ingress(address, object),
@@ -540,6 +561,8 @@ impl Shown {
             id: row.map_or_else(|| address.to_string(), |row| row.to_string()),
             kind: label(object.kind().kind()),
             created_at: object_facts::moment(object.value(), "/metadata/creationTimestamp"),
+            restarts: pod.as_ref().map(|pod| pod.restarts),
+            readiness,
             facts,
             containers,
             ports,
@@ -584,11 +607,16 @@ impl Shown {
             self.actions.delete.close(withheld(gate.row()));
         }
         match status {
-            Ok(status) => self.status = status,
+            Ok(Some((status, restarts))) => {
+                self.status = Some(status);
+                self.restarts = restarts.or(self.restarts);
+            }
+            Ok(None) => {}
             Err(error) => self.miss(Part::Status, &error),
         }
         match events {
             Ok(Ok(events)) => {
+                self.events_total = events.len();
                 self.events = events.iter().take(EVENTS_CAP).map(EventView::of).collect();
             }
             Ok(Err(error)) => self.miss(Part::Events, &error),
@@ -625,26 +653,41 @@ impl Shown {
     }
 
     fn stand(&mut self, address: &ObjectAddress, Behind { mut pods, left_out }: Behind) {
-        let ready = pods.iter().filter(|(_, pod)| pod.ready).count();
+        let ready = pods.iter().filter(|placed| placed.pod.ready).count();
         self.facts.push(FactView::new(
             "kube.object.fact.pods_ready",
             format!("{ready} / {}", pods.len()),
         ));
+        self.readiness = Some(ReadinessView {
+            ready,
+            total: pods.len(),
+        });
+        if known(address) == SERVICE {
+            self.status = Some(StatusView::of_service(ready));
+        }
         if left_out > 0 {
             let fact = FactView::new(PODS_LEFT_OUT, left_out.to_string());
             self.facts.push(fact);
         }
-        pods.sort_by_key(|(_, pod)| pod.ready);
+        pods.sort_by_key(|placed| placed.pod.ready);
         self.pods = pods
             .into_iter()
             .take(PODS_CAP)
-            .map(|(namespace, pod)| PodView {
-                object: object_facts::neighbour(address, POD, namespace.as_ref(), &pod.name)
-                    .map(|pod| pod.to_string()),
-                name: label(&pod.name),
-                namespace: namespace.map_or_else(String::new, |own| own.to_string()),
-                ready: pod.ready,
-                node: pod.node.as_deref().map(label),
+            .map(|placed| {
+                let Placed {
+                    namespace,
+                    pod,
+                    created_at,
+                } = placed;
+                PodView {
+                    object: object_facts::neighbour(address, POD, namespace.as_ref(), &pod.name)
+                        .map(|pod| pod.to_string()),
+                    name: label(&pod.name),
+                    namespace: namespace.map_or_else(String::new, |own| own.to_string()),
+                    ready: pod.ready,
+                    node: pod.node.as_deref().map(label),
+                    created_at,
+                }
             })
             .collect();
     }
@@ -702,12 +745,12 @@ async fn status(
     pod: Option<&Pod>,
     now: DateTime<Utc>,
     until: Instant,
-) -> Result<Option<StatusView>, Error> {
+) -> Result<Option<(StatusView, Option<i32>)>, Error> {
     let Some(pod) = pod else {
         return Ok(None);
     };
     let table = within(until, client.table_of(object)).await?;
-    Ok(printed(&table).map(|(status, told)| StatusView::of(status, told, pod, object, now)))
+    Ok(printed(&table).map(|told| (StatusView::of(&told, pod, object, now), told.restarts)))
 }
 
 async fn pods(
@@ -719,23 +762,58 @@ async fn pods(
 ) -> Result<Option<Behind>, Error> {
     match known(address) {
         SERVICE => {
-            let found = within(until, client.service_pods(object)).await?;
-            let placed = |pod| (address.namespace.clone(), pod);
-            Ok(found.map(|pods| Behind {
-                pods: pods.into_iter().map(placed).collect(),
+            let Some(found) = within(until, client.service_pods(object)).await? else {
+                return Ok(None);
+            };
+            let ages = if found.is_empty() {
+                BTreeMap::new()
+            } else {
+                let until = until.min(Instant::now() + AGES_LIMIT);
+                ages(client, object, (permitted, reading), until).await
+            };
+            let placed = |pod: ServicePod| Placed {
+                namespace: address.namespace.clone(),
+                created_at: ages.get(&pod.name).copied(),
+                pod,
+            };
+            Ok(Some(Behind {
+                pods: found.into_iter().map(placed).collect(),
                 left_out: 0,
             }))
         }
         NODE if *permitted == Scope::All => {
             let mut pods = within(until, node_facts::pods(client, address)).await?;
             let all = pods.len();
-            pods.retain(|(namespace, _)| reading.keeps(namespace.as_ref()));
+            pods.retain(|placed| reading.keeps(placed.namespace.as_ref()));
             Ok(Some(Behind {
                 left_out: all - pods.len(),
                 pods,
             }))
         }
         _ => Ok(None),
+    }
+}
+
+async fn ages(
+    client: &Client,
+    service: &Object,
+    (permitted, reading): (&Scope, &Scope),
+    until: Instant,
+) -> BTreeMap<String, DateTime<Utc>> {
+    let home = service.namespace();
+    if home.is_none_or(|home| placed(permitted, reading, home).is_err()) {
+        return BTreeMap::new();
+    }
+    match within(until, client.service_pod_ages(service, PODS_CAP)).await {
+        Ok(ages) => ages,
+        Err(error) => {
+            tracing::warn!(
+                service = ?service,
+                reason = probe::reason(&error),
+                "the ages of the pods of a service were not read"
+            );
+            BTreeMap::new()
+        }
     }
 }
 

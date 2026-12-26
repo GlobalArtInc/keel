@@ -3903,30 +3903,39 @@
             "minutes": "Age: {count} min"
           },
           "allEvents": "All {count}",
+          "allEventsLabel": "All {count} events",
           "anyHost": "Any",
           "binary": "Not text",
           "column": {
+            "age": "Age",
             "changed": "Changed",
             "condition": "Condition",
             "host": "Host name",
             "hosts": "Host names",
             "key": "Key",
+            "name": "Name",
             "nodePort": "Port on the node",
             "path": "Path",
+            "podPort": "Pod port",
             "port": "Port",
+            "protocol": "Protocol",
             "secret": "Certificate in Secret",
             "service": "Service",
             "size": "Size",
-            "target": "Leads to",
             "value": "Value",
             "why": "Why"
           },
           "conditions": "Conditions",
           "container": {
+            "asks": "Asks for",
             "code": "code {code}",
+            "cpu": "{count} m CPU",
             "ended": "Ended",
             "lastEnd": "Ended before: {what}",
+            "lastEndTitle": "Last end",
+            "memoryLimit": "Memory limit",
             "running": "Running",
+            "startsAgain": "Waits to start again",
             "waiting": "Waiting"
           },
           "containers": "Containers",
@@ -3940,11 +3949,21 @@
             "events": "Events of this object are kept in the namespace default, and Keel does not read it",
             "nodeEvents": "Events of nodes are kept in the namespace default, and Keel does not read it"
           },
+          "noReadyPods": "No ready pods",
           "notReady": "Not ready",
           "openCluster": "Open the cluster",
           "ports": "Ports",
           "readOnly": "The text is for reading only. {reason}",
           "ready": "Ready",
+          "readyOf": "{ready} of {total} ready",
+          "readyPods": {
+            "many": "Leads to {count} ready pods",
+            "one": "Leads to 1 ready pod"
+          },
+          "restarts": {
+            "many": "{count} restarts",
+            "one": "1 restart"
+          },
           "rules": "Rules",
           "silent": "The cluster does not answer. The page shows what was read before",
           "stale": "The page could not be read again: {reason}",

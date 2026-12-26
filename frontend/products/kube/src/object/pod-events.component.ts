@@ -2,11 +2,12 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output } f
 import { KeelDates, KeelI18n } from '@globalart/keel/client';
 import type { Missing } from '../cluster/cluster';
 import { KubeUnavailableComponent } from '../cluster/unavailable.component';
+import { injectAside } from '../shared/aside';
 import { KEYS } from '../workload/workload';
 import { eventRows } from './format';
 import { OBJECT_KEYS, type ObjectEvent } from './object';
 
-const SHOWN = 4;
+export const EVENTS_SHOWN = 4;
 
 @Component({
   selector: 'keel-kube-pod-events',
@@ -36,9 +37,14 @@ const SHOWN = 4;
           }
         </tbody>
       </table>
-      @if (events().length > shown) {
-        <button type="button" class="link all-events" (click)="allOpened.emit()">
-          {{ t(objectKeys.allEvents, { count: events().length }) }}
+      @if (!beside && total() > shown) {
+        <button
+          type="button"
+          class="link all-events"
+          [attr.aria-label]="t(objectKeys.allEventsLabel, { count: total() })"
+          (click)="allOpened.emit()"
+        >
+          {{ t(objectKeys.allEvents, { count: total() }) }}
         </button>
       }
     } @else {
@@ -59,6 +65,7 @@ const SHOWN = 4;
 export class KubePodEventsComponent {
   readonly events = input.required<readonly ObjectEvent[]>();
   readonly missing = input.required<Missing | null>();
+  readonly total = input.required<number>();
 
   readonly allOpened = output<void>();
 
@@ -67,13 +74,14 @@ export class KubePodEventsComponent {
 
   protected readonly keys = KEYS;
   protected readonly objectKeys = OBJECT_KEYS;
-  protected readonly shown = SHOWN;
+  protected readonly shown = EVENTS_SHOWN;
+  protected readonly beside = injectAside() !== null;
 
   private readonly translate = (key: string, params?: Record<string, unknown>): string =>
     this.i18n.t(key, params);
 
   protected readonly rows = computed(() => {
-    const latest = this.events().slice(0, SHOWN);
+    const latest = this.events().slice(0, EVENTS_SHOWN);
     const told = eventRows({ events: latest }, this.dates, this.translate);
     return latest.map(({ type }, index) => ({
       ...told[index],

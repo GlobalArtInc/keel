@@ -1,9 +1,11 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
-import type { Column, Row } from './format';
+import { PhxTooltipDirective } from '@globalart/phoenix-ui';
+import type { Column, Detail, Row } from './format';
 import type { Opening } from './object';
 
 @Component({
   selector: 'keel-kube-object-table',
+  imports: [PhxTooltipDirective],
   template: `
     <table>
       <thead>
@@ -29,12 +31,20 @@ import type { Opening } from './object';
                     [class.state]="cell.tone"
                     [class.mono]="cell.mono"
                     [attr.data-tone]="cell.tone"
+                    [attr.tabindex]="cell.hint ? 0 : null"
+                    [phxTooltip]="cell.hint ?? ''"
                   >
                     {{ cell.text }}
                   </span>
                 }
                 @for (note of cell.notes; track $index) {
-                  <span class="note">{{ note }}</span>
+                  <span
+                    class="note"
+                    [attr.tabindex]="note.hint ? 0 : null"
+                    [phxTooltip]="note.hint ?? ''"
+                  >
+                    {{ note.text }}
+                  </span>
                 }
               </td>
             }
@@ -42,16 +52,36 @@ import type { Opening } from './object';
         }
       </tbody>
     </table>
+    @if (details().length) {
+      <dl class="facts">
+        @for (detail of details(); track detail.id) {
+          <dt>{{ detail.label }}</dt>
+          <dd [attr.data-detail]="detail.id">
+            <span [attr.tabindex]="detail.hint ? 0 : null" [phxTooltip]="detail.hint ?? ''">
+              {{ detail.text }}
+            </span>
+          </dd>
+        }
+      </dl>
+    }
   `,
-  styleUrl: '../shared/table.css',
+  styleUrls: ['../shared/table.css', '../shared/facts.css'],
   styles: `
     .mono {
       font-family: var(--phx-font-mono);
+    }
+    span[tabindex]:focus-visible {
+      outline: var(--phx-focus-ring);
     }
     .note {
       display: block;
       white-space: normal;
       color: var(--phx-ink-muted);
+    }
+    .facts {
+      font: var(--phx-text-14);
+      overflow-wrap: anywhere;
+      border-top: 1px solid var(--phx-line);
     }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -59,6 +89,7 @@ import type { Opening } from './object';
 export class KubeObjectTableComponent {
   readonly columns = input.required<readonly Column[]>();
   readonly rows = input.required<readonly Row[]>();
+  readonly details = input<readonly Detail[]>([]);
 
   readonly opened = output<Opening>();
 }
