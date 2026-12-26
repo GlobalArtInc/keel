@@ -130,7 +130,8 @@ fn init(r: &mut Registrar) -> Result<()> {
                 "containers.registry.list",
             )
             .icon("store")
-            .order(60),
+            .order(60)
+            .divided(),
         )
         .contribute(component::containers())
         .contribute(component::registries())

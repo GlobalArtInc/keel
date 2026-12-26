@@ -12,6 +12,8 @@ use serde_json::{Map, Value};
 
 use crate::registrar::MenuNode;
 
+const RESERVED_SCOPE: &str = "search";
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UiDef {
     screen: ScreenUi,
@@ -169,6 +171,7 @@ impl UiDef {
         if let Some(mistake) = self.mistakes.first() {
             return Err(UiError::Misuse(mistake.clone()));
         }
+        check_scope(&self.screen.scope)?;
         let mut screen = self.screen.clone();
         let row_known: BTreeSet<String> = known.union(row_fields).cloned().collect();
         for source in &self.links {
@@ -294,6 +297,23 @@ impl UiDef {
         }
         self.screen.actions.push(action.inner);
     }
+}
+
+fn check_scope(names: &[String]) -> Result<(), UiError> {
+    let mut seen = BTreeSet::new();
+    for name in names {
+        let mistake = if name.trim().is_empty() {
+            "the scope of the list has an empty name".to_owned()
+        } else if name == RESERVED_SCOPE {
+            format!("the scope of the list names {name}, which is the search text of the list")
+        } else if !seen.insert(name) {
+            format!("the scope of the list names {name} twice")
+        } else {
+            continue;
+        };
+        return Err(UiError::Misuse(mistake));
+    }
+    Ok(())
 }
 
 fn check(
@@ -884,6 +904,15 @@ impl List {
         S: Into<String>,
     {
         self.def.screen.search = fields.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn scope<I, S>(mut self, names: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.def.screen.scope = names.into_iter().map(Into::into).collect();
         self
     }
 
@@ -1898,6 +1927,31 @@ mod tests {
             let def: UiDef = List::new("t").column(column).into();
             let refused = def.compile(&def.column_keys()).unwrap_err().to_string();
             assert!(refused.contains(mistake), "{refused}");
+        }
+    }
+
+    #[test]
+    fn the_scope_of_a_list_is_a_set_of_names_without_an_empty_or_the_reserved_one() {
+        let compiled = |names: &[&str]| {
+            let def: UiDef = List::new("t").scope(names.iter().copied()).into();
+            let built = def.compile(&def.column_keys());
+            let given = UiDef::compiled(def.screen().clone()).compile(&BTreeSet::new());
+            assert_eq!(built.is_ok(), given.is_ok());
+            built
+        };
+        assert_eq!(
+            compiled(&["cluster", "server"]).unwrap().scope,
+            ["cluster", "server"]
+        );
+        for (names, mistake) in [
+            (&["cluster", " "][..], "an empty name"),
+            (&["cluster", "cluster"][..], "names cluster twice"),
+            (&["search"][..], "names search"),
+        ] {
+            assert!(matches!(
+                compiled(names),
+                Err(UiError::Misuse(message)) if message.contains(mistake)
+            ));
         }
     }
 

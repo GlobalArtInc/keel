@@ -1,5 +1,7 @@
-use keel_sdk::{MenuGroup, MenuNode, MenuSection};
-use keel_types::{Badge, BootMenuGroup, BootMenuItem, Level, Principal};
+use keel_sdk::{MenuGroup, MenuNode, MenuSection, MenuSwitcher};
+use keel_types::{
+    Badge, BootMenuGroup, BootMenuItem, BootSwitcher, BootSwitcherLink, Level, Principal,
+};
 
 use crate::http::Projection;
 use crate::registry::{Function, Registry};
@@ -26,7 +28,8 @@ pub(crate) const PLATFORM_GROUPS: [MenuGroup; 3] = [
 ];
 
 pub(crate) const SECTION_DEPTH: usize = 2;
-pub(crate) const TAB_DEPTH: usize = 3;
+pub(crate) const BRANCH_DEPTH: usize = 3;
+pub(crate) const ENTRY_DEPTH: usize = 4;
 
 pub(crate) fn group_of(path: &str) -> &str {
     path.split('/').next().unwrap_or_default()
@@ -40,11 +43,20 @@ pub(crate) fn has_empty_segment(path: &str) -> bool {
     path.split('/').any(str::is_empty)
 }
 
-pub(crate) fn section_of(path: &str) -> Option<&str> {
-    if depth_of(path) != TAB_DEPTH {
+pub(crate) fn parent_of(path: &str) -> Option<&str> {
+    if !(BRANCH_DEPTH..=ENTRY_DEPTH).contains(&depth_of(path)) {
         return None;
     }
-    path.rsplit_once('/').map(|(section, _)| section)
+    path.rsplit_once('/').map(|(parent, _)| parent)
+}
+
+pub(crate) fn section_of(path: &str) -> Option<&str> {
+    let parent = parent_of(path)?;
+    parent_of(parent).or(Some(parent))
+}
+
+pub(crate) fn is_under(path: &str, ancestor: &str) -> bool {
+    parent_of(path) == Some(ancestor) || section_of(path) == Some(ancestor)
 }
 
 pub(crate) fn label_of<'a>(node: &'a MenuNode, function: &'a Function) -> Option<&'a str> {
@@ -58,39 +70,18 @@ pub(crate) fn label_of<'a>(node: &'a MenuNode, function: &'a Function) -> Option
 }
 
 pub(crate) fn project(registry: &Registry, principal: &Principal) -> Vec<BootMenuGroup> {
-    let projection = Projection::new(registry, principal);
-    let mut nodes: Vec<&MenuNode> = registry.menu().iter().collect();
-    nodes.sort_by(|a, b| {
-        a.order_value()
-            .cmp(&b.order_value())
-            .then_with(|| a.path().cmp(b.path()))
-    });
-    let level = principal.level;
+    let menu = Menu {
+        registry,
+        projection: Projection::new(registry, principal),
+        level: principal.level,
+    };
     registry
         .groups()
         .iter()
         .filter_map(|group| {
-            let mut entries: Vec<(i32, &str, BootMenuItem)> = nodes
-                .iter()
-                .filter(|node| group_of(node.path()) == group.id)
-                .filter(|node| depth_of(node.path()) <= SECTION_DEPTH)
-                .filter_map(|node| {
-                    item(registry, &projection, level, node)
-                        .map(|item| (node.order_value(), node.path(), item))
-                })
-                .collect();
-            entries.extend(
-                registry
-                    .sections()
-                    .iter()
-                    .filter(|section| group_of(section.path()) == group.id)
-                    .filter_map(|section| {
-                        section_item(registry, &projection, level, &nodes, section)
-                            .map(|item| (section.order_value(), section.path(), item))
-                    }),
-            );
-            entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
-            let items: Vec<BootMenuItem> = entries.into_iter().map(|(_, _, item)| item).collect();
+            let items = menu.items(None, |path| {
+                group_of(path) == group.id && depth_of(path) <= SECTION_DEPTH
+            });
             (!items.is_empty()).then(|| BootMenuGroup {
                 id: group.id.clone(),
                 product: group.product.clone(),
@@ -102,63 +93,143 @@ pub(crate) fn project(registry: &Registry, principal: &Principal) -> Vec<BootMen
         .collect()
 }
 
-fn section_item(
-    registry: &Registry,
-    projection: &Projection<'_>,
-    level: Level,
-    nodes: &[&MenuNode],
-    section: &MenuSection,
-) -> Option<BootMenuItem> {
-    let children: Vec<BootMenuItem> = nodes
-        .iter()
-        .filter(|node| section_of(node.path()) == Some(section.path()))
-        .filter_map(|node| item(registry, projection, level, node))
-        .collect();
-    let first = children.first()?;
-    Some(BootMenuItem {
-        path: section.path().to_owned(),
-        label: section.label_key().to_owned(),
-        func: first.func.clone(),
-        kind: first.kind,
-        icon: Some(section.icon_name().to_owned()),
-        badge: None,
-        order: section.order_value(),
-        children,
-    })
+struct Slot<'a> {
+    place: (i32, &'a str),
+    divided: bool,
+    item: Option<BootMenuItem>,
 }
 
-fn item(
-    registry: &Registry,
-    projection: &Projection<'_>,
-    level: Level,
-    node: &MenuNode,
-) -> Option<BootMenuItem> {
-    if node.min_level().is_some_and(|minimum| level < minimum) {
-        return None;
+fn shown(slots: Vec<Slot<'_>>) -> Vec<BootMenuItem> {
+    let mut items: Vec<BootMenuItem> = Vec::new();
+    let mut line_left = false;
+    for slot in slots {
+        let Some(mut item) = slot.item else {
+            line_left |= slot.divided;
+            continue;
+        };
+        item.divided |= line_left && !items.is_empty();
+        line_left = false;
+        items.push(item);
     }
-    let (label, kind) = match registry.function(node.func()) {
-        Some(function) => {
-            projection.admit(function).ok()?;
-            (label_of(node, function)?, Some(function.def().kind()))
+    items
+}
+
+struct Menu<'a> {
+    registry: &'a Registry,
+    projection: Projection<'a>,
+    level: Level,
+}
+
+impl Menu<'_> {
+    fn items(&self, param: Option<&str>, placed: impl Fn(&str) -> bool) -> Vec<BootMenuItem> {
+        let entries = self
+            .registry
+            .menu()
+            .iter()
+            .filter(|node| placed(node.path()))
+            .map(|node| Slot {
+                place: (node.order_value(), node.path()),
+                divided: node.is_divided(),
+                item: self.entry(node, param),
+            });
+        let sections = self
+            .registry
+            .sections()
+            .iter()
+            .filter(|section| placed(section.path()))
+            .map(|section| Slot {
+                place: (section.order_value(), section.path()),
+                divided: false,
+                item: self.section(section, param),
+            });
+        let mut slots: Vec<Slot<'_>> = entries.chain(sections).collect();
+        slots.sort_by_key(|slot| slot.place);
+        shown(slots)
+    }
+
+    fn section(&self, section: &MenuSection, param: Option<&str>) -> Option<BootMenuItem> {
+        let switcher = section
+            .switcher_value()
+            .and_then(|switcher| self.switcher(switcher));
+        let param = switcher
+            .as_ref()
+            .map(|switcher| switcher.param.as_str())
+            .or(param);
+        let children = self.items(param, |path| parent_of(path) == Some(section.path()));
+        let first = children.first()?;
+        Some(BootMenuItem {
+            path: section.path().to_owned(),
+            label: section.label_key().to_owned(),
+            func: first.func.clone(),
+            kind: first.kind,
+            icon: Some(section.icon_name().to_owned()),
+            badge: None,
+            order: section.order_value(),
+            own_menu: section.has_own_menu(),
+            switcher,
+            scoped: false,
+            divided: false,
+            children,
+        })
+    }
+
+    fn switcher(&self, switcher: &MenuSwitcher) -> Option<BootSwitcher> {
+        if !self.projection.callable(switcher.func()) {
+            return None;
         }
-        None => {
-            let view = registry.view(node.func())?;
-            projection.admits_view(view).ok()?;
-            (node.label_key()?, None)
+        let link = |link: Option<(&str, &str)>| {
+            link.filter(|(func, _)| self.projection.callable(func))
+                .map(|(func, label)| BootSwitcherLink {
+                    func: func.to_owned(),
+                    label: label.to_owned(),
+                })
+        };
+        Some(BootSwitcher {
+            label: switcher.label_key().to_owned(),
+            func: switcher.func().to_owned(),
+            param: switcher.param().to_owned(),
+            all: link(switcher.all_link()),
+            edit: link(switcher.edit_link()),
+            create: link(switcher.create_link()),
+        })
+    }
+
+    fn entry(&self, node: &MenuNode, param: Option<&str>) -> Option<BootMenuItem> {
+        if node.min_level().is_some_and(|minimum| self.level < minimum) {
+            return None;
         }
-    };
-    Some(BootMenuItem {
-        path: node.path().to_owned(),
-        label: label.to_owned(),
-        func: node.func().to_owned(),
-        kind,
-        icon: node.icon_name().map(str::to_owned),
-        badge: node.badge_problem().map(|problem| Badge {
-            problem: problem.to_owned(),
-        }),
-        order: node.order_value(),
-        children: Vec::new(),
-    })
+        let function = self.registry.function(node.func());
+        let label = match function {
+            Some(function) => {
+                self.projection.admit(function).ok()?;
+                label_of(node, function)?
+            }
+            None => {
+                let view = self.registry.view(node.func())?;
+                self.projection.admits_view(view).ok()?;
+                node.label_key()?
+            }
+        };
+        let scoped = function
+            .zip(param)
+            .is_some_and(|(function, param)| self.projection.takes(function, param));
+        Some(BootMenuItem {
+            path: node.path().to_owned(),
+            label: label.to_owned(),
+            func: node.func().to_owned(),
+            kind: function.map(|function| function.def().kind()),
+            icon: node.icon_name().map(str::to_owned),
+            badge: node.badge_problem().map(|problem| Badge {
+                problem: problem.to_owned(),
+            }),
+            order: node.order_value(),
+            own_menu: false,
+            switcher: None,
+            scoped,
+            divided: node.is_divided(),
+            children: Vec::new(),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -234,9 +305,9 @@ mod tests {
 
     module!(BOARD, "board", [], board_init);
 
-    fn shown(level: Level) -> Vec<BootMenuItem> {
+    fn served(module: &'static ModuleDef, level: Level) -> Vec<BootMenuItem> {
         let frozen = Composition::new()
-            .module(&BOARD)
+            .module(module)
             .resolve()
             .unwrap()
             .init()
@@ -247,6 +318,12 @@ mod tests {
             .into_iter()
             .filter(|group| group.id == "system")
             .flat_map(|group| group.items)
+            .collect()
+    }
+
+    fn shown(level: Level) -> Vec<BootMenuItem> {
+        served(&BOARD, level)
+            .into_iter()
             .filter(|item| item.func.starts_with("board."))
             .collect()
     }
@@ -312,6 +389,204 @@ mod tests {
         assert!(user.iter().all(|item| item.path != "system/closed"));
     }
 
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Docked {
+        yard: Option<String>,
+    }
+
+    fn docked(name: &str) -> FunctionDef {
+        function::<Docked, Nothing>(name)
+            .kind(Kind::Get)
+            .level(Level::User)
+            .handler(|_: Call<Docked>| async { Ok(Nothing {}) })
+    }
+
+    fn listed(name: &str, scope: &str) -> FunctionDef {
+        function::<ListQuery, Page<Nothing>>(name)
+            .kind(Kind::List)
+            .level(Level::User)
+            .unowned()
+            .ui(List::new(name).scope([scope]))
+            .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) })
+    }
+
+    fn fleet_init(r: &mut Registrar) -> Result<()> {
+        r.function(docked("fleet.boxes"))
+            .function(listed("fleet.crews", "yard"))
+            .function(listed("fleet.map", "pier"))
+            .function(reading("fleet.audit", Level::Admin))
+            .function(
+                function::<Nothing, Nothing>("fleet.options")
+                    .kind(Kind::Options)
+                    .level(Level::Reseller)
+                    .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            )
+            .function(reading("fleet.yards", Level::Reseller))
+            .function(reading("fleet.rename", Level::Admin))
+            .section(
+                MenuSection::new("system/fleet", "fleet.menu.fleet", "users")
+                    .own_menu()
+                    .switcher(
+                        MenuSwitcher::new("fleet.menu.yard", "fleet.options", "yard")
+                            .all("fleet.yards", "fleet.menu.yards")
+                            .edit("fleet.rename", "fleet.menu.rename"),
+                    ),
+            )
+            .section(MenuSection::new("system/fleet/cargo", "fleet.menu.cargo", "boxes").order(10))
+            .section(MenuSection::new("system/fleet/office", "fleet.menu.office", "users").order(5))
+            .menu(
+                MenuNode::new("system/fleet/cargo/crews", "fleet.crews")
+                    .label("fleet.crews")
+                    .order(20),
+            )
+            .menu(
+                MenuNode::new("system/fleet/cargo/boxes", "fleet.boxes")
+                    .label("fleet.boxes")
+                    .order(10),
+            )
+            .menu(MenuNode::new("system/fleet/office/audit", "fleet.audit").label("fleet.audit"))
+            .menu(
+                MenuNode::new("system/fleet/map", "fleet.map")
+                    .label("fleet.map")
+                    .order(30)
+                    .divided(),
+            )
+            .i18n(
+                "en",
+                r#"{ "fleet": {
+                    "boxes": "Boxes", "crews": "Crews", "map": "Map", "audit": "Audit",
+                    "menu": { "fleet": "Fleet", "cargo": "Cargo", "office": "Office",
+                              "yard": "Yard", "yards": "All yards", "rename": "Rename" } } }"#,
+            );
+        Ok(())
+    }
+
+    module!(FLEET, "fleet", [], fleet_init);
+
+    fn fleet(level: Level) -> BootMenuItem {
+        served(&FLEET, level)
+            .into_iter()
+            .find(|item| item.path == "system/fleet")
+            .unwrap()
+    }
+
+    #[test]
+    fn a_branch_nests_its_entries_and_a_section_opens_the_first_admitted_entry_at_any_depth() {
+        let user = fleet(Level::User);
+        assert!(user.own_menu);
+        assert_eq!(tabs(&user), ["system/fleet/cargo", "system/fleet/map"]);
+        assert_eq!(user.func, "fleet.boxes");
+        let [cargo, map] = user.children.as_slice() else {
+            panic!("two items expected");
+        };
+        assert_eq!(cargo.label, "fleet.menu.cargo");
+        assert_eq!(cargo.func, "fleet.boxes");
+        assert!(!cargo.own_menu && !cargo.divided && map.divided);
+        assert_eq!(
+            tabs(cargo),
+            ["system/fleet/cargo/boxes", "system/fleet/cargo/crews"]
+        );
+        let admin = fleet(Level::Admin);
+        assert_eq!(admin.children[0].path, "system/fleet/office");
+        assert_eq!(admin.func, "fleet.audit");
+    }
+
+    #[test]
+    fn a_branch_without_an_admitted_entry_is_left_out() {
+        assert!(!tabs(&fleet(Level::User)).contains(&"system/fleet/office"));
+        assert!(tabs(&fleet(Level::Admin)).contains(&"system/fleet/office"));
+    }
+
+    #[test]
+    fn only_an_entry_whose_function_takes_the_parameter_of_the_served_switcher_is_scoped() {
+        let scoped = |level: Level| -> Vec<String> {
+            fleet(level)
+                .children
+                .into_iter()
+                .flat_map(|item| std::iter::once(item.clone()).chain(item.children))
+                .filter(|item| item.scoped)
+                .map(|item| item.path)
+                .collect()
+        };
+        assert_eq!(
+            scoped(Level::Admin),
+            ["system/fleet/cargo/boxes", "system/fleet/cargo/crews"]
+        );
+        assert!(scoped(Level::User).is_empty());
+    }
+
+    fn lined_init(r: &mut Registrar) -> Result<()> {
+        r.section(MenuSection::new("system/lined", "lined.menu.lined", "users").own_menu())
+            .function(reading("lined.open", Level::User))
+            .function(reading("lined.closed", Level::Admin))
+            .i18n("en", r#"{ "lined": { "menu": { "lined": "Lined" } } }"#);
+        let entries = [
+            ("a", "lined.closed", true),
+            ("b", "lined.open", false),
+            ("c", "lined.closed", true),
+            ("d", "lined.closed", false),
+            ("e", "lined.open", false),
+            ("f", "lined.open", false),
+            ("g", "lined.closed", true),
+        ];
+        for (order, (name, func, divided)) in (1..).zip(entries) {
+            let node = MenuNode::new(&format!("system/lined/{name}"), func)
+                .label("lined.menu.lined")
+                .order(order);
+            r.menu(if divided { node.divided() } else { node });
+        }
+        Ok(())
+    }
+
+    module!(LINED, "lined", [], lined_init);
+
+    #[test]
+    fn the_line_of_a_left_out_entry_moves_to_the_next_shown_one_but_never_to_the_first() {
+        let lines = |level: Level| -> Vec<(String, bool)> {
+            served(&LINED, level)
+                .into_iter()
+                .filter(|item| item.path == "system/lined")
+                .flat_map(|item| item.children)
+                .map(|item| (item.path.replace("system/lined/", ""), item.divided))
+                .collect()
+        };
+        let line = |name: &str, divided: bool| (name.to_owned(), divided);
+        assert_eq!(
+            lines(Level::User),
+            [line("b", false), line("e", true), line("f", false)]
+        );
+        let admin: Vec<String> = lines(Level::Admin)
+            .into_iter()
+            .filter_map(|(name, divided)| divided.then_some(name))
+            .collect();
+        assert_eq!(admin, ["a", "c", "g"]);
+    }
+
+    #[test]
+    fn a_switcher_and_its_links_are_cut_by_what_the_principal_may_call() {
+        let link = |func: &str, label: &str| {
+            Some(BootSwitcherLink {
+                func: func.into(),
+                label: label.into(),
+            })
+        };
+        let reseller = BootSwitcher {
+            label: "fleet.menu.yard".into(),
+            func: "fleet.options".into(),
+            param: "yard".into(),
+            all: link("fleet.yards", "fleet.menu.yards"),
+            edit: None,
+            create: None,
+        };
+        let admin = BootSwitcher {
+            edit: link("fleet.rename", "fleet.menu.rename"),
+            ..reseller.clone()
+        };
+        assert_eq!(fleet(Level::Admin).switcher, Some(admin));
+        assert_eq!(fleet(Level::Reseller).switcher, Some(reseller));
+        assert_eq!(fleet(Level::User).switcher, None);
+    }
+
     #[test]
     fn the_group_of_a_node_is_the_first_path_segment() {
         assert_eq!(group_of("system/accounts"), "system");
@@ -321,11 +596,14 @@ mod tests {
     }
 
     #[test]
-    fn only_a_three_segment_path_belongs_to_a_section_and_the_section_is_its_first_two_segments() {
+    fn a_path_of_three_or_four_segments_belongs_to_the_section_of_its_first_two() {
         assert_eq!(section_of("access/users/tokens"), Some("access/users"));
+        assert_eq!(section_of("a/b/c/d"), Some("a/b"));
+        assert_eq!(parent_of("a/b/c/d"), Some("a/b/c"));
+        assert_eq!(parent_of("a/b/c"), Some("a/b"));
         assert_eq!(section_of("access/users"), None);
         assert_eq!(section_of("access"), None);
-        assert_eq!(section_of("a/b/c/d"), None);
+        assert_eq!(section_of("a/b/c/d/e"), None);
         assert_eq!(depth_of("a/b/c"), 3);
         assert_eq!(depth_of(""), 1);
     }

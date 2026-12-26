@@ -6,10 +6,9 @@ keelTest.describe('report', () => {
   keelTest('the dns zones report opens from the menu and shows a chart', async ({ page, keel }) => {
     await keel.asUser();
     await page.locator('phx-sidebar').getByRole('link', { name: 'DNS', exact: true }).click();
-    await page
-      .locator('phx-tab-group.section-tabs')
-      .getByRole('tab', { name: 'Zone report', exact: true })
-      .click();
+    await expect(page.locator('phx-sidebar [data-product-menu="dns/zones"]')).toBeVisible();
+    await expect(page.locator('phx-tab-group.section-tabs')).toHaveCount(0);
+    await page.locator('phx-sidebar phx-sidebar-item[data-func="dns.report.zones"] a').click();
     await expect(page).toHaveURL(new RegExp(`${REPORT.replace(/\./g, '\\.')}$`));
 
     const report = page.locator('keel-report[data-report="dns.report.zones"]');

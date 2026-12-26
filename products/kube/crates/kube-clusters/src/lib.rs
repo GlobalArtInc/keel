@@ -89,7 +89,11 @@ fn init(r: &mut Registrar) -> Result<()> {
         .permission("kube.workload.edit", &[])
         .permission("kube.workload.logs", &[])
         .permission("kube.secret.read", &[])
-        .section(MenuSection::new("kube/resources", "kube.menu.title", "cloud").order(10))
+        .section(
+            MenuSection::new("kube/resources", "kube.menu.title", "cloud")
+                .order(10)
+                .own_menu(),
+        )
         .menu(
             MenuNode::new("kube/resources/clusters", "kube.cluster.list")
                 .icon("cloud")

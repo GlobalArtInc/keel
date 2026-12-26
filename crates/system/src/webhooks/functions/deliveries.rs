@@ -94,6 +94,7 @@ pub fn delivery_list() -> FunctionDef {
         .owned::<delivery::Entity>()
         .ui(List::new("webhook.delivery.list.title")
             .search(["eventId", "type"])
+            .scope([SCOPE_SUBSCRIPTION])
             .column(
                 Column::new("eventId", ColumnType::Link)
                     .to(DELIVERY_GET, [("id", "$id")])

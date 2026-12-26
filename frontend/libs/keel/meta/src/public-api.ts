@@ -17,4 +17,4 @@ export {
 } from './i18n';
 export type { DerivedKey, Messages } from './i18n';
 
-export const KEEL_META_VERSION = '0.8.0-rc.11';
+export const KEEL_META_VERSION = '0.8.0-rc.12';
