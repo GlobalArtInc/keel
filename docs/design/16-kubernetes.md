@@ -678,12 +678,14 @@ is skipped while it is being unpacked: it is not stored, not logged and not repe
 Whoever can write a Secret in the cluster writes this text, so at most 1 MiB is unpacked and at most
 32 MB come out of it, counted on the way, one release at a time in the whole installation. A poll
 reads at most 20 charts of a cluster, four at once, and leaves the rest to the next one. A release
-whose chart could not be read is listed without it and is tried again after ten minutes.
+whose chart could not be read is listed without it and is tried again after ten minutes. No Secret is
+opened in a namespace that is not read, even when the list of the whole cluster names it.
 
 The poll also reads the `HelmRelease` objects of Flux, within 10 seconds of its own, and marks the
 releases they manage (`managed_by`). One that deploys to another cluster (`spec.kubeConfig`) is left
-out. When they cannot be read, the former mark stays. It also stays when Keel reads only some
-namespaces of the cluster: the `HelmRelease` may stand in another one, so its absence proves nothing.
+out, and so is one that stands in a namespace that is not read. When they cannot be read, the former
+mark stays. It also stays when Keel reads only some namespaces of the cluster: the `HelmRelease` may
+stand in another one, so its absence proves nothing.
 
 ### Chart repositories
 
@@ -766,7 +768,8 @@ The page of a chart, `kube.chart.get`, answers from the database alone: the fact
 version, every version kept, the repository, and for the cluster given the releases of this chart
 with the state of each. Without a cluster, or for a reader or a token that may not see releases,
 `cluster` is null and no release is named. The rows of a cluster are taken only as far as its account
-may read Secrets now, not as far as the last poll did. When not one release of the chart is known and
+may read Secrets now and Keel is set to read, not as far as the last poll did, and the list of charts
+counts them the same way. When not one release of the chart is known and
 the releases of the cluster are closed, denied or not read, `refusal` says so in place of "not
 installed"; releases that are known are shown even while the cluster is silent.
 
@@ -783,7 +786,8 @@ whether Keel already has that address or, for a registry, a chart below it. Choo
 in the form. The login and the query are cut out of the address, and the name of the Secret beside
 it is not even read. Keel never goes to such an address by itself: otherwise whoever may write
 objects in a cluster could send the panel anywhere. An object whose address is neither a site nor a
-registry, or is longer than 2048 signs, is passed over, and at most 500 of a kind are read. It takes
+registry, or is longer than 2048 signs, is passed over, and so is one in a namespace that is not
+read. At most 500 of a kind are read. It takes
 `kube.chart.manage` and `kube.object.read`, and a token that reaches `kube.flux_source.list`. When
 one of the two kinds cannot be read, the objects of the other are shown; when nothing is known,
 `refusal` says why. The objects come through the trait `HelmSources` of `kube-clusters`.

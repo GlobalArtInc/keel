@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
 use super::server::{Cluster, Reply, shop};
-use crate::address::{ObjectKind, Scope};
+use crate::address::{Namespace, ObjectKind, Scope};
 use crate::flux::{FluxApplied, FluxObject, FluxState};
 
 const KUSTOMIZATIONS: ObjectKind = ObjectKind::new(
@@ -318,5 +318,6 @@ async fn a_source_tells_its_address_and_nothing_of_its_login() {
         .collect();
     assert_eq!(shown, expected);
     assert_eq!(found.sources[0].name, "shop");
-    assert_eq!(found.sources[0].namespace, "shop");
+    let home = found.sources[0].namespace.as_ref();
+    assert_eq!(home.map(Namespace::as_str), Some("shop"));
 }

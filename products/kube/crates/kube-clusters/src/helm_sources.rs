@@ -4,10 +4,12 @@ use keel::prelude::*;
 use keel::sdk::futures::future::join_all;
 use keel::sdk::tokio::time::Instant;
 use keel_kube_client::catalog::{self, Entry};
-use keel_kube_client::{Cell, Client, Error, FluxSource, FluxSources, ObjectKind, Scope};
+use keel_kube_client::{
+    Cell, Client, Error, FluxSource, FluxSources, Namespace, ObjectKind, Scope,
+};
 
 use crate::api::Stored;
-use crate::flux_page::refused;
+use crate::flux_page::{CLOSED, refused};
 use crate::helm::{HelmSource, HelmSources};
 use crate::object_place::{Gate, Refusal};
 use crate::served::ServedKinds;
@@ -77,6 +79,12 @@ async fn gathered(
             Ok(found) => {
                 is_read = true;
                 is_cut |= found.cut;
+                if !found.closed.is_empty() {
+                    missed.push(Missed {
+                        kind: entry.kind,
+                        refusal: Refusal::Silent(CLOSED.to_owned()),
+                    });
+                }
                 lines.extend(found.sources.into_iter().map(|source| kept(entry, source)));
             }
             Err(Refusal::Absent) => {}
@@ -109,12 +117,17 @@ async fn part(
     client: &Client,
     gate: &Gate,
     entry: &'static Entry,
-    scope: &Scope,
+    wanted: &Scope,
     served: &ServedKinds,
     until: Instant,
 ) -> Result<FluxSources, Refusal> {
-    match within(until, sources(client, entry, scope)).await {
-        Ok(found) => Ok(found),
+    let scope = gate.way(entry, wanted)?;
+    match within(until, sources(client, entry, &scope)).await {
+        Ok(mut found) => {
+            let sources = &mut found.sources;
+            sources.retain(|source| wanted.keeps(source.namespace.as_ref()));
+            Ok(found)
+        }
         Err(error) => Err(refused(client, gate, entry, served, until, &error).await),
     }
 }
@@ -150,22 +163,20 @@ fn kept(kind: &'static Entry, source: FluxSource) -> Line {
         uid: String::new(),
         name: source.name,
         object: None,
-        namespace: None,
+        namespace: source.namespace,
         created_at: None,
-        cells: vec![
-            Some(Cell::Text(source.namespace)),
-            Some(Cell::Text(source.address)),
-        ],
+        cells: vec![Some(Cell::Text(source.address))],
     }
 }
 
 fn told(line: &Line) -> Option<HelmSource> {
-    let (Cell::Text(namespace), Cell::Text(address)) = (line.cell(0)?, line.cell(1)?) else {
+    let Cell::Text(address) = line.cell(0)? else {
         return None;
     };
+    let namespace = line.namespace.as_ref().map_or("", Namespace::as_str);
     Some(HelmSource {
         name: line.name.clone(),
-        namespace: namespace.clone(),
+        namespace: namespace.to_owned(),
         address: address.clone(),
     })
 }

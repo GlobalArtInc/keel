@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use crate::address::{ObjectKind, Path, Scope};
+use crate::address::{Namespace, ObjectKind, Path, Scope};
 use crate::client::Client;
 use crate::error::Error;
 use crate::pages::{Objects, Placed};
@@ -14,12 +14,13 @@ const ADDRESS_CAP: usize = 2048;
 pub struct FluxSources {
     pub sources: Vec<FluxSource>,
     pub cut: bool,
+    pub closed: Vec<Namespace>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FluxSource {
     pub name: String,
-    pub namespace: String,
+    pub namespace: Option<Namespace>,
     pub address: String,
 }
 
@@ -65,6 +66,7 @@ impl Client {
         Ok(FluxSources {
             sources: found.items.into_iter().flatten().collect(),
             cut: found.cut,
+            closed: found.closed,
         })
     }
 }
@@ -78,7 +80,9 @@ impl RawSource {
         let is_plain = clean(&address, ADDRESS_CAP) == address;
         is_plain.then(|| FluxSource {
             name: clean(&name, NAME_CAP),
-            namespace: clean(&own.namespace.unwrap_or_default(), NAME_CAP),
+            namespace: own
+                .namespace
+                .and_then(|namespace| Namespace::parse(&namespace).ok()),
             address,
         })
     }

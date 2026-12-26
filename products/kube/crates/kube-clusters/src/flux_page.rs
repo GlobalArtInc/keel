@@ -23,7 +23,7 @@ use crate::workload_page::within;
 const OVERVIEW: &str = "kube.flux.overview";
 const PATH: &str = "kube/resources/flux/overview";
 const ABSENT: &str = "kube.flux.absent";
-const CLOSED: &str = "kube.cluster.error.forbidden";
+pub(crate) const CLOSED: &str = "kube.cluster.error.forbidden";
 pub(crate) const TOOLKIT: &str = ".toolkit.fluxcd.io";
 const COUNTS: &str = "counts";
 const FAILURE: &str = "failure";
