@@ -23,7 +23,7 @@ pub use schedule::ERROR_SCHEDULE;
 pub use scheduler::{ERROR_NOT_RUNNING, OVERRIDES_KEY, TICK};
 
 pub const FUNCTIONS: [&str; 3] = [JOB_LIST, JOB_RUN, RUN_LIST];
-pub const MENU_PATH: &str = "monitor/tasks/cron";
+pub const MENU_PATH: &str = "monitor/schedule";
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations/cron").table("keel_migration_cron");
@@ -58,7 +58,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .menu(
             MenuNode::new(MENU_PATH, JOB_LIST)
                 .icon("timer")
-                .order(20)
+                .order(50)
                 .label("cron.menu.schedule"),
         )
         .i18n("en", include_str!("../../i18n/cron/en.json"))

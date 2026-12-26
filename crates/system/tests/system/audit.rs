@@ -1066,7 +1066,7 @@ async fn the_audit_descriptors_match_their_snapshots() {
         .unwrap_or_else(|| panic!("no audit node in {}", boot["menu"]));
     assert_eq!(node["func"], json!("audit.list"));
     assert_eq!(node["label"], json!("audit.list.title"));
-    assert_eq!(MENU_PATH, "monitor/logs/audit");
+    assert_eq!(MENU_PATH, "monitor/audit");
     let guest = http.get(Who::Guest, "/api/v1/boot").await;
     assert!(
         !guest.body.contains("audit.list"),

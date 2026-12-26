@@ -19,7 +19,7 @@
       "not_running": "The audit worker is not running"
     },
     "list": {
-      "title": "Audit trail"
+      "title": "Audit log"
     },
     "status": {
       "committed": "Done",

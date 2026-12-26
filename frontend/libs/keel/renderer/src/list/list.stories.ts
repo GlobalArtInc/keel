@@ -408,7 +408,7 @@ export const Audit: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(await canvas.findByText('note.delete')).toBeInTheDocument();
-    await expect(canvas.getByRole('heading', { name: 'Audit trail' })).toBeInTheDocument();
+    await expect(canvas.getByRole('heading', { name: 'Audit log' })).toBeInTheDocument();
     await expect(canvas.getByText('Failed')).toBeInTheDocument();
   },
 };

@@ -52,7 +52,7 @@
         "server": "Server block",
         "serverHint": "Directives placed inside the server block of {domain}; nginx -t checks them before they are kept",
         "site": "Site",
-        "title": "Site configuration"
+        "title": "Config files"
       },
       "config": {
         "error": {

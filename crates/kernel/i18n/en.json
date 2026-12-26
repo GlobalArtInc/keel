@@ -474,11 +474,9 @@
     "menu": {
       "access": "Access",
       "install": "Installation",
-      "logs": "Logs",
       "principals": "Users",
       "server_log": "Server log",
       "settings": "Settings",
-      "tasks": "Tasks",
       "users": "Users"
     },
     "name": "Name",
@@ -959,8 +957,8 @@
   },
   "menu": {
     "access": "Access",
-    "monitor": "Monitoring",
-    "system": "System"
+    "monitor": "Server",
+    "system": "Settings"
   },
   "phx": {
     "add": "Add",

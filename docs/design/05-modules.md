@@ -198,15 +198,23 @@ Everything a module adds to the installation goes through `Registrar` inside `in
 - Migrations, through `ModuleDef.migrations`.
 - Menu nodes, `r.menu(MenuNode::new("dns/zones", "dns.zone.list").icon("globe").order(10))`; the
   first path segment names a menu group declared by a bundle or one of the platform groups
-  `access`, `monitor` and `system`. `.level(Level::Reseller)` hides the node from the menu of a
+  `access`, `monitor` and `system`. `monitor` is read as Server and gathers in one flat list, without
+  sections, what an administrator watches on the machine: `monitor/problems`, `monitor/services`,
+  `monitor/health`, a line, `monitor/tasks`, `monitor/schedule`, a line, `monitor/audit`,
+  `monitor/server-log`, `monitor/config`. A product puts a screen about the server there rather than
+  into its own group, as the hosting modules do with `monitor/services` and `monitor/config`. `access`
+  and `system` together are Settings. `.level(Level::Reseller)` hides the node from the menu of a
   lower level and changes nothing about who may call its function. A node of three segments,
   `system/settings/webhooks`, is a tab of the menu section `system/settings` declared with
   `r.section(MenuSection::new("system/settings", "keel.menu.settings", "sliders-horizontal").order(10))`;
-  the shell shows a section as one sidebar item and its nodes as the tabs of one screen. The label
+  the shell shows a section as one sidebar item and its nodes as the tabs of one screen. A section
+  without `own_menu()` of which the caller may see a single node is served as that node, with the
+  label, icon and path of the node and the `order` of the section, so a customer whose
+  `system/settings` holds only Webhooks finds Webhooks in the menu. The label
   key of a section and the labels of its switcher carry the declaring module's prefix. The `order` of
   a node or a section travels in `/boot` and the shell sorts the main block of the sidebar by it across the
   products ([08-frontend.md](08-frontend.md)), so the orders of one installation's products share one
-  scale: the sections of `panel` take 10 to 80 and the `dns/zones` section 45.
+  scale: the sections of `panel` take 10 to 70 and the `dns/zones` section 45.
 - The menu of a product, `MenuSection::own_menu()`: the section stays one item of the general menu,
   and opening it replaces the left menu with its children instead of drawing tabs. Only such a
   section has branches and a switcher:
@@ -1216,7 +1224,7 @@ function attribute ([06-host.md](06-host.md)).
 - `audit.list`, owned by `account_id` under `audit.read` for user and reseller, sorted by `at`
   descending and filterable on function, principal, status, request id and `at` under the
   day-boundary rule ([10-contracts.md](10-contracts.md)), and `audit.get`; the menu node
-  `monitor/logs/audit`. A guest's failed login lands in the root account and is therefore visible to
+  `monitor/audit`. A guest's failed login lands in the root account and is therefore visible to
   admins alone.
 - Home card "Sign-ins": `audit.list` filtered on `function` being `auth.login`,
   `auth.provider.finish` or `auth.passkey.verify`, for admins only, for the same reason: a login is recorded under the guest and the root account, so no user or reseller
@@ -1241,7 +1249,7 @@ function attribute ([06-host.md](06-host.md)).
   error is stored as U+FFFD, as it is in the error of a `cron_run`, so a job or a run always ends.
 - Functions: `task.list`, owned under `task.read`, `task.get` with the prop list, the progress,
   the log tail and the checkpoint, `task.cancel` under `task.manage`, and `task.download`, the
-  `download` function that serves a job's stored file to its owner; the menu node `monitor/tasks/queue`.
+  `download` function that serves a job's stored file to its owner; the menu node `monitor/tasks`.
 - `ui.result = task` opens the progress modal in the frontend; progress travels as the
   `task.progress` SSE event ([08-frontend.md](08-frontend.md)), a `TaskProgress` frame the
   worker publishes on `LiveEvents` for every report and state change.
@@ -1261,7 +1269,7 @@ function attribute ([06-host.md](06-host.md)).
   object from job id to schedule at admin level, changes a job's schedule without a build.
   Functions, all admin-level and unowned: `cron.job.list` over the contributions joined with
   their last run, `cron.job.run { id }` starting a job now, `cron.run.list`; the menu node
-  `monitor/tasks/cron`. `cron.job.list` leaves out a job whose id belongs to a component that is
+  `monitor/schedule`. `cron.job.list` leaves out a job whose id belongs to a component that is
   off, while the scheduler goes on running it; a job that has to rest while its component is off asks
   `Components::paused` itself ([Components](#components)). Since M6 the module contributes its own job `cron.idempotency.prune`, hourly at
   minute 25, which calls the kernel's internal `keel.idempotency.prune` as the owner, since the
