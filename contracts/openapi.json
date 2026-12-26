@@ -29160,7 +29160,7 @@
                       "const": true
                     },
                     "data": {
-                      "title": "HostingUser",
+                      "title": "HostingUserCard",
                       "type": "object",
                       "properties": {
                         "id": {
@@ -29225,6 +29225,12 @@
                         "updatedAt": {
                           "type": "string",
                           "format": "date-time"
+                        },
+                        "retryable": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -60107,6 +60113,12 @@
           },
           "ownAccount": {
             "type": "boolean"
+          },
+          "retryable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "siteCount": {
             "type": [

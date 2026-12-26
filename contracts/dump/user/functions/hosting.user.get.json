@@ -30,7 +30,7 @@
     }
   },
   "result": {
-    "title": "HostingUser",
+    "title": "HostingUserCard",
     "type": "object",
     "properties": {
       "id": {
@@ -79,11 +79,17 @@
           "null"
         ]
       },
-      "updatedAt": {
+      "retryable": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "createdAt": {
         "type": "string",
         "format": "date-time"
       },
-      "createdAt": {
+      "updatedAt": {
         "type": "string",
         "format": "date-time"
       }
