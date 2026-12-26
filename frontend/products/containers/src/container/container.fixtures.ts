@@ -85,7 +85,7 @@ export const VIOLATOR: ContainerPage = {
   image: { name: 'adminer', tag: '5.4.1', digest: null, updateTag: null, previous: null },
   cpu: 0,
   memoryUsed: 38 * MIB,
-  ports: [{ address: '0.0.0.0', serverPort: 8081, containerPort: '8080/tcp', reach: null }],
+  ports: [{ address: '0.0.0.0', serverPort: 8081, containerPort: '8080/tcp', reach: 'internet' }],
   volumes: [
     { kind: 'folder', name: 'site/uploads', path: '/var/www', readOnly: false, size: null },
   ],
@@ -103,7 +103,12 @@ export const FOREIGN: ContainerPage = {
   image: { name: 'gitea/gitea', tag: '1.25.2', digest: null, updateTag: null, previous: null },
   cpu: 0.02,
   memoryUsed: 204 * MIB,
-  ports: [{ address: '127.0.0.1', serverPort: 3000, containerPort: '3000/tcp', reach: 'server' }],
+  ports: [
+    { address: '127.0.0.1', serverPort: 3000, containerPort: '3000/tcp', reach: 'server' },
+    { address: '0.0.0.0', serverPort: 2222, containerPort: '22/tcp', reach: 'internet' },
+    { address: '::', serverPort: 2222, containerPort: '22/tcp', reach: 'internet' },
+    { address: '', serverPort: 3001, containerPort: '3001/tcp', reach: 'internet' },
+  ],
   volumes: [{ kind: 'folder', name: '/srv/gitea', path: '/data', readOnly: false, size: null }],
 };
 

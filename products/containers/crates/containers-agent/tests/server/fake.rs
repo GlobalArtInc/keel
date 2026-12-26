@@ -36,6 +36,7 @@ pub struct World {
     pub silent: Option<String>,
     pub shares_ids: bool,
     pub is_podman: bool,
+    pub log: String,
     pub started_early: bool,
     pub registries: Option<Value>,
     pub pull: Vec<Value>,
@@ -252,6 +253,7 @@ impl World {
                 Some(inspect) => (200, inspect.clone()),
                 None => missing(id),
             },
+            ("GET", ["libpod", "containers", _, "logs"]) => (200, json!(self.log)),
             ("POST", ["libpod", "containers", "create"]) => {
                 let id = self.new_id();
                 let mut inspect = podman::created(&id, body, &self.networks, &self.image_labels);
@@ -411,7 +413,7 @@ impl World {
         let is_prepared = inspect["State"]["Status"] == "initialized";
         match (method, rest) {
             ("GET", ["json"]) => return (200, inspect.clone()),
-            ("GET", ["logs"]) => return (200, json!("")),
+            ("GET", ["logs"]) => return (200, json!(self.log)),
             ("POST", ["unpause"]) if is_paused => set_running(inspect, true, 0),
             ("POST" | "DELETE", ["start" | "stop"] | []) if is_paused && self.is_podman => {
                 return (500, json!({ "message": "the container is paused" }));

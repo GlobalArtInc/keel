@@ -6055,6 +6055,15 @@
                         "id": {
                           "type": "string"
                         },
+                        "engineId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "isRunning": {
+                          "type": "boolean"
+                        },
                         "name": {
                           "type": "string"
                         },
@@ -6193,6 +6202,7 @@
                       },
                       "required": [
                         "id",
+                        "isRunning",
                         "name",
                         "status",
                         "kind",

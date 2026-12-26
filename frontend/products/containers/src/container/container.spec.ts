@@ -135,7 +135,13 @@ describe('the page of a container', () => {
   });
 
   it('gives a foreign container its note and mounts and no description', async () => {
-    const { find } = await render(FOREIGN);
+    const { element, find } = await render(FOREIGN);
+    const reach = [...element.querySelectorAll('.reach')].map((cell) => cell.textContent?.trim());
+    expect(reach).toEqual(
+      ['server', 'internet', 'internet', 'internet'].map(
+        (who) => `containers.container.view.address.${who}`,
+      ),
+    );
     expect(find('.note')?.textContent).toContain('Not created by Keel');
     expect(find('.volumes')?.textContent).toContain('/srv/gitea');
     expect(find('.variables')).toBeNull();
@@ -185,7 +191,8 @@ describe('the page of a container', () => {
   });
 
   it('ends with the log of a stopped container and does not ask again', async () => {
-    const { client, fixture, phase } = await openLog();
+    const stopped: ContainerPage = { ...HEALTHY, status: 'stopped', isRunning: false };
+    const { client, find, fixture, phase } = await openLog(stopped);
     jest.useFakeTimers();
     client.feed(CONTAINER_LOGS).next({ at: '2026-12-25T17:00:00Z', level: 'info', text: 'bye' });
     client.feed(CONTAINER_LOGS).complete();
@@ -193,12 +200,30 @@ describe('the page of a container', () => {
     fixture.detectChanges();
 
     expect(phase()).toBe('ended');
+    expect(find('keel-log [data-action="retry"]')).toBeNull();
     expect(client.streams).toHaveLength(1);
   });
 
-  it('reads the log again when the container is started after a stop', async () => {
+  it('offers to ask again for an ended log of a container that runs', async () => {
+    const { client, find, phase, drawn } = await openLog();
+    client.feed(CONTAINER_LOGS).complete();
+    await drawn();
+    find('keel-log [data-action="retry"]')?.click();
+    await drawn();
+
+    expect(client.streams).toHaveLength(2);
+    expect(phase()).toBe('live');
+  });
+
+  it('goes on with the log, its lines and its pause when a stopped container is started', async () => {
     const stopped: ContainerPage = { ...HEALTHY, status: 'stopped', isRunning: false };
-    const { client, fixture, phase, drawn } = await openLog(HEALTHY, [stopped, HEALTHY]);
+    const { client, find, fixture, rows, phase, drawn } = await openLog(HEALTHY, [
+      stopped,
+      HEALTHY,
+    ]);
+    client.feed(CONTAINER_LOGS).next({ at: '2026-12-25T17:00:00Z', level: 'info', text: 'one' });
+    await drawn();
+    find('keel-log [data-action="pause"]')?.click();
     client.feed(CONTAINER_LOGS).complete();
     fixture.componentInstance.refresh();
     await drawn();
@@ -208,7 +233,17 @@ describe('the page of a container', () => {
     fixture.componentInstance.refresh();
     await drawn();
     expect(phase()).toBe('live');
-    expect(client.streams).toHaveLength(2);
+    expect(client.streams[1].params).toEqual({
+      id: HEALTHY.id,
+      since: '2026-12-25T17:00:00.000Z',
+    });
+    client.feed(CONTAINER_LOGS).next({ at: '2026-12-25T17:05:00Z', level: 'info', text: 'two' });
+    await drawn();
+    expect(rows()).toHaveLength(1);
+
+    find('keel-log [data-action="pause"]')?.click();
+    await drawn();
+    expect(rows()).toHaveLength(2);
   });
 
   it('reads the log of the container that replaced the one it read', async () => {
@@ -235,9 +270,13 @@ describe('the page of a container', () => {
     expect(client.streams).toHaveLength(1);
   });
 
-  it('offers all lines of the log and its error output alone', async () => {
+  it('offers all lines of the log and its error output alone once there is one', async () => {
     const { client, find, drawn } = await openLog();
     client.feed(CONTAINER_LOGS).next({ at: '2026-12-25T17:00:00Z', level: 'info', text: 'one' });
+    await drawn();
+    expect(find('keel-log .levels')).toBeNull();
+
+    client.feed(CONTAINER_LOGS).next({ at: '2026-12-25T17:00:01Z', level: 'error', text: 'boom' });
     await drawn();
     const choices = [...(find('keel-log .levels')?.querySelectorAll('[role="radio"]') ?? [])];
     expect(choices.map((choice) => choice.textContent?.trim())).toEqual([

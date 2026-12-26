@@ -156,7 +156,10 @@ async fn an_own_container_whose_publications_are_not_told_says_only_what_is_cert
 
     let page = shown(&harness, "web").await;
     assert_eq!(page["isStale"], json!(false), "{page}");
-    assert_eq!(reaches(&page), [json!("server"), Value::Null, Value::Null]);
+    assert_eq!(
+        reaches(&page),
+        [json!("server"), Value::Null, json!("internet")]
+    );
     harness.finish().await;
 }
 
@@ -168,7 +171,7 @@ async fn assert_not_described(harness: &Harness, name: &str, note: &str) {
     assert_eq!(page["image"]["previous"], Value::Null, "{name}");
     assert_eq!(
         reaches(&page),
-        [json!("server"), Value::Null, Value::Null],
+        [json!("server"), Value::Null, json!("internet")],
         "{name}"
     );
     assert_eq!(page["volumes"].as_array().map(Vec::len), Some(4), "{name}");
@@ -183,9 +186,11 @@ async fn a_foreign_container_has_its_mounts_and_no_description() {
     let mut told = details(container("proxy", 'd', "foreign", true), Value::Null);
     told["previous"] = Value::Null;
     told["published"] = json!([]);
-    agent.answers(AGENT_GET, Answer::Gives(told));
-
-    assert_not_described(&harness, "proxy", "Not created by Keel").await;
+    for address in ["0.0.0.0", "::", ""] {
+        told["ports"][2]["address"] = json!(address);
+        agent.answers(AGENT_GET, Answer::Gives(told.clone()));
+        assert_not_described(&harness, "proxy", "Not created by Keel").await;
+    }
     harness.finish().await;
 }
 

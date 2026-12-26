@@ -147,6 +147,9 @@ export function followLog(
     const again = feed.retried.subscribe(() => {
       halt();
       delay = RECONNECT_MIN_MS;
+      if (shown === 'ended') {
+        show('live');
+      }
       connect();
     });
 

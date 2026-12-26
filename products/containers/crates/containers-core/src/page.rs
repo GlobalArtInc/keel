@@ -400,12 +400,13 @@ fn address_of(address: &str) -> Option<IpAddr> {
 
 fn reach(port: &Port, published: &[Published]) -> Option<&'static str> {
     let address = address_of(&port.address);
+    if address.is_some_and(|address| address.is_unspecified()) {
+        return Some(INTERNET);
+    }
     let found = published.iter().find(|one| {
         one.server_port.get() == port.server_port
             && format!("{}/{}", one.container_port, one.protocol.as_str()) == port.container_port
-            && address.is_some_and(|address| {
-                address == one.address || (address.is_unspecified() && one.address.is_unspecified())
-            })
+            && address == Some(one.address)
     });
     match found {
         Some(one) if one.open => Some(INTERNET),

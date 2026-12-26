@@ -3,9 +3,9 @@ import {
   Component,
   NgZone,
   computed,
+  effect,
   inject,
   input,
-  linkedSignal,
   output,
   signal,
   untracked,
@@ -107,24 +107,35 @@ export class ContainersLogsComponent {
 
   protected readonly state = computed<KeelLogState>(() => {
     const phase = this.phase();
-    return phase === 'refused' ? 'broken' : phase;
+    if (phase === 'refused' || (phase === 'ended' && this.hasMoreToCome())) {
+      return 'broken';
+    }
+    return phase;
   });
 
-  private readonly starts = linkedSignal<boolean, number>({
-    source: () => this.isRunning(),
-    computation: (isRunning, previous) => {
-      const count = previous?.value ?? 0;
-      return isRunning && previous?.source === false ? count + 1 : count;
-    },
+  private readonly hasMoreToCome = computed(() => {
+    const period = this.period();
+    const isOpen = period.kind !== 'custom' || period.to === null;
+    return isOpen && this.isRunning() && this.engineId() !== null;
   });
 
   protected readonly lines = computed(() => {
     const id = this.container();
     const engineId = this.engineId();
     const period = this.period();
-    this.starts();
     return untracked(() => (engineId === null ? this.absent() : this.follow(id, engineId, period)));
   });
+
+  constructor() {
+    let wasRunning: boolean | null = null;
+    effect(() => {
+      const isRunning = this.isRunning();
+      if (isRunning && wasRunning === false) {
+        untracked(() => this.retried.next());
+      }
+      wasRunning = isRunning;
+    });
+  }
 
   private absent(): Observable<KeelLogLine> {
     return new Observable<KeelLogLine>((subscriber) => {
