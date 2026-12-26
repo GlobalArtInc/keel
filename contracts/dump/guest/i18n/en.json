@@ -2836,6 +2836,8 @@
           "file": "File",
           "fileHint": "Made from the rights above. Read it, then apply it yourself: Keel has no access yet",
           "found": "Found in the cluster",
+          "foundNamespaces": "Namespaces",
+          "foundSystem": "{total}, with {system} system ones",
           "kubeconfig": "kubeconfig file",
           "kubeconfigHint": "The keys must be inside the file. Stored encrypted",
           "later": "You can connect now and add the missing right later.",
@@ -3032,6 +3034,20 @@
           "key": "New key",
           "rights": "What Keel may do"
         },
+        "picker": {
+          "add": "Add \"{name}\"",
+          "chosen": "{count} chosen",
+          "chosenOf": "{count} of {total} chosen",
+          "clear": "Clear",
+          "find": "Find a namespace",
+          "left": "{count} left out",
+          "leftOf": "{count} of {total} left out",
+          "missing": "not in the cluster",
+          "none": "Nothing found",
+          "outside": "outside the rights",
+          "selectAll": "Select all {count} found",
+          "system": "system"
+        },
         "problem": {
           "authority_ended": "the certificate of the cluster has ended",
           "authority_ended.advice": "Renew it in the cluster and give Keel the new one",
@@ -3065,6 +3081,25 @@
           "probe.advice": "A pod runs but does not pass its readiness check. Look at its logs",
           "rollout": "the new version does not start",
           "rollout.advice": "The former pods still run. Open the workload to see why"
+        },
+        "reads": {
+          "all": "All namespaces",
+          "connectHint": "You can change it later without a command",
+          "count": "Keel will read {read} of {total} namespaces.",
+          "editHint": "For everyone in this panel. No command for the cluster",
+          "except": "All but the chosen ones",
+          "exceptHint": "A namespace that appears later is read too",
+          "leaveOut": "Leave out",
+          "namespaces": "Namespaces",
+          "only": "Only the chosen ones",
+          "onlyHint": "A namespace that appears later is not read until you choose it",
+          "pods": "{count} pods",
+          "read": "Read",
+          "removed": "What it has stored about the other {rest} is removed.",
+          "rights": "The rights in the cluster stay as they are.",
+          "title": "What Keel reads",
+          "unlisted": "The namespaces could not be listed. {reason}",
+          "unread": "The namespaces of the cluster could not be listed. Type their names"
         },
         "rights": {
           "checked": "The cluster answers. Open the section again",
@@ -3876,6 +3911,10 @@
           "init": "Runs before the others",
           "keys": "Keys",
           "labels": "Labels",
+          "leftOut": {
+            "events": "Events of this object are kept in the namespace default, and Keel does not read it",
+            "nodeEvents": "Events of nodes are kept in the namespace default, and Keel does not read it"
+          },
           "notReady": "Not ready",
           "openCluster": "Open the cluster",
           "ports": "Ports",
@@ -3986,6 +4025,12 @@
         },
         "problemsCount": "{count} problems",
         "problemsOne": "1 problem",
+        "reads": {
+          "change": "Change",
+          "count": "Reads {read} namespaces",
+          "of": "Reads {read} of {total} namespaces",
+          "one": "Reads 1 namespace"
+        },
         "recheck": "Check again",
         "refresh": "Refresh",
         "title": "Overview"
