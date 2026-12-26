@@ -1,0 +1,726 @@
+{
+  "keel": 1,
+  "name": "kube.object.get",
+  "module": "kube",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.object.read"
+  },
+  "key": "id",
+  "params": {
+    "title": "KubeObjectPick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      },
+      "cluster": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Id"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "KubeObject",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "object": {
+        "type": "string"
+      },
+      "cluster": {
+        "$ref": "#/$defs/KubeObjectCluster"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "namespace": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "createdAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "refusal": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/KubeObjectRefusal"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "status": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/KubeObjectStatus"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "managed": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/KubeObjectManager"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "owner": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/KubeObjectOwner"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "facts": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeObjectFact"
+        }
+      },
+      "containers": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeObjectContainer"
+        }
+      },
+      "ports": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeObjectPort"
+        }
+      },
+      "pods": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeObjectPod"
+        }
+      },
+      "keys": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeObjectKey"
+        }
+      },
+      "rules": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeObjectRule"
+        }
+      },
+      "tls": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeObjectTls"
+        }
+      },
+      "conditions": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeObjectCondition"
+        }
+      },
+      "labels": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeObjectLabel"
+        }
+      },
+      "events": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeObjectEvent"
+        }
+      },
+      "denied": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeObjectPart"
+        }
+      },
+      "unread": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeObjectPart"
+        }
+      },
+      "actions": {
+        "$ref": "#/$defs/KubeObjectActions"
+      }
+    },
+    "required": [
+      "id",
+      "object",
+      "cluster",
+      "kind",
+      "name",
+      "facts",
+      "containers",
+      "ports",
+      "pods",
+      "keys",
+      "rules",
+      "tls",
+      "conditions",
+      "labels",
+      "events",
+      "denied",
+      "unread",
+      "actions"
+    ],
+    "$defs": {
+      "KubeObjectCluster": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "KubeObjectRefusal": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "reason",
+          "title",
+          "text"
+        ]
+      },
+      "KubeObjectStatus": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "tone": {
+            "$ref": "#/$defs/Tone"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "tone"
+        ]
+      },
+      "Tone": {
+        "type": "string",
+        "enum": [
+          "success",
+          "warning",
+          "danger",
+          "info",
+          "neutral"
+        ]
+      },
+      "KubeObjectManager": {
+        "type": "object",
+        "properties": {
+          "by": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "by",
+          "name"
+        ]
+      },
+      "KubeObjectOwner": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/KubeObjectOpening"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ]
+      },
+      "KubeObjectOpening": {
+        "type": "object",
+        "properties": {
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "screen",
+          "params"
+        ]
+      },
+      "KubeObjectFact": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "mono": {
+            "type": "boolean"
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/KubeObjectOpening"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "value",
+          "mono"
+        ]
+      },
+      "KubeObjectContainer": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "restarts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "status": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastEnd": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/KubeObjectContainerEnd"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "init": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "image",
+          "ready",
+          "restarts",
+          "status",
+          "init"
+        ]
+      },
+      "KubeObjectContainerEnd": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "KubeObjectPort": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "port": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "node": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          }
+        },
+        "required": [
+          "port",
+          "protocol"
+        ]
+      },
+      "KubeObjectPod": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "object": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "ready"
+        ]
+      },
+      "KubeObjectKey": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "binary": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "bytes",
+          "binary"
+        ]
+      },
+      "KubeObjectRule": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "port": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/KubeObjectOpening"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "service"
+        ]
+      },
+      "KubeObjectTls": {
+        "type": "object",
+        "properties": {
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "hosts"
+        ]
+      },
+      "KubeObjectCondition": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "type",
+          "status"
+        ]
+      },
+      "KubeObjectLabel": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ]
+      },
+      "KubeObjectEvent": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "lastAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "type",
+          "reason",
+          "message",
+          "count"
+        ]
+      },
+      "KubeObjectPart": {
+        "type": "string",
+        "enum": [
+          "status",
+          "owner",
+          "pods",
+          "events",
+          "managed"
+        ]
+      },
+      "KubeObjectActions": {
+        "type": "object",
+        "properties": {
+          "yaml": {
+            "$ref": "#/$defs/KubeObjectAction"
+          },
+          "edit": {
+            "$ref": "#/$defs/KubeObjectAction"
+          },
+          "delete": {
+            "$ref": "#/$defs/KubeObjectAction"
+          },
+          "logs": {
+            "$ref": "#/$defs/KubeObjectAction"
+          }
+        },
+        "required": [
+          "yaml",
+          "edit",
+          "delete",
+          "logs"
+        ]
+      },
+      "KubeObjectAction": {
+        "type": "object",
+        "properties": {
+          "allowed": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "allowed"
+        ]
+      }
+    }
+  }
+}

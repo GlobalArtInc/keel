@@ -2940,7 +2940,11 @@
           "rollout.advice": "The former pods still run. Open the workload to see why"
         },
         "rights": {
-          "custom_unknown": "The cluster did not list its own kinds, so this command leaves them out. Run it again later to see them"
+          "checked": "The cluster answers. Open the section again",
+          "custom_unknown": "The cluster did not list its own kinds, so this command leaves them out. Run it again later to see them",
+          "foreign": "Keel uses the account from your kubeconfig file. Its rights are given in the cluster, Keel cannot change them",
+          "title": "Rights of Keel in the cluster",
+          "why": "New sections need rights that the account of Keel in this cluster may not have yet. Save the file below and apply it with the command"
         },
         "scope": "Where",
         "scope.all": "In the whole cluster",
@@ -2959,6 +2963,10 @@
         "way.kubeconfig": "kubeconfig file"
       },
       "config_map": {
+        "action": {
+          "delete": "Delete",
+          "open": "Open"
+        },
         "column": {
           "keys": "Keys",
           "namespace": "Namespace"
@@ -2966,6 +2974,37 @@
         "empty": "Nothing to show",
         "list": {
           "title": "Config Maps"
+        }
+      },
+      "deployment": {
+        "action": {
+          "restart": "Restart",
+          "scale": "Set the number of pods"
+        },
+        "column": {
+          "changedAt": "Changed",
+          "image": "Image",
+          "manager": "Managed by",
+          "namespace": "Namespace",
+          "status": "Ready"
+        },
+        "confirm": {
+          "restart": "The pods are replaced with new ones in the order the workload sets."
+        },
+        "empty": "No Deployments yet",
+        "list": {
+          "title": "Deployments"
+        },
+        "manager": {
+          "argo": "Argo CD",
+          "flux": "Flux"
+        },
+        "status": {
+          "failed": "Failed",
+          "progress": "In progress",
+          "ready": "Ready",
+          "stopped": "Turned off",
+          "unknown": "Unknown"
         }
       },
       "edit": {
@@ -2979,6 +3018,10 @@
         "scopeNamed": "In chosen namespaces"
       },
       "ingress": {
+        "action": {
+          "delete": "Delete",
+          "open": "Open"
+        },
         "column": {
           "address": "Address",
           "class": "Class",
@@ -2993,17 +3036,78 @@
       },
       "menu": {
         "all_clusters": "All clusters",
+        "all_workloads": "All workloads",
         "cluster": "Cluster",
+        "config": "Config",
         "connect_cluster": "Connect a cluster",
         "edit_cluster": "Edit {name}",
+        "helm": "Helm",
+        "network": "Network",
         "overview": "Overview",
-        "title": "Kubernetes"
+        "title": "Kubernetes",
+        "workloads": "Workloads"
       },
       "object": {
+        "action": {
+          "delete": "Delete",
+          "kind": "Keel does not do this with objects of this kind here",
+          "read_only": "This token may only read",
+          "right": "Your account has no right to this",
+          "source": "Keel cannot tell whether Flux or Argo CD manages this object",
+          "unread": "The object has not been read"
+        },
         "cut": "Only the first {limit} are read. Choose a namespace to see the rest",
+        "delete": {
+          "anyway": "Delete even what Flux or Argo CD will put back",
+          "kept": "Flux or Argo CD manages some of these objects. They stay unless you agree below",
+          "line": "{object}. {reason}",
+          "returns": "{object}. {manager} ({name}) will put it back",
+          "stays": "{object}. It stays: {manager} manages it ({name})",
+          "text": "The cluster does not keep a copy of what is deleted",
+          "text_pods": "A pod is stopped and deleted. Whether a new one starts is up to its workload",
+          "title": "Delete {name}?",
+          "title_many": "Delete {count} objects?",
+          "undone": "Flux or Argo CD will put back what it manages at its next check"
+        },
         "error": {
           "address": "There is no such object address",
-          "cluster": "Choose a cluster"
+          "busy": "Another action on this object is still running",
+          "cluster": "Choose a cluster",
+          "gone": "The cluster has no such object any more",
+          "managed": "{manager} manages this object ({name}) and will put it back. Confirm to go on",
+          "no_log": "Only a pod has a log",
+          "replaced": "Another object has taken this name since the list was read. Nothing was deleted",
+          "source": "Keel cannot tell whether Flux or Argo CD manages this object. Nothing was sent",
+          "yaml_changed": "The object changed after you opened it. Nothing was overwritten; read it again and repeat the change",
+          "yaml_lossy": "This object is too intricate for YAML or loses something in it, so it is not edited here",
+          "yaml_other": "{path} is not the one of this object. The page changes only the object it shows",
+          "yaml_unread_again": "The object changed and could not be read again: {reason}. Nothing is written"
+        },
+        "fact": {
+          "cluster_address": "Address in the cluster",
+          "external_name": "Leads to",
+          "ingress_class": "Class",
+          "keys": "Keys",
+          "node": "Node",
+          "outside_address": "Address outside",
+          "pod_address": "Address of the pod",
+          "pods_ready": "Ready pods",
+          "quality": "Quality of service",
+          "restart_policy": "Restart",
+          "selector": "Picks pods by",
+          "service_account": "Service account",
+          "type": "Type"
+        },
+        "missed": "Not shown: {kind}. {text}",
+        "page": {
+          "absent": {
+            "text": "The cluster has no object with this address. It may have been deleted meanwhile",
+            "title": "There is no such object"
+          },
+          "silent": {
+            "text": "{reason}. Open the page again to repeat",
+            "title": "The object was not read"
+          }
         },
         "refusal": {
           "absent": {
@@ -3011,7 +3115,7 @@
             "title": "Nothing of this kind here"
           },
           "foreign": {
-            "text": "The account from the kubeconfig file has no right to {verb} {resource} in the API group {group}. Grant it in the cluster and open the section again",
+            "text": "The account from the kubeconfig file has no right to {verb} {resource} in the API group {group}. Grant it in the cluster and try again",
             "title": "Keel may not look here"
           },
           "outdated": {
@@ -3030,6 +3134,56 @@
             "text": "{reason}. Refresh the list to try again",
             "title": "The cluster gave no list"
           }
+        },
+        "view": {
+          "about": "Details",
+          "age": {
+            "days": "Age: {count} d",
+            "hours": "Age: {count} h",
+            "minutes": "Age: {count} min"
+          },
+          "anyHost": "Any",
+          "binary": "Not text",
+          "column": {
+            "changed": "Changed",
+            "condition": "Condition",
+            "host": "Host name",
+            "hosts": "Host names",
+            "key": "Key",
+            "nodePort": "Port on the node",
+            "path": "Path",
+            "port": "Port",
+            "secret": "Certificate in Secret",
+            "service": "Service",
+            "size": "Size",
+            "target": "Leads to",
+            "value": "Value",
+            "why": "Why"
+          },
+          "conditions": "Conditions",
+          "container": {
+            "code": "code {code}",
+            "ended": "Ended",
+            "lastEnd": "Ended before: {what}",
+            "running": "Running",
+            "waiting": "Waiting"
+          },
+          "containers": "Containers",
+          "editCluster": "Edit the cluster",
+          "empty": "There is nothing more to show about this object",
+          "init": "Runs before the others",
+          "keys": "Keys",
+          "labels": "Labels",
+          "notReady": "Not ready",
+          "ports": "Ports",
+          "readOnly": "The text is for reading only. {reason}",
+          "ready": "Ready",
+          "rules": "Rules",
+          "silent": "The cluster does not answer. The page shows what was read before",
+          "stale": "The page could not be read again: {reason}",
+          "title": "Object",
+          "tls": "TLS",
+          "updateRights": "Update the rights"
         }
       },
       "overview": {
@@ -3123,6 +3277,65 @@
         "problemsOne": "1 problem",
         "recheck": "Check again",
         "title": "Overview"
+      },
+      "pod": {
+        "action": {
+          "delete": "Delete",
+          "open": "Open"
+        },
+        "column": {
+          "cpu": "CPU",
+          "memory": "Memory",
+          "namespace": "Namespace",
+          "node": "Node",
+          "owner": "Belongs to",
+          "restarts": "Restarts",
+          "status": "State"
+        },
+        "empty": "Nothing to show",
+        "list": {
+          "title": "Pods"
+        },
+        "not_ready": "Not ready: {count}",
+        "status": {
+          "crashing": "Keeps stopping",
+          "failed": "Failed",
+          "finished": "Finished",
+          "image": "Image not pulled",
+          "not_ready": "Not ready",
+          "out_of_memory": "Out of memory",
+          "running": "Running",
+          "starting": "Starting",
+          "stopping": "Stopping",
+          "unknown": "Unknown"
+        }
+      },
+      "service": {
+        "action": {
+          "delete": "Delete",
+          "open": "Open"
+        },
+        "column": {
+          "address": "Address",
+          "namespace": "Namespace",
+          "pods": "Leads to",
+          "ports": "Ports",
+          "type": "Type"
+        },
+        "count": {
+          "many": "{total} pods",
+          "one": "1 pod",
+          "partial": "{ready} of {total} pods ready"
+        },
+        "empty": "Nothing to show",
+        "list": {
+          "title": "Services"
+        },
+        "pods": {
+          "none": "No pods",
+          "partial": "Not all ready",
+          "ready": "Ready"
+        }
       },
       "workload": {
         "action": {

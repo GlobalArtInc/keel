@@ -833,7 +833,7 @@ mod tests {
             (Some(ERROR_LOST), false),
             (Some(ERROR_REFUSED), true),
         ] {
-            let read = sheets.read(key(), async {
+            let read = sheets.read(key(), |_| async {
                 Ok(Sheet::new(Vec::new(), false, Vec::new()))
             });
             assert!(read.await.is_ok());

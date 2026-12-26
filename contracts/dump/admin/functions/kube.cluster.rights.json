@@ -28,6 +28,9 @@
     "title": "ClusterRightsManifest",
     "type": "object",
     "properties": {
+      "name": {
+        "type": "string"
+      },
       "own": {
         "type": "boolean"
       },
@@ -48,6 +51,7 @@
       }
     },
     "required": [
+      "name",
       "own",
       "customKnown"
     ]

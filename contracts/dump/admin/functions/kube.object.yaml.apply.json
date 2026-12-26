@@ -1,0 +1,66 @@
+{
+  "keel": 1,
+  "name": "kube.object.yaml.apply",
+  "module": "kube",
+  "kind": "action",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.object.edit"
+  },
+  "key": "id",
+  "params": {
+    "title": "KubeObjectYamlApply",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      },
+      "version": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "text": {
+        "$ref": "#/$defs/Secret",
+        "x-keel": {
+          "secret": true
+        },
+        "maxLength": 524288
+      },
+      "managed": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "required": [
+      "id",
+      "version",
+      "text"
+    ],
+    "$defs": {
+      "Secret": {
+        "type": "string",
+        "writeOnly": true
+      }
+    }
+  },
+  "result": {
+    "title": "KubeObjectYamlDone",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "seen": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "id",
+      "seen"
+    ]
+  }
+}

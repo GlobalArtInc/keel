@@ -1,0 +1,100 @@
+{
+  "keel": 1,
+  "name": "kube.object.yaml",
+  "module": "kube",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.object.edit"
+  },
+  "key": "id",
+  "params": {
+    "title": "KubeObjectYamlPick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      },
+      "cluster": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Id"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "WorkloadYaml",
+    "type": "object",
+    "properties": {
+      "text": {
+        "type": "string"
+      },
+      "version": {
+        "type": "string"
+      },
+      "managers": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/WorkloadYamlWriter"
+        }
+      },
+      "notShown": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "text",
+      "version",
+      "managers",
+      "notShown"
+    ],
+    "$defs": {
+      "WorkloadYamlWriter": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "subresource": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    }
+  }
+}

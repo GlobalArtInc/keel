@@ -1,0 +1,172 @@
+{
+  "keel": 1,
+  "name": "kube.object.yaml.check",
+  "module": "kube",
+  "kind": "action",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.object.edit"
+  },
+  "key": "id",
+  "params": {
+    "title": "KubeObjectYamlCheck",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      },
+      "version": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "text": {
+        "$ref": "#/$defs/Secret",
+        "x-keel": {
+          "secret": true
+        },
+        "maxLength": 524288
+      }
+    },
+    "required": [
+      "id",
+      "version",
+      "text"
+    ],
+    "$defs": {
+      "Secret": {
+        "type": "string",
+        "writeOnly": true
+      }
+    }
+  },
+  "result": {
+    "title": "WorkloadYamlChecked",
+    "type": "object",
+    "properties": {
+      "unchanged": {
+        "type": "boolean"
+      },
+      "before": {
+        "type": "string"
+      },
+      "after": {
+        "type": "string"
+      },
+      "changes": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/WorkloadYamlChange"
+        }
+      },
+      "changesTotal": {
+        "type": "integer",
+        "format": "uint",
+        "minimum": 0
+      },
+      "pods": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/WorkloadYamlPods"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "checkedAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "unchanged",
+      "before",
+      "after",
+      "changes",
+      "changesTotal",
+      "checkedAt"
+    ],
+    "$defs": {
+      "WorkloadYamlChange": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "others": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "path",
+          "others"
+        ]
+      },
+      "WorkloadYamlPods": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "way": {
+            "$ref": "#/$defs/WorkloadYamlWay"
+          },
+          "maxUnavailable": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "maxSurge": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "partition": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        },
+        "required": [
+          "way"
+        ]
+      },
+      "WorkloadYamlWay": {
+        "type": "string",
+        "enum": [
+          "rolling",
+          "together",
+          "on_delete",
+          "paused"
+        ]
+      }
+    }
+  }
+}

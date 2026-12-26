@@ -1,0 +1,210 @@
+{
+  "keel": 1,
+  "name": "kube.service.list",
+  "module": "kube",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.object.read"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_KubeObjectRow",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeObjectRow"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "KubeObjectRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "ui": {
+    "title": "kube.service.list.title",
+    "search": [
+      "name",
+      "namespace",
+      "type",
+      "address",
+      "ports"
+    ],
+    "scope": [
+      "cluster"
+    ],
+    "columns": [
+      {
+        "key": "name",
+        "type": "text",
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "namespace",
+        "type": "text",
+        "sortable": true,
+        "filter": {
+          "remote": "kube.namespace.options"
+        }
+      },
+      {
+        "key": "type",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "address",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "ports",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "pods",
+        "type": "status",
+        "sortable": true,
+        "map": {
+          "none": "warning",
+          "partial": "warning",
+          "ready": "success"
+        },
+        "text_from": "podsText"
+      },
+      {
+        "key": "createdAt",
+        "type": "datetime",
+        "sortable": true
+      }
+    ],
+    "actions": [
+      {
+        "id": "open",
+        "role": "child",
+        "screen": "kube.object.get",
+        "icon": "folder-open",
+        "default": true,
+        "params": {
+          "id": "$object",
+          "cluster": "$screen.params.cluster"
+        },
+        "hidden_if": {
+          "eq": [
+            "object",
+            null
+          ]
+        },
+        "row_only": true
+      },
+      {
+        "id": "delete",
+        "role": "delete",
+        "function": "kube.object.delete",
+        "confirm": {
+          "destructive": true,
+          "from": "kube.object.delete.preview"
+        },
+        "hidden_if": {
+          "eq": [
+            "object",
+            null
+          ]
+        }
+      }
+    ],
+    "row_actions": [
+      "open",
+      "delete"
+    ],
+    "empty": {
+      "title": "kube.service.empty"
+    },
+    "invalidate_on": [
+      "kube.object.*",
+      "kube.workload.*",
+      "kube.cluster.*"
+    ],
+    "fixed_if": {
+      "eq": [
+        "object",
+        null
+      ]
+    }
+  }
+}

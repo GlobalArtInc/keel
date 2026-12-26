@@ -29,7 +29,14 @@ describe('the products of the shell application', () => {
     }
     expect(resolved).toEqual([
       [],
-      ['kube.cluster.create', 'kube.cluster.edit', 'kube.cluster.overview', 'kube.workload.get'],
+      [
+        'kube.cluster.create',
+        'kube.cluster.edit',
+        'kube.cluster.overview',
+        'kube.workload.get',
+        'kube.object.get',
+        'kube.cluster.rights',
+      ],
       ['hosting.file-manager', 'hosting.site.config-editor'],
       [
         'containers.container.create',

@@ -100,6 +100,9 @@
       "name",
       "namespace"
     ],
+    "scope": [
+      "cluster"
+    ],
     "columns": [
       {
         "key": "name",
@@ -126,6 +129,45 @@
         "sortable": true
       }
     ],
+    "actions": [
+      {
+        "id": "open",
+        "role": "child",
+        "screen": "kube.object.get",
+        "icon": "folder-open",
+        "default": true,
+        "params": {
+          "id": "$object",
+          "cluster": "$screen.params.cluster"
+        },
+        "hidden_if": {
+          "eq": [
+            "object",
+            null
+          ]
+        },
+        "row_only": true
+      },
+      {
+        "id": "delete",
+        "role": "delete",
+        "function": "kube.object.delete",
+        "confirm": {
+          "destructive": true,
+          "from": "kube.object.delete.preview"
+        },
+        "hidden_if": {
+          "eq": [
+            "object",
+            null
+          ]
+        }
+      }
+    ],
+    "row_actions": [
+      "open",
+      "delete"
+    ],
     "empty": {
       "title": "kube.config_map.empty"
     },
@@ -133,6 +175,12 @@
       "kube.object.*",
       "kube.workload.*",
       "kube.cluster.*"
-    ]
+    ],
+    "fixed_if": {
+      "eq": [
+        "object",
+        null
+      ]
+    }
   }
 }
