@@ -295,10 +295,10 @@ export function plainClick(event: MouseEvent): boolean {
       grid-template-columns: 100px auto;
     }
     phx-layout.mobile .side.striped phx-sidebar {
-      --phx-sidebar-width: 240px;
+      --phx-sidebar-width: 222px;
     }
     phx-layout.mobile .side.striped keel-areas:not(.open) {
-      transform: translateX(-340px);
+      transform: translateX(-322px);
     }
     phx-layout.mobile .side.striped phx-sidebar:not(.open) ::ng-deep .panel {
       transform: translateX(calc(-100% - 100px));

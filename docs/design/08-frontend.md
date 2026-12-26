@@ -1176,7 +1176,7 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   strip stands alone at 100 px and the menu takes no width: it slides over the page while the
   pointer is on the strip or on the menu, or the focus comes into it with Tab, and a press outside
   closes it, a tablet having no hover. Without a strip the collapsed sidebar is the rail of 56 px.
-  On a phone both columns are in the sliding menu, 100 and 240 px: a tap on an area keeps it open,
+  On a phone both columns are in the sliding menu, 100 and 222 px: a tap on an area keeps it open,
   a tap on an entry, a result, the sign or the name closes it, a branch and the switcher leave it
   open. While a card covers the page the wrapper of the two columns is `inert`. At this width the
   list of a switcher is as wide as its button.
