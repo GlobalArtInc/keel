@@ -1,14 +1,10 @@
-import type { Descriptor } from '@globalart/keel/meta';
 import type { Checked } from '../cluster-connect/connect';
-import { CLUSTER_EDIT } from '../cluster/cluster';
 import type { Connection, Edited } from './edit';
 
 export const PEM =
   '-----BEGIN CERTIFICATE-----\nbm90LWEtY2VydGlmaWNhdGU=\n-----END CERTIFICATE-----\n';
 export const ANSWER = 'kind: Secret\ndata:\n  token: c2VjcmV0LXRva2Vu\n';
 export const KUBECONFIG = 'kind: Config\ncontexts: []\nusers: []\n';
-
-export const ALLOWED = [{ name: CLUSTER_EDIT }] as Descriptor[];
 
 export const STORED: Connection = {
   id: '01900000-0000-7000-8000-000000000084',

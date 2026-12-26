@@ -300,7 +300,6 @@
       "leaveStay": "Keep editing",
       "leaveText": "What you changed or pasted is not saved and will be lost.",
       "leaveTitle": "Discard the changes?",
-      "readOnly": "You can only look: changing a cluster needs the right to manage clusters",
       "removeOld": "Remove the old access",
       "saved": "Saved. Finish the change in the cluster",
       "scopeNamed": "In chosen namespaces"

@@ -1,24 +1,13 @@
-import { KeelClient } from '@globalart/keel/client';
-import type { Descriptor, Envelope } from '@globalart/keel/meta';
+import type { Envelope } from '@globalart/keel/meta';
 import { KEEL_VIEW_CONTEXT } from '@globalart/keel/renderer';
-import { errorEnvelope, keelStoryClient, okEnvelope, withKeel } from '@globalart/keel/testing';
+import { errorEnvelope, okEnvelope, withKeel } from '@globalart/keel/testing';
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
-import { of } from 'rxjs';
 import en from '../../../../../products/kube/crates/kube-clusters/i18n/en.json';
 import { CLUSTER_MANIFEST } from '../cluster-connect/connect';
 import { CLUSTER_EDIT } from '../cluster/cluster';
 import { CLUSTER_EDIT_CHECK, CLUSTER_GET } from './edit';
 import { KubeClusterEditComponent } from './edit.component';
-import {
-  ALLOWED,
-  ANSWER,
-  CONTEXTS,
-  EXAMINED,
-  KUBECONFIG,
-  NARROWED,
-  PEM,
-  STORED,
-} from './edit.fixtures';
+import { ANSWER, CONTEXTS, EXAMINED, KUBECONFIG, NARROWED, PEM, STORED } from './edit.fixtures';
 
 const meta: Meta<KubeClusterEditComponent> = {
   title: 'Kube/Edit cluster',
@@ -65,7 +54,6 @@ async function write(root: HTMLElement, selector: string, value: string): Promis
 function story(
   calls: Record<string, Envelope> = {},
   play?: (root: HTMLElement) => Promise<void>,
-  functions: Descriptor[] = ALLOWED,
 ): Story {
   const given = {
     messages: en,
@@ -79,17 +67,7 @@ function story(
       ...calls,
     },
   };
-  const client = (): KeelClient => {
-    const mock = keelStoryClient(given);
-    mock.descriptors = () => of(functions);
-    return mock;
-  };
-  const shown: Story = {
-    decorators: [
-      applicationConfig({ providers: [{ provide: KeelClient, useFactory: client }] }),
-      withKeel(given),
-    ],
-  };
+  const shown: Story = { decorators: [withKeel(given)] };
   if (play) {
     shown.play = ({ canvasElement }) => play(canvasElement);
   }
@@ -101,7 +79,6 @@ export const Stored: Story = story();
 export const NewAuthorityAndToken: Story = story({}, async (root) => {
   await pick(root, 'authority', 'new');
   await write(root, '[data-field="certificate"] textarea', PEM);
-  await pick(root, 'key', 'token');
   await paste(root, '[data-field="answer"] input', ANSWER);
 });
 
@@ -143,5 +120,3 @@ export const CommandAfterNewRights: Story = story(
     (await found(root, 'button.save')).click();
   },
 );
-
-export const ReadOnly: Story = story({}, undefined, []);

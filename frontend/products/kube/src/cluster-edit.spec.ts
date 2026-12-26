@@ -1,7 +1,7 @@
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { KeelClient } from '@globalart/keel/client';
-import type { Descriptor, Envelope } from '@globalart/keel/meta';
+import type { Envelope } from '@globalart/keel/meta';
 import { KEEL_VIEW_CONTEXT, KeelNavigation } from '@globalart/keel/renderer';
 import { KeelMockClient } from '@globalart/keel/testing';
 import { PhxConfirmService, PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
@@ -10,7 +10,6 @@ import { CLUSTER_EDIT } from './cluster/cluster';
 import { CLUSTER_EDIT_CHECK, CLUSTER_GET } from './cluster-edit/edit';
 import { KubeClusterEditComponent } from './cluster-edit/edit.component';
 import {
-  ALLOWED,
   ANSWER,
   EXAMINED,
   KUBECONFIG,
@@ -31,17 +30,13 @@ async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   }
 }
 
-async function render(
-  answers: Record<string, Envelope | Envelope[]> = {},
-  descriptors: Descriptor[] = ALLOWED,
-) {
+async function render(answers: Record<string, Envelope | Envelope[]> = {}) {
   const client = new KeelMockClient({
     answers: {
       [CLUSTER_GET]: ok(STORED),
       [CLUSTER_MANIFEST]: ok({ manifest: '', applyCommand: '', tokenCommand: 'kubectl get' }),
       ...answers,
     },
-    descriptors,
   });
   const leave = jest.fn();
   const confirm = jest.fn().mockResolvedValue(false);
@@ -163,6 +158,7 @@ describe('the screen that edits a cluster', () => {
     });
     screen.authority.setValue('new');
     screen.certificate.setValue(PEM);
+    screen.answer.setValue(ANSWER);
     await settle(fixture);
 
     await screen.save();
@@ -198,16 +194,24 @@ describe('the screen that edits a cluster', () => {
     expect(leave).toHaveBeenCalledTimes(1);
   });
 
-  it('is read only and says why without the right to manage clusters', async () => {
-    const { element, find, screen } = await render({}, []);
+  it('takes a new key with another certificate authority and gives the choice back', async () => {
+    const { fixture, find, screen } = await render();
+    const pick = async (choice: string) => {
+      find(`[data-field="authority"] [data-choice="${choice}"] input`)?.click();
+      await settle(fixture);
+    };
+    const keep = () => find<HTMLInputElement>('[data-field="key"] [data-choice="keep"] input');
+    const reason = 'kube.cluster.error.authority_needs_key';
 
-    expect(find('.read-only')?.textContent).toContain('kube.edit.readOnly');
-    expect(find<HTMLInputElement>('[data-field="name"] input')?.disabled).toBe(true);
-    const radios = [...element.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
-    expect(radios.every((radio) => radio.disabled)).toBe(true);
-    expect(find('button.save')).toBeNull();
-    expect(find('button.check')).toBeNull();
-    expect(screen.unsaved()).toBe(false);
+    await pick('new');
+    expect(screen.choice.value).toBe('token');
+    expect(keep()?.disabled).toBe(true);
+    expect(find('[data-field="key"]')?.textContent).toContain(reason);
+
+    await pick('keep');
+    expect(screen.choice.value).toBe('keep');
+    expect(keep()?.disabled).toBe(false);
+    expect(find('[data-field="key"]')?.textContent).not.toContain(reason);
   });
 
   it('asks before it throws unsaved input away', async () => {
