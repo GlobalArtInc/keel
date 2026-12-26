@@ -1335,6 +1335,12 @@
           "audit": "The audit log records who opened the terminal, when and for how long. It does not record what you type.",
           "auto": "Auto",
           "container": "Container",
+          "end": {
+            "draining": "Keel is restarting, the terminal is closed. What was started here may still be running",
+            "expired": "You no longer have access to this terminal, it is closed. What was started here may still be running",
+            "limit": "A terminal stays open for 8 hours at most, it is closed. What was started here may still be running",
+            "lost": "The connection was lost, the terminal is closed. What was started here may still be running"
+          },
           "idle": "Closes after 30 minutes without typing.",
           "open": "Open a terminal",
           "openedBy": "Opened by {name} at {time}.",
@@ -1462,18 +1468,6 @@
         "podsInOne": "{running} in 1 namespace"
       },
       "title": "Overview"
-    },
-    "page": {
-      "object": {
-        "terminal": {
-          "end": {
-            "draining": "Keel is restarting, the terminal is closed. What was started here may still be running",
-            "expired": "You no longer have access to this terminal, it is closed. What was started here may still be running",
-            "limit": "A terminal stays open for 8 hours at most, it is closed. What was started here may still be running",
-            "lost": "The connection was lost, the terminal is closed. What was started here may still be running"
-          }
-        }
-      }
     },
     "pending_pod": {
       "action": {

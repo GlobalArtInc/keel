@@ -41,6 +41,8 @@ import {
 
 export type PodShell = 'auto' | 'sh' | 'bash' | 'ash';
 
+const SAID_BY_SERVER = 'done';
+
 const SHELLS: readonly PodShell[] = ['auto', 'sh', 'bash', 'ash'];
 
 function reachable(containers: readonly ObjectContainer[]): ObjectContainer[] {
@@ -223,12 +225,11 @@ export class KubePodTerminalComponent {
   });
   protected readonly ending = computed(() => {
     const duplex = this.duplex();
-    if (!duplex?.ended()) {
+    const reason = duplex?.reason() ?? '';
+    if (!duplex?.ended() || reason === SAID_BY_SERVER) {
       return null;
     }
-    const reason = duplex.reason();
-    const key = reason === null ? TERMINAL_LOST_KEY : TERMINAL_END_KEYS.get(reason);
-    return key === undefined ? null : this.t(key);
+    return this.t(TERMINAL_END_KEYS.get(reason) ?? TERMINAL_LOST_KEY);
   });
 
   constructor() {

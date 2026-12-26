@@ -1079,8 +1079,8 @@ describe('the page of an object', () => {
   });
 
   it.each([
-    [4001, 'expired', 'kube.page.object.terminal.end.expired'],
-    [1006, '', 'kube.page.object.terminal.end.lost'],
+    [4001, 'expired', 'kube.object.view.terminal.end.expired'],
+    [1006, '', 'kube.object.view.terminal.end.lost'],
     [1000, 'done', null],
   ])('says why an open terminal ended with %i', async (code, reason, line) => {
     const answers = { [POD_TERMINAL]: ok(TICKET) };
