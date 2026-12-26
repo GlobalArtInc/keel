@@ -19,6 +19,7 @@ const NAMESPACES: &str = "kube.namespace.options";
 const PODS: &str = "kube.pod.list";
 const SERVICES: &str = "kube.service.list";
 const SCALED: &str = "kube.scaled_object.list";
+const KUSTOMIZATIONS: &str = "kube.kustomization.list";
 const SOURCES: &str = "kube.flux_source.list";
 const PATH: &str = "/api/v1/configmaps";
 const PLACES: [&str; 4] = ["shop", "front", "back", "kube-system"];
@@ -496,7 +497,7 @@ async fn what_is_suspended_is_paused_and_never_not_ready() {
         let row = |row: &Value| json!([row["name"], row["ready"]]);
         rows(page).iter().map(row).collect()
     };
-    let flux = list(&harness, "kube.kustomization.list", json!({})).await;
+    let flux = list(&harness, KUSTOMIZATIONS, json!({})).await;
     assert_eq!(
         json!(ready(&flux)),
         json!([["broken", "not_ready"], ["held", "paused"]])
@@ -517,6 +518,72 @@ async fn what_is_suspended_is_paused_and_never_not_ready() {
     );
     let active = [0, 1].map(|place| &rows(&scaled)[place]["active"]);
     assert_eq!(json!(active), json!(["not_active", "unknown"]));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn what_flux_still_applies_is_in_progress_and_not_ready_or_broken() {
+    let fake = Fake::start(|seen| {
+        let is_table = seen.query.contains("includeObject");
+        match seen.path.as_str() {
+            "/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations" if is_table => {
+                let rows = [("behind", "True"), ("busy", "False"), ("done", "True")]
+                    .map(|(name, ready)| row("shop", name, json!([name, "3d", ready, ""])));
+                table(&["Name", "Age", "Ready", "Status"], &rows, "")
+            }
+            "/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations" => {
+                let own = |name: &str, observed: i64, conditions: Value| {
+                    json!({
+                        "metadata": { "name": name, "namespace": "shop", "generation": 2 },
+                        "status": { "observedGeneration": observed, "conditions": conditions },
+                    })
+                };
+                let ready = json!([{ "type": "Ready", "status": "True" }]);
+                let busy = json!([
+                    { "type": "Reconciling", "status": "True", "reason": "Progressing" },
+                    { "type": "Ready", "status": "False", "reason": "Progressing" },
+                ]);
+                let items = [
+                    own("behind", 1, ready.clone()),
+                    own("busy", 2, busy),
+                    own("done", 2, ready),
+                ];
+                Answer::Json(200, json!({ "items": items }))
+            }
+            _ => Answer::Json(404, json!({ "message": "not found" })),
+        }
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+
+    let page = list(&harness, KUSTOMIZATIONS, json!({})).await;
+    let ready: Vec<&Value> = rows(&page).iter().map(|row| &row["ready"]).collect();
+    assert_eq!(json!(ready), json!(["progressing", "progressing", "ready"]));
+    let filter = json!({ "filters": [{ "key": "ready", "value": "progressing" }] });
+    let found = list(&harness, KUSTOMIZATIONS, filter).await;
+    assert_eq!(names(rows(&found)), ["behind", "busy"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_kind_outside_the_chosen_namespaces_keeps_the_empty_table_of_its_section() {
+    let fake = Fake::start(|seen| match seen.path.as_str() {
+        "/apis/keda.sh/v1alpha1/namespaces/shop/triggerauthentications" => {
+            table(&["Name"], &[], "")
+        }
+        _ => Answer::Json(404, json!({ "message": "not found" })),
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "[\"shop\"]").await;
+
+    let page = list(&harness, "kube.trigger_authentication.list", json!({})).await;
+    let text = words(&harness, "kube.object.refusal.outside.text", &json!({}));
+    let missed = json!({ "kind": "ClusterTriggerAuthentication", "text": text });
+    let missed = words(&harness, "kube.object.missed", &missed);
+    assert_eq!(
+        (&page["total"], &page["notice"], &page["notes"]),
+        (&json!(0), &Value::Null, &json!([missed]))
+    );
     harness.finish().await;
 }
 

@@ -25,7 +25,7 @@ use crate::object_page::GET;
 use crate::object_place::{Gate, ObjectAddress, ObjectRow, Refusal};
 use crate::poll::is_system;
 use crate::snapshots::{Key, Line, Missed, ROWS, Sheet, Sheets, unanswered};
-use crate::standing::{Pause, Standing};
+use crate::standing::{Course, Standing};
 use crate::workload_page::within;
 
 pub(crate) const READ: &str = "kube.object.read";
@@ -317,8 +317,8 @@ async fn part(
 }
 
 async fn tabled(asked: Asked<'_>, columns: &[OwnColumn]) -> Result<Lines, Error> {
-    let (table, pauses) = tokio::try_join!(table(asked), async {
-        Ok::<_, Error>(pauses(asked, columns).await)
+    let (table, courses) = tokio::try_join!(table(asked), async {
+        Ok::<_, Error>(courses(asked, columns).await)
     })?;
     let place = |name: &str| table.columns.iter().position(|sent| sent.name == name);
     let places: Vec<Option<usize>> = columns
@@ -326,32 +326,32 @@ async fn tabled(asked: Asked<'_>, columns: &[OwnColumn]) -> Result<Lines, Error>
         .map(|own| place(own.from).or_else(|| place(own.other?)))
         .collect();
     let printed = place(PAUSED);
-    let pause = |row: &Row| {
+    let course = |row: &Row| {
         let told = printed.and_then(|place| fitting(Shape::Flag, row.cells.get(place)?.as_ref()?));
         if told == Some(Cell::Flag(true)) {
-            Pause::Yes
+            Course::Paused
         } else {
-            pauses.one(row.namespace.as_ref(), row.object.as_ref())
+            courses.one(row.namespace.as_ref(), row.object.as_ref())
         }
     };
     let lines = table
         .rows
         .into_iter()
         .map(|row| {
-            let pause = pause(&row);
-            Line::of(asked.entry, row, columns, &places, pause)
+            let course = course(&row);
+            Line::of(asked.entry, row, columns, &places, course)
         })
         .collect();
     Ok((lines, table.cut))
 }
 
-struct Pauses {
-    read: BTreeMap<(Option<Namespace>, ObjectName), Pause>,
-    others: Pause,
+struct Courses {
+    read: BTreeMap<(Option<Namespace>, ObjectName), Course>,
+    others: Course,
 }
 
-impl Pauses {
-    fn all(others: Pause) -> Self {
+impl Courses {
+    fn all(others: Course) -> Self {
         Self {
             read: BTreeMap::new(),
             others,
@@ -360,26 +360,31 @@ impl Pauses {
 
     fn of(found: FluxObjects) -> Self {
         let read = found.objects.into_iter().filter_map(|own| {
-            let pause = match own.state {
-                FluxState::Suspended => Pause::Yes,
-                FluxState::Ready | FluxState::Failed | FluxState::Progressing => Pause::No,
+            let course = match own.state {
+                FluxState::Suspended => Course::Paused,
+                FluxState::Progressing => Course::Progressing,
+                FluxState::Ready | FluxState::Failed => Course::Steady,
             };
-            Some(((own.namespace, own.object?), pause))
+            Some(((own.namespace, own.object?), course))
         });
         Self {
             read: read.collect(),
-            others: if found.cut { Pause::Unknown } else { Pause::No },
+            others: if found.cut {
+                Course::Unread
+            } else {
+                Course::Steady
+            },
         }
     }
 
-    fn one(&self, namespace: Option<&Namespace>, name: Option<&ObjectName>) -> Pause {
+    fn one(&self, namespace: Option<&Namespace>, name: Option<&ObjectName>) -> Course {
         name.and_then(|name| self.read.get(&(namespace.cloned(), name.clone())))
             .copied()
             .unwrap_or(self.others)
     }
 }
 
-async fn pauses(asked: Asked<'_>, columns: &[OwnColumn]) -> Pauses {
+async fn courses(asked: Asked<'_>, columns: &[OwnColumn]) -> Courses {
     let Asked {
         client,
         cluster,
@@ -391,15 +396,15 @@ async fn pauses(asked: Asked<'_>, columns: &[OwnColumn]) -> Pauses {
         .iter()
         .any(|own| own.standing.is_some_and(Standing::pauses));
     if !is_told || !entry.group.ends_with(TOOLKIT) {
-        return Pauses::all(Pause::No);
+        return Courses::all(Course::Steady);
     }
     let until = asked.until.min(Instant::now() + PAUSES);
     match within(until, flux_page::objects(client, entry, scope)).await {
-        Ok(found) => Pauses::of(found),
-        Err(Error::NotFound { .. }) => Pauses::all(Pause::Unknown),
+        Ok(found) => Courses::of(found),
+        Err(Error::NotFound { .. }) => Courses::all(Course::Unread),
         Err(error) => {
             tracing::warn!(cluster, kind = entry.id, error = %error, "what is suspended in Flux was not read");
-            Pauses::all(Pause::Unknown)
+            Courses::all(Course::Unread)
         }
     }
 }
@@ -523,9 +528,9 @@ impl Line {
         row: Row,
         columns: &[OwnColumn],
         places: &[Option<usize>],
-        pause: Pause,
+        course: Course,
     ) -> Self {
-        let unread = (pause == Pause::Unknown).then_some(Some(Cell::Flag(true)));
+        let unread = (course == Course::Unread).then_some(Some(Cell::Flag(true)));
         Self {
             kind,
             cells: columns
@@ -534,7 +539,7 @@ impl Line {
                 .map(|(own, place)| {
                     let printed = place.and_then(|place| row.cells.get(place));
                     match own.standing {
-                        Some(standing) => standing.of(printed, pause),
+                        Some(standing) => standing.of(printed, course),
                         None => fitting(own.shape, printed?.as_ref()?),
                     }
                 })
@@ -831,9 +836,10 @@ impl ListSource for Objects {
             hidden,
         } = chosen(&sheet, query, &spec.search, columns)?;
         let is_narrowed = !query.search.trim().is_empty() || !query.filters.is_empty();
+        let is_failed = missed.iter().any(|one| one.refusal != Refusal::Outside);
         let notice = missed
             .first()
-            .filter(|_| found.is_empty() && hidden == 0 && !is_narrowed)
+            .filter(|_| is_failed && found.is_empty() && hidden == 0 && !is_narrowed)
             .map(|one| {
                 let notice = one.refusal.notice(cluster, texts.as_ref(), lang);
                 notice.text(std::mem::take(&mut notes).join(". "))
@@ -1267,8 +1273,8 @@ mod tests {
             applied: None,
             applied_unknown: false,
         };
-        for (cut, others) in [(false, Pause::No), (true, Pause::Unknown)] {
-            let pauses = Pauses::of(FluxObjects {
+        for (cut, others) in [(false, Course::Steady), (true, Course::Unread)] {
+            let courses = Courses::of(FluxObjects {
                 objects: vec![
                     own("held", FluxState::Suspended),
                     own("broken", FluxState::Failed),
@@ -1276,13 +1282,13 @@ mod tests {
                 cut,
             });
             let one = |namespace: &str, name: &str| {
-                pauses.one(
+                courses.one(
                     Namespace::parse(namespace).ok().as_ref(),
                     ObjectName::parse(name).ok().as_ref(),
                 )
             };
-            assert_eq!(one("shop", "held"), Pause::Yes, "{cut}");
-            assert_eq!(one("shop", "broken"), Pause::No, "{cut}");
+            assert_eq!(one("shop", "held"), Course::Paused, "{cut}");
+            assert_eq!(one("shop", "broken"), Course::Steady, "{cut}");
             assert_eq!(one("shop", "later"), others, "{cut}");
             assert_eq!(one("front", "held"), others, "{cut}");
         }

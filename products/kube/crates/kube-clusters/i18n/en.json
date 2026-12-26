@@ -679,6 +679,7 @@
       "ready": {
         "not_ready": "Not ready",
         "paused": "Paused",
+        "progressing": "In progress",
         "ready": "Ready",
         "unknown": "Unknown"
       }
@@ -750,6 +751,7 @@
       "ready": {
         "not_ready": "Not ready",
         "paused": "Paused",
+        "progressing": "In progress",
         "ready": "Ready",
         "unknown": "Unknown"
       }
@@ -789,6 +791,7 @@
       "ready": {
         "not_ready": "Not ready",
         "paused": "Paused",
+        "progressing": "In progress",
         "ready": "Ready",
         "unknown": "Unknown"
       }
@@ -862,6 +865,7 @@
       "ready": {
         "not_ready": "Not ready",
         "paused": "Paused",
+        "progressing": "In progress",
         "ready": "Ready",
         "unknown": "Unknown"
       }
@@ -1031,6 +1035,7 @@
       "ready": {
         "not_ready": "Not ready",
         "paused": "Paused",
+        "progressing": "In progress",
         "ready": "Ready",
         "unknown": "Unknown"
       }

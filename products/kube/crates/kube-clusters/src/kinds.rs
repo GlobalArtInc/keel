@@ -69,6 +69,7 @@ pub struct Section {
     pub(crate) own: Option<&'static dyn Own>,
 }
 
+const SYNCED: OwnColumn = standing("ready", "Ready", Standing::Synced);
 const READY: OwnColumn = standing("ready", "Ready", Standing::Ready);
 const ACTIVE: OwnColumn = standing("active", "Active", Standing::Active);
 const MESSAGE: OwnColumn = column("message", "Status", Shape::Text);
@@ -523,7 +524,7 @@ pub static SECTIONS: &[Section] = &[
         path: "kube/resources/flux/kustomizations",
         order: 20,
         kinds: &["kustomization"],
-        columns: &[READY, MESSAGE],
+        columns: &[SYNCED, MESSAGE],
         own: None,
     },
     Section {
@@ -531,7 +532,7 @@ pub static SECTIONS: &[Section] = &[
         path: "kube/resources/flux/helm-releases",
         order: 30,
         kinds: &["helm_release"],
-        columns: &[READY, MESSAGE],
+        columns: &[SYNCED, MESSAGE],
         own: None,
     },
     Section {
@@ -547,7 +548,7 @@ pub static SECTIONS: &[Section] = &[
         ],
         columns: &[
             either("url", ["URL", "Endpoint"], Shape::Address),
-            READY,
+            SYNCED,
             MESSAGE,
         ],
         own: None,
@@ -561,7 +562,7 @@ pub static SECTIONS: &[Section] = &[
             "image_policy",
             "image_update_automation",
         ],
-        columns: &[READY, MESSAGE],
+        columns: &[SYNCED, MESSAGE],
         own: None,
     },
     Section {
@@ -569,7 +570,7 @@ pub static SECTIONS: &[Section] = &[
         path: "kube/resources/flux/notifications",
         order: 60,
         kinds: &["alert", "provider", "receiver"],
-        columns: &[READY],
+        columns: &[SYNCED],
         own: None,
     },
     Section {

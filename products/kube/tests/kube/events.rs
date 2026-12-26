@@ -108,6 +108,28 @@ async fn events_are_read_only_in_the_chosen_namespaces() {
 }
 
 #[tokio::test]
+async fn an_event_leads_to_an_object_without_a_namespace_only_where_keel_sees_it() {
+    let fake = Fake::start(|_| {
+        let events = [
+            event("Bound", "PersistentVolume", "disk", 20),
+            event("Ready", "Node", "worker-1", 10),
+        ];
+        Answer::Json(200, json!({ "items": events }))
+    });
+    let harness = seeded().await;
+    let node = json!(format!("{PRODUCTION}/node//worker-1"));
+    let volume = json!(format!("{PRODUCTION}/volume//disk"));
+    for (namespaces, volume) in [("[\"shop\"]", Value::Null), ("null", volume)] {
+        attach(&harness, &fake, "view", namespaces).await;
+        let found = list(&harness, EVENTS, json!({})).await;
+        assert_eq!(rows(&found)[0]["object"], json!("PersistentVolume disk"));
+        let targets = [0, 1].map(|place| &rows(&found)[place]["target"]);
+        assert_eq!(targets, [&volume, &node], "{namespaces}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn more_events_than_a_list_holds_are_told_of() {
     let fake = Fake::start(|_| {
         let events: Vec<Value> = (0..20_001)

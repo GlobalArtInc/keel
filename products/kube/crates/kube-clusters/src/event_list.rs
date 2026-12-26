@@ -1,6 +1,8 @@
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::system::Texts;
+use keel_kube_client::account::is_seen_from_namespaces;
+use keel_kube_client::catalog::Entry;
 use keel_kube_client::{Cell, Error, ListedEvent, Namespace, Scope, Shape};
 
 use crate::api::CLUSTER_PARAM;
@@ -202,7 +204,12 @@ fn line(asked: Asked<'_>, event: ListedEvent) -> Line {
     let text = |text: String| (!text.is_empty()).then_some(Cell::Text(text));
     let status = if event.warning { WARNING } else { NORMAL };
     let about = format!("{} {}", event.kind, event.name);
-    let leads = event.entry.filter(|_| !event.is_about_a_secret());
+    let is_seen = |entry: &Entry| {
+        entry.namespaced || *asked.scope == Scope::All || is_seen_from_namespaces(entry)
+    };
+    let leads = event
+        .entry
+        .filter(|entry| !event.is_about_a_secret() && is_seen(entry));
     Line {
         kind: leads.unwrap_or(asked.entry),
         object: event.object.filter(|_| leads.is_some()),
