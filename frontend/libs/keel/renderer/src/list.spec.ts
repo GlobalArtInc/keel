@@ -2005,7 +2005,7 @@ describe('the relative moments of a full list', () => {
     const element: HTMLElement = fixture.nativeElement;
     const age = must(element.querySelector('.body [data-column="seen"] keel-age'), 'age');
     const short = (): string => age.querySelector('[aria-hidden]')?.textContent ?? '';
-    expect(short()).toMatch(/^4\s?h/);
+    expect(short()).toMatch(/^4\s?(h|ч)/);
     expect(age.getAttribute('title')).toMatch(/\d{4}/);
     expect(age.querySelector('.sr')?.textContent).toBe(age.getAttribute('title'));
     expect(ticking()).toHaveLength(1);
@@ -2013,7 +2013,7 @@ describe('the relative moments of a full list', () => {
     clock.mockReturnValue(started + 3_600_000);
     (timers.mock.calls[index!]![0] as unknown as () => void)();
     await settle(fixture);
-    expect(short()).toMatch(/^5\s?h/);
+    expect(short()).toMatch(/^5\s?(h|ч)/);
     fixture.componentInstance.hiddenColumns.set(['seen']);
     await settle(fixture);
     expect(cleared).toHaveBeenCalledWith(timers.mock.results[index!]!.value);

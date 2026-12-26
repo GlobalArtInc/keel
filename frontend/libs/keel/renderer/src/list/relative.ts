@@ -14,7 +14,7 @@ const STEPS: readonly (readonly [Intl.RelativeTimeFormatUnit, number])[] = [
 
 export function relativeText(now: number, then: number, locale: string): string {
   const seconds = Math.max(0, Math.floor((now - then) / 1000));
-  const options: Intl.RelativeTimeFormatOptions = { numeric: 'auto', style: 'narrow' };
+  const options: Intl.RelativeTimeFormatOptions = { numeric: 'auto', style: 'short' };
   let format: Intl.RelativeTimeFormat;
   try {
     format = relativeFormatter(locale, options);

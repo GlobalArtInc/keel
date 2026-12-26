@@ -500,7 +500,7 @@ word of a cell from that member of the row when it is a non-empty string, the to
 `map` by the value and the tag keeping the word of the value; a `link` column opens its target as an object tab through
 `PhxTabsService`, and a column with a `total` shows the page's footer aggregate.
 
-A `datetime` column that is `relative` is told as an age (`now`, `4 h ago`, `3 d ago`, by
+A `datetime` column that is `relative` is told as an age (`now`, `4 hr. ago`, `3 days ago`, by
 `Intl.RelativeTimeFormat` in the language of the page) in the full list and in the card of the home
 screen alike, the full moment being the title of the cell and the text a screen reader reads.
 Sorting, filtering and the export keep the moment. The age is renewed every 30 seconds by one timer
