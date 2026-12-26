@@ -38,7 +38,7 @@ const SECTION: BootMenuItem = node('kube/resources', 'kube.node.list', {
 });
 
 const MENU: BootMenuGroup[] = [
-  { id: 'kube', product: 'kube', label: 'menu.kube', icon: 'cloud', items: [SECTION] },
+  { id: 'kube', product: 'kube', label: 'menu.kube', icon: 'ship-wheel', items: [SECTION] },
   {
     id: 'hosting',
     product: 'panel',

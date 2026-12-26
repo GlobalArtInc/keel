@@ -67,7 +67,7 @@ const DEEP: BootMenuGroup[] = [
   {
     id: 'kube',
     label: 'kube.group',
-    icon: 'cloud',
+    icon: 'ship-wheel',
     items: [
       {
         path: 'kube/resources',
