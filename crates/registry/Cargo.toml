@@ -1,5 +1,5 @@
 [package]
-name = "keel-containers-registry"
+name = "keel-registry"
 description = "A small client of image registries: whether a login is accepted and which digest a tag points at"
 version.workspace = true
 license.workspace = true

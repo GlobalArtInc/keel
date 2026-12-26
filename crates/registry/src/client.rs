@@ -26,7 +26,7 @@ use crate::tls;
 
 pub const LIMIT: Duration = Duration::from_secs(10);
 
-const AGENT: &str = "keel-containers-registry";
+const AGENT: &str = "keel-registry";
 const BODY_CAP: usize = 1 << 20;
 const VERSION: &str = "docker-distribution-api-version";
 const VERSION_TWO: &str = "registry/2";

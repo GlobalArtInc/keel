@@ -8,8 +8,8 @@ use keel::sdk::sea_orm::{
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json;
 use keel::sdk::system::SecretCipher;
-use keel_containers_registry::{Client, Fault, Host, Invalid, Login, Refused};
 use keel_containers_rules::names::Registry;
+use keel_registry::{Client, Fault, Host, Invalid, Login, Refused};
 
 use super::keep::{ERROR_HOST, login_host_of, opened, unsealed};
 use crate::api::RegistryProbe;
