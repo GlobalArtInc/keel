@@ -105,7 +105,6 @@ import {
   keyOf,
   labelKeyOf,
   lacksScreenParams,
-  substitute,
   type Row,
 } from '../action/runner';
 import {
@@ -161,7 +160,7 @@ import { KeelCompactTableComponent, type CompactAct } from './compact.component'
 import { markFixedRows } from './fixed';
 import { KeelExports, exportQueryOf, formatKeyOf, formatsOf } from './export';
 import { invalidations } from './invalidate';
-import { hasAlternatives, linkOf } from './links';
+import { hasAlternatives, linkOf, mayBePlain, resolvedLink } from './links';
 import {
   CARD_NEST_INDENT,
   CELL_ICON_GAP,
@@ -1205,7 +1204,7 @@ export class KeelListComponent {
   );
   readonly linkedKeys = computed(() =>
     (this.descriptor().ui?.columns ?? [])
-      .filter((column) => hasAlternatives(column) && !this.dresses(column))
+      .filter((column) => mayBePlain(column) && !this.dresses(column))
       .map((column) => column.key),
   );
   readonly wrappedKeys = computed(() =>
@@ -2087,7 +2086,14 @@ export class KeelListComponent {
 
   protected linkTarget(key: string, row: unknown): Link | null {
     const column = this.columnOf(key);
-    return column === null || !isObject(row) ? null : linkOf(column, row, this.rowScope());
+    return column === null || !isObject(row) ? null : this.linkIn(column, row);
+  }
+
+  private linkIn(column: Column, row: Row): Link | null {
+    const link = linkOf(column, row, this.rowScope());
+    return link === null
+      ? null
+      : resolvedLink(link, { row, key: this.key(), screen: this.params() });
   }
 
   protected followLink(event: Event, key: string, row: unknown, value: unknown): void {
@@ -2130,7 +2136,7 @@ export class KeelListComponent {
 
   private primaryLink(row: Row): Link | null {
     const column = this.primaryColumn();
-    return column === null ? null : linkOf(column, row, this.rowScope());
+    return column === null ? null : this.linkIn(column, row);
   }
 
   private openPrimary(row: Row): void {
@@ -2153,19 +2159,16 @@ export class KeelListComponent {
   }
 
   protected onLink(change: PhxCellChange<Row>): void {
-    const column = this.columnOf(change.column.key);
-    const to = column === null ? null : linkOf(column, change.row, this.rowScope());
-    this.open(to, change.row, change.value);
+    this.open(this.linkTarget(change.column.key, change.row), change.row, change.value);
   }
 
   private open(to: Link | null, row: Row, value: unknown): void {
     if (to === null) {
       return;
     }
-    const id = String(row[this.key()]);
     void this.navigation.object(
-      { screen: to.screen, params: substitute(to.params ?? {}, id) },
-      String(value ?? id),
+      { screen: to.screen, params: to.params ?? {} },
+      String(value ?? row[this.key()]),
     );
   }
 

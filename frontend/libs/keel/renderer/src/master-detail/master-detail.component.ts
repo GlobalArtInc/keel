@@ -74,7 +74,7 @@ export class KeelMasterDetailComponent {
   private readonly i18n = inject(KeelI18n);
 
   readonly current = linkedSignal(() => this.selected());
-  readonly target = computed(() => detailOf(this.descriptor(), this.current()));
+  readonly target = computed(() => detailOf(this.descriptor(), this.current(), this.params()));
   protected readonly emptyTitle = computed(() => this.i18n.t(DETAIL_EMPTY_KEY));
 
   pick(id: string): void {
