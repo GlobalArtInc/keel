@@ -16,6 +16,19 @@ export interface KeelView {
   title?: string;
 }
 
+export interface KeelUnsaved {
+  unsaved(): boolean;
+}
+
+export function isKeelUnsaved(value: unknown): value is KeelUnsaved {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'unsaved' in value &&
+    typeof value.unsaved === 'function'
+  );
+}
+
 export interface KeelViewContext {
   descriptor?: Descriptor;
   params: Record<string, unknown>;
