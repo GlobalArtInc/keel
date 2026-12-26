@@ -1172,7 +1172,7 @@ async fn a_poll_keeps_only_what_is_chosen_to_read_and_counts_the_namespaces_of_t
     let mut many: Vec<String> = (0..20).map(|place| format!("n{place}")).collect();
     many.push("shop".to_owned());
     for (chosen, expected, at_once, read) in [
-        (only(&["shop"]), shop, 0),
+        (only(&["shop"]), shop, 0, "1 of 3"),
         (only(&["blog"]), &["wiki"], 0, "1 of 3"),
         (except(&["shop"]), &[], 1, "2 of 3"),
         (except(&["blog"]), shop, 1, "2 of 3"),
