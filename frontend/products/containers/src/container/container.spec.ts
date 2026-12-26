@@ -143,6 +143,7 @@ describe('the page of a container', () => {
       ),
     );
     expect(find('.note')?.textContent).toContain('Not created by Keel');
+    expect(find('.address')?.textContent).toContain('[::]:2222');
     expect(find('.volumes')?.textContent).toContain('/srv/gitea');
     expect(find('.variables')).toBeNull();
     expect(find('.secrets')).toBeNull();

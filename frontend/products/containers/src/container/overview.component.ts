@@ -9,6 +9,7 @@ import {
   share,
   shortDigest,
   type ContainerPage,
+  type PortView,
 } from './container';
 
 interface Meter {
@@ -66,7 +67,7 @@ interface Fact {
               <tbody>
                 @for (port of page().ports; track $index) {
                   <tr>
-                    <td>{{ port.address ? port.address + ':' : '' }}{{ port.serverPort }}</td>
+                    <td>{{ socketOf(port) }}</td>
                     <td>{{ port.containerPort }}</td>
                     <td class="reach">
                       {{ port.reach ? t('containers.container.view.address.' + port.reach) : '' }}
@@ -381,6 +382,11 @@ export class ContainersOverviewComponent {
       ? result
       : this.t(`containers.container.view.health.${result}`);
   });
+
+  protected socketOf({ address, serverPort }: PortView): string {
+    const host = address.includes(':') ? `[${address}]` : address;
+    return host ? `${host}:${serverPort}` : `${serverPort}`;
+  }
 
   protected size(value: number): string {
     return bytes(value, this.dates.locale());
