@@ -482,6 +482,15 @@ carries the raw value. The list renderer resolves the labels in its compact mode
 master-detail layout too, since both render through it; the report and tree renderers print the
 raw value.
 
+A list in the full view whose screen has `ui.detail` and no `ui.layout` takes `KeelAside` from its
+injector when a panel provides one. A click on a row, and on a link to the screen of the detail,
+goes to `KeelAside.open`; with Ctrl, Cmd, Shift or the middle button it opens a browser tab. The row
+named by `KeelAside.row` is marked with `aria-current` and scrolled into view. The list attaches
+`KeelAsideRows`: the target of a row is the detail filled from the row and the parameters of the
+screen, none while a value of the row is empty, and such a row does not look openable; `beside` walks
+the shown order past those rows, loading the next or the previous page when the shown one has no
+other; `has` answers from the shown rows, the page number and the total without a request.
+
 A root list, the one at depth 0 of the screen tree (`KEEL_SCREEN_DEPTH`), keeps its search, sort,
 filters and page in the workspace tab it was opened in (`KeelWorkspace.listState` and
 `saveListState`, reached through the `KEEL_WORKSPACE` token so the renderer never imports the

@@ -156,7 +156,7 @@ import {
 import { bytesText } from './bytes';
 import { chipsOf, namedColumns, type ChipOptions } from './chips';
 import { NO_COUNTS, countsOf } from './counts';
-import { markCurrentRow, rowElementAt, rowIndexOf } from './current';
+import { markClosedRows, markCurrentRow, rowElementAt, rowIndexOf } from './current';
 import { withDot } from './dot';
 import { compactColumnsOf, type CompactColumn, type CompactData } from './compact';
 import { KeelCompactTableComponent, type CompactAct } from './compact.component';
@@ -779,6 +779,20 @@ export interface BesideTag {
     :host ::ng-deep .sheet.sheet_appearance_sheet .body .row[role='row'][aria-current='true']:hover,
     :host ::ng-deep .card[role='row'][aria-current='true'] {
       background-color: var(--phx-selected);
+    }
+    :host ::ng-deep .row[role='row'][data-closed],
+    :host ::ng-deep .card[data-closed] .card__primary {
+      cursor: default;
+    }
+    :host
+      ::ng-deep
+      .sheet.sheet_appearance_sheet
+      .body
+      .row[role='row'][data-closed]:not(.row_selected):not([aria-current]):hover {
+      background-color: var(--phx-surface);
+    }
+    :host ::ng-deep .cards__body .card[role='row'][data-closed]:hover {
+      box-shadow: none;
     }
     :host ::ng-deep .status__dot_none {
       display: none;
@@ -1541,7 +1555,7 @@ export class KeelListComponent {
       }
       const mutations = new MutationObserver(() => {
         this.markFixed();
-        this.markCurrent();
+        this.markBeside();
       });
       mutations.observe(this.host.nativeElement, { childList: true, subtree: true });
       this.destroyRef.onDestroy(() => mutations.disconnect());
@@ -1636,10 +1650,11 @@ export class KeelListComponent {
     });
     afterRenderEffect(() => {
       this.shownRows();
+      this.params();
       this.narrow();
       if (this.placed()) {
         this.aside?.row();
-        untracked(() => this.markCurrent());
+        untracked(() => this.markBeside());
       }
     });
     this.destroyRef.onDestroy(() => this.arrivals.complete());
@@ -2312,9 +2327,50 @@ export class KeelListComponent {
     if (index < 0) {
       return false;
     }
-    if (this.shownRows()[index + step] !== undefined) {
-      return true;
+    return this.openableFrom(this.shownRows(), index + step, step) !== null || this.hasPage(step);
+  }
+
+  private async rowBeside(key: string, step: 1 | -1): Promise<string | null> {
+    const index = this.indexOfRow(key);
+    if (index < 0) {
+      return null;
     }
+    const near = this.openableFrom(this.shownRows(), index + step, step);
+    if (near !== null) {
+      return near;
+    }
+    const start = this.shownPage();
+    let turned = false;
+    while (this.hasPage(step)) {
+      const rows = await this.turnPage(step);
+      if (rows === null) {
+        return null;
+      }
+      turned = true;
+      const found = this.openableFrom(rows, step > 0 ? 0 : rows.length - 1, step);
+      if (found !== null) {
+        return found;
+      }
+      if (rows.length === 0) {
+        break;
+      }
+    }
+    if (turned) {
+      this.table()?.goTo(start);
+    }
+    return null;
+  }
+
+  private openableFrom(rows: readonly Row[], from: number, step: 1 | -1): string | null {
+    for (let index = from; index >= 0 && index < rows.length; index += step) {
+      if (this.detailTarget(rows[index]) !== null) {
+        return String(rows[index][this.key()]);
+      }
+    }
+    return null;
+  }
+
+  private hasPage(step: 1 | -1): boolean {
     const table = this.table();
     if (table === undefined) {
       return false;
@@ -2323,23 +2379,11 @@ export class KeelListComponent {
     return step < 0 ? page > 1 : page * table.pageSize() < table.total();
   }
 
-  private async rowBeside(key: string, step: 1 | -1): Promise<string | null> {
-    if (!this.hasRowBeside(key, step)) {
-      return null;
-    }
-    const near = this.shownRows()[this.indexOfRow(key) + step];
-    if (near !== undefined) {
-      return String(near[this.key()]);
-    }
+  private async turnPage(step: 1 | -1): Promise<readonly Row[] | null> {
     const page = this.shownPage() + step;
     const arrival = firstValueFrom(this.arrivals.pipe(take(1)), { defaultValue: null });
     this.table()?.goTo(page);
-    if ((await arrival) !== page) {
-      return null;
-    }
-    const rows = this.shownRows();
-    const edge = step > 0 ? rows[0] : rows.at(-1);
-    return edge === undefined ? null : String(edge[this.key()]);
+    return (await arrival) === page ? this.shownRows() : null;
   }
 
   private focusRow(key: string): void {
@@ -2350,13 +2394,17 @@ export class KeelListComponent {
     target?.focus();
   }
 
-  private markCurrent(): void {
+  private markBeside(): void {
     const aside = this.aside;
     if (aside === null || !this.placed()) {
       return;
     }
     const key = aside.row();
     const host = this.host.nativeElement;
+    markClosedRows(host, (index) => {
+      const row = this.shownRows()[index];
+      return row !== undefined && this.detailTarget(row) === null;
+    });
     const element = key === null ? null : rowElementAt(host, this.indexOfRow(key));
     markCurrentRow(host, element);
     if (key === null) {
