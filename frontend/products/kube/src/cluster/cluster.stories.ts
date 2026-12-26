@@ -20,12 +20,14 @@ import {
   FUNCTIONS,
   HEALTHY,
   LEFTOVER,
+  LEFT_OUT_NAMESPACES,
   LOAD,
   NO_METRICS,
   PROBLEM_TEXTS,
   REFUSED_FILE,
   SILENT,
   UNCHECKED,
+  UNCOUNTED_NAMESPACES,
   UNREAD,
   WAITING,
 } from './cluster.fixtures';
@@ -70,6 +72,10 @@ function shown(page: ClusterPage, load: ClusterLoad = LOAD): Story {
 export const Full: Story = shown(FULL);
 
 export const NoProblems: Story = shown(HEALTHY);
+
+export const NamespacesLeftOut: Story = shown(LEFT_OUT_NAMESPACES);
+
+export const NamespacesUncounted: Story = shown(UNCOUNTED_NAMESPACES);
 
 export const Loading: Story = story({}, true);
 
