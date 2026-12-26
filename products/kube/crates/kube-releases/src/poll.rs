@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -14,6 +15,7 @@ use keel_kube_client::{Error, Name, Namespace, ReleaseEntry, Scope};
 use keel_kube_clusters::api::{Clusters, Connected, Lanes, Snapshot, scoped_cluster, snapshots};
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 
+use crate::charts::{self, Charts, Key, Known, Latest, Misses};
 use crate::release;
 use crate::releases::STATUSES;
 
@@ -52,6 +54,7 @@ struct Trouble {
     denied: bool,
     failed: BTreeSet<Place>,
     stale: bool,
+    missed: Misses,
 }
 
 enum Seen {
@@ -68,6 +71,7 @@ struct Listing {
     stale: BTreeSet<Place>,
     answered: bool,
     refused: bool,
+    charts: Charts,
 }
 
 impl Poller {
@@ -138,10 +142,11 @@ fn trouble(troubles: &Troubles, id: &str) -> Trouble {
 impl Attached {
     async fn refresh(&self, run: &JobRun, cluster: &Connected, snapshot: &Snapshot) -> Result<()> {
         let db = run.db();
-        let mut seen = self.read(&db, cluster).await;
         let before = trouble(&self.troubles, &cluster.id);
+        let mut seen = self.read(&db, cluster, &before.missed).await?;
         let mut after = Trouble {
             denied: before.denied,
+            missed: before.missed.clone(),
             ..Trouble::default()
         };
         if let Seen::Listed(listing) = &mut seen {
@@ -152,6 +157,7 @@ impl Attached {
                 .collect();
             after.failed = listing.failed.clone();
             after.stale = !listing.stale.is_empty();
+            after.missed = mem::take(&mut listing.charts.missed);
             if listing.answered || listing.refused {
                 after.denied = listing.refused;
             }
@@ -171,17 +177,24 @@ impl Attached {
         Ok(())
     }
 
-    async fn read(&self, db: &Db, cluster: &Connected) -> Seen {
+    async fn read(&self, db: &Db, cluster: &Connected, missed: &Misses) -> Result<Seen> {
         let Some(scope) = &cluster.secrets else {
-            return Seen::Off;
+            return Ok(Seen::Off);
         };
         if !cluster.reachable {
-            return Seen::Silent;
+            return Ok(Seen::Silent);
         }
-        Seen::Listed(self.list(db, &cluster.id, scope).await)
+        let known = Known {
+            rows: rows(db, &cluster.id).await?,
+            missed: missed.clone(),
+            now: self.clock.now(),
+        };
+        Ok(Seen::Listed(
+            self.list(db, &cluster.id, scope, &known).await,
+        ))
     }
 
-    async fn list(&self, db: &Db, cluster: &str, scope: &Scope) -> Listing {
+    async fn list(&self, db: &Db, cluster: &str, scope: &Scope, known: &Known) -> Listing {
         let places: Vec<Option<&Namespace>> = match scope {
             Scope::All => vec![None],
             Scope::Named(namespaces) => namespaces.iter().map(Some).collect(),
@@ -225,6 +238,8 @@ impl Attached {
                 }
             }
         }
+        let (wanted, missed) = known.wanted(&latest(&listing.found));
+        listing.charts = charts::read(&client, cluster, wanted, missed, until).await;
         listing
     }
 }
@@ -290,14 +305,19 @@ fn covers<'a>(mut places: impl Iterator<Item = &'a Place>, row: &release::Model)
     })
 }
 
-async fn store<C: ConnectionTrait>(
-    tx: &C,
-    cluster: &str,
-    listing: &Listing,
-    now: DateTime<Utc>,
-) -> Result<bool> {
-    let mut latest: BTreeMap<(&str, &str), &ReleaseEntry> = BTreeMap::new();
-    for entry in listing.found.iter().filter(|entry| {
+async fn rows<C: ConnectionTrait>(db: &C, cluster: &str) -> Result<BTreeMap<Key, release::Model>> {
+    Ok(release::Entity::find()
+        .filter(release::Column::ClusterId.eq(cluster))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|row| ((row.namespace.clone(), row.name.clone()), row))
+        .collect())
+}
+
+fn latest(found: &[ReleaseEntry]) -> Latest<'_> {
+    let mut latest = Latest::new();
+    for entry in found.iter().filter(|entry| {
         Namespace::parse(&entry.namespace).is_ok() && Name::parse(&entry.name).is_ok()
     }) {
         let kept = latest
@@ -307,17 +327,40 @@ async fn store<C: ConnectionTrait>(
             *kept = entry;
         }
     }
-    let mut stored: BTreeMap<(String, String), release::Model> = release::Entity::find()
-        .filter(release::Column::ClusterId.eq(cluster))
-        .all(tx)
-        .await?
-        .into_iter()
-        .map(|row| ((row.namespace.clone(), row.name.clone()), row))
-        .collect();
+    latest
+}
+
+async fn store<C: ConnectionTrait>(
+    tx: &C,
+    cluster: &str,
+    listing: &Listing,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    let latest = latest(&listing.found);
+    let mut stored = rows(tx, cluster).await?;
     let mut changed = false;
     let mut rows: Vec<release::ActiveModel> = Vec::with_capacity(latest.len());
     for ((namespace, name), entry) in latest {
-        let old = stored.remove(&(namespace.to_owned(), name.to_owned()));
+        let key = (namespace.to_owned(), name.to_owned());
+        let old = stored.remove(&key);
+        let (chart, chart_version, app_version) = match listing.charts.read.get(&key) {
+            Some(read) => (
+                read.name.clone(),
+                read.version.clone(),
+                read.app_version.clone(),
+            ),
+            None => old
+                .as_ref()
+                .filter(|old| charts::is_of(old, entry))
+                .map(|old| {
+                    (
+                        old.chart.clone(),
+                        old.chart_version.clone(),
+                        old.app_version.clone(),
+                    )
+                })
+                .unwrap_or_default(),
+        };
         let status = STATUSES
             .iter()
             .map(|(status, _)| *status)
@@ -330,15 +373,9 @@ async fn store<C: ConnectionTrait>(
             cluster_id: cluster.to_owned(),
             namespace: namespace.to_owned(),
             name: name.to_owned(),
-            chart: old
-                .as_ref()
-                .map(|old| old.chart.clone())
-                .unwrap_or_default(),
-            chart_version: old
-                .as_ref()
-                .map(|old| old.chart_version.clone())
-                .unwrap_or_default(),
-            app_version: old.as_ref().and_then(|old| old.app_version.clone()),
+            chart,
+            chart_version,
+            app_version,
             revision: entry.revision,
             status: status.to_owned(),
             changed_at: entry.created_at,
@@ -367,6 +404,9 @@ async fn store<C: ConnectionTrait>(
                     release::Column::Name,
                 ])
                 .update_columns([
+                    release::Column::Chart,
+                    release::Column::ChartVersion,
+                    release::Column::AppVersion,
                     release::Column::Revision,
                     release::Column::Status,
                     release::Column::ChangedAt,

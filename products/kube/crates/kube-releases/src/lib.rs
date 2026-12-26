@@ -1,3 +1,4 @@
+mod charts;
 mod component;
 mod poll;
 mod release;
