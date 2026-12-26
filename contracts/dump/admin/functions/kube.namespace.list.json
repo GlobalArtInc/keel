@@ -171,7 +171,8 @@
   "ui": {
     "title": "kube.namespace.list.title",
     "search": [
-      "name"
+      "name",
+      "status"
     ],
     "scope": [
       "cluster"
@@ -246,6 +247,13 @@
       "kube.object.*",
       "kube.workload.*",
       "kube.cluster.*"
-    ]
+    ],
+    "detail": {
+      "screen": "kube.object.get",
+      "params": {
+        "id": "$object",
+        "cluster": "$screen.params.cluster"
+      }
+    }
   }
 }

@@ -34,6 +34,7 @@ async function render<T>(
   func: string,
   answer: Envelope | Envelope[],
   descriptors: Descriptor[],
+  namespaces?: string,
 ) {
   const messages = JSON.parse(readFileSync(EN, 'utf8')) as Messages;
   const client = new KeelMockClient({
@@ -53,7 +54,7 @@ async function render<T>(
       { provide: KeelRestart, useValue: { expect: jest.fn() } },
       { provide: KeelTasks, useValue: {} },
       { provide: KeelNavigation, useValue: { screen, leave: jest.fn() } },
-      { provide: KEEL_VIEW_CONTEXT, useValue: { params: { cluster: 'kc_1' } } },
+      { provide: KEEL_VIEW_CONTEXT, useValue: { params: { cluster: 'kc_1', namespaces } } },
     ],
   });
   await TestBed.inject(KeelI18n).load('en');
@@ -117,6 +118,26 @@ describe('the overview of autoscaling', () => {
       screen: PENDING_POD_LIST,
       params: { cluster: 'kc_1' },
     });
+  });
+
+  it('says how many namespaces are counted and what waits in the others', async () => {
+    const { client, text } = await render(
+      KubeAutoscalingComponent,
+      AUTOSCALING_OVERVIEW,
+      ok(scaling.NARROWED),
+      scaling.FUNCTIONS,
+      'shop',
+    );
+
+    expect(client.callsOf(AUTOSCALING_OVERVIEW)[0].params).toEqual({
+      cluster: 'kc_1',
+      namespaces: 'shop',
+    });
+    expect(text('.attention .narrowed')).toBe('1 namespace');
+    expect(text('.attention .elsewhere')).toBe('2 more in other namespaces');
+    expect(text('.pending .elsewhere')).toBe('1 more in other namespaces');
+    expect(text('.attention .good')).toBe('No problems in the chosen namespaces');
+    expect(text('.pending .good')).toBe('No problems in the chosen namespaces');
   });
 
   it('offers only what the panel has', async () => {
@@ -231,6 +252,18 @@ describe('the overview of Flux', () => {
     });
   });
 
+  it('labels the narrowed cards and counts the failures elsewhere', async () => {
+    const { text } = await fluxOverview(ok(flux.NARROWED));
+
+    expect(text('.failures .narrowed')).toBe('3 namespaces');
+    expect(text('.latest .narrowed')).toBe('3 namespaces');
+    expect(text('.failures .elsewhere')).toBe('2 more in other namespaces');
+    TestBed.resetTestingModule();
+
+    const none = await fluxOverview(ok({ ...flux.HEALTHY, elsewhere: 2 }));
+    expect(none.text('.failures .good')).toBe('No problems in the chosen namespaces');
+  });
+
   it('tells good news in one line', async () => {
     const { text } = await fluxOverview(ok(flux.HEALTHY));
 
@@ -275,6 +308,12 @@ describe('the overview of Flux', () => {
     const { text } = await fluxOverview(ok(flux.HUGE));
 
     expect(text('.failures .shown')).toBe('Shown: 2 of 144,633');
+  });
+
+  it('counts the failures it lists, with those the tiles leave out', async () => {
+    const { text } = await fluxOverview(ok({ ...flux.FULL, failed: 60 }));
+
+    expect(text('.failures .shown')).toBe('Shown: 2 of 60');
   });
 
   it('shows the refusal instead of the page', async () => {

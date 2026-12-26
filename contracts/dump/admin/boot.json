@@ -200,6 +200,11 @@
             "create": {
               "func": "kube.cluster.create",
               "label": "kube.menu.connect_cluster"
+            },
+            "narrow": {
+              "label": "kube.menu.namespaces",
+              "func": "kube.namespace.options",
+              "param": "namespaces"
             }
           },
           "children": [
@@ -210,7 +215,8 @@
               "kind": "get",
               "icon": "layout-dashboard",
               "order": 10,
-              "scoped": true
+              "scoped": true,
+              "narrowed": true
             },
             {
               "path": "kube/resources/nodes",
@@ -237,7 +243,8 @@
               "kind": "list",
               "icon": "history",
               "order": 40,
-              "scoped": true
+              "scoped": true,
+              "narrowed": true
             },
             {
               "path": "kube/resources/workloads",
@@ -253,7 +260,8 @@
                   "func": "kube.workload.list",
                   "kind": "list",
                   "order": 10,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/workloads/pods",
@@ -261,7 +269,8 @@
                   "func": "kube.pod.list",
                   "kind": "list",
                   "order": 20,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/workloads/deployments",
@@ -269,7 +278,8 @@
                   "func": "kube.deployment.list",
                   "kind": "list",
                   "order": 30,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/workloads/daemon-sets",
@@ -277,7 +287,8 @@
                   "func": "kube.daemon_set.list",
                   "kind": "list",
                   "order": 40,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/workloads/stateful-sets",
@@ -285,7 +296,8 @@
                   "func": "kube.stateful_set.list",
                   "kind": "list",
                   "order": 50,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/workloads/replica-sets",
@@ -293,7 +305,8 @@
                   "func": "kube.replica_set.list",
                   "kind": "list",
                   "order": 60,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/workloads/replication-controllers",
@@ -301,7 +314,8 @@
                   "func": "kube.replication_controller.list",
                   "kind": "list",
                   "order": 70,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/workloads/jobs",
@@ -309,7 +323,8 @@
                   "func": "kube.job.list",
                   "kind": "list",
                   "order": 80,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/workloads/cron-jobs",
@@ -317,7 +332,8 @@
                   "func": "kube.cron_job.list",
                   "kind": "list",
                   "order": 90,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 }
               ]
             },
@@ -335,7 +351,8 @@
                   "func": "kube.config_map.list",
                   "kind": "list",
                   "order": 10,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/config/secrets",
@@ -343,7 +360,8 @@
                   "func": "kube.secret.list",
                   "kind": "list",
                   "order": 20,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/config/quotas",
@@ -351,7 +369,8 @@
                   "func": "kube.quota.list",
                   "kind": "list",
                   "order": 30,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/config/limits",
@@ -359,7 +378,8 @@
                   "func": "kube.limit_range.list",
                   "kind": "list",
                   "order": 40,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/config/autoscalers",
@@ -367,7 +387,8 @@
                   "func": "kube.autoscaler.list",
                   "kind": "list",
                   "order": 50,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/config/vertical-autoscalers",
@@ -375,7 +396,8 @@
                   "func": "kube.vertical_autoscaler.list",
                   "kind": "list",
                   "order": 60,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/config/disruption-budgets",
@@ -383,7 +405,8 @@
                   "func": "kube.disruption_budget.list",
                   "kind": "list",
                   "order": 70,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/config/priority-classes",
@@ -407,7 +430,8 @@
                   "func": "kube.lease.list",
                   "kind": "list",
                   "order": 100,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/config/mutating-webhooks",
@@ -449,7 +473,8 @@
                   "func": "kube.autoscaling.overview",
                   "kind": "get",
                   "order": 10,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/autoscaling/pending-pods",
@@ -457,7 +482,8 @@
                   "func": "kube.pending_pod.list",
                   "kind": "list",
                   "order": 20,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/autoscaling/scaled-objects",
@@ -465,7 +491,8 @@
                   "func": "kube.scaled_object.list",
                   "kind": "list",
                   "order": 30,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/autoscaling/scaled-jobs",
@@ -473,7 +500,8 @@
                   "func": "kube.scaled_job.list",
                   "kind": "list",
                   "order": 40,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/autoscaling/trigger-authentications",
@@ -481,7 +509,8 @@
                   "func": "kube.trigger_authentication.list",
                   "kind": "list",
                   "order": 50,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 }
               ]
             },
@@ -499,7 +528,8 @@
                   "func": "kube.service.list",
                   "kind": "list",
                   "order": 10,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/network/endpoint-slices",
@@ -507,7 +537,8 @@
                   "func": "kube.endpoint.list",
                   "kind": "list",
                   "order": 20,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/network/endpoints",
@@ -515,7 +546,8 @@
                   "func": "kube.endpoints.list",
                   "kind": "list",
                   "order": 25,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/network/ingresses",
@@ -523,7 +555,8 @@
                   "func": "kube.ingress.list",
                   "kind": "list",
                   "order": 30,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/network/ingress-classes",
@@ -539,7 +572,8 @@
                   "func": "kube.network_policy.list",
                   "kind": "list",
                   "order": 50,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 }
               ]
             },
@@ -565,7 +599,8 @@
                   "func": "kube.gateway.list",
                   "kind": "list",
                   "order": 20,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/gateway/http-routes",
@@ -573,7 +608,8 @@
                   "func": "kube.http_route.list",
                   "kind": "list",
                   "order": 30,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/gateway/grpc-routes",
@@ -581,7 +617,8 @@
                   "func": "kube.grpc_route.list",
                   "kind": "list",
                   "order": 40,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/gateway/tls-routes",
@@ -589,7 +626,8 @@
                   "func": "kube.tls_route.list",
                   "kind": "list",
                   "order": 50,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/gateway/tcp-routes",
@@ -597,7 +635,8 @@
                   "func": "kube.tcp_route.list",
                   "kind": "list",
                   "order": 60,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/gateway/udp-routes",
@@ -605,7 +644,8 @@
                   "func": "kube.udp_route.list",
                   "kind": "list",
                   "order": 70,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/gateway/listener-sets",
@@ -613,7 +653,8 @@
                   "func": "kube.listener_set.list",
                   "kind": "list",
                   "order": 80,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/gateway/backend-tls-policies",
@@ -621,7 +662,8 @@
                   "func": "kube.backend_tls_policy.list",
                   "kind": "list",
                   "order": 90,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/gateway/reference-grants",
@@ -629,7 +671,8 @@
                   "func": "kube.reference_grant.list",
                   "kind": "list",
                   "order": 100,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 }
               ]
             },
@@ -647,7 +690,8 @@
                   "func": "kube.volume_claim.list",
                   "kind": "list",
                   "order": 10,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/storage/volumes",
@@ -681,7 +725,8 @@
                   "func": "kube.resource_claim.list",
                   "kind": "list",
                   "order": 10,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/devices/resource-claim-templates",
@@ -689,7 +734,8 @@
                   "func": "kube.resource_claim_template.list",
                   "kind": "list",
                   "order": 20,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/devices/device-classes",
@@ -723,23 +769,8 @@
                   "func": "kube.release.list",
                   "kind": "list",
                   "order": 10,
-                  "scoped": true
-                },
-                {
-                  "path": "kube/resources/helm/charts",
-                  "label": "kube.chart.list.title",
-                  "func": "kube.chart.list",
-                  "kind": "list",
-                  "order": 20,
-                  "scoped": true
-                },
-                {
-                  "path": "kube/resources/helm/repositories",
-                  "label": "kube.chart.repository.list.title",
-                  "func": "kube.chart.repository.list",
-                  "kind": "list",
-                  "order": 30,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 }
               ]
             },
@@ -757,7 +788,8 @@
                   "func": "kube.flux.overview",
                   "kind": "get",
                   "order": 10,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/flux/kustomizations",
@@ -765,7 +797,8 @@
                   "func": "kube.kustomization.list",
                   "kind": "list",
                   "order": 20,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/flux/helm-releases",
@@ -773,7 +806,8 @@
                   "func": "kube.helm_release.list",
                   "kind": "list",
                   "order": 30,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/flux/sources",
@@ -781,7 +815,8 @@
                   "func": "kube.flux_source.list",
                   "kind": "list",
                   "order": 40,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/flux/image-automation",
@@ -789,7 +824,8 @@
                   "func": "kube.image_automation.list",
                   "kind": "list",
                   "order": 50,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/flux/notifications",
@@ -797,7 +833,8 @@
                   "func": "kube.notification.list",
                   "kind": "list",
                   "order": 60,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 }
               ]
             },
@@ -815,7 +852,8 @@
                   "func": "kube.service_account.list",
                   "kind": "list",
                   "order": 10,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/access/roles",
@@ -823,7 +861,8 @@
                   "func": "kube.role.list",
                   "kind": "list",
                   "order": 20,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/access/cluster-roles",
@@ -839,7 +878,8 @@
                   "func": "kube.role_binding.list",
                   "kind": "list",
                   "order": 40,
-                  "scoped": true
+                  "scoped": true,
+                  "narrowed": true
                 },
                 {
                   "path": "kube/resources/access/cluster-role-bindings",

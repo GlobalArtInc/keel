@@ -192,10 +192,13 @@
     "search": [
       "name",
       "namespace",
-      "image"
+      "image",
+      "status",
+      "kind"
     ],
     "scope": [
-      "cluster"
+      "cluster",
+      "namespaces"
     ],
     "columns": [
       {
@@ -245,7 +248,8 @@
         "type": "text",
         "sortable": true,
         "filter": {
-          "remote": "kube.workload.namespaces"
+          "remote": "kube.workload.namespaces",
+          "unless": "cluster"
         },
         "pinned": "kube.object.anywhere"
       },
@@ -341,6 +345,12 @@
     "invalidate_on": [
       "kube.workload.*",
       "kube.cluster.*"
-    ]
+    ],
+    "detail": {
+      "screen": "kube.workload.get",
+      "params": {
+        "id": "$id"
+      }
+    }
   }
 }

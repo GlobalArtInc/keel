@@ -173,10 +173,13 @@
     "search": [
       "name",
       "namespace",
-      "target"
+      "target",
+      "ready",
+      "active"
     ],
     "scope": [
-      "cluster"
+      "cluster",
+      "namespaces"
     ],
     "columns": [
       {
@@ -197,7 +200,8 @@
         "type": "text",
         "sortable": true,
         "filter": {
-          "remote": "kube.namespace.options"
+          "remote": "kube.namespace.options",
+          "unless": "cluster"
         },
         "pinned": "kube.object.anywhere"
       },
@@ -288,6 +292,13 @@
       "kube.object.*",
       "kube.workload.*",
       "kube.cluster.*"
-    ]
+    ],
+    "detail": {
+      "screen": "kube.object.get",
+      "params": {
+        "id": "$object",
+        "cluster": "$screen.params.cluster"
+      }
+    }
   }
 }

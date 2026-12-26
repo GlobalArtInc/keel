@@ -16,13 +16,14 @@ use keel_kube_client::{
     Shape, Table, TableQuery, quantity, shown_address, shown_host,
 };
 
-use crate::api::{CLUSTER_PARAM, Stored};
+use crate::api::{CLUSTER_PARAM, NAMESPACES_PARAM, Stored};
 use crate::flux_page::{self, TOOLKIT};
 use crate::kinds::{OwnColumn, Section};
 use crate::object_actions::{DELETE, DELETED, PREVIEW};
 use crate::object_page::GET;
 use crate::object_place::{Gate, ObjectAddress, ObjectRow, Refusal};
-use crate::poll::is_system;
+use crate::search;
+use crate::showing::Showing;
 use crate::snapshots::{Key, Line, Missed, ROWS, Sheet, Sheets, unanswered};
 use crate::standing::{Course, Standing};
 use crate::workload_page::within;
@@ -68,6 +69,7 @@ pub(crate) struct Asked<'r> {
     pub scope: &'r Scope,
     pub wanted: &'r Scope,
     pub permitted: &'r Scope,
+    pub reading: &'r Scope,
     pub secrets: Option<&'r Scope>,
     pub rows: usize,
     pub until: Instant,
@@ -113,9 +115,27 @@ pub(crate) trait Own: Send + Sync {
         is_kept(asked, line)
     }
 
+    fn is_shown(&self, line: &Line, names: &BTreeSet<Namespace>) -> bool {
+        is_shown(line, names)
+    }
+
     fn column(&self, own: &OwnColumn) -> Option<Column>;
 
     fn search(&self) -> &'static [&'static str];
+
+    fn state<'l>(&self, own: &OwnColumn, place: usize, line: &'l Line) -> Option<&'l str> {
+        (own.key == STATUS)
+            .then(|| line.text(Field::Own(place)))
+            .flatten()
+    }
+
+    fn code<'l>(&self, _: &'l Line) -> Option<&'l str> {
+        None
+    }
+
+    fn shown(&self, _: &Line, _: &dyn Texts, _: &str) -> Option<String> {
+        None
+    }
 
     fn sort(&self) -> (&'static str, SortDir) {
         (NAME, SortDir::Asc)
@@ -149,21 +169,46 @@ pub(crate) struct Reader {
 type Step = (&'static Entry, Scope);
 type Part = Result<Lines, Refusal>;
 
+#[derive(Default)]
+pub(crate) struct Picked {
+    names: BTreeSet<Namespace>,
+    by_filter: bool,
+}
+
+impl Picked {
+    fn of(showing: &Showing, filters: &[Filter]) -> Result<Option<Self>> {
+        let asked = asked(filters)?;
+        let by_filter = !asked.is_empty();
+        let names = match showing.names() {
+            None => asked,
+            Some(shown) if by_filter => {
+                let both: BTreeSet<_> = asked.intersection(shown).cloned().collect();
+                if both.is_empty() {
+                    return Ok(None);
+                }
+                both
+            }
+            Some(shown) => shown.clone(),
+        };
+        Ok(Some(Self { names, by_filter }))
+    }
+}
+
 struct Steps {
     open: Vec<Step>,
     closed: Vec<Missed>,
 }
 
 impl Steps {
-    fn of(gate: &Gate, kinds: &[&'static str], asked: &BTreeSet<Namespace>) -> Self {
+    fn of(gate: &Gate, kinds: &[&'static str], picked: &Picked) -> Self {
         let entries: Vec<_> = entries(kinds).collect();
-        let only_placed = !asked.is_empty() && entries.iter().any(|entry| entry.namespaced);
+        let only_placed = picked.by_filter && entries.iter().any(|entry| entry.namespaced);
         let (mut open, mut closed) = (Vec::new(), Vec::new());
         for entry in entries {
             if only_placed && !entry.namespaced {
                 continue;
             }
-            match gate.list(entry, asked) {
+            match gate.list(entry, &picked.names) {
                 Ok(scope) => open.push((entry, scope)),
                 Err(refusal) => closed.push(Missed {
                     kind: entry.kind,
@@ -233,14 +278,14 @@ impl Reader {
         db: &Db,
         gate: &Gate,
         reads: Reads,
-        asked: &BTreeSet<Namespace>,
+        picked: &Picked,
     ) -> Result<Result<Found, Refusal>> {
-        let own = Steps::of(gate, reads.kinds, asked);
+        let own = Steps::of(gate, reads.kinds, picked);
         if own.open.is_empty() {
             return Ok(Err(closing(own.closed.into_iter().map(|one| one.refusal))));
         }
-        if !asked.is_empty() {
-            let whole = Steps::of(gate, reads.kinds, &BTreeSet::new());
+        if !picked.names.is_empty() {
+            let whole = Steps::of(gate, reads.kinds, &Picked::default());
             if let Some(sheet) = self.sheets.fresh(&whole.key(gate, reads.section))
                 && sheet.is_whole()
             {
@@ -354,6 +399,7 @@ async fn part(
         scope: &scope,
         wanted: &wanted,
         permitted: &permitted,
+        reading: &reading,
         secrets: secrets.as_ref(),
         rows,
         until: until - BESIDE,
@@ -389,6 +435,12 @@ fn is_kept(asked: Asked<'_>, line: &Line) -> bool {
         return asked.wanted.keeps(own.as_ref());
     }
     asked.wanted.keeps(line.namespace.as_ref())
+}
+
+fn is_shown(line: &Line, names: &BTreeSet<Namespace>) -> bool {
+    line.namespace
+        .as_ref()
+        .map_or(!line.kind.namespaced, |namespace| names.contains(namespace))
 }
 
 async fn tabled(asked: Asked<'_>, columns: &[OwnColumn]) -> Result<Lines, Error> {
@@ -768,6 +820,91 @@ fn asked(filters: &[Filter]) -> Result<BTreeSet<Namespace>> {
         .collect()
 }
 
+#[derive(Clone, Copy)]
+struct Wording<'t> {
+    entity: &'t str,
+    own: Option<&'static dyn Own>,
+    texts: &'t dyn Texts,
+    lang: &'t str,
+}
+
+impl Wording<'_> {
+    fn state<'l>(&self, own: &OwnColumn, place: usize, line: &'l Line) -> Option<&'l str> {
+        match self.own {
+            Some(list) => list.state(own, place, line),
+            None => own.standing.and_then(|_| line.text(Field::Own(place))),
+        }
+    }
+
+    fn code<'l>(&self, line: &'l Line) -> Option<&'l str> {
+        self.own.and_then(|list| list.code(line))
+    }
+
+    fn shown(&self, line: &Line) -> Option<String> {
+        self.own
+            .and_then(|list| list.shown(line, self.texts, self.lang))
+    }
+
+    fn word(&self, column: &str, state: &str) -> String {
+        search::word(self.texts, self.lang, self.entity, column, state)
+    }
+}
+
+struct Search<'s> {
+    needle: String,
+    fields: Vec<Field>,
+    columns: &'s [OwnColumn],
+    wording: Wording<'s>,
+    said: BTreeMap<(&'static str, &'s str), bool>,
+}
+
+impl<'s> Search<'s> {
+    fn of(text: &str, keys: &[String], columns: &'s [OwnColumn], wording: Wording<'s>) -> Self {
+        Self {
+            needle: search::folded(text.trim()),
+            fields: keys
+                .iter()
+                .filter_map(|key| Field::of(key, columns))
+                .collect(),
+            columns,
+            wording,
+            said: BTreeMap::new(),
+        }
+    }
+
+    fn finds(&mut self, line: &'s Line) -> bool {
+        let Self {
+            needle,
+            fields,
+            columns,
+            wording,
+            said,
+        } = self;
+        let needle = needle.as_str();
+        let holds = |text: &str| search::folded(text).contains(needle);
+        needle.is_empty()
+            || fields.iter().any(|field| {
+                let state = match *field {
+                    Field::Own(place) => {
+                        let own = &columns[place];
+                        wording
+                            .state(own, place, line)
+                            .map(|state| (own.key, state))
+                    }
+                    _ => None,
+                };
+                let Some((column, state)) = state else {
+                    return line.text(*field).is_some_and(holds);
+                };
+                *said
+                    .entry((column, state))
+                    .or_insert_with(|| holds(state) || holds(&wording.word(column, state)))
+                    || wording.code(line).is_some_and(holds)
+                    || wording.shown(line).is_some_and(|text| holds(&text))
+            })
+    }
+}
+
 struct Chosen<'s> {
     lines: Vec<(usize, &'s Line)>,
     hidden: usize,
@@ -777,7 +914,9 @@ fn chosen<'s>(
     sheet: &'s Sheet,
     query: &ListQuery,
     search: &[String],
-    columns: &[OwnColumn],
+    columns: &'s [OwnColumn],
+    showing: &Showing,
+    wording: Wording<'s>,
 ) -> Result<Chosen<'s>> {
     let sieves: Vec<Sieve<'_>> = query
         .filters
@@ -785,25 +924,21 @@ fn chosen<'s>(
         .enumerate()
         .map(|(index, filter)| Sieve::of(index, filter, columns))
         .collect::<Result<_>>()?;
-    let shows_system = query.filters.iter().any(|filter| filter.key == NAMESPACE);
-    let needle = query.search.trim().to_lowercase();
-    let searched: Vec<Field> = search
-        .iter()
-        .filter_map(|key| Field::of(key, columns))
-        .collect();
-    let matches = |line: &Line| {
-        needle.is_empty()
-            || searched.iter().any(|field| {
-                line.text(*field)
-                    .is_some_and(|text| text.to_lowercase().contains(&needle))
-            })
-    };
+    let hides_system =
+        showing.hides_system() && !query.filters.iter().any(|filter| filter.key == NAMESPACE);
+    let mut search = Search::of(&query.search, search, columns, wording);
     let is_hidden = |line: &Line| {
-        !shows_system
+        hides_system
             && line
                 .namespace
                 .as_ref()
-                .is_some_and(|namespace| is_system(namespace.as_str()))
+                .is_some_and(|namespace| !showing.shows(namespace.as_str()))
+    };
+    let is_left_out = |line: &Line| {
+        showing.names().is_some_and(|names| match wording.own {
+            Some(own) => !own.is_shown(line, names),
+            None => !is_shown(line, names),
+        })
     };
     let (field, down) = match &query.sort {
         None => (Field::Name, false),
@@ -819,7 +954,10 @@ fn chosen<'s>(
     let mut hidden = 0;
     let mut found: Vec<(Option<Rank>, usize, &Line)> = Vec::new();
     for (place, line) in sheet.lines.iter().enumerate() {
-        if !matches(line) || !sieves.iter().all(|sieve| sieve.passes(line)) {
+        if is_left_out(line)
+            || !search.finds(line)
+            || !sieves.iter().all(|sieve| sieve.passes(line))
+        {
             continue;
         }
         if is_hidden(line) {
@@ -896,10 +1034,22 @@ impl ListSource for Objects {
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
         let query = call.params();
-        let asked = asked(&query.filters)?;
+        let showing = if is_placed(self.section) {
+            Showing::of_scope(&query.scope)?
+        } else {
+            Showing::default()
+        };
+        let picked = Picked::of(&showing, &query.filters)?;
         let columns = self.section.columns;
         let Some((cluster, gate)) = Gate::chosen(call.db(), &query.scope).await? else {
             return Ok(Page::new(Vec::new(), 0));
+        };
+        let texts = call.require::<dyn Texts>()?;
+        let lang = call.principal().lang.as_str();
+        let placed = entries(self.section.kinds).find(|entry| entry.namespaced);
+        let shown = |is_empty| showing.told(&gate, placed?, is_empty, texts.as_ref(), lang);
+        let Some(picked) = picked else {
+            return Ok(Page::new(Vec::new(), 0).notes(shown(false)));
         };
         let own = self.section.own;
         let around = Around {
@@ -909,7 +1059,7 @@ impl ListSource for Objects {
         };
         let (read, tally) = tokio::try_join!(
             self.reader
-                .sheet(call.db(), &gate, self.section.reads(), &asked),
+                .sheet(call.db(), &gate, self.section.reads(), &picked),
             async {
                 match own {
                     Some(own) => own.tally(around).await,
@@ -917,8 +1067,6 @@ impl ListSource for Objects {
                 }
             },
         )?;
-        let texts = call.require::<dyn Texts>()?;
-        let lang = call.principal().lang.as_str();
         let Found { sheet, missed } = match read {
             Ok(found) => found,
             Err(refusal) => {
@@ -932,11 +1080,22 @@ impl ListSource for Objects {
         };
         let mut notes = unseen(&missed, texts.as_ref(), lang);
         notes.extend(unopened(&sheet, texts.as_ref(), lang));
+        let wording = Wording {
+            entity: self.section.entity(),
+            own,
+            texts: texts.as_ref(),
+            lang,
+        };
         let Chosen {
             lines: found,
             hidden,
-        } = chosen(&sheet, query, &spec.search, columns)?;
+        } = chosen(&sheet, query, &spec.search, columns, &showing, wording)?;
         let is_narrowed = !query.search.trim().is_empty() || !query.filters.is_empty();
+        let is_empty = found.is_empty()
+            && !is_narrowed
+            && missed.is_empty()
+            && !sheet.cut
+            && sheet.closed.is_empty();
         let is_failed = missed.iter().any(|one| !one.refusal.is_chosen());
         let notice = missed
             .first()
@@ -971,7 +1130,7 @@ impl ListSource for Objects {
         let left_out = [
             sheet.cut.then(|| {
                 let spread =
-                    entries(self.section.kinds).find_map(|entry| gate.spread(entry, &asked));
+                    entries(self.section.kinds).find_map(|entry| gate.spread(entry, &picked.names));
                 let is_wide = spread.is_some();
                 let key = own.map_or_else(|| cut(is_wide), |own| own.cut(is_wide));
                 (key, json!({ "limit": sheet.among(spread.as_ref()) }))
@@ -983,6 +1142,7 @@ impl ListSource for Objects {
                 .text(lang, key, &params)
                 .unwrap_or_else(|| key.to_owned())
         });
+        let left_out = left_out.chain(shown(is_empty));
         if found.is_empty() {
             notes.extend(left_out);
         } else {
@@ -1054,6 +1214,10 @@ fn unread(lines: &[Line], texts: &dyn Texts, lang: &str) -> Option<String> {
     Some(told.unwrap_or_else(|| UNREAD.to_owned()))
 }
 
+fn is_placed(section: &Section) -> bool {
+    entries(section.kinds).any(|entry| entry.namespaced)
+}
+
 pub(crate) fn plain(own: &OwnColumn) -> Column {
     if let Some(standing) = own.standing {
         return standing.column(own.key);
@@ -1078,14 +1242,15 @@ pub(crate) fn listed(
 ) -> FunctionDef {
     let entity = section.entity();
     let entries = || section.kinds.iter().filter_map(|kind| catalog::by_id(kind));
-    let is_placed = entries().any(|entry| entry.namespaced);
-    let namespace = is_placed.then_some(NAMESPACE);
+    let namespace = is_placed(section).then_some(NAMESPACE);
+    let narrowed = namespace.map(|_| NAMESPACES_PARAM);
+    let kind = section.is_mixed().then_some(KIND);
     let searched: Vec<&str> = match section.own {
         Some(own) => own.search().to_vec(),
         None => section
             .columns
             .iter()
-            .filter(|own| holds_text(own.shape) && own.standing.is_none())
+            .filter(|own| holds_text(own.shape))
             .map(|own| own.key)
             .collect(),
     };
@@ -1096,8 +1261,14 @@ pub(crate) fn listed(
     let (first, others): (Vec<&OwnColumn>, Vec<&OwnColumn>) =
         section.columns.iter().partition(|own| own.key == STATUS);
     let mut screen = List::new(&format!("{}.title", section.function))
-        .scope([CLUSTER_PARAM])
-        .search([NAME].into_iter().chain(namespace).chain(searched))
+        .scope([CLUSTER_PARAM].into_iter().chain(narrowed))
+        .search(
+            [NAME]
+                .into_iter()
+                .chain(namespace)
+                .chain(kind)
+                .chain(searched),
+        )
         .column(
             Column::new(NAME, ColumnType::Link)
                 .to(page, OPENED)
@@ -1112,12 +1283,13 @@ pub(crate) fn listed(
             Column::new(namespace, ColumnType::Text)
                 .sortable()
                 .filter_remote(namespaces::OPTIONS)
+                .filter_unless(CLUSTER_PARAM)
                 .pinned(ANYWHERE),
         );
     }
-    if section.is_mixed() {
+    if let Some(kind) = kind {
         screen = screen.column(
-            Column::new(KIND, ColumnType::Text)
+            Column::new(kind, ColumnType::Text)
                 .sortable()
                 .filter_options(entries().map(|entry| entry.kind)),
         );
@@ -1160,6 +1332,7 @@ pub(crate) fn listed(
         .access(Level::Admin, right)
         .unowned()
         .ui(screen
+            .aside(page, OPENED)
             .empty(&format!("{entity}.empty"), None)
             .invalidate_on(["kube.object.*", "kube.workload.*", "kube.cluster.*"]))
         .default_sort(sorted, dir)
@@ -1194,6 +1367,13 @@ mod tests {
             is_placed: false,
         },
     ];
+
+    const WORDING: Wording<'static> = Wording {
+        entity: "kube.config_map",
+        own: None,
+        texts: &Keys,
+        lang: "en",
+    };
 
     fn line(namespace: &str, name: &str, cells: [Option<Cell>; 2]) -> Line {
         Line {
@@ -1234,7 +1414,14 @@ mod tests {
         let query: ListQuery = keel::sdk::serde_json::from_value(query).expect("a query");
         let search = ["name", "namespace", "class"].map(str::to_owned);
         let sheet = sheet();
-        let found = chosen(&sheet, &query, &search, COLUMNS)?;
+        let found = chosen(
+            &sheet,
+            &query,
+            &search,
+            COLUMNS,
+            &Showing::Ordinary,
+            WORDING,
+        )?;
         Ok(found
             .lines
             .into_iter()
@@ -1325,7 +1512,8 @@ mod tests {
         ] {
             let query = json!({ "sort": { "key": "capacity", "dir": dir } });
             let query: ListQuery = keel::sdk::serde_json::from_value(query).expect("a query");
-            let found = chosen(&sheet, &query, &[], &columns).expect("the rows");
+            let found = chosen(&sheet, &query, &[], &columns, &Showing::Ordinary, WORDING)
+                .expect("the rows");
             let names: Vec<&str> = found
                 .lines
                 .iter()
@@ -1431,6 +1619,18 @@ mod tests {
 
     const ROLES: &[&str] = &["cluster_role", "role"];
 
+    fn spaces(names: &[&str]) -> BTreeSet<Namespace> {
+        let named = |name: &&str| Namespace::parse(name).expect("a namespace");
+        names.iter().map(named).collect()
+    }
+
+    fn filtered(names: &[&str]) -> Picked {
+        Picked {
+            names: spaces(names),
+            by_filter: true,
+        }
+    }
+
     struct Keys;
 
     impl Texts for Keys {
@@ -1441,7 +1641,7 @@ mod tests {
 
     async fn roles(first: Option<Refusal>, second: Result<(), Refusal>) -> Result<Sheet, Refusal> {
         let whole = Gate::of(cluster::sample("view"));
-        let steps = Steps::of(&whole, ROLES, &BTreeSet::new()).open;
+        let steps = Steps::of(&whole, ROLES, &Picked::default()).open;
         let until = Instant::now() + Duration::from_millis(100);
         let read = |(entry, _): Step, _| {
             let (first, second) = (first.clone(), second.clone());
@@ -1490,7 +1690,7 @@ mod tests {
             namespaces: Some(json!(["shop"])),
             ..cluster::sample("view")
         });
-        let steps = Steps::of(&gate, ROLES, &BTreeSet::new());
+        let steps = Steps::of(&gate, ROLES, &Picked::default());
         assert_eq!(steps.open.len(), 1);
         assert_eq!(steps.closed, [named(Refusal::Outside)]);
         assert_eq!(
@@ -1508,7 +1708,7 @@ mod tests {
             ..cluster::sample("view")
         });
         let kinds = ["trigger_authentication", "cluster_trigger_authentication"];
-        let steps = Steps::of(&narrow, &kinds, &BTreeSet::new());
+        let steps = Steps::of(&narrow, &kinds, &Picked::default());
         let read: Vec<_> = steps.open.iter().map(|(entry, _)| entry.id).collect();
         assert_eq!(read, ["trigger_authentication"]);
         let closed = Missed {
@@ -1520,7 +1720,7 @@ mod tests {
 
     #[test]
     fn no_section_reads_a_namespace_that_is_left_out() {
-        let bank: BTreeSet<Namespace> = [Namespace::parse("bank").expect("a namespace")].into();
+        let bank = filtered(&["bank"]);
         for (mode, name) in [("only", "shop"), ("except", "bank")] {
             let gate = Gate::of(cluster::Model {
                 secrets: true,
@@ -1565,7 +1765,7 @@ mod tests {
 
     #[test]
     fn a_kind_without_a_namespace_is_passed_over_while_namespaces_are_chosen() {
-        let shop: BTreeSet<Namespace> = [Namespace::parse("shop").expect("a namespace")].into();
+        let shop = filtered(&["shop"]);
         let whole = Gate::of(cluster::sample("view"));
         let narrow = Gate::of(cluster::Model {
             namespaces: Some(json!(["shop"])),
@@ -1578,5 +1778,27 @@ mod tests {
         }
         let alone = Steps::of(&whole, &["cluster_role"], &shop);
         assert_eq!(alone.open.len(), 1);
+    }
+
+    #[test]
+    fn a_choice_in_the_menu_narrows_the_rights_and_never_widens_them() {
+        let narrow = Gate::of(cluster::Model {
+            namespaces: Some(json!(["data", "shop"])),
+            ..cluster::sample("view")
+        });
+        for (menu, expected) in [
+            (&["bank", "shop"][..], Ok(spaces(&["shop"]))),
+            (&["data", "shop"], Ok(spaces(&["data", "shop"]))),
+            (&["bank"], Err(Refusal::Outside)),
+        ] {
+            let picked = Picked::of(&Showing::Named(spaces(menu)), &[]);
+            let picked = picked.expect("no filter").expect("a choice");
+            let mut steps = Steps::of(&narrow, &["role"], &picked);
+            let found = match steps.open.pop() {
+                Some((_, scope)) => Ok(scope),
+                None => Err(steps.closed.remove(0).refusal),
+            };
+            assert_eq!(found, expected.map(Scope::Named), "{menu:?}");
+        }
     }
 }

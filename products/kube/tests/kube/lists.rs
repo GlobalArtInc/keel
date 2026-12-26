@@ -2,7 +2,7 @@ use keel::prelude::*;
 use keel_testkit::{Who, tokio};
 
 use crate::object_yaml::key;
-use crate::objects::words;
+use crate::objects::{searched, words};
 use crate::support::{CREDENTIAL, PRODUCTION, data, execute, names, rows, seeded};
 
 const EXPORT: &str = "/api/v1/x/keel/export";
@@ -70,7 +70,7 @@ async fn the_name_of_a_workload_opens_its_page() {
 }
 
 #[tokio::test]
-async fn the_name_in_every_section_opens_the_page_of_its_row() {
+async fn a_row_of_every_section_opens_beside_the_list_what_its_name_leads_to() {
     let harness = seeded().await;
     let of_the_row = |field: &str| json!({ "id": field, "cluster": "$screen.params.cluster" });
     let mut seen = 0;
@@ -103,11 +103,14 @@ async fn the_name_in_every_section_opens_the_page_of_its_row() {
             _ => ("kube.object.get", of_the_row("$object")),
         };
         assert_eq!(own["type"], json!("link"), "{name}");
-        assert_eq!(
-            own["to"],
-            json!({ "screen": screen, "params": params }),
-            "{name}"
-        );
+        let link = json!({ "screen": screen, "params": params });
+        assert_eq!(own["to"], link, "{name}");
+        let beside = match name {
+            "kube.cluster.list" => Value::Null,
+            _ => link,
+        };
+        assert_eq!(ui["detail"], beside, "{name}");
+        assert_eq!(ui["layout"], Value::Null, "{name}");
         seen += 1;
     }
     assert!(seen > 50, "{seen}");
@@ -250,6 +253,13 @@ async fn workloads_of_system_namespaces_stay_out_until_a_namespace_is_asked_for(
             Value::Null,
         ),
         (
+            "kube.workload.list",
+            json!({ "search": "0 of 0" }),
+            0,
+            Value::Null,
+            Value::Null,
+        ),
+        (
             "kube.daemon_set.list",
             json!({ "scope": scope }),
             0,
@@ -304,6 +314,33 @@ async fn workloads_of_system_namespaces_stay_out_until_a_namespace_is_asked_for(
         .map(|choice| &choice["value"])
         .collect();
     assert_eq!(values, ["default", "kube-system", "shop"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn stored_rows_are_found_by_the_state_in_the_language_of_the_caller() {
+    let harness = seeded().await;
+    let (all, releases) = ("kube.workload.list", "kube.release.list");
+    for (lang, function, search, expected) in [
+        ("en", all, "in progress", vec!["checkout"]),
+        ("ru", all, "обновляется", vec!["checkout"]),
+        ("ru", DEPLOYMENTS, "обновляется", vec!["checkout"]),
+        ("en", all, "обновляется", vec![]),
+        ("en", all, "2 of 3", vec!["checkout"]),
+        ("ru", DEPLOYMENTS, "2 из 3", vec!["checkout"]),
+        ("en", all, "2 из 3", vec![]),
+        ("en", all, "3 of 3", vec![]),
+        ("ru", all, " PROGRESS ", vec!["checkout"]),
+        ("en", all, "deployment", vec!["checkout"]),
+        ("en", DEPLOYMENTS, "deployment", vec![]),
+        ("en", DEPLOYMENTS, "%", vec![]),
+        ("en", releases, "deployed", vec!["traefik"]),
+        ("ru", releases, "развёрнут", vec!["traefik"]),
+        ("ru", releases, "развернут", vec!["traefik"]),
+    ] {
+        let found = searched(&harness, lang, function, search).await;
+        assert_eq!(found, expected, "{lang} {function} {search}");
+    }
     harness.finish().await;
 }
 
@@ -415,7 +452,11 @@ async fn a_namespace_filter_and_the_type_filter_of_events_stay_in_sight() {
             json!("kube.object.anywhere"),
             "{function}"
         );
-        assert!(namespace["filter"].is_object(), "{function}");
+        assert_eq!(
+            namespace["filter"]["unless"],
+            json!("cluster"),
+            "{function}"
+        );
     }
     let events = http.get(Who::Admin, &ui("kube.event.list")).await.json()["ui"].clone();
     assert_eq!(

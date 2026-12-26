@@ -1,10 +1,10 @@
 use keel::prelude::*;
-use keel_testkit::tokio;
+use keel_testkit::{Who, tokio};
 
 use crate::fake::{Answer, Fake, Seen};
 use crate::objects::{list, paths, rows, words};
-use crate::reads::{except, reading};
-use crate::support::{PRODUCTION, attach, execute, seeded};
+use crate::reads::{except, only, reading};
+use crate::support::{PRODUCTION, attach, data, execute, seeded};
 
 const EVENTS: &str = "kube.event.list";
 const LISTED: &str = "/api/v1/events";
@@ -62,6 +62,7 @@ async fn events_come_newest_first_and_lead_to_objects_of_the_catalogue() {
 
     for (params, expected) in [
         (json!({ "search": "bucket" }), vec!["Synced"]),
+        (json!({ "search": "warning" }), vec!["BackOff"]),
         (
             json!({ "filters": [{ "key": "status", "value": "warning" }] }),
             vec!["BackOff"],
@@ -130,6 +131,53 @@ async fn an_event_leads_to_an_object_without_a_namespace_only_where_keel_sees_it
     reading(&harness, &except(&["bank"])).await;
     let found = list(&harness, EVENTS, json!({})).await;
     assert_eq!(rows(&found)[0]["target"], volume);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_event_about_a_namespace_left_out_does_not_name_it() {
+    let fake = Fake::start(|_| {
+        let events = [
+            event("Kept", "Namespace", "shop", 20),
+            event("Gone", "Namespace", "bank", 10),
+        ];
+        Answer::Json(200, json!({ "items": events }))
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+    for (chosen, expected) in [
+        (Value::Null, vec!["Kept", "Gone"]),
+        (except(&["bank"]), vec!["Kept"]),
+        (only(&["shop"]), vec!["Kept"]),
+    ] {
+        reading(&harness, &chosen).await;
+        let found = list(&harness, EVENTS, json!({})).await;
+        assert_eq!(reasons(&found), expected, "{chosen}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_event_about_a_namespace_is_shown_with_the_one_it_lies_in() {
+    let fake = Fake::start(|_| {
+        let events = [("Kept", "shop", 20), ("Gone", "bank", 10)].map(|(reason, name, minute)| {
+            let mut event = event(reason, "Namespace", name, minute);
+            event["metadata"]["namespace"] = json!("default");
+            event["involvedObject"]["namespace"] = Value::Null;
+            event
+        });
+        Answer::Json(200, json!({ "items": events }))
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+    reading(&harness, &except(&["bank"])).await;
+    for chosen in ["default", "*", "default"] {
+        let scope = json!({ "cluster": PRODUCTION, "namespaces": chosen });
+        let found = harness
+            .call(Who::Admin, EVENTS, json!({ "scope": scope }))
+            .await;
+        assert_eq!(reasons(data(&found)), ["Kept"], "{chosen}");
+    }
     harness.finish().await;
 }
 

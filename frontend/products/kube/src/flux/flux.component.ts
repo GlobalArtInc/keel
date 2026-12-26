@@ -33,20 +33,23 @@ const NOTES: readonly (readonly [FluxNote, CountNote['tone']])[] = [
       @if (source.content(); as page) {
         <keel-kube-counts [tiles]="tiles()" (opened)="source.openScreen($event)" />
 
-        <keel-kube-card class="failures" [heading]="t(keys.failures)">
+        <keel-kube-card class="failures" [heading]="t(keys.failures)" [note]="source.narrowed()">
           @if (page.failures.length) {
             <keel-kube-flux-failures
               [rows]="page.failures"
               [linked]="source.linked()"
               (opened)="source.openObject($event)"
             />
-            @if (failedTotal() > page.failures.length) {
-              <p class="shown">{{ shownText(page.failures.length, failedTotal()) }}</p>
+            @if (page.failed > page.failures.length) {
+              <p class="shown">{{ shownText(page.failures.length, page.failed) }}</p>
             }
           } @else {
             @if (!lacking().any) {
-              <p class="good">{{ t(keys.noFailures) }}</p>
+              <p class="good">{{ source.none(keys.noFailures, page.elsewhere) }}</p>
             }
+          }
+          @if (elsewhere(); as text) {
+            <p class="shown elsewhere">{{ text }}</p>
           }
           @if (lacking().any) {
             <keel-kube-lacking
@@ -61,7 +64,11 @@ const NOTES: readonly (readonly [FluxNote, CountNote['tone']])[] = [
         <div class="board">
           <div class="columns">
             <div class="column">
-              <keel-kube-card class="suspended" [heading]="t(keys.suspended)">
+              <keel-kube-card
+                class="suspended"
+                [heading]="t(keys.suspended)"
+                [note]="source.narrowed()"
+              >
                 @if (page.suspended.length) {
                   <keel-kube-flux-suspended
                     [rows]="page.suspended"
@@ -86,7 +93,7 @@ const NOTES: readonly (readonly [FluxNote, CountNote['tone']])[] = [
               </keel-kube-card>
             </div>
             <div class="column">
-              <keel-kube-card class="latest" [heading]="t(keys.latest)">
+              <keel-kube-card class="latest" [heading]="t(keys.latest)" [note]="source.narrowed()">
                 @if (page.latest.length) {
                   <keel-kube-flux-latest
                     [rows]="page.latest"
@@ -151,8 +158,12 @@ export class KubeFluxComponent {
     const unread = (page?.unread ?? []).map((part) => this.kindLabel(part));
     return { denied, unread, any: denied.length + unread.length > 0 };
   });
-  protected readonly failedTotal = computed(() => this.total('failed'));
-  protected readonly suspendedTotal = computed(() => this.total('suspended'));
+  protected readonly elsewhere = computed(() =>
+    this.source.others(this.source.content()?.elsewhere),
+  );
+  protected readonly suspendedTotal = computed(() =>
+    (this.source.content()?.counts ?? []).reduce((sum, count) => sum + count.suspended, 0),
+  );
 
   protected t(key: string): string {
     return this.i18n.t(key);
@@ -167,10 +178,6 @@ export class KubeFluxComponent {
 
   private number(value: number): string {
     return new Intl.NumberFormat(this.dates.locale()).format(value);
-  }
-
-  private total(note: FluxNote): number {
-    return (this.source.content()?.counts ?? []).reduce((sum, count) => sum + count[note], 0);
   }
 
   private kindLabel(kind: string): string {

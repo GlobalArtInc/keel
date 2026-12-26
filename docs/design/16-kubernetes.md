@@ -315,7 +315,7 @@ yes or no (`standing.rs`): `ready` is green, `not_ready` red, `unknown`, also wh
 without a value, and `paused` grey. An object of Flux may also be `progressing`, in the colour of a
 warning. Programmed of a gateway and Accepted of its class are only `ready`, `not_ready` or
 `unknown`. Active of KEDA is `active`, `not_active` or `unknown` and never red, because a scaler at
-rest is in order. The word can be sorted and filtered by and is not searched; a table without the
+rest is in order. The word can be sorted, filtered and searched by; a table without the
 column leaves it empty. The host names of a route come as an array written in text and are shown one
 after another. The address of a source of Flux, `Endpoint` for a `Bucket`, is shown without a login
 and a password. A capacity is sorted by its bytes, and one that cannot be read comes last. The claim
@@ -363,8 +363,42 @@ kept, and a snapshot that lacks a kind for a refusal, a namespace that did not o
 Flux lives 5 seconds. Up to 20 chosen namespaces are read alone, unless a whole snapshot is at hand;
 more of them are picked from a list of the whole cluster if the account may read it; without a
 choice the namespaces `kube-*` are left out, and the list says how many rows that pass its search
-and filters are hidden so. The Namespace filter, and the Type filter of Events, stay in sight above
-the list.
+and filters are hidden so. The Type filter of Events stays in sight above the list.
+
+Which namespaces a list shows is chosen in the menu, beside the cluster, and comes in
+`scope.namespaces` (`showing.rs`): without it everything but `kube-*`, `*` for everything, else up
+to 50 names divided by commas. The value comes from an address, so an empty name, a repeat, a name
+that is not one and a value without `scope.cluster` are refused as errors of the field. The showing
+only narrows what is read, which only narrows the rights: a name outside either is not asked for,
+and when none is left the list says so as it does for a filter. Under the list stands how many of
+the chosen namespaces it could read, and of how many only when each of those is known to exist: when
+Keel reads given names and the last poll found them all in the list of the namespaces of the
+cluster, which its account has to be allowed to see. Otherwise a chosen name could be one the
+cluster does not have, and the number stands alone. What a list could read is not the same for all
+of them: Secrets and releases are read only where the account is given them. An empty list says
+where nothing is only when all the chosen namespaces were read; the lists of stored workloads look
+for that at the last poll that got an answer (`workloads_read`), and the list of releases at its own
+last poll, which is kept in memory; one failure after a good answer is forgiven, and until there is
+an answer the list says that the releases could not be read. When none of the chosen namespaces may
+be read, the lists of stored rows say why, in the words of the gate. The choice narrows a list as a
+search does, so an unread list of releases keeps its table and its note. A name that is gone from
+the cluster stays in the choice. The Namespace filter is offered only where no cluster is chosen;
+the functions still take it and show what both of them name. Kinds without a namespace are not
+touched: the sections that have no other kind do not take the parameter, and in a section of several
+kinds they stay in sight. An event is shown when both the namespace it lies in and the one of its
+object are chosen, so an event about a node is seen with `default`.
+
+The search looks through the whole snapshot, not the page, and only among the rows of the namespaces
+chosen in the menu: at the name, the namespace, the columns of text, the kind in a section of
+several kinds and the state. A state is found by the word its column shows, in the language of the
+caller, by the value a filter takes, such as `terminating`, and a pod also by the reason the cluster
+printed, such as `CrashLoopBackOff` or `Pending`. The words come from the dictionary of the column
+at the moment of the search (`Search` in `object_list.rs`). A snapshot serves people of different
+languages and holds no words. The lists of workloads and of releases are searched in the database by
+the same rule (`search.rs`): the words are looked up first, and the query asks for the states they
+belong to. The text beside or in place of the word is searched as it is shown: `1 of 3` of a
+workload, `3 pods` of a Service. Case does not matter, and in words and texts `ё` and `е` are one
+letter; the names and the values of stored rows are compared as they are.
 
 The name in every section is a link to the page of the row, and in Events the object is; a row that
 has no address shows the text alone, and so does an event about an object without a namespace that
@@ -372,6 +406,11 @@ the account of chosen namespaces may not read. A section that is closed says why
 table, with a button: to the rights of Keel for `outdated`, to the settings of the cluster for
 `outside`, `left_out`, `nothing_read` and `secrets_off`, to the page of the cluster for `foreign`,
 `absent` and `silent`.
+
+A click on a row opens that page beside the list: every section of the catalog, the lists of
+workloads and the list of Secrets have `ui.detail` with the screen and the parameters of the link of
+the name. In Events that is the object of the event, so a row without a `target` opens nothing.
+Clusters have no `detail`, because a cluster is a place of its own.
 
 A section of several kinds shows the kinds that were read and says of each other one why it is not
 shown, one line for all the kinds with the same reason; it is closed only when every kind is
@@ -381,7 +420,7 @@ table, unless rows of the namespaces `kube-*` are hidden, or every kind that is 
 stay. The column Kind holds the name the API gives the kind and can be filtered. A kind the cluster
 does not serve is not mentioned while another one is shown. The kinds are read one after another,
 and one that hangs takes only its share of the time. A kind without a namespace is not read while
-namespaces are chosen.
+the Namespace filter names one.
 
 One gate, `object_place.rs`, stands before every list and object of a cluster. It reads the stored
 rights on every call, asks the cluster nothing and refuses for eight reasons, each with its own
@@ -435,9 +474,9 @@ own list.
 Events are read whole, 20 000 at most, and the newest come first. The time is `lastTimestamp`, then
 `series.lastObservedTime`, then `eventTime`. The message is one line of at most 512 characters. An
 event about a Secret is shown only when the switch of section 3 is on and only in the namespaces it
-covers. The row leads to its object when the kind is in the catalog; a Secret has no page. In a list
-that was cut the newest events may be among those left out, because the cluster gives them by name;
-the list says so.
+covers. An event about a namespace is shown only when that namespace is read. The row leads to its
+object when the kind is in the catalog; a Secret has no page. In a list that was cut the newest
+events may be among those left out, because the cluster gives them by name; the list says so.
 
 The page of a node shows its state, system, kernel, runtime, architecture, allocatable CPU and
 memory, the number of pods it can hold and its taints, and the pods on it with their namespaces,
@@ -507,6 +546,32 @@ given. The panel stores nothing of the answer: the call only reads, and the valu
 What the cluster says in an error about Secrets is dropped in the client, because it could repeat a
 value.
 
+### Overviews and the chosen namespaces
+
+The overviews of a cluster, of Flux and of autoscaling take `namespaces`, the same words as
+`scope.namespaces` of a list (`showing.rs`), and refuse a crooked value the same way. The answer has
+`namespaces`: how many of the chosen ones are read (`shown`, null without a choice), how many are
+read at all and how many there are. Without a choice the counts leave `kube-*` out, but the problems
+there are shown in full: the workloads with a problem, the events of the type `Warning`, the
+failures of Flux, the troubled autoscalers and the pending pods. Otherwise a fallen etcd or
+kube-apiserver would be seen nowhere. The other events of `kube-*` are left out. An event about a
+namespace that is not read is not shown, as in the list of events. `failed` of the Flux page counts
+the failures by the rule of their list, so it can be more than the counts of the kinds together.
+With a choice the problems keep to it too, and `elsewhere` says how many more there are in the other
+namespaces Keel reads; the pending pods have an `elsewhere` of their own. A page that narrows says
+so on its cards, and a card without problems speaks only of the chosen namespaces while there are
+some elsewhere, but of what Keel saw last when the cluster does not answer.
+
+Nodes, their load, the number of pods on each of them, the certificate and the rights of Keel do
+not depend on the choice, and neither do the problems of nodes. The number of running pods does, so
+it stands beside the capacity of the nodes only when every pod of the cluster is counted: with `*`
+and nothing left out of what Keel reads. The last events of a cluster are asked for by the rule of a
+list: up to 20 namespaces one by one, more of them from the whole cluster. Flux and autoscaling are
+read once for everything Keel reads, and the choice is made from that snapshot: only so
+`elsewhere` is exact, and choosing other namespaces asks the cluster nothing. The snapshot of Flux
+therefore keeps its counts, and the newest failures, suspended objects and changes, for each
+namespace.
+
 ### Flux: Overview
 
 `kube.flux.overview`, the first entry of the branch Flux, takes `kube.object.read` and answers for
@@ -567,7 +632,8 @@ else: `denied` and `unread` name `horizontal`, `vertical`, `scaled_object`, `sca
 `pods`. A list that was cut is named in `unread` too, because its counts are not whole. A kind the
 cluster does not serve has no count, and one that is refused is looked for in the list of served
 kinds, as in the overview of Flux: a kind it lacks is not in `denied` either. `refusal` is there only
-when nothing could be read. System namespaces are counted here, and left out of the list until they are chosen.
+when nothing could be read. The pending pods of system namespaces are counted here, because a pod
+that waits is a problem, and left out of the list until they are chosen.
 
 ## 6. Changing
 
@@ -841,9 +907,10 @@ All clusters are in one list, and one that does not answer does not hinder the o
 
 The read functions are `kube.cluster.list`, `kube.cluster.options`, `kube.cluster.overview`,
 `kube.cluster.load`, `kube.workload.list`, `kube.release.list`, `kube.chart.list`, `kube.chart.get`,
-`kube.chart.flux` and `kube.chart.repository.list`. Lists can be searched, sorted and filtered by
-cluster, namespace, type, state and manager; system namespaces are left out by default, and the lists
-of workloads say how many rows are hidden so. The lists of the sections and
+`kube.chart.flux` and `kube.chart.repository.list`. Lists can be searched, sorted and
+filtered by cluster, namespace, type, state and manager; system namespaces are left out by default,
+of the releases only when a cluster is chosen, and the lists of workloads and releases say how many
+rows are hidden so. They take `scope.namespaces` with `scope.cluster`. The lists of the sections and
 `kube.namespace.options` read one cluster, the one in `scope.cluster`: a call without it is refused,
 and an id that names no cluster gives nothing. `kube.namespace.options` gives up to 1000 names, each
 with a hint of how many pods it has and a tag on `kube-*`, and `total`, the hint from the snapshot
@@ -872,8 +939,8 @@ same reason.
 
 The general menu has one item, Kubernetes, which opens a menu of its own
 ([05-modules.md](05-modules.md)). On top of it stands the choice of the cluster, with the links to all
-clusters, to editing the chosen one and to connecting one; the list of clusters has no entry of its
-own. The entries are Overview, Nodes, Namespaces, Events
+clusters, to editing the chosen one and to connecting one, and the choice of the namespaces to show
+out of `kube.namespace.options`; the list of clusters has no entry of its own. The entries are Overview, Nodes, Namespaces, Events
 and the branches of the table below. Each entry takes the chosen
 cluster as `cluster`. A list keeps to it, and with an id that names no cluster it is empty, not an error.
 

@@ -57,7 +57,18 @@ pub(crate) struct Trouble {
     pub denied: bool,
     failed: BTreeSet<Place>,
     pub stale: bool,
+    read: Option<Scope>,
     missed: Misses,
+}
+
+impl Trouble {
+    pub(crate) fn has_read(&self, wanted: &Scope) -> bool {
+        match (wanted, &self.read) {
+            (Scope::Named(names), Some(read)) => names.iter().all(|name| read.covers(name)),
+            (Scope::Named(names), None) => names.is_empty(),
+            (Scope::All | Scope::Except(_), read) => read.is_some(),
+        }
+    }
 }
 
 enum Seen {
@@ -70,6 +81,7 @@ enum Seen {
 struct Listing {
     found: Vec<ReleaseEntry>,
     complete: Vec<Place>,
+    read: BTreeSet<Place>,
     failed: BTreeSet<Place>,
     stale: BTreeSet<Place>,
     answered: bool,
@@ -93,6 +105,27 @@ impl Flux {
         } else {
             old.and_then(|old| old.managed_by.clone())
         }
+    }
+}
+
+impl Listing {
+    fn reach(&self, reading: Option<Scope>, before: Option<Scope>) -> Option<Scope> {
+        if self.read.contains(&None) {
+            return reading;
+        }
+        let is_forgiven =
+            |place: &Place| self.failed.contains(place) && !self.stale.contains(place);
+        if self.failed.contains(&None) {
+            return before.filter(|_| is_forgiven(&None));
+        }
+        let named = |place: &Place| Namespace::parse(place.as_deref()?).ok();
+        let kept = self.failed.iter().filter(|place| is_forgiven(place));
+        let kept = kept
+            .filter_map(named)
+            .filter(|name| before.as_ref().is_some_and(|before| before.covers(name)));
+        Some(Scope::Named(
+            self.read.iter().filter_map(named).chain(kept).collect(),
+        ))
     }
 }
 
@@ -158,6 +191,7 @@ impl Poller {
         &self,
         db: &Db,
         chosen: Option<&str>,
+        wanted: impl Fn(&Connected) -> Option<Scope> + Send,
         texts: &dyn Texts,
         lang: &str,
     ) -> Result<Vec<String>> {
@@ -170,7 +204,9 @@ impl Poller {
             let trouble = self.trouble(&cluster.id);
             if cluster.secrets.is_none() || trouble.denied {
                 denied.push(cluster.name);
-            } else if trouble.stale {
+            } else if trouble.stale
+                || wanted(&cluster).is_some_and(|wanted| !trouble.has_read(&wanted))
+            {
                 unread.push(cluster.name);
             }
         }
@@ -221,6 +257,7 @@ impl Attached {
             after.failed = listing.failed.clone();
             after.stale = !listing.stale.is_empty();
             after.missed = mem::take(&mut listing.charts.missed);
+            after.read = listing.reach(reading, before.read.clone());
             if listing.answered || listing.refused {
                 after.denied = listing.refused;
             }
@@ -229,7 +266,8 @@ impl Attached {
         let Some(changed) = write(&db, &cluster.id, snapshot, seen, now).await? else {
             return Ok(());
         };
-        let noted = (before.denied, before.stale) != (after.denied, after.stale);
+        let noted =
+            (before.denied, before.stale, &before.read) != (after.denied, after.stale, &after.read);
         self.troubles
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -294,6 +332,7 @@ impl Attached {
                 Ok(entries) => {
                     listing.answered = true;
                     listing.found.extend(entries);
+                    listing.read.insert(named(place));
                     listing.complete.push(named(place));
                 }
                 Err(error) if matches!(error.cause(), Error::Forbidden { .. }) => {

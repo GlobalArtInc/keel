@@ -1258,7 +1258,7 @@ describe('the columns that do not fit', () => {
     const fixture = await render(client());
     const element: HTMLElement = fixture.nativeElement;
     expect(shown(element)).toEqual(['name', 'records', 'status', 'dnssec', 'account']);
-    fixture.componentInstance.width.set(560);
+    fixture.componentInstance.width.set(440);
     await settle(fixture);
     expect(shown(element)).toEqual(['name', 'records', 'status']);
     fixture.componentInstance.width.set(2000);
@@ -1389,13 +1389,17 @@ describe('the wrapped primary cell', () => {
     return [...element.querySelectorAll('.body .row [data-column="name"] .wrapped')];
   }
 
-  it('a text primary column wraps and keeps the whole text in the title', async () => {
+  it('a text primary column stays on one line and keeps the whole text in the title', async () => {
     const fixture = await render(client(), primaryAs('text'));
     expect(
       wrapped(fixture.nativeElement).map((cell) => [cell.textContent, cell.getAttribute('title')]),
     ).toEqual([
       ['a.org', 'a.org'],
       ['b.org', 'b.org'],
+    ]);
+    expect(wrapped(fixture.nativeElement).map((cell) => cell.getAttribute('data-lines'))).toEqual([
+      '1',
+      '1',
     ]);
   });
 

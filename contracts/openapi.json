@@ -35930,6 +35930,13 @@
                 "properties": {
                   "cluster": {
                     "$ref": "#/components/schemas/Id"
+                  },
+                  "namespaces": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 3200
                   }
                 },
                 "required": [
@@ -35967,6 +35974,9 @@
                             }
                           ]
                         },
+                        "namespaces": {
+                          "$ref": "#/components/schemas/KubeNamespacesShown"
+                        },
                         "counts": {
                           "type": "array",
                           "items": {
@@ -35978,6 +35988,11 @@
                           "items": {
                             "$ref": "#/components/schemas/AutoscalingAttention"
                           }
+                        },
+                        "elsewhere": {
+                          "type": "integer",
+                          "format": "uint",
+                          "minimum": 0
                         },
                         "pending": {
                           "$ref": "#/components/schemas/AutoscalingPending"
@@ -35997,8 +36012,10 @@
                       },
                       "required": [
                         "cluster",
+                        "namespaces",
                         "counts",
                         "attention",
+                        "elsewhere",
                         "pending",
                         "denied",
                         "unread"
@@ -39138,6 +39155,13 @@
                 "properties": {
                   "cluster": {
                     "$ref": "#/components/schemas/Id"
+                  },
+                  "namespaces": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 3200
                   }
                 },
                 "required": [
@@ -39221,7 +39245,7 @@
                           ]
                         },
                         "namespaces": {
-                          "$ref": "#/components/schemas/ClusterOverviewNamespaces"
+                          "$ref": "#/components/schemas/KubeNamespacesShown"
                         },
                         "workloads": {
                           "$ref": "#/components/schemas/ClusterOverviewWorkloads"
@@ -39241,6 +39265,11 @@
                           "items": {
                             "$ref": "#/components/schemas/ClusterProblem"
                           }
+                        },
+                        "elsewhere": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
                         },
                         "events": {
                           "type": "array",
@@ -39278,6 +39307,7 @@
                         "namespaces",
                         "workloads",
                         "problems",
+                        "elsewhere",
                         "events",
                         "metrics",
                         "denied",
@@ -40756,6 +40786,13 @@
                 "properties": {
                   "cluster": {
                     "$ref": "#/components/schemas/Id"
+                  },
+                  "namespaces": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 3200
                   }
                 },
                 "required": [
@@ -40793,6 +40830,9 @@
                             }
                           ]
                         },
+                        "namespaces": {
+                          "$ref": "#/components/schemas/KubeNamespacesShown"
+                        },
                         "counts": {
                           "type": "array",
                           "items": {
@@ -40804,6 +40844,16 @@
                           "items": {
                             "$ref": "#/components/schemas/KubeFluxFailure"
                           }
+                        },
+                        "failed": {
+                          "type": "integer",
+                          "format": "uint",
+                          "minimum": 0
+                        },
+                        "elsewhere": {
+                          "type": "integer",
+                          "format": "uint",
+                          "minimum": 0
                         },
                         "suspended": {
                           "type": "array",
@@ -40835,8 +40885,11 @@
                       },
                       "required": [
                         "cluster",
+                        "namespaces",
                         "counts",
                         "failures",
+                        "failed",
+                        "elsewhere",
                         "suspended",
                         "latest",
                         "appliedUnknown",
@@ -57725,6 +57778,11 @@
             "format": "uint",
             "minimum": 0
           },
+          "elsewhere": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
           "rows": {
             "type": "array",
             "items": {
@@ -57735,6 +57793,7 @@
         "required": [
           "total",
           "unscheduled",
+          "elsewhere",
           "rows"
         ]
       },
@@ -58408,25 +58467,6 @@
           "ok",
           "absent"
         ]
-      },
-      "ClusterOverviewNamespaces": {
-        "type": "object",
-        "properties": {
-          "read": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32"
-          },
-          "total": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32"
-          }
-        }
       },
       "ClusterOverviewNode": {
         "type": "object",
@@ -62339,6 +62379,33 @@
           "name",
           "namespace"
         ]
+      },
+      "KubeNamespacesShown": {
+        "type": "object",
+        "properties": {
+          "shown": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          },
+          "read": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
       },
       "KubeObjectAction": {
         "type": "object",

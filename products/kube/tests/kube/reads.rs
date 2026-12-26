@@ -6,7 +6,7 @@ use keel_testkit::{Harness, Who, tokio};
 
 use crate::fake::{Answer, Fake, REVIEWS, Seen, reviewed, well};
 use crate::object_yaml::key;
-use crate::objects::{list, paths, row, rows, table, words};
+use crate::objects::{list, paths, row, rows, searched, table, words};
 use crate::support::{PRODUCTION, attach, data, execute, names, seeded};
 
 const CHECKOUT: &str = "00000000000000000000000011";
@@ -188,6 +188,23 @@ async fn a_release_of_a_namespace_left_out_is_not_listed() {
 }
 
 #[tokio::test]
+async fn a_search_by_state_finds_nothing_stored_of_a_namespace_left_out() {
+    let harness = seeded().await;
+    for (function, search, home, name) in [
+        ("kube.workload.list", "in progress", "shop", "checkout"),
+        ("kube.deployment.list", "2 of 3", "shop", "checkout"),
+        (RELEASES, "deployed", "ingress", "traefik"),
+    ] {
+        for (chosen, expected) in [(only(&[home]), vec![name]), (except(&[home]), vec![])] {
+            reading(&harness, &chosen).await;
+            let found = searched(&harness, "en", function, search).await;
+            assert_eq!(found, expected, "{function} {search} {chosen}");
+        }
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn nothing_to_read_is_a_refusal_and_not_an_empty_list() {
     let fake = Fake::start(maps);
     let harness = seeded().await;
@@ -302,13 +319,13 @@ async fn stored_workloads_of_a_namespace_left_out_are_neither_listed_nor_counted
     attach(&harness, &fake, "view", "null").await;
     let counted = "UPDATE kube_cluster SET namespaces_total = 24, namespaces_read = 20";
     execute(&harness, counted).await;
-    for (chosen, listed, total) in [
-        (Value::Null, 1, 2),
-        (only(&["shop", "blog"]), 1, 1),
-        (except(&["shop"]), 0, 1),
+    for (chosen, is_read, total) in [
+        (Value::Null, true, 2),
+        (only(&["shop", "blog"]), true, 1),
+        (except(&["shop"]), false, 1),
         (
             json!({ "mode": "only", "namespaces": ["Not a name"] }),
-            0,
+            false,
             0,
         ),
     ] {
@@ -320,7 +337,7 @@ async fn stored_workloads_of_a_namespace_left_out_are_neither_listed_nor_counted
         ] {
             let page = list(&harness, function, json!({})).await;
             let found = page.to_string().contains("\"shop\"");
-            assert_eq!(found, listed == 1, "{function} {chosen}");
+            assert_eq!(found, is_read, "{function} {chosen}");
         }
         let everywhere = harness
             .call(Who::Admin, "kube.workload.list", json!({}))
@@ -328,13 +345,13 @@ async fn stored_workloads_of_a_namespace_left_out_are_neither_listed_nor_counted
         let everywhere = names(rows(data(&everywhere))).contains(&"collector");
         assert!(everywhere, "{chosen}");
 
-        let params = json!({ "cluster": PRODUCTION });
+        let params = json!({ "cluster": PRODUCTION, "namespaces": "*" });
         let page = harness
             .call(Who::Admin, "kube.cluster.overview", params)
             .await;
         let page = data(&page);
         assert_eq!(page["workloads"]["total"], json!(total), "{chosen}");
-        let counted = json!({ "read": 20, "total": 24 });
+        let counted = json!({ "shown": null, "read": 20, "total": 24 });
         assert_eq!(page["namespaces"], counted, "{chosen}");
     }
     harness.finish().await;

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use keel::prelude::*;
@@ -9,7 +9,7 @@ use keel_kube_client::status::PodStatus;
 use keel_kube_client::{Cell, Error, NodeEntry, NodeStatus, NodeUsage, Scope, Shape};
 
 use crate::kinds::{OwnColumn, SECTIONS, told};
-use crate::object_list::{Around, Asked, Cells, Lines, Own, Reads, Tally, plain, table};
+use crate::object_list::{Around, Asked, Cells, Lines, Own, Picked, Reads, Tally, plain, table};
 use crate::pod_list;
 use crate::snapshots::{Line, Sheet};
 use crate::workload_page::within;
@@ -95,7 +95,7 @@ impl Own for Nodes {
     }
 
     fn search(&self) -> &'static [&'static str] {
-        &["roles", "version", "address"]
+        &[STATUS, "roles", "version", "address"]
     }
 
     fn dress(&self, cells: &mut Cells, texts: &dyn Texts, lang: &str) {
@@ -142,7 +142,7 @@ impl Own for Nodes {
         let is_whole = matches!(gate.reading(), Ok(Scope::All));
         let read = async {
             if is_whole {
-                let everywhere = BTreeSet::new();
+                let everywhere = Picked::default();
                 reader.sheet(db, gate, pods.reads(), &everywhere).await
             } else {
                 reader.whole(db, gate, CROWD).await
@@ -337,6 +337,7 @@ mod tests {
         assert_eq!(COLUMNS[PODS_PLACE].key, "pods");
         assert_eq!(pod_list::COLUMNS[pod_list::NODE_PLACE].key, "node");
         assert_eq!(pod_list::COLUMNS[pod_list::STATUS_PLACE].key, "status");
+        assert_eq!(pod_list::COLUMNS[pod_list::CODE_PLACE].key, "code");
     }
 
     #[test]

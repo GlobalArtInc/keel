@@ -54,7 +54,7 @@ impl Releases for Installed {
         texts: &dyn Texts,
         lang: &str,
     ) -> Result<Vec<String>> {
-        self.poller.notes(db, cluster, texts, lang).await
+        self.poller.notes(db, cluster, |_| None, texts, lang).await
     }
 
     fn refusal(&self, gate: &Gate) -> Option<Refusal> {

@@ -2,7 +2,7 @@ use keel::prelude::*;
 use keel_testkit::tokio;
 
 use crate::fake::{Answer, Fake, Seen};
-use crate::objects::{list, paths, rows, words};
+use crate::objects::{list, paths, rows, searched, words};
 use crate::support::{PRODUCTION, attach, names, seeded};
 
 const SERVICES: &str = "kube.service.list";
@@ -133,6 +133,17 @@ async fn services_tell_no_pods_from_pods_that_are_not_theirs_to_have() {
     let sort = json!({ "sort": { "key": "pods", "dir": "asc" } });
     let sorted = list(&harness, SERVICES, sort).await;
     assert_eq!(names(&rows(&sorted)[..1]), ["old"]);
+    for (lang, search, expected) in [
+        ("en", "no pods", "old"),
+        ("en", "not all ready", "api"),
+        ("en", "1 of 3", "api"),
+        ("en", "2 addresses", "by-hand"),
+        ("ru", "подов: 2", "gateway"),
+        ("en", "loadbalancer", "gateway"),
+    ] {
+        let found = searched(&harness, lang, SERVICES, search).await;
+        assert_eq!(found, [expected], "{lang} {search}");
+    }
     assert_eq!(paths(&fake), [LISTED, SLICES]);
     harness.finish().await;
 }

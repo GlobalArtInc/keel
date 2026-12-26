@@ -10,13 +10,14 @@ use keel::sdk::sea_orm::{
 };
 use keel::sdk::system::{PermissionCatalogue, Texts};
 use keel_kube_clusters::api::{
-    CLUSTER_PARAM, ChartUse, ChartVerdict, Charts, Clusters, Newest, inside, scoped_cluster,
-    snapshots,
+    CLUSTER_PARAM, ChartUse, ChartVerdict, Charts, Clusters, NAMESPACES_PARAM, Newest, Showing,
+    Snapshot, inside, scoped_cluster, searched, snapshot, snapshots,
 };
 
 use crate::{poll, release};
 
 const READ: &str = "kube.release.read";
+const ENTITY: &str = "kube.release";
 const CHARTS: &str = "kube.chart.list";
 const CHART: &str = "kube.chart.get";
 const READ_CHARTS: &str = "kube.chart.read";
@@ -27,9 +28,11 @@ const IN_GIT: &str = "kube.release.in_git";
 const NEW_VERSIONS: &str = "kube.release.footer.new_versions";
 const DASH: &str = "kube.release.footer.dash";
 const BATCH: usize = 500;
+const MANAGERS: [&str; 1] = [poll::FLUX];
 const NAMESPACE: &str = "namespace";
 const MAX_OPTIONS: u32 = 100;
-const MANAGERS: [&str; 1] = [poll::FLUX];
+const OF_SYSTEM: &str = "kube-%";
+const SYSTEM: &str = "kube.object.system";
 const CLUSTER_EDIT: &str = "kube.cluster.edit";
 const CLUSTER_OVERVIEW: &str = "kube.cluster.overview";
 const CLOSED: &str = "kube.release.notice.title";
@@ -170,13 +173,29 @@ impl ListSource for Listing {
     type Row = Listed;
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
+        let query = call.params();
+        let showing = Showing::of_scope(&query.scope)?;
+        let cluster = scoped_cluster(&query.scope);
         let mut select = release::Entity::find().filter(readable(call.db()).await?);
-        let chosen = scoped_cluster(&call.params().scope);
-        if let Some(cluster) = &chosen {
+        if let Some(cluster) = &cluster {
             select = select.filter(release::Column::ClusterId.eq(cluster.as_str()));
         }
-        let page = fetch_page(select.clone(), call, spec).await?;
-        let verdicts = verdicts(call, &select).await?;
+        if let Some(named) = inside(&showing.scope(), release::Column::Namespace) {
+            select = select.filter(named);
+        }
+        let states = STATUSES.map(|(status, _)| status);
+        let (select, spec) = searched(select, call, spec, ENTITY, &states, None)?;
+        let is_asked = query.filters.iter().any(|filter| filter.key == NAMESPACE);
+        let (visible, hidden) = if cluster.is_none() || is_asked || !showing.hides_system() {
+            (select, 0)
+        } else {
+            let ordinary = release::Column::Namespace.not_like(OF_SYSTEM);
+            let of_system = release::Column::Namespace.like(OF_SYSTEM);
+            let hidden = fetch_page(select.clone().filter(of_system), call, &spec).await?;
+            (select.filter(ordinary), hidden.total)
+        };
+        let page = fetch_page(visible.clone(), call, &spec).await?;
+        let verdicts = verdicts(call, &visible).await?;
         let texts = call.require::<dyn Texts>()?;
         let lang = call.principal().lang.as_str();
         let words = |key: &str, params: Value| {
@@ -217,24 +236,80 @@ impl ListSource for Listing {
                 }
             })
             .collect();
-        let mut page = Page::new(data, page.total);
+        let page = Page::new(data, page.total);
+        let mut under = Vec::new();
         if let Some(verdicts) = verdicts.as_ref().filter(|_| page.total > 0) {
-            let count = new_versions(call, spec, &select, verdicts).await?;
-            let counted = words(NEW_VERSIONS, json!({ "count": count }));
-            page = page.footer(format!("{counted} {}", words(DASH, json!({}))));
+            let count = new_versions(call, &spec, &visible, verdicts).await?;
+            under.push(words(NEW_VERSIONS, json!({ "count": count })));
+            under.push(words(DASH, json!({})));
         }
-        let notes = call
-            .require::<poll::Poller>()?
-            .notes(call.db(), chosen.as_deref(), texts.as_ref(), lang)
-            .await?;
-        let query = call.params();
         let is_narrowed = !query.search.trim().is_empty() || !query.filters.is_empty();
-        let keeps_table = page.total > 0 || is_narrowed || notes.is_empty();
-        match chosen.filter(|_| !keeps_table) {
-            Some(chosen) => Ok(page.notice(closed(call, chosen, &notes).await?)),
-            None => Ok(page.notes(notes)),
+        let is_bare = page.total == 0 && !is_narrowed;
+        let row = match (&cluster, showing.names()) {
+            (Some(cluster), Some(_)) => snapshot(call.db(), cluster).await?,
+            _ => None,
+        };
+        let reading = row.as_ref().and_then(Snapshot::reading);
+        let wanted = reading
+            .map(|reading| reading.common(showing.scope()))
+            .filter(|_| is_bare);
+        let poller = call.require::<poll::Poller>()?;
+        let mut notes = poller
+            .notes(
+                call.db(),
+                cluster.as_deref(),
+                |_| wanted.clone(),
+                texts.as_ref(),
+                lang,
+            )
+            .await?;
+        let keeps_table = page.total > 0
+            || hidden > 0
+            || is_narrowed
+            || showing.names().is_some()
+            || notes.is_empty();
+        let Some(chosen) = cluster else {
+            return Ok(footed(page.notes(notes), under));
+        };
+        if !keeps_table {
+            return Ok(page.notice(closed(call, chosen, &notes).await?));
         }
+        let trouble = poller.trouble(&chosen);
+        let has_read = wanted.is_none_or(|wanted| trouble.has_read(&wanted));
+        let is_empty = is_bare && notes.is_empty() && has_read;
+        let told = left_out(call, row.as_ref(), &showing, hidden, is_empty)?;
+        Ok(if page.total == 0 {
+            notes.extend(told);
+            page.notes(notes)
+        } else {
+            under.extend(told);
+            footed(page.notes(notes), under)
+        })
     }
+}
+
+fn footed(page: Page<Listed>, under: Vec<String>) -> Page<Listed> {
+    if under.is_empty() {
+        page
+    } else {
+        page.footer(under.join(" "))
+    }
+}
+
+fn left_out(
+    call: &Call<ListQuery>,
+    row: Option<&Snapshot>,
+    showing: &Showing,
+    hidden: u64,
+    is_empty: bool,
+) -> Result<Option<String>> {
+    let texts = call.require::<dyn Texts>()?;
+    let lang = call.principal().lang.as_str();
+    if hidden > 0 {
+        let told = texts.text(lang, SYSTEM, &json!({ "count": hidden }));
+        return Ok(told.or_else(|| Some(SYSTEM.to_owned())));
+    }
+    Ok(row.and_then(|row| row.told(showing, is_empty, texts.as_ref(), lang)))
 }
 
 async fn closed(call: &Call<ListQuery>, chosen: String, notes: &[String]) -> Result<Notice> {
@@ -265,8 +340,8 @@ pub(crate) fn list() -> FunctionDef {
         .access(Level::Admin, READ)
         .unowned()
         .ui(List::new("kube.release.list.title")
-            .scope([CLUSTER_PARAM])
-            .search(["name", "chart", "namespace"])
+            .scope([CLUSTER_PARAM, NAMESPACES_PARAM])
+            .search(["name", "chart", "namespace", "status"])
             .column(Column::new("name", ColumnType::Text).sortable().primary())
             .column(
                 Column::new("status", ColumnType::Status)
@@ -281,7 +356,8 @@ pub(crate) fn list() -> FunctionDef {
             .column(
                 Column::new(NAMESPACE, ColumnType::Text)
                     .sortable()
-                    .filter_remote("kube.release.namespaces"),
+                    .filter_remote("kube.release.namespaces")
+                    .filter_unless(CLUSTER_PARAM),
             )
             .column(
                 Column::new("chart", ColumnType::Text)

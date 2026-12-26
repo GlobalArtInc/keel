@@ -197,13 +197,15 @@
   "ui": {
     "title": "kube.event.list.title",
     "search": [
+      "status",
       "reason",
       "object",
       "namespace",
       "message"
     ],
     "scope": [
-      "cluster"
+      "cluster",
+      "namespaces"
     ],
     "columns": [
       {
@@ -245,7 +247,8 @@
         "type": "text",
         "sortable": true,
         "filter": {
-          "remote": "kube.namespace.options"
+          "remote": "kube.namespace.options",
+          "unless": "cluster"
         },
         "pinned": "kube.object.anywhere"
       },
@@ -295,6 +298,13 @@
       "kube.object.*",
       "kube.workload.*",
       "kube.cluster.*"
-    ]
+    ],
+    "detail": {
+      "screen": "kube.object.get",
+      "params": {
+        "id": "$target",
+        "cluster": "$screen.params.cluster"
+      }
+    }
   }
 }

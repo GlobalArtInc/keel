@@ -1025,6 +1025,7 @@
       "flux": "Flux",
       "gateway": "Gateway API",
       "helm": "Helm",
+      "namespaces": "Namespaces",
       "network": "Network",
       "overview": "Overview",
       "storage": "Storage",
@@ -1185,6 +1186,7 @@
         "cluster": "Choose a cluster",
         "gone": "The cluster has no such object any more",
         "managed": "{manager} manages this object ({name}) and will put it back. Confirm to go on",
+        "namespaces": "This is not a choice of namespaces: up to {max} names are taken, each of them once",
         "no_log": "Only a pod has a log",
         "replaced": "Another object has taken this name since the list was read. Nothing was deleted",
         "source": "Keel cannot tell whether Flux or Argo CD manages this object. Nothing was sent",
@@ -1256,7 +1258,14 @@
           "title": "The cluster could not be read"
         }
       },
-      "system": "In system namespaces (kube-*), not shown: {count}. Choose one in the Namespace filter to see them",
+      "showing": {
+        "count": "Namespaces: {count}",
+        "count_of": "Namespaces: {count} of {total}",
+        "nothing": "Nothing in {name}",
+        "nothing_and": "Nothing in {names} and {last}",
+        "nothing_more": "Nothing in {names} and {more} more"
+      },
+      "system": "In system namespaces (kube-*), not shown: {count}. Choose a namespace to see them",
       "view": {
         "about": "Details",
         "age": {
@@ -1264,6 +1273,7 @@
           "hours": "Age: {count} h",
           "minutes": "Age: {count} min"
         },
+        "allEvents": "All {count}",
         "anyHost": "Any",
         "binary": "Not text",
         "column": {
@@ -1295,6 +1305,7 @@
         "empty": "There is nothing more to show about this object",
         "init": "Runs before the others",
         "keys": "Keys",
+        "kindIn": "{kind} in {namespace}",
         "labels": "Labels",
         "leftOut": {
           "events": "Events of this object are kept in the namespace default, and Keel does not read it",
@@ -1321,7 +1332,7 @@
         "nodes": "Nodes",
         "pods": "Pods",
         "podsOf": "{running} of {capacity}, with the system ones",
-        "podsRunning": "{running}, with the system ones",
+        "podsRunning": "{running} running",
         "ready": "{ready} of {total} ready",
         "title": "In the cluster",
         "unmanaged": "Neither Flux nor Argo CD",
@@ -1418,6 +1429,14 @@
       },
       "recheck": "Check again",
       "refresh": "Refresh",
+      "showing": {
+        "count": "{count} namespaces",
+        "elsewhere": "{count} more in other namespaces",
+        "none": "No problems in the chosen namespaces",
+        "one": "1 namespace",
+        "pods": "{running} in {count} namespaces",
+        "podsInOne": "{running} in 1 namespace"
+      },
       "title": "Overview"
     },
     "pending_pod": {

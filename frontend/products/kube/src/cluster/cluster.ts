@@ -1,3 +1,5 @@
+import type { NamespacesShown } from '../shared/showing';
+
 export const CLUSTER_OVERVIEW = 'kube.cluster.overview';
 export const CLUSTER_LOAD = 'kube.cluster.load';
 export const CLUSTER_LIST = 'kube.cluster.list';
@@ -193,11 +195,6 @@ export interface ClusterEvent {
   count: number;
 }
 
-export interface ReadNamespaces {
-  read?: number | null;
-  total?: number | null;
-}
-
 export interface ClusterPage {
   id: string;
   name: string;
@@ -209,10 +206,11 @@ export interface ClusterPage {
   authorityUntil?: string | null;
   account: AccountView | null;
   nodes: NodesView | null;
-  namespaces: ReadNamespaces;
+  namespaces: NamespacesShown;
   workloads: WorkloadsView;
   pods: PodsView | null;
   problems: ProblemView[];
+  elsewhere: number;
   events: ClusterEvent[];
   silent?: string | null;
   denied: ClusterPart[];
