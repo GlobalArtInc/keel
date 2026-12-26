@@ -198,6 +198,8 @@ source string.
 | `ui.row_actions` | which actions appear on a row; the rest are toolbar and group actions |
 | `ui.empty` | empty-state title and the action it offers |
 | `ui.invalidate_on` | event masks; a matching `data.invalidate` on the event stream refreshes the list |
+| `ui.paging` | a list only: `scroll` asks for a list without page numbers; absent for a list with pages. `page` and `pageSize` of the request are the same either way |
+| `ui.after` | an action only: `{ function }` names the screen to go to after the action has succeeded, a `list`, `get` or `form` without required parameters that everyone who may call the action may open, else the freeze fails; dropped for a caller to whom the screen is closed at the moment, and optional for a client, which without it ends the action as before |
 
 Values written as `$id` in `to.params` and `action.params` refer to the row's key column of the
 current row; in `master_detail` params `$id` likewise names the selected row. The `params` of an

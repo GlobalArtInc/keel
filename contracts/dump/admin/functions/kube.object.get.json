@@ -185,6 +185,12 @@
           "$ref": "#/$defs/KubeObjectPart"
         }
       },
+      "leftOut": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeObjectPart"
+        }
+      },
       "actions": {
         "$ref": "#/$defs/KubeObjectActions"
       }
@@ -207,6 +213,7 @@
       "events",
       "denied",
       "unread",
+      "leftOut",
       "actions"
     ],
     "$defs": {

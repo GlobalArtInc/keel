@@ -50,6 +50,7 @@ impl Own for Services {
                 let pods = endpoints.and_then(|found| found.pods(&service));
                 let addresses = endpoints.and_then(|found| found.addresses(&service));
                 Line {
+                    pause_unread: false,
                     kind: asked.entry,
                     cells: cells(&service, pods, addresses),
                     uid: service.uid,
@@ -60,7 +61,11 @@ impl Own for Services {
                 }
             })
             .collect();
-        Ok((lines, found.cut))
+        Ok(Lines {
+            lines,
+            cut: found.cut,
+            closed: found.closed,
+        })
     }
 
     fn column(&self, own: &OwnColumn) -> Option<Column> {

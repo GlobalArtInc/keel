@@ -4,7 +4,7 @@ use serde::Deserialize;
 use crate::address::{Namespace, ObjectKind, ObjectName, Path, Scope};
 use crate::client::Client;
 use crate::error::Error;
-use crate::pages::Objects;
+use crate::pages::{Objects, Placed};
 use crate::source::without_logins;
 use crate::table::{Head, RawHead};
 
@@ -21,6 +21,7 @@ const TEXT_CAP: usize = 512;
 pub struct Scalers {
     pub scalers: Vec<Scaler>,
     pub cut: bool,
+    pub closed: Vec<Namespace>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,6 +111,12 @@ struct RawStatus {
 
 type Judged<'c> = Option<(ScalerState, Option<&'c RawCondition>)>;
 
+impl Placed for RawScaler {
+    fn home(&self) -> Option<&str> {
+        self.metadata.as_ref()?.head.home()
+    }
+}
+
 impl Client {
     pub async fn scalers(
         &self,
@@ -126,7 +133,7 @@ impl Client {
         let found = self
             .wire
             .capped(
-                &scope.places(),
+                scope,
                 |namespace| Path::of(kind, namespace),
                 &mut Objects(read),
                 most,
@@ -135,6 +142,7 @@ impl Client {
         Ok(Scalers {
             scalers: found.items,
             cut: found.cut,
+            closed: found.closed,
         })
     }
 }

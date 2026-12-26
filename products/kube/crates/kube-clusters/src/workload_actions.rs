@@ -586,7 +586,7 @@ impl Desk {
         if !self.act.fits(place.kind) {
             return Err(KeelError::conflict(ERROR_KIND).param("kind", place.kind.as_str()));
         }
-        let reading = place.operable().map_err(|key| closed(place, key))?;
+        let permitted = place.operable().map_err(|key| closed(place, key))?;
         let draft = match &self.act {
             Act::Yaml(edit) => Some(edit.read().await?),
             _ => None,
@@ -603,7 +603,7 @@ impl Desk {
         .await
         .map_err(|error| self.actor.unread(&error))?;
         if self.act.rewrites_the_source()
-            && let Some(owner) = self.owner(&client, &live, &reading, until).await?
+            && let Some(owner) = self.owner(&client, &live, &permitted, until).await?
         {
             told.insert(MANAGED.to_owned(), json!(manager(owner.tool)));
             if !self.managed {
@@ -667,10 +667,10 @@ impl Desk {
         &self,
         client: &Client,
         live: &Workload,
-        reading: &Scope,
+        permitted: &Scope,
         until: Instant,
     ) -> Result<Option<Owner>> {
-        owned(client, live, reading, until)
+        owned(client, live, permitted, until)
             .await
             .map_err(|doubt| doubt.refusal(&self.actor, ERROR_SOURCE))
     }

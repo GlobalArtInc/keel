@@ -148,7 +148,7 @@ impl Site {
     pub(crate) async fn open(
         actor: &Actor,
         cluster: &str,
-        reading: Scope,
+        permitted: Scope,
         until: Instant,
     ) -> Result<Self> {
         let client = opened(actor.clusters.as_ref(), &actor.db, cluster, until)
@@ -156,7 +156,7 @@ impl Site {
             .map_err(|key| actor.unsent(&key))?;
         Ok(Self {
             client,
-            managers: Managers::new(reading),
+            managers: Managers::new(permitted),
         })
     }
 
@@ -390,12 +390,12 @@ async fn sites(actor: &Actor, asked: &[Asked]) -> Result<Vec<Arc<Site>>> {
     let mut open: BTreeMap<&str, Arc<Site>> = BTreeMap::new();
     let mut sites = Vec::with_capacity(asked.len());
     for asked in asked {
-        let reading = asked.seat.operable(&DELETED)?;
+        let permitted = asked.seat.operable(&DELETED)?;
         let cluster = asked.seat.cluster();
         let site = match open.get(cluster) {
             Some(site) => Arc::clone(site),
             None => {
-                let site = Arc::new(Site::open(actor, cluster, reading, until).await?);
+                let site = Arc::new(Site::open(actor, cluster, permitted, until).await?);
                 open.insert(cluster, Arc::clone(&site));
                 site
             }

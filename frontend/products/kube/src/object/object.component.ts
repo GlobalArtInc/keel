@@ -38,6 +38,7 @@ import {
   PhxTabGroupComponent,
   type PhxIconName,
 } from '@globalart/phoenix-ui';
+import { CLUSTER_EDIT } from '../cluster/cluster';
 import { callErrorOf } from '../shared/call';
 import { KubeEventsPanelComponent } from '../shared/events-panel.component';
 import { keptPage, lostRefusal } from '../shared/held';
@@ -53,7 +54,7 @@ import { KEYS, LOST_ERROR, type LogChoice, type LogPod } from '../workload/workl
 import { YAML_KEYS, YAML_TARGET, type YamlManager } from '../workload/yaml';
 import { KubeYamlComponent } from '../workload/yaml.component';
 import { KubeYamlStore } from '../workload/yaml.store';
-import { ageText, eventRows, missingPart, missingText, placeText } from './format';
+import { ageText, eventRows, eventsLeftOut, missingPart, missingText, placeText } from './format';
 import {
   DELETE_ACTION,
   KIND_REASON,
@@ -282,7 +283,13 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
               }
             }
             @case ('events') {
-              <keel-kube-events-panel [rows]="events()" [missing]="eventsMissing()" />
+              <keel-kube-events-panel
+                [rows]="events()"
+                [missing]="eventsMissing()"
+                [leftOut]="leftOutEvents()"
+                [editable]="screens().has(editScreen)"
+                (edited)="editCluster(page.cluster.id)"
+              />
             }
             @case ('logs') {
               @if (page.actions.logs.allowed) {
@@ -356,6 +363,7 @@ export class KubeObjectComponent {
 
   protected readonly keys = OBJECT_KEYS;
   protected readonly yamlKeys = YAML_KEYS;
+  protected readonly editScreen = CLUSTER_EDIT;
   protected readonly deleteLabel = 'kube.object.action.delete';
   protected readonly logSource = podLog(this.pick.id);
 
@@ -448,6 +456,10 @@ export class KubeObjectComponent {
   protected readonly eventsMissing = computed(() => {
     const page = this.page();
     return page === null ? null : missingPart(page, 'events');
+  });
+  protected readonly leftOutEvents = computed(() => {
+    const page = this.page();
+    return page === null ? null : eventsLeftOut(page, this.translate);
   });
   protected readonly logPods = computed<LogPod[]>(() => {
     const page = this.page();
@@ -573,6 +585,10 @@ export class KubeObjectComponent {
 
   open(target: Opening): void {
     void this.navigation.screen(target);
+  }
+
+  editCluster(id: string): void {
+    this.open({ screen: CLUSTER_EDIT, params: { id } });
   }
 
   unsaved(): boolean {
