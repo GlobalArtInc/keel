@@ -489,8 +489,8 @@ describe('a panel beside a list', () => {
     expect(element('.layer > .panel').contains(document.activeElement)).toBe(true);
     expect(given).toEqual([]);
 
-    element<HTMLButtonElement>('.close').focus();
-    await press('.close');
+    element<HTMLButtonElement>('.layer .close').focus();
+    await press('.layer .close');
     expect(given).toEqual([TWO]);
   });
 
@@ -512,7 +512,7 @@ describe('a panel beside a list', () => {
     };
 
     await escape(element('.layer input'));
-    await escape(element('.close'), true);
+    await escape(element('.layer .close'), true);
     const overlay = document.createElement('div');
     overlay.className = 'cdk-overlay-container';
     overlay.innerHTML = '<div role="dialog" aria-modal="true"></div>';
@@ -521,7 +521,7 @@ describe('a panel beside a list', () => {
     overlay.remove();
     expect(url()).toBe(`${ZONES}?selected=${ONE}`);
 
-    await escape(element('.close'));
+    await escape(element('.layer .close'));
     expect(url()).toBe(ZONES);
   });
 
@@ -682,7 +682,8 @@ describe('a panel beside a list', () => {
     expect(element('.layer').classList).toContain('wide');
     expect(widthOfPanel()).toBe('');
     expect(find('keel-aside-edge')).toBeNull();
-    expect(element('.to-list').textContent).toContain('dns.zone.list.title');
+    const listName = TestBed.inject(KeelI18n).t('dns.zone.list.title');
+    expect(element('.to-list').textContent).toContain(listName);
 
     await press('.width');
     expect(element('.layer').classList).not.toContain('wide');
