@@ -28,6 +28,7 @@ pub(crate) const CHANGED: [(&str, &str); 4] = [
 ];
 pub(crate) const REVIEWS: &str = "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews";
 const HOLD: Duration = Duration::from_secs(60);
+const NOT_ACCEPTABLE: &str = "406: Not Acceptable\n\nAvailable representations: ";
 
 pub(crate) struct Authority(CertifiedIssuer<'static, KeyPair>);
 
@@ -244,12 +245,26 @@ fn serve(socket: TcpStream, config: Arc<ServerConfig>, log: &Mutex<Vec<Seen>>, h
     socket.set_read_timeout(Some(HOLD)).expect("a timeout");
     let connection = ServerConnection::new(config).expect("a connection");
     let mut stream = StreamOwned::new(connection, socket);
-    let Some(seen) = request(&mut stream) else {
+    let Some((seen, takes_any)) = request(&mut stream) else {
         return;
     };
     log.lock()
         .unwrap_or_else(PoisonError::into_inner)
         .push(seen.clone());
+    if seen.upgrade.is_some() && !takes_any {
+        let head = format!(
+            "HTTP/1.1 406 Not Acceptable\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            NOT_ACCEPTABLE.len()
+        );
+        if stream
+            .write_all(format!("{head}{NOT_ACCEPTABLE}").as_bytes())
+            .is_ok()
+        {
+            stream.conn.send_close_notify();
+            let _ = stream.flush();
+        }
+        return;
+    }
     match handler(&seen) {
         Answer::Json(status, body) => {
             let body = body.to_string();
@@ -296,7 +311,7 @@ fn serve(socket: TcpStream, config: Arc<ServerConfig>, log: &Mutex<Vec<Seen>>, h
     }
 }
 
-fn request(stream: &mut StreamOwned<ServerConnection, TcpStream>) -> Option<Seen> {
+fn request(stream: &mut StreamOwned<ServerConnection, TcpStream>) -> Option<(Seen, bool)> {
     let mut raw = Vec::new();
     let mut byte = [0; 1];
     while !raw.ends_with(b"\r\n\r\n") {
@@ -319,7 +334,8 @@ fn request(stream: &mut StreamOwned<ServerConnection, TcpStream>) -> Option<Seen
     let method = asked.next()?.to_owned();
     let target = asked.next()?;
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    Some(Seen {
+    let takes_any = header("accept") == Some("*/*");
+    let seen = Seen {
         method,
         path: path.to_owned(),
         query: query.to_owned(),
@@ -327,5 +343,6 @@ fn request(stream: &mut StreamOwned<ServerConnection, TcpStream>) -> Option<Seen
         certified: stream.conn.peer_certificates().is_some(),
         upgrade: header("sec-websocket-key").map(str::to_owned),
         body: serde_json::from_slice(&body).unwrap_or(Value::Null),
-    })
+    };
+    Some((seen, takes_any))
 }

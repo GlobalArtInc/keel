@@ -25,6 +25,7 @@ use crate::pages::{HEAVY_PAGE, MARK_CAP, METADATA, METADATA_KIND, PAGE, Placed, 
 use crate::tls::{self, Authority, Certificate, Names};
 
 pub(crate) const JSON: &str = "application/json";
+pub(crate) const ANY: &str = "*/*";
 pub(crate) const MERGE_PATCH: &str = "application/merge-patch+json";
 pub(crate) const STRATEGIC_PATCH: &str = "application/strategic-merge-patch+json";
 pub const FIELD_MANAGER: &str = "keel";

@@ -12,7 +12,7 @@ use tokio_tungstenite::tungstenite::handshake::client::generate_key;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 
 use crate::address::{Name, Namespace, Path};
-use crate::client::{Call, Client, Wire};
+use crate::client::{ANY, Call, Client, Wire};
 use crate::error::{Error, refused};
 use crate::terminal::Terminal;
 use crate::workloads::PODS;
@@ -126,7 +126,9 @@ impl Wire {
         let until = Instant::now() + self.limits.open;
         let key = generate_key();
         let asked = path.asked(VERB);
-        let call = Call::new(Method::GET, VERB, path).headers(offer(&key)?);
+        let call = Call::new(Method::GET, VERB, path)
+            .accept(ANY)
+            .headers(offer(&key)?);
         let response = self.sent(call, until).await.map_err(unpassed)?;
         let status = response.status();
         if status.is_success() {

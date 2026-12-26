@@ -150,6 +150,7 @@ async fn each_shell_is_one_constant_command_at_the_address_of_the_container() {
             expected.map(|(key, value)| (key.to_owned(), value.to_owned()))
         );
         assert_eq!(seen.method, "GET");
+        assert_eq!(seen.header("accept"), Some("*/*"));
         assert_eq!(seen.header("upgrade"), Some("websocket"));
         assert_eq!(seen.header("connection"), Some("Upgrade"));
         assert_eq!(seen.header("sec-websocket-version"), Some("13"));
