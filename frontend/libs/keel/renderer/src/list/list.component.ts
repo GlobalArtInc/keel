@@ -1927,12 +1927,12 @@ export class KeelListComponent {
   }
 
   visibleColumns(): string[] {
-    const declared = this.columns().map((column) => column.key);
-    const order = this.shownOrder();
-    const keys = order === null ? declared : reordered(declared, order);
     const fromPage = this.pageKeys();
-    const hidden = this.shownHidden() ?? [];
-    return keys.filter((key) => !fromPage.has(key) || !hidden.includes(key));
+    const declared = this.columns()
+      .map((column) => column.key)
+      .filter((key) => !fromPage.has(key));
+    const order = this.order();
+    return order === null ? declared : reordered(declared, order);
   }
 
   async export(action: Action, format: ExportFormat): Promise<void> {

@@ -123,7 +123,7 @@ describe('the columns a page brings', () => {
     const { element, list, headers } = await render();
 
     expect(headers()).toEqual(['name', 'namespace', 'c0', 'c1', 'createdAt']);
-    expect(list.visibleColumns()).toEqual(headers());
+    expect(list.visibleColumns()).toEqual(['name', 'namespace', 'createdAt']);
     expect(element.querySelector('[role="columnheader"][data-column="c1"]')?.textContent).toContain(
       HOSTILE,
     );
@@ -144,6 +144,7 @@ describe('the columns a page brings', () => {
     list['hideColumns']([]);
     await settle(fixture);
     expect(headers()).toEqual(['name', 'namespace', 'c0', 'c1', 'c2', 'createdAt']);
+    expect(list.visibleColumns()).toEqual(['name', 'namespace', 'createdAt']);
     expect(stored()).toEqual([]);
 
     list['hideColumns'](['namespace', 'c0']);
@@ -164,6 +165,19 @@ describe('the columns a page brings', () => {
     await settle(fixture);
     expect(headers()).toEqual(['namespace', 'name', 'c1', 'c0', 'createdAt']);
     expect(stored()).toEqual([{ order: ['namespace', 'name', 'createdAt'] }]);
+  });
+
+  it('are asked for anew, without the old choice, when the screen is given other params', async () => {
+    const { fixture, list, mock, headers } = await render();
+    list['hideColumns']([]);
+    await settle(fixture);
+    expect(headers()).toContain('c2');
+
+    fixture.componentRef.setInput('params', { kind: 'issuers' });
+    await settle(fixture);
+
+    expect(mock.callsOf(FUNC).at(-1)?.params).toMatchObject({ scope: { kind: 'issuers' } });
+    expect(headers()).toEqual(['name', 'namespace', 'c0', 'c1', 'createdAt']);
   });
 
   it('keep the choice over a poll and drop it when another set arrives', async () => {

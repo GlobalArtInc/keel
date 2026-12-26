@@ -463,8 +463,8 @@ table shows its failure.
 
 The table renders as one sheet (`appearance="sheet"`) with the column menu: a column the
 user hides is written to the preference of the function, the primary column and the last visible
-column cannot be hidden, and the export still carries every column of the descriptor, together with
-the columns of the page that are shown.
+column cannot be hidden, and the export still carries every column. It names the columns of the
+descriptor alone, the only ones the server knows: a column a page brings is never exported.
 
 A column with `icon_from` draws before its value the icon whose name the row holds in that field,
 and a column with `empty_text` shows the word of that key, muted, where a row has no value.
