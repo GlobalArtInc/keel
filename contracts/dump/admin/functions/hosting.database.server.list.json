@@ -104,6 +104,12 @@
             "format": "uint64",
             "minimum": 0
           },
+          "cluster": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "state": {
             "type": "string"
           },
@@ -219,9 +225,18 @@
         "links": [
           {
             "when": {
-              "eq": [
-                "via",
-                "agent"
+              "or": [
+                {
+                  "eq": [
+                    "via",
+                    "agent"
+                  ]
+                },
+                {
+                  "not": {
+                    "empty": "cluster"
+                  }
+                }
               ]
             }
           }
@@ -251,6 +266,7 @@
         "map": {
           "agent": "neutral",
           "ca": "success",
+          "machine": "neutral",
           "off": "warning",
           "verify": "success"
         }
@@ -300,9 +316,18 @@
         "screen": "hosting.database.server.edit",
         "default": true,
         "hidden_if": {
-          "eq": [
-            "via",
-            "agent"
+          "or": [
+            {
+              "eq": [
+                "via",
+                "agent"
+              ]
+            },
+            {
+              "not": {
+                "empty": "cluster"
+              }
+            }
           ]
         }
       },
@@ -331,9 +356,18 @@
           "input": "count"
         },
         "hidden_if": {
-          "eq": [
-            "via",
-            "agent"
+          "or": [
+            {
+              "eq": [
+                "via",
+                "agent"
+              ]
+            },
+            {
+              "not": {
+                "empty": "cluster"
+              }
+            }
           ]
         }
       },
@@ -350,10 +384,35 @@
           "input": "name"
         },
         "hidden_if": {
-          "eq": [
-            "via",
-            "agent"
+          "or": [
+            {
+              "eq": [
+                "via",
+                "agent"
+              ]
+            },
+            {
+              "not": {
+                "empty": "cluster"
+              }
+            }
           ]
+        }
+      },
+      {
+        "id": "remove",
+        "role": "button",
+        "function": "hosting.database.postgresql.remove",
+        "icon": "trash-2",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": {
+          "destructive": true,
+          "input": "name"
+        },
+        "hidden_if": {
+          "empty": "cluster"
         }
       },
       {
@@ -368,10 +427,12 @@
       "edit",
       "check",
       "delete",
-      "forget"
+      "forget",
+      "remove"
     ],
     "invalidate_on": [
-      "hosting.database.server.*"
+      "hosting.database.server.*",
+      "hosting.database.postgresql.*"
     ]
   }
 }

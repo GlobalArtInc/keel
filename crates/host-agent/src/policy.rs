@@ -24,6 +24,14 @@ const DEFAULT_APT_CACHE: &str = "apt-cache";
 const DEFAULT_DPKG: &str = "dpkg";
 const DEFAULT_SYSTEMD_RUN: &str = "systemd-run";
 const DEFAULT_SOFTWARE_DIR: &str = "/var/lib/keel-software";
+const DEFAULT_RUNUSER: &str = "runuser";
+const DEFAULT_PG_CREATECLUSTER: &str = "pg_createcluster";
+const DEFAULT_PG_LSCLUSTERS: &str = "pg_lsclusters";
+const DEFAULT_SYSTEMD_TMPFILES: &str = "systemd-tmpfiles";
+const DEFAULT_SYSTEM_ROOT: &str = "/";
+const DEFAULT_SETPRIV: &str = "setpriv";
+const DEFAULT_POSTGRESQL_BIN: &str = "/usr/lib/postgresql/17/bin";
+const DEFAULT_POSTGRESQL_SOCKET: &str = "/run/keel-panel-pg";
 const DEFAULT_SETQUOTA: &str = "setquota";
 const DEFAULT_REPQUOTA: &str = "repquota";
 const DEFAULT_CRON_DIR: &str = "/etc/cron.d";
@@ -54,8 +62,12 @@ pub(crate) mod tool {
     pub(crate) const KILL: &str = "kill";
     pub(crate) const KEEL: &str = "keel";
     pub(crate) const SYSTEMD_RUN: &str = "systemd_run";
+    pub(crate) const RUNUSER: &str = "runuser";
+    pub(crate) const PG_CREATECLUSTER: &str = "pg_createcluster";
+    pub(crate) const PG_LSCLUSTERS: &str = "pg_lsclusters";
+    pub(crate) const SYSTEMD_TMPFILES: &str = "systemd_tmpfiles";
 
-    pub(super) const RUN: [&str; 15] = [
+    pub(super) const RUN: [&str; 19] = [
         SYSTEMCTL,
         GETENT,
         USERADD,
@@ -71,6 +83,10 @@ pub(crate) mod tool {
         KILL,
         KEEL,
         SYSTEMD_RUN,
+        RUNUSER,
+        PG_CREATECLUSTER,
+        PG_LSCLUSTERS,
+        SYSTEMD_TMPFILES,
     ];
 }
 
@@ -151,6 +167,10 @@ pub enum PolicyError {
     SoftwareName(String),
     #[error("the software directory is not an absolute path: {0}")]
     SoftwareDir(PathBuf),
+    #[error("the system root is not an absolute path: {0}")]
+    SystemRoot(PathBuf),
+    #[error("the socket directory of PostgreSQL for clients is not an absolute path: {0}")]
+    PostgresqlSocket(PathBuf),
 }
 
 #[derive(Debug, Deserialize)]
@@ -441,6 +461,22 @@ pub(crate) struct Tools {
     pub(crate) systemd_run: PathBuf,
     #[serde(default = "default_software_dir")]
     pub(crate) software_dir: PathBuf,
+    #[serde(default = "default_runuser")]
+    pub(crate) runuser: PathBuf,
+    #[serde(default = "default_pg_createcluster")]
+    pub(crate) pg_createcluster: PathBuf,
+    #[serde(default = "default_pg_lsclusters")]
+    pub(crate) pg_lsclusters: PathBuf,
+    #[serde(default = "default_systemd_tmpfiles")]
+    pub(crate) systemd_tmpfiles: PathBuf,
+    #[serde(default = "default_system_root")]
+    pub(crate) system_root: PathBuf,
+    #[serde(default = "default_setpriv")]
+    pub(crate) setpriv: PathBuf,
+    #[serde(default = "default_postgresql_bin")]
+    pub(crate) postgresql_bin: PathBuf,
+    #[serde(default = "default_postgresql_socket")]
+    pub(crate) postgresql_socket: PathBuf,
 }
 
 fn default_systemctl() -> PathBuf {
@@ -523,6 +559,38 @@ fn default_software_dir() -> PathBuf {
     PathBuf::from(DEFAULT_SOFTWARE_DIR)
 }
 
+fn default_runuser() -> PathBuf {
+    PathBuf::from(DEFAULT_RUNUSER)
+}
+
+fn default_pg_createcluster() -> PathBuf {
+    PathBuf::from(DEFAULT_PG_CREATECLUSTER)
+}
+
+fn default_pg_lsclusters() -> PathBuf {
+    PathBuf::from(DEFAULT_PG_LSCLUSTERS)
+}
+
+fn default_systemd_tmpfiles() -> PathBuf {
+    PathBuf::from(DEFAULT_SYSTEMD_TMPFILES)
+}
+
+fn default_system_root() -> PathBuf {
+    PathBuf::from(DEFAULT_SYSTEM_ROOT)
+}
+
+fn default_setpriv() -> PathBuf {
+    PathBuf::from(DEFAULT_SETPRIV)
+}
+
+fn default_postgresql_bin() -> PathBuf {
+    PathBuf::from(DEFAULT_POSTGRESQL_BIN)
+}
+
+fn default_postgresql_socket() -> PathBuf {
+    PathBuf::from(DEFAULT_POSTGRESQL_SOCKET)
+}
+
 impl Default for Tools {
     fn default() -> Self {
         Self {
@@ -546,6 +614,14 @@ impl Default for Tools {
             dpkg: default_dpkg(),
             systemd_run: default_systemd_run(),
             software_dir: default_software_dir(),
+            runuser: default_runuser(),
+            pg_createcluster: default_pg_createcluster(),
+            pg_lsclusters: default_pg_lsclusters(),
+            systemd_tmpfiles: default_systemd_tmpfiles(),
+            system_root: default_system_root(),
+            setpriv: default_setpriv(),
+            postgresql_bin: default_postgresql_bin(),
+            postgresql_socket: default_postgresql_socket(),
         }
     }
 }
@@ -782,6 +858,14 @@ impl Policy {
             ("dpkg", &policy.tools.dpkg),
             ("systemd_run", &policy.tools.systemd_run),
             ("software_dir", &policy.tools.software_dir),
+            ("runuser", &policy.tools.runuser),
+            ("pg_createcluster", &policy.tools.pg_createcluster),
+            ("pg_lsclusters", &policy.tools.pg_lsclusters),
+            ("systemd_tmpfiles", &policy.tools.systemd_tmpfiles),
+            ("system_root", &policy.tools.system_root),
+            ("setpriv", &policy.tools.setpriv),
+            ("postgresql_bin", &policy.tools.postgresql_bin),
+            ("postgresql_socket", &policy.tools.postgresql_socket),
         ] {
             if path.as_os_str().is_empty() {
                 return Err(PolicyError::EmptyTool { tool });
@@ -789,6 +873,14 @@ impl Policy {
         }
         if !policy.tools.software_dir.is_absolute() {
             return Err(PolicyError::SoftwareDir(policy.tools.software_dir.clone()));
+        }
+        if !policy.tools.system_root.is_absolute() {
+            return Err(PolicyError::SystemRoot(policy.tools.system_root.clone()));
+        }
+        if !policy.tools.postgresql_socket.is_absolute() {
+            return Err(PolicyError::PostgresqlSocket(
+                policy.tools.postgresql_socket.clone(),
+            ));
         }
         Ok(policy)
     }
@@ -821,6 +913,12 @@ impl Policy {
                 .as_deref()
                 .map(|prefix| (id.as_str(), prefix))
         })
+    }
+
+    pub(crate) fn drop_in_prefixes(&self) -> impl Iterator<Item = &str> {
+        self.products
+            .values()
+            .filter_map(|section| section.product.drop_in_prefix.as_deref())
     }
 
     pub(crate) fn plugins(&self) -> Option<&Plugins> {
@@ -1245,11 +1343,30 @@ policy:
         assert_eq!(policy.tools().repquota, Path::new("repquota"));
         assert_eq!(policy.tools().cron_dir, Path::new("/etc/cron.d"));
         assert_eq!(policy.tools().kill, Path::new("kill"));
+        assert_eq!(policy.tools().setpriv, Path::new("setpriv"));
+        assert_eq!(
+            policy.tools().postgresql_bin,
+            Path::new("/usr/lib/postgresql/17/bin")
+        );
+        assert_eq!(
+            policy.tools().postgresql_socket,
+            Path::new("/run/keel-panel-pg")
+        );
         assert_eq!(policy.tools().keel, Path::new("/proc/self/exe"));
+        assert_eq!(policy.tools().runuser, Path::new("runuser"));
+        assert_eq!(policy.tools().system_root, Path::new("/"));
         assert_eq!(policy.source(), None);
         assert!(matches!(
             Policy::parse("policy:\n  tools: { useradd: \"\" }\n").unwrap_err(),
             PolicyError::EmptyTool { tool: "useradd" }
+        ));
+        assert!(matches!(
+            Policy::parse("policy:\n  tools: { system_root: srv }\n").unwrap_err(),
+            PolicyError::SystemRoot(_)
+        ));
+        assert!(matches!(
+            Policy::parse("policy:\n  tools: { postgresql_socket: db.example.org }\n").unwrap_err(),
+            PolicyError::PostgresqlSocket(_)
         ));
         assert!(matches!(
             Policy::parse("policy:\n  tools: { sudo: /usr/bin/sudo }\n").unwrap_err(),

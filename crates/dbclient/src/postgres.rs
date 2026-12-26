@@ -174,7 +174,10 @@ impl<'a> Session<'a> {
         }
         name::startup(&server.login, "login")?;
         name::startup(database, "database name")?;
-        let targets = network::targets(server).await?;
+        let targets = match &server.socket {
+            Some(directory) => vec![directory.display().to_string()],
+            None => network::targets(server).await?,
+        };
         let (mode, ca) = match &server.tls {
             Tls::Verify { ca } => (PgSslMode::VerifyFull, ca.as_deref()),
             Tls::Off => (PgSslMode::Disable, None),
@@ -191,6 +194,9 @@ impl<'a> Session<'a> {
                 .ssl_mode(mode)
                 .options(SESSION)
                 .disable_statement_logging();
+            if let Some(directory) = &server.socket {
+                options = options.socket(directory);
+            }
             if let Some(ca) = ca {
                 options = options.ssl_root_cert_from_pem(ca.as_bytes().to_vec());
             }

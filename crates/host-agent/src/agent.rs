@@ -105,6 +105,7 @@ impl Agent {
 
     pub async fn bind(self, socket: &Path) -> Result<Bound, AgentError> {
         let listener = bind(socket).await?;
+        ops::clear_unfinished(&self.context);
         tracing::info!(
             socket = %socket.display(),
             admitted_uid = self.context.admitted(),

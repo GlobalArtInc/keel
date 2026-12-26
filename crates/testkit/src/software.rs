@@ -24,6 +24,19 @@ const POLICY: &str = "policy";
 const UNITS: &str = "units";
 const UNIT_FILES: &str = "files";
 const JOBS: &str = "jobs";
+const SYSTEM: &str = "system";
+const PASSWD: &str = "passwd";
+const GROUP: &str = "group";
+const HELD: &str = "held";
+const SQL: &str = "sql";
+const CUT_SHORT: &str = "cut-short";
+const SQL_FAILS: &str = "sql-fails";
+const START_BREAKS: &str = "start-breaks";
+const LISTING_FAILS: &str = "listing-fails";
+const POSTGRES: &str = "postgres-release";
+const POSTGRES_RELEASE: &str = "17";
+const SPOOL: &str = "spool";
+const PROCESSES: &str = "proc/self";
 
 const LOCKED: &str = r#"if [ -s ROOT/busy ]; then
   left=$(($(cat ROOT/busy) - 1))
@@ -46,7 +59,7 @@ while [ $# -gt 0 ]; do
 done
 [ "$verb" = update ] && exit 0
 if [ "$verb" = install ]; then
-  for name in $names; do case $name in php-*) names="$names php8.4-${name#php-}" ;; esac; done
+  for name in $names; do case $name in php-*) names="$names php8.4-${name#php-}" ;; postgresql) names="$names postgresql-$(cat ROOT/postgres-release)" ;; esac; done
 fi
 if [ $mode = plan ]; then
   for name in $names; do
@@ -74,20 +87,78 @@ missing=0
 for name; do awk -F'\t' -v name="$name" '$1 == name { print; found = 1 } END { exit !found }' ROOT/packages || missing=1; done
 exit $missing
 "#;
-const SYSTEMCTL: &str = r#"for unit; do :; done
-case $1 in
-  show)
-    state=inactive
-    [ -f "ROOT/units/$unit" ] && state=$(cat "ROOT/units/$unit")
-    echo "ActiveState=$state"
-    echo "UnitFileState=$(cat "ROOT/files/$unit" 2>/dev/null)"
-    ;;
-  start | restart) echo active > "ROOT/units/$unit" ;;
-  try-restart) ;;
-  stop) echo inactive > "ROOT/units/$unit" ;;
-  reset-failed) grep -qs failed "ROOT/units/$unit" && echo inactive > "ROOT/units/$unit" ;;
-esac
+const SYSTEMCTL: &str = r#"verb=$1
+shift
+for unit; do
+  case $unit in -*) continue ;; esac
+  file=${unit%.service}.service
+  state=inactive
+  [ -f "ROOT/units/$file" ] && state=$(cat "ROOT/units/$file")
+  case $verb in
+    show) printf 'LoadState=loaded\nActiveState=%s\nUnitFileState=%s\n\n' "$state" "$(cat "ROOT/files/$file" 2>/dev/null)" ;;
+    is-active) echo "$state" ;;
+    start | restart)
+      if [ $file = postgresql@17-clients.service ] && { [ -e ROOT/start-breaks ] || grep -qx disabled ROOT/system/etc/postgresql/17/clients/start.conf; }; then
+        rm -f ROOT/start-breaks
+        echo "Job for $file failed because the control process exited with error code." >&2
+        exit 1
+      fi
+      echo active > "ROOT/units/$file"
+      ;;
+    stop) echo inactive > "ROOT/units/$file" ;;
+    reset-failed) [ "$state" = failed ] && echo inactive > "ROOT/units/$file" ;;
+  esac
+done
 exit 0
+"#;
+const GETENT: &str = r#"[ $# -lt 3 ] && exec cat "ROOT/$1"
+awk -F: -v key="$3" '$1 == key || $3 == key { print; found = 1 } END { exit (found ? 0 : 2) }' "ROOT/$1"
+"#;
+const GROUPADD: &str = r#"for name; do :; done
+echo "$name:x:$(id -g):" >> ROOT/group
+"#;
+const USERADD: &str = r#"for name; do :; done
+echo "$name:x:$(id -u):$(id -g)::/nonexistent:/usr/sbin/nologin" >> ROOT/passwd
+"#;
+const SYSTEMD_TMPFILES: &str = r#"made=$(awk '{ print $2 }' "ROOT/system/etc/tmpfiles.d/$2")
+mkdir -p "$made" && chmod 0755 "$made"
+"#;
+const PG_CREATECLUSTER: &str = r#"conf=ROOT/system/etc/postgresql/$1/$2
+data=ROOT/system/var/lib/postgresql/$1/$2
+log=ROOT/system/var/log/postgresql/postgresql-$1-$2.log
+start=auto
+while [ $# -gt 0 ]; do
+  case $1 in
+    -p) port=$2 ;;
+    --start-conf) start=$2 ;;
+  esac
+  shift
+done
+if [ -e $conf/postgresql.conf ] || [ -e $data/PG_VERSION ]; then echo "Error: cluster configuration already exists" >&2; exit 1; fi
+mkdir -p $conf/conf.d $data/base/1 $data/pg_tblspc $data/pg_wal "${log%/*}"
+echo 17 > $data/PG_VERSION
+if [ -e ROOT/cut-short ]; then rm ROOT/cut-short; echo "Error: initdb failed" >&2; exit 1; fi
+printf "data_directory = '%s'\nport = %s\ninclude_dir 'conf.d'\n" "$data" "$port" > $conf/postgresql.conf
+echo "local all all peer" > $conf/pg_hba.conf
+echo $start > $conf/start.conf
+: > $log
+"#;
+const PG_LSCLUSTERS: &str = r#"if [ "$3/$4" = 17/clients ]; then echo "Error: the files of the clients are read by root" >&2; exit 1; fi
+if [ -s ROOT/listing-fails ]; then cat ROOT/listing-fails >&2; exit 1; fi
+port=$(sed -n 's/^port = //p' "ROOT/system/etc/postgresql/$3/$4/postgresql.conf")
+echo "$3 $4 ${port:-5432} down owner data log"
+"#;
+const RUNUSER: &str = r#"shift 3
+exec "$@"
+"#;
+const PSQL: &str = r#"input=$(cat)
+printf '%s\n' "$input" >> ROOT/sql
+if ! grep -qx active ROOT/units/postgresql@17-clients.service; then echo "psql: error: connection refused" >&2; exit 2; fi
+if [ -f ROOT/sql-fails ]; then rm ROOT/sql-fails; printf 'ERROR: near %s\n' "$input" >&2; exit 3; fi
+case $input in
+  *"'holdings'"*) echo holdings; cat ROOT/held ;;
+  *) echo 1 ;;
+esac
 "#;
 const PHP_FPM: &str = r#"if [ -f ROOT/wrong ]; then cat ROOT/wrong >&2; exit 78; fi
 "#;
@@ -119,10 +190,19 @@ impl SoftwareHost {
         let host = Self {
             root: root.to_owned(),
         };
-        fs::create_dir_all(root.join(UNITS))?;
-        fs::create_dir_all(root.join(UNIT_FILES))?;
+        for folder in [
+            root.join(UNITS),
+            root.join(UNIT_FILES),
+            root.join(SPOOL),
+            host.system(PROCESSES),
+        ] {
+            fs::create_dir_all(folder)?;
+        }
         host.set(CALLS, "")?;
-        host.set(PACKAGES, "")?;
+        host.set(POSTGRES, POSTGRES_RELEASE)?;
+        for name in [PACKAGES, PASSWD, GROUP, HELD, SQL] {
+            host.set(name, "")?;
+        }
         host.needs("1000 kB", "3000 kB")?;
         host.leaves_fpm("active", "enabled")?;
         for (name, body) in [
@@ -132,6 +212,14 @@ impl SoftwareHost {
             ("systemctl", SYSTEMCTL),
             ("systemd-run", SYSTEMD_RUN),
             ("php-fpm", PHP_FPM),
+            ("getent", GETENT),
+            ("groupadd", GROUPADD),
+            ("useradd", USERADD),
+            ("systemd-tmpfiles", SYSTEMD_TMPFILES),
+            ("pg_createcluster", PG_CREATECLUSTER),
+            ("pg_lsclusters", PG_LSCLUSTERS),
+            ("runuser", RUNUSER),
+            ("psql", PSQL),
         ] {
             host.tool(name, body)?;
         }
@@ -146,7 +234,7 @@ impl SoftwareHost {
     pub fn tools(&self) -> String {
         let root = self.root.display();
         format!(
-            "apt_get: {root}/apt-get, dpkg: {root}/dpkg, dpkg_query: {root}/dpkg-query, systemctl: {root}/systemctl, systemd_run: {root}/systemd-run, software_dir: {root}/{JOBS}"
+            "apt_get: {root}/apt-get, dpkg: {root}/dpkg, dpkg_query: {root}/dpkg-query, systemctl: {root}/systemctl, systemd_run: {root}/systemd-run, software_dir: {root}/{JOBS}, getent: {root}/getent, groupadd: {root}/groupadd, useradd: {root}/useradd, systemd_tmpfiles: {root}/systemd-tmpfiles, pg_createcluster: {root}/pg_createcluster, pg_lsclusters: {root}/pg_lsclusters, runuser: {root}/runuser, postgresql_bin: {root}, postgresql_socket: {root}/{SYSTEM}/run/keel-panel-pg, cron_spool: {root}/{SPOOL}, system_root: {root}/{SYSTEM}"
         )
     }
 
@@ -179,6 +267,54 @@ impl SoftwareHost {
     pub fn unit_state(&self, name: &str) -> io::Result<String> {
         self.get(&format!("{UNITS}/{name}"))
             .map(|state| state.trim_end().to_owned())
+    }
+
+    pub fn system(&self, path: &str) -> PathBuf {
+        self.root.join(SYSTEM).join(path)
+    }
+
+    pub fn postgres_server(&self, version: &str, name: &str, port: u16) -> io::Result<()> {
+        let conf = self.system(&format!("etc/postgresql/{version}/{name}"));
+        let data = self.system(&format!("var/lib/postgresql/{version}/{name}"));
+        fs::create_dir_all(&conf)?;
+        fs::create_dir_all(&data)?;
+        fs::write(data.join("PG_VERSION"), version)?;
+        fs::write(
+            conf.join("postgresql.conf"),
+            format!("data_directory = '{}'\nport = {port}\n", data.display()),
+        )
+    }
+
+    pub fn postgres_holds(&self, lines: &str) -> io::Result<()> {
+        self.set(HELD, lines)
+    }
+
+    pub fn postgres_creation_breaks(&self) -> io::Result<()> {
+        self.set(CUT_SHORT, "")
+    }
+
+    pub fn postgres_start_breaks(&self) -> io::Result<()> {
+        self.set(START_BREAKS, "")
+    }
+
+    pub fn postgres_release(&self, version: &str) -> io::Result<()> {
+        self.set(POSTGRES, version)
+    }
+
+    pub fn postgres_listing_fails(&self, stderr: &str) -> io::Result<()> {
+        self.set(LISTING_FAILS, stderr)
+    }
+
+    pub fn crontab(&self, user: &str) -> PathBuf {
+        self.root.join(SPOOL).join(user)
+    }
+
+    pub fn sql_fails(&self) -> io::Result<()> {
+        self.set(SQL_FAILS, "")
+    }
+
+    pub fn sql(&self) -> io::Result<String> {
+        self.get(SQL)
     }
 
     pub fn needs(&self, download: &str, unpacked: &str) -> io::Result<()> {

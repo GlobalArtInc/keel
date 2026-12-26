@@ -5,8 +5,7 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Quer
 use keel::sdk::system::ContextExt;
 
 use crate::host::{Effects, Errand, begin, commit};
-use crate::server::LOCAL;
-use crate::{database, databases, grant, limit, login, logins};
+use crate::{database, databases, grant, limit, login, logins, server};
 
 const INTERRUPTED: &str = "hosting.database.error.interrupted";
 
@@ -40,7 +39,11 @@ async fn switch(call: &Call<Id>, from: &str, to: &str) -> Result<()> {
     if rows.is_empty() {
         return Ok(());
     }
-    let here = rows.iter().filter(|row| row.server_id == LOCAL).count();
+    let on_this_host = server::ids_on_this_host(tx).await?;
+    let here = rows
+        .iter()
+        .filter(|row| on_this_host.contains(&row.server_id))
+        .count();
     let ids: Vec<String> = rows.into_iter().map(|row| row.id).collect();
     login::Entity::update_many()
         .col_expr(login::Column::Behind, Expr::value(true))
@@ -53,7 +56,7 @@ async fn switch(call: &Call<Id>, from: &str, to: &str) -> Result<()> {
         let (sent, later) = if to == login::STATE_SUSPENDED {
             (
                 "lock",
-                "locked now only when MariaDB still runs, and otherwise once it is on again",
+                "locked now only when their server still runs, and otherwise once it is on again",
             )
         } else {
             ("unlock", "unlocked once it is on again")

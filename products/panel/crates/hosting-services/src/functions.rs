@@ -243,6 +243,9 @@ pub(crate) fn component_of(unit: &str) -> Option<&'static str> {
         "vsftpd" => Some("hosting.ftp"),
         "mariadb" => Some("hosting.database"),
         _ if unit.starts_with("php") && unit.ends_with("-fpm") => Some("hosting.site"),
+        _ if unit.starts_with("postgresql@") && unit.ends_with("-clients") => {
+            Some("hosting.database")
+        }
         _ => None,
     }
 }
@@ -467,6 +470,16 @@ mod tests {
             owned(INACTIVE, false),
             ("ftp".to_owned(), false, false, None)
         );
+    }
+
+    #[test]
+    fn of_postgresql_only_the_server_for_clients_belongs_to_a_part() {
+        assert_eq!(component_of("mariadb"), Some("hosting.database"));
+        assert_eq!(
+            component_of("postgresql@17-clients"),
+            Some("hosting.database")
+        );
+        assert_eq!(component_of("postgresql@17-main"), None);
     }
 
     #[test]

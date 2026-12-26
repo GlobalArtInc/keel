@@ -12,7 +12,9 @@ use super::{Call, Dest, seal};
 use crate::process;
 use crate::protocol::Failure;
 
-const CAPTURE_MODE: u32 = 0o600;
+pub(super) const CAPTURE_MODE: u32 = 0o600;
+const TEMPORARY_HEAD: &str = ".";
+const TEMPORARY_TAIL: &str = ".tmp";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,6 +41,12 @@ pub(super) fn exec(call: &Call<'_>, args: Exec) -> Result<Value, Failure> {
     Ok(json!({ "output": process::stdout(&output) }))
 }
 
+pub(super) fn captured(temporary: &str) -> Option<&str> {
+    temporary
+        .strip_prefix(TEMPORARY_HEAD)?
+        .strip_suffix(TEMPORARY_TAIL)
+}
+
 pub(super) fn capture(
     call: &Call<'_>,
     dest: &Dest,
@@ -59,7 +67,7 @@ pub(super) fn capture_with(
     run: impl FnOnce(File) -> Result<(), Failure>,
 ) -> Result<u64, Failure> {
     let target = call.resolve(dest)?;
-    let temporary = target.with_file_name(format!(".{}.tmp", dest.name));
+    let temporary = target.with_file_name(format!("{TEMPORARY_HEAD}{}{TEMPORARY_TAIL}", dest.name));
     if let Err(error) = fs::remove_file(&temporary)
         && error.kind() != io::ErrorKind::NotFound
     {

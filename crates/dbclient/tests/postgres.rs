@@ -165,6 +165,7 @@ where
             kind: ServerKind::Postgresql,
             host: admin.get_host().to_owned(),
             port: admin.get_port(),
+            socket: None,
             login: service,
             password: Password::new(SERVICE_PASSWORD),
             maintenance_db: "postgres".to_owned(),

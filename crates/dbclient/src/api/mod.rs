@@ -1,4 +1,5 @@
 use std::fmt;
+use std::path::PathBuf;
 
 use keel_sdk::async_trait::async_trait;
 use keel_sdk::{Result, Secret};
@@ -55,6 +56,7 @@ pub struct Server {
     pub kind: ServerKind,
     pub host: String,
     pub port: u16,
+    pub socket: Option<PathBuf>,
     pub login: String,
     pub password: Password,
     pub maintenance_db: String,
@@ -212,6 +214,7 @@ mod tests {
             kind: ServerKind::Postgresql,
             host: "db.internal".to_owned(),
             port: 5432,
+            socket: None,
             login: "keel_panel".to_owned(),
             password: Password::new("hunter2-very-secret"),
             maintenance_db: "postgres".to_owned(),

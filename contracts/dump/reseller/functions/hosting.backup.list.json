@@ -96,6 +96,12 @@
               "type": "string"
             }
           },
+          "postgres": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "mailboxes": {
             "type": "array",
             "items": {
@@ -129,6 +135,7 @@
           "siteId",
           "domain",
           "databases",
+          "postgres",
           "mailboxes",
           "scheduled",
           "state",
@@ -285,7 +292,8 @@
         },
         "confirm": {
           "destructive": true,
-          "items": "domain"
+          "items": "domain",
+          "from": "hosting.backup.preview"
         }
       },
       {
