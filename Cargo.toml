@@ -42,6 +42,7 @@ keel-hosting-web = { path = "products/panel/crates/hosting-web" }
 keel-import = { path = "products/import" }
 keel-kernel = { path = "crates/kernel" }
 keel-kube = { path = "products/kube" }
+keel-kube-charts = { path = "products/kube/crates/kube-charts" }
 keel-kube-client = { path = "products/kube/crates/kube-client" }
 keel-kube-clusters = { path = "products/kube/crates/kube-clusters" }
 keel-kube-releases = { path = "products/kube/crates/kube-releases" }
@@ -67,6 +68,7 @@ chrono-tz = "0.10"
 clap = { version = "4", features = ["derive", "env"] }
 croner = "4"
 ed25519-dalek = "3"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 futures = "0.3"
 hmac = "0.13"
 hostname = "0.4"
@@ -120,6 +122,7 @@ tower-http = { version = "0.7", features = ["limit", "request-id", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 ulid = { version = "3", features = ["serde"] }
+url = "2"
 x509-parser = { version = "0.18", default-features = false }
 zeroize = "1"
 zstd = "0.14"
@@ -211,6 +214,9 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.keel-kube]
+opt-level = "s"
+
+[profile.release.package.keel-kube-charts]
 opt-level = "s"
 
 [profile.release.package.keel-kube-client]
