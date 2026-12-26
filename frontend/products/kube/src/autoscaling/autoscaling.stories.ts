@@ -6,7 +6,7 @@ import { of } from 'rxjs';
 import en from '../../../../../products/kube/crates/kube-clusters/i18n/en.json';
 import { AUTOSCALING_OVERVIEW, type AutoscalingPage } from './autoscaling';
 import { KubeAutoscalingComponent } from './autoscaling.component';
-import { ABSENT, FULL, FUNCTIONS, HEALTHY, HUGE, PARTIAL } from './autoscaling.fixtures';
+import { ABSENT, FULL, FUNCTIONS, HEALTHY, HUGE, NARROWED, PARTIAL } from './autoscaling.fixtures';
 
 const meta: Meta<KubeAutoscalingComponent> = {
   title: 'Kube/Autoscaling',
@@ -41,6 +41,8 @@ function shown(page: AutoscalingPage): Story {
 export const Full: Story = shown(FULL);
 
 export const AllGood: Story = shown(HEALTHY);
+
+export const OneNamespace: Story = shown(NARROWED);
 
 export const PartlyUnread: Story = shown(PARTIAL);
 

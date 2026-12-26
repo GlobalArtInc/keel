@@ -8,7 +8,7 @@ use keel_kube_client::{Namespace, Scope};
 
 use crate::connect::MANAGE;
 use crate::kinds::SECTIONS;
-use crate::object_list::{READ, Reader, Reads};
+use crate::object_list::{Picked, READ, Reader, Reads};
 use crate::object_place::Gate;
 use crate::pod_list;
 use crate::poll::is_system;
@@ -45,7 +45,7 @@ impl Pods {
         else {
             return Ok(None);
         };
-        let everywhere = BTreeSet::new();
+        let everywhere = Picked::default();
         let read = reader.sheet(db, gate, section.reads(), &everywhere);
         let cluster = gate.row().id.as_str();
         Ok(match timeout(WAIT, read).await {
@@ -130,7 +130,7 @@ async fn offered(call: &Call<OptionsQuery>, reader: &Reader) -> Result<Choices> 
                 reader.whole(call.db(), &gate, READS).await
             } else {
                 reader
-                    .sheet(call.db(), &gate, READS, &BTreeSet::new())
+                    .sheet(call.db(), &gate, READS, &Picked::default())
                     .await
             };
             read??

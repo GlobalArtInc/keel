@@ -13,6 +13,8 @@ const CLUSTER = { id: 'kc_1', name: 'production' };
 export const FULL: FluxPage = {
   cluster: CLUSTER,
   refusal: null,
+  namespaces: { shown: null, read: 24, total: 24 },
+  elsewhere: 0,
   counts: [
     {
       kind: 'kustomization',
@@ -57,6 +59,7 @@ export const FULL: FluxPage = {
       since: null,
     },
   ],
+  failed: 2,
   suspended: [
     {
       kind: 'Kustomization',
@@ -98,12 +101,20 @@ export const HEALTHY: FluxPage = {
     suspended: 0,
   })),
   failures: [],
+  failed: 0,
   suspended: [],
+};
+
+export const NARROWED: FluxPage = {
+  ...FULL,
+  namespaces: { shown: 3, read: 24, total: 24 },
+  elsewhere: 2,
 };
 
 export const PARTIAL: FluxPage = {
   ...FULL,
   failures: [],
+  failed: 0,
   suspended: [],
   latest: [],
   denied: ['HelmChart'],
@@ -133,6 +144,7 @@ export const HUGE: FluxPage = {
     progressing: 9_004,
     suspended: 1_100,
   })),
+  failed: 144_633,
   failures: FULL.failures.map((row) => ({
     ...row,
     name: `${LONG_NAME}-${row.name}`,

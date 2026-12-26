@@ -19,6 +19,9 @@ import { injectAside } from './aside';
     }
     <ng-template #body>
       <div class="content">
+        @if (note(); as text) {
+          <p class="narrowed">{{ text }}</p>
+        }
         <ng-content />
       </div>
     </ng-template>
@@ -62,11 +65,15 @@ import { injectAside } from './aside';
     .content ::ng-deep p {
       margin: 0;
     }
+    .narrowed {
+      color: var(--phx-ink-muted);
+    }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class KubeCardComponent {
   readonly heading = input.required<string>();
+  readonly note = input<string | null>(null);
 
   readonly open = model(true);
 

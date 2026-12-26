@@ -394,7 +394,7 @@ impl Gate {
             let is_seen = rights == Scope::All || account::is_seen_from_namespaces(kind);
             return is_seen.then_some(Scope::All).ok_or(Refusal::Outside);
         }
-        let read = some(rights.clone().common(granted.reads.clone()))?;
+        let read = some(self.within(kind)?)?;
         if asked.is_empty() {
             return Ok(read);
         }
@@ -411,6 +411,10 @@ impl Gate {
         } else {
             wanted
         })
+    }
+
+    pub(crate) fn within(&self, kind: &Entry) -> Result<Scope, Refusal> {
+        Ok(self.rights(kind)?.common(self.granted()?.reads.clone()))
     }
 
     pub(crate) fn way(&self, kind: &Entry, wanted: &Scope) -> Result<Scope, Refusal> {

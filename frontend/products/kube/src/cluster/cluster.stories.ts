@@ -22,6 +22,7 @@ import {
   LEFTOVER,
   LEFT_OUT_NAMESPACES,
   LOAD,
+  NARROWED,
   NO_METRICS,
   PROBLEM_TEXTS,
   REFUSED_FILE,
@@ -72,6 +73,8 @@ function shown(page: ClusterPage, load: ClusterLoad = LOAD): Story {
 export const Full: Story = shown(FULL);
 
 export const NoProblems: Story = shown(HEALTHY);
+
+export const ThreeNamespaces: Story = shown(NARROWED);
 
 export const NamespacesLeftOut: Story = shown(LEFT_OUT_NAMESPACES);
 

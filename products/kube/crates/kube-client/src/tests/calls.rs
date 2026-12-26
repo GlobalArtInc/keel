@@ -114,8 +114,8 @@ async fn running_pods_are_counted_by_node_and_a_lost_node_says_since_when() {
         "kind": "Table",
         "columnDefinitions": [{ "name": "Name" }, { "name": "Status" }, { "name": "Node", "priority": 1 }],
         "rows": [
-            { "cells": ["a", "Running", "one"] },
-            { "cells": ["b", "CrashLoopBackOff", "two"] },
+            { "cells": ["a", "Running", "one"], "object": { "metadata": { "namespace": "shop" } } },
+            { "cells": ["b", "CrashLoopBackOff", "two"], "object": { "metadata": { "namespace": "shop" } } },
             { "cells": ["c", "Terminating", "one"] },
         ],
     });
@@ -137,6 +137,7 @@ async fn running_pods_are_counted_by_node_and_a_lost_node_says_since_when() {
         found.by_node,
         BTreeMap::from([("one".to_owned(), 2), ("two".to_owned(), 1)])
     );
+    assert_eq!(found.by_namespace, BTreeMap::from([(shop(), 2)]));
     assert_eq!(
         cluster.seen()[0].target,
         "/api/v1/pods?includeObject=Metadata&fieldSelector=status.phase%3DRunning&limit=500"
