@@ -2,12 +2,15 @@ import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import { KeelDates, KeelI18n } from '@globalart/keel/client';
 import { PhxPanelComponent } from '@globalart/phoenix-ui';
+import { KEYS as CONNECT_KEYS } from '../cluster-connect/connect';
+import { KubeCommandComponent } from '../cluster-connect/command.component';
 import { KubeUnavailableComponent } from '../cluster/unavailable.component';
 import { KubeAboutComponent } from '../shared/about.component';
 import { KubeCardComponent } from '../shared/card.component';
 import { injectAside } from '../shared/aside';
 import { KEYS } from '../workload/workload';
 import { factLines, missingPart, sectionsOf, type Linked } from './format';
+import { forwardCommand } from './forward';
 import { OBJECT_KEYS, PODS_READY_FACT, type ObjectPage, type Opening } from './object';
 import { EVENTS_SHOWN, KubePodEventsComponent } from './pod-events.component';
 import { KubeObjectTableComponent } from './table.component';
@@ -19,6 +22,7 @@ const EVENTFUL_KINDS: readonly string[] = ['Pod', 'Service'];
   imports: [
     KubeAboutComponent,
     KubeCardComponent,
+    KubeCommandComponent,
     KubeObjectTableComponent,
     KubePodEventsComponent,
     KubeUnavailableComponent,
@@ -89,6 +93,17 @@ const EVENTFUL_KINDS: readonly string[] = ['Pod', 'Service'];
               (opened)="opened.emit($event)"
             />
           }
+          @if (section.id === 'ports' && forward(); as command) {
+            <div class="forward">
+              <h3>{{ t(keys.forward) }}</h3>
+              <keel-kube-command
+                [text]="command"
+                [label]="t(keys.forward)"
+                [copyLabel]="t(connect.copyCommand)"
+              />
+              <p class="forward-note">{{ t(keys.forwardNote) }}</p>
+            </div>
+          }
         </keel-kube-card>
       }
     </ng-template>
@@ -123,6 +138,21 @@ const EVENTFUL_KINDS: readonly string[] = ['Pod', 'Service'];
       font: var(--phx-text-14);
       color: var(--phx-ink-muted);
     }
+    .forward {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      align-self: stretch;
+      min-width: 0;
+    }
+    .forward h3 {
+      margin: 0;
+      font: var(--phx-heading-14);
+      color: var(--phx-ink);
+    }
+    .forward-note {
+      color: var(--phx-ink-muted);
+    }
   `,
   styleUrl: '../shared/columns.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -140,6 +170,7 @@ export class KubeObjectOverviewComponent {
   protected readonly beside = injectAside() !== null;
   protected readonly keys = OBJECT_KEYS;
   protected readonly eventKeys = KEYS;
+  protected readonly connect = CONNECT_KEYS;
 
   private readonly translate = (key: string, params?: Record<string, unknown>): string =>
     this.i18n.t(key, params);
@@ -171,6 +202,7 @@ export class KubeObjectOverviewComponent {
       : null;
   });
   protected readonly eventsMissing = computed(() => missingPart(this.page(), 'events'));
+  protected readonly forward = computed(() => forwardCommand(this.page()));
   protected readonly empty = computed(
     () =>
       !this.sections().length &&

@@ -37,6 +37,7 @@ import {
   PREVIEW,
   SECRETS_OFF,
   SERVICE,
+  SERVICE_OF_MANY_PORTS,
   SILENT,
   UNTOLD,
 } from './object.fixtures';
@@ -121,6 +122,8 @@ export const PodBesideList: Story = beside(POD);
 export const PodOfOneContainerBesideList: Story = beside(POD_OF_ONE_CONTAINER);
 
 export const ServiceBesideList: Story = beside(SERVICE);
+
+export const ServiceOfManyPortsBesideList: Story = beside(SERVICE_OF_MANY_PORTS);
 
 export const PodWithoutStatus: Story = shown(POD_WITHOUT_STATUS);
 
