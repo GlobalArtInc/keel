@@ -211,7 +211,8 @@ async fn the_page_of_a_pod_shows_what_answered_and_names_what_is_closed() {
     );
     assert_eq!(
         shown["status"],
-        json!({ "key": "crashing", "tone": "danger", "text": null, "code": "CrashLoopBackOff" })
+        json!({ "key": "crashing", "tone": "danger", "text": null, "code": "CrashLoopBackOff",
+                "word": "kube.pod.status.crashing", "count": null })
     );
     assert_eq!(shown["restarts"], json!(4), "as the list prints it");
     assert_eq!(shown["readiness"], json!({ "ready": 0, "total": 1 }));
@@ -377,6 +378,11 @@ async fn a_service_a_config_map_and_an_ingress_show_their_own_parts() {
     );
     assert_eq!(fact(&service, "pods_ready")["value"], json!("1 / 2"));
     assert_eq!(service["readiness"], json!({ "ready": 1, "total": 2 }));
+    assert_eq!(
+        service["status"],
+        json!({ "key": "ready", "tone": "success", "text": null, "code": null,
+                "word": "kube.object.view.readyPods.one", "count": 1 })
+    );
     let events = service["events"].as_array().expect("the events");
     assert_eq!((events.len(), &service["eventsTotal"]), (50, &json!(60)));
     assert_eq!(events[0]["message"], json!("turn 59"));
@@ -408,7 +414,8 @@ async fn a_service_a_config_map_and_an_ingress_show_their_own_parts() {
         json!("db.example.com")
     );
     assert_eq!((&away["pods"], &away["unread"]), (&json!([]), &json!([])));
-    assert_eq!([&away["readiness"], &away["restarts"]], [&Value::Null; 2]);
+    let empty = ["readiness", "restarts", "status"].map(|key| &away[key]);
+    assert_eq!(empty, [&Value::Null; 3]);
     assert_eq!(fake.seen().len(), asked + 5, "its pods are not asked for");
 
     let map = page(&harness, "config_map/shop/settings").await;
@@ -441,31 +448,47 @@ async fn a_service_a_config_map_and_an_ingress_show_their_own_parts() {
 }
 
 #[tokio::test]
-async fn the_pods_of_a_service_are_shown_without_ages_when_their_list_is_closed() {
+async fn the_pods_of_a_service_are_shown_without_ages_when_their_list_is_closed_long_or_late() {
     let harness = seeded().await;
-    let closed = Fake::start(|seen| match seen.path.as_str() {
-        PODS => Answer::Json(403, json!({ "message": "not for you" })),
-        _ => shop(seen),
-    });
-    attach(&harness, &closed, "work", "[\"shop\"]").await;
-    let service = page(&harness, "service/shop/web").await;
-    let pods = service["pods"].as_array().expect("the pods");
-    let ages: Vec<_> = pods
-        .iter()
-        .map(|pod| [&pod["name"], &pod["createdAt"]])
-        .collect();
-    assert_eq!(json!(ages), json!([["web-b", null], ["web-a", null]]));
-    assert_eq!(service["refusal"], Value::Null);
-    for part in ["denied", "unread"] {
-        let named = service[part].as_array().expect("the parts");
-        assert!(!named.contains(&json!("pods")), "{part}: {named:?}");
+    for name in ["closed", "long", "late"] {
+        let fake = Fake::start(move |seen| match (seen.path.as_str(), name) {
+            (PODS, "closed") => Answer::Json(403, json!({ "message": "not for you" })),
+            (PODS, "long") => {
+                let rows: Vec<Value> = (0..499)
+                    .map(|number| format!("other-{number}"))
+                    .chain(["web-a".to_owned()])
+                    .map(|pod| row("shop", &pod, json!([pod])))
+                    .collect();
+                table(&["Name"], &rows, "more")
+            }
+            (PODS, _) => Answer::Hold,
+            _ => shop(seen),
+        });
+        attach(&harness, &fake, "work", "[\"shop\"]").await;
+        let service = page(&harness, "service/shop/web").await;
+        let pods = service["pods"].as_array().expect("the pods");
+        let ages: Vec<_> = pods
+            .iter()
+            .map(|pod| [&pod["name"], &pod["createdAt"]])
+            .collect();
+        assert_eq!(
+            json!(ages),
+            json!([["web-b", null], ["web-a", null]]),
+            "{name}"
+        );
+        assert_eq!(service["refusal"], Value::Null, "{name}");
+        for part in ["denied", "unread"] {
+            let named = service[part].as_array().expect("the parts");
+            assert!(!named.contains(&json!("pods")), "{name}, {part}: {named:?}");
+        }
+        let asked = fake.seen().iter().filter(|seen| seen.path == PODS).count();
+        assert_eq!(asked, 1, "{name}");
     }
-    assert!(closed.seen().iter().any(|seen| seen.path == PODS));
     harness.finish().await;
 }
 
 #[tokio::test]
-async fn a_service_without_a_plain_selector_asks_for_no_list_of_pods() {
+async fn a_service_asks_for_no_list_of_pods_without_a_plain_selector_or_pods() {
     let harness = seeded().await;
     let fake = Fake::start(|seen| {
         let service = |name: &str, spec: Value| {
@@ -477,21 +500,50 @@ async fn a_service_without_a_plain_selector_asks_for_no_list_of_pods() {
             "/api/v1/namespaces/shop/services/bare" => {
                 service("bare", json!({ "type": "ClusterIP" }))
             }
-            "/api/v1/namespaces/shop/services/odd" => {
-                service("odd", json!({ "selector": { "app": "web,tier=front" } }))
+            "/api/v1/namespaces/shop/services/idle" => {
+                service("idle", json!({ "selector": { "app": "idle" } }))
+            }
+            "/api/v1/namespaces/shop/services/other" => {
+                service("other", json!({ "selector": { "app": "web,tier=front" } }))
             }
             _ => shop(seen),
         }
     });
     attach(&harness, &fake, "work", "[\"shop\"]").await;
-    for name in ["bare", "odd"] {
-        let shown = page(&harness, &format!("service/shop/{name}")).await;
-        assert_eq!(
-            [&shown["refusal"], &shown["pods"]],
-            [&Value::Null, &json!([])]
-        );
-    }
+    let bare = page(&harness, "service/shop/bare").await;
+    assert_eq!([&bare["refusal"], &bare["status"]], [&Value::Null; 2]);
+    let idle = page(&harness, "service/shop/idle").await;
+    assert_eq!(idle["pods"], json!([]));
+    assert_eq!(
+        idle["status"],
+        json!({ "key": "none", "tone": "warning", "text": null, "code": null,
+                "word": "kube.object.view.noReadyPods", "count": 0 })
+    );
+    let other = page(&harness, "service/shop/other").await;
+    assert_eq!(other["pods"][0]["name"], json!("other-a"));
+    assert_eq!(other["pods"][0]["createdAt"], Value::Null);
     assert!(fake.seen().iter().all(|seen| seen.path != PODS));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_node_is_a_link_only_when_the_nodes_are_known_to_be_read() {
+    let harness = seeded().await;
+    let fake = Fake::start(shop);
+    attach(&harness, &fake, "view", "[\"shop\"]").await;
+    for (own, nodes, is_open) in [
+        ("true", "NULL", true),
+        ("false", "4", true),
+        ("false", "NULL", false),
+    ] {
+        let known = format!("UPDATE kube_cluster SET own_account = {own}, nodes = {nodes}");
+        execute(&harness, &known).await;
+        let pod = page(&harness, "pod/shop/checkout-1").await;
+        let node = fact(&pod, "node");
+        assert_eq!(node["value"], json!("one"));
+        assert_eq!(node["open"].is_object(), is_open, "{known}");
+        assert!(fact(&pod, "service_account")["open"].is_object());
+    }
     harness.finish().await;
 }
 
