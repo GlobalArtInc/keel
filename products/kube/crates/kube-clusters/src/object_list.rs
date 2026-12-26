@@ -1,7 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter::once;
-use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
@@ -18,7 +17,7 @@ use crate::kinds::{OwnColumn, Section};
 use crate::namespaces;
 use crate::object_place::{Gate, ObjectAddress, Refusal};
 use crate::poll::is_system;
-use crate::snapshots::{Key, LOAD, Line, Missed, ROWS, Sheet, Sheets, unanswered};
+use crate::snapshots::{Key, Line, Missed, ROWS, Sheet, Sheets, unanswered};
 
 pub(crate) const READ: &str = "kube.object.read";
 const CUT: &str = "kube.object.cut";
@@ -28,7 +27,6 @@ const NAMESPACE: &str = "namespace";
 const CREATED_AT: &str = "createdAt";
 const NOTHING: &str = "<none>";
 const WHOLE_NUMBERS: f64 = 9_007_199_254_740_992.0;
-const READING: Duration = Duration::from_secs(LOAD.as_secs() - 1);
 
 #[derive(Clone, Copy)]
 pub(crate) struct Reads {
@@ -53,8 +51,16 @@ struct Steps {
 
 impl Steps {
     fn of(gate: &Gate, kinds: &[&'static str], asked: &BTreeSet<Namespace>) -> Self {
+        let entries: Vec<_> = kinds
+            .iter()
+            .filter_map(|kind| catalog::by_id(kind))
+            .collect();
+        let only_placed = !asked.is_empty() && entries.iter().any(|entry| entry.namespaced);
         let (mut open, mut closed) = (Vec::new(), Vec::new());
-        for entry in kinds.iter().filter_map(|kind| catalog::by_id(kind)) {
+        for entry in entries {
+            if only_placed && !entry.namespaced {
+                continue;
+            }
             match gate.list(entry, asked) {
                 Ok(scope) => open.push((entry, scope)),
                 Err(refusal) => closed.push(Missed {
@@ -118,8 +124,7 @@ impl Reader {
         let Steps { open, closed } = own;
         let opening = self.stored.opening(db, gate.row().clone()).await?;
         let gate = gate.clone();
-        let load = async move {
-            let until = Instant::now() + READING;
+        let load = move |until: Instant| async move {
             let client = opening.client().await?;
             let read = |step, rows| part(&client, &gate, step, rows, reads);
             gathered(open, until, read).await
@@ -622,6 +627,8 @@ pub(crate) fn list(section: &'static Section, reader: Reader) -> FunctionDef {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use keel::sdk::futures::future::pending;
     use keel::sdk::tokio;
     use keel_kube_client::ObjectName;
@@ -750,6 +757,8 @@ mod tests {
         assert_eq!(shown["keys"], json!(3));
     }
 
+    const ROLES: &[&str] = &["cluster_role", "role"];
+
     struct Keys;
 
     impl Texts for Keys {
@@ -759,9 +768,8 @@ mod tests {
     }
 
     async fn roles(first: Option<Refusal>, second: Result<(), Refusal>) -> Result<Sheet, Refusal> {
-        let steps = ["cluster_role", "role"]
-            .map(|kind| (catalog::by_id(kind).expect("a kind"), Scope::All))
-            .to_vec();
+        let whole = Gate::of(cluster::sample("view"));
+        let steps = Steps::of(&whole, ROLES, &BTreeSet::new()).open;
         let until = Instant::now() + Duration::from_millis(100);
         let read = |(entry, _): Step, _| {
             let (first, second) = (first.clone(), second.clone());
@@ -809,7 +817,7 @@ mod tests {
             namespaces: Some(json!(["shop"])),
             ..cluster::sample("view")
         });
-        let steps = Steps::of(&gate, &["cluster_role", "role"], &BTreeSet::new());
+        let steps = Steps::of(&gate, ROLES, &BTreeSet::new());
         assert_eq!(steps.open.len(), 1);
         assert_eq!(steps.closed, [named(Refusal::Outside)]);
         assert_eq!(
@@ -818,5 +826,22 @@ mod tests {
                 "kube.object.missed {\"kind\":\"ClusterRole\",\"text\":\"kube.object.refusal.outside.text {}\"}"
             ]
         );
+    }
+
+    #[test]
+    fn a_kind_without_a_namespace_is_passed_over_while_namespaces_are_chosen() {
+        let shop: BTreeSet<Namespace> = [Namespace::parse("shop").expect("a namespace")].into();
+        let whole = Gate::of(cluster::sample("view"));
+        let narrow = Gate::of(cluster::Model {
+            namespaces: Some(json!(["shop"])),
+            ..cluster::sample("view")
+        });
+        for gate in [&whole, &narrow] {
+            let steps = Steps::of(gate, ROLES, &shop);
+            let read: Vec<_> = steps.open.iter().map(|(entry, _)| entry.id).collect();
+            assert_eq!((read, steps.closed), (vec!["role"], Vec::new()));
+        }
+        let alone = Steps::of(&whole, &["cluster_role"], &shop);
+        assert_eq!(alone.open.len(), 1);
     }
 }

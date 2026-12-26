@@ -6,7 +6,7 @@ use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::tokio::sync::{Semaphore, watch};
 use keel::sdk::tokio::task::JoinSet;
-use keel::sdk::tokio::time::{Instant, timeout};
+use keel::sdk::tokio::time::{Instant, timeout_at};
 use keel_kube_client::catalog::Entry;
 use keel_kube_client::{Cell, Error, Namespace, ObjectName, Scope};
 
@@ -14,14 +14,17 @@ use crate::object_place::Refusal;
 use crate::{cluster, probe, snapshot};
 
 pub(crate) const ROWS: usize = 20_000;
-pub(crate) const LOAD: Duration = Duration::from_secs(15);
+const LOAD: Duration = Duration::from_secs(15);
+const MARGIN: u32 = 15;
 const SHORTEST: Duration = Duration::from_secs(5);
 const LONGEST: Duration = Duration::from_secs(30);
 const WEIGHT: usize = 48 << 20;
+const HEAVIEST: usize = 24 << 20;
 const AT_ONCE: usize = 8;
 const PER_CLUSTER: usize = 2;
 
 pub(crate) type Loaded = Result<Arc<Sheet>, Refusal>;
+type Tell = Arc<watch::Sender<Option<Loaded>>>;
 type Told = watch::Receiver<Option<Loaded>>;
 
 pub(crate) struct Line {
@@ -71,11 +74,23 @@ impl Line {
 }
 
 impl Sheet {
-    pub(crate) fn new(lines: Vec<Line>, cut: bool, missed: Vec<Missed>) -> Self {
-        let weight = size_of::<Self>() + lines.iter().map(Line::weight).sum::<usize>();
+    pub(crate) fn new(mut lines: Vec<Line>, cut: bool, missed: Vec<Missed>) -> Self {
+        let mut weight = size_of::<Self>();
+        let over = lines.iter().position(|line| {
+            let next = weight + line.weight();
+            let is_over = next > HEAVIEST;
+            if !is_over {
+                weight = next;
+            }
+            is_over
+        });
+        if let Some(fits) = over {
+            lines.truncate(fits);
+        }
+        lines.shrink_to_fit();
         Self {
             lines,
-            cut,
+            cut: cut || over.is_some(),
             missed,
             weight,
         }
@@ -117,7 +132,7 @@ impl Key {
 enum Held {
     Loading {
         ticket: u64,
-        told: Told,
+        tell: Tell,
     },
     Ready {
         sheet: Arc<Sheet>,
@@ -131,7 +146,7 @@ enum Joined {
     Waiting(Told),
     First {
         ticket: u64,
-        tell: watch::Sender<Option<Loaded>>,
+        tell: Tell,
         told: Told,
         lane: Arc<Semaphore>,
     },
@@ -156,17 +171,18 @@ impl Shelf {
         if let Some(sheet) = self.fresh(key, now) {
             return Joined::Ready(sheet);
         }
-        if let Some(Held::Loading { told, .. }) = self.held.get(key) {
-            return Joined::Waiting(told.clone());
+        if let Some(Held::Loading { tell, .. }) = self.held.get(key) {
+            return Joined::Waiting(tell.subscribe());
         }
         self.tickets += 1;
         let ticket = self.tickets;
         let (tell, told) = watch::channel(None);
+        let tell = Arc::new(tell);
         self.held.insert(
             key.clone(),
             Held::Loading {
                 ticket,
-                told: told.clone(),
+                tell: Arc::clone(&tell),
             },
         );
         let lane = self
@@ -186,9 +202,6 @@ impl Shelf {
             return;
         }
         self.sweep(now);
-        if sheet.weight > WEIGHT {
-            return;
-        }
         let lives = if sheet.missed.is_empty() {
             (took * 4).clamp(SHORTEST, LONGEST)
         } else {
@@ -263,6 +276,17 @@ struct Turn {
     ticket: u64,
 }
 
+impl Turn {
+    fn is_awaited(&self, tell: &Tell) -> bool {
+        let mut shelf = locked(&self.shelf);
+        let is_awaited = tell.receiver_count() > 0;
+        if !is_awaited {
+            shelf.leave(&self.key, self.ticket);
+        }
+        is_awaited
+    }
+}
+
 impl Drop for Turn {
     fn drop(&mut self) {
         locked(&self.shelf).leave(&self.key, self.ticket);
@@ -273,6 +297,7 @@ pub struct Sheets {
     shelf: Arc<Mutex<Shelf>>,
     slots: Arc<Semaphore>,
     tasks: Mutex<Option<JoinSet<()>>>,
+    limit: Duration,
 }
 
 impl Default for Sheets {
@@ -281,6 +306,7 @@ impl Default for Sheets {
             shelf: Arc::default(),
             slots: Arc::new(Semaphore::new(AT_ONCE)),
             tasks: Mutex::new(Some(JoinSet::new())),
+            limit: LOAD,
         }
     }
 }
@@ -290,7 +316,11 @@ impl Sheets {
         locked(&self.shelf).fresh(key, Instant::now())
     }
 
-    pub(crate) async fn read<F>(&self, key: Key, load: F) -> Loaded
+    pub(crate) async fn read<F>(
+        &self,
+        key: Key,
+        load: impl FnOnce(Instant) -> F + Send + 'static,
+    ) -> Loaded
     where
         F: Future<Output = Result<Sheet, Refusal>> + Send + 'static,
     {
@@ -324,9 +354,9 @@ impl Sheets {
     fn start<F>(
         &self,
         turn: Turn,
-        tell: watch::Sender<Option<Loaded>>,
+        tell: Tell,
         lane: Arc<Semaphore>,
-        load: F,
+        load: impl FnOnce(Instant) -> F + Send + 'static,
     ) where
         F: Future<Output = Result<Sheet, Refusal>> + Send + 'static,
     {
@@ -340,22 +370,31 @@ impl Sheets {
             }
         }
         let slots = Arc::clone(&self.slots);
+        let until = Instant::now() + self.limit;
+        let gathering = until - self.limit / MARGIN;
         tasks.spawn(async move {
-            let Ok(_lane) = lane.acquire_owned().await else {
-                return;
+            let answer = timeout_at(until, async {
+                let _lane = lane.acquire_owned().await.ok()?;
+                let _slot = slots.acquire_owned().await.ok()?;
+                if !turn.is_awaited(&tell) {
+                    return None;
+                }
+                let started = Instant::now();
+                let loaded = load(gathering).await.map(Arc::new);
+                Some((loaded, started.elapsed()))
+            })
+            .await;
+            let loaded = match answer {
+                Ok(Some((loaded, took))) => {
+                    if let Ok(sheet) = &loaded {
+                        let now = Instant::now();
+                        locked(&turn.shelf).keep(&turn.key, turn.ticket, sheet, took, now);
+                    }
+                    loaded
+                }
+                Ok(None) => return,
+                Err(_) => Err(unanswered()),
             };
-            let Ok(_slot) = slots.acquire_owned().await else {
-                return;
-            };
-            let started = Instant::now();
-            let loaded = timeout(LOAD, load)
-                .await
-                .unwrap_or_else(|_| Err(unanswered()))
-                .map(Arc::new);
-            if let Ok(sheet) = &loaded {
-                let took = started.elapsed();
-                locked(&turn.shelf).keep(&turn.key, turn.ticket, sheet, took, Instant::now());
-            }
             drop(turn);
             tell.send_replace(Some(loaded));
         });
@@ -392,7 +431,7 @@ mod tests {
     use keel::sdk::futures::future::{join_all, pending};
     use keel::sdk::tokio;
     use keel::sdk::tokio::sync::Notify;
-    use keel::sdk::tokio::time::sleep;
+    use keel::sdk::tokio::time::{sleep, timeout};
     use keel_kube_client::catalog;
 
     use super::*;
@@ -409,8 +448,8 @@ mod tests {
         Key::new(&row, "kube.config_map.list", reads)
     }
 
-    fn sheet(name: &str) -> Sheet {
-        let line = Line {
+    fn line(name: &str) -> Line {
+        Line {
             kind: catalog::by_id("config_map").expect("a kind"),
             uid: String::new(),
             name: name.to_owned(),
@@ -418,8 +457,11 @@ mod tests {
             namespace: None,
             created_at: None,
             cells: Vec::new(),
-        };
-        Sheet::new(vec![line], false, Vec::new())
+        }
+    }
+
+    fn sheet(name: &str) -> Sheet {
+        Sheet::new(vec![line(name)], false, Vec::new())
     }
 
     fn heavy(bytes: usize) -> Arc<Sheet> {
@@ -499,11 +541,16 @@ mod tests {
             .each_ref()
             .map(|own| shelf.fresh(own, now + SECOND).is_some());
         assert_eq!(held, [false, true, true]);
-        let over = key("4", &["config_map"]);
-        let ticket = started(&mut shelf, &over, now);
-        shelf.keep(&over, ticket, &heavy(WEIGHT), SECOND, now);
-        assert!(shelf.fresh(&over, now).is_none());
-        assert!(shelf.fresh(&keys[1], now).is_some());
+    }
+
+    #[test]
+    fn a_snapshot_that_is_too_heavy_is_cut_and_says_so() {
+        let half = "x".repeat(HEAVIEST / 2);
+        let light = Sheet::new(vec![line(&half)], false, Vec::new());
+        assert_eq!((light.lines.len(), light.cut), (1, false));
+        let heavy = Sheet::new(vec![line(&half), line(&half)], false, Vec::new());
+        assert_eq!((heavy.lines.len(), heavy.cut), (1, true));
+        assert_eq!(heavy.weight, light.weight);
     }
 
     #[test]
@@ -537,7 +584,7 @@ mod tests {
         let open = Arc::new(Notify::new());
         let read = || {
             let (loads, open) = (Arc::clone(&loads), Arc::clone(&open));
-            sheets.read(key("1", &["config_map"]), async move {
+            sheets.read(key("1", &["config_map"]), move |_| async move {
                 loads.fetch_add(1, Ordering::Relaxed);
                 open.notified().await;
                 Ok(sheet("settings"))
@@ -556,11 +603,17 @@ mod tests {
     #[tokio::test(crate = "keel::sdk::tokio")]
     async fn a_refusal_is_told_to_everyone_who_waits_and_is_not_kept() {
         let sheets = Sheets::default();
-        let refused = || sheets.read(key("1", &["config_map"]), async { Err(Refusal::Absent) });
+        let refused = || {
+            sheets.read(key("1", &["config_map"]), |_| async {
+                Err(Refusal::Absent)
+            })
+        };
         let (one, other) = tokio::join!(refused(), refused());
         assert_eq!(one.err(), Some(Refusal::Absent));
         assert_eq!(other.err(), Some(Refusal::Absent));
-        let read = sheets.read(key("1", &["config_map"]), async { Ok(sheet("settings")) });
+        let read = sheets.read(key("1", &["config_map"]), |_| async {
+            Ok(sheet("settings"))
+        });
         assert!(read.await.is_ok());
     }
 
@@ -574,7 +627,7 @@ mod tests {
             let all = (0..clusters).flat_map(|cluster| {
                 sections.map(|kinds| {
                     let running = Arc::clone(&running);
-                    sheets.read(key(&cluster.to_string(), kinds), async move {
+                    sheets.read(key(&cluster.to_string(), kinds), move |_| async move {
                         running.fetch_add(1, Ordering::Relaxed);
                         pending().await
                     })
@@ -586,20 +639,68 @@ mod tests {
         assert_eq!(counted, [PER_CLUSTER, AT_ONCE]);
     }
 
+    fn full(sheets: &Sheets, cluster: &str) -> Arc<Semaphore> {
+        let lane = Arc::new(Semaphore::new(0));
+        locked(&sheets.shelf)
+            .lanes
+            .insert(cluster.to_owned(), Arc::clone(&lane));
+        lane
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio")]
+    async fn a_silent_cluster_and_a_turn_that_does_not_come_end_at_the_limit() {
+        let sheets = Sheets {
+            limit: SECOND / 10,
+            ..Sheets::default()
+        };
+        let _lane = full(&sheets, "2");
+        let both = async {
+            tokio::join!(
+                sheets.read(key("1", &["config_map"]), |_| pending()),
+                sheets.read(key("2", &["config_map"]), |_| async { Ok(sheet("web")) }),
+            )
+        };
+        let (silent, waiting) = timeout(SECOND * 5, both).await.expect("both answers");
+        assert_eq!(silent.err(), Some(unanswered()));
+        assert_eq!(waiting.err(), Some(unanswered()));
+        assert!(locked(&sheets.shelf).held.is_empty());
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio")]
+    async fn a_load_nobody_waits_for_is_not_begun() {
+        let sheets = Sheets::default();
+        let lane = full(&sheets, "1");
+        let loads = Arc::new(AtomicUsize::new(0));
+        let read = |kinds: &'static [&'static str]| {
+            let loads = Arc::clone(&loads);
+            sheets.read(key("1", kinds), move |_| async move {
+                loads.fetch_add(1, Ordering::Relaxed);
+                Ok(sheet("web"))
+            })
+        };
+        assert!(timeout(SECOND / 20, read(&["config_map"])).await.is_err());
+        lane.add_permits(1);
+        assert!(read(&["ingress"]).await.is_ok());
+        assert_eq!(loads.load(Ordering::Relaxed), 1);
+        assert!(read(&["config_map"]).await.is_ok());
+        assert_eq!(loads.load(Ordering::Relaxed), 2);
+    }
+
     #[tokio::test(crate = "keel::sdk::tokio")]
     async fn a_load_that_is_stopped_or_breaks_leaves_nobody_waiting() {
         async fn broken() -> Result<Sheet, Refusal> {
             panic!("a broken load")
         }
         let sheets = Sheets::default();
-        let read = sheets.read(key("1", &["config_map"]), broken());
+        let read = sheets.read(key("1", &["config_map"]), |_| broken());
         assert_eq!(read.await.err(), Some(unanswered()));
-        let (stopped, ()) = tokio::join!(sheets.read(key("1", &["ingress"]), pending()), async {
-            sleep(SECOND / 20).await;
-            sheets.stop().await;
-        });
+        let (stopped, ()) =
+            tokio::join!(sheets.read(key("1", &["ingress"]), |_| pending()), async {
+                sleep(SECOND / 20).await;
+                sheets.stop().await;
+            });
         assert_eq!(stopped.err(), Some(unanswered()));
-        let late = sheets.read(key("1", &["pod"]), async { Ok(sheet("web")) });
+        let late = sheets.read(key("1", &["pod"]), |_| async { Ok(sheet("web")) });
         assert_eq!(late.await.err(), Some(unanswered()));
         assert!(locked(&sheets.shelf).held.is_empty());
     }

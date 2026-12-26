@@ -19,6 +19,7 @@ const ERROR_CLUSTER: &str = "kube.object.error.cluster";
 const REFUSAL: &str = "kube.object.refusal";
 const ADDRESS_CAP: usize = 512;
 const UID_CAP: usize = 128;
+const PLACES_CAP: usize = 20;
 const SECRET: &str = "secret";
 const SEEN_ANYWHERE: [&str; 4] = ["node", "namespace", "storage_class", "definition"];
 
@@ -307,6 +308,7 @@ impl Gate {
             }
             _ if !kind.namespaced => Ok(Scope::All),
             scope if asked.is_empty() => Ok(scope),
+            Scope::All if asked.len() > PLACES_CAP => Ok(Scope::All),
             Scope::All => Ok(Scope::Named(asked.clone())),
             Scope::Named(own) => {
                 let both: BTreeSet<Namespace> = own.intersection(asked).cloned().collect();
@@ -467,6 +469,18 @@ mod tests {
         assert_eq!(
             narrow.list(kind("config_map"), &named(&["bank"])),
             Err(Refusal::Outside)
+        );
+        let names: Vec<String> = (0..PLACES_CAP).map(|place| format!("n{place}")).collect();
+        let mut many = named(&names.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(
+            whole.list(kind("config_map"), &many),
+            Ok(Scope::Named(many.clone()))
+        );
+        many.extend(named(&["shop"]));
+        assert_eq!(whole.list(kind("config_map"), &many), Ok(Scope::All));
+        assert_eq!(
+            narrow.list(kind("config_map"), &many),
+            Ok(Scope::Named(named(&["shop"])))
         );
         assert_eq!(
             narrow.list(kind("cluster_role"), &none),

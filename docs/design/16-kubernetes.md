@@ -234,19 +234,21 @@ bytes ends a list, what was read is shown and the answer says that there is more
 The panel keeps such a list for a moment instead of asking the cluster for every page, search and
 sort. The key of a snapshot is the cluster, a digest of its stored connection and rights, the
 section, and the kinds and namespaces that are read, so a change of the cluster takes effect with
-the next call. Viewers of one key share one load; it runs on its own and goes on when the first of
-them leaves, two at once for a cluster and eight in all. A snapshot lives four times as long as its
-load took, from 5 to 30 seconds. A load takes at most 15 seconds and 20 000 rows; when there are
-more, the list says so and asks for a namespace. All snapshots together hold at most 48 MiB, the
+the next call. Viewers of one key share one load, two at once for a cluster and eight in all; it
+runs on its own and goes on when they leave, but one that nobody waits for any more when its turn
+comes is not begun. A snapshot lives four times as long as its load took, from 5 to 30 seconds. A
+load takes at most 15 seconds, the wait for its turn included, 20 000 rows and 24 MiB; when there
+are more, the list says so and asks for a namespace. All snapshots together hold at most 48 MiB, the
 oldest leaves first, and an own action drops those of its kind together with the loads begun before
-it. Refusals are not kept, and a snapshot that lacks a kind for a refusal lives 5 seconds. Chosen
-namespaces are read alone, unless a whole snapshot is at hand; without a choice the namespaces
-`kube-*` are left out.
+it. Refusals are not kept, and a snapshot that lacks a kind for a refusal lives 5 seconds. Up to 20
+chosen namespaces are read alone, unless a whole snapshot is at hand; more of them are picked from a
+list of the whole cluster if the account may read it; without a choice the namespaces `kube-*` are
+left out.
 
 A section of several kinds shows the kinds that were read and says of each other one why it is not
 shown; it is closed only when every kind is refused. A kind the cluster does not serve is not
 mentioned while another one is shown. The kinds are read one after another, and one that hangs takes
-only its share of the time.
+only its share of the time. A kind without a namespace is not read while namespaces are chosen.
 
 One gate, `object_place.rs`, stands before every list and object of a cluster. It reads the stored
 rights on every call, asks the cluster nothing and refuses for six reasons, each with its own words:
