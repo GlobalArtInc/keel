@@ -102,6 +102,9 @@ pub fn of(descriptor: &Descriptor) -> Vec<DerivedKey> {
         if let Some(word) = &column.empty_text {
             keys.explicit(&format!("column {} empty_text", column.key), word);
         }
+        if let Some(words) = &column.pinned {
+            keys.explicit(&format!("column {} pinned", column.key), words);
+        }
     }
     if descriptor.kind == Kind::Form {
         let result = &descriptor.result;
@@ -392,7 +395,7 @@ mod tests {
             "result": { "type": "object" },
             "ui": {
                 "title": "cook.recipe.list.title",
-                "columns": [{ "key": "cooked", "type": "date", "empty_text": "cook.recipe.never" }],
+                "columns": [{ "key": "cooked", "type": "date", "empty_text": "cook.recipe.never", "pinned": "cook.recipe.whenever" }],
                 "bands": [{
                     "id": "totals",
                     "columns": [{ "key": "sold", "type": "date", "empty_text": "cook.recipe.unsold" }]
@@ -412,6 +415,7 @@ mod tests {
                     Some("keel.column.cooked".to_owned())
                 ),
                 ("cook.recipe.never".to_owned(), None),
+                ("cook.recipe.whenever".to_owned(), None),
                 (
                     "cook.recipe.column.sold".to_owned(),
                     Some("keel.column.sold".to_owned())

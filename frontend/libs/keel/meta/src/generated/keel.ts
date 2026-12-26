@@ -170,6 +170,7 @@ export type HomeBody =
       lines: HomeLine[];
       kind: 'chart';
     };
+export type NoticeTone = 'warning' | 'info' | 'danger';
 export type HomeRange = 'today' | 'week' | 'month';
 export type HomeState =
   | {
@@ -273,6 +274,7 @@ export interface Column {
   beside?: boolean;
   text_from?: string | null;
   nested_from?: string | null;
+  pinned?: string | null;
 }
 export interface Link {
   screen: string;
@@ -617,6 +619,19 @@ export interface Page {
   heading?: string | null;
   notes?: string[];
   footer?: string | null;
+  notice?: Notice | null;
+}
+export interface Notice {
+  tone: NoticeTone;
+  title: string;
+  text?: string | null;
+  command?: string | null;
+  open?: NoticeLink | null;
+}
+export interface NoticeLink {
+  label: string;
+  screen: string;
+  params?: Record<string, unknown>;
 }
 export interface HomeLine {
   key: string;

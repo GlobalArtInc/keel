@@ -664,7 +664,7 @@ impl ContainerStatus {
                         .unwrap_or_default();
                     ContainerState::Waiting {
                         reason: reason.unwrap_or_default(),
-                        text: say(&message.unwrap_or_default()),
+                        text: say(&without_logins(&message.unwrap_or_default())),
                     }
                 }
             },

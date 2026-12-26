@@ -370,3 +370,13 @@ describe('a column of messages', () => {
     });
   });
 });
+
+describe('the width of a column of ages', () => {
+  it('is measured by an age and not by the full moment', () => {
+    const scope = { messages: MESSAGES, zone: 'UTC', locale: 'en', choices: () => null };
+    const moment: Column = { key: 'records', type: 'datetime' };
+    const full = toColumn(LIST, moment, scope).minWidth ?? 0;
+    const age = toColumn(LIST, { ...moment, relative: true }, scope).minWidth ?? 0;
+    expect(age).toBeLessThan(full);
+  });
+});

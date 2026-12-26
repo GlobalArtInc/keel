@@ -56,6 +56,7 @@ impl ListSource for Volumes {
             heading: page.heading,
             notes: notes(call, page.notes).await?,
             footer: page.footer,
+            notice: page.notice,
         })
     }
 }

@@ -598,6 +598,16 @@
             "string",
             "null"
           ]
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Notice"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -708,6 +718,70 @@
             "updatedAt",
             "local",
             "users"
+          ]
+        },
+        "Notice": {
+          "type": "object",
+          "properties": {
+            "tone": {
+              "$ref": "#/$defs/NoticeTone"
+            },
+            "title": {
+              "type": "string"
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "command": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "open": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NoticeLink"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "tone",
+            "title"
+          ]
+        },
+        "NoticeTone": {
+          "type": "string",
+          "enum": [
+            "warning",
+            "info",
+            "danger"
+          ]
+        },
+        "NoticeLink": {
+          "type": "object",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "screen": {
+              "type": "string"
+            },
+            "params": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "label",
+            "screen"
           ]
         }
       }
@@ -1767,6 +1841,16 @@
             "string",
             "null"
           ]
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Notice"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -1838,6 +1922,70 @@
             "encryption",
             "databases",
             "state"
+          ]
+        },
+        "Notice": {
+          "type": "object",
+          "properties": {
+            "tone": {
+              "$ref": "#/$defs/NoticeTone"
+            },
+            "title": {
+              "type": "string"
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "command": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "open": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NoticeLink"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "tone",
+            "title"
+          ]
+        },
+        "NoticeTone": {
+          "type": "string",
+          "enum": [
+            "warning",
+            "info",
+            "danger"
+          ]
+        },
+        "NoticeLink": {
+          "type": "object",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "screen": {
+              "type": "string"
+            },
+            "params": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "label",
+            "screen"
           ]
         }
       }
@@ -2071,6 +2219,16 @@
             "string",
             "null"
           ]
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Notice"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -2125,6 +2283,70 @@
             "serverId",
             "name",
             "takeOver"
+          ]
+        },
+        "Notice": {
+          "type": "object",
+          "properties": {
+            "tone": {
+              "$ref": "#/$defs/NoticeTone"
+            },
+            "title": {
+              "type": "string"
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "command": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "open": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NoticeLink"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "tone",
+            "title"
+          ]
+        },
+        "NoticeTone": {
+          "type": "string",
+          "enum": [
+            "warning",
+            "info",
+            "danger"
+          ]
+        },
+        "NoticeLink": {
+          "type": "object",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "screen": {
+              "type": "string"
+            },
+            "params": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "label",
+            "screen"
           ]
         }
       }
@@ -3036,6 +3258,16 @@
             "string",
             "null"
           ]
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Notice"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -3130,6 +3362,70 @@
             "updatedAt",
             "databases",
             "count"
+          ]
+        },
+        "Notice": {
+          "type": "object",
+          "properties": {
+            "tone": {
+              "$ref": "#/$defs/NoticeTone"
+            },
+            "title": {
+              "type": "string"
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "command": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "open": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NoticeLink"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "tone",
+            "title"
+          ]
+        },
+        "NoticeTone": {
+          "type": "string",
+          "enum": [
+            "warning",
+            "info",
+            "danger"
+          ]
+        },
+        "NoticeLink": {
+          "type": "object",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "screen": {
+              "type": "string"
+            },
+            "params": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "label",
+            "screen"
           ]
         }
       }

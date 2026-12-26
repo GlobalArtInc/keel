@@ -188,6 +188,7 @@ where
         heading: None,
         notes: Vec::new(),
         footer: None,
+        notice: None,
     })
 }
 

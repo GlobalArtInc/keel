@@ -446,8 +446,10 @@ whose `observedGeneration` is behind is progressing; an object without `Ready` i
 a revision is cut to seven signs. The time of the last change is that of the last success in
 `status.history`: `lastDeployed` of a `HelmRelease`, and `firstReconciled` of a `Kustomization`,
 whose `lastReconciled` moves with every planned pass. A `Kustomization` that goes back to manifests
-it had before therefore keeps the time they were first applied. Without a history it is the moment a
-`Ready` object became so.
+it had before therefore keeps the time they were first applied. A `HelmRelease` without a history
+has the moment it became `Ready`. For a `Kustomization` that moment moves with every pass too, so
+one that Flux before 2.7 applied, without a history, is not among the changes, and `appliedUnknown`
+says that there is such a one.
 
 A kind the cluster does not serve is left out, and with none at all the page is refused as `absent`.
 Without the right to a kind the cluster answers the same whether it has it or not, so the list of
@@ -610,15 +612,15 @@ All clusters are in one list, and one that does not answer does not hinder the o
 
 The read functions are `kube.cluster.list`, `kube.cluster.options`, `kube.cluster.overview`,
 `kube.cluster.load`, `kube.workload.list` and `kube.release.list`. Lists can be searched, sorted and
-filtered by cluster, namespace, type, state and manager; system namespaces are left out by default.
-The lists of the sections and `kube.namespace.options` read one cluster, the one in `scope.cluster`:
-a call without it is refused, and an id that names no cluster gives nothing. The sections of this
-sort are one table, `SECTIONS` in `kinds.rs`: a kind takes a line in `catalog.rs`, a line there and
-its words. `kube.deployment.list`, `kube.stateful_set.list`, `kube.daemon_set.list`,
-`kube.job.list` and `kube.cron_job.list` need `scope.cluster` as well, but their rows are the stored
-workloads of one kind (`STORED` in `workloads.rs`): they open `kube.workload.get` and have those
-actions of the workload list the kind takes.
-Secrets stand apart from the table: they have functions of their own.
+filtered by cluster, namespace, type, state and manager; system namespaces are left out by default,
+and the lists of workloads say how many rows are hidden so. The lists of the sections and
+`kube.namespace.options` read one cluster, the one in `scope.cluster`: a call without it is refused,
+and an id that names no cluster gives nothing. The sections of this sort are one table, `SECTIONS`
+in `kinds.rs`: a kind takes a line in `catalog.rs`, a line there and its words.
+`kube.deployment.list`, `kube.stateful_set.list`, `kube.daemon_set.list`, `kube.job.list` and
+`kube.cron_job.list` need `scope.cluster` as well, but their rows are the stored workloads of one
+kind (`STORED` in `workloads.rs`): they open `kube.workload.get` and have those actions of the
+workload list the kind takes. Secrets stand apart from the table: they have functions of their own.
 
 Permissions, all of level `admin`: `kube.cluster.read` and `.manage`, `kube.workload.read`,
 `.operate`, `.edit` and `.logs`, `kube.object.read`, `.edit` and `.delete`, `kube.secret.read` and

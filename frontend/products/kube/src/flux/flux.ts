@@ -20,6 +20,7 @@ export const FLUX_KEYS = {
   noSuspended: `${VIEW}.suspended.none`,
   latest: `${VIEW}.latest.title`,
   noLatest: `${VIEW}.latest.none`,
+  unknownLatest: `${VIEW}.latest.unknown`,
 } as const;
 
 export interface FluxCount {
@@ -51,6 +52,7 @@ export interface FluxPage extends OverviewAnswer {
   failures: FluxFailure[];
   suspended: OverviewEntry[];
   latest: FluxChange[];
+  appliedUnknown: boolean;
 }
 
 export function placeOf(entry: OverviewEntry): string {

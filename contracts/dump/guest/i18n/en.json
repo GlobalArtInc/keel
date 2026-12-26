@@ -830,6 +830,13 @@
           "request": "Request",
           "title": "Tasks"
         },
+        "unsaved": {
+          "leave": "Leave",
+          "stay": "Stay",
+          "text": "What you entered here will be lost.",
+          "text_many": "What you entered in {count} tabs will be lost.",
+          "title": "Leave without saving?"
+        },
         "user": {
           "act_as": "Act as",
           "language": "Language",
@@ -2575,19 +2582,23 @@
     "host": {
       "error": {
         "args": "The host operation does not accept these arguments: {detail}",
-        "busy": "The host is still busy with another change of its software: {detail}",
+        "busy": "The host is still busy: {detail}",
         "config_broken": "The configuration of a service does not pass its check: {detail}",
         "conflict": "The change would touch packages of other programs: {detail}",
         "exec_failed": "The program allowed on the host failed: {detail}",
+        "foreign": "The panel did not make this and does not change it: {detail}",
         "frame": "The host agent and the kernel did not understand each other: {detail}",
+        "held": "The program is still in use: {detail}",
         "interrupted": "The change of the software was interrupted, repeat it to finish: {detail}",
         "io": "The host could not read or write a file: {detail}",
         "no_space": "The host has too little free disk space: {detail}",
         "not_found": "The host has no such resource: {detail}",
         "not_started": "The host module has not started yet",
         "policy": "The host policy does not allow this operation: {detail}",
+        "port": "The port cannot be used: {detail}",
         "reload_failed": "The service did not accept the new configuration and was reloaded with the previous one: {detail}",
         "render_failed": "The configuration template could not be rendered: {detail}",
+        "stopped": "The service is stopped, start it first: {detail}",
         "timeout": "The host agent did not answer in time: {detail}",
         "unavailable": "The host lacks the tool this operation needs: {detail}",
         "unknown_op": "The host agent does not know this operation: {detail}",
@@ -2596,6 +2607,8 @@
         "validate_failed": "The configuration check failed and the previous file was restored: {detail}"
       },
       "software": {
+        "installing": "being installed",
+        "removing": "being removed",
         "step": {
           "check": "Checking the server",
           "configure": "Configuring",
@@ -3254,6 +3267,7 @@
           "reason": "Reason",
           "status": "Type"
         },
+        "cut": "Only {limit} events were read, and they may not be the newest ones. Choose a namespace to see the rest",
         "empty": "Nothing to show",
         "list": {
           "title": "Events"
@@ -3294,7 +3308,8 @@
           },
           "latest": {
             "none": "Nothing has been applied yet",
-            "title": "Latest changes"
+            "title": "Latest changes",
+            "unknown": "Flux has not kept when some Kustomizations changed"
           },
           "suspended": {
             "none": "Nothing is suspended",
@@ -3730,10 +3745,11 @@
             "title": "Secrets are closed"
           },
           "silent": {
-            "text": "{reason}. Refresh the list to try again",
-            "title": "The cluster gave no list"
+            "text": "{reason}. Try again in a moment",
+            "title": "The cluster could not be read"
           }
         },
+        "system": "In system namespaces (kube-*), not shown: {count}. Choose one in the Namespace filter to see them",
         "view": {
           "about": "Details",
           "age": {
@@ -4133,6 +4149,7 @@
         "empty": "Nothing to show",
         "error": {
           "key": "This Secret has no such key",
+          "own": "This Secret lies in the namespace of Keel itself, and its values are not shown to anyone",
           "replaced": "Another Secret has taken this name since the page was read. No value is shown; open the page again",
           "too_large": "The value is longer than {limit} KiB and is not shown here",
           "unrecorded": "The panel could not write this to the audit trail, so the value is not shown"
@@ -4145,6 +4162,7 @@
           "copy": "Copy",
           "copyFailed": "Could not copy the value",
           "hide": "Hide",
+          "hideKey": "Hide the value of {key}",
           "immutable": "Immutable",
           "no": "No",
           "noKeys": "This Secret has no keys",
@@ -4160,6 +4178,11 @@
         "action": {
           "delete": "Delete",
           "open": "Open"
+        },
+        "addresses": {
+          "many": "{total} addresses",
+          "one": "1 address",
+          "partial": "{ready} of {total} addresses ready"
         },
         "column": {
           "address": "Address",
@@ -5814,6 +5837,7 @@
           "dumps_lost": "Backups of the panel are made without these databases",
           "here_lost": "{count} databases on this server no longer answer",
           "here_lost_one": "1 database on this server no longer answers",
+          "install": "Install",
           "keeps": "Databases, their users and passwords are kept. Databases on other servers keep working, and so does the database of the panel.",
           "logins": "{count} database users",
           "logins_kept": "{count} database users keep working",
@@ -5821,7 +5845,8 @@
           "logins_one": "1 database user",
           "outside_lost": "Databases on this server that are not in the panel stop too",
           "program": {
-            "mariadb": "Databases of the clients"
+            "mariadb": "Databases of the clients",
+            "postgresql": "Databases of the clients, on a server of its own"
           },
           "servers": "{count} servers",
           "servers_one": "1 server",
@@ -5926,6 +5951,55 @@
         "placeholder": {
           "password": "At least 8 characters"
         },
+        "postgresql": {
+          "caption": {
+            "php": "Add the pgsql module to PHP"
+          },
+          "error": {
+            "absent": "PostgreSQL for the clients is not on this server; install it first",
+            "address": "The host agent named {host}:{port} as the address of PostgreSQL, which is not an address of this machine",
+            "broken": "The registration of PostgreSQL broke off; run the installation again",
+            "changed": "PostgreSQL on this server has changed since its removal was asked for, so nothing was removed. Look at its row in Components and remove it there if it still has to go",
+            "kept": "The host agent finished the removal, but PostgreSQL is still on this server",
+            "leaving": "PostgreSQL is being removed from this server and takes nothing new. If the removal broke off, an administrator finishes it with Remove or keeps the server with Install, both in the row of PostgreSQL in Components",
+            "no_task": "PostgreSQL is installed and removed by a task only",
+            "not_allowed": "The policy of the host agent does not let the panel install PostgreSQL. Add {add} to {setting} in /etc/keel/agent.yaml as root, restart keel-privileged.service and open this form again",
+            "not_ours": "{name} was not installed by the panel; delete it from the list instead",
+            "off": "Databases is turned off. Turn it on in Components, then install PostgreSQL",
+            "panel_port": "Port {port} belongs to the database of the panel; choose another one",
+            "port_taken": "Another program already listens on port {port}; choose another one",
+            "remove_off": "Databases is turned off, so PostgreSQL was not removed. Turn it on in Components, then remove PostgreSQL",
+            "replaced": "PostgreSQL on this server was created anew, while the panel keeps {databases} database(s) and {logins} login(s) of the former one; delete them first, then install again",
+            "socket": "The host agent named {socket} as the socket of PostgreSQL, which is not an absolute path",
+            "unknown": "The host agent does not know how to install PostgreSQL; update the panel"
+          },
+          "help": {
+            "php": "Without it the sites cannot reach PostgreSQL. PHP restarts once.",
+            "php_version": "Without it the sites cannot reach PostgreSQL. PHP {version} restarts once.",
+            "port": "Port 5432 belongs to the database of the panel. The server listens on this machine only."
+          },
+          "install": {
+            "title": "Install PostgreSQL"
+          },
+          "log": {
+            "module_absent": "PHP is not installed or does not offer the pgsql module; skipped",
+            "module_failed": "PostgreSQL is ready and in use, but the pgsql module was not added to PHP: sites cannot reach PostgreSQL without it. Add it in the modules of PHP",
+            "module_present": "PHP already has the pgsql module",
+            "port_kept": "PostgreSQL is already on this server and keeps its port {port}; the port {asked} from the form is not used",
+            "present": "PostgreSQL is already on this server, port {port}",
+            "registered": "Added to the database servers: {address}"
+          },
+          "name": "PostgreSQL on this server",
+          "note": {
+            "server": "PostgreSQL starts as a server of its own for the databases of the clients. The database of the panel runs on another one and is not touched."
+          },
+          "page": {
+            "main": "PostgreSQL"
+          },
+          "php": "PHP",
+          "port": "Port",
+          "submit": "Install"
+        },
         "read": "Access",
         "server": "Server",
         "server.action.check": "Check",
@@ -5933,6 +6007,7 @@
         "server.action.delete": "Delete",
         "server.action.edit": "Edit",
         "server.action.forget": "Forget a lost server",
+        "server.action.remove": "Remove PostgreSQL",
         "server.action.unassigned": "Unassigned databases",
         "server.caPem": "CA certificate",
         "server.column.address": "Address",
@@ -5947,16 +6022,19 @@
         "server.column.version": "Version",
         "server.confirm.delete": "Only a server without databases and database users in the panel is deleted; nothing changes on the server itself. A server that is gone for good and still has them here leaves with \"Forget a lost server\".",
         "server.confirm.forget": "Every database, database user and right of this server leaves the panel together with it, those the panel created as well. The audit names them. The panel asks the server first. It forgets the server only when it does not answer in time, another server answers at its address, it refuses the sign-in or the panel does not accept its TLS certificate. A server that is only slow, or unreachable for a moment, looks the same: check it first. Nothing changes on the server: what is still there keeps running, a locked login stays locked, and the logins keep their passwords.",
+        "server.confirm.remove": "PostgreSQL for the clients is removed from this machine together with this row. It is refused while the panel keeps databases or database users on it. The database of the panel runs on another server and is not touched.",
         "server.create.title": "Add a database server",
         "server.down": "The database server {name} failed its last check",
         "server.edit.title": "Database server",
         "server.encryption.agent": "not needed",
         "server.encryption.ca": "own CA",
+        "server.encryption.machine": "This machine only",
         "server.encryption.off": "off, private network",
         "server.encryption.verify": "verified",
         "server.error.agent": "This MariaDB holds the journal of a host agent: its databases are kept by the agent of that host, not over the network",
         "server.error.ca": "Paste the certificate of the authority that signed the certificate of the server",
         "server.error.changed": "The server {name} changed while it was being checked; check it again",
+        "server.error.cluster": "The panel installed this PostgreSQL and keeps its address and login itself; use \"Remove PostgreSQL\" to take it away",
         "server.error.exists": "A database server named {name} already exists",
         "server.error.forged": "The result of a check comes from the panel, not from the caller",
         "server.error.gone": "The panel cannot get into the server {name}: it does not answer in time, it refuses the sign-in, the panel does not accept its TLS certificate, or another server answers at its address. The panel holds {databases} database(s) and {logins} login(s) on it. A slow server may be alive: check it first. If it is gone for good, use \"Forget a lost server\", which takes them out of the panel together with it",
@@ -6573,6 +6651,9 @@
           "download": "Download",
           "restore": "Restore"
         },
+        "apply": {
+          "title": "Restore a site"
+        },
         "column": {
           "accountId": "Account",
           "bytes": "Size, bytes",
@@ -6599,6 +6680,7 @@
           "title": "Site backups"
         },
         "confirm": {
+          "postgres": "In PostgreSQL databases the rights given in the panel come back; rights granted or revoked with SQL inside a database do not.",
           "restore": "The files, databases and mailboxes of the site are put back as they were in this backup; changes made since are overwritten."
         },
         "create": {
@@ -6607,8 +6689,10 @@
         "empty": "No site backups yet",
         "error": {
           "databases_off": "{name} is turned off, so {databases} can be neither copied nor restored, and a backup without them would be incomplete. Turn it on in Installation → Components, then try again",
+          "dropped": "Backup {id} was deleted before it was complete",
           "gone": "The archive of backup {id} is missing from the host",
           "id": "There is no site backup {id}",
+          "interrupted": "The panel stopped while this backup was being made; make it again",
           "not_ready": "Backup {id} has not completed",
           "site": "The site is not one of yours",
           "site_gone": "The site {site} of the backup is gone",

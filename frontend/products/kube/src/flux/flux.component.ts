@@ -102,8 +102,13 @@ const NOTES: readonly (readonly [FluxNote, CountNote['tone']])[] = [
                       (opened)="source.openScreen(rightsScreen)"
                     />
                   } @else {
-                    <p class="good">{{ t(keys.noLatest) }}</p>
+                    @if (!page.appliedUnknown) {
+                      <p class="good">{{ t(keys.noLatest) }}</p>
+                    }
                   }
+                }
+                @if (page.appliedUnknown) {
+                  <p class="shown unknown">{{ t(keys.unknownLatest) }}</p>
                 }
               </keel-kube-card>
             </div>

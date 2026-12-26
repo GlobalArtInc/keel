@@ -258,6 +258,19 @@ describe('the overview of Flux', () => {
     expect(find('button.cluster-rights')).toBeNull();
   });
 
+  it('tells that Flux does not keep when changes were applied, with a list and without', async () => {
+    const unknown = 'This version of Flux does not keep when Kustomizations changed';
+    const listed = await fluxOverview(ok({ ...flux.FULL, appliedUnknown: true }));
+
+    expect(listed.find('.latest keel-kube-flux-latest')).not.toBeNull();
+    expect(listed.text('.latest .unknown')).toBe(unknown);
+    TestBed.resetTestingModule();
+
+    const empty = await fluxOverview(ok({ ...flux.FULL, latest: [], appliedUnknown: true }));
+    expect(empty.text('.latest .unknown')).toBe(unknown);
+    expect(empty.find('.latest .good')).toBeNull();
+  });
+
   it('says how many of the failures are shown', async () => {
     const { text } = await fluxOverview(ok(flux.HUGE));
 

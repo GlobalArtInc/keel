@@ -2,6 +2,7 @@ use keel::prelude::*;
 use keel_testkit::{Who, tokio};
 
 use crate::object_yaml::key;
+use crate::objects::words;
 use crate::support::{CREDENTIAL, PRODUCTION, data, execute, names, rows, seeded};
 
 const EXPORT: &str = "/api/v1/x/keel/export";
@@ -174,8 +175,65 @@ async fn a_row_of_a_cluster_opens_and_offers_its_actions() {
 async fn workloads_of_system_namespaces_stay_out_until_a_namespace_is_asked_for() {
     let harness = seeded().await;
 
-    let found = rows(&harness, "kube.workload.list", json!({ "search": "kube" })).await;
-    assert!(found.is_empty(), "{found:?}");
+    let hidden = json!(words(
+        &harness,
+        "kube.object.system",
+        &json!({ "count": 1 })
+    ));
+    let scope = json!({ "cluster": PRODUCTION });
+    let system = json!([{ "key": "namespace", "value": "kube-system" }]);
+    for (function, params, total, notes, footer) in [
+        (
+            "kube.workload.list",
+            json!({}),
+            2,
+            Value::Null,
+            hidden.clone(),
+        ),
+        (
+            "kube.workload.list",
+            json!({ "search": "kube" }),
+            0,
+            json!([hidden]),
+            Value::Null,
+        ),
+        (
+            "kube.workload.list",
+            json!({ "search": "checkout" }),
+            1,
+            Value::Null,
+            Value::Null,
+        ),
+        (
+            "kube.daemon_set.list",
+            json!({ "scope": scope }),
+            0,
+            json!([hidden]),
+            Value::Null,
+        ),
+        (
+            DEPLOYMENTS,
+            json!({ "scope": scope }),
+            1,
+            Value::Null,
+            Value::Null,
+        ),
+        (
+            "kube.daemon_set.list",
+            json!({ "scope": scope, "filters": system }),
+            1,
+            Value::Null,
+            Value::Null,
+        ),
+    ] {
+        let reply = harness.call(Who::Admin, function, params.clone()).await;
+        let page = data(&reply);
+        assert_eq!(
+            (&page["total"], &page["notes"], &page["footer"]),
+            (&json!(total), &notes, &footer),
+            "{function} {params}"
+        );
+    }
     let asked = rows(
         &harness,
         "kube.workload.list",

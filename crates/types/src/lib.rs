@@ -44,7 +44,9 @@ pub use instance::{
     PROOF_SCHEME, ProvenInstance, is_challenge,
 };
 pub use level::Level;
-pub use list::{Filter, FilterOp, FilterValue, ListQuery, Page, Sort, SortDir};
+pub use list::{
+    Filter, FilterOp, FilterValue, ListQuery, Notice, NoticeLink, NoticeTone, Page, Sort, SortDir,
+};
 pub use log::{LogLevel, LogLine};
 pub use options::{Choice, Choices, OptionsQuery};
 pub use principal::{

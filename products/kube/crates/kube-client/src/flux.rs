@@ -9,6 +9,7 @@ use crate::source::without_logins;
 use crate::text::clean;
 
 const NOTIFICATION: &str = "notification.toolkit.fluxcd.io";
+const KUSTOMIZE: &str = "kustomize.toolkit.fluxcd.io";
 const READY: &str = "Ready";
 const RECONCILING: &str = "Reconciling";
 const RETRYING: &str = "ProgressingWithRetry";
@@ -40,6 +41,7 @@ pub struct FluxObject {
     pub since: Option<DateTime<Utc>>,
     pub revision: Option<String>,
     pub applied: Option<FluxApplied>,
+    pub applied_unknown: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +142,12 @@ impl Client {
                 object.message = None;
             }
         }
+        for object in &mut found.items {
+            object.applied_unknown &= kind.group() == KUSTOMIZE;
+            if object.applied_unknown {
+                object.applied = None;
+            }
+        }
         Ok(FluxObjects {
             objects: found.items,
             cut: found.cut,
@@ -180,6 +188,7 @@ impl RawFlux {
             since: ready.and_then(|ready| ready.last_transition_time),
             revision: status.revision().and_then(short),
             applied: status.applied(),
+            applied_unknown: status.has_no_history() && status.last_applied_revision.is_some(),
         }
     }
 }
@@ -222,6 +231,10 @@ impl RawStatus {
             .as_deref()
             .or(self.last_applied_revision.as_deref())
             .or_else(artifact)
+    }
+
+    fn has_no_history(&self) -> bool {
+        self.history.as_ref().is_none_or(Vec::is_empty)
     }
 
     fn applied(&self) -> Option<FluxApplied> {

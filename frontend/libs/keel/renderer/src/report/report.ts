@@ -13,6 +13,7 @@ import {
 import type { PhxChartSeries, PhxChartType } from '@globalart/phoenix-ui';
 import type { Row } from '../action/runner';
 import { DAY_FORMAT, MOMENT_FORMAT, type ColumnTotal } from '../columns';
+import { dateFormatter, numberFormatter } from '../intl';
 import { bytesText } from '../list/bytes';
 
 export interface ReportAnswer {
@@ -137,7 +138,7 @@ function pointLabel(
     ? { ...DAY_FORMAT, timeZone: UTC }
     : { ...MOMENT_FORMAT, timeZone: format.zone };
   try {
-    return new Intl.DateTimeFormat(format.locale, options).format(moment);
+    return dateFormatter(format.locale, options).format(moment);
   } catch {
     return at;
   }
@@ -162,7 +163,7 @@ function aggregate(total: Total, values: readonly number[], count: number): numb
 
 function formatNumber(value: number, locale: string): string {
   try {
-    return new Intl.NumberFormat(locale).format(value);
+    return numberFormatter(locale).format(value);
   } catch {
     return String(value);
   }

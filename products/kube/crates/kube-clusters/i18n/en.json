@@ -643,7 +643,8 @@
         },
         "latest": {
           "none": "Nothing has been applied yet",
-          "title": "Latest changes"
+          "title": "Latest changes",
+          "unknown": "Flux has not kept when some Kustomizations changed"
         },
         "suspended": {
           "none": "Nothing is suspended",

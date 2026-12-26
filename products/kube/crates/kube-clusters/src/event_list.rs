@@ -163,6 +163,7 @@ impl ListSource for Rows {
             heading: found.heading,
             notes: found.notes,
             footer: found.footer,
+            notice: found.notice,
         })
     }
 }

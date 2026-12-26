@@ -43,8 +43,12 @@ struct Pick {
 }
 
 #[derive(Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde")]
-#[schemars(crate = "keel::sdk::schemars", rename = "KubeFlux")]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "KubeFlux",
+    rename_all = "camelCase"
+)]
 struct Shown {
     cluster: ClusterView,
     refusal: Option<RefusalView>,
@@ -52,6 +56,7 @@ struct Shown {
     failures: Vec<FailureView>,
     suspended: Vec<SuspendedView>,
     latest: Vec<LatestView>,
+    applied_unknown: bool,
     denied: Vec<&'static str>,
     unread: Vec<&'static str>,
 }
@@ -354,6 +359,9 @@ fn summed(entry: &'static Entry, objects: &[FluxObject]) -> Vec<Line> {
             count(FluxState::Failed),
             count(FluxState::Progressing),
             count(FluxState::Suspended),
+            Some(Cell::Flag(
+                objects.iter().any(|object| object.applied_unknown),
+            )),
         ],
     }];
     lines.extend(newest(
@@ -506,6 +514,7 @@ impl Shown {
             failures: Vec::new(),
             suspended: Vec::new(),
             latest: Vec::new(),
+            applied_unknown: false,
             denied: Vec::new(),
             unread: Vec::new(),
         }
@@ -517,6 +526,9 @@ impl Shown {
             .into_iter()
             .filter_map(|family| CountView::of(family, &counted))
             .collect();
+        self.applied_unknown = counted
+            .iter()
+            .any(|line| matches!(line.cell(5), Some(Cell::Flag(true))));
         self.failures = noted_as(sheet, FAILURE)
             .into_iter()
             .take(FAILURES_CAP)
@@ -590,6 +602,7 @@ mod tests {
             since: DateTime::from_timestamp(number, 0),
             revision: None,
             applied: None,
+            applied_unknown: false,
         };
         let objects: Vec<FluxObject> = (0..60).map(failed).collect();
         let sheet = Sheet::new(summed(entry, &objects), false, Vec::new());

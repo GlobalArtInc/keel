@@ -161,11 +161,9 @@ async fn the_overview_counts_every_kind_and_a_refused_one_hides_no_other() {
             { "kind": "HelmRelease", "name": "web", "namespace": "flux-system",
               "object": at("helm_release", "web"), "revision": "2.1.0",
               "appliedAt": "2026-12-26T10:00:00Z" },
-            { "kind": "Kustomization", "name": "apps", "namespace": "flux-system",
-              "object": at("kustomization", "apps"), "revision": short,
-              "appliedAt": "2026-12-26T08:00:00Z" },
         ])
     );
+    assert_eq!(shown["appliedUnknown"], json!(true));
     assert_eq!(shown["denied"], json!(["HelmChart"]));
     assert_eq!(shown["unread"], json!(["HelmRepository"]));
     harness.finish().await;
@@ -178,6 +176,7 @@ async fn a_cluster_without_flux_is_told_from_one_that_does_not_let_it_be_seen() 
         attach(&harness, &fake, "view", "null").await;
         let shown = overview(&harness).await;
         assert_eq!(shown["refusal"]["reason"], json!(reason), "{shown}");
+        assert_eq!(shown["appliedUnknown"], json!(false), "{reason}");
         for part in ["counts", "failures", "suspended", "latest"] {
             assert_eq!(shown[part], json!([]), "{reason} {part}");
         }

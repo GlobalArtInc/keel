@@ -27,7 +27,7 @@ use crate::{namespace_facts, namespaces};
 
 pub(crate) const READ: &str = "kube.object.read";
 const CUT: &str = "kube.object.cut";
-const SYSTEM: &str = "kube.object.system";
+pub(crate) const SYSTEM: &str = "kube.object.system";
 const MISSED: &str = "kube.object.missed";
 const CLOSED: &str = "kube.object.closed";
 const CLOSED_NAMED: usize = 5;
