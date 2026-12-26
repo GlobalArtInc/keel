@@ -91,19 +91,37 @@ describe('KeelPipeDuplex', () => {
     expect(frames.flatMap((frame) => frame.slice(3))).toEqual(Array.from(pasted));
   });
 
-  it('keeps the size within 1..500 and says it again on every new connection', async () => {
+  it('tries again until the first opening and says the size within 1..500 there', async () => {
     jest.useFakeTimers();
     const { dialled, duplex } = start();
-    dialled[0].accept();
 
     duplex.resize(0, 9000);
-    dialled[0].drop(1012);
+    dialled[0].drop(1006);
     await jest.advanceTimersByTimeAsync(1000);
     dialled[1].accept();
 
-    const size = [1, 0, 1, 1, 244];
-    expect(dialled[0].sent).toEqual([size]);
-    expect(dialled[1].sent).toEqual([size]);
+    expect(duplex.state()).toBe('open');
+    expect(dialled[1].sent).toEqual([[1, 0, 1, 1, 244]]);
+  });
+
+  it('never opens a second shell by itself once a connection was open', async () => {
+    jest.useFakeTimers();
+    const { client, dialled, duplex } = start();
+    dialled[0].accept();
+
+    dialled[0].drop(1006, 'failed');
+    await jest.advanceTimersByTimeAsync(60_000);
+
+    expect(client.callsOf(OPEN)).toHaveLength(1);
+    expect(duplex.state()).toBe('closed');
+    expect(duplex.reason()).toBe('failed');
+
+    duplex.retry();
+    dialled[1].accept();
+
+    expect(client.callsOf(OPEN)).toHaveLength(2);
+    expect(duplex.state()).toBe('open');
+    expect(duplex.reason()).toBeNull();
   });
 
   it('follows the pipe from connecting to closed and opens a new one with the last size', () => {

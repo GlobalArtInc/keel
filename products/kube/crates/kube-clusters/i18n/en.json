@@ -187,7 +187,8 @@
           "change": "Can change workloads in {namespace}",
           "changeAll": "Can change workloads",
           "metrics": "CPU and memory numbers",
-          "secrets": "Can see values of Secrets"
+          "secrets": "Can see values of Secrets",
+          "terminal": "Can open a terminal in pods"
         },
         "secrets": "Secrets",
         "secretsHint": "Off: Keel sees nothing of them, and Helm releases stay hidden",
@@ -195,6 +196,9 @@
         "secretsWarning": "Whoever can change workloads can also reach the Secrets of the same namespaces through a pod.",
         "showToken": "Show the token",
         "showTokenHint": "Run it where kubectl works",
+        "terminal": "Terminal",
+        "terminalHint": "Off: nobody can open a terminal in the pods of this cluster from Keel",
+        "terminalWarning": "Whoever opens a terminal runs commands inside pods: they can read Secrets and the token of the pod and change data, even with \"Only look\".",
         "title": "Connect a cluster",
         "token": "Token",
         "way": "How to connect",
@@ -1327,6 +1331,16 @@
         "rules": "Rules",
         "silent": "The cluster does not answer. The page shows what was read before",
         "stale": "The page could not be read again: {reason}",
+        "terminal": {
+          "audit": "The audit log records who opened the terminal, when and for how long. It does not record what you type.",
+          "auto": "Auto",
+          "container": "Container",
+          "idle": "Closes after 30 minutes without typing.",
+          "open": "Open a terminal",
+          "openedBy": "Opened by {name} at {time}.",
+          "shell": "Shell",
+          "tab": "Terminal"
+        },
         "title": "Object",
         "tls": "TLS",
         "updateRights": "Update the rights"
@@ -1388,6 +1402,8 @@
         "see": "See everything except Secrets",
         "seeElsewhere": "See workloads elsewhere",
         "seeIn": "See workloads in {namespaces}",
+        "terminal": "Open a terminal in pods",
+        "terminalIn": "Open a terminal in pods in {namespaces}",
         "title": "What Keel may do",
         "unchecked": "Chosen, not checked",
         "unread": "The rights could not be read",

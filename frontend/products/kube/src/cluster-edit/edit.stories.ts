@@ -1,9 +1,8 @@
 import type { Envelope } from '@globalart/keel/meta';
 import { KEEL_VIEW_CONTEXT } from '@globalart/keel/renderer';
-import { errorEnvelope, mergeMessages, okEnvelope, withKeel } from '@globalart/keel/testing';
+import { errorEnvelope, okEnvelope, withKeel } from '@globalart/keel/testing';
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
 import en from '../../../../../products/kube/crates/kube-clusters/i18n/en.json';
-import screen from '../../../../../products/kube/i18n/en.json';
 import { CLUSTER_MANIFEST } from '../cluster-connect/connect';
 import { CLUSTER_EDIT } from '../cluster/cluster';
 import { CLUSTER_EDIT_CHECK, CLUSTER_GET } from './edit';
@@ -59,7 +58,7 @@ function story(
   play?: (root: HTMLElement) => Promise<void>,
 ): Story {
   const given = {
-    messages: mergeMessages(en, screen),
+    messages: en,
     calls: {
       [CLUSTER_GET]: okEnvelope(STORED),
       [CLUSTER_MANIFEST]: okEnvelope({

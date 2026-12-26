@@ -1,10 +1,9 @@
 import { inject } from '@angular/core';
 import { KeelClient } from '@globalart/keel/client';
 import { KEEL_VIEW_CONTEXT } from '@globalart/keel/renderer';
-import { mergeMessages, okEnvelope, withKeel } from '@globalart/keel/testing';
+import { okEnvelope, withKeel } from '@globalart/keel/testing';
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
 import en from '../../../../../products/kube/crates/kube-clusters/i18n/en.json';
-import screen from '../../../../../products/kube/i18n/en.json';
 import { foundNamespaces } from '../shared/namespaces.fixtures';
 import { CLUSTER_CHECK, CLUSTER_MANIFEST } from './connect';
 import { KubeClusterConnectComponent } from './connect.component';
@@ -41,7 +40,7 @@ async function found(root: HTMLElement, selector: string): Promise<HTMLElement> 
 export const ReadsAfterCheck: Story = {
   decorators: [
     withKeel({
-      messages: mergeMessages(en, screen),
+      messages: en,
       calls: {
         [CLUSTER_MANIFEST]: okEnvelope({
           manifest: '',
@@ -74,7 +73,7 @@ export const ReadsAfterCheck: Story = {
 export const TerminalChosen: Story = {
   decorators: [
     withKeel({
-      messages: mergeMessages(en, screen),
+      messages: en,
       calls: {
         [CLUSTER_MANIFEST]: okEnvelope({
           manifest: '',

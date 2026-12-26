@@ -28,9 +28,11 @@ export class KeelPipeDuplex implements KeelDuplex {
   private readonly current: WritableSignal<KeelPipe>;
   private socket: WebSocket | null = null;
   private size: KeelTerminalSize | null = null;
+  private readonly dropped = signal<string | null>(null);
 
   readonly state: Signal<KeelDuplexState>;
   readonly error: Signal<CallError | null>;
+  readonly reason: Signal<string | null>;
   readonly output: Observable<Uint8Array>;
 
   constructor(private readonly open: KeelPipeOpener) {
@@ -39,9 +41,12 @@ export class KeelPipeDuplex implements KeelDuplex {
     this.current = signal(first);
     this.state = computed(() => this.current().state().phase);
     this.error = computed(() => this.current().state().error);
+    this.reason = computed(() => this.dropped() ?? this.current().state().reason);
     const sockets = this.pipes.pipe(switchMap((pipe) => pipe.sockets));
     sockets.subscribe((socket) => {
       this.socket = socket;
+      const pipe = untracked(this.current);
+      socket.addEventListener('close', () => this.hold(pipe));
       this.announce();
     });
     this.output = sockets.pipe(
@@ -77,9 +82,19 @@ export class KeelPipeDuplex implements KeelDuplex {
     }
     this.close();
     this.socket = null;
+    this.dropped.set(null);
     const pipe = this.open(this.size ?? FIRST_SIZE);
     this.current.set(pipe);
     this.pipes.next(pipe);
+  }
+
+  private hold(pipe: KeelPipe): void {
+    const { phase, reason } = untracked(pipe.state);
+    if (phase !== 'waiting') {
+      return;
+    }
+    this.dropped.set(reason);
+    pipe.close();
   }
 
   private announce(): void {
