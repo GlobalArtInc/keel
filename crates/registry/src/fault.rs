@@ -62,6 +62,8 @@ pub enum FileFault {
     NotFile,
     #[error("the file is too large")]
     TooLarge,
+    #[error("the registry lists more tags than are read")]
+    TooManyTags,
     #[error("the file could not be kept on this server: {0}")]
     Storage(io::ErrorKind),
 }

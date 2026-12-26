@@ -109,9 +109,59 @@ impl fmt::Display for Host {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Reference {
+pub struct Repository {
     host: Host,
-    repository: String,
+    path: String,
+}
+
+impl Repository {
+    pub fn parse(text: &str) -> Result<Self, Invalid> {
+        if text.len() > REFERENCE_CAP {
+            return Err(Invalid::Reference);
+        }
+        let (host, path) = text.split_once('/').ok_or(Invalid::Reference)?;
+        Self::of(host, path)
+    }
+
+    fn of(host: &str, path: &str) -> Result<Self, Invalid> {
+        let host = Host::parse(host)?;
+        if !path.split('/').all(is_part) {
+            return Err(Invalid::Reference);
+        }
+        let path = if host.is_hub() && !path.contains('/') {
+            format!("{HUB_OWN}/{path}")
+        } else {
+            path.to_owned()
+        };
+        Ok(Self { host, path })
+    }
+
+    pub fn host(&self) -> &Host {
+        &self.host
+    }
+
+    pub fn door(&self) -> String {
+        format!("https://{}:{}/v2/", self.host.door(), self.host.port())
+    }
+
+    pub(crate) fn url(&self, place: &str) -> Result<Url, Invalid> {
+        self.host.url(&format!("{}/{place}", self.path))
+    }
+
+    pub(crate) fn scope(&self) -> String {
+        format!("repository:{}:pull", self.path)
+    }
+}
+
+impl fmt::Display for Repository {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.host, self.path)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reference {
+    repository: Repository,
     tag: String,
 }
 
@@ -122,33 +172,26 @@ impl Reference {
         }
         let (host, path) = text.split_once('/').ok_or(Invalid::Reference)?;
         let (path, tag) = path.split_once(':').ok_or(Invalid::Reference)?;
-        let host = Host::parse(host)?;
-        if !path.split('/').all(is_part) || !is_tag(tag) {
+        let repository = Repository::of(host, path)?;
+        if !is_tag(tag) {
             return Err(Invalid::Reference);
         }
-        let repository = if host.is_hub() && !path.contains('/') {
-            format!("{HUB_OWN}/{path}")
-        } else {
-            path.to_owned()
-        };
         Ok(Self {
-            host,
             repository,
             tag: tag.to_owned(),
         })
     }
 
     pub fn host(&self) -> &Host {
-        &self.host
+        self.repository.host()
     }
 
     pub(crate) fn url(&self) -> Result<Url, Invalid> {
-        self.host
-            .url(&format!("{}/manifests/{}", self.repository, self.tag))
+        self.repository.url(&format!("manifests/{}", self.tag))
     }
 
     pub(crate) fn scope(&self) -> String {
-        format!("repository:{}:pull", self.repository)
+        self.repository.scope()
     }
 }
 
@@ -160,7 +203,7 @@ fn is_part(part: &str) -> bool {
         && part.bytes().last().is_some_and(plain)
 }
 
-fn is_tag(tag: &str) -> bool {
+pub(crate) fn is_tag(tag: &str) -> bool {
     tag.len() <= TAG_CAP
         && tag.starts_with(|first: char| first.is_ascii_alphanumeric() || first == '_')
         && tag

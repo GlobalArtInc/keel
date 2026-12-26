@@ -34,8 +34,8 @@ const DIGEST: &str = "docker-content-digest";
 const DIGEST_SCHEME: &str = "sha256:";
 const DIGEST_DIGITS: usize = 64;
 pub(crate) const ANY: &str = "*/*";
-const JSON: &str = "application/json";
-const MANIFESTS: &str = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
+pub(crate) const JSON: &str = "application/json";
+pub(crate) const MANIFESTS: &str = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
 
 pub(crate) type LookUp =
     Arc<dyn Fn(String, u16) -> BoxFuture<'static, io::Result<Vec<IpAddr>>> + Send + Sync>;
@@ -238,7 +238,7 @@ impl Client {
         &self,
         line: &Line,
         asked: &Asked<'_>,
-        mut realm: Url,
+        realm: Url,
         service: Option<&str>,
     ) -> Result<HeaderValue, Fault> {
         let name = realm.host_str().ok_or(Fault::NotRegistry)?;
@@ -248,40 +248,16 @@ impl Client {
         } else {
             Some(self.line(name, port).await?)
         };
-        let wanted = [
-            ("service", service),
-            ("scope", asked.scope.as_deref()),
-            ("account", asked.login.map(Login::user)),
-        ];
-        realm.query_pairs_mut().extend_pairs(
-            wanted
-                .into_iter()
-                .filter_map(|(name, value)| value.map(|value| (name, value))),
-        );
-        let answer = other
-            .as_ref()
-            .unwrap_or(line)
-            .send(Method::GET, &realm, JSON, asked.login.map(Login::basic))
-            .await?;
-        match answer.status() {
-            status if status.is_success() => {}
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                return Err(refused(asked.login, true));
-            }
-            status => return Err(odd(status)),
-        }
-        let body = read(answer).await?;
-        let issued: Issued = serde_json::from_slice(&body).map_err(|_| Fault::NotRegistry)?;
-        [issued.token, issued.access_token]
-            .into_iter()
-            .flatten()
-            .map(Zeroizing::new)
-            .find_map(|token| bearer(&token))
-            .ok_or(Fault::NotRegistry)
+        let line = other.as_ref().unwrap_or(line);
+        issued(line, realm, service, asked.scope.as_deref(), asked.login).await
     }
 
     async fn line(&self, name: &str, port: u16) -> Result<Line, Fault> {
         let places = self.places(name, port).await?;
+        self.line_to(places)
+    }
+
+    pub(crate) fn line_to(&self, places: Vec<IpAddr>) -> Result<Line, Fault> {
         let http = self
             .http(places)
             .build()
@@ -338,10 +314,10 @@ struct Issued {
     access_token: Option<String>,
 }
 
-struct Line(reqwest::Client);
+pub(crate) struct Line(reqwest::Client);
 
 impl Line {
-    async fn send(
+    pub(crate) async fn send(
         &self,
         method: Method,
         url: &Url,
@@ -370,7 +346,42 @@ impl Resolve for Judged {
     }
 }
 
-fn refused(login: Option<&Login>, told: bool) -> Fault {
+pub(crate) async fn issued(
+    line: &Line,
+    mut realm: Url,
+    service: Option<&str>,
+    scope: Option<&str>,
+    login: Option<&Login>,
+) -> Result<HeaderValue, Fault> {
+    let wanted = [
+        ("service", service),
+        ("scope", scope),
+        ("account", login.map(Login::user)),
+    ];
+    realm.query_pairs_mut().extend_pairs(
+        wanted
+            .into_iter()
+            .filter_map(|(name, value)| value.map(|value| (name, value))),
+    );
+    let answer = line
+        .send(Method::GET, &realm, JSON, login.map(Login::basic))
+        .await?;
+    match answer.status() {
+        status if status.is_success() => {}
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(refused(login, true)),
+        status => return Err(odd(status)),
+    }
+    let body = read(answer).await?;
+    let issued: Issued = serde_json::from_slice(&body).map_err(|_| Fault::NotRegistry)?;
+    [issued.token, issued.access_token]
+        .into_iter()
+        .flatten()
+        .map(Zeroizing::new)
+        .find_map(|token| bearer(&token))
+        .ok_or(Fault::NotRegistry)
+}
+
+pub(crate) fn refused(login: Option<&Login>, told: bool) -> Fault {
     match login {
         None => Fault::LoginRefused(Refused::Missing),
         Some(_) if told => Fault::LoginRefused(Refused::Wrong),
@@ -421,7 +432,7 @@ fn is_manifest(answer: &Response) -> bool {
     kind.is_some_and(|kind| MANIFESTS.split(", ").any(|known| known == kind))
 }
 
-fn is_digest(text: &str) -> bool {
+pub(crate) fn is_digest(text: &str) -> bool {
     text.strip_prefix(DIGEST_SCHEME).is_some_and(|digits| {
         digits.len() == DIGEST_DIGITS
             && digits
@@ -430,7 +441,7 @@ fn is_digest(text: &str) -> bool {
     })
 }
 
-fn digest_of(body: &[u8]) -> String {
+pub(crate) fn digest_of(body: &[u8]) -> String {
     let digits: String = Sha256::digest(body)
         .iter()
         .map(|byte| format!("{byte:02x}"))

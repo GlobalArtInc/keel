@@ -21,8 +21,8 @@ use crate::tls;
 pub const FILE_CAP: u64 = 64 << 20;
 pub const FILE_LIMIT: Duration = Duration::from_secs(60);
 
-const REDIRECTS: usize = 3;
-const URL_CAP: usize = 8 << 10;
+pub(crate) const REDIRECTS: usize = 3;
+pub(crate) const URL_CAP: usize = 8 << 10;
 const ETAG_CAP: usize = 1 << 10;
 const GZIP: &str = "gzip";
 
@@ -30,6 +30,29 @@ const GZIP: &str = "gzip";
 pub enum Fetched {
     NotModified,
     File { etag: Option<String>, body: File },
+}
+
+pub(crate) struct Route<'a> {
+    pub url: Url,
+    pub from: Vec<IpAddr>,
+    pub pass: Option<&'a HeaderValue>,
+    pub coding: &'static str,
+}
+
+impl Route<'_> {
+    pub(crate) fn turn(
+        &mut self,
+        headers: &HeaderMap,
+        places: Vec<IpAddr>,
+    ) -> Result<(), FileFault> {
+        let next = target(&self.url, headers).ok_or(FileFault::Redirect)?;
+        if next.origin() != self.url.origin() {
+            self.pass = None;
+        }
+        self.url = next;
+        self.from = places;
+        Ok(())
+    }
 }
 
 impl Client {
@@ -69,46 +92,57 @@ impl Client {
 
     async fn fetched(
         &self,
-        mut url: Url,
+        url: Url,
         etag: Option<&HeaderValue>,
         login: Option<&Login>,
         cap: u64,
     ) -> Result<Fetched, FileFault> {
-        let mut sent = login;
-        let mut from = Vec::new();
-        for _ in 0..=REDIRECTS {
-            let places = match self.file_places(&url).await {
-                Err(Fault::Forbidden) if !from.is_empty() => return Err(FileFault::Redirect),
+        let mut route = Route {
+            url,
+            from: Vec::new(),
+            pass: login.map(Login::basic),
+            coding: GZIP,
+        };
+        let answer = self.follow(&mut route, etag, REDIRECTS).await?;
+        match answer.status() {
+            StatusCode::OK => Ok(Fetched::File {
+                etag: etag_of(answer.headers()),
+                body: kept(answer, cap).await?,
+            }),
+            StatusCode::NOT_MODIFIED if etag.is_some() => Ok(Fetched::NotModified),
+            StatusCode::UNAUTHORIZED => Err(refused(answer.headers(), login, route.pass)),
+            StatusCode::FORBIDDEN => Err(FileFault::Denied),
+            StatusCode::NOT_FOUND | StatusCode::GONE => Err(FileFault::NotFound),
+            status => Err(odd(status).into()),
+        }
+    }
+
+    pub(crate) async fn follow(
+        &self,
+        route: &mut Route<'_>,
+        etag: Option<&HeaderValue>,
+        redirects: usize,
+    ) -> Result<Response, FileFault> {
+        for _ in 0..=redirects {
+            let places = match self.file_places(&route.url).await {
+                Err(Fault::Forbidden) if !route.from.is_empty() => {
+                    return Err(FileFault::Redirect);
+                }
                 found => found?,
             };
-            if enters_private(&from, &places) {
+            if enters_private(&route.from, &places) {
                 return Err(FileFault::Redirect);
             }
-            let answer = self.ask(&url, places.clone(), etag, sent).await?;
+            let answer = self.ask(route, places.clone(), etag).await?;
             if !is_redirect(answer.status()) {
-                return match answer.status() {
-                    StatusCode::OK => Ok(Fetched::File {
-                        etag: etag_of(answer.headers()),
-                        body: kept(answer, cap).await?,
-                    }),
-                    StatusCode::NOT_MODIFIED if etag.is_some() => Ok(Fetched::NotModified),
-                    StatusCode::UNAUTHORIZED => Err(refused(answer.headers(), login, sent)),
-                    StatusCode::FORBIDDEN => Err(FileFault::Denied),
-                    StatusCode::NOT_FOUND | StatusCode::GONE => Err(FileFault::NotFound),
-                    status => Err(odd(status).into()),
-                };
+                return Ok(answer);
             }
-            let next = target(&url, answer.headers()).ok_or(FileFault::Redirect)?;
-            if next.origin() != url.origin() {
-                sent = None;
-            }
-            url = next;
-            from = places;
+            route.turn(answer.headers(), places)?;
         }
         Err(FileFault::Redirects)
     }
 
-    async fn file_places(&self, url: &Url) -> Result<Vec<IpAddr>, Fault> {
+    pub(crate) async fn file_places(&self, url: &Url) -> Result<Vec<IpAddr>, Fault> {
         let name = url.host_str().ok_or(Fault::Forbidden)?;
         let port = url.port_or_known_default().ok_or(Fault::Forbidden)?;
         let name = name
@@ -124,10 +158,9 @@ impl Client {
 
     async fn ask(
         &self,
-        url: &Url,
+        route: &Route<'_>,
         places: Vec<IpAddr>,
         etag: Option<&HeaderValue>,
-        login: Option<&Login>,
     ) -> Result<Response, Fault> {
         let http = self
             .http(places)
@@ -138,14 +171,14 @@ impl Client {
             .build()
             .map_err(|error| tls::fault(&error))?;
         let mut request = http
-            .get(url.clone())
+            .get(route.url.clone())
             .header(ACCEPT, ANY)
-            .header(ACCEPT_ENCODING, GZIP);
+            .header(ACCEPT_ENCODING, route.coding);
         if let Some(etag) = etag {
             request = request.header(IF_NONE_MATCH, etag);
         }
-        if let Some(login) = login {
-            request = request.header(AUTHORIZATION, login.basic());
+        if let Some(pass) = route.pass {
+            request = request.header(AUTHORIZATION, pass);
         }
         request.send().await.map_err(|error| tls::fault(&error))
     }
@@ -164,7 +197,7 @@ fn is_usable(url: &Url) -> bool {
         && url.as_str().len() <= URL_CAP
 }
 
-fn is_redirect(status: StatusCode) -> bool {
+pub(crate) fn is_redirect(status: StatusCode) -> bool {
     matches!(
         status,
         StatusCode::MOVED_PERMANENTLY
@@ -180,7 +213,7 @@ fn target(url: &Url, headers: &HeaderMap) -> Option<Url> {
     url.join(place).ok().filter(is_usable)
 }
 
-fn refused(headers: &HeaderMap, login: Option<&Login>, sent: Option<&Login>) -> FileFault {
+fn refused(headers: &HeaderMap, login: Option<&Login>, sent: Option<&HeaderValue>) -> FileFault {
     if challenge::is_for_tokens(headers) {
         FileFault::LoginToken
     } else if sent.is_some() {

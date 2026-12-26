@@ -1,6 +1,6 @@
 [package]
 name = "keel-registry"
-description = "A small client of registries: whether a login is accepted, which digest a tag points at, and a file by its address"
+description = "A small client of registries: whether a login is accepted, which digest a tag points at, the tags and the config of an artifact, and a file by its address"
 version.workspace = true
 license.workspace = true
 edition.workspace = true
