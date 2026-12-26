@@ -222,11 +222,18 @@ impl Attached {
         };
         let whole = if cluster.at_once { &Scope::All } else { scope };
         Ok(Seen::Listed(
-            self.list(db, &cluster.id, whole, &known).await,
+            self.list(db, &cluster.id, scope, whole, &known).await,
         ))
     }
 
-    async fn list(&self, db: &Db, cluster: &str, scope: &Scope, known: &Known) -> Listing {
+    async fn list(
+        &self,
+        db: &Db,
+        cluster: &str,
+        wanted: &Scope,
+        scope: &Scope,
+        known: &Known,
+    ) -> Listing {
         let places: Vec<Option<&Namespace>> = match scope {
             Scope::All | Scope::Except(_) => vec![None],
             Scope::Named(namespaces) => namespaces.iter().map(Some).collect(),
@@ -271,8 +278,11 @@ impl Attached {
                 }
             }
         }
+        listing.found.retain(|entry| {
+            Namespace::parse(&entry.namespace).is_ok_and(|home| wanted.covers(&home))
+        });
         if !listing.found.is_empty() {
-            listing.flux = flux(&client, cluster, scope, until).await;
+            listing.flux = flux(&client, cluster, wanted, scope, until).await;
         }
         let (wanted, missed) = known.wanted(&latest(&listing.found));
         listing.charts = charts::read(&client, cluster, wanted, missed, until).await;
@@ -280,7 +290,13 @@ impl Attached {
     }
 }
 
-async fn flux(client: &Client, cluster: &str, scope: &Scope, until: Instant) -> Flux {
+async fn flux(
+    client: &Client,
+    cluster: &str,
+    wanted: &Scope,
+    scope: &Scope,
+    until: Instant,
+) -> Flux {
     let until = until.min(Instant::now() + FLUX_WAIT);
     let read = timeout_at(until, client.flux_releases(scope, FLUX_MOST))
         .await
@@ -290,9 +306,10 @@ async fn flux(client: &Client, cluster: &str, scope: &Scope, until: Instant) -> 
             names: found
                 .releases
                 .into_iter()
+                .filter(|release| wanted.keeps(release.home.as_ref()))
                 .map(|release| (release.namespace, release.name))
                 .collect(),
-            is_complete: matches!(scope, Scope::All) && !found.cut,
+            is_complete: matches!(wanted, Scope::All) && !found.cut,
         },
         Err(error) => {
             if !matches!(error.cause(), Error::Forbidden { .. }) {

@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
-use crate::address::{ObjectKind, Path, Scope};
+use crate::address::{Namespace, ObjectKind, Path, Scope};
 use crate::client::Client;
 use crate::error::Error;
 use crate::pages::{Objects, Placed};
@@ -19,6 +19,7 @@ pub struct FluxReleases {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FluxRelease {
+    pub home: Option<Namespace>,
     pub namespace: String,
     pub name: String,
 }
@@ -104,6 +105,10 @@ impl RawRelease {
             .and_then(|history| history.into_iter().next())
             .and_then(|snapshot| said(snapshot.name));
         let own_name = said(own.name)?;
+        let home = own
+            .namespace
+            .as_deref()
+            .and_then(|home| Namespace::parse(home).ok());
         let name = deployed
             .or_else(|| said(spec.release_name))
             .unwrap_or_else(|| match said(spec.target_namespace) {
@@ -113,7 +118,11 @@ impl RawRelease {
         let namespace = said(status.storage_namespace)
             .or_else(|| said(spec.storage_namespace))
             .or_else(|| said(own.namespace))?;
-        Some(FluxRelease { namespace, name })
+        Some(FluxRelease {
+            home,
+            namespace,
+            name,
+        })
     }
 }
 
