@@ -1,1 +1,6 @@
-["containers.container.create", "containers.container.get"]
+[
+  "containers.container.create",
+  "containers.container.get",
+  "containers.stack.save",
+  "containers.stack.get"
+]

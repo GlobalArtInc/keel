@@ -102,8 +102,20 @@ impl Agent {
     }
 
     pub(crate) async fn boot_on(&self, database: TestDatabase) -> Harness {
+        Self::booted_on(self.composed(), database).await
+    }
+
+    pub(crate) async fn boot_on_with(
+        &self,
+        database: TestDatabase,
+        module: &'static ModuleDef,
+    ) -> Harness {
+        Self::booted_on(self.composed().module(module), database).await
+    }
+
+    async fn booted_on(composed: Builder, database: TestDatabase) -> Harness {
         let before = database.rows(ENDED_POLLS).await.remove(0);
-        let harness = self.composed().database(database).boot().await;
+        let harness = composed.database(database).boot().await;
         first_polled(&harness, &before).await;
         harness
     }

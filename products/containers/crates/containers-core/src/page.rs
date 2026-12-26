@@ -15,13 +15,13 @@ use crate::busy::{Busy, of_container};
 use crate::container::{self as listed, READ};
 use crate::entity::{container, volume};
 use crate::offers::{self, Offers};
+use crate::ops;
 use crate::poll::PRODUCT;
 use crate::read;
 use crate::text::say;
 use crate::wire::{ContainerDetail, Mount, Port};
 
 pub(crate) const GET: &str = "containers.container.get";
-const AGENT_GET: &str = "containers.get";
 pub(crate) const NO_ANSWER: &str = "containers.server.error.no_answer";
 const STAYS_DOWN: &str = "containers.container.stays_down";
 const LOCAL_NAME: &str = "containers.server.local_name";
@@ -199,7 +199,7 @@ pub(crate) fn get() -> FunctionDef {
             }
             let executor = call.require::<dyn HostExecutor>()?;
             let host = executor.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
-            match read::ask::<ContainerDetail>(&host, AGENT_GET, json!({ "id": engine_id })).await {
+            match read::ask::<ContainerDetail>(&host, ops::GET, json!({ "id": engine_id })).await {
                 Ok(detail) => {
                     if stays_down(&row, &detail) {
                         shown.noted(&say(texts.as_ref(), lang, STAYS_DOWN, json!({})));

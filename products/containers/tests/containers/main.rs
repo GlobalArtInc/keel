@@ -3,6 +3,7 @@ mod page;
 mod panel;
 mod poll;
 mod registries;
+mod stack_steps;
 mod stacks;
 mod support;
 

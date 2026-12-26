@@ -16,12 +16,22 @@ pub(crate) const IN_PROGRESS: &str = "containers.failed.in_progress";
 pub(crate) const ENGINE: &str = "engine";
 pub(crate) const FRESH: TimeDelta = TimeDelta::hours(1);
 const CONTAINER: &str = "container:";
+const VOLUME: &str = "volume:";
+const NETWORK: &str = "network:";
 const UNFINISHED: [State; 2] = [State::Waiting, State::Sent];
 
 pub(crate) struct Busy(BTreeSet<(String, String)>);
 
 pub(crate) fn of_container(row: &container::Model) -> String {
-    format!("{CONTAINER}{}", row.id)
+    of_row(&row.id)
+}
+
+pub(crate) fn of_row(id: &str) -> String {
+    format!("{CONTAINER}{id}")
+}
+
+pub(crate) fn of_stack(id: &str) -> String {
+    format!("stack:{id}")
 }
 
 pub(crate) fn container_in(row: &operation::Model) -> Option<&str> {
@@ -37,11 +47,11 @@ pub(crate) fn of_image(id: &str) -> String {
 }
 
 pub(crate) fn of_volume(name: &str) -> String {
-    format!("volume:{name}")
+    format!("{VOLUME}{name}")
 }
 
 pub(crate) fn of_network(name: &str) -> String {
-    format!("network:{name}")
+    format!("{NETWORK}{name}")
 }
 
 pub(crate) fn names_of(row: &image::Model) -> Vec<String> {
@@ -55,17 +65,11 @@ pub(crate) fn names_of(row: &image::Model) -> Vec<String> {
 
 impl Busy {
     pub(crate) async fn now<P>(call: &Call<P>) -> Result<Self> {
-        let runner = call.require::<dyn TaskRunner>()?;
-        let now = call.require::<dyn Clock>()?.now();
-        let mut busy = BTreeSet::new();
-        for row in unfinished().all(call.db()).await? {
-            if is_alive(&row, runner.as_ref(), now).await?
-                && let Some(object) = row.object
-            {
-                busy.insert((row.server_id, object));
-            }
-        }
-        Ok(Self(busy))
+        let underway = underway(call).await?;
+        let busy = underway.iter().flat_map(|row| {
+            objects_of(row).map(move |object| (row.server_id.clone(), object.to_owned()))
+        });
+        Ok(Self(busy.collect()))
     }
 
     pub(crate) fn holds(&self, server: &str, object: &str) -> bool {
@@ -75,6 +79,39 @@ impl Busy {
     pub(crate) fn holds_any(&self, server: &str, objects: &[String]) -> bool {
         objects.iter().any(|object| self.holds(server, object))
     }
+
+    pub(crate) fn volumes_and_networks(&self, server: &str) -> Vec<String> {
+        let names: BTreeSet<&str> = self
+            .0
+            .iter()
+            .filter(|(on, _)| on == server)
+            .filter_map(|(_, object)| {
+                object
+                    .strip_prefix(VOLUME)
+                    .or_else(|| object.strip_prefix(NETWORK))
+            })
+            .collect();
+        names.into_iter().map(str::to_owned).collect()
+    }
+}
+
+pub(crate) async fn underway<P>(call: &Call<P>) -> Result<Vec<operation::Model>> {
+    let runner = call.require::<dyn TaskRunner>()?;
+    let now = call.require::<dyn Clock>()?.now();
+    let mut alive = Vec::new();
+    for row in unfinished().all(call.db()).await? {
+        if is_alive(&row, runner.as_ref(), now).await? {
+            alive.push(row);
+        }
+    }
+    Ok(alive)
+}
+
+fn objects_of(row: &operation::Model) -> impl Iterator<Item = &str> {
+    let first = row.object.as_deref();
+    first
+        .into_iter()
+        .chain(row.also.0.iter().map(String::as_str))
 }
 
 pub(crate) async fn freed(
@@ -86,10 +123,12 @@ pub(crate) async fn freed(
 ) -> Result<()> {
     let left = unfinished()
         .filter(operation::Column::ServerId.eq(server))
-        .filter(operation::Column::Object.is_in(objects.iter().map(String::as_str)))
         .all(tx)
         .await?;
-    for row in left {
+    let holds_one = |row: &operation::Model| {
+        objects_of(row).any(|object| objects.iter().any(|wanted| wanted == object))
+    };
+    for row in left.into_iter().filter(holds_one) {
         if is_alive(&row, runner, now).await? {
             return Err(KeelError::conflict(IN_PROGRESS).param("operation", row.id));
         }
@@ -127,7 +166,7 @@ async fn is_alive(
     };
     match runner.state(task).await {
         Ok(TaskState::Queued | TaskState::Running) => Ok(true),
-        Ok(TaskState::Interrupted) => Ok(now - row.created_at < FRESH),
+        Ok(TaskState::Interrupted) => Ok(now - row.updated_at < FRESH),
         Ok(TaskState::Done | TaskState::Failed | TaskState::Cancelled) => Ok(false),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(false),
         Err(error) => Err(error),

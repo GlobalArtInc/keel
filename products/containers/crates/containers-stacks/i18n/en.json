@@ -153,6 +153,175 @@
         "unknown_key": "Compose has no key {key}",
         "unknown_variable": "A variable is not given"
       },
+      "screen": {
+        "apply": {
+          "button": "Apply",
+          "many": "Apply {count} changes",
+          "moved": "The server changed. Look again",
+          "nothing": "There is nothing to apply",
+          "one": "Apply 1 change",
+          "text": "This changes {server}.",
+          "title": "Apply {name}"
+        },
+        "cancel": "Cancel",
+        "changes": {
+          "blocked": "Shown here when nothing is in the way.",
+          "fallback": "If a changed container does not start, Keel brings its previous version back. A new one stays for you to look at.",
+          "none": "Nothing to change.",
+          "pending": "Keel has not said yet what will change.",
+          "refused": "Shown here when the file has no mistakes.",
+          "title": "What will change",
+          "unknown": "Keel cannot read what was applied before"
+        },
+        "check": {
+          "checking": "Checking…",
+          "clean": "Checked at {time}: no mistakes. Nothing on {server} changes until you apply.",
+          "failed": "Not checked: {reason}",
+          "note": "Line {line}: {text}",
+          "on_save": "A changed secret is checked when you save.",
+          "untouched": "Nothing on {server} has changed."
+        },
+        "delete": {
+          "button": "Delete",
+          "text": "The draft was never applied. Nothing on {server} changes.",
+          "title": "Delete the draft {name}?"
+        },
+        "discard": {
+          "button": "Discard",
+          "text": "The saved text comes back.",
+          "title": "Discard the changes?"
+        },
+        "file": {
+          "changes": "Only changes",
+          "mode": "View of the file",
+          "new_hint": "Ports are open only to the server itself. A domain for a stack cannot be set up yet.",
+          "title": "compose.yaml",
+          "whole": "Whole file"
+        },
+        "inputs": {
+          "add_file": "Add a file",
+          "add_named": "Add {name}",
+          "add_variable": "Add a variable",
+          "content": "Content",
+          "done": "Done",
+          "edit_variables": "Edit variables",
+          "file": "File",
+          "hidden": "Hidden",
+          "hint": "A new value or a new file recreates the containers that use it.",
+          "keep": "Leave empty to keep it",
+          "not_given": "Not given",
+          "read_only": "{name}, read-only",
+          "remove_file": "Remove the file {name}",
+          "remove_variable": "Remove the variable {name}",
+          "secret": "Secret",
+          "title": "Variables and files",
+          "used_by": "Used by",
+          "value": "Value",
+          "variable": "Variable"
+        },
+        "item": {
+          "absent": "none",
+          "container": {
+            "create": "{name} is created",
+            "recreate": "{name} is recreated",
+            "remove": "{name} is removed",
+            "start": "{name} is started",
+            "unneeded": "Container {name}"
+          },
+          "field": {
+            "environment": "Variable",
+            "file_content": "Content of the file",
+            "image": "Image",
+            "mem_limit": "Memory limit"
+          },
+          "folder": "Folder {name} data belongs to user {uid}",
+          "folder_text": "If the program cannot write there, set user: \"{uid}:{gid}\" as a number in its service",
+          "keep": "{names} keep running",
+          "keep_text": "Nothing changes for them",
+          "network": {
+            "create": "Network {name} is created",
+            "recreate": "Network {name} is recreated",
+            "remove": "Network {name} is removed",
+            "unneeded": "Network {name}"
+          },
+          "unneeded": "No longer used. It stays on the server",
+          "volume": {
+            "create": "Volume {name} is created",
+            "recreate": "Volume {name} is recreated",
+            "remove": "Volume {name} is removed",
+            "unneeded": "Volume {name}"
+          },
+          "volumes_stay": "Volumes stay",
+          "why": {
+            "again": "The last apply did not finish it",
+            "apart": "Changed on its own page, not in this file"
+          }
+        },
+        "kind_many": "stack · {count} containers",
+        "kind_one": "stack · 1 container",
+        "leave": {
+          "confirm": "Leave",
+          "stay": "Stay",
+          "text": "What you typed and did not save is lost.",
+          "title": "Leave without saving?"
+        },
+        "members": {
+          "cpu": "CPU",
+          "cpu_value": "{value} %",
+          "empty": "No containers yet",
+          "memory": "Memory",
+          "name": "Name",
+          "state": "State",
+          "title": "Containers now"
+        },
+        "name": "Name",
+        "new_title": "New stack",
+        "page_title": "Stack",
+        "progress": "Show progress",
+        "refusal": {
+          "file": "{file}, line {line}: {text}",
+          "go": "Go to line {line}",
+          "line": "Line {line}: {text}"
+        },
+        "remove": {
+          "button": "Remove",
+          "containers": "Removed: container {name}",
+          "stored": "Deleted from Keel: saved passwords and files of the stack",
+          "text": "Its containers and its own networks are removed from {server}. Volumes and folders stay on the server.",
+          "title": "Remove {name}",
+          "type": "Type {name} to confirm",
+          "volumes": "Stays on the server: volume {name}"
+        },
+        "restart": {
+          "button": "Restart",
+          "text": "The containers of the stack on {server} stop for a moment.",
+          "title": "Restart {name}"
+        },
+        "save": "Save",
+        "saved": "Saved",
+        "server": {
+          "fixed": "Chosen when the stack is made. Its volumes are on {server}",
+          "label": "Server",
+          "pick": "Choose a server"
+        },
+        "start": {
+          "button": "Start",
+          "text": "The containers of the stack on {server} are started.",
+          "title": "Start {name}"
+        },
+        "stop": {
+          "button": "Stop",
+          "text": "The containers of the stack on {server} stop until you start them.",
+          "title": "Stop {name}"
+        },
+        "tab": {
+          "containers": "Containers",
+          "file": "File"
+        },
+        "title": "Stack {name}",
+        "working": "Working",
+        "working_text": "Keel is changing the stack on {server}. You can edit and save meanwhile."
+      },
       "state": {
         "draft": "Draft",
         "error": "Error",

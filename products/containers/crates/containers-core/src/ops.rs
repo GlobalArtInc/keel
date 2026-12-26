@@ -21,6 +21,7 @@ use crate::jobs::{End, Failed, Hand, Jobs, Layers, View};
 pub(crate) const ENGINE_INFO: &str = "containers.engine.info";
 pub(crate) const USAGE: &str = "containers.usage";
 pub(crate) const LIST: &str = "containers.list";
+pub(crate) const GET: &str = "containers.get";
 pub(crate) const SAMPLES: &str = "containers.samples";
 pub(crate) const START: &str = "containers.start";
 pub(crate) const STOP: &str = "containers.stop";
@@ -35,6 +36,7 @@ pub(crate) const VOLUME_REMOVE: &str = "containers.volume.remove";
 pub(crate) const NETWORK_LIST: &str = "containers.network.list";
 pub(crate) const NETWORK_CREATE: &str = "containers.network.create";
 pub(crate) const NETWORK_REMOVE: &str = "containers.network.remove";
+pub(crate) const FOLDER_CREATE: &str = "containers.folder.create";
 pub(crate) const ENGINE_RESTART: &str = "containers.engine.restart";
 pub(crate) const PROBLEMS: &str = "containers.problems";
 pub(crate) const UPDATE_START: &str = "containers.update.start";
@@ -44,7 +46,7 @@ pub(crate) const OP_WAIT: &str = "containers.op.wait";
 pub(crate) const OP_CANCEL: &str = "containers.op.cancel";
 pub(crate) const CREATE: &str = "containers.create";
 const ADOPT: &str = "containers.adopt";
-const RECREATE: &str = "containers.recreate";
+pub(crate) const RECREATE: &str = "containers.recreate";
 const IN_THE_BACKGROUND: [&str; 11] = [
     ADOPT,
     CREATE,
@@ -128,7 +130,7 @@ pub(crate) fn all() -> Vec<AgentOp> {
         op(ENGINE_INFO, |server, _: &Nothing| server.engine_info()),
         op(USAGE, |server, _: &Nothing| server.usage()),
         op(LIST, |server, _: &Nothing| server.list()),
-        op("containers.get", |server, one: &One| server.get(one)),
+        op(GET, |server, one: &One| server.get(one)),
         op(SAMPLES, |server, asked: &Samples| server.samples(asked)),
         op("containers.logs", |server, asked: &LogsRequest| {
             server.logs(asked)
@@ -196,10 +198,9 @@ pub(crate) fn all() -> Vec<AgentOp> {
         op("containers.file.remove", |server, asked: &FileRemove| {
             server.file_remove(asked)
         }),
-        op(
-            "containers.folder.create",
-            |server, asked: &FolderCreate| server.folder_create(asked),
-        ),
+        op(FOLDER_CREATE, |server, asked: &FolderCreate| {
+            server.folder_create(asked)
+        }),
         job(ENGINE_RESTART, |server, asked: &EngineRestart, _| {
             server.engine_restart(asked)
         }),
