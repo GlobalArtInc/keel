@@ -5,6 +5,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use keel_kube_client::ownership::{self, Tool};
 use keel_kube_client::status::{self, Status};
+use keel_kube_client::yaml;
 use keel_kube_client::{
     Access, Authority, Client, Credential, Error, FIELD_MANAGER, Kind, LogQuery, Name, Namespace,
     Object, Scope, SecretText, Server, Subject, owners,
@@ -269,6 +270,20 @@ async fn work() {
     assert_eq!(after.value()["metadata"]["annotations"].get(NOTE), None);
     assert_eq!(owned(&after, replicas), [FIELD_MANAGER]);
     assert_eq!(owned(&after, image), [FLUX]);
+
+    settled(&client).await;
+    let read = client.get(kind, &shop, &workload()).await.unwrap();
+    let text = yaml::write(read.value()).unwrap();
+    assert!(text.starts_with("apiVersion: apps/v1\nkind: Deployment\nmetadata:\n"));
+    let text = text.replace("\n  replicas: 2\n", "\n  replicas: 3\n");
+    let typed = Object::new(yaml::read(&text).unwrap()).unwrap();
+    let checked = client.dry_run(&typed).await.unwrap();
+    assert_eq!(checked.value()["spec"]["replicas"], 3);
+    let written = client.apply(&typed).await.unwrap();
+    assert_eq!(written.value()["spec"]["replicas"], 3);
+    assert_ne!(written.resource_version(), read.resource_version());
+    let late = client.apply(&typed).await;
+    assert!(matches!(late, Err(Error::Conflict { .. })), "{late:?}");
 
     client.dry_run_create(&planned("shop")).await.unwrap();
     client.create(&planned("shop")).await.unwrap();
