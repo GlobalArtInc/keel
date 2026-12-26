@@ -86,15 +86,22 @@ cargo run -p keel-dev -- types --out contracts/schema --check
 hack/check-deps.sh
 ```
 
-The job `test` splits the tests of the workspace into four parts, the last one naming what it
-leaves out, so that a new crate falls into it; `cargo test --workspace` runs the four at once:
+The job `test` splits the tests of the workspace into eight parts, the last one naming what it
+leaves out, so that a new crate falls into it; `cargo test --workspace` runs all of them at once.
+`keel-system` makes two parts: the tests whose name contains the word in `SYSTEM_SPLIT`, and all the
+others.
 
 ```
 export KEEL_TEST_DATABASE_URL=postgres://keel:keel@127.0.0.1:5432/postgres
+export SYSTEM_SPLIT=auth_
 cargo test -p keel-panel
-cargo test -p keel-system
-cargo test -p keel-dns -p keel-import
-cargo test --workspace --exclude keel-panel --exclude keel-system --exclude keel-dns --exclude keel-import --features keel-dns-records/fuzz,keel-dns-zones/fuzz
+cargo test -p keel-system -- "$SYSTEM_SPLIT"
+cargo test -p keel-system -- --skip "$SYSTEM_SPLIT"
+cargo test -p keel-dns
+cargo test -p keel-import
+cargo test -p 'keel-kube*' -p 'keel-containers*'
+cargo test -p keel-kernel -p keel-types -p keel-sdk -p keel-client -p keel-host -p keel-host-agent
+cargo test --workspace --exclude keel-panel --exclude keel-system --exclude keel-dns --exclude keel-import --exclude 'keel-kube*' --exclude 'keel-containers*' --exclude keel-kernel --exclude keel-types --exclude keel-sdk --exclude keel-client --exclude keel-host --exclude keel-host-agent --features keel-dns-records/fuzz,keel-dns-zones/fuzz
 env -u KEEL_TEST_DATABASE_URL cargo test -p keel-testkit
 hack/check-test-databases.sh
 ```
@@ -125,7 +132,15 @@ hack/peers-e2e.sh target/debug/keel
 hack/check-test-databases.sh
 ```
 
-The job `frontend` runs the workspace's own checks in `frontend/`, the last command in
+The job `frontend-tests` runs the Jest tests in `frontend/` in two halves:
+
+```
+pnpm install --frozen-lockfile
+pnpm test --shard=1/2
+pnpm test --shard=2/2
+```
+
+The job `frontend` runs the other checks of the workspace in `frontend/`, the last command in
 `frontend/dist/keel` after the version stamp:
 
 ```
@@ -134,7 +149,6 @@ pnpm generate
 git diff --exit-code
 pnpm lint
 pnpm format
-pnpm test
 pnpm build
 pnpm build-storybook
 pnpm exec http-server storybook-static --port 6006 --silent &

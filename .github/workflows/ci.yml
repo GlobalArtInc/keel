@@ -121,15 +121,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        part: [panel, system-auth, system-rest, dns, import, products, kernel, rest]
+        split: [auth_]
         include:
           - part: panel
             mariadb: mirror.gcr.io/library/mariadb:11
             pebble: ghcr.io/letsencrypt/pebble:2.10.1
-          - part: system
+          - part: system-auth
             mailpit: ghcr.io/axllent/mailpit:v1.31.1
-          - part: dns-import
+          - part: system-rest
+            mailpit: ghcr.io/axllent/mailpit:v1.31.1
           - part: rest
             mariadb: mirror.gcr.io/library/mariadb:11
+
+    env:
+      SYSTEM_SPLIT: ${{ matrix.split }}
 
     services:
       postgres:
@@ -212,17 +218,33 @@ jobs:
         if: matrix.part == 'panel'
         run: cargo test -p keel-panel
 
-      - name: Test the system modules
-        if: matrix.part == 'system'
-        run: cargo test -p keel-system
+      - name: Test the system modules the split word names
+        if: matrix.part == 'system-auth'
+        run: cargo test -p keel-system -- "$SYSTEM_SPLIT"
 
-      - name: Test the dns bundle and the import module
-        if: matrix.part == 'dns-import'
-        run: cargo test -p keel-dns -p keel-import
+      - name: Test the other system modules
+        if: matrix.part == 'system-rest'
+        run: cargo test -p keel-system -- --skip "$SYSTEM_SPLIT"
+
+      - name: Test the dns bundle
+        if: matrix.part == 'dns'
+        run: cargo test -p keel-dns
+
+      - name: Test the import module
+        if: matrix.part == 'import'
+        run: cargo test -p keel-import
+
+      - name: Test the kube and containers bundles
+        if: matrix.part == 'products'
+        run: cargo test -p 'keel-kube*' -p 'keel-containers*'
+
+      - name: Test the kernel and the crates beside it
+        if: matrix.part == 'kernel'
+        run: cargo test -p keel-kernel -p keel-types -p keel-sdk -p keel-client -p keel-host -p keel-host-agent
 
       - name: Test the rest of the workspace
         if: matrix.part == 'rest'
-        run: cargo test --workspace --exclude keel-panel --exclude keel-system --exclude keel-dns --exclude keel-import --features keel-dns-records/fuzz,keel-dns-zones/fuzz
+        run: cargo test --workspace --exclude keel-panel --exclude keel-system --exclude keel-dns --exclude keel-import --exclude 'keel-kube*' --exclude 'keel-containers*' --exclude keel-kernel --exclude keel-types --exclude keel-sdk --exclude keel-client --exclude keel-host --exclude keel-host-agent --features keel-dns-records/fuzz,keel-dns-zones/fuzz
 
       - name: The testkit against the Postgres it starts itself
         if: matrix.part == 'rest'
@@ -715,8 +737,43 @@ jobs:
         if: always()
         run: df -h /
 
+  frontend-tests:
+    name: frontend tests, ${{ matrix.shard }} of 2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up the frontend toolchain
+        uses: ./.github/actions/frontend-setup
+        with:
+          username: ${{ secrets.ASTRUM_NPM_USERNAME }}
+          password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Test the first half
+        if: matrix.shard == 1
+        run: pnpm test --shard=1/2
+
+      - name: Test the second half
+        if: matrix.shard == 2
+        run: pnpm test --shard=2/2
+
   frontend:
-    name: frontend lint, format, test, build, storybook
+    name: frontend lint, format, build, storybook
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
@@ -748,9 +805,6 @@ jobs:
 
       - name: Format
         run: pnpm format
-
-      - name: Test
-        run: pnpm test
 
       - name: Build
         run: pnpm build
@@ -856,7 +910,7 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [lint, test, build, binary, browser, bundles, system, import-reader, kube-client, containers-engine, containers-agent, frontend, rehearsal]
+    needs: [lint, test, build, binary, browser, bundles, system, import-reader, kube-client, containers-engine, containers-agent, frontend-tests, frontend, rehearsal]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
 

@@ -8083,13 +8083,18 @@ candidate string, and the release binary carrying `dns` and `panel` at `1.0.0`.
   The job `lint`: `cargo fmt --all --check`; in `frontend/`, `pnpm install --frozen-lockfile` and
   `pnpm build`, since `cargo build -p keel-bin` embeds `frontend/dist/shell`; then `cargo clippy
   --workspace --all-targets -- -D warnings`, `cargo run -p keel-dev -- types --out contracts/schema
-  --check` and `hack/check-deps.sh`. The job `test`, four parts against the Postgres server
-  `KEEL_TEST_DATABASE_URL` names: `cargo test -p keel-panel`, `cargo test -p keel-system`, `cargo
-  test -p keel-dns -p keel-import` and `cargo test --workspace --exclude keel-panel --exclude
-  keel-system --exclude keel-dns --exclude keel-import --features
-  keel-dns-records/fuzz,keel-dns-zones/fuzz`, the last part also running `env -u
+  --check` and `hack/check-deps.sh`. The job `test`, eight parts against the Postgres server
+  `KEEL_TEST_DATABASE_URL` names: `cargo test -p keel-panel`; `cargo test -p keel-system --
+  "$SYSTEM_SPLIT"` and `cargo test -p keel-system -- --skip "$SYSTEM_SPLIT"`, which share one word
+  and so complement each other; `cargo test -p keel-dns`; `cargo test -p keel-import`; `cargo test
+  -p 'keel-kube*' -p 'keel-containers*'`; `cargo test -p keel-kernel -p keel-types -p keel-sdk -p
+  keel-client -p keel-host -p keel-host-agent`; and `cargo test --workspace --exclude keel-panel
+  --exclude keel-system --exclude keel-dns --exclude keel-import --exclude 'keel-kube*' --exclude
+  'keel-containers*' --exclude keel-kernel --exclude keel-types --exclude keel-sdk --exclude
+  keel-client --exclude keel-host --exclude keel-host-agent --features
+  keel-dns-records/fuzz,keel-dns-zones/fuzz`. The last part also runs `env -u
   KEEL_TEST_DATABASE_URL cargo test -p keel-testkit` against the container the testkit starts, and
-  each part ending with `hack/check-test-databases.sh`. The job `bundles`: `cargo test -p keel-bin
+  each part ends with `hack/check-test-databases.sh`. The job `bundles`: `cargo test -p keel-bin
   --no-default-features`, `cargo build -p keel-bin --no-default-features --features demo`, `cargo
   build -p keel-bin --no-default-features --features dns` and `cargo build -p keel-bin
   --no-default-features --features panel`. The job `build` runs `cargo build -p keel-bin` and hands
@@ -8100,9 +8105,11 @@ candidate string, and the release binary carrying `dns` and `panel` at `1.0.0`.
   `hack/check-docs.sh target/debug/keel`. The job `browser`: `pnpm exec playwright install chromium`
   once, `hack/e2e.sh target/debug/keel` and `hack/peers-e2e.sh target/debug/keel`; the scripts that
   start the binary speak https to it with the certificate it generates under the site's data
-  directory. The job `frontend`, in `frontend/`: `pnpm install --frozen-lockfile`, `pnpm generate`
-  followed by `git diff --exit-code`, `pnpm lint`, `pnpm format`, `pnpm test`, `pnpm build`, `pnpm
-  build-storybook`, `pnpm exec http-server storybook-static --port 6006 --silent &`, `pnpm exec
+  directory. The job `frontend-tests`, in `frontend/`, two halves of the Jest tests after `pnpm
+  install --frozen-lockfile`: `pnpm test --shard=1/2` and `pnpm test --shard=2/2`. The job
+  `frontend`, in `frontend/`: `pnpm install --frozen-lockfile`, `pnpm generate` followed by `git
+  diff --exit-code`, `pnpm lint`, `pnpm format`, `pnpm build`, `pnpm build-storybook`, `pnpm exec
+  http-server storybook-static --port 6006 --silent &`, `pnpm exec
   wait-on http://127.0.0.1:6006/index.json` and `pnpm test-storybook`, `node tools/stamp.mjs` and,
   in `frontend/dist/keel`, `pnpm publish --dry-run --no-git-checks`. The job `system` runs the
   `keel-system` matrix, `cargo clippy` and `cargo test -p keel-system --no-default-features
