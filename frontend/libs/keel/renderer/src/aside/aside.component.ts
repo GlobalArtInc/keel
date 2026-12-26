@@ -158,6 +158,7 @@ function isSettled(event: RouterEvent): boolean {
                 class="back"
                 icon="arrow-left"
                 [label]="labels().back"
+                [title]="labels().back"
                 (click)="retrace(1)"
               ></button>
               <nav class="crumbs">
@@ -181,6 +182,7 @@ function isSettled(event: RouterEvent): boolean {
               class="previous"
               icon="chevron-up"
               [label]="labels().previous"
+              [title]="labels().previous"
               [disabled]="!arrows().previous"
               (click)="move(-1)"
             ></button>
@@ -190,6 +192,7 @@ function isSettled(event: RouterEvent): boolean {
               class="next"
               icon="chevron-down"
               [label]="labels().next"
+              [title]="labels().next"
               [disabled]="!arrows().next"
               (click)="move(1)"
             ></button>
@@ -200,6 +203,7 @@ function isSettled(event: RouterEvent): boolean {
                 class="width"
                 [icon]="wide() ? 'minimize-2' : 'maximize-2'"
                 [label]="wide() ? labels().narrow : labels().widen"
+                [title]="wide() ? labels().narrow : labels().widen"
                 (click)="toggleWide()"
               ></button>
             }
@@ -209,6 +213,7 @@ function isSettled(event: RouterEvent): boolean {
               class="open-tab"
               icon="external-link"
               [label]="labels().openTab"
+              [title]="labels().openTab"
               (click)="openInTab()"
             ></button>
             <button
@@ -217,6 +222,7 @@ function isSettled(event: RouterEvent): boolean {
               class="close"
               icon="x"
               [label]="labels().close"
+              [title]="labels().close"
               (click)="close()"
             ></button>
           </header>

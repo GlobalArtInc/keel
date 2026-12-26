@@ -294,7 +294,7 @@ async function press(selector: string): Promise<void> {
 }
 
 async function type(text: string): Promise<void> {
-  const input = element<HTMLInputElement>('.body input');
+  const input = element<HTMLInputElement>('.layer input');
   input.value = text;
   input.dispatchEvent(new Event('input'));
   await settle();
@@ -324,7 +324,7 @@ function lay(width: number): void {
 }
 
 function widthOfPanel(): string {
-  return element('.panel').style.width;
+  return element('.layer > .panel').style.width;
 }
 
 function storedWidth(): string | null {
@@ -463,7 +463,7 @@ describe('a panel beside a list', () => {
     await answer(false);
 
     expect(url()).toBe(`${ZONES}?selected=${ONE}`);
-    expect(element<HTMLInputElement>('.body input').value).toBe('draft');
+    expect(element<HTMLInputElement>('.layer input').value).toBe('draft');
     expect(made).toHaveLength(1);
     const unload = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(unload);
@@ -482,11 +482,11 @@ describe('a panel beside a list', () => {
     const given: string[] = [];
     await attach({ ...stubRows(), focus: (row) => given.push(row) });
     await open(ONE);
-    expect(document.activeElement).toBe(element('.panel'));
+    expect(document.activeElement).toBe(element('.layer > .panel'));
 
     await press('.next');
     await paused();
-    expect(element('.panel').contains(document.activeElement)).toBe(true);
+    expect(element('.layer > .panel').contains(document.activeElement)).toBe(true);
     expect(given).toEqual([]);
 
     element<HTMLButtonElement>('.close').focus();
@@ -511,7 +511,7 @@ describe('a panel beside a list', () => {
       await settle();
     };
 
-    await escape(element('.body input'));
+    await escape(element('.layer input'));
     await escape(element('.close'), true);
     const overlay = document.createElement('div');
     overlay.className = 'cdk-overlay-container';
@@ -530,12 +530,12 @@ describe('a panel beside a list', () => {
     await go(ZONES);
     expect(element('.said').textContent).toBe('');
     await open(ONE);
-    const kind = element('.panel').getAttribute('aria-label');
+    const kind = element('.layer > .panel').getAttribute('aria-label');
     expect(element('.said').textContent).toBe(`Opened: ${kind}`);
 
     await current().navigation.object(object('child'), 'edge-1');
     await settle();
-    expect(element('.panel').getAttribute('aria-label')).toBe(`edge-1, ${kind}`);
+    expect(element('.layer > .panel').getAttribute('aria-label')).toBe(`edge-1, ${kind}`);
     expect(element('.said').textContent).toBe(`Opened: edge-1, ${kind}`);
 
     await press('.close');
@@ -616,7 +616,7 @@ describe('a panel beside a list', () => {
     await answer(false);
     expect(questions()).toBe(0);
     expect(url()).toBe(`${ZONES}?cluster=c1&selected=${ONE}`);
-    expect(element<HTMLInputElement>('.body input').value).toBe('draft');
+    expect(element<HTMLInputElement>('.layer input').value).toBe('draft');
 
     menu.narrowTo('shop');
     await settle();
@@ -673,7 +673,7 @@ describe('a panel beside a list', () => {
     await press('.width');
     expect(element('.layer').classList).not.toContain('wide');
     expect(widthOfPanel()).toBe('763px');
-    expect(element<HTMLInputElement>('.body input').value).toBe('draft');
+    expect(element<HTMLInputElement>('.layer input').value).toBe('draft');
     expect(made).toHaveLength(1);
 
     await press('.width');
