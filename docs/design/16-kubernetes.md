@@ -635,13 +635,16 @@ namespaces of the cluster: the `HelmRelease` may stand in another one, so its ab
 ### Chart repositories
 
 Keel keeps a list of chart repositories for the whole installation: at most 20, each with a name, an
-address and, if the repository is closed, a login. A repository is an `index.yaml` over https; the
-kind `oci` is reserved and refused for now. The password is sealed like the other secrets of the
-panel, never returned and not written to the audit. A change of the host or the port asks for it
+address and, if the repository is closed, a login. A repository of the kind `index` is an
+`index.yaml` over https; one of the kind `oci` is a single chart in a registry. The kind does not
+change afterwards. The password is sealed like the other secrets of the panel, never returned and
+not written to the audit. A change of the host or the port asks for it
 again, and a change of the address, the login or the password forgets the ETag. A change of the
 address deletes the charts read from the former one in the same transaction.
 
-The address is `https://`, without a login, a query or a fragment. A login typed into it is refused
+The address of an index is `https://`, without a login, a query or a fragment. The address of a
+chart in a registry is `oci://`, the host and the path of the chart, without a login, a tag or a
+digest: a registry has no list of its charts that every registry gives. A login typed into it is refused
 with a word about the fields it belongs to, and the audit keeps the address without it. Loopback,
 link-local and metadata addresses are closed, private networks are open. This is judged when the
 repository is saved and again on every download, by the addresses the name leads to at that moment,
@@ -667,6 +670,24 @@ with more levels, or with a value or a list in brackets the parser would have to
 refused, each with a reason of its own. Of an index Keel keeps 2000 charts and the newest 1000
 versions of each, 100,000 versions in all, and says when something was left out; `versions_cut` says
 it of one chart.
+
+Of a chart in a registry Keel reads three things over https: the tags, the manifest of the newest
+version and the config that manifest names, which holds the `Chart.yaml`. A tag is a version when it
+is one by SemVer, with `_` read as the `+` a tag may not hold; the other tags are passed over. The
+manifest must name a Helm config, and the config must have the digest named, or it is not a chart.
+The facts of the chart are those of its newest version. The older versions have no app version and no
+version has a date, since each would take requests of its own. A registry gives its tags by pages:
+the way to the next page is taken from its `Link` as a query alone and asked of the same path, so a
+registry cannot lead Keel elsewhere. More than 10,000 tags, 100 pages or 4 MB of them is an error,
+not a part of the list, for tags come in no order and the newest could be missing. A manifest and a
+config are at most 1 MB each. The tags take at most 30 seconds, the manifest and the config 30 more.
+
+A registry names the address that gives out tokens. Keel asks there only when it is the host of the
+registry itself or one of the few known pairs, like `docker.io` and `auth.docker.io`; any other
+address is not asked at all, and the repository says so. The address is judged like every other, and
+a public registry cannot name a private one. The token covers reading of this one chart and is thrown
+away after it. A config that lies behind a redirect is fetched by the rules of a
+download, without the login and the token on another host.
 
 The new charts replace the former ones in one transaction. An error writes a code into `error` and
 leaves the former charts, which the lists then say. When what was read cannot be saved, the
@@ -699,8 +720,9 @@ installed"; releases that are known are shown even while the cluster is silent.
 The page also gives a `helm upgrade --install` command, for Keel installs nothing itself. The chart,
 the address and the version in it are foreign text, so whatever is more than letters, digits and a
 few safe signs is put in single quotes, and a chart whose name does not start with a letter or a
-digit is left out of an index: it would be read as an option. The release and the namespace take the
-name of the chart, made to fit Kubernetes. The login of the repository is not in the command.
+digit is left out: it would be read as an option. A chart of an index is named with `--repo`, a chart
+in a registry by its `oci://` address alone. The release and the namespace take the name of the
+chart, made to fit Kubernetes. The login of the repository is not in the command.
 
 ## 9. Several clusters
 
@@ -715,7 +737,7 @@ All clusters are in one list, and one that does not answer does not hinder the o
 | `kube-releases` | `kube_release` | `kube.release.*` | `kube`, `cron` |
 | `kube-chart-store` | `kube_chart` | `kube.chart.*` | `kube`, `cron` |
 
-`kube-client` and `kube-charts`, the reader of an index, are libraries without a module. Rows of a cluster go with it (`ON DELETE CASCADE`).
+`kube-client` and `kube-charts`, the reader of an index and of the tags of a chart, are libraries without a module. Rows of a cluster go with it (`ON DELETE CASCADE`).
 
 | Table | Columns that matter |
 |-------|---------------------|
@@ -846,7 +868,7 @@ stale counts as served.
 |----------|-----|
 | creating clusters | a later step, on KeelVM machines: it needs a private network, a stable address, copies of etcd and an upgrade node by node. Making a cluster is easy, answering for its recovery is hard |
 | installing Helm releases | needs another program beside the panel |
-| charts in a registry (`oci`) | reserved in the table, refused by the form for now |
+| every chart of a registry in one repository | registries give no common list of what they hold; each chart is added by its own address |
 | a program inside the cluster that connects out, for clusters behind NAT | later; a VPN or a Keel next to the cluster for now |
 | namespaces for customers, with an account of their own | later; the first release is for `admin` |
 | an agent or `kubectl` on a server | the panel speaks to the API itself |
