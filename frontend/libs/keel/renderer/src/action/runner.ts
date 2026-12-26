@@ -12,7 +12,15 @@ import {
   isTaskRef,
   keyedOptions,
 } from '@globalart/keel/client';
-import { newIdempotencyKey, noticeOf, tellNotice, unreachable } from '@globalart/keel/forms';
+import {
+  defsOf,
+  newIdempotencyKey,
+  noticeOf,
+  propertiesOf,
+  resolveSchema,
+  tellNotice,
+  unreachable,
+} from '@globalart/keel/forms';
 import {
   entityPrefix,
   type Action,
@@ -35,6 +43,7 @@ import {
   CONFIRM_ONE_KEY,
   NOTE_LOST_KEY,
   TARGET_KEY,
+  TOO_MANY_KEY,
   describeError,
 } from '../messages';
 import { KeelDownloads } from '../tasks/download';
@@ -225,6 +234,12 @@ export function bodyOf(request: ActionRequest): Record<string, unknown> {
   });
 }
 
+export function idsLimitOf(descriptor: Descriptor | null): number {
+  const params = descriptor?.params;
+  const limit = resolveSchema(propertiesOf(params)['ids'], defsOf(params)).schema['maxItems'];
+  return typeof limit === 'number' ? limit : Infinity;
+}
+
 function checkboxOf(option: ConfirmOption): PhxConfirmCheckbox {
   const { content } = option;
   return {
@@ -261,7 +276,7 @@ export class KeelActionRunner {
   private readonly openExternal = inject(KEEL_OPEN_EXTERNAL);
   private readonly switchSession = inject(KEEL_SESSION_SWITCH, { optional: true });
   private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
-  private previewing = false;
+  private preparing = false;
 
   label(request: ActionRequest): string {
     return this.i18n.t(labelKeyOf(request.descriptor, request.action));
@@ -276,11 +291,20 @@ export class KeelActionRunner {
       return null;
     }
     const confirm = request.action.confirm ?? false;
-    if (confirm !== false && this.previewing) {
+    if (confirm !== false && this.preparing) {
       return null;
     }
     const label = this.label(request);
     const source = typeof confirm === 'object' ? (confirm.from ?? null) : null;
+    const role = request.action.role;
+    const count = request.rows?.length ?? 0;
+    if ((role === 'delete' || role === 'group') && count > 1) {
+      const functions = source === null ? [func] : [func, source];
+      const limit = await this.idsLimit(request.descriptor, functions, confirm !== false);
+      if (this.refusesCount(count, limit, label)) {
+        return null;
+      }
+    }
     let preview: ConfirmPreview | null = null;
     if (source !== null) {
       const answer = await this.preview(source, bodyOf(request));
@@ -327,6 +351,32 @@ export class KeelActionRunner {
       await this.open(envelope.data, label);
     }
     return envelope;
+  }
+
+  refusesCount(chosen: number, max: number, title: string): boolean {
+    if (chosen <= max) {
+      return false;
+    }
+    this.toasts.danger(this.i18n.t(TOO_MANY_KEY, { chosen, max }), { title });
+    return true;
+  }
+
+  private async idsLimit(
+    screen: Descriptor,
+    functions: readonly string[],
+    guarded: boolean,
+  ): Promise<number> {
+    if (guarded) {
+      this.preparing = true;
+    }
+    try {
+      const callees = await Promise.all(functions.map((func) => this.callee(screen, func)));
+      return Math.min(...callees.map(idsLimitOf));
+    } finally {
+      if (guarded) {
+        this.preparing = false;
+      }
+    }
   }
 
   private callee(screen: Descriptor, func: string): Promise<Descriptor | null> {
@@ -386,13 +436,13 @@ export class KeelActionRunner {
     func: string,
     params: Record<string, unknown>,
   ): Promise<Envelope<ConfirmPreview>> {
-    this.previewing = true;
+    this.preparing = true;
     try {
       return await firstValueFrom(this.client.call<ConfirmPreview>(func, params));
     } catch (error: unknown) {
       return { ok: false, error: unreachable(error) };
     } finally {
-      this.previewing = false;
+      this.preparing = false;
     }
   }
 
