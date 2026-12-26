@@ -15,6 +15,13 @@
     "properties": {
       "cluster": {
         "$ref": "#/$defs/Id"
+      },
+      "namespaces": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 3200
       }
     },
     "required": [
@@ -46,6 +53,9 @@
           }
         ]
       },
+      "namespaces": {
+        "$ref": "#/$defs/KubeNamespacesShown"
+      },
       "counts": {
         "type": "array",
         "items": {
@@ -57,6 +67,11 @@
         "items": {
           "$ref": "#/$defs/KubeFluxFailure"
         }
+      },
+      "elsewhere": {
+        "type": "integer",
+        "format": "uint",
+        "minimum": 0
       },
       "suspended": {
         "type": "array",
@@ -88,8 +103,10 @@
     },
     "required": [
       "cluster",
+      "namespaces",
       "counts",
       "failures",
+      "elsewhere",
       "suspended",
       "latest",
       "appliedUnknown",
@@ -130,6 +147,33 @@
           "title",
           "text"
         ]
+      },
+      "KubeNamespacesShown": {
+        "type": "object",
+        "properties": {
+          "shown": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          },
+          "read": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
       },
       "KubeFluxCount": {
         "type": "object",
