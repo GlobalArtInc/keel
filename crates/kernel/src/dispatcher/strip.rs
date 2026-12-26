@@ -187,7 +187,8 @@ fn cut(tree: &Tree, hidden: &dyn Fn(&KeelAttrs) -> bool, value: &mut Value) {
 }
 
 fn mask(tree: &Tree, value: &mut Value, flagged: &dyn Fn(&KeelAttrs) -> bool) {
-    match value {
+    let shaped = match value {
+        Value::Null => true,
         Value::Object(object) => {
             for (name, nested) in object.iter_mut() {
                 if let Some(node) = tree.fields.get(name) {
@@ -198,6 +199,7 @@ fn mask(tree: &Tree, value: &mut Value, flagged: &dyn Fn(&KeelAttrs) -> bool) {
                     }
                 }
             }
+            !tree.fields.is_empty()
         }
         Value::Array(items) => {
             if let Some(nested) = &tree.items {
@@ -205,9 +207,23 @@ fn mask(tree: &Tree, value: &mut Value, flagged: &dyn Fn(&KeelAttrs) -> bool) {
                     mask(nested, item, flagged);
                 }
             }
+            tree.items.is_some()
         }
-        _ => {}
+        _ => false,
+    };
+    if !shaped && holds(tree, flagged) {
+        *value = Value::String(MASK.to_owned());
     }
+}
+
+fn holds(tree: &Tree, flagged: &dyn Fn(&KeelAttrs) -> bool) -> bool {
+    tree.fields
+        .values()
+        .any(|node| flagged(&node.attrs) || holds(&node.nested, flagged))
+        || tree
+            .items
+            .as_deref()
+            .is_some_and(|nested| holds(nested, flagged))
 }
 
 fn collect(tree: &Tree, wanted: &dyn Fn(&Node) -> bool, path: &mut String, into: &mut Vec<String>) {
@@ -390,6 +406,77 @@ mod tests {
         let mut scalar = json!(7);
         plan.strip(Level::Guest, &mut scalar);
         assert_eq!(scalar, json!(7));
+    }
+
+    #[test]
+    fn a_value_of_the_wrong_shape_is_masked_whole_where_a_secret_is_declared_below_it() {
+        let key = json!({ "type": "object", "properties": {
+            "name": { "type": "string" },
+            "secret": { "type": "string", "x-keel": { "secret": true } }
+        } });
+        let schema = json!({
+            "$defs": { "Key": key, "Link": { "type": "object", "properties": {
+                "next": { "$ref": "#/$defs/Link" }
+            } } },
+            "type": "object",
+            "properties": {
+                "key": { "anyOf": [ { "$ref": "#/$defs/Key" }, { "type": "null" } ] },
+                "keys": { "type": "array", "items": { "$ref": "#/$defs/Key" } },
+                "plain": { "type": "object", "properties": { "name": { "type": "string" } } },
+                "link": { "$ref": "#/$defs/Link" }
+            }
+        });
+        let plan = Plan::of_schema(&schema);
+        for (sent, kept) in [
+            (json!("x"), json!(MASK)),
+            (json!([{ "key": { "secret": "x" } }]), json!(MASK)),
+            (json!(null), json!(null)),
+            (json!({ "key": "x" }), json!({ "key": MASK })),
+            (json!({ "key": 7 }), json!({ "key": MASK })),
+            (
+                json!({ "key": [{ "secret": "x" }] }),
+                json!({ "key": MASK }),
+            ),
+            (json!({ "key": null }), json!({ "key": null })),
+            (
+                json!({ "key": { "name": "n", "secret": "x" } }),
+                json!({ "key": { "name": "n", "secret": MASK } }),
+            ),
+            (
+                json!({ "keys": { "secret": "x" } }),
+                json!({ "keys": MASK }),
+            ),
+            (
+                json!({ "keys": ["x", null, { "name": "n", "secret": "x" }] }),
+                json!({ "keys": [MASK, null, { "name": "n", "secret": MASK }] }),
+            ),
+            (
+                json!({ "plain": "x", "link": ["x"], "other": "x" }),
+                json!({ "plain": "x", "link": ["x"], "other": "x" }),
+            ),
+        ] {
+            let mut masked = sent.clone();
+            plan.mask(&mut masked);
+            assert_eq!(masked, kept, "{sent}");
+            let mut once = sent.clone();
+            plan.mask_once(&mut once);
+            assert_eq!(once, sent);
+        }
+
+        let row = Plan::of_schema(&schema["$defs"]["Key"]).0;
+        let either = Plan(Tree {
+            items: Some(Box::new(row.clone())),
+            ..row
+        });
+        for (sent, kept) in [
+            (json!({ "secret": "x" }), json!({ "secret": MASK })),
+            (json!([{ "secret": "x" }]), json!([{ "secret": MASK }])),
+            (json!("x"), json!(MASK)),
+        ] {
+            let mut masked = sent.clone();
+            either.mask(&mut masked);
+            assert_eq!(masked, kept, "{sent}");
+        }
     }
 
     #[test]
