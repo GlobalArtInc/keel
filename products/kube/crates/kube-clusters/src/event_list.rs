@@ -141,6 +141,7 @@ impl Own for Events {
                         .row_only(),
                 )
                 .row_actions([OPEN])
+                .aside(GET, OPENED)
                 .empty("kube.event.empty", None)
                 .invalidate_on(["kube.object.*", "kube.workload.*", "kube.cluster.*"]))
             .default_sort(LAST_AT, SortDir::Desc)

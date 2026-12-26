@@ -327,6 +327,16 @@ the account of chosen namespaces may not read. A section that is closed says why
 table, with a button: to the rights of Keel for `outdated`, to the settings of the cluster for `outside` and
 `secrets_off`, to the page of the cluster for `foreign`, `absent` and `silent`.
 
+A click on a row opens that page beside the list: every section of the catalog, the lists of
+workloads and the list of Secrets have `ui.detail` with the screen and the parameters of the link of
+the name. In Events that is the object of the event, so a row without a `target` opens nothing.
+Clusters have no `detail`, because a cluster is a place of its own. `kube.object.get` and
+`kube.secret.get` take in `id` the address of an object or the `id` of its row, which is the address
+with `/<uid>`. They drop the `uid` and show the object that has the name now, so a link to an open
+row outlives an object that was made anew. An empty `uid`, or anything after it, is refused like a
+wrong address. The other functions take what they always took: the YAML and the log an address, a
+deletion and the reveal of a value the `id` of a row, where the `uid` means this very object.
+
 A section of several kinds shows the kinds that were read and says of each other one why it is not
 shown, one line for all the kinds with the same reason; it is closed only when every kind is refused.
 When nothing was found without a search and filters, these lines too stand in place of the table,

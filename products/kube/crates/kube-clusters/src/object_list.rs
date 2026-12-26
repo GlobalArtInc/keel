@@ -1037,6 +1037,7 @@ pub(crate) fn listed(
         .access(Level::Admin, right)
         .unowned()
         .ui(screen
+            .aside(page, OPENED)
             .empty(&format!("{entity}.empty"), None)
             .invalidate_on(["kube.object.*", "kube.workload.*", "kube.cluster.*"]))
         .default_sort(sorted, dir)

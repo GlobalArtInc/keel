@@ -26,6 +26,7 @@ const OPEN_CLUSTER: &str = "kube.object.view.openCluster";
 const ADDRESS_CAP: usize = 512;
 const UID_CAP: usize = 128;
 pub(crate) const ROW_CAP: usize = ADDRESS_CAP + 1 + UID_CAP;
+const ROW_PARTS: usize = 4;
 const PLACES_CAP: usize = 20;
 const SECRET: &str = "secret";
 
@@ -106,13 +107,24 @@ impl ObjectAddress {
         Self::read(text).ok_or_else(|| misplaced("id"))
     }
 
+    pub(crate) fn opened(text: &str) -> Result<Self> {
+        if text.matches('/').count() < ROW_PARTS {
+            return Self::parse(text);
+        }
+        let ObjectRow { address, uid } = ObjectRow::parse(text)?;
+        if uid.contains('/') {
+            return Err(misplaced("id"));
+        }
+        Ok(address)
+    }
+
     pub(crate) fn is_secret_of_keel(&self) -> bool {
         let namespace = self.namespace.as_ref().map(Namespace::as_str);
         self.kind.is_secret() && namespace == Some(account::NAMESPACE)
     }
 
     fn read(text: &str) -> Option<Self> {
-        let mut parts = text.splitn(4, '/');
+        let mut parts = text.splitn(ROW_PARTS, '/');
         let (cluster, kind) = (parts.next()?, parts.next()?);
         let (namespace, name) = (parts.next()?, parts.next()?);
         let address = Self {
@@ -153,7 +165,7 @@ impl ObjectRow {
     }
 
     fn read(text: &str) -> Option<Self> {
-        let (end, _) = text.match_indices('/').nth(3)?;
+        let (end, _) = text.match_indices('/').nth(ROW_PARTS - 1)?;
         let (address, uid) = (&text[..end], &text[end + 1..]);
         let fits =
             (1..=UID_CAP).contains(&uid.len()) && uid.bytes().all(|byte| byte.is_ascii_graphic());
@@ -524,6 +536,25 @@ mod tests {
             assert!(ObjectRow::parse(&text).is_err(), "{uid:?}");
         }
         assert!(ObjectRow::parse(&format!("{HOME}/config_map/shop/settings")).is_err());
+    }
+
+    #[test]
+    fn a_page_takes_the_key_of_a_row_without_its_uid_and_nothing_longer() {
+        for address in ["config_map/shop/settings", "cluster_role//system:node"] {
+            let address = format!("{HOME}/{address}");
+            for text in [address.clone(), format!("{address}/u-1")] {
+                let opened = ObjectAddress::opened(&text).expect("an address");
+                assert_eq!(opened.to_string(), address, "{text}");
+            }
+        }
+        let long = "u".repeat(UID_CAP + 1);
+        for uid in ["", "/", "u/1", "u-1/", "u 1", "\u{202e}", long.as_str()] {
+            let text = format!("{HOME}/config_map/shop/settings/{uid}");
+            let refused = ObjectAddress::opened(&text).expect_err(&text);
+            assert_eq!(refused.key(), ERROR_ADDRESS, "{uid:?}");
+        }
+        assert!(ObjectAddress::opened(&format!("{HOME}/config_map/shop")).is_err());
+        assert!(ObjectAddress::opened("-/7").is_err());
     }
 
     #[test]

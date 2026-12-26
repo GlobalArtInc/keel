@@ -10,9 +10,11 @@ use crate::object_list::{ANYWHERE, SYSTEM};
 use crate::object_place::chosen_cluster;
 use crate::workload;
 use crate::workload_actions::{RESTART, SCALE};
+use crate::workload_page::GET;
 
 pub(crate) const LIST: &str = "kube.workload.list";
 const READ: &str = "kube.workload.read";
+const OPENED: [(&str, &str); 1] = [("id", "$id")];
 const READINESS: &str = "kube.workload.readiness";
 const NAMESPACE: &str = "namespace";
 const MAX_OPTIONS: u32 = 100;
@@ -224,7 +226,7 @@ fn listed(name: &'static str, entity: &str, kind: Option<&'static str>) -> Funct
         .search(["name", "namespace", "image"])
         .column(
             Column::new("name", ColumnType::Link)
-                .to("kube.workload.get", [("id", "$id")])
+                .to(GET, OPENED)
                 .sortable()
                 .primary(),
         )
@@ -301,6 +303,7 @@ fn listed(name: &'static str, entity: &str, kind: Option<&'static str>) -> Funct
         .unowned()
         .ui(screen
             .row_actions(offered)
+            .aside(GET, OPENED)
             .empty(&format!("{entity}.empty"), None)
             .invalidate_on(["kube.workload.*", "kube.cluster.*"]))
         .default_sort("name", SortDir::Asc)

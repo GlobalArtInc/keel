@@ -70,7 +70,7 @@ async fn the_name_of_a_workload_opens_its_page() {
 }
 
 #[tokio::test]
-async fn the_name_in_every_section_opens_the_page_of_its_row() {
+async fn a_row_of_every_section_opens_beside_the_list_what_its_name_leads_to() {
     let harness = seeded().await;
     let of_the_row = |field: &str| json!({ "id": field, "cluster": "$screen.params.cluster" });
     let mut seen = 0;
@@ -101,11 +101,14 @@ async fn the_name_in_every_section_opens_the_page_of_its_row() {
             _ => ("kube.object.get", of_the_row("$object")),
         };
         assert_eq!(own["type"], json!("link"), "{name}");
-        assert_eq!(
-            own["to"],
-            json!({ "screen": screen, "params": params }),
-            "{name}"
-        );
+        let link = json!({ "screen": screen, "params": params });
+        assert_eq!(own["to"], link, "{name}");
+        let beside = match name {
+            "kube.cluster.list" => Value::Null,
+            _ => link,
+        };
+        assert_eq!(ui["detail"], beside, "{name}");
+        assert_eq!(ui["layout"], Value::Null, "{name}");
         seen += 1;
     }
     assert!(seen > 50, "{seen}");
