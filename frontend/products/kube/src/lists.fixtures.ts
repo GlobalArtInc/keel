@@ -34,7 +34,7 @@ export type PodStatus =
   | 'unknown';
 export type DeploymentStatus = 'failed' | 'progress' | 'ready' | 'stopped' | 'unknown';
 export type Settled = 'not_ready' | 'ready' | 'unknown';
-export type Ready = Settled | 'paused';
+export type Ready = Settled | 'paused' | 'progressing';
 export type ServicePods = 'none' | 'partial' | 'ready';
 
 export interface NodeRow {
@@ -1221,7 +1221,7 @@ export const KUSTOMIZATIONS: KustomizationRow[] = [
     object: 'production/kustomization/flux-system/certificates',
     name: 'certificates',
     namespace: 'flux-system',
-    ready: 'unknown',
+    ready: 'progressing',
     message: 'Reconciliation in progress',
     createdAt: '2026-09-28T10:04:30Z',
   },
