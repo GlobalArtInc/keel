@@ -11,7 +11,7 @@ use keel::sdk::sea_orm::{
 use keel::sdk::system::Texts;
 use keel::sdk::tokio::time::{Instant, timeout_at};
 use keel_kube_client::{Error, Name, Namespace, ReleaseEntry, Scope};
-use keel_kube_clusters::api::{Clusters, Connected, Lanes, Snapshot, snapshots};
+use keel_kube_clusters::api::{Clusters, Connected, Lanes, Snapshot, scoped_cluster, snapshots};
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 
 use crate::release;
@@ -407,7 +407,11 @@ pub(crate) async fn notes(call: &Call<ListQuery>) -> Result<Vec<String>> {
     let poller = call.require::<Poller>()?;
     let mut denied = Vec::new();
     let mut unread = Vec::new();
+    let chosen = scoped_cluster(&call.params().scope);
     for cluster in clusters.connected(call.db()).await? {
+        if chosen.as_ref().is_some_and(|chosen| *chosen != cluster.id) {
+            continue;
+        }
         let trouble = poller.trouble(&cluster.id);
         if cluster.secrets.is_none() || trouble.denied {
             denied.push(cluster.name);

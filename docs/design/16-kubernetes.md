@@ -247,9 +247,15 @@ Reading the YAML of a workload takes `kube.workload.edit`, not `.read`: the text
 `env`, which the workload page does not show.
 
 The general menu has one item, Kubernetes, which opens a menu of its own
-([05-modules.md](05-modules.md)). Its entries are Clusters, Workloads, Pods, Services, Config,
-Releases and Events; Clusters, Workloads and Releases come first, the other four as pieces of their
-own. The switcher of the cluster comes together with the parameter of the lists that takes it.
+([05-modules.md](05-modules.md)). On top of it stands the choice of the cluster, with the links to all
+clusters, to editing the chosen one and to connecting one; the list of clusters has no entry of its
+own. The entries are Overview, Workloads and Releases; each takes the chosen cluster as `cluster`. A
+list keeps to it, and with an id that names no cluster it is empty, not an error. Pods, Services,
+Config and Events come as pieces of their own.
+
+A choice says how its cluster is, from what the panel has stored: green with the number of nodes,
+yellow with the number of problems or when the cluster does not answer, red when it refuses or
+fails, grey while it is new. Without the right to read Secrets its menu has no Releases.
 
 | List | Columns, in order |
 |------|-------------------|

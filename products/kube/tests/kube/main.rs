@@ -4,6 +4,7 @@ mod connect;
 mod edit;
 mod fake;
 mod lists;
+mod menu;
 mod migrations;
 mod poll;
 mod support;

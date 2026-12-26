@@ -105,17 +105,24 @@ fn init(r: &mut Registrar) -> Result<()> {
         .section(
             MenuSection::new("kube/resources", "kube.menu.title", "cloud")
                 .order(10)
-                .own_menu(),
+                .own_menu()
+                .switcher(
+                    MenuSwitcher::new("kube.menu.cluster", clusters::OPTIONS, api::CLUSTER_PARAM)
+                        .all(clusters::LIST, "kube.menu.all_clusters")
+                        .edit(edit::EDIT, "kube.menu.edit_cluster")
+                        .create(connect::CREATE, "kube.menu.connect_cluster"),
+                ),
         )
         .menu(
-            MenuNode::new("kube/resources/clusters", "kube.cluster.list")
-                .icon("cloud")
+            MenuNode::new("kube/resources/overview", cluster_page::OVERVIEW)
+                .label("kube.menu.overview")
+                .icon("layout-dashboard")
                 .order(10),
         )
         .menu(
             MenuNode::new("kube/resources/workloads", "kube.workload.list")
                 .icon("boxes")
-                .order(20),
+                .order(50),
         )
         .contribute(component::definition())
         .i18n("en", include_str!("../i18n/en.json"))

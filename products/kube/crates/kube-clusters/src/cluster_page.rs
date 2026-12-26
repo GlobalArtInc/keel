@@ -22,7 +22,7 @@ use crate::load::share;
 use crate::workload_page::{LIMIT, clean, covers, label, opened, within};
 use crate::{cluster, probe, workload};
 
-const OVERVIEW: &str = "kube.cluster.overview";
+pub(crate) const OVERVIEW: &str = "kube.cluster.overview";
 const READ: &str = "kube.cluster.read";
 const PROBLEM: &str = "kube.cluster.problem";
 const READY: &str = "ready";
