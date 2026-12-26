@@ -280,7 +280,9 @@ impl SoftwareHost {
     }
 
     fn set(&self, name: &str, text: &str) -> io::Result<()> {
-        fs::write(self.root.join(name), text)
+        let fresh = self.root.join(format!("{name}.fresh"));
+        fs::write(&fresh, text)?;
+        fs::rename(fresh, self.root.join(name))
     }
 
     fn tool(&self, name: &str, body: &str) -> io::Result<()> {
