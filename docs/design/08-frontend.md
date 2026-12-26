@@ -963,7 +963,11 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   goes into the query parameter `narrow.param`, and only to the entries marked `narrowed`; on any
   other entry the choice has no effect. It only narrows what is shown and is not a right: nothing
   is hidden from a caller by it, and what the caller may read is decided by the function of the
-  screen on every call.
+  screen on every call. The value is that of the address, else what the workspace tab had, else the
+  one remembered for the present choice of the switcher, which only an apply by the person changes.
+  An address and the memory are untrusted input, so anything but a DNS-1123 name is dropped. While
+  the address of a narrowed screen holds names, a line above the screen lists up to three of them
+  and the number of the others, with a button that drops the choice from the address and the memory.
 - The sidebar is compact (`density="compact"`, 264 px wide, the rail 56 px, rows of 32 px, item
   text of 14 px). At this width the list of a switcher is as wide as its button.
   The header is one row of 56 px: the brand on the left, the search and

@@ -41,6 +41,7 @@ import { KeelProductChoices } from './product-choices';
 import { KeelProductHeadComponent } from './product-head.component';
 import { ownSectionOf, type ProductEntry } from './product-menu';
 import { KeelProductMenu } from './product-menu.service';
+import { KeelProductShownComponent } from './product-shown.component';
 import {
   brandOf,
   leavesOf,
@@ -90,6 +91,7 @@ export function plainClick(event: MouseEvent): boolean {
     KeelRailComponent,
     KeelBrandComponent,
     KeelProductHeadComponent,
+    KeelProductShownComponent,
   ],
   providers: [KeelProductChoices, KeelProductMenu],
   template: `
@@ -245,6 +247,7 @@ export function plainClick(event: MouseEvent): boolean {
           }
         </phx-tab-group>
       }
+      <keel-product-shown [value]="product.shownOnly()" (showAll)="product.narrowTo('')" />
       <router-outlet />
     </phx-layout>
   `,

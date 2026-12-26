@@ -22,6 +22,9 @@ const MESSAGES = {
         none: 'Nothing to choose',
         narrow_default: 'All but system',
         narrow_gone: 'not found',
+        narrow_only: 'Shown only: {names}',
+        narrow_only_more: 'Shown only: {names} and {count} more',
+        narrow_show_all: 'Show all',
       },
     },
   },
@@ -214,6 +217,16 @@ function popup<T extends HTMLElement>(selector: string): T | null {
 function remembersNarrow(boot: Boot): unknown {
   const raw = localStorage.getItem(storageKey(boot));
   return raw === null ? undefined : JSON.parse(raw).sections['kube/resources']?.narrowed;
+}
+
+function shownLine(fixture: Fixture): string | undefined {
+  const element = fixture.nativeElement as HTMLElement;
+  return element.querySelector('keel-product-shown [role="status"]')?.textContent?.trim();
+}
+
+function showAll(fixture: Fixture): HTMLElement | null {
+  const element = fixture.nativeElement as HTMLElement;
+  return element.querySelector<HTMLElement>('keel-product-shown [data-action="show-all"]');
 }
 
 function url(): string {
@@ -524,5 +537,36 @@ describe('the menu of a product', () => {
 
     await click(fixture, link(fixture, 'kube.pod.list'));
     expect(url()).toBe('/f/kube.pod.list?cluster=c1');
+  });
+
+  it('names above the screen what is shown alone, and drops the choice on "Show all"', async () => {
+    const boot = clusterBoot(NARROWED);
+    const sections = {
+      'kube/resources': { value: 'c1', branches: {}, narrowed: { c1: 'a,b,c,d,e' } },
+    };
+    localStorage.setItem(storageKey(boot), JSON.stringify({ v: 1, sections }));
+    const { fixture } = await render(CLUSTERS, NARROWED);
+    await go(fixture, '/f/kube.pod.list');
+    expect(url()).toBe('/f/kube.pod.list?cluster=c1&namespaces=a,b,c,d,e');
+    expect(shownLine(fixture)).toBe('Shown only: a, b, c and 2 more');
+
+    await click(fixture, showAll(fixture));
+    expect(url()).toBe('/f/kube.pod.list?cluster=c1');
+    expect(remembersNarrow(boot)).toEqual({});
+    expect(shownLine(fixture)).toBe('');
+    expect(showAll(fixture)).toBeNull();
+  });
+
+  it('has no such line for all namespaces or on a screen without the choice', async () => {
+    const { fixture } = await render(CLUSTERS, NARROWED);
+    for (const address of [
+      '/f/kube.pod.list?cluster=c1',
+      '/f/kube.pod.list?cluster=c1&namespaces=*',
+      '/f/kube.node.list?cluster=c1&namespaces=data',
+    ]) {
+      await go(fixture, address);
+      expect(shownLine(fixture)).toBe('');
+      expect(showAll(fixture)).toBeNull();
+    }
   });
 });

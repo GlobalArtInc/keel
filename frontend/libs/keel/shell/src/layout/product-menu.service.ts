@@ -296,6 +296,10 @@ export class KeelProductMenu {
       : null;
   });
 
+  readonly shownOnly = computed(() =>
+    this.value() === null ? NARROW_DEFAULT : (this.narrowAddress() ?? NARROW_DEFAULT),
+  );
+
   readonly view = computed((): ProductView | null => {
     const section = this.section();
     if (section === null || this.general()) {
@@ -439,7 +443,7 @@ export class KeelProductMenu {
       return;
     }
     const value = parseNarrow(wanted) ?? NARROW_DEFAULT;
-    this.showProduct();
+    this.turn += 1;
     this.write((memory) => withNarrow(memory, path, chosen, value));
     const active = this.tabs.activeId();
     if (active !== null) {

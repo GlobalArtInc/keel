@@ -706,9 +706,12 @@
         "narrow_limit": "Выбрать можно не больше {limit}",
         "narrow_loading": "Загрузка…",
         "narrow_nothing": "Ничего не найдено",
+        "narrow_only": "Показаны только: {names}",
+        "narrow_only_more": "Показаны только: {names} и ещё {count}",
         "narrow_search": "Поиск",
         "narrow_select_found": "Выбрать все найденные: {count}",
         "narrow_show": "Показать",
+        "narrow_show_all": "Показать все",
         "narrow_show_count": "Показать: {count}",
         "none": "Пока нечего выбрать"
       },
