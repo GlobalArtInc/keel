@@ -196,8 +196,35 @@ pub struct BootMenuItem {
     pub badge: Option<Badge>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub order: i32,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub own_menu: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switcher: Option<BootSwitcher>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub scoped: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub divided: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<BootMenuItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BootSwitcher {
+    pub label: String,
+    pub func: String,
+    pub param: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all: Option<BootSwitcherLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit: Option<BootSwitcherLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub create: Option<BootSwitcherLink>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BootSwitcherLink {
+    pub func: String,
+    pub label: String,
 }
 
 fn is_zero(order: &i32) -> bool {
@@ -255,6 +282,10 @@ mod tests {
                     icon: Some("users".into()),
                     badge: None,
                     order: 0,
+                    own_menu: false,
+                    switcher: None,
+                    scoped: false,
+                    divided: false,
                     children: Vec::new(),
                 }],
             }],
@@ -495,6 +526,10 @@ mod tests {
             icon: Some("folder".into()),
             badge: None,
             order: 0,
+            own_menu: false,
+            switcher: None,
+            scoped: false,
+            divided: false,
             children: Vec::new(),
         };
         let wire = serde_json::to_value(&item).unwrap();
@@ -516,6 +551,10 @@ mod tests {
             icon: None,
             badge: None,
             order: 0,
+            own_menu: false,
+            switcher: None,
+            scoped: false,
+            divided: false,
             children: Vec::new(),
         };
         let section = BootMenuItem {
@@ -526,6 +565,10 @@ mod tests {
             icon: Some("users".into()),
             badge: None,
             order: 0,
+            own_menu: false,
+            switcher: None,
+            scoped: false,
+            divided: false,
             children: vec![tab],
         };
         let wire = serde_json::to_value(&section).unwrap();
@@ -547,6 +590,28 @@ mod tests {
     }
 
     #[test]
+    fn a_section_with_its_own_menu_carries_its_switcher_and_the_marks_of_its_entries() {
+        let wire = json!({
+            "path": "demo/notes", "label": "note.menu.title", "func": "note.list", "own_menu": true,
+            "switcher": {
+                "label": "note.menu.book", "func": "note.book.options", "param": "book",
+                "all": { "func": "note.book.list", "label": "note.menu.books" }
+            },
+            "children": [
+                { "path": "demo/notes/all", "label": "note.list.title", "func": "note.list",
+                  "scoped": true, "divided": true }
+            ]
+        });
+        let section = serde_json::from_value::<BootMenuItem>(wire.clone()).unwrap();
+        assert!(section.own_menu && !section.scoped && !section.divided);
+        let switcher = section.switcher.as_ref().unwrap();
+        assert_eq!(switcher.param, "book");
+        assert!(switcher.edit.is_none() && switcher.create.is_none());
+        assert!(section.children[0].scoped && section.children[0].divided);
+        assert_eq!(serde_json::to_value(&section).unwrap(), wire);
+    }
+
+    #[test]
     fn a_menu_item_order_is_left_off_the_wire_at_zero_and_read_back_as_zero_when_missing() {
         let mut item = BootMenuItem {
             path: "panel/web".into(),
@@ -556,6 +621,10 @@ mod tests {
             icon: None,
             badge: None,
             order: 45,
+            own_menu: false,
+            switcher: None,
+            scoped: false,
+            divided: false,
             children: Vec::new(),
         };
         let wire = serde_json::to_value(&item).unwrap();

@@ -2,6 +2,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::ui::Tone;
+
 pub const DEFAULT_OPTIONS_LIMIT: u32 = 20;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -49,6 +51,10 @@ pub struct Choice {
     pub group: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub locked: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Tone>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub absent: Vec<String>,
 }
 
 impl Choice {
@@ -60,6 +66,8 @@ impl Choice {
             icon: None,
             group: None,
             locked: Vec::new(),
+            tone: None,
+            absent: Vec::new(),
         }
     }
 
@@ -74,6 +82,20 @@ impl Choice {
         S: Into<String>,
     {
         self.locked = properties.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn tone(mut self, tone: Tone) -> Self {
+        self.tone = Some(tone);
+        self
+    }
+
+    pub fn absent<I, S>(mut self, paths: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.absent = paths.into_iter().map(Into::into).collect();
         self
     }
 }
@@ -115,6 +137,9 @@ mod tests {
             data: vec![
                 Choice::new("01J8A0000000000000000000A1", "acme").hint("reseller"),
                 Choice::new("01J8A0000000000000000000A2", "bob").locked(["change"]),
+                Choice::new("01J8A0000000000000000000A3", "carol")
+                    .tone(Tone::Success)
+                    .absent(["demo/notes/drafts"]),
             ],
             more: true,
         };
@@ -123,7 +148,9 @@ mod tests {
             json!({
                 "data": [
                     { "value": "01J8A0000000000000000000A1", "label": "acme", "hint": "reseller" },
-                    { "value": "01J8A0000000000000000000A2", "label": "bob", "locked": ["change"] }
+                    { "value": "01J8A0000000000000000000A2", "label": "bob", "locked": ["change"] },
+                    { "value": "01J8A0000000000000000000A3", "label": "carol", "tone": "success",
+                      "absent": ["demo/notes/drafts"] }
                 ],
                 "more": true
             })

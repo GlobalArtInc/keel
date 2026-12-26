@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use keel_sdk::runtime::{
     Contributions, Guard, HookDef, Invoker, PermissionDef, ServiceKey, Services, StartHook,
-    StopHook, UiError, ViewDef,
+    StopHook, UiError, ViewDef, property_names,
 };
 use keel_sdk::system::{
     AccountSource, AdvisoryLock, Backups, Caller, Components, EventRelay, Extension, Extensions,
@@ -46,8 +46,8 @@ use crate::keel::{
     link_programs,
 };
 use crate::menu::{
-    PLATFORM_GROUPS, SECTION_DEPTH, TAB_DEPTH, depth_of, group_of, has_empty_segment, label_of,
-    section_of,
+    BRANCH_DEPTH, ENTRY_DEPTH, PLATFORM_GROUPS, SECTION_DEPTH, depth_of, group_of,
+    has_empty_segment, is_under, label_of, parent_of,
 };
 use crate::products::Composed;
 use crate::registry::{Function, Group, Hook, ModuleInfo, Registry, View};
@@ -616,8 +616,51 @@ pub enum FreezeProblem {
         first: String,
         second: String,
     },
-    #[error("module {module}: menu section {path} is not a path of the form group/section")]
+    #[error(
+        "module {module}: menu section {path} is not a path of the form group/section or group/section/branch"
+    )]
     MenuSectionPath { module: String, path: String },
+    #[error(
+        "module {module}: menu section {path} is a branch of {section}, which is not a section with a menu of its own"
+    )]
+    MenuBranchParent {
+        module: String,
+        path: String,
+        section: String,
+    },
+    #[error(
+        "module {module}: menu section {path} is a branch, which cannot have a menu of its own"
+    )]
+    MenuBranchOwnMenu { module: String, path: String },
+    #[error("module {module}: menu section {path} is a branch, which cannot have a switcher")]
+    MenuBranchSwitcher { module: String, path: String },
+    #[error("module {module}: menu section {path} has a switcher but no menu of its own")]
+    MenuSwitcherWithoutOwnMenu { module: String, path: String },
+    #[error(
+        "module {module}: the switcher of menu section {path} takes its choices from {function}, which is not a registered options function"
+    )]
+    MenuSwitcherFunction {
+        module: String,
+        path: String,
+        function: String,
+    },
+    #[error(
+        "module {module}: the switcher of menu section {path} names {function} for {link}, which is not a registered function"
+    )]
+    MenuSwitcherLink {
+        module: String,
+        path: String,
+        link: &'static str,
+        function: String,
+    },
+    #[error(
+        "module {module}: the switcher of menu section {path} chooses the parameter {param}, which no entry of the section takes"
+    )]
+    MenuSwitcherUnscoped {
+        module: String,
+        path: String,
+        param: String,
+    },
     #[error(
         "module {module}: menu section {path} names the group {group}, which no enabled product declares"
     )]
@@ -628,7 +671,7 @@ pub enum FreezeProblem {
     },
     #[error("module {module}: menu node {path} has an empty path segment")]
     MenuPathEmptySegment { module: String, path: String },
-    #[error("module {module}: menu node {path} is deeper than three segments")]
+    #[error("module {module}: menu node {path} is deeper than four segments")]
     MenuPathDepth { module: String, path: String },
     #[error(
         "module {module}: menu node {path} is a tab of the section {section}, which no module declares"
@@ -637,6 +680,14 @@ pub enum FreezeProblem {
         module: String,
         path: String,
         section: String,
+    },
+    #[error(
+        "module {module}: menu node {path} is an entry of the branch {branch}, which no module declares"
+    )]
+    MenuNodeBranchUnknown {
+        module: String,
+        path: String,
+        branch: String,
     },
     #[error("module {module}: menu node {path} takes the path of a menu section")]
     MenuNodeIsSection { module: String, path: String },
@@ -1388,7 +1439,8 @@ impl Freezer {
         }
         self.menu_section_owners
             .insert(section.path().to_owned(), module.to_owned());
-        if depth_of(section.path()) != SECTION_DEPTH || has_empty_segment(section.path()) {
+        let depth = depth_of(section.path());
+        if !(SECTION_DEPTH..=BRANCH_DEPTH).contains(&depth) || has_empty_segment(section.path()) {
             self.problems.push(FreezeProblem::MenuSectionPath {
                 module: module.to_owned(),
                 path: section.path().to_owned(),
@@ -1663,6 +1715,83 @@ impl Freezer {
         faults
     }
 
+    fn branch_faults(&self, module: &str, branch: &MenuSection) -> Vec<FreezeProblem> {
+        let module = module.to_owned();
+        let path = branch.path().to_owned();
+        let mut faults = Vec::new();
+        if let Some(parent) = parent_of(branch.path())
+            && !self
+                .menu_sections
+                .iter()
+                .any(|section| section.path() == parent && section.has_own_menu())
+        {
+            faults.push(FreezeProblem::MenuBranchParent {
+                module: module.clone(),
+                path: path.clone(),
+                section: parent.to_owned(),
+            });
+        }
+        if branch.has_own_menu() {
+            faults.push(FreezeProblem::MenuBranchOwnMenu {
+                module: module.clone(),
+                path: path.clone(),
+            });
+        }
+        if branch.switcher_value().is_some() {
+            faults.push(FreezeProblem::MenuBranchSwitcher { module, path });
+        }
+        faults
+    }
+
+    fn section_faults(&self, module: &str, section: &MenuSection) -> Vec<FreezeProblem> {
+        if depth_of(section.path()) == BRANCH_DEPTH {
+            return self.branch_faults(module, section);
+        }
+        let mut faults = Vec::new();
+        let Some(switcher) = section.switcher_value() else {
+            return faults;
+        };
+        let module = module.to_owned();
+        let path = section.path().to_owned();
+        if !section.has_own_menu() {
+            faults.push(FreezeProblem::MenuSwitcherWithoutOwnMenu {
+                module: module.clone(),
+                path: path.clone(),
+            });
+        }
+        if self.known.get(switcher.func()) != Some(&Kind::Options) {
+            faults.push(FreezeProblem::MenuSwitcherFunction {
+                module: module.clone(),
+                path: path.clone(),
+                function: switcher.func().to_owned(),
+            });
+        }
+        for (link, function, _) in switcher.links() {
+            if !self.known.contains_key(function) {
+                faults.push(FreezeProblem::MenuSwitcherLink {
+                    module: module.clone(),
+                    path: path.clone(),
+                    link,
+                    function: function.to_owned(),
+                });
+            }
+        }
+        let scoped = self
+            .menu
+            .iter()
+            .filter(|node| is_under(node.path(), section.path()))
+            .filter_map(|node| self.functions.get(node.func()))
+            .any(|function| property_names(&function.descriptor.params).contains(switcher.param()));
+        if !scoped {
+            faults.push(FreezeProblem::MenuSwitcherUnscoped {
+                module,
+                path,
+                param: switcher.param().to_owned(),
+            });
+        }
+        faults
+    }
+
     fn references(&mut self) {
         let mut problems = Vec::new();
         for function in self.functions.values() {
@@ -1797,39 +1926,51 @@ impl Freezer {
                     module,
                     path: node.path().to_owned(),
                 });
-            } else if depth_of(node.path()) > TAB_DEPTH {
+            } else if depth_of(node.path()) > ENTRY_DEPTH {
                 problems.push(FreezeProblem::MenuPathDepth {
                     module,
                     path: node.path().to_owned(),
                 });
-            } else if let Some(section) = section_of(node.path()) {
-                if !self.menu_section_owners.contains_key(section) {
-                    problems.push(FreezeProblem::MenuNodeSectionUnknown {
-                        module,
-                        path: node.path().to_owned(),
-                        section: section.to_owned(),
-                    });
-                }
             } else if self.menu_section_owners.contains_key(node.path()) {
                 problems.push(FreezeProblem::MenuNodeIsSection {
                     module,
                     path: node.path().to_owned(),
                 });
+            } else if let Some(parent) = parent_of(node.path())
+                && !self.menu_section_owners.contains_key(parent)
+            {
+                let path = node.path().to_owned();
+                let parent = parent.to_owned();
+                problems.push(if depth_of(&parent) == BRANCH_DEPTH {
+                    FreezeProblem::MenuNodeBranchUnknown {
+                        module,
+                        path,
+                        branch: parent,
+                    }
+                } else {
+                    FreezeProblem::MenuNodeSectionUnknown {
+                        module,
+                        path,
+                        section: parent,
+                    }
+                });
             }
         }
         for section in &self.menu_sections {
+            let module = self
+                .menu_section_owners
+                .get(section.path())
+                .cloned()
+                .unwrap_or_default();
             let group = group_of(section.path());
             if !self.group_owners.contains_key(group) {
                 problems.push(FreezeProblem::MenuSectionGroupUnknown {
-                    module: self
-                        .menu_section_owners
-                        .get(section.path())
-                        .cloned()
-                        .unwrap_or_default(),
+                    module: module.clone(),
                     path: section.path().to_owned(),
                     group: group.to_owned(),
                 });
             }
+            problems.extend(self.section_faults(&module, section));
         }
         self.problems.extend(problems);
     }
@@ -1997,6 +2138,14 @@ impl Freezer {
                 section.label_key().to_owned(),
                 None,
             ));
+            let Some(switcher) = section.switcher_value() else {
+                continue;
+            };
+            let owner = format!("menu switcher {}", section.path());
+            required.push((owner.clone(), switcher.label_key().to_owned(), None));
+            for (link, _, label) in switcher.links() {
+                required.push((format!("{owner} {link}"), label.to_owned(), None));
+            }
         }
         for group in &self.groups {
             let owner = match &group.product {
@@ -3789,7 +3938,7 @@ mod tests {
     fn flat_init(r: &mut Registrar) -> Result<()> {
         r.section(MenuSection::new("system", "flat.menu.one", "users"))
             .section(MenuSection::new(
-                "system/area/extra",
+                "system/area/extra/deep",
                 "flat.menu.two",
                 "users",
             ))
@@ -3804,13 +3953,13 @@ mod tests {
     module!(FLAT, "flat", [], flat_init);
 
     #[test]
-    fn a_section_path_is_exactly_a_group_and_a_section() {
+    fn a_section_path_is_a_group_and_a_section_with_at_most_a_branch() {
         assert_eq!(
             problems(&[&FLAT], &[]),
             [
-                "module flat: menu section system is not a path of the form group/section",
-                "module flat: menu section system/area/extra is not a path of the form group/section",
-                "module flat: menu section system/ is not a path of the form group/section",
+                "module flat: menu section system is not a path of the form group/section or group/section/branch",
+                "module flat: menu section system/area/extra/deep is not a path of the form group/section or group/section/branch",
+                "module flat: menu section system/ is not a path of the form group/section or group/section/branch",
             ]
         );
     }
@@ -3819,7 +3968,10 @@ mod tests {
         sectioned(
             r,
             MenuSection::new("system/area", "deep.menu.area", "users"),
-            &[("system/area/tab/deeper", "deep.tab")],
+            &[
+                ("system/area/tab/deeper", "deep.tab"),
+                ("system/area/tab/deeper/still", "deep.tab"),
+            ],
         );
         r.i18n(
             "en",
@@ -3831,10 +3983,145 @@ mod tests {
     module!(DEEP, "deep", [], deep_init);
 
     #[test]
-    fn a_menu_path_longer_than_three_segments_fails_freeze() {
+    fn a_four_segment_node_needs_a_declared_branch_and_a_longer_path_fails_freeze() {
         assert_eq!(
             problems(&[&DEEP], &[]),
-            ["module deep: menu node system/area/tab/deeper is deeper than three segments"]
+            [
+                "module deep: menu node system/area/tab/deeper is an entry of the branch system/area/tab, which no module declares",
+                "module deep: menu node system/area/tab/deeper/still is deeper than four segments",
+            ]
+        );
+    }
+
+    fn twig_init(r: &mut Registrar) -> Result<()> {
+        r.section(MenuSection::new("system/area", "twig.menu.one", "users").own_menu())
+            .section(MenuSection::new("system/plain", "twig.menu.one", "users"))
+            .section(MenuSection::new(
+                "system/area/good",
+                "twig.menu.one",
+                "users",
+            ))
+            .section(MenuSection::new(
+                "system/plain/lone",
+                "twig.menu.one",
+                "users",
+            ))
+            .section(MenuSection::new("system/area/own", "twig.menu.one", "users").own_menu())
+            .section(
+                MenuSection::new("system/area/pick", "twig.menu.one", "users")
+                    .switcher(MenuSwitcher::new("twig.menu.one", "twig.options", "place")),
+            )
+            .function(options("twig.options"))
+            .function(get("twig.tab"))
+            .menu(MenuNode::new("system/area/good/one", "twig.tab").label("twig.menu.one"))
+            .menu(MenuNode::new("system/area/good", "twig.tab").label("twig.menu.one"))
+            .i18n("en", r#"{ "twig": { "menu": { "one": "One" } } }"#);
+        Ok(())
+    }
+
+    module!(TWIG, "twig", [], twig_init);
+
+    #[test]
+    fn a_branch_belongs_to_a_section_with_its_own_menu_and_has_neither_a_menu_nor_a_switcher() {
+        assert_eq!(
+            problems(&[&TWIG], &[]),
+            [
+                "module twig: menu node system/area/good takes the path of a menu section",
+                "module twig: menu section system/plain/lone is a branch of system/plain, which is not a section with a menu of its own",
+                "module twig: menu section system/area/own is a branch, which cannot have a menu of its own",
+                "module twig: menu section system/area/pick is a branch, which cannot have a switcher",
+            ]
+        );
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Placed {
+        place: Option<String>,
+    }
+
+    fn placed(name: &str) -> FunctionDef {
+        function::<Placed, Nothing>(name)
+            .kind(Kind::Get)
+            .handler(|_: Call<Placed>| async { Ok(Nothing {}) })
+    }
+
+    fn pick_init(r: &mut Registrar) -> Result<()> {
+        r.section(
+            MenuSection::new("system/flat", "pick.menu.one", "users").switcher(MenuSwitcher::new(
+                "pick.menu.one",
+                "pick.options",
+                "place",
+            )),
+        )
+        .section(
+            MenuSection::new("system/wild", "pick.menu.one", "users")
+                .own_menu()
+                .switcher(
+                    MenuSwitcher::new("pick.menu.one", "pick.tab", "place")
+                        .all("pick.tab", "pick.menu.one")
+                        .edit("pick.gone", "pick.menu.one"),
+                ),
+        )
+        .function(options("pick.options"))
+        .function(placed("pick.placed"))
+        .function(get("pick.tab"))
+        .menu(MenuNode::new("system/flat/one", "pick.placed").label("pick.menu.one"))
+        .menu(MenuNode::new("system/wild/one", "pick.tab").label("pick.menu.one"))
+        .i18n("en", r#"{ "pick": { "menu": { "one": "One" } } }"#);
+        Ok(())
+    }
+
+    module!(PICK, "pick", [], pick_init);
+
+    #[test]
+    fn a_switcher_needs_a_menu_of_its_section_options_registered_links_and_a_scoped_entry() {
+        assert_eq!(
+            problems(&[&PICK], &[]),
+            [
+                "module pick: menu section system/flat has a switcher but no menu of its own",
+                "module pick: the switcher of menu section system/wild takes its choices from pick.tab, which is not a registered options function",
+                "module pick: the switcher of menu section system/wild names pick.gone for edit, which is not a registered function",
+                "module pick: the switcher of menu section system/wild chooses the parameter place, which no entry of the section takes",
+            ]
+        );
+    }
+
+    fn mute_init(r: &mut Registrar) -> Result<()> {
+        r.section(
+            MenuSection::new("system/area", "mute.menu.area", "users")
+                .own_menu()
+                .switcher(
+                    MenuSwitcher::new("mute.menu.pick", "mute.options", "place")
+                        .all("mute.placed", "mute.menu.all")
+                        .edit("mute.placed", "mute.menu.edit")
+                        .create("mute.placed", "mute.menu.create"),
+                ),
+        )
+        .section(MenuSection::new(
+            "system/area/more",
+            "mute.menu.more",
+            "users",
+        ))
+        .function(options("mute.options"))
+        .function(placed("mute.placed"))
+        .menu(MenuNode::new("system/area/more/one", "mute.placed").label("mute.menu.area"))
+        .i18n("en", r#"{ "mute": { "menu": { "area": "Area" } } }"#);
+        Ok(())
+    }
+
+    module!(MUTE, "mute", [], mute_init);
+
+    #[test]
+    fn the_labels_of_a_branch_of_a_switcher_and_of_its_links_need_an_en_entry() {
+        assert_eq!(
+            problems(&[&MUTE], &[]),
+            [
+                "menu switcher system/area: the en dictionary has no entry for mute.menu.pick",
+                "menu switcher system/area all: the en dictionary has no entry for mute.menu.all",
+                "menu switcher system/area edit: the en dictionary has no entry for mute.menu.edit",
+                "menu switcher system/area create: the en dictionary has no entry for mute.menu.create",
+                "menu section system/area/more: the en dictionary has no entry for mute.menu.more",
+            ]
         );
     }
 

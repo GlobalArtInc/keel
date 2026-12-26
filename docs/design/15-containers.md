@@ -813,9 +813,11 @@ without typing.
 Components that can be turned off: `containers` (everything except stacks and registries),
 `containers.stack` and `containers.registry`.
 
-The menu has one item, Containers, with the tabs Containers, Stacks, Images, Volumes, Networks,
-Registries and Servers. The tab Stacks comes with the screen that makes and applies a stack; until
-then its list has no place in the menu.
+The general menu has one item, Containers, which opens a menu of its own
+([05-modules.md](05-modules.md)): Containers, Stacks, Images, Volumes and Networks, then below a
+line Registries and Servers. The entry Stacks comes with the screen that makes and applies a stack;
+until then its list has no place in the menu. The menu has no switcher of the server while the lists
+do not take one as a parameter.
 
 | List | Columns, in order |
 |------|-------------------|

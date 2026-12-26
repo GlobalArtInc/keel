@@ -132,7 +132,7 @@ Between process start and the first served request the kernel runs these steps, 
    permission is registered and its menu node carries a label of its own and a declared group,
    that no bundle ships an asset id twice, and that no `ConfigTemplate` id is contributed twice
    across the loaded set. Menu groups are ordered by product in composition order, then by
-   `order` within a bundle, with the platform groups last, in the order `access`, `monitor`, `system`. A menu section is checked too: it is declared exactly once, its path is exactly `group/section` under an existing group, its icon is in the embedded set, its label exists at least for `en`, and a node of three segments `group/section/item` names a declared section; a node path has no empty segment and no more than three segments. Every problem is collected and reported
+   `order` within a bundle, with the platform groups last, in the order `access`, `monitor`, `system`. A menu section is checked too: it is declared exactly once, its path is `group/section`, or `group/section/branch` for a branch, under an existing group, its icon is in the embedded set, its label exists at least for `en`, and a node of three segments `group/section/item` names a declared section, one of four, `group/section/branch/item`, a declared branch; a node path has no empty segment and no more than four segments, and no node takes the path of a section or a branch. The section above a branch has `own_menu()`, and a branch has neither `own_menu()` nor a switcher. A switcher stands on a section with `own_menu()`, its choices come from a registered `options` function, its `all`, `edit` and `create` are registered functions, at least one entry of the section takes its parameter, and its labels exist at least for `en`. Every problem is collected and reported
    in one error, which fails the boot when it comes from a compiled module.
 7. `attach(ctx)` and `start(ctx)`: in graph order each module's attach hook runs before its start
    hook. An attach hook only records what its module needs later (its configuration section, the
@@ -199,10 +199,36 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   `system/settings/webhooks`, is a tab of the menu section `system/settings` declared with
   `r.section(MenuSection::new("system/settings", "keel.menu.settings", "sliders-horizontal").order(10))`;
   the shell shows a section as one sidebar item and its nodes as the tabs of one screen. The label
-  key of a section carries the declaring module's prefix. The `order` of a node or
-  a section travels in `/boot` and the shell sorts the main block of the sidebar by it across the
+  key of a section and the labels of its switcher carry the declaring module's prefix. The `order` of
+  a node or a section travels in `/boot` and the shell sorts the main block of the sidebar by it across the
   products ([08-frontend.md](08-frontend.md)), so the orders of one installation's products share one
   scale: the sections of `panel` take 10 to 80 and the `dns/zones` section 45.
+- The menu of a product, `MenuSection::own_menu()`: the section stays one item of the general menu,
+  and opening it replaces the left menu with its children instead of drawing tabs. Only such a
+  section has branches and a switcher:
+
+  ```rust
+  r.section(MenuSection::new("dock/yard", "dock.menu.title", "boxes").order(10)
+          .own_menu()
+          .switcher(MenuSwitcher::new("dock.menu.pier", "dock.pier.options", "pier")
+              .all("dock.pier.list", "dock.menu.all_piers")
+              .edit("dock.pier.edit", "dock.menu.edit_pier")
+              .create("dock.pier.create", "dock.menu.add_pier")))
+      .section(MenuSection::new("dock/yard/cargo", "dock.menu.cargo", "layers").order(50))
+      .menu(MenuNode::new("dock/yard/piers", "dock.pier.list").order(20))
+      .menu(MenuNode::new("dock/yard/cargo/crates", "dock.crate.list").order(20))
+      .menu(MenuNode::new("dock/yard/settings", "dock.settings.edit").order(60).divided());
+  ```
+
+  A section of three segments is a branch, which opens and closes in the menu, and a node of four
+  segments is an entry of it; `.divided()` draws a line above an entry. `MenuSwitcher::new(label,
+  func, param)` puts a choice above the entries: `func` is the `options` function the choices come
+  from, whose `Choice` may carry `tone` and `absent` ([10-contracts.md](10-contracts.md)), and
+  `param` the parameter a chosen value goes into. The kernel marks as `scoped` every entry whose
+  function has a parameter of that name; a module never declares it. `.all`, `.edit` and `.create`
+  take a function and a label and stand under the choices; `edit` is opened with `id` set to the
+  value of the present choice, and its label may use `{name}`. A plugin declares plain nodes only
+  ([10-contracts.md](10-contracts.md)).
 - i18n dictionaries per language, `r.i18n("en", ...)`; key names follow the convention in
   [08-frontend.md](08-frontend.md).
 - Permission keys with their default levels,
@@ -541,7 +567,7 @@ What module code sees is `ModuleDef`, `Registrar`, `Context` and `Call<P>` with 
 `TaskHandle` of a call running as a job, `None` otherwise) and `spawn_self_as_task()` (the call
 re-entered as a job, answering its `TaskRef`); `Principal`, `Account` and `Level`; `KeelError` with
 an i18n key, an optional field and a source; `ListQuery`, `Page` and `ListSource`, with `fetch_page`
-for a module source that narrows its own query; `MenuNode`; `Secret`; `Id`; the `Owned` trait with
+for a module source that narrows its own query; `MenuNode`, `MenuSection` and `MenuSwitcher`; `Secret`; `Id`; the `Owned` trait with
 `scope_by_account`, `resolve_account`, `LimitDef`, `AccountLifecycle` and `PrincipalLifecycle`; `SettingDef`,
 `SettingsSource` and `ConfigSection`; `ProductManifest` with `Brand`, `MenuGroup` and `LevelLabels`; `Download` and `DownloadOutcome` for the handler of a `download` function and
 `keel_sdk::multipart` with `FileAttrs` for the file fields of an `upload`; `DashboardWidget`, the

@@ -125,6 +125,7 @@
           "kind": "list",
           "icon": "network",
           "order": 45,
+          "own_menu": true,
           "children": [
             {
               "path": "dns/zones/list",
@@ -135,20 +136,20 @@
               "order": 10
             },
             {
-              "path": "dns/zones/report",
-              "label": "dns.report.zones.title",
-              "func": "dns.report.zones",
-              "kind": "report",
-              "icon": "chart-line",
-              "order": 20
-            },
-            {
               "path": "dns/zones/templates",
               "label": "dns.template.list.title",
               "func": "dns.template.list",
               "kind": "list",
               "icon": "layers",
-              "order": 30
+              "order": 20
+            },
+            {
+              "path": "dns/zones/report",
+              "label": "dns.report.zones.title",
+              "func": "dns.report.zones",
+              "kind": "report",
+              "icon": "chart-line",
+              "order": 40
             }
           ]
         }
