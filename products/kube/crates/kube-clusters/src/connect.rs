@@ -11,7 +11,7 @@ use keel::sdk::serde_json;
 use keel::sdk::system::{AuditEvent, AuditOutcome, AuditSink, CallExt, SecretCipher, Texts};
 use keel::sdk::tokio::time::timeout;
 use keel::types::NoteTone;
-use keel_kube_client::account;
+use keel_kube_client::{Client, account};
 use keel_system::audit::api::Flush;
 
 use crate::access::{self, Granted};
@@ -500,11 +500,15 @@ pub(crate) async fn probe_access(call: Call<Value>) -> Result<Before> {
 }
 
 async fn checked(call: &Call<Value>, key: &Key) -> Result<Before> {
-    let proof = prove(call, key.place()?, key.fields()).await?;
+    let (proof, _) = prove(call, key.place()?, key.fields()).await?;
     Ok(Before::Enrich(json!({ "checked": proof })))
 }
 
-pub(crate) async fn prove<P>(call: &Call<P>, place: Place, fields: Fields) -> Result<Proof> {
+pub(crate) async fn prove<P>(
+    call: &Call<P>,
+    place: Place,
+    fields: Fields,
+) -> Result<(Proof, Client)> {
     let panel = panel(call).await?;
     probe::prove(place, panel.as_ref(), fields).await
 }

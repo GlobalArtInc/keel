@@ -1,11 +1,12 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ActiveModelTrait, ConnectionTrait, EntityTrait, QuerySelect, Set};
 use keel::sdk::system::SecretCipher;
+use keel::sdk::tokio::time::Instant;
 use keel::types::NoteTone;
-use keel_kube_client::account;
 use sha2::{Digest as _, Sha256};
 
 use crate::access::Granted;
+use crate::api::Clusters;
 use crate::cluster;
 use crate::connect::{
     self, APPLY, CONNECTED, Checked, Cleanup, Connection, ERROR_CHANGED, ERROR_UNCHECKED, GET,
@@ -13,7 +14,8 @@ use crate::connect::{
     taken_or,
 };
 use crate::given::Draft;
-use crate::probe::Proof;
+use crate::probe::{PROOF, Proof};
+use crate::rights::Drawn;
 
 pub(crate) const EDIT: &str = "kube.cluster.edit";
 pub(crate) const CHECK: &str = "kube.cluster.edit.check";
@@ -35,6 +37,9 @@ pub(crate) struct ClusterEdit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
     checked: Option<Proof>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    drawn: Option<Drawn>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -61,6 +66,7 @@ struct Edited {
     cleanup: Cleanup,
     manifest: Option<String>,
     apply_command: Option<String>,
+    custom_known: Option<bool>,
 }
 
 pub(crate) fn edit() -> FunctionDef {
@@ -163,20 +169,18 @@ pub(crate) fn edit() -> FunctionDef {
                 &current.server
             };
             let cleanup = left.cleanup(&call, server)?;
-            let same_rights = Granted::stored(&current).is_ok_and(|former| former == granted);
-            let manifest = (row.own_account && !same_rights).then(|| {
-                account::manifest(
-                    granted.rights.account(),
-                    &granted.scope,
-                    granted.secrets,
-                    &[],
-                )
+            let drawn = (row.own_account && !holds(&current, &granted)).then(|| {
+                params
+                    .drawn
+                    .clone()
+                    .unwrap_or_else(|| Drawn::without_custom(&granted))
             });
             Ok(Edited {
                 connection: Connection::of(row, &granted),
                 cleanup,
-                apply_command: manifest.is_some().then(|| APPLY.to_owned()),
-                manifest,
+                apply_command: drawn.is_some().then(|| APPLY.to_owned()),
+                custom_known: drawn.as_ref().map(|drawn| drawn.custom_known),
+                manifest: drawn.map(|drawn| drawn.manifest),
             })
         })
 }
@@ -211,19 +215,37 @@ pub(crate) fn check() -> FunctionDef {
 }
 
 pub(crate) async fn probe(call: Call<Value>) -> Result<Before> {
+    let until = Instant::now() + PROOF;
     let given: ClusterEdit = connect::parsed(&call)?;
     let name = named(&given.name)?;
-    given.draft.granted()?;
+    let granted = given.draft.granted()?;
     let current = stored(call.db(), &given.id).await?;
     refuse_name(call.db(), &name, Some(&current.id)).await?;
     let seen = print(&current);
+    let redrawn = !holds(&current, &granted);
     if !given.draft.touches(&current)? {
-        return Ok(Before::Enrich(json!({ "seen": seen })));
+        if !(redrawn && current.own_account) {
+            return Ok(Before::Enrich(json!({ "seen": seen })));
+        }
+        let clusters = call.require::<dyn Clusters>()?;
+        let drawn = Drawn::read(clusters.as_ref(), call.db(), &current.id, &granted, until).await?;
+        return Ok(Before::Enrich(json!({ "seen": seen, "drawn": drawn })));
     }
     let cipher = call.require::<dyn SecretCipher>()?;
     let place = given.draft.place(&current, cipher.as_ref())?;
-    let proof = connect::prove(&call, place, given.draft.fields()).await?;
-    Ok(Before::Enrich(json!({ "seen": seen, "checked": proof })))
+    let own_account = place.own_account;
+    let (proof, client) = connect::prove(&call, place, given.draft.fields()).await?;
+    if !(redrawn && own_account) {
+        return Ok(Before::Enrich(json!({ "seen": seen, "checked": proof })));
+    }
+    let drawn = Drawn::asked(&client, &current.id, &granted, until).await;
+    Ok(Before::Enrich(
+        json!({ "seen": seen, "checked": proof, "drawn": drawn }),
+    ))
+}
+
+fn holds(row: &cluster::Model, granted: &Granted) -> bool {
+    Granted::stored(row).is_ok_and(|former| former == *granted)
 }
 
 async fn stored<C: ConnectionTrait>(db: &C, id: &str) -> Result<cluster::Model> {

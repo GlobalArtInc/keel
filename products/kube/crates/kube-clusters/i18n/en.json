@@ -287,6 +287,9 @@
         "rollout": "the new version does not start",
         "rollout.advice": "The former pods still run. Open the workload to see why"
       },
+      "rights": {
+        "custom_unknown": "The cluster did not list its own kinds, so this command leaves them out. Run it again later to see them"
+      },
       "scope": "Where",
       "scope.all": "In the whole cluster",
       "scope.named": "Only in some namespaces",

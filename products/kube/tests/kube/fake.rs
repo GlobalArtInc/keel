@@ -17,6 +17,12 @@ use rustls::server::WebPkiClientVerifier;
 use rustls::{RootCertStore, ServerConfig, ServerConnection, StreamOwned};
 
 pub(crate) const TOKEN: &str = "eyJhbGciOiJSUzI1NiJ9.c2VjcmV0LWtleQ.signature_of-the.key";
+pub(crate) const CHANGED: [(&str, &str); 4] = [
+    ("apps", "deployments"),
+    ("", "configmaps"),
+    ("", "services"),
+    ("networking.k8s.io", "ingresses"),
+];
 const HOLD: Duration = Duration::from_secs(60);
 
 pub(crate) struct Authority(CertifiedIssuer<'static, KeyPair>);
@@ -193,7 +199,9 @@ pub(crate) fn well(seen: &Seen) -> Answer {
     match seen.path.as_str() {
         "/version" => Answer::Json(200, json!({ "gitVersion": "v1.33.6" })),
         "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews" => {
-            let allowed = asked["resource"] == "deployments" && asked["namespace"] == "shop";
+            let allowed = CHANGED.iter().any(|(group, resource)| {
+                asked["group"] == *group && asked["resource"] == *resource
+            }) && asked["namespace"] == "shop";
             Answer::Json(201, json!({ "status": { "allowed": allowed } }))
         }
         "/api/v1/nodes" => list(json!([{ "metadata": { "name": "one" }, "status": {} }])),

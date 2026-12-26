@@ -7,6 +7,7 @@ mod lists;
 mod menu;
 mod migrations;
 mod poll;
+mod rights;
 mod support;
 mod workload;
 mod yaml;

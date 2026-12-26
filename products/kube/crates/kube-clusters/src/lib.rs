@@ -13,6 +13,7 @@ mod load;
 mod poll;
 mod probe;
 mod recheck;
+mod rights;
 mod snapshot;
 mod store;
 mod workload;
@@ -128,5 +129,6 @@ fn init(r: &mut Registrar) -> Result<()> {
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"));
     workload_log::register(r);
+    rights::register(r);
     Ok(())
 }
