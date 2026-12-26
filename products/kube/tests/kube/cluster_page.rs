@@ -3,7 +3,7 @@ use keel::sdk::chrono::{TimeDelta, Utc};
 use keel_testkit::{Harness, Who, tokio};
 
 use crate::fake::{Answer, Authority, Fake, REVIEWS, Seen, TOKEN, reviewed};
-use crate::reads::{except, reading};
+use crate::reads::{except, only, reading};
 use crate::support::{PRODUCTION, attach, data, execute, seeded};
 
 const OVERVIEW: &str = "kube.cluster.overview";
@@ -315,6 +315,44 @@ async fn the_warnings_of_the_system_are_among_the_last_events_without_a_choice()
             .collect();
         about.sort_unstable();
         assert_eq!(json!(about), expected);
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_event_about_a_namespace_left_out_is_not_among_the_last_ones() {
+    let fake = Fake::start(|seen| {
+        let told = |name: &str| {
+            json!({
+                "metadata": { "name": name, "namespace": "default" },
+                "involvedObject": { "kind": "Namespace", "name": name },
+                "type": "Warning", "reason": "Told", "count": 1, "lastTimestamp": LOST,
+            })
+        };
+        match seen.path.as_str() {
+            "/api/v1/events" | "/api/v1/namespaces/default/events" => {
+                Answer::Json(200, json!({ "items": [told("bank"), told("shop")] }))
+            }
+            _ => office(seen),
+        }
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+    for (reads, chosen, expected) in [
+        (Value::Null, "*", json!(["bank", "shop"])),
+        (except(&["bank"]), "*", json!(["shop"])),
+        (except(&["bank"]), "default", json!(["shop"])),
+        (only(&["default"]), "*", json!([])),
+    ] {
+        reading(&harness, &reads).await;
+        let page = page_of(&harness, chosen).await;
+        let events = page["events"].as_array().expect("the events");
+        let mut about: Vec<&str> = events
+            .iter()
+            .filter_map(|event| event["object"]["name"].as_str())
+            .collect();
+        about.sort_unstable();
+        assert_eq!(json!(about), expected, "{reads} {chosen}");
     }
     harness.finish().await;
 }

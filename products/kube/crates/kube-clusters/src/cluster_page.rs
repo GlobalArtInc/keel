@@ -799,7 +799,10 @@ async fn recent(sight: Sight<'_>) -> Vec<Result<Vec<Event>, Error>> {
                             .as_ref()
                             .is_none_or(|namespace| showing.shows(namespace.as_str()))
                     };
+                    let is_named = !event.is_about_a_namespace()
+                        || reading.keeps(Namespace::parse(&event.name).ok().as_ref());
                     is_shown
+                        && is_named
                         && is_open(
                             event.is_about_a_secret(),
                             namespace.as_ref(),

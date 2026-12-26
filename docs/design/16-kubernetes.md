@@ -550,12 +550,13 @@ The overviews of a cluster, of Flux and of autoscaling take `namespaces`, the sa
 read at all and how many there are. Without a choice the counts leave `kube-*` out, but the problems
 there are shown in full: the workloads with a problem, the events of the type `Warning`, the
 failures of Flux, the troubled autoscalers and the pending pods. Otherwise a fallen etcd or
-kube-apiserver would be seen nowhere. The other events of `kube-*` are left out. `failed` of the
-Flux page counts the failures by the rule of their list, so it can be more than the counts of the
-kinds together. With a choice the problems keep to it too, and `elsewhere` says how many more there
-are in the other namespaces Keel reads; the pending pods have an `elsewhere` of their own. A page
-that narrows says so on its cards, and a card without problems speaks only of the chosen namespaces
-while there are some elsewhere.
+kube-apiserver would be seen nowhere. The other events of `kube-*` are left out. An event about a
+namespace that is not read is not shown, as in the list of events. `failed` of the Flux page counts
+the failures by the rule of their list, so it can be more than the counts of the kinds together.
+With a choice the problems keep to it too, and `elsewhere` says how many more there are in the other
+namespaces Keel reads; the pending pods have an `elsewhere` of their own. A page that narrows says
+so on its cards, and a card without problems speaks only of the chosen namespaces while there are
+some elsewhere, but of what Keel saw last when the cluster does not answer.
 
 Nodes, their load, the number of pods on each of them, the certificate and the rights of Keel do
 not depend on the choice, and neither do the problems of nodes. The number of running pods does, so

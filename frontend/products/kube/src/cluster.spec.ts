@@ -157,6 +157,10 @@ describe('the page of a cluster', () => {
     const { text } = await render({ ...NARROWED, problems: [] });
 
     expect(text('.problems .none')).toBe('No problems in the chosen namespaces');
+    TestBed.resetTestingModule();
+
+    const silent = await render({ ...SILENT, problems: [], elsewhere: 2 });
+    expect(silent.text('.problems .none')).toBe('No problems in what Keel saw last');
   });
 
   it('shows the cluster, its problems and what Keel may do', async () => {

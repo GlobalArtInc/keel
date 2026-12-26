@@ -99,8 +99,8 @@ export class KubeProblemsComponent {
   private readonly dates = inject(KeelDates);
 
   protected readonly emptyText = computed(() => {
-    const usual = this.silent() ? KEYS.noProblemsSeen : KEYS.noProblems;
-    return noneText(this.elsewhere(), usual, (key) => this.i18n.t(key));
+    const t = (key: string) => this.i18n.t(key);
+    return this.silent() ? t(KEYS.noProblemsSeen) : noneText(this.elsewhere(), KEYS.noProblems, t);
   });
   protected readonly rows = computed<ProblemRow[]>(() =>
     this.problems().map((problem) => {
