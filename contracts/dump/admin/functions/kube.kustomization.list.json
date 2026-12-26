@@ -267,6 +267,7 @@
       "kube.workload.*",
       "kube.cluster.*"
     ],
+    "paging": "scroll",
     "detail": {
       "screen": "kube.object.get",
       "params": {

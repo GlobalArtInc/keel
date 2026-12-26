@@ -281,6 +281,7 @@
       "kube.release.*",
       "kube.cluster.*"
     ],
+    "paging": "scroll",
     "detail": {
       "screen": "kube.chart.get",
       "params": {
