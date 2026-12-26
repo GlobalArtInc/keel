@@ -146,6 +146,18 @@ async fn known(client: &Client) {
     assert_eq!(backup.versions, ["v1"]);
     let custom = CustomKind::new("example.com", "backups").unwrap();
     assert_eq!(account::custom(&found).kinds, [custom]);
+
+    let Discovery::Known(whole) = client.whole_discovery().await.unwrap() else {
+        panic!("the cluster did not list its built-in kinds");
+    };
+    let (core, groups): (Vec<_>, Vec<_>) = whole
+        .resources
+        .into_iter()
+        .partition(|served| served.group.is_empty());
+    assert_eq!(groups, found.resources);
+    for entry in KINDS.iter().filter(|entry| entry.group.is_empty()) {
+        assert!(core.iter().any(|served| served.plural == entry.plural));
+    }
 }
 
 async fn settled(client: &Client) {

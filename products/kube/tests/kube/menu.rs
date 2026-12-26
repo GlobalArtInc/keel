@@ -58,6 +58,43 @@ async fn a_cluster_without_the_right_to_secrets_has_no_releases_in_its_menu() {
 }
 
 #[tokio::test]
+async fn what_a_cluster_does_not_have_is_not_in_its_menu_and_the_unknown_is() {
+    let harness = seeded().await;
+    let ingresses = json!("kube/resources/network/ingresses");
+    execute(
+        &harness,
+        "UPDATE kube_cluster SET kinds = '[\"config_map\", \"pod\", \"service\"]'",
+    )
+    .await;
+    execute(
+        &harness,
+        &format!("UPDATE kube_cluster SET secrets = true WHERE id = '{PRODUCTION}'"),
+    )
+    .await;
+
+    let known = choices(&harness).await;
+    for (choice, has_releases) in [(&known[0], true), (&known[1], false)] {
+        let absent = choice["absent"].as_array().expect("the hidden paths");
+        assert!(absent.contains(&ingresses), "{absent:?}");
+        assert_eq!(!absent.contains(&json!(RELEASES)), has_releases);
+        for shown in [
+            "kube/resources/workloads",
+            "kube/resources/workloads/pods",
+            "kube/resources/network",
+            "kube/resources/network/services",
+        ] {
+            assert!(!absent.contains(&json!(shown)), "{absent:?}");
+        }
+    }
+
+    execute(&harness, "UPDATE kube_cluster SET kinds = NULL").await;
+    let unknown = choices(&harness).await;
+    assert_eq!(unknown[0]["absent"], Value::Null);
+    assert_eq!(unknown[1]["absent"], json!([RELEASES]));
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn the_lists_keep_to_the_chosen_cluster_and_a_crooked_one_holds_nothing() {
     let harness = seeded().await;
     let chosen = |cluster: Value| json!({ "scope": { "cluster": cluster } });

@@ -17,7 +17,7 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 
-use crate::support::{PRODUCTION, boot, data, execute, sealed_token};
+use crate::support::{PRODUCTION, boot, data, execute, kinds, sealed_token};
 
 const CLUSTERS: &str = "kube.cluster.poll";
 const RELEASES: &str = "kube.release.poll";
@@ -41,6 +41,7 @@ const HISTORY: &str = "SELECT concat_ws('|', count(*), bool_and(cpu_samples > 1)
     FROM kube_cluster_load";
 const KEPT: &str = "SELECT at::text FROM kube_cluster_load ORDER BY at";
 const EVENTS: &str = "SELECT type FROM keel_outbox WHERE type LIKE 'kube.%' ORDER BY type";
+const ANNOUNCED: &str = "SELECT count(*)::text FROM keel_outbox WHERE type = 'kube.cluster.polled'";
 const AUDITED: &str = "SELECT function FROM audit_call WHERE module = 'kube' ORDER BY at, id";
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -58,6 +59,10 @@ enum Mood {
     ShopRefused,
     Crowded,
     NoReleases,
+    Named,
+    NamedMore,
+    NamedWithoutPods,
+    NamedLate,
 }
 
 enum Answer {
@@ -167,6 +172,11 @@ fn serve(
             thread::sleep(Duration::from_millis(10));
         }
     }
+    if mood == Mood::NamedLate && path == "/apis" {
+        while !gate.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
     match answer(&path, mood) {
         Answer::Json(status, body) => {
             let body = body.to_string();
@@ -205,6 +215,14 @@ fn answer(path: &str, mood: Mood) -> Answer {
         (Mood::NoPods, "/api/v1/namespaces/shop/pods") => return refused(500),
         (Mood::ShopRefused, "/apis/apps/v1/namespaces/shop/deployments") => return refused(403),
         (Mood::NoReleases, "/api/v1/secrets") => return refused(500),
+        (Mood::Named | Mood::NamedMore | Mood::NamedLate, "/api") => {
+            return summary("", &["pods", "services"]);
+        }
+        (Mood::NamedWithoutPods, "/api") => return summary("", &["services"]),
+        (Mood::Named | Mood::NamedWithoutPods | Mood::NamedLate, "/apis") => {
+            return summary("apps", &["deployments"]);
+        }
+        (Mood::NamedMore, "/apis") => return summary("networking.k8s.io", &["ingresses"]),
         _ => {}
     }
     match path {
@@ -258,6 +276,28 @@ fn answer(path: &str, mood: Mood) -> Answer {
         ])),
         _ => Answer::Json(404, json!({ "message": "not found" })),
     }
+}
+
+fn summary(group: &str, plurals: &[&str]) -> Answer {
+    let resources: Vec<Value> = plurals
+        .iter()
+        .map(|plural| {
+            json!({
+                "resource": plural,
+                "responseKind": { "kind": "Any" },
+                "scope": "Namespaced",
+                "verbs": ["get", "list"],
+            })
+        })
+        .collect();
+    let versions = json!([{ "version": "v1", "freshness": "Current", "resources": resources }]);
+    Answer::Json(
+        200,
+        json!({
+            "kind": "APIGroupDiscoveryList",
+            "items": [{ "metadata": { "name": group }, "versions": versions }],
+        }),
+    )
 }
 
 fn node(name: &str, ready: &str) -> Value {
@@ -452,6 +492,81 @@ async fn a_poll_fills_the_cluster_its_workloads_and_releases_and_announces_only_
             "kube.workload.polled",
         ]
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_kinds_are_asked_for_every_ten_minutes_and_only_a_new_set_is_announced() {
+    let (harness, fake) = connected("new").await;
+    fake.becomes(Mood::Named);
+    filled(&harness).await;
+    let first = [r#"["deployment", "pod", "service"]"#];
+    assert_eq!(kinds(&harness).await, first);
+    assert_eq!(rows(&harness, ANNOUNCED).await, ["1"]);
+
+    polled_again(&harness).await;
+    assert_eq!(fake.asked("/apis"), 1);
+
+    for (mood, asked) in [
+        (Mood::Named, 2),
+        (Mood::NamedWithoutPods, 3),
+        (Mood::Well, 4),
+    ] {
+        fake.becomes(mood);
+        harness.clock().advance(TimeDelta::minutes(10));
+        polled_again(&harness).await;
+        polled_again(&harness).await;
+        assert_eq!(fake.asked("/api"), asked);
+        assert_eq!(kinds(&harness).await, first);
+        assert_eq!(rows(&harness, STATE).await, ["connected"]);
+        assert_eq!(rows(&harness, ANNOUNCED).await, ["1"]);
+    }
+
+    fake.becomes(Mood::NamedMore);
+    execute(
+        &harness,
+        "UPDATE kube_cluster SET authority = authority || E'\\n'",
+    )
+    .await;
+    polled_again(&harness).await;
+    assert_eq!(kinds(&harness).await, [r#"["ingress", "pod", "service"]"#]);
+    assert_eq!(rows(&harness, ANNOUNCED).await, ["2"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_kinds_of_a_cluster_that_moved_or_left_meanwhile_are_not_written() {
+    let (harness, fake) = connected("connected").await;
+    fake.becomes(Mood::NamedLate);
+    for (asked, change) in [
+        (
+            1,
+            "UPDATE kube_cluster SET server = replace(server, '127.0.0.1', 'localhost')",
+        ),
+        (2, "DELETE FROM kube_cluster"),
+    ] {
+        execute(
+            &harness,
+            "UPDATE kube_cluster SET server = replace(server, 'localhost', '127.0.0.1')",
+        )
+        .await;
+        fake.lets_through(false);
+        run(&harness, CLUSTERS).await;
+        eventually("the kinds are asked for", async || {
+            fake.asked("/apis") == asked
+        })
+        .await;
+        execute(&harness, change).await;
+        fake.lets_through(true);
+        tokio::time::sleep(PAUSE).await;
+        let written = kinds(&harness).await;
+        assert!(written.iter().all(|kinds| kinds == "-"), "{change}");
+        assert_eq!(
+            rows(&harness, EVENTS).await,
+            Vec::<String>::new(),
+            "{change}"
+        );
+    }
     harness.finish().await;
 }
 

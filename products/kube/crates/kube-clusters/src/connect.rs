@@ -441,6 +441,7 @@ pub(crate) fn access() -> FunctionDef {
                 row.state = Set(CONNECTED.to_owned());
                 row.error = Set(None);
                 row.version = Set(Some(proof.version.clone()));
+                row.kinds = Set(None);
                 row.seen_at = Set(Some(now));
             }
             let row = row.update(tx).await?;
