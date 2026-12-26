@@ -70,6 +70,9 @@
           "$ref": "#/$defs/KubeFluxLatest"
         }
       },
+      "appliedUnknown": {
+        "type": "boolean"
+      },
       "denied": {
         "type": "array",
         "items": {
@@ -89,6 +92,7 @@
       "failures",
       "suspended",
       "latest",
+      "appliedUnknown",
       "denied",
       "unread"
     ],
