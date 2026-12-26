@@ -132,8 +132,10 @@ Between process start and the first served request the kernel runs these steps, 
    or a menu group names is in the embedded icon set of `contracts/icons.json`, that a view's
    permission is registered and its menu node carries a label of its own and a declared group,
    that no bundle ships an asset id twice, and that no `ConfigTemplate` id is contributed twice
-   across the loaded set. Menu groups are ordered by product in composition order, then by
-   `order` within a bundle, with the platform groups last, in the order `access`, `monitor`, `system`. A menu section is checked too: it is declared exactly once, its path is `group/section`, or `group/section/branch` for a branch, under an existing group, its icon is in the embedded set, its label exists at least for `en`, and a node of three segments `group/section/item` names a declared section, one of four, `group/section/branch/item`, a declared branch; a node path has no empty segment and no more than four segments, and no node takes the path of a section or a branch. The section above a branch has `own_menu()`, and a branch has neither `own_menu()` nor a switcher. A switcher stands on a section with `own_menu()`, its choices come from a registered `options` function, its `all`, `edit` and `create` are registered functions, at least one entry of the section, in a branch or not, takes its parameter and, when it has `.narrow`, at least one takes the parameter of that, and its labels exist at least for `en`. Every problem is collected and reported
+   across the loaded set. Menu groups are ordered by their `order` across all enabled bundles, whatever
+   the composition; equal ones stand by product in composition order, then as declared. The first-party
+   groups take `panel` 10, `dns` 20, `containers` 30, `kube` 40 and `demo` 90, and the platform groups
+   come last, in the order `access`, `monitor`, `system`. A menu section is checked too: it is declared exactly once, its path is `group/section`, or `group/section/branch` for a branch, under an existing group, its icon is in the embedded set, its label exists at least for `en`, and a node of three segments `group/section/item` names a declared section, one of four, `group/section/branch/item`, a declared branch; a node path has no empty segment and no more than four segments, and no node takes the path of a section or a branch. The section above a branch has `own_menu()`, and a branch has neither `own_menu()` nor a switcher. A switcher stands on a section with `own_menu()`, its choices come from a registered `options` function, its `all`, `edit` and `create` are registered functions, at least one entry of the section, in a branch or not, takes its parameter and, when it has `.narrow`, at least one takes the parameter of that, and its labels exist at least for `en`. Every problem is collected and reported
    in one error, which fails the boot when it comes from a compiled module.
 7. `attach(ctx)` and `start(ctx)`: in graph order each module's attach hook runs before its start
    hook. An attach hook only records what its module needs later (its configuration section, the
@@ -196,18 +198,28 @@ Everything a module adds to the installation goes through `Registrar` inside `in
 - Migrations, through `ModuleDef.migrations`.
 - Menu nodes, `r.menu(MenuNode::new("dns/zones", "dns.zone.list").icon("globe").order(10))`; the
   first path segment names a menu group declared by a bundle or one of the platform groups
-  `access`, `monitor` and `system`. `.level(Level::Reseller)` hides the node from the menu of a
+  `access`, `monitor` and `system`. `monitor` is read as Server and gathers in one flat list, without
+  sections, what an administrator watches on the machine: `monitor/problems`, `monitor/services`,
+  `monitor/health`, a line, `monitor/tasks`, `monitor/schedule`, a line, `monitor/audit`,
+  `monitor/server-log`, `monitor/config`. A product puts a screen about the server there rather than
+  into its own group, as the hosting modules do with `monitor/services` and `monitor/config`. `access`
+  and `system` together are Settings. `.level(Level::Reseller)` hides the node from the menu of a
   lower level and changes nothing about who may call its function. A node of three segments,
-  `system/settings/webhooks`, is a tab of the menu section `system/settings` declared with
+  `system/settings/webhooks`, belongs to the menu section `system/settings` declared with
   `r.section(MenuSection::new("system/settings", "keel.menu.settings", "sliders-horizontal").order(10))`;
-  the shell shows a section as one sidebar item and its nodes as the tabs of one screen. The label
-  key of a section and the labels of its switcher carry the declaring module's prefix. The `order` of
-  a node or a section travels in `/boot` and the shell sorts the main block of the sidebar by it across the
-  products ([08-frontend.md](08-frontend.md)), so the orders of one installation's products share one
-  scale: the sections of `panel` take 10 to 80 and the `dns/zones` section 45.
-- The menu of a product, `MenuSection::own_menu()`: the section stays one item of the general menu,
-  and opening it replaces the left menu with its children instead of drawing tabs. Only such a
-  section has branches and a switcher:
+  the shell shows a section without `own_menu()` as a branch of the menu of its area, its nodes the
+  entries of the branch, which share one workspace tab. A section without `own_menu()` of which the
+  caller may see a single node is served as that node, with the label, icon and path of the node and
+  the `order` of the section, so a customer whose `system/settings` holds only Webhooks finds
+  Webhooks in the menu. The label key of a section and the labels of its switcher carry the
+  declaring module's prefix. The `order` of a node or a section travels in `/boot` and places it
+  among the items of its menu group; across the products it is the `order` of the groups that places
+  the areas of the menu ([08-frontend.md](08-frontend.md)).
+- The menu of a product, `MenuSection::own_menu()`: the section is an area of the menu of its own
+  ([08-frontend.md](08-frontend.md)) that lists its children, and it stands where its menu group
+  does. Its label is the name under its icon in the strip of areas, 78 px wide, so it is short, 10
+  or 11 letters at most; the label of a menu group, which names the area of the plain items of the
+  group, keeps to the same length. Only such a section has branches of its own and a switcher:
 
   ```rust
   r.section(MenuSection::new("dock/yard", "dock.menu.title", "boxes").order(10)
@@ -1215,7 +1227,7 @@ function attribute ([06-host.md](06-host.md)).
 - `audit.list`, owned by `account_id` under `audit.read` for user and reseller, sorted by `at`
   descending and filterable on function, principal, status, request id and `at` under the
   day-boundary rule ([10-contracts.md](10-contracts.md)), and `audit.get`; the menu node
-  `monitor/logs/audit`. A guest's failed login lands in the root account and is therefore visible to
+  `monitor/audit`. A guest's failed login lands in the root account and is therefore visible to
   admins alone.
 - Home card "Sign-ins": `audit.list` filtered on `function` being `auth.login`,
   `auth.provider.finish` or `auth.passkey.verify`, for admins only, for the same reason: a login is recorded under the guest and the root account, so no user or reseller
@@ -1240,7 +1252,7 @@ function attribute ([06-host.md](06-host.md)).
   error is stored as U+FFFD, as it is in the error of a `cron_run`, so a job or a run always ends.
 - Functions: `task.list`, owned under `task.read`, `task.get` with the prop list, the progress,
   the log tail and the checkpoint, `task.cancel` under `task.manage`, and `task.download`, the
-  `download` function that serves a job's stored file to its owner; the menu node `monitor/tasks/queue`.
+  `download` function that serves a job's stored file to its owner; the menu node `monitor/tasks`.
 - `ui.result = task` opens the progress modal in the frontend; progress travels as the
   `task.progress` SSE event ([08-frontend.md](08-frontend.md)), a `TaskProgress` frame the
   worker publishes on `LiveEvents` for every report and state change.
@@ -1260,7 +1272,7 @@ function attribute ([06-host.md](06-host.md)).
   object from job id to schedule at admin level, changes a job's schedule without a build.
   Functions, all admin-level and unowned: `cron.job.list` over the contributions joined with
   their last run, `cron.job.run { id }` starting a job now, `cron.run.list`; the menu node
-  `monitor/tasks/cron`. `cron.job.list` leaves out a job whose id belongs to a component that is
+  `monitor/schedule`. `cron.job.list` leaves out a job whose id belongs to a component that is
   off, while the scheduler goes on running it; a job that has to rest while its component is off asks
   `Components::paused` itself ([Components](#components)). Since M6 the module contributes its own job `cron.idempotency.prune`, hourly at
   minute 25, which calls the kernel's internal `keel.idempotency.prune` as the owner, since the
@@ -2350,7 +2362,7 @@ pub static MANIFEST: ProductManifest = ProductManifest {
     api: keel::types::DESCRIPTOR_VERSION,
     brand: Brand { logo: "product.dns.logo", hue: 264, chroma: 0.12 },
     modules: &[&keel_host::MODULE, &dns_zones::MODULE, &dns_records::MODULE, &dns_templates::MODULE],
-    menu: &[MenuGroup { id: "dns", label: "menu.dns", icon: "globe", order: 10 }],
+    menu: &[MenuGroup { id: "dns", label: "menu.dns", icon: "network", order: 20 }],
     levels: LevelLabels { labels: &[], disabled: &[] },
     account_kinds: &["user"],
     i18n: &[("en", include_str!("../i18n/en.json")), ("ru", include_str!("../i18n/ru.json"))],

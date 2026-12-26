@@ -132,13 +132,11 @@ export {
   ACTING_AS_KEY,
   ACTING_EXIT_KEY,
   KeelLayoutComponent,
-  MENU_KEY,
   SIDEBAR_STORAGE_KEY,
   plainClick,
 } from './layout/layout.component';
 export {
   ACCESS_GROUP,
-  MAIN_GROUP,
   MONITOR_GROUP,
   PLATFORM_LEVEL_PREFIX,
   PRODUCT_PREFIX,
@@ -149,9 +147,8 @@ export {
   menuEntries,
   platformGroups,
   productGroups,
-  sidebarOf,
 } from './layout/sidebar';
-export type { BrandView, MenuEntry, SidebarGroup, Translate } from './layout/sidebar';
+export type { BrandView, MenuEntry, Translate } from './layout/sidebar';
 export { BASE_CHROMA, applyBrand, chromaScale } from './layout/theme';
 export {
   ACT_AS_ENTRY,

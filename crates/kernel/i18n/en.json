@@ -475,11 +475,9 @@
     "menu": {
       "access": "Access",
       "install": "Installation",
-      "logs": "Logs",
       "principals": "Users",
       "server_log": "Server log",
-      "settings": "Settings",
-      "tasks": "Tasks",
+      "settings": "General",
       "users": "Users"
     },
     "name": "Name",
@@ -644,6 +642,11 @@
         "banner": "You are acting as {login}",
         "exit": "Return to your own session"
       },
+      "areas": {
+        "account": "Account",
+        "label": "Sections",
+        "problems": "Open problems: {count}"
+      },
       "boot_failed": "The installation did not answer; reload the page",
       "callback": {
         "back": "Back to sign in",
@@ -711,7 +714,7 @@
       },
       "logout": "Log out",
       "menu": {
-        "all": "All sections",
+        "found": "Search results",
         "narrow_all": "All, system too",
         "narrow_chosen": "{count} chosen",
         "narrow_chosen_of": "{count} of {total} chosen",
@@ -960,8 +963,8 @@
   },
   "menu": {
     "access": "Access",
-    "monitor": "Monitoring",
-    "system": "System"
+    "monitor": "Server",
+    "system": "Settings"
   },
   "phx": {
     "add": "Add",

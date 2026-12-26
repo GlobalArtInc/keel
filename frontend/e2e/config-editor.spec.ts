@@ -1,5 +1,6 @@
 import { E2E_SCRIPT, expect, keelTest } from '@globalart/keel/testing/playwright';
 import type { Locator, Page } from '@playwright/test';
+import { areaLink, menuItem, openArea } from './system-menu';
 
 const TAG = '@panel';
 const SITE_VARIABLE = 'KEEL_E2E_SITE';
@@ -37,11 +38,8 @@ keelTest.describe('the configuration editor', { tag: TAG }, () => {
       const domain = variable(SITE_VARIABLE);
       const directive = variable(DIRECTIVE_VARIABLE);
       await keel.asAdmin();
-      await page.locator('phx-sidebar').getByRole('link', { name: 'Server', exact: true }).click();
-      await page
-        .locator('phx-tab-group.section-tabs')
-        .getByRole('tab', { name: 'Site configuration', exact: true })
-        .click();
+      await openArea(areaLink(page, 'monitor'));
+      await menuItem(page, 'hosting.site.config-editor').click();
       await expect(page).toHaveURL(/\/f\/hosting\.site\.config-editor$/);
       await view(page).locator('phx-select').getByRole('combobox').click();
       await page.getByRole('option', { name: domain, exact: true }).click();

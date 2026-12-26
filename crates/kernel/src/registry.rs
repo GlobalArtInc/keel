@@ -42,6 +42,7 @@ pub struct Group {
     pub id: String,
     pub label: String,
     pub icon: String,
+    pub order: i32,
     pub product: Option<String>,
 }
 

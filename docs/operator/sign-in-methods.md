@@ -185,4 +185,4 @@ Then check the mail address, since reset links go there (`auth.address.set princ
 value=<address>`), remove a second factor somebody else set up (`auth.totp.disable
 principal=<id>`), and secure the account at the provider. If the provider itself is in doubt, turn
 the method off; after an administrator's login, look over the methods too. Sign-ins are listed in
-the audit trail under Monitoring.
+the audit log under Server.

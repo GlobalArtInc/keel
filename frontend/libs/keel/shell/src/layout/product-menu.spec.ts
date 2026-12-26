@@ -1,15 +1,13 @@
-import type { BootMenuGroup, BootMenuItem, BootSwitcher } from '@globalart/keel/meta';
+import type { BootMenuItem, BootSwitcher } from '@globalart/keel/meta';
 import {
   destinationOf,
   firstKnown,
-  highlightedFunc,
   parseMemory,
   pickValue,
   productEntries,
   rememberedNarrow,
   rememberedValue,
   settledValue,
-  shownSection,
   splitAtDividers,
   switcherLinks,
   withNarrow,
@@ -17,7 +15,7 @@ import {
   type ChoiceList,
   type Scope,
 } from './product-menu';
-import { itemLeaves, leavesOf, sectionOf } from './sidebar';
+import { itemLeaves, leavesOf } from './sidebar';
 
 function node(path: string, func: string, extra: Partial<BootMenuItem> = {}): BootMenuItem {
   return { path, func, label: `${func}.title`, ...extra };
@@ -36,17 +34,6 @@ const SECTION: BootMenuItem = node('kube/resources', 'kube.node.list', {
     node('kube/resources/registries', 'kube.registry.list', { divided: true }),
   ],
 });
-
-const MENU: BootMenuGroup[] = [
-  { id: 'kube', product: 'kube', label: 'menu.kube', icon: 'ship-wheel', items: [SECTION] },
-  {
-    id: 'hosting',
-    product: 'panel',
-    label: 'menu.hosting',
-    icon: 'server',
-    items: [node('hosting/sites', 'hosting.site.list')],
-  },
-];
 
 const LIST: ChoiceList = {
   choices: [
@@ -69,33 +56,7 @@ function entries(absent: string[] = [], scope: Scope | null = SCOPE) {
   return productEntries(SECTION.children ?? [], label, absent, scope);
 }
 
-describe('which menu is shown', () => {
-  it('the section of the active function', () => {
-    expect(shownSection(MENU, ['kube.pod.list'])).toBe(SECTION);
-    expect(sectionOf(MENU, 'kube.pod.list')).toBe(SECTION);
-  });
-
-  it('else the section of the nearest earlier tab of the block', () => {
-    expect(shownSection(MENU, ['hosting.site.list', 'kube.pod.list'])).toBe(SECTION);
-  });
-
-  it('else the section of the product the function name starts with', () => {
-    expect(shownSection(MENU, ['kube.cluster.create'])).toBe(SECTION);
-  });
-
-  it('else the general menu', () => {
-    expect(shownSection(MENU, ['hosting.site.list'])).toBeNull();
-    expect(shownSection(MENU, [])).toBeNull();
-  });
-});
-
 describe('the entries of a product menu', () => {
-  it('highlights the active function, else the nearest earlier tab of the block', () => {
-    expect(highlightedFunc(SECTION, ['kube.node.list', 'kube.pod.list'])).toBe('kube.node.list');
-    expect(highlightedFunc(SECTION, ['kube.pod.get', 'kube.pod.list'])).toBe('kube.pod.list');
-    expect(highlightedFunc(SECTION, ['kube.cluster.create'])).toBeNull();
-  });
-
   it('leave out what the choice does not have, and a branch that is left empty', () => {
     const paths = (absent: string[]) =>
       entries(absent)

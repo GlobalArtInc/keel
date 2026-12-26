@@ -31,13 +31,10 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::reload())
         .function(software::get(software))
         .menu(
-            MenuNode::new("panel/server/services", functions::LIST)
+            MenuNode::new("monitor/services", functions::LIST)
                 .icon("activity")
-                .order(10)
+                .order(20)
                 .badge(watch::DOWN),
-        )
-        .section(
-            MenuSection::new("panel/server", "hosting.service.menu.server", "server").order(80),
         )
         .contribute(
             DashboardWidget::props(software::SOFTWARE)

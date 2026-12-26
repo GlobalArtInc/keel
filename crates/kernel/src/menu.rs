@@ -17,13 +17,13 @@ pub(crate) const PLATFORM_GROUPS: [MenuGroup; 3] = [
     MenuGroup {
         id: "monitor",
         label: "menu.monitor",
-        icon: "activity",
+        icon: "server",
         order: i32::MAX - 1,
     },
     MenuGroup {
         id: "system",
         label: "menu.system",
-        icon: "settings",
+        icon: "sliders-horizontal",
         order: i32::MAX,
     },
 ];
@@ -168,7 +168,14 @@ impl Menu<'_> {
             .switcher_value()
             .and_then(|switcher| self.switcher(switcher));
         let params = switcher.as_ref().map_or(params, Params::of);
-        let children = self.items(params, |path| parent_of(path) == Some(section.path()));
+        let mut children = self.items(params, |path| parent_of(path) == Some(section.path()));
+        let gathers = section.has_own_menu() || depth_of(section.path()) != SECTION_DEPTH;
+        if !gathers && children.len() == 1 {
+            return children.pop().map(|only| BootMenuItem {
+                order: section.order_value(),
+                ..only
+            });
+        }
         let first = children.first()?;
         Some(BootMenuItem {
             path: section.path().to_owned(),
@@ -366,7 +373,7 @@ mod tests {
             [
                 "system/plain",
                 "system/board",
-                "system/closed",
+                "system/closed/only",
                 "system/leveled",
                 "system/last"
             ]
@@ -404,14 +411,50 @@ mod tests {
             ["system/board/first", "system/board/late"]
         );
         let user = shown(Level::User);
-        assert_eq!(tabs(&user[1]), ["system/board/late"]);
+        let paths: Vec<&str> = user.iter().map(|item| item.path.as_str()).collect();
+        assert_eq!(paths, ["system/plain", "system/board/late", "system/last"]);
         assert_eq!(user[1].func, "board.late");
+    }
+
+    #[test]
+    fn a_section_with_one_admitted_tab_is_that_tab_at_the_order_of_the_section() {
+        let user = shown(Level::User);
+        let late = &user[1];
+        assert_eq!(late.path, "system/board/late");
+        assert_eq!(late.label, "board.late");
+        assert_eq!(late.order, 5);
+        assert!(late.children.is_empty());
+    }
+
+    fn alone_init(r: &mut Registrar) -> Result<()> {
+        r.function(reading("alone.only", Level::User))
+            .section(MenuSection::new("system/alone", "alone.menu.alone", "users").own_menu())
+            .menu(MenuNode::new("system/alone/only", "alone.only").label("alone.only"))
+            .i18n(
+                "en",
+                r#"{ "alone": { "only": "Only", "menu": { "alone": "Alone" } } }"#,
+            );
+        Ok(())
+    }
+
+    module!(ALONE, "alone", [], alone_init);
+
+    #[test]
+    fn a_section_with_a_menu_of_its_own_stays_a_section_with_one_entry() {
+        let items = served(&ALONE, Level::User);
+        let section = items.iter().find(|item| item.path == "system/alone");
+        let section = section.expect("the section is served");
+        assert!(section.own_menu);
+        assert_eq!(tabs(section), ["system/alone/only"]);
     }
 
     #[test]
     fn a_section_without_an_admitted_tab_is_left_out() {
         let user = shown(Level::User);
-        assert!(user.iter().all(|item| item.path != "system/closed"));
+        assert!(
+            user.iter()
+                .all(|item| !item.path.starts_with("system/closed"))
+        );
     }
 
     #[derive(Deserialize, Serialize, JsonSchema)]

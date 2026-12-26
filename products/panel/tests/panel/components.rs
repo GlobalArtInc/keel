@@ -428,11 +428,14 @@ async fn with_web_mail_and_files_off_an_administrator_keeps_databases_dns_users_
         .iter()
         .find(|group| group["id"] == "panel")
         .expect("the panel group");
-    assert_eq!(
-        listed(&group["items"], "path"),
-        ["panel/db", "panel/users", "panel/server"]
-    );
-    assert_eq!(others(&after), others(&before));
+    assert_eq!(listed(&group["items"], "path"), ["panel/db", "panel/users"]);
+    let mut kept = others(&before);
+    for group in &mut kept {
+        let items = group["items"].as_array_mut().expect("items");
+        items.retain(|item| item["path"] != "monitor/config");
+    }
+    assert_ne!(kept, others(&before));
+    assert_eq!(others(&after), kept);
     assert!(listed(&before["shortcuts"], "screen").contains(&SITE_CREATE.to_owned()));
     assert!(!listed(&after["shortcuts"], "screen").contains(&SITE_CREATE.to_owned()));
     let sites = "hosting.site.widget".to_owned();
@@ -648,7 +651,7 @@ async fn the_web_server_stops_with_ftp_and_php_and_its_dialog_counts_what_that_c
                 "Certificates are not renewed until it is on again",
                 "2 FTP accounts can no longer sign in, they need Web server",
                 "1 backup schedule is paused, it needs Web server",
-                "Sites, FTP accounts, Backups and Site configuration leave the menu for everyone",
+                "Sites, FTP accounts, Backups and Config files leave the menu for everyone",
                 "Problems about them are no longer reported",
             ],
         })
