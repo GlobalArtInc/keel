@@ -58,6 +58,7 @@ function objectPage(
     events: [],
     denied: [],
     unread: [],
+    leftOut: [],
     actions: { yaml: OPEN, edit: OPEN, delete: OPEN, logs: closed(KIND_REASON) },
     ...change,
   };
@@ -273,6 +274,12 @@ export const BARE_NODE = wholePage('node', 'Node', 'eu-9', {
   ],
 });
 
+export const NODE_EVENTS_LEFT_OUT: ObjectPage = {
+  ...NODE,
+  leftOut: ['events'],
+  facts: [...NODE.facts, fact('kube.object.fact.events_left_out', 'default')],
+};
+
 export const NAMESPACE = wholePage('namespace', 'Namespace', 'shop', {
   facts: [
     fact('kube.namespace.fact.status', 'Active'),
@@ -343,6 +350,18 @@ export const OUTSIDE = refused(
   'outside',
   'Keel does not see this',
   'Keel is connected to this cluster with chosen namespaces, and this lies outside them',
+);
+
+export const LEFT_OUT = refused(
+  'left_out',
+  'Keel does not read this namespace',
+  'Keel is set not to read this namespace. The settings of the cluster say what it reads',
+);
+
+export const NOTHING_READ = refused(
+  'nothing_read',
+  'None of these namespaces can be read',
+  'Keel is set to read only namespaces its account is not given. Choose others in the settings of the cluster',
 );
 
 export const SECRETS_OFF = refused(

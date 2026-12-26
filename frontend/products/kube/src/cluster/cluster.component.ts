@@ -68,7 +68,7 @@ import {
   type Missing,
 } from './cluster';
 import { KubeFactsComponent } from './facts.component';
-import { address, eventLine, lack, missing, statusOf } from './format';
+import { address, eventLine, lack, missing, readsText, statusOf } from './format';
 import { KubeLoadComponent } from './load.component';
 import { KubeNodesComponent } from './nodes.component';
 import { KubeProblemsComponent } from './problems.component';
@@ -193,6 +193,17 @@ type Acting = 'recheck' | 'disconnect';
         }
         @if (failed(); as error) {
           <phx-banner class="failed" status="danger" role="alert">{{ describe(error) }}</phx-banner>
+        }
+
+        @if (reads(); as line) {
+          <p class="note reads">
+            <span>{{ line }}</span>
+            @if (editable()) {
+              <button type="button" class="link change-reads" (click)="edit()">
+                {{ t(keys.changeReads) }}
+              </button>
+            }
+          </p>
         }
 
         <div class="board">
@@ -329,6 +340,12 @@ type Acting = 'recheck' | 'disconnect';
     .link:focus-visible {
       outline: var(--phx-focus-ring);
     }
+    .reads {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 12px;
+      font: var(--phx-text-14);
+    }
     .buttons.tight {
       display: none;
     }
@@ -414,6 +431,10 @@ export class KubeClusterComponent {
     }
     const at = address(page.server);
     return page.version ? `Kubernetes ${page.version} · ${at}` : at;
+  });
+  protected readonly reads = computed(() => {
+    const page = this.page();
+    return page === null ? null : readsText(page, this.translate);
   });
   protected readonly trouble = computed(() => {
     const page = this.page();

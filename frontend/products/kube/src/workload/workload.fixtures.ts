@@ -159,6 +159,22 @@ export const MANAGED: WorkloadPage = {
   },
 };
 
+export const MANAGER_LEFT_OUT: WorkloadPage = {
+  ...MANAGED,
+  manager: {
+    ...MANAGED.manager!,
+    address: null,
+    path: null,
+    reference: null,
+    revision: null,
+    ready: null,
+    intervalSeconds: null,
+    checkedAt: null,
+    nextCheckAt: null,
+  },
+  managerReason: 'kube.object.refusal.left_out.text',
+};
+
 export const SILENT: WorkloadPage = {
   ...HEALTHY,
   live: false,

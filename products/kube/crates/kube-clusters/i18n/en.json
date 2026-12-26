@@ -1239,6 +1239,10 @@
         "init": "Runs before the others",
         "keys": "Keys",
         "labels": "Labels",
+        "leftOut": {
+          "events": "Events of this object are kept in the namespace default, and Keel does not read it",
+          "nodeEvents": "Events of nodes are kept in the namespace default, and Keel does not read it"
+        },
         "notReady": "Not ready",
         "openCluster": "Open the cluster",
         "ports": "Ports",
@@ -1349,6 +1353,12 @@
       },
       "problemsCount": "{count} problems",
       "problemsOne": "1 problem",
+      "reads": {
+        "change": "Change",
+        "count": "Reads {read} namespaces",
+        "of": "Reads {read} of {total} namespaces",
+        "one": "Reads 1 namespace"
+      },
       "recheck": "Check again",
       "refresh": "Refresh",
       "showing": {

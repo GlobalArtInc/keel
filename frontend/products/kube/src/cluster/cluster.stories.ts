@@ -20,6 +20,7 @@ import {
   FUNCTIONS,
   HEALTHY,
   LEFTOVER,
+  LEFT_OUT_NAMESPACES,
   LOAD,
   NARROWED,
   NO_METRICS,
@@ -27,6 +28,7 @@ import {
   REFUSED_FILE,
   SILENT,
   UNCHECKED,
+  UNCOUNTED_NAMESPACES,
   UNREAD,
   WAITING,
 } from './cluster.fixtures';
@@ -73,6 +75,10 @@ export const Full: Story = shown(FULL);
 export const NoProblems: Story = shown(HEALTHY);
 
 export const ThreeNamespaces: Story = shown(NARROWED);
+
+export const NamespacesLeftOut: Story = shown(LEFT_OUT_NAMESPACES);
+
+export const NamespacesUncounted: Story = shown(UNCOUNTED_NAMESPACES);
 
 export const Loading: Story = story({}, true);
 

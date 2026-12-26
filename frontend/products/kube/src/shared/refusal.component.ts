@@ -6,6 +6,13 @@ import { CLUSTER_EDIT } from '../cluster/cluster';
 import { OBJECT_KEYS, type Refusal } from '../object/object';
 import { CLUSTER_RIGHTS, RIGHTS_KEYS } from '../rights/rights';
 
+const SETTLED_BY_CLUSTER: ReadonlySet<Refusal['reason']> = new Set([
+  'secrets_off',
+  'outside',
+  'left_out',
+  'nothing_read',
+]);
+
 @Component({
   selector: 'keel-kube-refusal',
   imports: [PhxButtonComponent, PhxEmptyComponent],
@@ -27,10 +34,7 @@ import { CLUSTER_RIGHTS, RIGHTS_KEYS } from '../rights/rights';
           {{ t(rightsKeys.title) }}
         </button>
       }
-      @if (
-        (refusal().reason === 'secrets_off' || refusal().reason === 'outside') &&
-        screens().has(editScreen)
-      ) {
+      @if (settled.has(refusal().reason) && screens().has(editScreen)) {
         <button phxButton="primary" type="button" class="edit-cluster" (click)="edit()">
           {{ t(keys.editCluster) }}
         </button>
@@ -67,6 +71,7 @@ export class KubeRefusalComponent {
   protected readonly retry = RETRY_KEY;
   protected readonly rightsScreen = CLUSTER_RIGHTS;
   protected readonly editScreen = CLUSTER_EDIT;
+  protected readonly settled = SETTLED_BY_CLUSTER;
 
   protected rights(): void {
     void this.navigation.screen({ screen: CLUSTER_RIGHTS, params: { cluster: this.cluster() } });
