@@ -218,6 +218,8 @@ fn world() -> [(&'static str, Value); 10] {
     let mut web = own("web", 'a', true, 1);
     web["ports"] = json!([{ "address": "", "server_port": 8080, "container_port": "80/tcp" }]);
     web["labels"] = json!({ "com.docker.compose.project": "site" });
+    let mut proxy = container("proxy", 'd', "foreign", true);
+    proxy["labels"] = web["labels"].clone();
     let mut failed = own("db", 'b', false, 2);
     failed["exit_code"] = json!(1);
     let mut previous = own("web-previous", 'c', false, 1);
@@ -237,7 +239,7 @@ fn world() -> [(&'static str, Value); 10] {
                     web,
                     failed,
                     previous,
-                    container("proxy", 'd', "foreign", true),
+                    proxy,
                     container("root", 'e', "violator", true),
                 ],
                 vec![record(3, "gone", "running")],

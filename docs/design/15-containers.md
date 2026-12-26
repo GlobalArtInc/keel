@@ -482,11 +482,11 @@ recorded and the previous container stays until the next update. After a failure
 connection or a reboot at any step the service continues or brings the previous container back.
 Unnamed volumes are handed to the new container by name. A rollback does not undo changes to data.
 
-A container the panel creates has its own name as an alias in its network, so its neighbours find it
-by that name and not by the one the engine knows. An update or a `recreate` of a container outside a
-stack adds the alias when it is missing. When another container of the network, running or not, has
-the name already, a creation is refused with `containers.refusal.name_taken`, and an update goes on
-without the alias and says so in the journal. In a stack the names are those of its services.
+A container the panel creates has its own name as an alias in its network, so its neighbours need
+not know the name the engine gave it. An update or a `recreate` of a container outside a stack adds
+the alias when it is missing. When another container of the network, running or not, has the name
+already, a creation is refused with `containers.refusal.name_taken`, and an update goes on without
+the alias and says so in the journal. In a stack the names are those of its services.
 
 `recreate` and `adopt` go the same way as `update.start`. In an `adopt` the previous container is
 stopped, renamed and written into the state; the new one is checked; if it does not come up, the

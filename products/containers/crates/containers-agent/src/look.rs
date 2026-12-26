@@ -102,9 +102,12 @@ impl Look {
                         is_network(key.as_str()) || id.is_some_and(is_network)
                     })
                     .any(|(_, attachment)| {
-                        let aliases = attachment.get("Aliases").and_then(Value::as_array);
-                        let mut aliases = aliases.into_iter().flatten().filter_map(Value::as_str);
-                        is_same(&one.seen.name) || aliases.any(is_same)
+                        let mut names = ["Aliases", "DNSNames"]
+                            .into_iter()
+                            .filter_map(|list| attachment.get(list)?.as_array())
+                            .flatten()
+                            .filter_map(Value::as_str);
+                        is_same(&one.seen.name) || names.any(is_same)
                     })
             })
     }

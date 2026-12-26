@@ -397,12 +397,15 @@ async fn a_network_of_keel_is_joined_and_not_made_again() {
 #[tokio::test]
 async fn a_name_a_service_of_a_stack_has_in_the_network_is_refused_on_its_field() {
     let agent = Agent::start();
+    let mut labelled = own("gateway", 'a', true, 1);
+    labelled["labels"] = json!({ "com.docker.compose.service": "api" });
     let mut service = own("blog-db", 'b', true, 2);
+    service["name"] = json!("blog-db-01a");
     service["record"]["stack"] = json!("blog");
     service["record"]["service"] = json!("db");
     agent.answers(
         "containers.list",
-        Answer::Gives(listing(vec![service], Vec::new())),
+        Answer::Gives(listing(vec![labelled, service], Vec::new())),
     );
     let network = |digit: char, name: &str, used_by: Value| {
         json!({
@@ -411,22 +414,25 @@ async fn a_name_a_service_of_a_stack_has_in_the_network_is_refused_on_its_field(
         })
     };
     let networks = json!([
-        network('e', "blog", json!(["blog-db"])),
+        network('e', "blog", json!(["blog-db-01a", "gateway"])),
         network('f', "site", json!([])),
     ]);
     agent.answers(NETWORKS, Answer::Gives(networks));
     let harness = booted(&agent).await;
     ready(&agent);
 
-    let chosen = |id: String| json!({ "image": "nginx", "name": "db", "network": id });
-    let taken = chosen(id_of(&harness, "network", "blog").await);
+    let chosen = |name: &str, id: &str| json!({ "image": "nginx", "name": name, "network": id });
+    let blog = id_of(&harness, "network", "blog").await;
+    let site = id_of(&harness, "network", "site").await;
+    let taken = chosen("db", &blog);
     let reply = harness.call(Who::Admin, CREATE, taken).await;
     let error = reply.error().expect("a refusal");
     assert_eq!(on_field(error, "name"), "containers.refusal.name_taken");
-    let free = chosen(id_of(&harness, "network", "site").await);
-    crate::data(&harness, CREATE, free).await;
-    ended(&harness, CREATE, "done").await;
-    assert_eq!(agent.asked(MAKE).len(), 1);
+    for free in [chosen("db", &site), chosen("api", &blog)] {
+        crate::data(&harness, CREATE, free).await;
+        ended(&harness, CREATE, "done").await;
+    }
+    assert_eq!(agent.asked(MAKE).len(), 2);
     harness.finish().await;
 }
 

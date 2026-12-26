@@ -113,9 +113,10 @@ fn aliases_of(room: &Room, id: &ContainerId) -> Vec<String> {
     aliases.filter(is_given).map(str::to_owned).collect()
 }
 
-fn in_the_shop(room: &Room, name: &str, aliases: &Value) {
+fn in_the_shop(room: &Room, name: &str, list: &str, names: &[&str]) {
     let mut world = room.fake.world();
-    let networks = json!({ "shop": { "NetworkID": world.networks["shop"], "Aliases": aliases } });
+    let mut networks = json!({ "shop": { "NetworkID": world.networks["shop"] } });
+    networks["shop"][list] = json!(names);
     world.put(name, |inspect| {
         inspect["HostConfig"]["NetworkMode"] = json!("shop");
         inspect["NetworkSettings"]["Networks"] = networks;
@@ -161,14 +162,15 @@ fn an_update_leaves_the_names_of_a_stack_alone() {
 
 #[test]
 fn a_name_another_container_has_in_the_network_refuses_a_creation_and_not_an_update() {
-    for (name, aliases) in [
-        ("shop-magazine-1", json!(["Magazine"])),
-        ("magazine", json!([])),
+    for (name, list, called) in [
+        ("shop-magazine-1", "Aliases", "Magazine"),
+        ("shop-magazine-1", "DNSNames", "magazine"),
+        ("magazine", "Aliases", "blog"),
     ] {
         let room = shop();
         let server = room.server();
         let old = server.create(&standing_alone(1, &[])).unwrap().id.unwrap();
-        in_the_shop(&room, name, &aliases);
+        in_the_shop(&room, name, list, &[called]);
         let refused = server
             .create(&standing_alone(2, &["magazine"]))
             .unwrap_err();
@@ -184,7 +186,7 @@ fn a_name_another_container_has_in_the_network_refuses_a_creation_and_not_an_upd
     }
     let room = shop();
     let server = room.server();
-    in_the_shop(&room, "blog", &json!(["blog"]));
+    in_the_shop(&room, "blog", "DNSNames", &["blog"]);
     let made = server.create(&standing_alone(1, &["magazine"])).unwrap();
     assert_eq!(aliases_of(&room, &made.id.unwrap()), ["magazine"]);
 }
