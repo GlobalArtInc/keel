@@ -1149,6 +1149,31 @@
       "refresh": "Refresh",
       "title": "Overview"
     },
+    "pending_pod": {
+      "action": {
+        "delete": "Delete",
+        "open": "Open"
+      },
+      "column": {
+        "cpu": "CPU requested",
+        "memory": "Memory requested",
+        "message": "Message",
+        "namespace": "Namespace",
+        "owner": "Belongs to",
+        "reason": "Reason",
+        "status": "State"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Pending Pods"
+      },
+      "status": {
+        "failed": "Failed",
+        "image": "Image not pulled",
+        "unscheduled": "No node yet",
+        "waiting": "Waiting"
+      }
+    },
     "pod": {
       "action": {
         "delete": "Delete",

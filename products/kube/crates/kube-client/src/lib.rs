@@ -15,7 +15,9 @@ mod model;
 mod objects;
 pub mod ownership;
 mod pages;
+mod pending;
 mod quantity;
+mod scalers;
 mod secrets;
 mod services;
 mod source;
@@ -43,6 +45,8 @@ pub use model::{
     Workload,
 };
 pub use objects::{Manager, Object, owners};
+pub use pending::{PendingPod, PendingPods, Wait, WaitState};
+pub use scalers::{Scaler, ScalerState, Scalers};
 pub use secrets::{ReleaseEntry, Secret, SecretEntry};
 pub use services::{Endpoints, Service, ServicePod, ServicePods, ServicePort, Services};
 pub use source::{Source, shown_address};

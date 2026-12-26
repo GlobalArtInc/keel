@@ -172,7 +172,7 @@ async fn usage(asked: Asked<'_>) -> Vec<PodUsage> {
     }
 }
 
-async fn run_owners(asked: Asked<'_>, runs: &[Row]) -> Vec<Option<Parent>> {
+pub(crate) async fn run_owners(asked: Asked<'_>, runs: &[Row]) -> Vec<Option<Parent>> {
     let read = async { Ok(asked.client.pod_owners(asked.scope, runs).await) };
     let PodOwners { owners, unread } =
         within(asked.until, read)

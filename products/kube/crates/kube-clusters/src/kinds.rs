@@ -3,6 +3,7 @@ use keel_kube_client::catalog::KINDS;
 use keel_kube_client::{Kind as WorkloadKind, Shape};
 
 use crate::object_list::{self, Own, Reader, Reads};
+use crate::pending_pods::{self, PendingPods};
 use crate::pod_list::{self, Pods};
 use crate::service_list::{self, Services};
 use crate::{namespaces, workloads};
@@ -213,6 +214,14 @@ pub static SECTIONS: &[Section] = &[
             column("policy", "PolicyName", Shape::Text),
         ],
         own: None,
+    },
+    Section {
+        function: pending_pods::LIST,
+        path: "kube/resources/autoscaling/pending-pods",
+        order: 20,
+        kinds: pending_pods::KINDS,
+        columns: pending_pods::COLUMNS,
+        own: Some(&PendingPods),
     },
     Section {
         function: "kube.scaled_object.list",

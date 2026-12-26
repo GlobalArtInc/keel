@@ -389,6 +389,34 @@ served kinds is asked for, as in section 7: a kind it lacks is absent, any other
 fields for them, and since their controllers repeat both in the messages of conditions, the message
 of a failed object of notifications is not shown, only its reason.
 
+### Autoscaling
+
+`kube.pending_pod.list` lists the pods whose phase is `Pending`, the oldest first. The cluster picks
+them (`fieldSelector`), and they are read whole, because the table names neither the reason nor what
+a pod asks for. The state is one of four: `unscheduled` (no node yet; the reason and the words come
+from the condition `PodScheduled`), `failed`, `image` and `waiting`. The last three come from the
+containers, the worst one first, by the words of the list of Pods. The words a container left when it
+ended are not shown: they may be the end of its log. CPU and memory are the requests as the scheduler
+adds them: the main containers and the init containers that keep running, or the largest init
+container with those started before it when that is more; requests of the pod itself come before
+those of its containers, and the overhead is added.
+
+`kube.autoscaling.overview` counts the autoscalers of a cluster by kind: `HorizontalPodAutoscaler`,
+`VerticalPodAutoscaler`, and `ScaledObject` and `ScaledJob` of KEDA. `limited` has as many replicas
+as its maximum allows and the condition `ScalingLimited` with the reason `TooManyReplicas`; `broken`
+has `ScalingActive` at `False`, or `Ready` at `False` in KEDA; `paused` has the reason
+`ScalingDisabled` or a pause annotation of KEDA. A `VerticalPodAutoscaler` is only counted. An
+autoscaler that KEDA made is counted once, at its `ScaledObject`, which takes its replicas and its
+trouble; scaled to nothing is not a pause there. If that `ScaledObject` was not read, the autoscaler
+is counted as an own one.
+
+Up to 50 autoscalers are named, the broken ones first, and the 20 oldest pending pods. The pods come
+from the snapshot of the list, and every kind has its own, so one that cannot be read hides nothing
+else: `denied` and `unread` name `horizontal`, `vertical`, `scaled_object`, `scaled_job` and
+`pods`. A list that was cut is named in `unread` too, because its counts are not whole. A kind the
+cluster does not serve has no count. `refusal` is there only when nothing could be read. System
+namespaces are counted here, and left out of the list until they are chosen.
+
 ## 6. Changing
 
 Actions on a workload: restart, set the number of pods, delete a pod and go back to an earlier
@@ -497,7 +525,7 @@ All clusters are in one list, and one that does not answer does not hinder the o
 
 | Crate | Module | Functions | `requires` |
 |-------|--------|-----------|------------|
-| `kube-clusters` | `kube` | `kube.cluster.*`, `kube.workload.*`, `kube.pod.*`, `kube.namespace.*`, `kube.object.*` and `kube.<kind>.list` of every section | `cron` |
+| `kube-clusters` | `kube` | `kube.cluster.*`, `kube.workload.*`, `kube.pod.*`, `kube.namespace.*`, `kube.object.*`, `kube.flux.*`, `kube.autoscaling.*` and `kube.<kind>.list` of every section | `cron` |
 | `kube-releases` | `kube_release` | `kube.release.*` | `kube`, `cron` |
 
 `kube-client` is a library without a module. Rows of a cluster go with it (`ON DELETE CASCADE`).
@@ -547,13 +575,13 @@ Helm.
 |--------|---------|
 | Workloads | All workloads, Pods, Deployments, Daemon Sets, Stateful Sets, Replica Sets, Replication Controllers, Jobs, Cron Jobs |
 | Config | Config Maps, Resource Quotas, Limit Ranges, Horizontal Pod Autoscalers, Vertical Pod Autoscalers, Pod Disruption Budgets, Priority Classes, Runtime Classes, Leases, Mutating Webhooks, Validating Webhooks, Admission Policies |
-| Autoscaling | Scaled Objects, Scaled Jobs, Trigger Authentications |
+| Autoscaling | Overview, Pending Pods, Scaled Objects, Scaled Jobs, Trigger Authentications |
 | Network | Services, Endpoint Slices, Endpoints, Ingresses, Ingress Classes, Network Policies |
 | Gateway API | Gateway Classes, Gateways, HTTP Routes, gRPC Routes, TLS Routes, TCP Routes, UDP Routes, Listener Sets, Backend TLS Policies, Reference Grants |
 | Storage | Persistent Volume Claims, Persistent Volumes, Storage Classes |
 | Device Resources | Resource Claims, Resource Claim Templates, Device Classes, Resource Slices |
 | Helm | Releases |
-| Flux | Kustomizations, Helm Releases, Sources, Image Automation, Notifications |
+| Flux | Overview, Kustomizations, Helm Releases, Sources, Image Automation, Notifications |
 | Access | Service Accounts, Roles, Cluster Roles, Role Bindings, Cluster Role Bindings |
 
 What a cluster does not serve is not in its menu either: an entry is left out when the cluster has
@@ -574,6 +602,7 @@ stale counts as served.
 | Releases | Name, State, Cluster, Namespace, Chart, Version, Revision, Changed |
 | Deployments | those of Workloads without Cluster and Type |
 | Pods | Name, State, Namespace, Belongs to, Node, Restarts, CPU, Memory, Created |
+| Pending Pods | Name, State, Namespace, Reason, Message, CPU, Memory, Belongs to, Created |
 | Services | Name, Namespace, Type, Address, Ports, Leads to, Created |
 | Config Maps | Name, Namespace, Keys, Created |
 | Ingresses | Name, Namespace, Class, Hosts, Address, Ports, Created |

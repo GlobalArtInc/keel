@@ -64,6 +64,14 @@ const ENTRIES: &[[&str; 2]] = &[
         "kube.admission_policy.list",
     ],
     [
+        "kube/resources/autoscaling/overview",
+        "kube.autoscaling.overview",
+    ],
+    [
+        "kube/resources/autoscaling/pending-pods",
+        "kube.pending_pod.list",
+    ],
+    [
         "kube/resources/autoscaling/scaled-objects",
         "kube.scaled_object.list",
     ],
