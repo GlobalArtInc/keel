@@ -140,6 +140,12 @@
           "ownAccount": {
             "type": "boolean"
           },
+          "retryable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "siteCount": {
             "type": [
               "integer",
@@ -338,10 +344,9 @@
           "id": "$id"
         },
         "hidden_if": {
-          "ne": [
-            "state",
-            "error"
-          ]
+          "not": {
+            "truthy": "retryable"
+          }
         }
       },
       {

@@ -15,11 +15,13 @@ class Codes {
 
   async next(): Promise<string> {
     const period = this.totp.period * 1000;
-    const left = period - (Date.now() % period);
+    const at = Date.now();
+    const left = period - (at % period);
+    let now = Math.floor(at / period);
     if (left < STEP_MARGIN_MS) {
       await new Promise((done) => setTimeout(done, left));
+      now += 1;
     }
-    const now = Math.floor(Date.now() / period);
     const step = this.last === null ? now - 1 : Math.max(this.last + 1, now - 1);
     this.last = step;
     return this.totp.generate({ timestamp: step * period });

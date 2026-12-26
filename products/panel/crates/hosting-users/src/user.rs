@@ -6,6 +6,8 @@ use keel::sdk::sea_orm::entity::prelude::*;
 use keel::sdk::serde::{Deserialize, Serialize};
 use keel::sdk::serde_json::json;
 
+use crate::making::STALE;
+
 pub(crate) const STATE_PENDING: &str = "pending";
 pub(crate) const STATE_ACTIVE: &str = "active";
 pub(crate) const STATE_SUSPENDED: &str = "suspended";
@@ -55,6 +57,10 @@ pub(crate) fn usable(row: &Model) -> bool {
     row.uid.is_some()
         && (row.state == STATE_ACTIVE || row.state == STATE_SUSPENDED)
         && row.on_host != Some(false)
+}
+
+pub(crate) fn waits_for_retry(row: &Model, now: DateTimeUtc) -> bool {
+    row.state == STATE_ERROR || (row.state == STATE_PENDING && row.updated_at <= now - STALE)
 }
 
 pub(crate) fn not_refused() -> Condition {
