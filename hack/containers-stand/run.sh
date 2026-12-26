@@ -17,7 +17,7 @@ BOOT_WAIT=${STAND_BOOT_WAIT:-300}
 usage() {
   cat <<EOF
 usage: hack/containers-stand/run.sh <engine>
-       hack/containers-stand/run.sh <setup-podman|setup-docker>
+       hack/containers-stand/run.sh <setup-podman|setup-podman-bind|setup-docker>
 
   engine is one of: $ENGINES
 
@@ -30,7 +30,8 @@ one-time SSH key created for this run and forwarded to 127.0.0.1:$SSH_PORT. It
 copies this directory in, installs the named engine, runs every file under
 checks/ as root, and collects their logs and inspect snapshots.
 
-setup-podman and setup-docker run no check of checks/. They need \$STAND_KEEL, a
+setup-podman, setup-podman-bind (the same beside BIND of Debian) and setup-docker
+run no check of checks/. They need \$STAND_KEEL, a
 directory with the binaries keel and reboot, agent.yaml and uninstall.sh, prepare
 the machine with keel containers setup, make containers, reboot the machine and look
 at what came up: see reboot.sh. 127.0.0.1:$OUTER_PORT is forwarded to the port of a
@@ -59,7 +60,7 @@ case "$engine" in
   -h|--help) usage; exit 0 ;;
   --fetch) ;;
   podman|docker-deb|docker-29|both) ;;
-  setup-podman|setup-docker)
+  setup-podman|setup-podman-bind|setup-docker)
     for file in keel reboot agent.yaml uninstall.sh; do
       [ -f "${STAND_KEEL:-}/$file" ] || die "\$STAND_KEEL has no $file"
     done

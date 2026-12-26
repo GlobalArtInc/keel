@@ -9,7 +9,9 @@ use std::time::Duration;
 use clap::{Args, ValueEnum};
 use keel::agent;
 use keel::sdk::serde_json::{self, Value, json};
-use keel_containers_agent::{Error, Host, Program, ProgramError, Programs, Storage, unit_of};
+use keel_containers_agent::{
+    Error, Host, NamePort, NameServer, Program, ProgramError, Programs, Storage, unit_of,
+};
 use keel_containers_engine::{Engine, Kind, Timeouts};
 use keel_containers_rules::policy::{self, EngineChoice, Policy, SITE_USERS, Span};
 
@@ -97,6 +99,8 @@ pub(crate) enum Fault {
         "the storage of Podman is not closed to everyone but root, and this command leaves it as it is; put it right and run the setup again: {0}"
     )]
     OpenStorage(Error),
+    #[error("the port of the name server of Podman is not set: {0}")]
+    NameServer(Error),
     #[error("Podman does not name the folder of its storage: it says {0:?}")]
     NoStorage(String),
 }
@@ -132,6 +136,8 @@ pub(crate) struct Asked {
 }
 
 const READY: &str = "the server is ready for containers";
+const NAMES_LATER: &str =
+    "the name server of Podman is running, so its port changes at the next start of the server";
 
 type Ask<'a> = &'a mut dyn FnMut(&str) -> io::Result<Option<String>>;
 type Say<'a> = &'a mut dyn FnMut(&str);
@@ -485,7 +491,10 @@ impl<'a> Setup<'a> {
         if !changed.is_empty() && self.plan("let systemd read its units again") {
             self.done(Program::Systemctl, &["daemon-reload"])?;
         }
+        let is_podman_restarted = wanted.engine == Kind::Podman && self.move_name_server()?;
         for (name, _) in &units[1..] {
+            let is_stale = changed.contains(name) || wanted.text.is_some();
+            let is_fresh = is_podman_restarted && *name == podman;
             if !self.is(name, "is-enabled", "enabled")? && self.plan(&format!("enable {name}")) {
                 self.done(Program::Systemctl, &["enable", name])?;
             }
@@ -493,9 +502,7 @@ impl<'a> Setup<'a> {
                 if self.plan(&format!("start {name}")) {
                     self.done(Program::Systemctl, &["start", name])?;
                 }
-            } else if (changed.contains(name) || wanted.text.is_some())
-                && self.plan(&format!("restart {name}"))
-            {
+            } else if is_stale && !is_fresh && self.plan(&format!("restart {name}")) {
                 self.done(Program::Systemctl, &["restart", name])?;
             }
         }
@@ -510,6 +517,25 @@ impl<'a> Setup<'a> {
             }
         }
         Ok(())
+    }
+
+    fn move_name_server(&mut self) -> Result<bool, Fault> {
+        let names = NameServer::under(self.base.clone());
+        let mut port = names.plan().map_err(Fault::NameServer)?;
+        if port == NamePort::Moved && self.plan(&format!("write {}", names.file().display())) {
+            port = names.move_port().map_err(Fault::NameServer)?;
+        }
+        if port == NamePort::Later {
+            (self.say)(NAMES_LATER);
+        }
+        let podman = unit_of(Kind::Podman);
+        if port != NamePort::Moved || !self.is(podman, "is-active", "active")? {
+            return Ok(false);
+        }
+        if self.plan(&format!("restart {podman}")) {
+            self.done(Program::Systemctl, &["restart", podman])?;
+        }
+        Ok(true)
     }
 
     fn plan(&mut self, what: &str) -> bool {
@@ -867,6 +893,42 @@ esac
         let again = room.run(Asked::default(), None).unwrap();
         assert_eq!(again.last().unwrap(), "nothing to change");
         assert_eq!(room.files(), after);
+    }
+
+    #[test]
+    fn the_name_server_moves_before_the_services_start_and_waits_while_it_runs() {
+        let room = Room::new();
+        let names = NameServer::under(room.path(""));
+        let step = format!("write {}", names.file().display());
+        let check = Asked {
+            check: true,
+            ..Asked::default()
+        };
+        let place = |said: &[String], what: &str| said.iter().position(|line| line.contains(what));
+        for asked in [check, Asked::default()] {
+            let said = room.run(asked, None).unwrap();
+            let written = place(&said, &step).unwrap();
+            assert!(written < place(&said, "start keel-containers").unwrap());
+            assert_eq!(names.file().exists(), !asked.check);
+        }
+
+        fs::remove_file(names.file()).unwrap();
+        let running = "run/containers/networks/aardvark-dns/aardvark.pid";
+        room.put(running, "77", 0o644);
+        room.put("proc/77/cmdline", "aardvark-dns\0-p\x0053\0run\0", 0o444);
+        symlink("/usr/lib/podman/aardvark-dns", room.path("proc/77/exe")).unwrap();
+        let said = room.run(Asked::default(), None).unwrap();
+        assert!(place(&said, NAMES_LATER).is_some(), "{said:?}");
+        assert_eq!(said.last().unwrap(), "nothing to change");
+        assert!(!names.file().exists());
+
+        fs::remove_file(room.path(running)).unwrap();
+        fs::remove_file(room.path("log")).unwrap();
+        room.run(Asked::default(), None).unwrap();
+        assert_eq!(
+            room.read("log"),
+            "restart keel-podman.service\nrestart keel-privileged.service\n"
+        );
     }
 
     #[test]

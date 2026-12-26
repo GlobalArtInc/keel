@@ -51,6 +51,7 @@ fn the_containers_the_reboot_finds() {
         ("stopped", "always", "exec sleep 9000", json!([])),
         ("falling", "always", "exit 1", json!([])),
         ("once", "no", "exit 0", json!([])),
+        ("asking", "always", "exec sleep 9000", json!([])),
     ]
     .into_iter()
     .enumerate()
@@ -61,7 +62,7 @@ fn the_containers_the_reboot_finds() {
             "command": ["sh", "-c", script],
             "init": true,
             "stop_grace_period": 1,
-            "networks": [{ "name": "stand", "aliases": [] }],
+            "networks": [{ "name": "stand", "aliases": [name] }],
             "ports": ports,
             "restart": restart,
         });

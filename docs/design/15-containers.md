@@ -345,6 +345,20 @@ new address.
   `/run/keel-containers/podman.sock` with mode 0600 owned by root, `REGISTRY_AUTH_FILE` pointing at
   an empty file, `KillMode=process`. To be proven on the stand (C7). Docker does not read the file
   of a client.
+- **The name server of Podman listens on port 1003.** `aardvark-dns` wants port 53 of the gateway of
+  every network, and BIND takes that port on a new bridge first, so on a server with a DNS server no
+  container would start. `/etc/containers/containers.conf.d/10-keel.conf` sets `dns_bind_port = 1003`;
+  Podman redirects port 53 of the gateway there, and containers notice nothing. The file is for all
+  of Podman and not for `keel-podman.service` alone: root has one name server for the whole server,
+  its port is fixed when it starts, and a `podman restart` from a console must name the same one. A
+  port below 1024 cannot be taken by a user of the server, and a published port is never below 1024.
+  A file with a later name overrides ours. `keel containers setup` writes the file before the
+  services start, and `keel-containers.service` writes it when it starts, before it reports ready;
+  `keel-podman.service` is then restarted if it runs. While a name server runs on another port
+  nothing is written, and a file written at that very moment is taken back: the port changes at the
+  next start of the server. `uninstall.sh` leaves the file. The rules of section 9 do not touch this
+  traffic. A firewall of the server that lets the containers reach port 53 of a gateway and drops the
+  rest has to let them reach 1003.
 - A registry password arrives with the operation and goes to the engine in a header. It reaches
   neither the disk nor the journal. The panel keeps it sealed.
 - When the panel checks a registry, the password goes only to the registry itself, to the address of
