@@ -132,12 +132,17 @@ Editing YAML goes in four steps:
 3. a confirmation;
 4. the write.
 
-The write is a `PUT` with `fieldManager=keel` and the `resourceVersion` the person has read, and the
-dry run is the same `PUT`. A change made meanwhile is a conflict and is not overwritten, and a line
-the person removed is removed; a server-side apply of the whole object would leave it with its other
-owner. The step with the difference names who else writes a field that changes, from
-`managedFields`: an autoscaler that sets the number of pods will set it again. `managedFields` and
-`status` are neither shown nor sent. New objects are created from YAML the same way.
+The write is a `PUT` with `fieldManager=keel`, and the dry run is the same `PUT`. The version of the
+text is a SHA-256 of the object without `status`, `managedFields`, `resourceVersion` and
+`generation`: `resourceVersion` moves with every change of `status`, and a workload that fails would
+never take an edit. Keel reads the object again before the `PUT`, compares this version and sends
+the `resourceVersion` it has just read. A change of any other field made meanwhile is a conflict and
+is not overwritten. After a `409` the object is read and compared once more, and the `PUT` is
+repeated once if the version is the same. A line the person removed is removed; a server-side apply
+of the whole object would leave it with its other owner. The step with the difference names who else
+writes a field that changes, from `managedFields`: an autoscaler that sets the number of pods will
+set it again. The four fields the version leaves out are neither shown nor taken from the text. New
+objects are created from YAML the same way.
 
 ## 7. Flux and Argo CD
 
@@ -197,6 +202,9 @@ and manager; system namespaces are left out by default.
 Permissions, all of level `admin`: `kube.cluster.read` and `.manage`, `kube.workload.read`,
 `.operate`, `.edit` and `.logs`, `kube.secret.read`, `kube.release.read`. Components that can be
 turned off: `kube` and `kube.release`.
+
+Reading the YAML of a workload takes `kube.workload.edit`, not `.read`: the text holds the values of
+`env`, which the workload page does not show.
 
 The menu has one item, Kubernetes. The tabs are Clusters, Workloads, Pods, Services, Config,
 Releases and Events; Clusters, Workloads and Releases come first, the other four as pieces of their

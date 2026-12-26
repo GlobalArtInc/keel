@@ -1,15 +1,30 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::mem;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use serde::de::{DeserializeSeed, Error as _, MapAccess, SeqAccess, Visitor};
-use serde::{Deserialize, Deserializer};
+use serde::Deserializer;
+use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
+use serde_json::{Number, Value};
 use zeroize::Zeroizing;
 
-const TEXT_CAP: usize = 256 << 10;
-const FLOW_CAP: usize = 1024;
+const FILE: Rules = Rules {
+    text: 256 << 10,
+    flows: 1024,
+    depth: 128,
+    values: usize::MAX,
+    named: false,
+};
+
+pub(crate) struct Rules {
+    pub text: usize,
+    pub flows: usize,
+    pub depth: usize,
+    pub values: usize,
+    pub named: bool,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Fault {
@@ -18,29 +33,139 @@ pub(crate) enum Fault {
     Unreadable,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Defect {
+    TooLarge,
+    Unfolds,
+    Unreadable,
+    Twice,
+    Key,
+    Number,
+    Documents,
+    Deep,
+    Many,
+    Brackets,
+    Shape,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Flaw {
+    pub defect: Defect,
+    pub line: usize,
+}
+
+impl Flaw {
+    pub(crate) fn at(defect: Defect, text: &str, place: usize) -> Self {
+        let before = text.as_bytes().iter().take(place);
+        Self {
+            defect,
+            line: before.filter(|byte| **byte == b'\n').count() + 1,
+        }
+    }
+}
+
 pub(crate) fn read(text: &str) -> Result<Fields, Fault> {
-    if text.len() > TEXT_CAP {
-        return Err(Fault::TooLarge);
+    match load(text, &FILE) {
+        Ok(Node::Map(root)) => Ok(root),
+        Ok(_) => Err(Fault::Unreadable),
+        Err(flaw) => Err(match flaw.defect {
+            Defect::TooLarge => Fault::TooLarge,
+            Defect::Unfolds => Fault::Unfolds,
+            _ => Fault::Unreadable,
+        }),
     }
-    let flows = text.bytes().filter(|byte| matches!(byte, b'{' | b'['));
-    if flows.count() > FLOW_CAP {
-        return Err(Fault::Unreadable);
+}
+
+pub(crate) fn load(text: &str, rules: &Rules) -> Result<Node, Flaw> {
+    if text.len() > rules.text {
+        return Err(Flaw::at(Defect::TooLarge, text, 0));
     }
-    let mut lines = text.trim_start_matches('\u{feff}').split(is_break);
-    if lines.any(|line| line.starts_with('%')) {
-        return Err(Fault::Unreadable);
+    let mut flows = text
+        .bytes()
+        .enumerate()
+        .filter(|(_, byte)| matches!(byte, b'{' | b'['));
+    if let Some((place, _)) = flows.nth(rules.flows) {
+        return Err(Flaw::at(Defect::Brackets, text, place));
     }
-    let budget = Cell::new(Some(text.len() * 2 + 64));
-    let root = Loader { budget: &budget }
+    if let Some(place) = directive(text) {
+        return Err(Flaw::at(Defect::Unreadable, text, place));
+    }
+    let ledger = Ledger {
+        rules,
+        bytes: Cell::new(text.len() * 2 + 64),
+        values: Cell::new(rules.values),
+        found: Cell::new(None),
+    };
+    let loader = Loader {
+        ledger: &ledger,
+        depth: 0,
+    };
+    loader
         .deserialize(serde_yaml_ng::Deserializer::from_str(text))
-        .map_err(|_| match budget.get() {
-            None => Fault::Unfolds,
-            Some(_) => Fault::Unreadable,
-        })?;
-    match root {
-        Node::Map(root) => Ok(root),
-        _ => Err(Fault::Unreadable),
+        .map_err(|error| {
+            let line = error.location().map(|place| place.line());
+            match (ledger.found.get(), line) {
+                (Some(defect), line) => Flaw {
+                    defect,
+                    line: line.unwrap_or(1),
+                },
+                (None, Some(line)) => Flaw {
+                    defect: Defect::Unreadable,
+                    line,
+                },
+                (None, None) => unplaced(text),
+            }
+        })
+}
+
+fn directive(text: &str) -> Option<usize> {
+    let body = text.trim_start_matches('\u{feff}');
+    let skipped = text.len() - body.len();
+    let mut starts = true;
+    for (place, sign) in body.char_indices() {
+        if starts && sign == '%' {
+            return Some(skipped + place);
+        }
+        starts = is_break(sign);
     }
+    None
+}
+
+fn unplaced(text: &str) -> Flaw {
+    let documents = serde_yaml_ng::Deserializer::from_str(text).take(2).count();
+    if documents > 1 {
+        Flaw {
+            defect: Defect::Documents,
+            line: second_document(text),
+        }
+    } else {
+        Flaw {
+            defect: Defect::Unfolds,
+            line: 1,
+        }
+    }
+}
+
+fn second_document(text: &str) -> usize {
+    let marked = |line: &str, mark: &str| {
+        line.strip_prefix(mark)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
+    };
+    let (mut opened, mut closed) = (false, false);
+    for (index, line) in text.lines().enumerate() {
+        let plain = line.trim();
+        if plain.is_empty() || plain.starts_with('#') {
+            continue;
+        }
+        if marked(line, "...") {
+            closed = opened;
+        } else if closed || (opened && marked(line, "---")) {
+            return index + 1;
+        } else {
+            opened = true;
+        }
+    }
+    1
 }
 
 fn is_break(sign: char) -> bool {
@@ -65,7 +190,7 @@ pub(crate) enum Node {
     Null,
     Flag(bool),
     Text(Zeroizing<String>),
-    Number,
+    Number(Number),
     List(Vec<Node>),
     Map(Fields),
 }
@@ -92,22 +217,76 @@ impl Node {
             _ => false,
         }
     }
+
+    pub(crate) fn into_value(self) -> Value {
+        match self {
+            Self::Null => Value::Null,
+            Self::Flag(flag) => Value::Bool(flag),
+            Self::Text(mut text) => Value::String(mem::take(&mut *text)),
+            Self::Number(number) => Value::Number(number),
+            Self::List(list) => Value::Array(list.into_iter().map(Self::into_value).collect()),
+            Self::Map(fields) => Value::Object(
+                fields
+                    .into_iter()
+                    .map(|(key, value)| (key, value.into_value()))
+                    .collect(),
+            ),
+        }
+    }
+}
+
+struct Ledger<'r> {
+    rules: &'r Rules,
+    bytes: Cell<usize>,
+    values: Cell<usize>,
+    found: Cell<Option<Defect>>,
 }
 
 #[derive(Clone, Copy)]
-struct Loader<'b> {
-    budget: &'b Cell<Option<usize>>,
+struct Loader<'l> {
+    ledger: &'l Ledger<'l>,
+    depth: usize,
 }
 
 impl Loader<'_> {
-    fn spend<E: serde::de::Error>(self, amount: usize) -> Result<(), E> {
-        let left = self
-            .budget
-            .get()
-            .and_then(|left| left.checked_sub(amount + 1));
-        self.budget.set(left);
-        left.map(drop)
-            .ok_or_else(|| E::custom("the file unfolds into more than it holds"))
+    fn refuse<E: de::Error>(self, defect: Defect) -> E {
+        self.ledger.found.set(Some(defect));
+        E::custom("the text is refused")
+    }
+
+    fn spend<E: de::Error>(self, bytes: usize) -> Result<(), E> {
+        let left = self.ledger.bytes.get().checked_sub(bytes + 1);
+        self.ledger
+            .bytes
+            .set(left.ok_or_else(|| self.refuse::<E>(Defect::Unfolds))?);
+        Ok(())
+    }
+
+    fn take<E: de::Error>(self, bytes: usize) -> Result<(), E> {
+        self.spend(bytes)?;
+        let left = self.ledger.values.get().checked_sub(1);
+        self.ledger
+            .values
+            .set(left.ok_or_else(|| self.refuse::<E>(Defect::Many))?);
+        Ok(())
+    }
+
+    fn number<E: de::Error>(self, number: Option<Number>) -> Result<Node, E> {
+        self.take(0)?;
+        number
+            .map(Node::Number)
+            .ok_or_else(|| self.refuse(Defect::Number))
+    }
+
+    fn deeper<E: de::Error>(self) -> Result<Self, E> {
+        self.take(0)?;
+        if self.depth == self.ledger.rules.depth {
+            return Err(self.refuse(Defect::Deep));
+        }
+        Ok(Self {
+            depth: self.depth + 1,
+            ..self
+        })
     }
 }
 
@@ -119,15 +298,40 @@ impl<'de> DeserializeSeed<'de> for Loader<'_> {
     }
 }
 
-struct Key<'b>(Loader<'b>);
+struct Key<'l, 'f> {
+    loader: Loader<'l>,
+    fields: &'f Fields,
+}
 
-impl<'de> DeserializeSeed<'de> for Key<'_> {
+impl<'de> DeserializeSeed<'de> for Key<'_, '_> {
     type Value = String;
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<String, D::Error> {
-        let key = String::deserialize(deserializer)?;
-        self.0.spend(key.len())?;
+        let ledger = self.loader.ledger;
+        ledger.found.set(Some(Defect::Key));
+        let key = if ledger.rules.named {
+            deserializer.deserialize_any(self)
+        } else {
+            deserializer.deserialize_str(self)
+        }?;
+        ledger.found.set(None);
         Ok(key)
+    }
+}
+
+impl<'de> Visitor<'de> for Key<'_, '_> {
+    type Value = String;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the name of a field")
+    }
+
+    fn visit_str<E: de::Error>(self, key: &str) -> Result<String, E> {
+        self.loader.spend(key.len())?;
+        if self.fields.contains_key(key) {
+            return Err(self.loader.refuse(Defect::Twice));
+        }
+        Ok(key.to_owned())
     }
 }
 
@@ -138,67 +342,63 @@ impl<'de> Visitor<'de> for Loader<'_> {
         f.write_str("a plain value")
     }
 
-    fn visit_unit<E: serde::de::Error>(self) -> Result<Node, E> {
-        self.spend(0)?;
+    fn visit_unit<E: de::Error>(self) -> Result<Node, E> {
+        self.take(0)?;
         Ok(Node::Null)
     }
 
-    fn visit_none<E: serde::de::Error>(self) -> Result<Node, E> {
+    fn visit_none<E: de::Error>(self) -> Result<Node, E> {
         self.visit_unit()
     }
 
-    fn visit_bool<E: serde::de::Error>(self, value: bool) -> Result<Node, E> {
-        self.spend(0)?;
+    fn visit_bool<E: de::Error>(self, value: bool) -> Result<Node, E> {
+        self.take(0)?;
         Ok(Node::Flag(value))
     }
 
-    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Node, E> {
-        self.spend(0)?;
-        Ok(Node::Number)
+    fn visit_i64<E: de::Error>(self, value: i64) -> Result<Node, E> {
+        self.number(Some(value.into()))
     }
 
-    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Node, E> {
-        self.spend(0)?;
-        Ok(Node::Number)
+    fn visit_u64<E: de::Error>(self, value: u64) -> Result<Node, E> {
+        self.number(Some(value.into()))
     }
 
-    fn visit_i128<E: serde::de::Error>(self, _: i128) -> Result<Node, E> {
-        self.spend(0)?;
-        Ok(Node::Number)
+    fn visit_i128<E: de::Error>(self, value: i128) -> Result<Node, E> {
+        self.number(Number::from_i128(value))
     }
 
-    fn visit_u128<E: serde::de::Error>(self, _: u128) -> Result<Node, E> {
-        self.spend(0)?;
-        Ok(Node::Number)
+    fn visit_u128<E: de::Error>(self, value: u128) -> Result<Node, E> {
+        self.number(Number::from_u128(value))
     }
 
-    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Node, E> {
-        self.spend(0)?;
-        Ok(Node::Number)
+    fn visit_f64<E: de::Error>(self, value: f64) -> Result<Node, E> {
+        self.number(Number::from_f64(value))
     }
 
-    fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Node, E> {
-        self.spend(value.len())?;
+    fn visit_str<E: de::Error>(self, value: &str) -> Result<Node, E> {
+        self.take(value.len())?;
         Ok(Node::Text(Zeroizing::new(value.to_owned())))
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut entries: A) -> Result<Node, A::Error> {
-        self.spend(0)?;
+        let inner = self.deeper()?;
         let mut list = Vec::new();
-        while let Some(entry) = entries.next_element_seed(self)? {
+        while let Some(entry) = entries.next_element_seed(inner)? {
             list.push(entry);
         }
         Ok(Node::List(list))
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut entries: A) -> Result<Node, A::Error> {
-        self.spend(0)?;
+        let inner = self.deeper()?;
         let mut fields = Fields::new();
-        while let Some(key) = entries.next_key_seed(Key(self))? {
-            let value = entries.next_value_seed(self)?;
-            if fields.insert(key, value).is_some() {
-                return Err(A::Error::custom("a field is written twice"));
-            }
+        while let Some(key) = entries.next_key_seed(Key {
+            loader: inner,
+            fields: &fields,
+        })? {
+            let value = entries.next_value_seed(inner)?;
+            fields.insert(key, value);
         }
         Ok(Node::Map(fields))
     }

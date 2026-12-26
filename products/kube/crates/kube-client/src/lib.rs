@@ -17,6 +17,7 @@ mod source;
 pub mod status;
 mod tls;
 mod workloads;
+pub mod yaml;
 
 #[cfg(test)]
 mod tests;
