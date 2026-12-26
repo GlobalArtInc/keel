@@ -144,7 +144,7 @@ impl End {
                 return Some((END_FAILED, json!({ "code": code })));
             }
             Self::Shell(Ending::Refused { text }) => {
-                return Some((END_REFUSED, json!({ "text": text })));
+                return Some((END_REFUSED, json!({ "text": said(&text) })));
             }
             Self::Shell(Ending::NoShell) => END_NO_SHELL,
             Self::Shell(Ending::Silent) => END_SILENT,
@@ -249,6 +249,10 @@ impl<R: Remote> Exchange<R> {
             }
         }
     }
+}
+
+pub(crate) fn said(text: &str) -> String {
+    clean(text).trim().to_owned()
 }
 
 fn poll_piece(

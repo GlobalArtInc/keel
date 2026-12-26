@@ -41,13 +41,13 @@ async fn nothing_of_a_cluster_is_answered_when_the_clusters_are_turned_off() {
     let harness = seeded().await;
     turn_off(&harness, "kube.cluster").await;
 
-    let functions: Vec<String> = harness
+    let functions: Vec<(String, bool)> = harness
         .registry()
         .functions()
         .filter(|function| !function.def().is_internal())
-        .map(|function| function.name().to_owned())
-        .filter(|name| name.starts_with("kube."))
-        .filter(|name| {
+        .map(|function| (function.name().to_owned(), function.def().is_pipe()))
+        .filter(|(name, _)| name.starts_with("kube."))
+        .filter(|(name, _)| {
             !["kube.release.", "kube.chart."]
                 .iter()
                 .any(|own| name.starts_with(own))
@@ -84,12 +84,25 @@ async fn nothing_of_a_cluster_is_answered_when_the_clusters_are_turned_off() {
         "kube.service.list",
         "kube.stateful_set.list",
     ] {
-        assert!(functions.iter().any(|name| name == expected), "{expected}");
+        assert!(
+            functions.iter().any(|(name, _)| name == expected),
+            "{expected}"
+        );
     }
-    for function in functions {
+    let off = "keel.error.component_off";
+    let http = harness.http().await;
+    for (function, is_pipe) in functions {
+        if is_pipe {
+            let path = format!("/api/v1/call/{function}");
+            let told = http.post(Who::Admin, &path, &json!({})).await.json();
+            assert_eq!(told["error"]["key"], json!(off), "{function}: {told}");
+            assert_eq!(told["data"], Value::Null, "{function}: {told}");
+            continue;
+        }
         let reply = harness.call(Who::Admin, &function, json!({})).await;
         let key = reply.error().map(|error| error.key.as_str());
-        assert_eq!(key, Some("keel.error.component_off"), "{function}");
+        assert_eq!(key, Some(off), "{function}");
     }
+    http.stop().await.expect("the server stops");
     harness.finish().await;
 }

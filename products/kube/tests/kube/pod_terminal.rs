@@ -105,8 +105,12 @@ async fn ask(http: &TestHttp, rest: &str, container: &str) -> Value {
     let params = json!({
         "id": address(rest), "container": container, "shell": "sh", "columns": 80, "rows": 24,
     });
+    send(http, &params).await
+}
+
+async fn send(http: &TestHttp, params: &Value) -> Value {
     let path = format!("/api/v1/call/{OPEN}");
-    http.post(Who::Admin, &path, &params).await.json()
+    http.post(Who::Admin, &path, params).await.json()
 }
 
 async fn open(http: &TestHttp, pod: &str) -> TestPipe {
@@ -209,34 +213,55 @@ async fn a_shell_hears_the_person_and_the_audit_names_the_opening_and_the_end_al
 async fn a_terminal_that_cannot_open_says_why() {
     let fake = Fake::start(cluster);
     let (harness, http) = allowed(&fake).await;
-    let blog = "kube.object.refusal.outside.text";
+    let own = |name: &str| format!("kube.pod.terminal.error.{name}");
     for (rest, container, key) in [
-        ("pod/blog/web", "app", blog),
-        ("deployment/shop/web", "app", "kube.object.action.kind"),
-        ("pod/shop/gone", "app", "kube.object.error.gone"),
-        ("pod/shop/web", "other", "kube.workload.error.container"),
         (
-            "pod/shop/web",
-            "migrate",
-            "kube.pod.terminal.error.not_running",
-        ),
-        ("pod/shop/locked", "app", "kube.pod.terminal.error.right"),
-        (
-            "pod/shop/proxied",
+            "pod/blog/web",
             "app",
-            "kube.pod.terminal.error.no_websocket",
+            "kube.object.refusal.outside.text".to_owned(),
         ),
-        ("pod/shop/slow", "app", "kube.pod.terminal.error.unopened"),
+        ("pod/shop/gone", "app", "kube.object.error.gone".to_owned()),
+        ("pod/shop/web", "migrate", own("not_running")),
+        ("pod/shop/locked", "app", own("right")),
+        ("pod/shop/proxied", "app", own("no_websocket")),
+        ("pod/shop/slow", "app", own("unopened")),
     ] {
         let told = ask(&http, rest, container).await;
         assert_eq!(told["error"]["key"], json!(key), "{rest}: {told}");
     }
-    let params = json!({
-        "id": address("pod/shop/web"), "container": "app", "columns": 80, "rows": 501,
-    });
-    let path = format!("/api/v1/call/{OPEN}");
-    let told = http.post(Who::Admin, &path, &params).await;
-    assert_eq!(told.status, 422, "{}", told.body);
+    for (rest, container, path, key) in [
+        (
+            "deployment/shop/web",
+            "app",
+            "id",
+            "kube.object.action.kind",
+        ),
+        (
+            "pod/shop/web",
+            "other",
+            "container",
+            "kube.workload.error.container",
+        ),
+    ] {
+        let told = ask(&http, rest, container).await;
+        let field = &told["error"]["fields"][0];
+        assert_eq!(field["path"], json!(path), "{rest}: {told}");
+        assert_eq!(field["key"], json!(key), "{rest}: {told}");
+    }
+    let id = address("pod/shop/web");
+    for (params, path) in [
+        (
+            json!({ "id": id, "container": "app", "shell": "sh", "columns": 80, "rows": 501 }),
+            "rows",
+        ),
+        (
+            json!({ "id": id, "container": "app", "columns": 80, "rows": 24 }),
+            "shell",
+        ),
+    ] {
+        let told = send(&http, &params).await;
+        assert_eq!(told["error"]["fields"][0]["path"], json!(path), "{told}");
+    }
 
     let before = fake.seen().len();
     switch(&harness, "terminal = false").await;

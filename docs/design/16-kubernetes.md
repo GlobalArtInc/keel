@@ -589,31 +589,35 @@ its address, key, rights or namespaces have changed or cannot be checked.
 
 **The terminal of a pod**, `kube.pod.terminal`, is a byte stream (`r.pipe`,
 [05-modules.md](05-modules.md)) of level `admin` with a permission of its own. It takes the address
-of the pod as `id`, `container`, which must be named because the audit repeats it, `shell` (`auto`,
-`sh`, `bash` or `ash`; `auto` takes bash where the image has one) and the window, `columns` and
-`rows` from 1 to 500. Before a shell is asked for, the gate lets the terminal through, the pod is
-read, and the container is found among the main and the init ones and is running; ephemeral
-containers are not taken. A refusal at any of these steps, a right on `pods/exec` the account lacks,
-a cluster that does not answer and something on the way that lets no WebSocket through are ordinary
-errors of the call, each with its own words. What the shell says goes to the screen as it is, and
-what is typed comes in the frames of `keel_sdk::terminal`: `0`, a length of two bytes and the input,
-or `1`, the columns and the rows, two bytes each, the higher byte first. A frame of another kind or
-a window out of bounds ends the terminal.
+of the pod as `id`, `container` and `shell`, which must both be named because the audit repeats
+them, and the window, `columns` and `rows` from 1 to 500. The shell is `auto`, `sh`, `bash` or
+`ash`; `auto` takes bash where the image has one. Before a shell is asked for, the gate lets the
+terminal through, the pod is read, and the container is found among the main and the init ones and
+is running; ephemeral containers are not taken. A refusal at any of these steps, a right on
+`pods/exec` the account lacks, a cluster that does not answer and something on the way that lets no
+WebSocket through are ordinary errors of the call, each with its own words. What the shell says goes
+to the screen as it is, and what is typed comes in the frames of `keel_sdk::terminal`: `0`, a length
+of two bytes and the input, or `1`, the columns and the rows, two bytes each, the higher byte first.
+A frame of another kind or a window out of bounds ends the terminal.
 
 One task (`terminal_session.rs`) holds the connection to the cluster. Neither direction waits for
 the other, and each keeps little, 64 KiB and the frames or pieces on their way: a screen that does
-not read stops the shell and does not fill the memory of the panel. The terminal ends when the shell does,
-when the connection to the cluster is lost, after 30 minutes in which nothing was typed (a new size
-of the window is not typing), and when the stored connection has changed, is gone or cannot be
-checked. That is looked at right after the opening and every 10 seconds, so the switch of section 3
-closes the open terminals when it is turned off. The last line on the screen is the reason in the
-language of the person, after everything the shell had said; the words of the cluster in it lose
-their control characters. A page that is closed drops the connection at once and leaves no task
-behind.
+not read stops the shell and does not fill the memory of the panel. The terminal ends when the shell
+does, when the connection to the cluster is lost, after 30 minutes without any input, and when the
+stored connection has changed, is gone or cannot be checked. That is looked at right after the
+opening and every 10 seconds, so the switch of section 3 closes the open terminals when it is turned
+off. Any input starts the 30 minutes anew, also what the terminal on the screen itself answers when
+a program asks it something, such as the place of the cursor; a new size of the window does not. The
+last line on the screen is the reason in the language of the person, after everything the shell had
+said; the words of the cluster in it lose their control characters. A page that is closed drops the
+connection at once and leaves no task behind.
+
+The kernel closes a terminal too: after 8 hours, when the person loses the access and when Keel
+restarts. There is no last line then, and the screen itself writes the reason. However a terminal
+ended, the screen never opens a second shell by itself, only when the person presses the button.
 
 A lost connection does not always stop what runs in the pod: a program that left the terminal
-(`nohup`, `setsid`) or ignores its end goes on, and Keel has no way to find it. A panel that
-restarts drops its terminals the same way.
+(`nohup`, `setsid`) or ignores its end goes on, and Keel has no way to find it.
 
 The audit gets two records, both from the kernel: the opening, done or refused, with who asked, the
 address of the pod, the container, the shell and the window, and `keel.pipe.close` with the numbers

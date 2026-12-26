@@ -13,8 +13,8 @@ use crate::object_facts::{self, POD};
 use crate::object_page::{ID_MAX, object};
 use crate::object_place::{AddressKind, Gate, ObjectAddress, Refusal};
 use crate::probe;
-use crate::terminal_session::Session;
-use crate::workload_page::{clean, opened, within};
+use crate::terminal_session::{Session, said};
+use crate::workload_page::{opened, within};
 
 pub(crate) const OPEN: &str = "kube.pod.terminal";
 const LOOK: Duration = Duration::from_secs(10);
@@ -29,11 +29,10 @@ const ERROR_RIGHT: &str = "kube.pod.terminal.error.right";
 const ERROR_RIGHT_FOREIGN: &str = "kube.pod.terminal.error.right_foreign";
 const ERROR_UNOPENED: &str = "kube.pod.terminal.error.unopened";
 
-#[derive(Clone, Copy, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
 #[schemars(crate = "keel::sdk::schemars", rename_all = "lowercase")]
 enum TerminalShell {
-    #[default]
     Auto,
     Sh,
     Bash,
@@ -48,7 +47,6 @@ struct PodTerminal {
     id: String,
     #[schemars(length(min = 1, max = NAME_MAX))]
     container: String,
-    #[serde(default)]
     shell: TerminalShell,
     #[schemars(range(min = 1, max = SIDE_MAX))]
     columns: u16,
@@ -141,7 +139,7 @@ fn unopened(voice: &Voice, reason: &str) -> KeelError {
 }
 
 fn unlet(error: &Error, is_own: bool, voice: &Voice) -> KeelError {
-    let refused = |text: &str| KeelError::unavailable(ERROR_REFUSED).param("text", clean(text));
+    let refused = |text: &str| KeelError::unavailable(ERROR_REFUSED).param("text", said(text));
     match error.cause() {
         Error::Forbidden { .. } if is_withheld_for(error, &VERBS) => {
             KeelError::unavailable(if is_own {
@@ -229,7 +227,7 @@ mod tests {
                 let told = unlet(&error, own, &Voice::of_keys());
                 assert_eq!(told.key(), key, "{text}");
                 let shown = told.params().get("text").and_then(Value::as_str);
-                assert!(shown.is_none_or(|shown| !shown.contains('\u{7}')));
+                assert!(shown.is_none_or(|shown| shown == "denied the request: no"));
             }
         }
     }
