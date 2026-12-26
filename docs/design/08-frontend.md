@@ -476,13 +476,16 @@ column menu lists it unchecked meanwhile; switching it on there shows it empty f
 list is open, a column the person switched off stays off, and only what the person chose is written
 to the preference.
 
-A text or `link` column of the full list is as wide as
-its text (`list/widths.ts`): the longest shown text, the header included, is remembered while the
-list is open with these columns and never shrinks, so a refresh does not move them. Up to 16
-characters the column holds its text whole, at 8 px a character plus the cell padding, and shares
-the free room evenly; a longer one asks for 160 px and takes one to four shares by its length. A
-column of a set width, a width set by the person and the card of the home screen are not measured
-this way. The primary column stays on one line with an ellipsis; a text column that is not
+A column of the full list that shares the free width (a `text`, `link` or `tags` column and the
+primary column of any type) is as wide as what it shows (`list/widths.ts`): the longest shown value
+is remembered while the list is open with these columns and never shrinks, so a refresh does not
+move them. Up to 16 characters the column holds its value whole, at 8 px a character plus the cell
+padding and what stands beside the value, and shares the free room evenly; a longer one asks for
+160 px and takes one to four shares by its length. The pill of a `tag` and the pills of `tags` are
+measured with their padding. The header does not count towards the length: it only sets the width
+the column never goes below, measured glyph by glyph with room for the sort and the filter. A column
+of a set width, a width set by the person and the card of the home screen are not measured this
+way. The primary column stays on one line with an ellipsis; a text column that is not
 sortable, filtered, edited or remote wraps to two lines; on a narrow screen both wrap up to six. The
 whole text is in the title of the cell. A text cell prints a non-empty array of strings and numbers as its items
 separated by commas (`host, dns`) and any other object or array as compact JSON, and a text column
