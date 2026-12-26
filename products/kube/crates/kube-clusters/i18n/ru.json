@@ -644,7 +644,7 @@
         "latest": {
           "none": "Пока ничего не применялось",
           "title": "Последние изменения",
-          "unknown": "Эта версия Flux не хранит, когда менялись Kustomizations"
+          "unknown": "Flux не сохранил, когда менялись некоторые Kustomizations"
         },
         "suspended": {
           "none": "На паузе ничего нет",

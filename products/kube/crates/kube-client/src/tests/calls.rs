@@ -209,7 +209,8 @@ async fn the_words_of_an_event_that_may_hold_a_key_are_left_out() {
 
 #[tokio::test]
 async fn pods_are_found_by_the_selector_and_never_by_guessing() {
-    let message = format!("secret \"db\" not found\n{TOKEN}");
+    let message =
+        format!("secret \"db\" not found\nat https://robot:hunter2@example.com/a\n{TOKEN}");
     let state =
         json!({ "waiting": { "reason": "CreateContainerConfigError", "message": message } });
     let made = |name: &str, owner: &str| {
@@ -255,7 +256,8 @@ async fn pods_are_found_by_the_selector_and_never_by_guessing() {
     match trouble(&checkout[0], chrono::Utc::now()) {
         Some(Trouble::ContainerConfig { container, text }) => {
             assert_eq!(container, "checkout");
-            assert!(text.starts_with("secret \"db\" not found "), "{text}");
+            let told = "secret \"db\" not found at https://example.com/a ";
+            assert!(text.starts_with(told), "{text}");
             assert!(!text.contains(&TOKEN[..8]), "{text}");
         }
         other => panic!("the broken container was not named: {other:?}"),

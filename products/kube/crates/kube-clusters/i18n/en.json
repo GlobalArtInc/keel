@@ -644,7 +644,7 @@
         "latest": {
           "none": "Nothing has been applied yet",
           "title": "Latest changes",
-          "unknown": "This version of Flux does not keep when Kustomizations changed"
+          "unknown": "Flux has not kept when some Kustomizations changed"
         },
         "suspended": {
           "none": "Nothing is suspended",

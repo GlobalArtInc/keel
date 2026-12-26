@@ -23,6 +23,8 @@ const MARK: &str = "://";
 const PLAIN: &str = "https://";
 const HIDDEN: char = '…';
 const AFTER_ADDRESS: [char; 11] = [',', '.', ';', ':', '!', ')', '}', '>', '"', '\'', '`'];
+const BETWEEN_ADDRESSES: [char; 2] = [',', '|'];
+const DIGEST_LEAST: usize = 40;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Source {
@@ -355,12 +357,19 @@ pub fn without_logins(text: &str) -> Cow<'_, str> {
             end
         });
         let is_torn = quoted == Some(None);
-        let end = quoted
-            .flatten()
-            .or_else(|| after.find(char::is_whitespace))
-            .unwrap_or(after.len());
-        let (whole, next) = after.split_at(end);
-        let address = whole.trim_end_matches(AFTER_ADDRESS);
+        let whole = match quoted.flatten().map(|end| &after[..end]) {
+            Some(inside) if inside.contains('@') => inside,
+            Some(inside) => first_address(inside),
+            None if is_torn => after.split(char::is_whitespace).next().unwrap_or(after),
+            None => first_address(after),
+        };
+        let next = &after[whole.len()..];
+        if let Some(end) = spilled(next) {
+            shown.push(HIDDEN);
+            rest = &next[end..];
+            continue;
+        }
+        let address = trimmed(whole);
         match bare(address).filter(|_| !is_torn) {
             Some(bare) => shown.push_str(&bare),
             None => shown.push(HIDDEN),
@@ -372,9 +381,63 @@ pub fn without_logins(text: &str) -> Cow<'_, str> {
     Cow::Owned(shown)
 }
 
+fn before_scheme(text: &str) -> &str {
+    text.trim_end_matches(|sign: char| {
+        sign.is_ascii_alphanumeric() || matches!(sign, '+' | '-' | '.')
+    })
+}
+
+fn first_address(text: &str) -> &str {
+    let mut from = 0;
+    loop {
+        let mark = text[from..].find(MARK).map(|place| from + place);
+        let until = mark.unwrap_or(text.len());
+        if let Some(place) = text[from..until].find(char::is_whitespace) {
+            return &text[..from + place];
+        }
+        let Some(mark) = mark else {
+            return text;
+        };
+        let before = before_scheme(&text[..mark]);
+        if before.len() < mark
+            && let Some(address) = before.strip_suffix(BETWEEN_ADDRESSES)
+        {
+            return address;
+        }
+        from = mark + MARK.len();
+    }
+}
+
+fn spilled(after: &str) -> Option<usize> {
+    let before = after
+        .find(MARK)
+        .map_or(after, |mark| before_scheme(&after[..mark]));
+    let line = before.split(['\n', '\r']).next()?;
+    let (place, _) = line.rmatch_indices('@').find(|(place, _)| {
+        let is_foreign = |sign: char| !sign.is_ascii_alphanumeric() && sign != ':';
+        let digest = line[place + 1..].split(is_foreign).next();
+        let digest = digest.unwrap_or_default().trim_end_matches(':');
+        digest.len() <= DIGEST_LEAST || !is_digest(digest)
+    })?;
+    let word = line[place..].split(char::is_whitespace).next()?;
+    Some(place + word.trim_end_matches(AFTER_ADDRESS).len())
+}
+
+fn trimmed(whole: &str) -> &str {
+    let closings = whole.matches(']').count();
+    let mut unpaired = closings.saturating_sub(whole.matches('[').count());
+    let mut address = whole.trim_end_matches(AFTER_ADDRESS);
+    while unpaired > 0
+        && let Some(shorter) = address.strip_suffix(']')
+    {
+        address = shorter.trim_end_matches(AFTER_ADDRESS);
+        unpaired -= 1;
+    }
+    address
+}
+
 fn opened(before: &str) -> Option<bool> {
-    let is_of_scheme = |sign: char| sign.is_ascii_alphanumeric() || matches!(sign, '+' | '-' | '.');
-    let before = before.trim_end_matches(is_of_scheme).strip_suffix('"')?;
+    let before = before_scheme(before).strip_suffix('"')?;
     Some(before.ends_with('\\'))
 }
 
@@ -519,6 +582,7 @@ mod tests {
     fn an_address_in_a_message_loses_its_login_and_the_words_around_it_stay() {
         let sum = "0123456789abcdef".repeat(4);
         let pinned = format!("pulled oci://ghcr.io/org/app@sha256:{sum}.");
+        let after = format!("https://ghcr.io has no app@sha256:{sum}: gone");
         for (text, expected) in [
             ("no address: a@b", "no address: a@b"),
             (r#"no "https://" in it"#, r#"no "https://" in it"#),
@@ -549,6 +613,31 @@ mod tests {
                 "dial unix:///run/keel.sock: refused",
             ),
             (pinned.as_str(), pinned.as_str()),
+            (
+                "endpoints https://10.0.0.1:2379,https://10.0.0.2:2379",
+                "endpoints https://10.0.0.1:2379,https://10.0.0.2:2379",
+            ),
+            (
+                "tried https://one:80|https://robot:hunter2@two:80",
+                "tried https://one:80|https://two:80",
+            ),
+            ("[https://10.0.0.1:2379]", "[https://10.0.0.1:2379]"),
+            ("[https://robot:hunter2@[::1]:80]", "[https://[::1]:80]"),
+            (
+                r#"msg="https://host:8080/v2 is unreachable""#,
+                r#"msg="https://host:8080/v2 is unreachable""#,
+            ),
+            (
+                "clone https://robot:12 34secret@git.example.com/a: denied",
+                "clone https://…: denied",
+            ),
+            (
+                "dial amqp://robot:S3cretPw ord@mq, https://one is up",
+                "dial amqp://…, https://one is up",
+            ),
+            (r#"Get "https://robot:12 34secret@git"#, r#"Get "https://…"#),
+            ("https://one is up\nask a@b", "https://one is up\nask a@b"),
+            (after.as_str(), after.as_str()),
         ] {
             let shown = without_logins(text);
             assert_eq!(shown, expected, "{text}");
