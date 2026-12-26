@@ -1140,6 +1140,7 @@
           "hours": "Age: {count} h",
           "minutes": "Age: {count} min"
         },
+        "allEvents": "All {count}",
         "anyHost": "Any",
         "binary": "Not text",
         "column": {
