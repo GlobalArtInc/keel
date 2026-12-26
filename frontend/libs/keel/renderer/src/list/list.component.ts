@@ -91,6 +91,7 @@ import {
   combineLatest,
   firstValueFrom,
   from,
+  fromEvent,
   map,
   merge,
   of,
@@ -235,6 +236,18 @@ const LINK_COPIED_KEY = 'keel.list.linkCopied';
 const LINK_FAILED_KEY = 'keel.list.linkFailed';
 const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
 const OWN_CLICK_TARGETS = 'a, button, input, label';
+const SCROLL_STEP = 200;
+const SCROLL_LIMIT = 1000;
+const TRUNCATED_KEY = 'keel.list.truncated';
+const SELECTED_OF_KEY = 'keel.list.selectedOf';
+const SEARCH_SHORTCUT = '/';
+const TYPING_TARGETS =
+  'input:not([type="checkbox"]):not([type="radio"]), textarea, select, ' +
+  '[contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"]';
+const OPEN_WINDOWS =
+  '[aria-modal="true"], dialog[open], phx-drawer, ' +
+  '.cdk-overlay-container [role="dialog"], .cdk-overlay-container [role="menu"]';
+const OUT_OF_REACH = '[hidden], [inert]';
 
 export interface Moment {
   age: string;
@@ -342,7 +355,13 @@ export interface BesideTag {
       >
         <div phxToolbar class="header-tools">
           @if (searchable()) {
-            <phx-searchbar [value]="tableSearch()" (search)="searchTable($event)" />
+            <phx-searchbar
+              [collapsible]="!scrolls()"
+              [block]="scrolls() && narrow()"
+              [value]="tableSearch()"
+              (search)="searchTable($event)"
+              (cancel)="leaveSearch()"
+            />
           }
           @if (sortFields().length > 0) {
             <phx-sort-button
@@ -504,6 +523,9 @@ export interface BesideTag {
           columnsMenu
           [columns]="columns()"
           [fetch]="fetch"
+          [paging]="scrolls() ? 'scroll' : 'pages'"
+          [scrollStep]="scrollStep"
+          [scrollLimit]="scrollLimit"
           [rowKey]="key()"
           [label]="title()"
           [searchable]="false"
@@ -644,6 +666,9 @@ export interface BesideTag {
             </ng-template>
           }
           <span phxTableStats class="totals">
+            @if (selectedOfLine(); as line) {
+              <span class="selected-of">{{ line }}</span>
+            }
             @for (total of totals(); track total.key) {
               <span class="total" [attr.data-total]="total.key"
                 >{{ total.label }}: {{ total.value }}</span
@@ -651,6 +676,9 @@ export interface BesideTag {
             }
             @if (footerLine(); as line) {
               <span class="footer-line">{{ line }}</span>
+            }
+            @if (truncatedLine(); as line) {
+              <span class="footer-line" data-truncated>{{ line }}</span>
             }
           </span>
         </phx-data-table>
@@ -949,7 +977,8 @@ export interface BesideTag {
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .total {
+    .total,
+    .selected-of {
       display: inline-flex;
       align-items: center;
       height: var(--phx-control-height-compact);
@@ -970,6 +999,8 @@ export interface BesideTag {
 })
 export class KeelListComponent {
   protected readonly tagTokens = tagTokensCss();
+  protected readonly scrollStep = SCROLL_STEP;
+  protected readonly scrollLimit = SCROLL_LIMIT;
   readonly descriptor = input.required<Descriptor>();
   readonly params = input<Record<string, unknown>>({});
   readonly compact = input<number | null>(null);
@@ -1035,6 +1066,7 @@ export class KeelListComponent {
   private readonly judgedRows = signal<readonly Row[]>([]);
   private readonly askedFor = signal<ReadonlySet<string>>(new Set());
   private readonly table = viewChild(PhxDataTableComponent);
+  private readonly searchbar = viewChild(PhxSearchbarComponent);
   private readonly breakpoints = inject(BreakpointObserver);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly destroyRef = inject(DestroyRef);
@@ -1361,6 +1393,23 @@ export class KeelListComponent {
       .map((column) => ({ key: column.key, label: column.label })),
   );
   readonly searchable = computed(() => (this.descriptor().ui?.search ?? []).length > 0);
+  readonly scrolls = computed(
+    () => this.descriptor().ui?.paging === 'scroll' && this.compact() === null && !this.picking(),
+  );
+  readonly truncatedLine = computed(() => {
+    const total = this.fetch().total();
+    const shown = this.shownRows().length;
+    return this.scrolls() && total !== null && shown >= SCROLL_LIMIT && shown < total
+      ? this.i18n.t(TRUNCATED_KEY, { shown, total })
+      : null;
+  });
+  readonly selectedOfLine = computed(() => {
+    const total = this.fetch().total();
+    const count = this.selection().size;
+    return this.scrolls() && total !== null && count > 0 && this.shownRows().length < total
+      ? this.i18n.t(SELECTED_OF_KEY, { count, total })
+      : null;
+  });
   readonly toolbar = computed(() =>
     toolbarActionsOf(this.descriptor()).filter(
       (action) => action.role !== 'export' || this.exportable(),
@@ -1660,6 +1709,16 @@ export class KeelListComponent {
       }
     });
     this.destroyRef.onDestroy(() => this.arrivals.complete());
+    fromEvent<KeyboardEvent>(this.document, 'keydown')
+      .pipe(takeUntilDestroyed())
+      .subscribe((event) => this.onSearchShortcut(event));
+    effect(() => {
+      const bar = this.searchbar();
+      const search = this.tableSearch();
+      if (bar !== undefined && this.scrolls()) {
+        untracked(() => bar.writeValue(search));
+      }
+    });
     effect(() => {
       const state: WorkspaceListState = {
         search: this.tableSearch(),
@@ -1893,7 +1952,7 @@ export class KeelListComponent {
     this.tableSearch.set(saved.search);
     this.tableSort.set(saved.sort);
     this.tableFilters.set(saved.filters);
-    this.pendingPage = saved.page > 1 ? saved.page : null;
+    this.pendingPage = !this.scrolls() && saved.page > 1 ? saved.page : null;
   }
 
   private keepState(state: WorkspaceListState): void {
@@ -2102,6 +2161,40 @@ export class KeelListComponent {
     );
   }
 
+  protected leaveSearch(): void {
+    const focused = this.document.activeElement;
+    if (
+      this.scrolls() &&
+      focused instanceof HTMLElement &&
+      this.host.nativeElement.contains(focused)
+    ) {
+      focused.blur();
+    }
+  }
+
+  private onSearchShortcut(event: KeyboardEvent): void {
+    const modified = event.ctrlKey || event.metaKey || event.altKey;
+    if (event.key !== SEARCH_SHORTCUT || modified || event.defaultPrevented) {
+      return;
+    }
+    const bar = this.searchbar();
+    const host = this.host.nativeElement;
+    if (bar === undefined || !this.scrolls()) {
+      return;
+    }
+    if (!host.isConnected || host.closest(OUT_OF_REACH) !== null) {
+      return;
+    }
+    if (event.target instanceof Element && event.target.closest(TYPING_TARGETS) !== null) {
+      return;
+    }
+    if (this.document.querySelector(OPEN_WINDOWS) !== null) {
+      return;
+    }
+    event.preventDefault();
+    bar.focus();
+  }
+
   protected searchTable(search: string): void {
     this.tableSearch.set(search);
     const table = this.table();
@@ -2139,7 +2232,9 @@ export class KeelListComponent {
   }
 
   protected onFailed(): void {
-    this.failing = true;
+    if (this.table()?.updateFailed() !== true) {
+      this.failing = true;
+    }
   }
 
   protected fixedRow(row: Row): boolean {
@@ -2342,6 +2437,9 @@ export class KeelListComponent {
     if (near !== null) {
       return near;
     }
+    if (this.scrolls()) {
+      return this.rowFurther(key, step);
+    }
     const start = this.shownPage();
     let turned = false;
     while (this.hasPage(step)) {
@@ -2364,6 +2462,24 @@ export class KeelListComponent {
     return null;
   }
 
+  private async rowFurther(key: string, step: 1 | -1): Promise<string | null> {
+    while (this.hasPage(step)) {
+      const loaded = this.shownRows().length;
+      if ((await this.table()?.more()) !== true) {
+        return null;
+      }
+      const index = this.indexOfRow(key);
+      if (index < 0 || this.shownRows().length <= loaded) {
+        return null;
+      }
+      const found = this.openableFrom(this.shownRows(), index + step, step);
+      if (found !== null) {
+        return found;
+      }
+    }
+    return null;
+  }
+
   private openableFrom(rows: readonly Row[], from: number, step: 1 | -1): string | null {
     for (let index = from; index >= 0 && index < rows.length; index += step) {
       if (this.detailTarget(rows[index]) !== null) {
@@ -2377,6 +2493,9 @@ export class KeelListComponent {
     const table = this.table();
     if (table === undefined) {
       return false;
+    }
+    if (this.scrolls()) {
+      return step > 0 && this.shownRows().length < Math.min(table.total(), SCROLL_LIMIT);
     }
     const page = this.shownPage();
     return step < 0 ? page > 1 : page * table.pageSize() < table.total();

@@ -399,7 +399,9 @@
     "list": {
       "copyLink": "Copy link",
       "linkCopied": "Link copied",
-      "linkFailed": "The link could not be copied"
+      "linkFailed": "The link could not be copied",
+      "selectedOf": "{count} of {total}",
+      "truncated": "Showing {shown} of {total}. Narrow the search to see the rest."
     },
     "log": {
       "copied": "Copied",

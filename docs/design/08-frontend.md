@@ -429,9 +429,19 @@ while the pill and the chip keep its name when the function tells it. Options th
 when the popup opens and when the person reloads the list, never by a refresh that events set off.
 The filter stays such a choice while its options are missing and does not turn into a text field.
 
-A list with `ui.paging: "scroll"` asks to be read by scrolling: no page numbers and no choice of the
-page size, the next rows being asked for as the end of the shown ones comes near. The request and the
-answer are the pages of every list. A shell that does not know the member draws the paginator.
+A list with `ui.paging: "scroll"` is read by scrolling: no page numbers and no choice of the page
+size. The table asks for the first page with a `pageSize` of 200 and grows it by 200 as the end of
+the shown rows comes near, up to 1000; with more rows than that the foot of the list says how many
+are shown of how many there are and asks to narrow the search. The cap of the function on
+`pageSize` still holds, 200 unless it declares `max_page_size`, so a list read by scrolling declares
+one of 1000. A refresh asks for as many rows as are shown and keeps the scroll, the selection and
+the current row, and the rows stay when it fails. "Select all" takes the loaded rows, and while not
+every row is loaded the foot tells how many of the total are selected. The search field stands open
+among the actions of the header, on a line of its own on a narrow screen; `/` puts the cursor into
+it unless the focus is in a field or a window is open, Escape clears it and a second Escape leaves
+it. No page number is saved with the tab or restored from it. Beside a panel, walking down loads
+further rows up to the limit, and there are none above the first. The compact list and the picking
+list ignore the member, and a shell that does not know it draws the paginator.
 
 A page with a `notice` draws it where the table stands: the title, search and actions of the header
 stay, and the table with its totals, footer and paginator is not shown. The panel is the one a

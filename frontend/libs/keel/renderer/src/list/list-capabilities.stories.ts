@@ -10,7 +10,7 @@ import {
   type KeelDecorator,
 } from '@globalart/keel/testing';
 import { moduleMetadata, type Meta, type StoryObj } from '@storybook/angular';
-import { expect, userEvent, within } from 'storybook/test';
+import { expect, userEvent, waitFor, within } from 'storybook/test';
 import { KeelScreenComponent } from '../screen';
 
 interface ListArgs {
@@ -461,4 +461,67 @@ export const LongNamesAddressesAndImagesOnAPhone: Story = {
       await canvas.findByText('ingress-nginx-controller-admission-webhook'),
     ).toBeInTheDocument();
   },
+};
+
+const SCROLLED_FUNC = 'story.scrolled.list';
+
+const SCROLLED: Descriptor = {
+  ...DESCRIPTOR,
+  name: SCROLLED_FUNC,
+  ui: { ...WORKLOADS.ui!, search: ['name'], paging: 'scroll' },
+};
+
+const SCROLLED_ROWS = Array.from({ length: 300 }, (_, index) => ({
+  id: `s${index + 1}`,
+  name: `worker-${index + 1}`,
+  address: `10.96.0.${(index % 250) + 1}`,
+  external: '',
+  image: 'registry.example.com/worker:1.4',
+}));
+
+function scrolledRows(): KeelDecorator {
+  const pageOf = (count: number) =>
+    okEnvelope({ data: SCROLLED_ROWS.slice(0, count), total: SCROLLED_ROWS.length, totals: null });
+  return withStoryList([pageOf(200), pageOf(300)], SCROLLED);
+}
+
+async function readByScrolling(canvasElement: HTMLElement): Promise<void> {
+  const canvas = within(canvasElement);
+  const last = await canvas.findByText('worker-200');
+  const search = canvas.getByRole('searchbox');
+  await expect(search).toBeVisible();
+  await expect(canvasElement.querySelector('phx-pagination')).toBeNull();
+  await userEvent.keyboard('/');
+  await expect(search).toHaveFocus();
+  await expect(search).toHaveValue('');
+  last.scrollIntoView();
+  await waitFor(() => expect(canvas.getByText('worker-300')).toBeInTheDocument(), {
+    timeout: 5000,
+  });
+}
+
+export const ReadByScrolling: Story = {
+  name: 'Read by scrolling at 1440',
+  args: { func: SCROLLED_FUNC },
+  globals: { viewport: { value: 'desktop' } },
+  parameters: {
+    viewport: {
+      options: { desktop: { name: 'Desktop', styles: { width: '1440px', height: '900px' } } },
+    },
+  },
+  decorators: [scrolledRows()],
+  play: async ({ canvasElement }) => readByScrolling(canvasElement),
+};
+
+export const ReadByScrollingOnAPhone: Story = {
+  name: 'Read by scrolling at 390',
+  args: { func: SCROLLED_FUNC },
+  globals: { viewport: { value: 'phone' } },
+  parameters: {
+    viewport: {
+      options: { phone: { name: 'Phone', styles: { width: '390px', height: '844px' } } },
+    },
+  },
+  decorators: [scrolledRows()],
+  play: async ({ canvasElement }) => readByScrolling(canvasElement),
 };

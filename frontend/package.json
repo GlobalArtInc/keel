@@ -30,7 +30,7 @@
     "@angular/router": "~19.2.25",
     "@fontsource/ibm-plex-mono": "^5.2.0",
     "@fontsource/ibm-plex-sans": "^5.2.0",
-    "@globalart/phoenix-ui": "0.6.6",
+    "@globalart/phoenix-ui": "0.6.7",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-search": "^0.16.0",
     "@xterm/addon-web-links": "^0.12.0",
