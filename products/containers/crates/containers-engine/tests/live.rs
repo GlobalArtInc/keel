@@ -135,7 +135,8 @@ fn a_container_lives_its_whole_life() {
     let info = engine.info(ORDINARY).expect("the information");
     println!("{info:?}");
     assert!(info.root_dir.starts_with('/') && info.memory_total > 0);
-    assert!(info.insecure_registries.is_some());
+    let insecure = engine.insecure_registries(ORDINARY);
+    assert!(insecure.expect("the registries").is_some());
 
     let images = engine.images(ORDINARY);
     stand.pulled = matches!(images.inspect(IMAGE), Err(Error::NotFound { .. }));

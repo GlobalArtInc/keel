@@ -260,6 +260,10 @@ impl Body {
         }
     }
 
+    pub(crate) fn listener(&self) -> Result<Option<u32>, Error> {
+        self.wire.listener()
+    }
+
     pub(crate) fn allow(&mut self, time: Duration) {
         self.wire.expect(Patience::WholeAnswer, time);
     }
