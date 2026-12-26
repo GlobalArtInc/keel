@@ -1087,6 +1087,12 @@
               "items": {
                 "type": "string"
               }
+            },
+            "tag": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -2532,6 +2538,14 @@
         },
         "more": {
           "type": "boolean"
+        },
+        "total": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
         }
       },
       "required": [
@@ -2587,6 +2601,12 @@
               "items": {
                 "type": "string"
               }
+            },
+            "tag": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [

@@ -97,6 +97,13 @@ fn require_item(required: &mut Vec<Required>, item: &BootMenuItem) {
                 });
             }
         }
+        if let Some(narrow) = &switcher.narrow {
+            required.push(Required {
+                owner: format!("{owner} narrow"),
+                key: narrow.label.clone(),
+                shared: None,
+            });
+        }
     }
     for child in &item.children {
         require_item(required, child);
@@ -191,7 +198,7 @@ pub fn extract(
 pub(super) mod tests {
     use std::collections::BTreeMap;
 
-    use keel_types::{BootSwitcher, BootSwitcherLink};
+    use keel_types::{BootSwitcher, BootSwitcherLink, BootSwitcherNarrow};
     use serde_json::Value;
 
     use super::super::tests::projects as fixture;
@@ -224,6 +231,7 @@ pub(super) mod tests {
             own_menu: false,
             switcher: None,
             scoped: false,
+            narrowed: false,
             divided: false,
             children: Vec::new(),
         };
@@ -264,6 +272,7 @@ pub(super) mod tests {
             own_menu: false,
             switcher: None,
             scoped: false,
+            narrowed: false,
             divided: false,
             children,
         };
@@ -281,6 +290,11 @@ pub(super) mod tests {
                 }),
                 edit: None,
                 create: None,
+                narrow: Some(BootSwitcherNarrow {
+                    label: "note.menu.chapters".into(),
+                    func: "note.chapter.options".into(),
+                    param: "chapters".into(),
+                }),
             }),
             ..item("demo/notes", "note.menu.title", vec![branch])
         };
@@ -296,6 +310,7 @@ pub(super) mod tests {
                 ("menu section demo/notes", "note.menu.title"),
                 ("menu switcher demo/notes", "note.menu.book"),
                 ("menu switcher demo/notes all", "note.menu.books"),
+                ("menu switcher demo/notes narrow", "note.menu.chapters"),
                 ("menu section demo/notes/drafts", "note.menu.drafts"),
                 ("menu node demo/notes/drafts/mine", "note.menu.mine"),
             ]

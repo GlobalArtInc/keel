@@ -178,7 +178,7 @@ import { KeelListNoticeComponent } from './notice.component';
 import { type ColumnPref, KeelColumnOrders, reordered } from './order';
 import { pillsOf, type PinnedPill } from './pinned';
 import { dateOf, isRelative, relativeClock, relativeText } from './relative';
-import { scopeOf, searchOf } from './scope';
+import { offeredFilter, scopeOf, searchOf } from './scope';
 import { tagSlotOf, tagTextOf, tagTokensCss, TAG_HEIGHT, TAG_MIN_WIDTH } from './tag';
 
 export interface ReadonlyToggle {
@@ -1138,6 +1138,7 @@ export class KeelListComponent {
       label: (func, value) => answers.get(func)?.get(value) ?? null,
       dense: this.compact() !== null,
       narrow: this.narrow(),
+      params: this.scope(),
     };
   });
   readonly needs = computed(
@@ -1246,6 +1247,7 @@ export class KeelListComponent {
       this.worded(),
       this.tableFilters(),
       this.i18n.messages(),
+      this.scope(),
     ),
   );
   readonly pinnedColumn = computed(() => {
@@ -2252,7 +2254,7 @@ export class KeelListComponent {
   ): ReadonlyMap<string, RemoteOptions> {
     const opened = new Map<string, RemoteOptions>();
     for (const column of descriptor.ui?.columns ?? []) {
-      const filter = column.filter ?? null;
+      const filter = offeredFilter(column, params);
       if (filter === null || !('remote' in filter) || opened.has(filter.remote)) {
         continue;
       }

@@ -427,6 +427,9 @@
         "scoped": {
           "type": "boolean"
         },
+        "narrowed": {
+          "type": "boolean"
+        },
         "divided": {
           "type": "boolean"
         },
@@ -597,6 +600,16 @@
               "type": "null"
             }
           ]
+        },
+        "narrow": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BootSwitcherNarrow"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -618,6 +631,25 @@
       "required": [
         "func",
         "label"
+      ]
+    },
+    "BootSwitcherNarrow": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "func": {
+          "type": "string"
+        },
+        "param": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "func",
+        "param"
       ]
     },
     "BootWidget": {
@@ -837,6 +869,12 @@
           "items": {
             "type": "string"
           }
+        },
+        "tag": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -855,6 +893,14 @@
         },
         "more": {
           "type": "boolean"
+        },
+        "total": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
         }
       },
       "required": [
@@ -1015,6 +1061,12 @@
               "items": {
                 "type": "string"
               }
+            },
+            "unless": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -1026,6 +1078,12 @@
           "properties": {
             "remote": {
               "type": "string"
+            },
+            "unless": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [

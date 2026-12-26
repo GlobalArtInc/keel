@@ -334,11 +334,19 @@ async fn offered(call: &Call<OptionsQuery>) -> Result<Choices> {
     let query = call.params();
     if !query.values.is_empty() {
         let data = named(call, &query.values).await?;
-        return Ok(Choices { data, more: false });
+        return Ok(Choices {
+            data,
+            more: false,
+            total: None,
+        });
     }
     if split_server(&query.search).0.is_some() {
         let data = named(call, std::slice::from_ref(&query.search)).await?;
-        return Ok(Choices { data, more: false });
+        return Ok(Choices {
+            data,
+            more: false,
+            total: None,
+        });
     }
     let Gathered {
         servers,
@@ -372,7 +380,11 @@ async fn offered(call: &Call<OptionsQuery>) -> Result<Choices> {
             },
         )
         .collect();
-    Ok(Choices { data, more })
+    Ok(Choices {
+        data,
+        more,
+        total: None,
+    })
 }
 
 async fn named<P>(call: &Call<P>, keys: &[String]) -> Result<Vec<Choice>> {

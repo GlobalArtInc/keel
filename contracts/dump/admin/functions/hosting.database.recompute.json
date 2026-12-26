@@ -102,6 +102,12 @@
             "items": {
               "type": "string"
             }
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [

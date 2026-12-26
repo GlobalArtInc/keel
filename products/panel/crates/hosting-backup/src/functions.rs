@@ -279,6 +279,7 @@ pub(crate) fn sites() -> FunctionDef {
                     .map(|site| Choice::new(site.id, site.domain))
                     .collect(),
                 more: false,
+                total: None,
             })
         })
 }

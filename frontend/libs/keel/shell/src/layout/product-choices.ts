@@ -1,7 +1,7 @@
 import { Injectable, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { KeelBoot, KeelCallError, KeelClient, KeelEvents } from '@globalart/keel/client';
-import { optionsQuery, unreachable } from '@globalart/keel/forms';
+import { OPTIONS_LIMIT, optionsQuery, unreachable, type OptionsScope } from '@globalart/keel/forms';
 import type { Choice, Choices, Envelope } from '@globalart/keel/meta';
 import { invalidations } from '@globalart/keel/renderer';
 import { firstValueFrom } from 'rxjs';
@@ -9,28 +9,46 @@ import type { ChoiceList } from './product-menu';
 
 export const CHOICE_PAGES = 10;
 
+export interface ChoiceQuery {
+  search: string;
+  scope: OptionsScope;
+  limit: number;
+}
+
+export interface ReadList extends ChoiceList {
+  total: number | null;
+}
+
+const EVERY_CHOICE: ChoiceQuery = { search: '', scope: {}, limit: OPTIONS_LIMIT };
+
 function entityMask(func: string): string {
   return `${func.slice(0, func.lastIndexOf('.'))}.*`;
 }
 
-async function readChoices(client: KeelClient, func: string): Promise<ChoiceList> {
+export async function readChoices(
+  client: KeelClient,
+  func: string,
+  { search, scope, limit }: ChoiceQuery = EVERY_CHOICE,
+): Promise<ReadList> {
   const choices: Choice[] = [];
+  let total: number | null = null;
   let cursor: string | null = null;
   for (let page = 0; page < CHOICE_PAGES; page++) {
     const envelope: Envelope<Choices> = await firstValueFrom(
-      client.call<Choices>(func, optionsQuery('', {}, cursor)),
+      client.call<Choices>(func, { ...optionsQuery(search, scope, cursor), limit }),
     );
     if (!envelope.ok) {
       throw new KeelCallError(envelope.error);
     }
     choices.push(...envelope.data.data);
+    total = envelope.data.total ?? total;
     const last: Choice | undefined = envelope.data.data.at(-1);
     if (!envelope.data.more || last === undefined) {
-      return { choices, complete: true, failure: null };
+      return { choices, complete: true, failure: null, total };
     }
     cursor = last.value;
   }
-  return { choices, complete: false, failure: null };
+  return { choices, complete: false, failure: null, total };
 }
 
 @Injectable()

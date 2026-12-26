@@ -203,6 +203,8 @@ pub struct BootMenuItem {
     #[serde(default, skip_serializing_if = "is_false")]
     pub scoped: bool,
     #[serde(default, skip_serializing_if = "is_false")]
+    pub narrowed: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
     pub divided: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<BootMenuItem>,
@@ -219,12 +221,21 @@ pub struct BootSwitcher {
     pub edit: Option<BootSwitcherLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub create: Option<BootSwitcherLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub narrow: Option<BootSwitcherNarrow>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BootSwitcherLink {
     pub func: String,
     pub label: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BootSwitcherNarrow {
+    pub label: String,
+    pub func: String,
+    pub param: String,
 }
 
 fn is_zero(order: &i32) -> bool {
@@ -285,6 +296,7 @@ mod tests {
                     own_menu: false,
                     switcher: None,
                     scoped: false,
+                    narrowed: false,
                     divided: false,
                     children: Vec::new(),
                 }],
@@ -529,6 +541,7 @@ mod tests {
             own_menu: false,
             switcher: None,
             scoped: false,
+            narrowed: false,
             divided: false,
             children: Vec::new(),
         };
@@ -554,6 +567,7 @@ mod tests {
             own_menu: false,
             switcher: None,
             scoped: false,
+            narrowed: false,
             divided: false,
             children: Vec::new(),
         };
@@ -568,6 +582,7 @@ mod tests {
             own_menu: false,
             switcher: None,
             scoped: false,
+            narrowed: false,
             divided: false,
             children: vec![tab],
         };
@@ -607,7 +622,32 @@ mod tests {
         let switcher = section.switcher.as_ref().unwrap();
         assert_eq!(switcher.param, "book");
         assert!(switcher.edit.is_none() && switcher.create.is_none());
+        assert!(switcher.narrow.is_none() && !section.children[0].narrowed);
         assert!(section.children[0].scoped && section.children[0].divided);
+        assert_eq!(serde_json::to_value(&section).unwrap(), wire);
+    }
+
+    #[test]
+    fn a_switcher_names_its_narrowing_choice_and_an_entry_that_takes_it_is_marked() {
+        let wire = json!({
+            "path": "demo/notes", "label": "note.menu.title", "func": "note.list", "own_menu": true,
+            "switcher": {
+                "label": "note.menu.book", "func": "note.book.options", "param": "book",
+                "narrow": { "label": "note.menu.chapters", "func": "note.chapter.options",
+                            "param": "chapters" }
+            },
+            "children": [
+                { "path": "demo/notes/all", "label": "note.list.title", "func": "note.list",
+                  "scoped": true, "narrowed": true }
+            ]
+        });
+        let section = serde_json::from_value::<BootMenuItem>(wire.clone()).unwrap();
+        assert!(!section.narrowed && section.children[0].narrowed);
+        let narrow = section
+            .switcher
+            .as_ref()
+            .and_then(|switcher| switcher.narrow.as_ref());
+        assert_eq!(narrow.map(|narrow| narrow.param.as_str()), Some("chapters"));
         assert_eq!(serde_json::to_value(&section).unwrap(), wire);
     }
 
@@ -624,6 +664,7 @@ mod tests {
             own_menu: false,
             switcher: None,
             scoped: false,
+            narrowed: false,
             divided: false,
             children: Vec::new(),
         };
