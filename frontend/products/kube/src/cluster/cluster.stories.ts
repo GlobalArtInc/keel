@@ -11,7 +11,6 @@ import {
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
 import { NEVER, of } from 'rxjs';
 import en from '../../../../../products/kube/crates/kube-clusters/i18n/en.json';
-import screen from '../../../../../products/kube/i18n/en.json';
 import { CLUSTER_LOAD, CLUSTER_OVERVIEW, type ClusterLoad, type ClusterPage } from './cluster';
 import { KubeClusterComponent } from './cluster.component';
 import {
@@ -49,8 +48,7 @@ export default meta;
 type Story = StoryObj<KubeClusterComponent>;
 
 function story(options: WithKeelOptions, waiting = false): Story {
-  const messages = mergeMessages(mergeMessages(en, screen), PROBLEM_TEXTS);
-  const given = { ...options, messages };
+  const given = { ...options, messages: mergeMessages(en, PROBLEM_TEXTS) };
   const client = (): KeelClient => {
     const mock = keelStoryClient(given);
     mock.descriptors = () => of(FUNCTIONS);

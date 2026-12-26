@@ -1,36 +1,4 @@
 {
-  "kube": {
-    "cluster": {
-      "connect": {
-        "row": {
-          "terminal": "Can open a terminal in pods"
-        },
-        "terminal": "Terminal",
-        "terminalHint": "Off: nobody can open a terminal in the pods of this cluster from Keel",
-        "terminalWarning": "Whoever opens a terminal runs commands inside pods: they can read Secrets and the token of the pod and change data, even with \"Only look\"."
-      }
-    },
-    "object": {
-      "view": {
-        "terminal": {
-          "audit": "The audit log records who opened the terminal, when and for how long. It does not record what you type.",
-          "auto": "Auto",
-          "container": "Container",
-          "idle": "Closes after 30 minutes without typing.",
-          "open": "Open a terminal",
-          "openedBy": "Opened by {name} at {time}.",
-          "shell": "Shell",
-          "tab": "Terminal"
-        }
-      }
-    },
-    "overview": {
-      "may": {
-        "terminal": "Open a terminal in pods",
-        "terminalIn": "Open a terminal in pods in {namespaces}"
-      }
-    }
-  },
   "menu": {
     "kube": "Kubernetes"
   },
