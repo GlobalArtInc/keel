@@ -206,9 +206,10 @@ turned off: `kube` and `kube.release`.
 Reading the YAML of a workload takes `kube.workload.edit`, not `.read`: the text holds the values of
 `env`, which the workload page does not show.
 
-The menu has one item, Kubernetes. The tabs are Clusters, Workloads, Pods, Services, Config,
+The general menu has one item, Kubernetes, which opens a menu of its own
+([05-modules.md](05-modules.md)). Its entries are Clusters, Workloads, Pods, Services, Config,
 Releases and Events; Clusters, Workloads and Releases come first, the other four as pieces of their
-own.
+own. The switcher of the cluster comes together with the parameter of the lists that takes it.
 
 | List | Columns, in order |
 |------|-------------------|

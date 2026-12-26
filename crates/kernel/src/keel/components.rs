@@ -674,28 +674,32 @@ fn mismatch(
         .or_else(|| words.told(later, &named(def, due)))
 }
 
-fn menu_place<'a>(registry: &'a Registry, node: &'a MenuNode) -> (usize, i32, &'a str, i32) {
+fn section_at<'a>(registry: &'a Registry, path: &str) -> Option<&'a MenuSection> {
+    let mut sections = registry.sections().iter();
+    sections.find(|section| section.path() == path)
+}
+
+fn menu_place<'a>(registry: &'a Registry, node: &'a MenuNode) -> (usize, Vec<(i32, &'a str)>) {
     let group = registry
         .groups()
         .iter()
         .position(|group| group.id == menu::group_of(node.path()))
         .unwrap_or(usize::MAX);
-    let (order, path) = menu::section_of(node.path())
-        .and_then(|path| {
-            registry
-                .sections()
-                .iter()
-                .find(|section| section.path() == path)
-        })
-        .map_or((node.order_value(), node.path()), |section| {
-            (section.order_value(), section.path())
-        });
-    (group, order, path, node.order_value())
+    let mut place = vec![(node.order_value(), node.path())];
+    let mut path = node.path();
+    while let Some(parent) = menu::parent_of(path) {
+        if let Some(section) = section_at(registry, parent) {
+            place.push((section.order_value(), section.path()));
+        }
+        path = parent;
+    }
+    place.reverse();
+    (group, place)
 }
 
 fn placed(registry: &Registry) -> impl Iterator<Item = (&MenuNode, &ComponentDef)> {
     let mut nodes: Vec<&MenuNode> = registry.menu().iter().collect();
-    nodes.sort_by_key(|node| (menu_place(registry, node), node.path()));
+    nodes.sort_by_cached_key(|node| menu_place(registry, node));
     nodes
         .into_iter()
         .filter_map(|node| Some((node, registry.components().covering(node.func())?)))
@@ -731,13 +735,12 @@ fn entries(registry: &Registry, words: &Words<'_>, leaving: &BTreeSet<&str>) -> 
             .is_some_and(|def| leaving.contains(def.id()))
     };
     let emptied = |node: &MenuNode| {
-        let path = menu::section_of(node.path())?;
-        let mut tabs = registry.menu().iter();
-        if tabs.any(|tab| menu::section_of(tab.path()) == Some(path) && !leaves(tab)) {
-            return None;
-        }
-        let section = registry.sections().iter().find(|one| one.path() == path)?;
-        Some(section.label_key())
+        let above = [menu::section_of(node.path()), menu::parent_of(node.path())];
+        let emptied = above.into_iter().flatten().find(|path| {
+            let mut entries = registry.menu().iter();
+            !entries.any(|entry| menu::is_under(entry.path(), path) && !leaves(entry))
+        })?;
+        section_at(registry, emptied).map(MenuSection::label_key)
     };
     let mut entries: Vec<String> = Vec::new();
     for (node, _) in placed(registry).filter(|(node, _)| leaves(node)) {

@@ -411,6 +411,25 @@
           "type": "integer",
           "format": "int32"
         },
+        "own_menu": {
+          "type": "boolean"
+        },
+        "switcher": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BootSwitcher"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scoped": {
+          "type": "boolean"
+        },
+        "divided": {
+          "type": "boolean"
+        },
         "children": {
           "type": "array",
           "items": {
@@ -535,6 +554,70 @@
         "screen",
         "label",
         "icon"
+      ]
+    },
+    "BootSwitcher": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "func": {
+          "type": "string"
+        },
+        "param": {
+          "type": "string"
+        },
+        "all": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BootSwitcherLink"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "edit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BootSwitcherLink"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "create": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BootSwitcherLink"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "label",
+        "func",
+        "param"
+      ]
+    },
+    "BootSwitcherLink": {
+      "type": "object",
+      "properties": {
+        "func": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "func",
+        "label"
       ]
     },
     "BootWidget": {
@@ -734,6 +817,22 @@
           ]
         },
         "locked": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tone": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Tone"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "absent": {
           "type": "array",
           "items": {
             "type": "string"

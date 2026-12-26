@@ -125,6 +125,7 @@
           "kind": "list",
           "icon": "network",
           "order": 45,
+          "own_menu": true,
           "children": [
             {
               "path": "dns/zones/list",
@@ -135,20 +136,36 @@
               "order": 10
             },
             {
-              "path": "dns/zones/report",
-              "label": "dns.report.zones.title",
-              "func": "dns.report.zones",
-              "kind": "report",
-              "icon": "chart-line",
-              "order": 20
-            },
-            {
               "path": "dns/zones/templates",
               "label": "dns.template.list.title",
               "func": "dns.template.list",
               "kind": "list",
               "icon": "layers",
+              "order": 20
+            },
+            {
+              "path": "dns/zones/secondary",
+              "label": "dns.secondary.list.title",
+              "func": "dns.secondary.list",
+              "kind": "list",
+              "icon": "server",
               "order": 30
+            },
+            {
+              "path": "dns/zones/report",
+              "label": "dns.report.zones.title",
+              "func": "dns.report.zones",
+              "kind": "report",
+              "icon": "chart-line",
+              "order": 40
+            },
+            {
+              "path": "dns/zones/nameservers",
+              "label": "dns.settings.nameservers",
+              "func": "dns.settings.edit",
+              "kind": "form",
+              "icon": "sliders-horizontal",
+              "order": 50
             }
           ]
         }
@@ -167,6 +184,7 @@
           "kind": "list",
           "icon": "cloud",
           "order": 10,
+          "own_menu": true,
           "children": [
             {
               "path": "kube/resources/clusters",
@@ -386,6 +404,7 @@
           "kind": "list",
           "icon": "boxes",
           "order": 46,
+          "own_menu": true,
           "children": [
             {
               "path": "containers/containers/containers",
@@ -433,7 +452,8 @@
               "func": "containers.registry.list",
               "kind": "list",
               "icon": "store",
-              "order": 60
+              "order": 60,
+              "divided": true
             },
             {
               "path": "containers/containers/servers",
