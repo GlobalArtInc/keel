@@ -1,13 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use keel::prelude::*;
-use keel::sdk::sea_orm::{ConnectionTrait, EntityTrait, QuerySelect};
+use keel::sdk::sea_orm::sea_query::SimpleExpr;
+use keel::sdk::sea_orm::{ColumnTrait, Condition, ConnectionTrait, EntityTrait, QuerySelect};
 use keel_kube_client::{Kind as WorkloadKind, Namespace, Scope};
 use sha2::{Digest as _, Sha256};
 
 use crate::access::Granted;
-use crate::cluster;
 use crate::poll::Place;
+use crate::{cluster, workload};
 
 pub struct Snapshot(cluster::Model);
 
@@ -20,8 +21,10 @@ pub async fn all(db: &Db) -> Result<BTreeMap<String, Snapshot>> {
 }
 
 impl Snapshot {
-    pub fn namespaces(&self) -> Option<BTreeSet<Namespace>> {
-        listed(&self.0)
+    pub fn reading(&self) -> Option<Scope> {
+        Granted::stored(&self.0)
+            .ok()
+            .map(|granted| granted.placed())
     }
 
     pub async fn holds<C: ConnectionTrait>(&self, tx: &C) -> Result<bool> {
@@ -47,6 +50,7 @@ pub(crate) fn same(one: &cluster::Model, other: &cluster::Model) -> bool {
         && one.access == other.access
         && one.namespaces == other.namespaces
         && one.secrets == other.secrets
+        && one.reads == other.reads
 }
 
 pub(crate) fn print(row: &cluster::Model) -> [u8; 32] {
@@ -57,27 +61,43 @@ pub(crate) fn print(row: &cluster::Model) -> [u8; 32] {
         row.access,
         row.namespaces,
         row.secrets,
+        row.reads,
     ]);
     Sha256::digest(seen.to_string().as_bytes()).into()
 }
 
-pub(crate) fn listed(row: &cluster::Model) -> Option<BTreeSet<Namespace>> {
-    match Granted::stored(row) {
-        Ok(Granted {
-            scope: Scope::Named(names),
-            ..
-        }) => Some(names),
-        _ => None,
+pub fn inside(scope: &Scope, namespace: impl ColumnTrait) -> Option<SimpleExpr> {
+    match scope {
+        Scope::All => None,
+        Scope::Named(names) => Some(namespace.is_in(texts(names))),
+        Scope::Except(names) => Some(namespace.is_not_in(texts(names))),
     }
 }
 
-fn common(one: Scope, other: Scope) -> Scope {
-    match (one, other) {
-        (Scope::All, scope) | (scope, Scope::All) => scope,
-        (Scope::Named(one), Scope::Named(other)) => {
-            Scope::Named(one.intersection(&other).cloned().collect())
-        }
+pub(crate) fn read_in(row: &cluster::Model, namespace: impl ColumnTrait) -> Option<SimpleExpr> {
+    let reading = Granted::stored(row).map_or_else(
+        |_| Scope::Named(BTreeSet::new()),
+        |granted| granted.reading(),
+    );
+    inside(&reading, namespace)
+}
+
+pub(crate) fn workloads(row: &cluster::Model) -> Condition {
+    Condition::all()
+        .add(workload::Column::ClusterId.eq(row.id.as_str()))
+        .add_option(read_in(row, workload::Column::Namespace))
+}
+
+pub fn outside(scope: &Scope, namespace: impl ColumnTrait) -> Option<SimpleExpr> {
+    match scope {
+        Scope::All => None,
+        Scope::Named(names) => Some(namespace.is_not_in(texts(names))),
+        Scope::Except(names) => Some(namespace.is_in(texts(names))),
     }
+}
+
+fn texts(names: &BTreeSet<Namespace>) -> Vec<&str> {
+    names.iter().map(Namespace::as_str).collect()
 }
 
 pub(crate) fn workloads_read(complete: &BTreeSet<Place>) -> Option<Value> {
@@ -91,8 +111,9 @@ pub(crate) fn workloads_read(complete: &BTreeSet<Place>) -> Option<Value> {
         }
         Scope::Named(names)
     });
-    match read.reduce(common)? {
+    match read.reduce(Scope::common)? {
         Scope::All => Some(json!(true)),
+        Scope::Except(_) => None,
         Scope::Named(names) => (!names.is_empty())
             .then(|| json!(names.iter().map(Namespace::as_str).collect::<Vec<_>>())),
     }
@@ -109,7 +130,7 @@ pub(crate) fn counted(row: &cluster::Model, reading: Scope) -> Option<Scope> {
         ),
         _ => return None,
     };
-    Some(common(reading, read))
+    Some(reading.common(read))
 }
 
 #[cfg(test)]
@@ -148,6 +169,22 @@ mod tests {
             (&[], None, None),
         ] {
             assert_eq!(read(places, left_out), expected, "{places:?} {left_out:?}");
+        }
+    }
+
+    #[test]
+    fn another_choice_of_what_is_read_makes_former_answers_useless() {
+        let row = |mode: &str| cluster::Model {
+            reads: Some(json!({ "mode": mode, "namespaces": ["shop"] })),
+            ..cluster::sample("view")
+        };
+        let rows = [row("only"), row("except"), cluster::sample("view")];
+        for (place, one) in rows.iter().enumerate() {
+            for (other_place, other) in rows.iter().enumerate() {
+                let is_same = place == other_place;
+                assert_eq!(same(one, other), is_same, "{place} {other_place}");
+                assert_eq!(print(one) == print(other), is_same);
+            }
         }
     }
 

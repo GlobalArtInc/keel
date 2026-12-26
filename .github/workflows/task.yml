@@ -394,8 +394,29 @@ jobs:
         run: pnpm build
 
       - name: Build Storybook
+        id: storybook
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm build-storybook
+
+      - name: Install chromium for the Storybook test runner
+        if: ${{ !cancelled() && steps.storybook.outcome == 'success' }}
+        run: pnpm exec playwright install chromium
+
+      - name: Install the system libraries chromium still lacks
+        if: ${{ !cancelled() && steps.storybook.outcome == 'success' }}
+        run: |
+          browsers=$(find "$HOME/.cache/ms-playwright" -type f \( -name chrome -o -name chrome-headless-shell -o -name headless_shell \))
+          test -n "$browsers"
+          if echo "$browsers" | xargs ldd | grep 'not found'; then
+            pnpm exec playwright install-deps chromium
+          fi
+
+      - name: Stories and accessibility against the static Storybook
+        if: ${{ !cancelled() && steps.storybook.outcome == 'success' }}
+        run: |
+          pnpm exec http-server storybook-static --port 6006 --silent &
+          pnpm exec wait-on http://127.0.0.1:6006/index.json
+          pnpm test-storybook
 
       - name: Upload Storybook
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}

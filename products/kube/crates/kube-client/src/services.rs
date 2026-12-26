@@ -9,7 +9,7 @@ use crate::address::{Name, Namespace, ObjectKind, ObjectName, Path, Resource, Sc
 use crate::client::Client;
 use crate::error::Error;
 use crate::objects::Object;
-use crate::pages::Objects;
+use crate::pages::{Objects, Placed};
 use crate::table::{Head, RawHead};
 use crate::text::Room;
 
@@ -27,6 +27,7 @@ const ADDRESS_CAP: usize = 253;
 pub struct Services {
     pub services: Vec<Service>,
     pub cut: bool,
+    pub closed: Vec<Namespace>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,7 +70,10 @@ pub struct ServicePod {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Endpoints(BTreeMap<Place, Counts>);
+pub struct Endpoints {
+    known: BTreeMap<Place, Counts>,
+    closed: Vec<Namespace>,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Counts {
@@ -173,12 +177,24 @@ struct Slice {
     others: Vec<(String, bool)>,
 }
 
+impl Placed for RawService {
+    fn home(&self) -> Option<&str> {
+        self.metadata.home()
+    }
+}
+
+impl Placed for RawSlice {
+    fn home(&self) -> Option<&str> {
+        self.metadata.home()
+    }
+}
+
 impl Client {
     pub async fn services(&self, scope: &Scope, most: usize) -> Result<Services, Error> {
         let found = self
             .wire
             .capped(
-                &scope.places(),
+                scope,
                 |namespace| Path::of(SERVICES, namespace),
                 &mut Objects(RawService::read),
                 most,
@@ -187,11 +203,13 @@ impl Client {
         Ok(Services {
             services: found.items,
             cut: found.cut,
+            closed: found.closed,
         })
     }
 
     pub async fn endpoints(&self, scope: &Scope) -> Result<Endpoints, Error> {
-        Ok(Endpoints::of(self.behind(scope, SERVICE_NAME).await?))
+        let (behind, closed) = self.behind(scope, SERVICE_NAME).await?;
+        Ok(Endpoints::of(behind, closed))
     }
 
     pub async fn service_pods(&self, service: &Object) -> Result<Option<Vec<ServicePod>>, Error> {
@@ -205,7 +223,7 @@ impl Client {
         }
         let name = Name::parse(service.name().as_str())?;
         let scope = Scope::Named([namespace.clone()].into());
-        let mut behind = self
+        let (mut behind, _) = self
             .behind(&scope, &format!("{SERVICE_NAME}={name}"))
             .await?;
         let place = (namespace.clone(), service.name().clone());
@@ -217,11 +235,15 @@ impl Client {
         ))
     }
 
-    async fn behind(&self, scope: &Scope, selector: &str) -> Result<Behind, Error> {
+    async fn behind(
+        &self,
+        scope: &Scope,
+        selector: &str,
+    ) -> Result<(Behind, Vec<Namespace>), Error> {
         let found = self
             .wire
             .capped(
-                &scope.places(),
+                scope,
                 |namespace| Path::of(SLICES, namespace).query("labelSelector", selector),
                 &mut Objects(RawSlice::read),
                 usize::MAX,
@@ -230,7 +252,7 @@ impl Client {
         if found.cut {
             return Err(Error::TooLarge);
         }
-        Ok(merged(found.items))
+        Ok((merged(found.items), found.closed))
     }
 }
 
@@ -254,23 +276,22 @@ fn merged(slices: Vec<Slice>) -> Behind {
 }
 
 impl Endpoints {
-    fn of(behind: Behind) -> Self {
-        Self(
-            behind
-                .into_iter()
-                .map(|(service, Ends { pods, others })| {
-                    let pods = ServicePods {
-                        ready: pods.values().filter(|pod| pod.ready).count(),
-                        total: pods.len(),
-                    };
-                    let addresses = ServicePods {
-                        ready: pods.ready + others.values().filter(|ready| **ready).count(),
-                        total: pods.total + others.len(),
-                    };
-                    (service, Counts { pods, addresses })
-                })
-                .collect(),
-        )
+    fn of(behind: Behind, closed: Vec<Namespace>) -> Self {
+        let known = behind
+            .into_iter()
+            .map(|(service, Ends { pods, others })| {
+                let pods = ServicePods {
+                    ready: pods.values().filter(|pod| pod.ready).count(),
+                    total: pods.len(),
+                };
+                let addresses = ServicePods {
+                    ready: pods.ready + others.values().filter(|ready| **ready).count(),
+                    total: pods.total + others.len(),
+                };
+                (service, Counts { pods, addresses })
+            })
+            .collect();
+        Self { known, closed }
     }
 
     pub fn pods(&self, service: &Service) -> Option<ServicePods> {
@@ -290,7 +311,10 @@ impl Endpoints {
 
     fn counts(&self, service: &Service) -> Option<Counts> {
         let place = (service.namespace.clone()?, service.object.clone()?);
-        Some(self.0.get(&place).copied().unwrap_or_default())
+        if self.closed.contains(&place.0) {
+            return None;
+        }
+        Some(self.known.get(&place).copied().unwrap_or_default())
     }
 }
 

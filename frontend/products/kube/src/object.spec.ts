@@ -39,9 +39,12 @@ import {
   EMPTY,
   FOREIGN,
   INGRESS,
+  LEFT_OUT,
   MANAGED_CONFIG_MAP,
   MANAGED_PREVIEW,
   NODE,
+  NODE_EVENTS_LEFT_OUT,
+  NOTHING_READ,
   OBJECT_FUNCTIONS,
   OPENED_OBJECT,
   OUTDATED,
@@ -77,10 +80,11 @@ async function render(
   url = '/',
   home: { canLeave: boolean } | null = null,
   cluster = page.cluster.id,
+  descriptors = OBJECT_FUNCTIONS,
 ) {
   const client = new KeelMockClient({
     answers: { [OBJECT_GET]: ok(page), [OBJECT_YAML]: ok(OPENED_OBJECT), ...answers },
-    descriptors: OBJECT_FUNCTIONS,
+    descriptors,
   });
   const screens = jest.fn();
   const leave = jest.fn();
@@ -243,6 +247,8 @@ describe('the page of an object', () => {
     [OUTDATED, 'button.update-rights'],
     [FOREIGN, 'button.open-rights'],
     [OUTSIDE, 'button.edit-cluster'],
+    [LEFT_OUT, 'button.edit-cluster'],
+    [NOTHING_READ, 'button.edit-cluster'],
     [SECRETS_OFF, 'button.edit-cluster'],
     [ABSENT, null],
     [SILENT, 'button.retry'],
@@ -277,6 +283,41 @@ describe('the page of an object', () => {
       screen: 'kube.cluster.edit',
       params: { id: OUTSIDE.cluster.id },
     });
+  });
+
+  it.each([
+    [NODE_EVENTS_LEFT_OUT, 'kube.object.view.leftOut.nodeEvents'],
+    [{ ...NODE_EVENTS_LEFT_OUT, kind: 'PersistentVolume' }, 'kube.object.view.leftOut.events'],
+  ])('says that the events are kept where Keel does not read: %#', async (page, words) => {
+    const { find, text, openTab, screens } = await render(page);
+
+    await openTab(2);
+
+    expect(text('.left-out')).toBe(words);
+    expect(find('keel-kube-unavailable')).toBeNull();
+    expect(find('keel-kube-events-panel')?.textContent).not.toContain(
+      'kube.workload.view.events.none',
+    );
+    find<HTMLButtonElement>('button.edit-cluster')?.click();
+    expect(screens).toHaveBeenCalledWith({
+      screen: 'kube.cluster.edit',
+      params: { id: page.cluster.id },
+    });
+  });
+
+  it('offers no way to the settings of the cluster to a person who may not change them', async () => {
+    const descriptors = OBJECT_FUNCTIONS.filter((entry) => entry.name !== 'kube.cluster.edit');
+    const viewed = (page: ObjectPage) => render(page, {}, '/', null, page.cluster.id, descriptors);
+
+    const refused = await viewed(LEFT_OUT);
+    expect(refused.find('.refusal')?.textContent).toContain(LEFT_OUT.refusal?.title);
+    expect(refused.find('button.edit-cluster')).toBeNull();
+    TestBed.resetTestingModule();
+
+    const node = await viewed(NODE_EVENTS_LEFT_OUT);
+    await node.openTab(2);
+    expect(node.text('.left-out')).toBe('kube.object.view.leftOut.nodeEvents');
+    expect(node.find('button.edit-cluster')).toBeNull();
   });
 
   it('keeps the tab in the address', async () => {

@@ -19,7 +19,6 @@ use keel_kube_client::{
 use crate::api::{CLUSTER_PARAM, Stored};
 use crate::flux_page::{self, TOOLKIT};
 use crate::kinds::{OwnColumn, Section};
-use crate::namespaces;
 use crate::object_actions::{DELETE, DELETED, PREVIEW};
 use crate::object_page::GET;
 use crate::object_place::{Gate, ObjectAddress, ObjectRow, Refusal};
@@ -27,12 +26,16 @@ use crate::poll::is_system;
 use crate::snapshots::{Key, Line, Missed, ROWS, Sheet, Sheets, unanswered};
 use crate::standing::{Course, Standing};
 use crate::workload_page::within;
+use crate::{namespace_facts, namespaces};
 
 pub(crate) const READ: &str = "kube.object.read";
 const CUT: &str = "kube.object.cut";
+const CUT_WIDE: &str = "kube.object.cut_wide";
 pub(crate) const SYSTEM: &str = "kube.object.system";
 pub(crate) const ANYWHERE: &str = "kube.object.anywhere";
 const MISSED: &str = "kube.object.missed";
+const CLOSED: &str = "kube.object.closed";
+const CLOSED_NAMED: usize = 5;
 const UNREAD: &str = "kube.object.pauses_unread";
 const NAME: &str = "name";
 const NAMESPACE: &str = "namespace";
@@ -63,12 +66,20 @@ pub(crate) struct Asked<'r> {
     pub cluster: &'r str,
     pub entry: &'static Entry,
     pub scope: &'r Scope,
+    pub wanted: &'r Scope,
+    pub permitted: &'r Scope,
     pub secrets: Option<&'r Scope>,
     pub rows: usize,
     pub until: Instant,
 }
 
-pub(crate) type Lines = (Vec<Line>, bool);
+#[derive(Default)]
+pub(crate) struct Lines {
+    pub lines: Vec<Line>,
+    pub cut: bool,
+    pub closed: Vec<Namespace>,
+}
+
 pub(crate) type Cells = BTreeMap<&'static str, Value>;
 
 #[derive(Clone, Copy)]
@@ -86,18 +97,21 @@ pub(crate) struct Tally {
 
 impl Tally {
     fn of(&self, line: &Line) -> Option<Cell> {
-        let is_among = match &self.among {
-            Scope::All => true,
-            Scope::Named(names) => names.iter().any(|own| own.as_str() == line.name),
-        };
+        let own = Namespace::parse(&line.name).ok();
         let count = self.counts.get(&line.name).copied().unwrap_or_default();
-        is_among.then_some(Cell::Number(count as f64))
+        self.among
+            .keeps(own.as_ref())
+            .then_some(Cell::Number(count as f64))
     }
 }
 
 #[async_trait]
 pub(crate) trait Own: Send + Sync {
     async fn lines(&self, asked: Asked<'_>) -> Result<Lines, Error>;
+
+    fn keeps(&self, asked: Asked<'_>, line: &Line) -> bool {
+        is_kept(asked, line)
+    }
 
     fn column(&self, own: &OwnColumn) -> Option<Column>;
 
@@ -113,8 +127,8 @@ pub(crate) trait Own: Send + Sync {
         None
     }
 
-    fn cut(&self) -> &'static str {
-        CUT
+    fn cut(&self, is_wide: bool) -> &'static str {
+        cut(is_wide)
     }
 
     async fn tally(&self, _: Around<'_>) -> Result<Option<Tally>> {
@@ -142,10 +156,7 @@ struct Steps {
 
 impl Steps {
     fn of(gate: &Gate, kinds: &[&'static str], asked: &BTreeSet<Namespace>) -> Self {
-        let entries: Vec<_> = kinds
-            .iter()
-            .filter_map(|kind| catalog::by_id(kind))
-            .collect();
+        let entries: Vec<_> = entries(kinds).collect();
         let only_placed = !asked.is_empty() && entries.iter().any(|entry| entry.namespaced);
         let (mut open, mut closed) = (Vec::new(), Vec::new());
         for entry in entries {
@@ -163,10 +174,25 @@ impl Steps {
         Self { open, closed }
     }
 
+    fn whole(kinds: &[&'static str]) -> Self {
+        Self {
+            open: entries(kinds).map(|entry| (entry, Scope::All)).collect(),
+            closed: Vec::new(),
+        }
+    }
+
     fn key(&self, gate: &Gate, section: &'static str) -> Key {
         let reads = self.open.iter().map(|(entry, scope)| (entry.id, scope));
         Key::new(gate.row(), section, reads)
     }
+}
+
+fn cut(is_wide: bool) -> &'static str {
+    if is_wide { CUT_WIDE } else { CUT }
+}
+
+fn entries(kinds: &[&'static str]) -> impl Iterator<Item = &'static Entry> {
+    kinds.iter().filter_map(|kind| catalog::by_id(kind))
 }
 
 pub(crate) struct Found {
@@ -221,6 +247,29 @@ impl Reader {
                 return Ok(Ok(Found::of(sheet, own.closed)));
             }
         }
+        self.load(db, gate, reads, own).await
+    }
+
+    pub(crate) async fn whole(
+        &self,
+        db: &Db,
+        gate: &Gate,
+        reads: Reads,
+    ) -> Result<Result<Found, Refusal>> {
+        match gate.permitted() {
+            Ok(Scope::All) => self.load(db, gate, reads, Steps::whole(reads.kinds)).await,
+            Ok(Scope::Named(_) | Scope::Except(_)) => Ok(Err(Refusal::Outside)),
+            Err(refusal) => Ok(Err(refusal)),
+        }
+    }
+
+    async fn load(
+        &self,
+        db: &Db,
+        gate: &Gate,
+        reads: Reads,
+        own: Steps,
+    ) -> Result<Result<Found, Refusal>> {
         let key = own.key(gate, reads.section);
         if let Some(sheet) = self.sheets.fresh(&key) {
             return Ok(Ok(Found::of(sheet, own.closed)));
@@ -259,15 +308,17 @@ where
     F: Future<Output = Part>,
 {
     let (mut lines, mut cut, mut missed) = (Vec::new(), false, Vec::new());
+    let mut closed = Vec::new();
     let all = steps.len();
     for (step, left) in steps.into_iter().zip((1..=all as u32).rev()) {
         let kind = step.0.kind;
         let share = until.saturating_duration_since(Instant::now()) / left;
         let rows = ROWS.saturating_sub(lines.len());
         match timeout(share, read(step, rows)).await {
-            Ok(Ok((found, is_cut))) => {
-                lines.extend(found);
-                cut |= is_cut;
+            Ok(Ok(found)) => {
+                lines.extend(found.lines);
+                cut |= found.cut;
+                closed.extend(found.closed);
             }
             Ok(Err(refusal)) => missed.push(Missed { kind, refusal }),
             Err(_) => missed.push(Missed {
@@ -280,18 +331,20 @@ where
         return Err(closing(missed.into_iter().map(|one| one.refusal)));
     }
     missed.retain(|one| one.refusal != Refusal::Absent);
-    Ok(Sheet::new(lines, cut, missed))
+    Ok(Sheet::new(lines, cut, missed).without(closed))
 }
 
 async fn part(
     client: &Client,
     gate: &Gate,
-    (entry, scope): Step,
+    (entry, wanted): Step,
     rows: usize,
     reads: Reads,
     until: Instant,
 ) -> Part {
     let cluster = gate.row().id.as_str();
+    let scope = gate.way(entry, &wanted)?;
+    let (permitted, reading) = (gate.permitted()?, gate.reading()?);
     let secrets =
         catalog::by_id(SECRET).and_then(|secret| gate.list(secret, &BTreeSet::new()).ok());
     let asked = Asked {
@@ -299,6 +352,8 @@ async fn part(
         cluster,
         entry,
         scope: &scope,
+        wanted: &wanted,
+        permitted: &permitted,
         secrets: secrets.as_ref(),
         rows,
         until: until - BESIDE,
@@ -307,13 +362,33 @@ async fn part(
         Some(own) => own.lines(asked).await,
         None => tabled(asked, reads.columns).await,
     };
-    read.map_err(|error| {
+    let mut found = read.map_err(|error| {
         let refusal = gate.refusal(&error);
         if refusal != Refusal::Absent {
             tracing::warn!(cluster, section = reads.section, kind = entry.id, error = %error, "a kind of a section of a cluster was not read");
         }
         refusal
-    })
+    })?;
+    for line in &mut found.lines {
+        line.close(reads.columns, &reading);
+    }
+    found.lines.retain(|line| match reads.own {
+        Some(own) => own.keeps(asked, line),
+        None => is_kept(asked, line),
+    });
+    if !found.closed.is_empty() {
+        let names = named(&found.closed);
+        tracing::warn!(cluster, section = reads.section, kind = entry.id, namespaces = %names, "some namespaces of a cluster did not open");
+    }
+    Ok(found)
+}
+
+fn is_kept(asked: Asked<'_>, line: &Line) -> bool {
+    if asked.entry.id == namespace_facts::NAMESPACE {
+        let own = Namespace::parse(&line.name).ok();
+        return asked.wanted.keeps(own.as_ref());
+    }
+    asked.wanted.keeps(line.namespace.as_ref())
 }
 
 async fn tabled(asked: Asked<'_>, columns: &[OwnColumn]) -> Result<Lines, Error> {
@@ -342,7 +417,11 @@ async fn tabled(asked: Asked<'_>, columns: &[OwnColumn]) -> Result<Lines, Error>
             Line::of(asked.entry, row, columns, &places, course)
         })
         .collect();
-    Ok((lines, table.cut))
+    Ok(Lines {
+        lines,
+        cut: table.cut,
+        closed: table.closed,
+    })
 }
 
 struct Courses {
@@ -369,7 +448,7 @@ impl Courses {
         });
         Self {
             read: read.collect(),
-            others: if found.cut {
+            others: if found.cut || !found.closed.is_empty() {
                 Course::Unread
             } else {
                 Course::Steady
@@ -530,9 +609,9 @@ impl Line {
         places: &[Option<usize>],
         course: Course,
     ) -> Self {
-        let unread = (course == Course::Unread).then_some(Some(Cell::Flag(true)));
         Self {
             kind,
+            pause_unread: course == Course::Unread,
             cells: columns
                 .iter()
                 .zip(places)
@@ -543,7 +622,6 @@ impl Line {
                         None => fitting(own.shape, printed?.as_ref()?),
                     }
                 })
-                .chain(unread)
                 .collect(),
             uid: row.uid,
             name: row.name,
@@ -553,12 +631,19 @@ impl Line {
         }
     }
 
-    pub(crate) fn cell(&self, place: usize) -> Option<&Cell> {
-        self.cells.get(place)?.as_ref()
+    fn close(&mut self, columns: &[OwnColumn], reading: &Scope) {
+        for (cell, own) in self.cells.iter_mut().zip(columns) {
+            if own.is_placed
+                && let Some(Cell::Text(text)) = cell
+                && !reading.keeps(home(text).as_ref())
+            {
+                *cell = None;
+            }
+        }
     }
 
-    fn is_pause_unread(&self, columns: &[OwnColumn]) -> bool {
-        self.cell(columns.len()).is_some()
+    pub(crate) fn cell(&self, place: usize) -> Option<&Cell> {
+        self.cells.get(place)?.as_ref()
     }
 
     fn text(&self, field: Field) -> Option<&str> {
@@ -599,6 +684,21 @@ impl Line {
     fn place(&self) -> (&str, Option<&Namespace>, &str) {
         (&self.name, self.namespace.as_ref(), &self.uid)
     }
+}
+
+impl Sheet {
+    fn among(&self, chosen: Option<&Scope>) -> usize {
+        let is_chosen = |line: &&Line| match (chosen, &line.namespace) {
+            (Some(chosen), Some(namespace)) => chosen.covers(namespace),
+            (None, _) | (_, None) => true,
+        };
+        self.lines.iter().filter(is_chosen).count()
+    }
+}
+
+fn home(text: &str) -> Option<Namespace> {
+    let (namespace, _) = text.split_once('/')?;
+    Namespace::parse(namespace).ok()
 }
 
 struct Sieve<'q> {
@@ -831,12 +931,13 @@ impl ListSource for Objects {
             None => sheet,
         };
         let mut notes = unseen(&missed, texts.as_ref(), lang);
+        notes.extend(unopened(&sheet, texts.as_ref(), lang));
         let Chosen {
             lines: found,
             hidden,
         } = chosen(&sheet, query, &spec.search, columns)?;
         let is_narrowed = !query.search.trim().is_empty() || !query.filters.is_empty();
-        let is_failed = missed.iter().any(|one| one.refusal != Refusal::Outside);
+        let is_failed = missed.iter().any(|one| !one.refusal.is_chosen());
         let notice = missed
             .first()
             .filter(|_| is_failed && found.is_empty() && hidden == 0 && !is_narrowed)
@@ -844,7 +945,7 @@ impl ListSource for Objects {
                 let notice = one.refusal.notice(cluster, texts.as_ref(), lang);
                 notice.text(std::mem::take(&mut notes).join(". "))
             });
-        notes.extend(unread(&sheet.lines, columns, texts.as_ref(), lang));
+        notes.extend(unread(&sheet.lines, texts.as_ref(), lang));
         let size = query.page_size as usize;
         let passed = (query.page as usize).saturating_sub(1).saturating_mul(size);
         let data = found
@@ -869,8 +970,11 @@ impl ListSource for Objects {
             .collect();
         let left_out = [
             sheet.cut.then(|| {
-                let key = own.map_or(CUT, |own| own.cut());
-                (key, json!({ "limit": sheet.lines.len() }))
+                let spread =
+                    entries(self.section.kinds).find_map(|entry| gate.spread(entry, &asked));
+                let is_wide = spread.is_some();
+                let key = own.map_or_else(|| cut(is_wide), |own| own.cut(is_wide));
+                (key, json!({ "limit": sheet.among(spread.as_ref()) }))
             }),
             (hidden > 0).then(|| (SYSTEM, json!({ "count": hidden }))),
         ];
@@ -916,9 +1020,28 @@ fn unseen(missed: &[Missed], texts: &dyn Texts, lang: &str) -> Vec<String> {
         .collect()
 }
 
-fn unread(lines: &[Line], columns: &[OwnColumn], texts: &dyn Texts, lang: &str) -> Option<String> {
+fn unopened(sheet: &Sheet, texts: &dyn Texts, lang: &str) -> Option<String> {
+    let names = named(&sheet.closed);
+    (!names.is_empty()).then(|| {
+        texts
+            .text(lang, CLOSED, &json!({ "names": names }))
+            .unwrap_or_else(|| CLOSED.to_owned())
+    })
+}
+
+fn named<'n>(closed: impl IntoIterator<Item = &'n Namespace>) -> String {
+    let closed: Vec<&str> = closed.into_iter().map(Namespace::as_str).collect();
+    let shown = closed.len().min(CLOSED_NAMED);
+    let names = closed[..shown].join(", ");
+    match closed.len() - shown {
+        0 => names,
+        more => format!("{names} +{more}"),
+    }
+}
+
+fn unread(lines: &[Line], texts: &dyn Texts, lang: &str) -> Option<String> {
     let mut kinds: Vec<&str> = Vec::new();
-    for line in lines.iter().filter(|line| line.is_pause_unread(columns)) {
+    for line in lines.iter().filter(|line| line.pause_unread) {
         if !kinds.contains(&line.kind.kind) {
             kinds.push(line.kind.kind);
         }
@@ -1051,6 +1174,7 @@ mod tests {
 
     use super::*;
     use crate::cluster;
+    use crate::kinds::SECTIONS;
 
     const COLUMNS: &[OwnColumn] = &[
         OwnColumn {
@@ -1059,6 +1183,7 @@ mod tests {
             other: None,
             shape: Shape::Number,
             standing: None,
+            is_placed: false,
         },
         OwnColumn {
             key: "class",
@@ -1066,11 +1191,13 @@ mod tests {
             other: None,
             shape: Shape::Text,
             standing: None,
+            is_placed: false,
         },
     ];
 
     fn line(namespace: &str, name: &str, cells: [Option<Cell>; 2]) -> Line {
         Line {
+            pause_unread: false,
             kind: catalog::by_id("config_map").expect("a kind"),
             uid: "u".to_owned(),
             name: name.to_owned(),
@@ -1183,8 +1310,10 @@ mod tests {
             other: None,
             shape: Shape::Size,
             standing: None,
+            is_placed: false,
         }];
         let sized = |size: &str| Line {
+            pause_unread: false,
             cells: vec![fitting(Shape::Size, &Cell::Text(size.to_owned()))],
             ..line("shop", size, [None, None])
         };
@@ -1273,13 +1402,19 @@ mod tests {
             applied: None,
             applied_unknown: false,
         };
-        for (cut, others) in [(false, Course::Steady), (true, Course::Unread)] {
+        let gone = || vec![Namespace::parse("gone").expect("a namespace")];
+        for (cut, closed, others) in [
+            (false, Vec::new(), Course::Steady),
+            (true, Vec::new(), Course::Unread),
+            (false, gone(), Course::Unread),
+        ] {
             let courses = Courses::of(FluxObjects {
                 objects: vec![
                     own("held", FluxState::Suspended),
                     own("broken", FluxState::Failed),
                 ],
                 cut,
+                closed,
             });
             let one = |namespace: &str, name: &str| {
                 courses.one(
@@ -1312,9 +1447,10 @@ mod tests {
             let (first, second) = (first.clone(), second.clone());
             async move {
                 match first {
-                    _ if entry.id == "role" => {
-                        second.map(|()| (vec![line("shop", "viewer", [None, None])], false))
-                    }
+                    _ if entry.id == "role" => second.map(|()| Lines {
+                        lines: vec![line("shop", "viewer", [None, None])],
+                        ..Lines::default()
+                    }),
                     Some(refusal) => Err(refusal),
                     None => pending().await,
                 }
@@ -1380,6 +1516,51 @@ mod tests {
             refusal: Refusal::Outside,
         };
         assert_eq!(steps.closed, [closed]);
+    }
+
+    #[test]
+    fn no_section_reads_a_namespace_that_is_left_out() {
+        let bank: BTreeSet<Namespace> = [Namespace::parse("bank").expect("a namespace")].into();
+        for (mode, name) in [("only", "shop"), ("except", "bank")] {
+            let gate = Gate::of(cluster::Model {
+                secrets: true,
+                reads: Some(json!({ "mode": mode, "namespaces": [name] })),
+                ..cluster::sample("full")
+            });
+            for section in SECTIONS {
+                let placed = entries(section.kinds).filter(|entry| entry.namespaced);
+                let closed: Vec<_> = placed.map(|entry| entry.kind).collect();
+                if closed.is_empty() {
+                    continue;
+                }
+                let steps = Steps::of(&gate, section.kinds, &bank);
+                assert!(steps.open.is_empty(), "{}", section.function);
+                let refused = steps.closed.into_iter();
+                let refused: Vec<_> = refused.map(|one| (one.kind, one.refusal)).collect();
+                let expected: Vec<_> = closed
+                    .into_iter()
+                    .map(|kind| (kind, Refusal::LeftOut))
+                    .collect();
+                assert_eq!(refused, expected, "{}", section.function);
+            }
+        }
+    }
+
+    #[test]
+    fn namespaces_that_did_not_open_are_named_and_a_crowd_of_them_is_numbered() {
+        let sheet = |count: usize| {
+            let closed = (0..count).filter_map(|own| Namespace::parse(&format!("n{own}")).ok());
+            sheet().without(closed)
+        };
+        for (count, expected) in [
+            (0, None),
+            (2, Some("n0, n1")),
+            (7, Some("n0, n1, n2, n3, n4 +2")),
+        ] {
+            let told = expected.map(|names| format!("{CLOSED} {}", json!({ "names": names })));
+            assert_eq!(unopened(&sheet(count), &Keys, "en"), told);
+        }
+        assert!(!sheet(1).is_whole());
     }
 
     #[test]

@@ -58,6 +58,7 @@ pub struct OwnColumn {
     pub other: Option<&'static str>,
     pub shape: Shape,
     pub(crate) standing: Option<Standing>,
+    pub(crate) is_placed: bool,
 }
 
 pub struct Section {
@@ -465,7 +466,7 @@ pub static SECTIONS: &[Section] = &[
             column("capacity", "Capacity", Shape::Size),
             column("accessModes", "Access Modes", Shape::Text),
             column("reclaimPolicy", "Reclaim Policy", Shape::Text),
-            column("claim", "Claim", Shape::Text),
+            placed("claim", "Claim"),
             column("class", "StorageClass", Shape::Text),
         ],
         own: None,
@@ -622,12 +623,20 @@ const fn column(key: &'static str, from: &'static str, shape: Shape) -> OwnColum
         other: None,
         shape,
         standing: None,
+        is_placed: false,
     }
 }
 
 const fn standing(key: &'static str, from: &'static str, standing: Standing) -> OwnColumn {
     OwnColumn {
         standing: Some(standing),
+        ..column(key, from, Shape::Text)
+    }
+}
+
+const fn placed(key: &'static str, from: &'static str) -> OwnColumn {
+    OwnColumn {
+        is_placed: true,
         ..column(key, from, Shape::Text)
     }
 }
@@ -675,14 +684,14 @@ pub(crate) struct Resources {
     pub whole: Vec<Resource>,
 }
 
-pub(crate) fn resources(reading: &Scope) -> Resources {
+pub(crate) fn resources(permitted: &Scope) -> Resources {
     let is_shown = |entry: &Entry| {
         let mut sections = SECTIONS.iter();
         sections.any(|section| section.kinds.contains(&entry.id))
             || WorkloadKind::parse(entry.kind).is_some()
     };
     let is_given =
-        |entry: &Entry| *reading == Scope::All || account::is_seen_from_namespaces(entry);
+        |entry: &Entry| *permitted == Scope::All || account::is_seen_from_namespaces(entry);
     let mut found = Resources::default();
     for entry in KINDS.iter().filter(|entry| is_shown(entry)) {
         let resource = (entry.group, entry.plural);

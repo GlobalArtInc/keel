@@ -261,7 +261,7 @@ async fn view() {
     let owner = ownership::of(&found, &[]).unwrap();
     assert_eq!(owner.tool, Tool::FluxKustomization);
     assert_eq!((found.ready, found.wanted), (1, 1));
-    assert_eq!(client.managed_by(&owner).await, Ok(None));
+    assert_eq!(client.managed_by(&owner, &Scope::All).await, Ok(None));
     let pods = client
         .pods(Kind::Deployment, &shop, &workload())
         .await
