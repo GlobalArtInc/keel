@@ -198,6 +198,7 @@ pub(crate) fn reason(error: &Error) -> String {
         | Error::Invalid { .. }
         | Error::TooLarge
         | Error::Broken { .. }
+        | Error::NoWebSocket(_)
         | Error::Unsent(_) => ANSWER.to_owned(),
     }
 }
