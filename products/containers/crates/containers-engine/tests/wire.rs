@@ -379,28 +379,26 @@ fn a_network_of_docker_has_an_interface_only_when_the_engine_names_it() {
 #[test]
 fn unknown_insecure_registries_are_told_from_none() {
     type Edit = fn(&mut serde_json::Value);
-    let compat = || json!({ "DockerRootDir": "/var/lib/docker", "MemTotal": 1 });
     let docker = |edit: Edit| {
         let recorded = include_str!("answers/docker-26.1.4/registries.json");
-        let mut said = compat();
+        let mut said = json!({});
         said["RegistryConfig"] = serde_json::from_str(recorded).expect("JSON");
         edit(&mut said["RegistryConfig"]);
         let (_fake, engine) = Fake::docker(vec![sized("200 OK", &said)]);
-        engine.info(QUICK).expect("the information")
+        engine.insecure_registries(QUICK).expect("the registries")
     };
     let podman = |edit: Edit| {
         let recorded = include_str!("answers/podman-5.4.2/registries.json");
-        let mut said = json!({ "store": { "graphRoot": "/var/lib/containers/storage" } });
+        let mut said = json!({});
         said["registries"] = serde_json::from_str(recorded).expect("JSON");
         edit(&mut said["registries"]);
-        let replies = vec![sized("200 OK", &compat()), sized("200 OK", &said)];
-        let (_fake, engine) = Fake::podman(replies);
-        engine.info(QUICK).expect("the information")
+        let (_fake, engine) = Fake::podman(vec![sized("200 OK", &said)]);
+        engine.insecure_registries(QUICK).expect("the registries")
     };
     let told = |list: &[&str]| Some(list.iter().map(|&name| name.to_owned()).collect::<Vec<_>>());
 
     assert_eq!(
-        docker(|_| {}).insecure_registries,
+        docker(|_| {}),
         told(&["registry.test:5000", "10.20.0.0/16", "127.0.0.0/8"])
     );
     let unknown: [Edit; 5] = [
@@ -411,22 +409,22 @@ fn unknown_insecure_registries_are_told_from_none() {
         |said| said["IndexConfigs"]["docker.io"] = json!({}),
     ];
     for edit in unknown {
-        assert_eq!(docker(edit).insecure_registries, None);
+        assert_eq!(docker(edit), None);
     }
 
     assert_eq!(
-        podman(|_| {}).insecure_registries,
+        podman(|_| {}),
         told(&["mirrored.test", "registry.test:5000"])
     );
     let only_search: Edit = |said| *said = json!({ "search": ["docker.io"] });
-    assert_eq!(podman(only_search).insecure_registries, told(&[]));
+    assert_eq!(podman(only_search), told(&[]));
     let unknown: [Edit; 3] = [
         |said| *said = json!(null),
         |said| said["safe.test"] = json!({}),
         |said| said["mirrored.test"]["Mirrors"] = json!([{}]),
     ];
     for edit in unknown {
-        assert_eq!(podman(edit).insecure_registries, None);
+        assert_eq!(podman(edit), None);
     }
 }
 
@@ -437,10 +435,10 @@ fn a_mirror_without_a_verified_certificate_makes_docker_hub_insecure() {
         let mut registries: serde_json::Value = serde_json::from_str(recorded).expect("JSON");
         registries["Mirrors"] = json!(mirrors);
         registries["InsecureRegistryCIDRs"] = json!([range, "::1/128", "127.0.0.0/8"]);
-        let said = json!({ "DockerRootDir": "/", "MemTotal": 1, "RegistryConfig": registries });
+        let said = json!({ "RegistryConfig": registries });
         let (_fake, engine) = Fake::docker(vec![sized("200 OK", &said)]);
-        let info = engine.info(QUICK).expect("the information");
-        let insecure = info.insecure_registries.expect("a known list");
+        let insecure = engine.insecure_registries(QUICK).expect("the registries");
+        let insecure = insecure.expect("a known list");
         insecure.iter().any(|name| name == "docker.io")
     };
     let loopback = "127.0.0.0/8";

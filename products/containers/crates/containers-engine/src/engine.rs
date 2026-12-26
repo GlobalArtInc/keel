@@ -64,6 +64,12 @@ pub struct Engine {
     api: ApiVersion,
 }
 
+#[derive(Debug)]
+pub struct Greeted {
+    socket: PathBuf,
+    listener: Result<Option<u32>, Error>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Info {
     pub kind: Kind,
@@ -78,7 +84,6 @@ pub struct Info {
     pub cgroup_version: String,
     pub cgroup_driver: String,
     pub memory_total: i64,
-    pub insecure_registries: Option<Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -128,6 +133,11 @@ struct SaidInfo {
     #[serde(default, deserialize_with = "or_default")]
     cgroup_driver: String,
     mem_total: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct SaidRegistries {
     registry_config: Option<DockerRegistries>,
 }
 
@@ -254,6 +264,10 @@ impl Range {
 #[derive(Deserialize)]
 struct SaidPodmanInfo {
     store: PodmanStore,
+}
+
+#[derive(Deserialize)]
+struct SaidPodmanRegistries {
     registries: Option<BTreeMap<String, PodmanRegistry>>,
 }
 
@@ -302,13 +316,18 @@ struct PodmanStore {
     graph_root: String,
 }
 
-impl Engine {
-    pub fn connect(socket: impl AsRef<FilePath>, within: Timeouts) -> Result<Self, Error> {
-        let socket = socket.as_ref();
-        let ping = Request::get(Path::unversioned().fixed("_ping"));
-        exchange(socket, &ping, Patience::WholeAnswer, within)?;
+impl Greeted {
+    pub fn socket(&self) -> &FilePath {
+        &self.socket
+    }
+
+    pub fn listener(&self) -> Result<Option<u32>, Error> {
+        self.listener.clone()
+    }
+
+    pub fn agree(self, within: Timeouts) -> Result<Engine, Error> {
         let version = Request::get(Path::unversioned().fixed("version"));
-        let said: SaidVersion = exchange(socket, &version, Patience::WholeAnswer, within)?
+        let said: SaidVersion = exchange(&self.socket, &version, Patience::WholeAnswer, within)?
             .body
             .json(ANSWER_LIMIT)?;
 
@@ -346,12 +365,32 @@ impl Engine {
         {
             return Err(Error::unread("the engine no longer speaks API 1.51"));
         }
-        Ok(Self {
-            socket: socket.to_owned(),
+        Ok(Engine {
+            socket: self.socket,
             kind,
             version: plain(&said.version),
             api: newest.min(NEWEST_API),
         })
+    }
+}
+
+impl Engine {
+    pub fn connect(socket: impl AsRef<FilePath>, within: Timeouts) -> Result<Self, Error> {
+        Self::greet(socket, within)?.agree(within)
+    }
+
+    pub fn greet(socket: impl AsRef<FilePath>, within: Timeouts) -> Result<Greeted, Error> {
+        let socket = socket.as_ref();
+        let ping = Request::get(Path::unversioned().fixed("_ping"));
+        let answer = exchange(socket, &ping, Patience::WholeAnswer, within)?;
+        Ok(Greeted {
+            socket: socket.to_owned(),
+            listener: answer.body.listener(),
+        })
+    }
+
+    pub fn socket(&self) -> &FilePath {
+        &self.socket
     }
 
     pub fn kind(&self) -> Kind {
@@ -388,16 +427,12 @@ impl Engine {
 
     pub fn info(&self, within: Timeouts) -> Result<Info, Error> {
         let said: SaidInfo = self.read(self.path().fixed("info"), within)?;
-        let (root_dir, insecure_registries) = match self.kind {
+        let root_dir = match self.kind {
             Kind::Podman => {
                 let podman: SaidPodmanInfo = self.read(Path::libpod().fixed("info"), within)?;
-                let insecure = podman.registries.and_then(insecure_in_podman);
-                (podman.store.graph_root, insecure)
+                podman.store.graph_root
             }
-            Kind::Docker => {
-                let insecure = said.registry_config.and_then(DockerRegistries::insecure);
-                (said.docker_root_dir, insecure)
-            }
+            Kind::Docker => said.docker_root_dir,
         };
         let has = |option: &str| {
             said.security_options
@@ -420,7 +455,19 @@ impl Engine {
             cgroup_version: said.cgroup_version,
             cgroup_driver: said.cgroup_driver,
             memory_total: said.mem_total,
-            insecure_registries,
+        })
+    }
+
+    pub fn insecure_registries(&self, within: Timeouts) -> Result<Option<Vec<String>>, Error> {
+        Ok(match self.kind {
+            Kind::Podman => {
+                let said: SaidPodmanRegistries = self.read(Path::libpod().fixed("info"), within)?;
+                said.registries.and_then(insecure_in_podman)
+            }
+            Kind::Docker => {
+                let said: SaidRegistries = self.read(self.path().fixed("info"), within)?;
+                said.registry_config.and_then(DockerRegistries::insecure)
+            }
         })
     }
 
