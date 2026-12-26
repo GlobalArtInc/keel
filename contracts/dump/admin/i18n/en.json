@@ -2256,7 +2256,7 @@
           "not_applicable": "The stack {name} cannot be applied yet. Look at what is in the way",
           "nothing_to_do": "There is nothing to do for the stack {name}",
           "plan_changed": "Something changed on the server after you looked at the stack {name}. Look again",
-          "port_moves": "The port {port} moves from {from} to {to}, and both cannot hold it at once. Apply the set without this port first, then add it to {to}.",
+          "port_moves": "The port {port} moves from {from} to {to}, and both cannot hold it at once. Apply the stack without this port first, then add it to {to}",
           "reader": "The file could not be read. Try again",
           "renamed": "An applied stack keeps its name: its volumes carry it",
           "reveal": "The secret is not shown again. Give a new value to make it open",
