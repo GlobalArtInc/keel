@@ -16,6 +16,7 @@ keel-kube-releases = { workspace = true }
 
 [dev-dependencies]
 base64 = { workspace = true }
+flate2 = { workspace = true }
 keel-system = { workspace = true, features = ["audit", "cron"] }
 keel-testkit = { workspace = true }
 rcgen = { workspace = true }

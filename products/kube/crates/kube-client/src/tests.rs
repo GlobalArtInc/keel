@@ -5,6 +5,7 @@ mod discovery;
 mod flux;
 mod kubeconfig;
 mod listed;
+mod releases;
 mod server;
 mod tables;
 mod trust;

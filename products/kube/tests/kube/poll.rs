@@ -5,6 +5,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use keel::prelude::*;
 use keel::sdk::chrono::TimeDelta;
 use keel_system::audit::api::Flush;
@@ -34,6 +38,12 @@ const WORKLOADS: &str = "SELECT concat_ws('|', kind, name, status, ready, wanted
 const STATE: &str = "SELECT state FROM kube_cluster";
 const SEEN: &str = "SELECT coalesce(seen_at::text, '-') FROM kube_cluster";
 const RELEASED: &str = "SELECT concat_ws('|', namespace, name, status) FROM kube_release";
+const CHARTS: &str = "SELECT concat_ws('|', name, revision, chart, chart_version, app_version)
+    FROM kube_release ORDER BY name";
+const CHARTED: &str = "SELECT name FROM kube_release WHERE chart <> ''";
+const RELEASE_SECRETS: &str = "/api/v1/namespaces/ingress/secrets/sh.helm.release.v1.";
+const SECOND: &str = "/api/v1/namespaces/ingress/secrets/sh.helm.release.v1.traefik.v2";
+const THIRD: &str = "/api/v1/namespaces/ingress/secrets/sh.helm.release.v1.traefik.v3";
 const NOTED: &str = "SELECT coalesce(error, '-') FROM kube_cluster";
 const LOAD: &str = "SELECT concat_ws('|', cpu_used, memory_used) FROM kube_cluster";
 const HISTORY: &str = "SELECT concat_ws('|', count(*), bool_and(cpu_samples > 1),
@@ -59,6 +69,9 @@ enum Mood {
     ShopRefused,
     Crowded,
     NoReleases,
+    NoCharts,
+    Upgraded,
+    Fleet,
     Named,
     NamedMore,
     NamedWithoutPods,
@@ -215,6 +228,21 @@ fn answer(path: &str, mood: Mood) -> Answer {
         (Mood::NoPods, "/api/v1/namespaces/shop/pods") => return refused(500),
         (Mood::ShopRefused, "/apis/apps/v1/namespaces/shop/deployments") => return refused(403),
         (Mood::NoReleases, "/api/v1/secrets") => return refused(500),
+        (Mood::NoCharts, SECOND) => return refused(403),
+        (Mood::Upgraded, "/api/v1/secrets") => {
+            return names(json!([
+                release("traefik", "2", "superseded"),
+                release("traefik", "3", "deployed"),
+            ]));
+        }
+        (Mood::Upgraded, THIRD) => return release_secret("hunter2"),
+        (Mood::Fleet, "/api/v1/secrets") => {
+            return names(
+                (0..25)
+                    .map(|number| release(&format!("app-{number}"), "1", "deployed"))
+                    .collect(),
+            );
+        }
         (Mood::Named | Mood::NamedMore | Mood::NamedLate, "/api") => {
             return summary("", &["pods", "services"]);
         }
@@ -271,9 +299,10 @@ fn answer(path: &str, mood: Mood) -> Answer {
             ] },
         }])),
         "/api/v1/secrets" => names(json!([
-            release("1", "superseded"),
-            release("2", "deployed")
+            release("traefik", "1", "superseded"),
+            release("traefik", "2", "deployed")
         ])),
+        path if path.starts_with(RELEASE_SECRETS) => release_secret(&packed_release()),
         _ => Answer::Json(404, json!({ "message": "not found" })),
     }
 }
@@ -358,12 +387,37 @@ fn crowd() -> Value {
         .collect()
 }
 
-fn release(revision: &str, status: &str) -> Value {
+fn release(name: &str, revision: &str, status: &str) -> Value {
     json!({ "metadata": {
-        "name": format!("sh.helm.release.v1.traefik.v{revision}"),
+        "name": format!("sh.helm.release.v1.{name}.v{revision}"),
         "namespace": "ingress",
-        "labels": { "owner": "helm", "name": "traefik", "version": revision, "status": status },
+        "labels": { "owner": "helm", "name": name, "version": revision, "status": status },
     } })
+}
+
+fn packed_release() -> String {
+    let metadata = json!({ "name": "traefik", "version": "37.1.0", "appVersion": "v3.5.0" });
+    let release = json!({
+        "chart": { "metadata": metadata, "values": { "password": "hunter2" } },
+        "manifest": "hunter2",
+    });
+    let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
+    packed
+        .write_all(release.to_string().as_bytes())
+        .expect("the release is packed");
+    STANDARD.encode(packed.finish().expect("the release is packed"))
+}
+
+fn release_secret(release: &str) -> Answer {
+    Answer::Json(
+        200,
+        json!({
+            "kind": "Secret",
+            "type": "helm.sh/release.v1",
+            "metadata": { "labels": { "owner": "helm" } },
+            "data": { "release": STANDARD.encode(release) },
+        }),
+    )
 }
 
 async fn connected(state: &str) -> (Harness, Fake) {
@@ -775,6 +829,66 @@ async fn a_cluster_whose_poll_is_still_going_is_not_asked_again() {
 }
 
 #[tokio::test]
+async fn the_chart_of_a_revision_is_read_once_and_a_failed_reading_waits_ten_minutes() {
+    let (harness, fake) = connected("connected").await;
+    released(&harness).await;
+    released(&harness).await;
+    assert_eq!(
+        rows(&harness, CHARTS).await,
+        ["traefik|2|traefik|37.1.0|v3.5.0"]
+    );
+    assert_eq!(fake.asked(SECOND), 1);
+
+    fake.becomes(Mood::Upgraded);
+    released(&harness).await;
+    released(&harness).await;
+    assert_eq!(rows(&harness, CHARTS).await, ["traefik|3||"]);
+    assert_eq!(fake.asked(THIRD), 1);
+
+    harness.clock().advance(TimeDelta::minutes(10));
+    released(&harness).await;
+    assert_eq!(fake.asked(THIRD), 2);
+
+    fake.becomes(Mood::Well);
+    released(&harness).await;
+    assert_eq!(
+        rows(&harness, CHARTS).await,
+        ["traefik|2|traefik|37.1.0|v3.5.0"]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_release_whose_secret_may_not_be_read_stays_without_a_chart() {
+    let (harness, fake) = connected("connected").await;
+    fake.becomes(Mood::NoCharts);
+    released(&harness).await;
+    assert_eq!(rows(&harness, CHARTS).await, ["traefik|2||"]);
+    assert_eq!(rows(&harness, RELEASED).await, ["ingress|traefik|deployed"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn one_poll_reads_twenty_charts_and_the_next_one_the_rest() {
+    let (harness, fake) = connected("connected").await;
+    fake.becomes(Mood::Fleet);
+    run(&harness, RELEASES).await;
+    eventually("the first charts are stored", async || {
+        !rows(&harness, CHARTED).await.is_empty()
+    })
+    .await;
+    assert_eq!(rows(&harness, CHARTED).await.len(), 20);
+    assert_eq!(rows(&harness, CHARTS).await.len(), 25);
+
+    eventually("the rest is stored", async || {
+        run(&harness, RELEASES).await;
+        rows(&harness, CHARTED).await.len() == 25
+    })
+    .await;
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn without_a_right_to_secrets_the_releases_are_empty_and_the_list_says_why() {
     let (harness, fake) = connected("connected").await;
     released(&harness).await;
@@ -824,6 +938,7 @@ async fn with_secrets_switched_off_they_are_not_asked_for_at_any_level() {
         json!(["Keel may not see Secrets on production, so it does not read the releases there"])
     );
     assert_eq!(fake.asked("/api/v1/secrets"), 1);
+    assert_eq!(fake.asked(SECOND), 1);
     harness.finish().await;
 }
 

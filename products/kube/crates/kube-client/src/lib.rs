@@ -19,6 +19,7 @@ pub mod ownership;
 mod pages;
 mod pending;
 mod quantity;
+mod releases;
 mod scalers;
 mod secrets;
 mod services;
@@ -50,6 +51,7 @@ pub use model::{
 pub use nodes::{Capacity, NodeEntry, NodeList, NodeStatus};
 pub use objects::{Manager, Object, owners};
 pub use pending::{PendingPod, PendingPods, Wait, WaitState};
+pub use releases::ReleaseChart;
 pub use scalers::{Scaler, ScalerState, Scalers};
 pub use secrets::{ReleaseEntry, Secret, SecretEntry};
 pub use services::{Endpoints, Service, ServicePod, ServicePods, ServicePort, Services};

@@ -567,6 +567,15 @@ Helm releases are read only. Helm keeps them in Secrets labelled `owner=helm`, s
 section 3 off the list of releases is empty and says why. Installing, upgrading and removing a release
 need another program beside the panel and are not done.
 
+The poll lists those Secrets by their metadata alone: name, revision and state are labels. The chart
+is not among them, so the poll reads the Secret of the newest revision once and keeps the name, the
+version and the app version of its chart. The rest of the release, its values and manifest above all,
+is skipped while it is being unpacked: it is not stored, not logged and not repeated in errors.
+Whoever can write a Secret in the cluster writes this text, so at most 1 MiB is unpacked and at most
+32 MB come out of it, counted on the way, one release at a time in the whole installation. A poll
+reads at most 20 charts of a cluster, four at once, and leaves the rest to the next one. A release
+whose chart could not be read is listed without it and is tried again after ten minutes.
+
 ## 9. Several clusters
 
 All clusters are in one list, and one that does not answer does not hinder the others. A cluster is
