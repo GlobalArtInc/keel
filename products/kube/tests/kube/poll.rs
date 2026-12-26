@@ -1036,6 +1036,12 @@ async fn releases_that_fail_twice_in_a_row_are_unknown_and_the_list_says_so() {
         data(&reply)["notes"],
         json!(["The releases on production could not be read, so their state is unknown"])
     );
+    let scope = json!({ "cluster": PRODUCTION, "namespaces": "shop" });
+    let narrow = harness
+        .call(Who::Admin, "kube.release.list", json!({ "scope": scope }))
+        .await;
+    assert_eq!(data(&narrow)["notice"], Value::Null);
+    assert_eq!(data(&narrow)["notes"][0], data(&reply)["notes"][0]);
 
     fake.becomes(Mood::Well);
     released(&harness).await;

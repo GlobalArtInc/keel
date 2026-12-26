@@ -302,11 +302,15 @@ async fn stored_workloads_of_a_namespace_left_out_are_neither_listed_nor_counted
     attach(&harness, &fake, "view", "null").await;
     let counted = "UPDATE kube_cluster SET namespaces_total = 24, namespaces_read = 20";
     execute(&harness, counted).await;
-    for (chosen, total) in [
-        (Value::Null, 1),
-        (only(&["shop", "blog"]), 1),
-        (except(&["shop"]), 0),
-        (json!({ "mode": "only", "namespaces": ["Not a name"] }), 0),
+    for (chosen, is_read, total) in [
+        (Value::Null, true, 2),
+        (only(&["shop", "blog"]), true, 1),
+        (except(&["shop"]), false, 1),
+        (
+            json!({ "mode": "only", "namespaces": ["Not a name"] }),
+            false,
+            0,
+        ),
     ] {
         reading(&harness, &chosen).await;
         for function in [
@@ -316,7 +320,7 @@ async fn stored_workloads_of_a_namespace_left_out_are_neither_listed_nor_counted
         ] {
             let page = list(&harness, function, json!({})).await;
             let found = page.to_string().contains("\"shop\"");
-            assert_eq!(found, total == 1, "{function} {chosen}");
+            assert_eq!(found, is_read, "{function} {chosen}");
         }
         let everywhere = harness
             .call(Who::Admin, "kube.workload.list", json!({}))
@@ -324,7 +328,7 @@ async fn stored_workloads_of_a_namespace_left_out_are_neither_listed_nor_counted
         let everywhere = names(rows(data(&everywhere))).contains(&"collector");
         assert!(everywhere, "{chosen}");
 
-        let params = json!({ "cluster": PRODUCTION });
+        let params = json!({ "cluster": PRODUCTION, "namespaces": "*" });
         let page = harness
             .call(Who::Admin, "kube.cluster.overview", params)
             .await;

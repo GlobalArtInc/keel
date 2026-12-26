@@ -4,6 +4,7 @@ use keel_testkit::{Harness, Who, tokio};
 use crate::fake::{Answer, Fake, Seen};
 use crate::object_yaml::key;
 use crate::objects::{paths, row, rows, table, words};
+use crate::reads::{except, reading};
 use crate::support::{PRODUCTION, attach, data, execute, names, seeded};
 
 const CONFIG_MAPS: &str = "kube.config_map.list";
@@ -41,8 +42,8 @@ async fn up_to_twenty_names_are_read_one_by_one_and_more_of_them_from_the_whole_
     attach(&harness, &fake, "view", "null").await;
     execute(&harness, "UPDATE kube_cluster SET namespaces_read = 24").await;
     let footer = |count: usize| {
-        let params = json!({ "count": count, "total": 24 });
-        json!(words(&harness, "kube.object.showing.count_of", &params))
+        let params = json!({ "count": count });
+        json!(words(&harness, "kube.object.showing.count", &params))
     };
 
     let twenty = shown(&harness, CONFIG_MAPS, &first(20), json!({})).await;
@@ -79,6 +80,14 @@ async fn a_showing_stays_within_the_rights_and_the_filter_and_says_where_nothing
         &json!({ "count": 1 }),
     );
     assert_eq!(one["footer"], json!(count));
+    let of = json!({ "count": 1, "total": 2 });
+    let count_of = words(&harness, "kube.object.showing.count_of", &of);
+    for (read, expected) in [(1, count), (2, count_of)] {
+        let polled = format!("UPDATE kube_cluster SET namespaces_read = {read}");
+        execute(&harness, &polled).await;
+        let one = shown(&harness, CONFIG_MAPS, "n00,shop", json!({})).await;
+        assert_eq!(one["footer"], json!(expected), "{read} of 2 are there");
+    }
     let foreign = shown(&harness, CONFIG_MAPS, "n00", json!({})).await;
     let title = words(&harness, "kube.object.refusal.outside.title", &json!({}));
     assert_eq!(foreign["notice"]["title"], json!(title));
@@ -100,6 +109,61 @@ async fn a_showing_stays_within_the_rights_and_the_filter_and_says_where_nothing
         &json!({ "name": "data" }),
     );
     assert_eq!(empty["notes"], json!([nothing]));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_chosen_namespace_left_out_of_reading_is_told_and_the_cluster_is_not_asked() {
+    let fake = Fake::start(maps);
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+    reading(&harness, &except(&["data"])).await;
+
+    let closed = shown(&harness, CONFIG_MAPS, "data", json!({})).await;
+    let title = words(&harness, "kube.object.refusal.left_out.title", &json!({}));
+    assert_eq!(closed["notice"]["title"], json!(title));
+    assert_eq!(paths(&fake), Vec::<String>::new());
+
+    let both = shown(&harness, CONFIG_MAPS, "data,shop", json!({})).await;
+    assert_eq!(names(rows(&both)), ["of-shop"]);
+    let one = json!({ "count": 1 });
+    let count = words(&harness, "kube.object.showing.count", &one);
+    assert_eq!(both["footer"], json!(count));
+    assert_eq!(paths(&fake), ["/api/v1/namespaces/shop/configmaps"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_empty_list_says_where_nothing_is_only_of_what_was_read() {
+    let fake = Fake::start(|_| table(&["Type", "Data"], &[], ""));
+    let harness = seeded().await;
+    attach(&harness, &fake, "work", "[\"bank\"]").await;
+    execute(&harness, "UPDATE kube_cluster SET secrets = true").await;
+    let count = |count: usize| {
+        let params = json!({ "count": count });
+        json!([words(&harness, "kube.object.showing.count", &params)])
+    };
+    let nothing = |name: &str| {
+        let params = json!({ "name": name });
+        json!([words(&harness, "kube.object.showing.nothing", &params)])
+    };
+    for (function, chosen, expected) in [
+        (RELEASES, "data", count(0)),
+        (RELEASES, "bank,data", count(1)),
+        (RELEASES, "bank", nothing("bank")),
+        ("kube.secret.list", "bank,data", count(1)),
+        ("kube.secret.list", "bank", nothing("bank")),
+        (WORKLOADS, "data", count(1)),
+    ] {
+        let page = shown(&harness, function, chosen, json!({})).await;
+        assert_eq!(page["notes"], expected, "{function} {chosen}");
+    }
+    for (read, expected) in [("[\"bank\"]", count(1)), ("[\"data\"]", nothing("data"))] {
+        let polled = format!("UPDATE kube_cluster SET workloads_read = '{read}'");
+        execute(&harness, &polled).await;
+        let page = shown(&harness, WORKLOADS, "data", json!({})).await;
+        assert_eq!(page["notes"], expected, "{read}");
+    }
     harness.finish().await;
 }
 
@@ -196,6 +260,7 @@ async fn stored_workloads_and_releases_keep_to_the_showing() {
         assert_eq!(names(rows(&page)), expected, "{function} {chosen}");
     }
 
+    execute(&harness, "UPDATE kube_cluster SET workloads_read = 'true'").await;
     let two = json!({ "names": "billing", "last": "data" });
     let nothing = words(&harness, "kube.object.showing.nothing_and", &two);
     let page = shown(&harness, WORKLOADS, "billing,data", json!({})).await;

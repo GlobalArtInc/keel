@@ -3,6 +3,7 @@ use keel::sdk::chrono::{TimeDelta, Utc};
 use keel_testkit::{Harness, Who, tokio};
 
 use crate::fake::{Answer, Authority, Fake, REVIEWS, Seen, TOKEN, reviewed};
+use crate::reads::{except, reading};
 use crate::support::{PRODUCTION, attach, data, execute, seeded};
 
 const OVERVIEW: &str = "kube.cluster.overview";
@@ -270,6 +271,97 @@ async fn a_showing_narrows_the_page_but_the_nodes_and_counts_the_problems_elsewh
     let refused = harness.call(Who::Admin, OVERVIEW, crooked).await;
     let field = refused.error().and_then(|error| error.fields.first());
     assert_eq!(field.map(|field| field.path.as_str()), Some("namespaces"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_warnings_of_the_system_are_among_the_last_events_without_a_choice() {
+    let fake = Fake::start(|seen| {
+        let told = |place: &str, name: &str, kind: &str| {
+            json!({
+                "metadata": { "name": name, "namespace": place },
+                "involvedObject": { "kind": "Pod", "name": name, "namespace": place },
+                "type": kind, "reason": "Told", "count": 1, "lastTimestamp": LOST,
+            })
+        };
+        let ours = told("shop", "web", "Normal");
+        let found = match seen.path.as_str() {
+            "/api/v1/events" => json!([
+                told("kube-system", "etcd", "Warning"),
+                told("kube-system", "proxy", "Normal"),
+                ours,
+            ]),
+            "/api/v1/namespaces/shop/events" => json!([ours]),
+            _ => return office(seen),
+        };
+        Answer::Json(200, json!({ "items": found }))
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+
+    let ordinary = page(&harness).await;
+    for (page, expected) in [
+        (ordinary, json!(["etcd", "web"])),
+        (
+            page_of(&harness, "*").await,
+            json!(["etcd", "proxy", "web"]),
+        ),
+        (page_of(&harness, "shop").await, json!(["web"])),
+    ] {
+        let events = page["events"].as_array().expect("the events");
+        let mut about: Vec<&str> = events
+            .iter()
+            .filter_map(|event| event["object"]["name"].as_str())
+            .collect();
+        about.sort_unstable();
+        assert_eq!(json!(about), expected);
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn neither_the_page_nor_elsewhere_tells_of_what_keel_may_not_or_does_not_read() {
+    let fake = Fake::start(office);
+    let harness = seeded().await;
+    execute(
+        &harness,
+        &format!(
+            "INSERT INTO kube_workload (id, cluster_id, namespace, kind, name, uid, ready, wanted, status,
+                                        image, system, seen_at)
+             SELECT 'job-' || place, '{PRODUCTION}', place, 'Job', 'of-' || place, 'u', 0, 1, 'failed',
+                    'app:1', false, now()
+             FROM unnest(ARRAY['blog', 'data']) AS place"
+        ),
+    )
+    .await;
+    let without = except(&["data"]);
+    let ours = "[\"shop\"]";
+    for (rights, reads, chosen, troubled, elsewhere, shown) in [
+        ("null", &without, "shop", json!(["checkout"]), 1, 1),
+        ("null", &without, "data,shop", json!(["checkout"]), 1, 1),
+        ("null", &without, "data", json!([]), 2, 0),
+        (ours, &Value::Null, "shop", json!(["checkout"]), 0, 1),
+        (ours, &Value::Null, "data", json!([]), 1, 0),
+    ] {
+        attach(&harness, &fake, "view", rights).await;
+        reading(&harness, reads).await;
+        let page = page_of(&harness, chosen).await;
+        let of_workloads: Vec<&Value> = page["problems"]
+            .as_array()
+            .expect("the problems")
+            .iter()
+            .filter(|one| one["kind"] == json!("workload"))
+            .map(|one| &one["name"])
+            .collect();
+        assert_eq!(json!(of_workloads), troubled, "{rights} {chosen}");
+        assert_eq!(page["elsewhere"], json!(elsewhere), "{rights} {chosen}");
+        assert_eq!(
+            page["namespaces"]["shown"],
+            json!(shown),
+            "{rights} {chosen}"
+        );
+    }
+    assert!(!asked(&fake, "/api/v1/namespaces/data/events"));
     harness.finish().await;
 }
 
