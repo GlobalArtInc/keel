@@ -748,8 +748,9 @@ between its own tabs by the fragment with no `state`: the panel puts its own bac
 Opening and stepping push a history entry, another row replaces it, so Back closes the panel from
 the first level and returns from a step. The cross unwinds the entries the panel pushed, and
 replaces the address of a panel opened by a link. The path of steps and the full width live in
-`history.state`: a reload keeps them and a link does not carry them. Leaving to another tab of the
-workspace and coming back keeps `_at` but neither the path of steps nor the full width.
+`history.state`: a reload keeps them and a link does not carry them. The screen of a list without
+unsaved input is not kept over another tab of the workspace: coming back finds `_at`, without the
+path of steps and the full width.
 
 While the panel lives the list is neither made nor loaded again, and it is `inert` under the veil.
 Another row, a step, a step back, the cross, Escape, a click on the veil, "open in a tab", the

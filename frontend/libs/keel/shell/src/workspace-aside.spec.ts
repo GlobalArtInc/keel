@@ -594,16 +594,25 @@ describe('a panel beside a list', () => {
     await start();
     await go(ZONES);
     await open(ONE);
-    await TestBed.inject(Router).navigateByUrl(`${url()}#yaml`, { replaceUrl: true });
+    await current().navigation.screen(object('child'));
     await settle();
     await type('draft');
     const held = current();
 
     await go('/f/demo.other.get?id=else');
-    await go(`${ZONES}?selected=${ONE}`);
+    const list = TestBed.inject(PhxTabsService)
+      .tabs()
+      .find((tab) => tab.id === ZONES);
+    if (list === undefined) {
+      throw new Error('the list has no tab');
+    }
+    void TestBed.inject(KeelWorkspace).activate(list);
+    await settle();
 
     expect(questions()).toBe(0);
     expect(held.destroyed).toBe(false);
+    expect(shown()).toBe('child');
+    expect(url()).toContain('_at=');
     expect(element<HTMLInputElement>('.layer input').value).toBe('draft');
   });
 
