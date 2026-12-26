@@ -6405,6 +6405,9 @@
           "caption": {
             "php": "Add the pgsql module to PHP"
           },
+          "dismantle": {
+            "title": "Removing PostgreSQL"
+          },
           "error": {
             "absent": "PostgreSQL for the clients is not on this server; install it first",
             "address": "The host agent named {host}:{port} as the address of PostgreSQL, which is not an address of this machine",
@@ -6448,6 +6451,9 @@
           },
           "php": "PHP",
           "port": "Port",
+          "setup": {
+            "title": "Installing PostgreSQL"
+          },
           "submit": "Install"
         },
         "read": "Access",
