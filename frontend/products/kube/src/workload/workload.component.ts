@@ -650,14 +650,18 @@ export class KubeWorkloadComponent {
     this.tab.set(next);
   }
 
+  unsaved(): boolean {
+    return this.yaml.dirty();
+  }
+
   async leave(): Promise<void> {
-    if (!this.yaml.dirty() || (await this.yaml.mayLeave())) {
+    if (!this.unsaved() || (await this.yaml.mayLeave())) {
       this.navigation.leave();
     }
   }
 
   holdUnload(event: Event): void {
-    if (this.yaml.dirty()) {
+    if (this.unsaved()) {
       event.preventDefault();
     }
   }

@@ -4,6 +4,7 @@ import {
   Component,
   DestroyRef,
   computed,
+  effect,
   inject,
   linkedSignal,
   signal,
@@ -37,6 +38,7 @@ import {
   PhxLoaderComponent,
   PhxNotFoundComponent,
   PhxPageHeaderComponent,
+  PhxConfirmService,
   PhxPanelComponent,
   PhxTabComponent,
   PhxTabGroupComponent,
@@ -44,7 +46,7 @@ import {
 } from '@globalart/phoenix-ui';
 import { KubeCommandComponent } from '../cluster-connect/command.component';
 import { KEYS as CONNECT_KEYS } from '../cluster-connect/connect';
-import { CLUSTER_EDIT } from '../cluster/cluster';
+import { CLUSTER_EDIT, KEYS as CLUSTER_KEYS, type Missing } from '../cluster/cluster';
 import { KubeUnavailableComponent } from '../cluster/unavailable.component';
 import { CLUSTER_RIGHTS } from '../rights/rights';
 import { callErrorOf } from '../shared/call';
@@ -52,7 +54,7 @@ import { KubeEventTableComponent } from '../shared/event-table.component';
 import { Reader } from '../shared/reader';
 import { mainContainer } from '../workload/format';
 import { KubeLogsComponent } from '../workload/logs.component';
-import { KEYS, type LogChoice, type LogPod } from '../workload/workload';
+import { KEYS, LOST_ERROR, type LogChoice, type LogPod } from '../workload/workload';
 import { YAML_KEYS, YAML_TARGET, type YamlManager } from '../workload/yaml';
 import { KubeYamlComponent } from '../workload/yaml.component';
 import { KubeYamlStore } from '../workload/yaml.store';
@@ -64,6 +66,7 @@ import {
   OBJECT_GET,
   OBJECT_KEYS,
   OBJECT_MASKS,
+  elsewhere,
   listOf,
   objectPick,
   objectYaml,
@@ -75,6 +78,13 @@ import {
 import { KubeObjectOverviewComponent } from './overview.component';
 
 export type ObjectTab = 'overview' | 'yaml' | 'events' | 'logs';
+
+const BROKEN_KEYS: readonly string[] = [LOST_ERROR, 'keel.error.unavailable'];
+const SHORT_PARTS: Readonly<Record<Missing, string>> = {
+  denied: CLUSTER_KEYS.deniedShort,
+  unread: CLUSTER_KEYS.unread,
+  silent: CLUSTER_KEYS.silentPart,
+};
 
 interface TabEntry {
   id: ObjectTab;
@@ -205,6 +215,9 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
           @if (status(); as status) {
             <span phxActions class="ready" [attr.data-tone]="status.tone">{{ status.text }}</span>
           }
+          @if (unmanaged(); as text) {
+            <span phxActions class="age managed-missing">{{ text }}</span>
+          }
           @if (age(); as age) {
             <span phxActions class="age">{{ age }}</span>
           }
@@ -284,9 +297,18 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
           <ng-container *ngTemplateOutlet="header" />
 
           @if (lost(); as refusal) {
-            <phx-banner class="lost-object" status="warning" role="alert">
-              <strong>{{ refusal.title }}</strong> {{ refusal.text }}
-            </phx-banner>
+            @if (refusal.reason === 'silent') {
+              <phx-banner class="silent" status="warning" role="alert">
+                {{ t(keys.silent) }}
+                <button phxBannerActions phxButton type="button" class="retry" (click)="load()">
+                  {{ t(retry) }}
+                </button>
+              </phx-banner>
+            } @else {
+              <phx-banner class="lost-object" status="warning" role="alert">
+                <strong>{{ refusal.title }}</strong> {{ refusal.text }}
+              </phx-banner>
+            }
           }
           @if (reader.failure(); as error) {
             <phx-banner class="stale" status="warning">
@@ -423,6 +445,7 @@ export class KubeObjectComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly runner = inject(KeelActionRunner);
   private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
+  private readonly confirms = inject(PhxConfirmService);
   private readonly pick = objectPick(injectKeelViewContext().params);
   private readonly group = viewChild(PhxTabGroupComponent);
   protected readonly yaml = inject(KubeYamlStore);
@@ -434,8 +457,10 @@ export class KubeObjectComponent {
     source: () => this.reader.data(),
     computation: (next, previous) => {
       const held = previous?.value ?? null;
-      const gone = next === null || next.refusal !== null;
-      return gone && held !== null && held.refusal === null && this.yaml.dirty() ? held : next;
+      if (held === null || held.refusal !== null || (next !== null && next.refusal === null)) {
+        return next;
+      }
+      return next?.refusal?.reason === 'silent' || this.unsaved() ? held : next;
     },
   });
   readonly tab = signal<string>(this.route.snapshot.fragment ?? 'overview');
@@ -445,6 +470,7 @@ export class KubeObjectComponent {
   readonly deleting = signal(false);
   readonly kept = signal<string | null>(null);
   private gone = false;
+  private asked = false;
 
   protected readonly keys = OBJECT_KEYS;
   protected readonly yamlKeys = YAML_KEYS;
@@ -483,11 +509,20 @@ export class KubeObjectComponent {
   protected readonly status = computed(() => {
     const page = this.page();
     const status = page?.status;
+    const unread = page === null ? null : missingPart(page, 'status');
+    if (unread !== null) {
+      return { tone: 'neutral', text: this.labelled(KEYS.state, unread) };
+    }
     if (!status) {
       return page?.kind === 'Pod' && page.refusal === null ? { tone: 'neutral', text: '—' } : null;
     }
     const word = this.i18n.t(`kube.pod.status.${status.key}`);
     return { tone: status.tone, text: status.text ? `${word}: ${status.text}` : word };
+  });
+  protected readonly unmanaged = computed(() => {
+    const page = this.page();
+    const unread = page === null ? null : missingPart(page, 'managed');
+    return unread === null ? null : this.labelled('kube.workload.column.manager', unread);
   });
   protected readonly age = computed(() => {
     const createdAt = this.page()?.createdAt;
@@ -563,6 +598,16 @@ export class KubeObjectComponent {
   });
 
   constructor() {
+    const moved = elsewhere(this.pick);
+    if (moved !== null) {
+      this.move(moved);
+      return;
+    }
+    effect(() => {
+      if (this.deleting() && this.confirms.confirms().length > 0) {
+        this.asked = true;
+      }
+    });
     this.load();
     this.yaml.sent.pipe(takeUntilDestroyed()).subscribe(() => this.load());
     invalidations(inject(KeelEvents).dataInvalidate$, () => OBJECT_MASKS)
@@ -578,10 +623,12 @@ export class KubeObjectComponent {
   load(): void {
     void this.readFunctions();
     this.reader.load();
+    this.yaml.reread();
   }
 
   refresh(): void {
     this.reader.refresh();
+    this.yaml.reread();
   }
 
   async selectTab(index: number): Promise<void> {
@@ -590,7 +637,7 @@ export class KubeObjectComponent {
       return;
     }
     if (this.current() === 'yaml' && !this.yaml.applying()) {
-      if (this.yaml.dirty()) {
+      if (this.unsaved()) {
         this.group()?.selectedIndex.set(this.tabIndex());
         if (!(await this.yaml.mayLeave())) {
           return;
@@ -617,11 +664,12 @@ export class KubeObjectComponent {
     if (page === null || descriptor === undefined || this.deleting()) {
       return;
     }
+    this.asked = false;
     this.deleting.set(true);
     this.kept.set(null);
     try {
       const outcome = await this.runner.run<Deleted>({
-        descriptor,
+        descriptor: { ...descriptor, result: {} },
         action: DELETE_ACTION,
         rows: [{ [keyOf(descriptor)]: page.id }],
       });
@@ -633,7 +681,10 @@ export class KubeObjectComponent {
         this.depart(page);
         return;
       }
-      this.kept.set(outcome.ok ? (result?.reason ?? null) : this.describe(outcome.error));
+      const broken = outcome.ok
+        ? result?.outcome === 'lost'
+        : this.asked && BROKEN_KEYS.includes(outcome.error.key);
+      this.kept.set(broken ? this.t(LOST_ERROR) : (result?.reason ?? null));
       this.load();
     } finally {
       this.deleting.set(false);
@@ -654,14 +705,18 @@ export class KubeObjectComponent {
     void this.navigation.screen({ screen: CLUSTER_EDIT, params: { id } });
   }
 
+  unsaved(): boolean {
+    return this.yaml.dirty();
+  }
+
   async leave(): Promise<void> {
-    if (!this.yaml.dirty() || (await this.yaml.mayLeave())) {
+    if (!this.unsaved() || (await this.yaml.mayLeave())) {
       this.navigation.leave();
     }
   }
 
   holdUnload(event: Event): void {
-    if (this.yaml.dirty()) {
+    if (this.unsaved()) {
       event.preventDefault();
     }
   }
@@ -680,8 +735,18 @@ export class KubeObjectComponent {
     if (this.workspace === null || this.workspace.canLeave()) {
       this.navigation.leave();
     } else {
-      void this.navigation.screen({ screen: listOf(page), params: { cluster: page.cluster.id } });
+      const params = { cluster: page.cluster.id };
+      void this.navigation.screen({ screen: listOf(page.object), params });
     }
+  }
+
+  private move(target: Opening): void {
+    const url = this.navigation.url(target);
+    void this.router.navigateByUrl(this.workspace?.address?.(url) ?? url, { replaceUrl: true });
+  }
+
+  private labelled(label: string, missing: Missing): string {
+    return `${this.i18n.t(label)}: ${this.i18n.t(SHORT_PARTS[missing])}`;
   }
 
   private async readFunctions(): Promise<void> {

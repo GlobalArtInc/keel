@@ -281,6 +281,14 @@ export const LOG_LINES: LogLine[] = [
   { at: '2026-12-25T17:36:00Z', level: 'info', text: 'out of memory' },
 ];
 
+export const UNTOLD: ObjectPage = {
+  ...POD,
+  status: null,
+  managed: null,
+  denied: ['status'],
+  unread: ['managed'],
+};
+
 export const POD_WITHOUT_STATUS: ObjectPage = { ...POD, status: null };
 
 export const MANAGED_CONFIG_MAP: ObjectPage = {
@@ -322,5 +330,12 @@ export const OBJECT_FUNCTIONS: Descriptor[] = [
   ...[OBJECT_GET, OBJECT_YAML, POD_LOG, WORKLOAD_GET, CLUSTER_EDIT, CLUSTER_RIGHTS].map(
     (name) => ({ name }) as Descriptor,
   ),
-  { name: OBJECT_DELETE, key: 'ids' } as Descriptor,
+  {
+    name: OBJECT_DELETE,
+    key: 'ids',
+    result: {
+      type: 'object',
+      properties: { notices: { type: 'array', 'x-ui': { notice: true } } },
+    },
+  } as unknown as Descriptor,
 ];

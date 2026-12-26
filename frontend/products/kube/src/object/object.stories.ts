@@ -29,6 +29,7 @@ import {
   SECRETS_OFF,
   SERVICE,
   SILENT,
+  UNTOLD,
 } from './object.fixtures';
 
 const meta: Meta<KubeObjectComponent> = {
@@ -117,6 +118,8 @@ export const Ingress: Story = shown(INGRESS);
 export const Empty: Story = shown(EMPTY);
 
 export const LongNames: Story = shown(LONG);
+
+export const UnreadStatusAndManager: Story = shown(UNTOLD);
 
 export const PartialAnswer: Story = shown(PARTIAL);
 

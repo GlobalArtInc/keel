@@ -68,9 +68,10 @@ export const OBJECT_KEYS = {
   editCluster: `${VIEW}.editCluster`,
   stale: `${VIEW}.stale`,
   readOnly: `${VIEW}.readOnly`,
+  silent: `${VIEW}.silent`,
 } as const;
 
-export type Part = 'owner' | 'pods' | 'events';
+export type Part = 'status' | 'managed' | 'owner' | 'pods' | 'events';
 
 export interface Opening {
   screen: string;
@@ -217,8 +218,17 @@ export interface Deleted {
   notices: string[];
 }
 
-export function listOf(page: ObjectPage): string {
-  return `kube.${page.object.split('/')[1]}.list`;
+const LISTED_KINDS: readonly string[] = ['pod', 'config_map', 'service', 'ingress'];
+
+export function listOf(address: string): string {
+  return `kube.${address.split('/')[1]}.list`;
+}
+
+export function elsewhere({ id, cluster }: ObjectPick): Opening | null {
+  const [held, kind = ''] = id.split('/');
+  return cluster && cluster !== held && LISTED_KINDS.includes(kind)
+    ? { screen: listOf(id), params: { cluster } }
+    : null;
 }
 
 export interface ObjectPick {

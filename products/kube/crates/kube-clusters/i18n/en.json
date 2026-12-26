@@ -527,6 +527,7 @@
         "readOnly": "The text is for reading only. {reason}",
         "ready": "Ready",
         "rules": "Rules",
+        "silent": "The cluster does not answer. The page shows what was read before",
         "stale": "The page could not be read again: {reason}",
         "title": "Object",
         "tls": "TLS",

@@ -256,8 +256,18 @@ export function sectionsOf(
   return sections.filter((section) => section.rows.length > 0 || section.missing !== null);
 }
 
+function unreadLine(page: ObjectPage, part: Part, label: string): FactLine[] {
+  const missing = missingPart(page, part);
+  return missing === null
+    ? []
+    : [{ id: part, label, text: NOTHING, mono: false, open: null, missing }];
+}
+
 export function factLines(page: ObjectPage, can: Linked, t: Translate): FactLine[] {
-  const lines: FactLine[] = [];
+  const lines: FactLine[] = [
+    ...unreadLine(page, 'status', t(KEYS.state)),
+    ...unreadLine(page, 'managed', t('kube.workload.column.manager')),
+  ];
   const { owner, managed } = page;
   const unowned = missingPart(page, 'owner');
   if (owner !== null || unowned !== null) {

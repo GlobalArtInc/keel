@@ -63,6 +63,12 @@ export class KubeYamlStore {
     }
   }
 
+  reread(): void {
+    if (this.opened() !== null && !this.dirty() && !this.applying()) {
+      void this.load();
+    }
+  }
+
   async load(): Promise<void> {
     if (this.reading()) {
       return;

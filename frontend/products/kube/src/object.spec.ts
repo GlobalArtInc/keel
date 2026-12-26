@@ -1,3 +1,4 @@
+import { signal } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { KeelClient, KeelEvents, KeelRestart } from '@globalart/keel/client';
@@ -25,6 +26,7 @@ import {
   OBJECT_YAML_CHECK,
   POD_LOG,
   type ObjectPage,
+  type Opening,
 } from './object/object';
 import { KubeObjectComponent } from './object/object.component';
 import {
@@ -48,6 +50,7 @@ import {
   SECRETS_OFF,
   SERVICE,
   SILENT,
+  UNTOLD,
 } from './object/object.fixtures';
 import { RECONNECT_MIN_MS } from './workload/follow-log';
 import { KubeYamlStore } from './workload/yaml.store';
@@ -70,6 +73,7 @@ async function render(
   answers: Record<string, Envelope | Envelope[]> = {},
   url = '/',
   home: { canLeave: boolean } | null = null,
+  cluster = page.cluster.id,
 ) {
   const client = new KeelMockClient({
     answers: { [OBJECT_GET]: ok(page), [OBJECT_YAML]: ok(OPENED_OBJECT), ...answers },
@@ -86,7 +90,14 @@ async function render(
       { provide: KeelEvents, useValue: { dataInvalidate$: new Subject<KeelEvent>() } },
       { provide: KeelRestart, useValue: { expect: jest.fn() } },
       { provide: KeelTasks, useValue: {} },
-      { provide: KeelNavigation, useValue: { leave, screen: screens } },
+      {
+        provide: KeelNavigation,
+        useValue: {
+          leave,
+          screen: screens,
+          url: ({ screen, params }: Opening) => `/?to=${screen}&cluster=${params['cluster']}`,
+        },
+      },
       ...(home === null
         ? []
         : [
@@ -97,7 +108,7 @@ async function render(
           ]),
       {
         provide: KEEL_VIEW_CONTEXT,
-        useValue: { params: { id: page.object, cluster: page.cluster.id } },
+        useValue: { params: { id: page.object, cluster } },
       },
     ],
   });
@@ -275,9 +286,64 @@ describe('the page of an object', () => {
     expect(find('button.copy-yaml')).not.toBeNull();
   });
 
+  it('keeps the page and says so while the cluster does not answer', async () => {
+    const { find, screen, fixture, sections } = await render(CONFIG_MAP, {
+      [OBJECT_GET]: [ok(CONFIG_MAP), ok(SILENT), ok(ABSENT)],
+    });
+
+    screen.load();
+    await settle(fixture);
+
+    expect(find('.silent')?.textContent).toContain('kube.object.view.silent');
+    expect(find('.refusal')).toBeNull();
+    expect(sections()).toEqual(['keys', 'facts']);
+
+    screen.load();
+    await settle(fixture);
+
+    expect(find('.refusal')?.textContent).toContain(ABSENT.refusal?.title);
+  });
+
+  it('reads the text again with the page while nothing was typed', async () => {
+    const { client, openTab, screen, fixture } = await render(CONFIG_MAP);
+    await openTab(1);
+    const store = fixture.debugElement.injector.get(KubeYamlStore);
+
+    screen.load();
+    await settle(fixture);
+    expect(client.callsOf(OBJECT_YAML)).toHaveLength(2);
+    expect(screen.unsaved()).toBe(false);
+
+    store.editor.setValue('# edited\n');
+    screen.load();
+    await settle(fixture);
+
+    expect(client.callsOf(OBJECT_YAML)).toHaveLength(2);
+    expect(store.editor.value).toBe('# edited\n');
+    expect(screen.unsaved()).toBe(true);
+  });
+
+  it('says in the header and in the facts what of the state was not told', async () => {
+    const { text, find } = await render(UNTOLD);
+
+    expect(text('.ready')).toBe('kube.workload.view.pods.state: kube.overview.part.deniedShort');
+    expect(text('.managed-missing')).toBe(
+      'kube.workload.column.manager: kube.overview.part.unread',
+    );
+    expect(find('[data-row="status"] .why')?.getAttribute('data-why')).toBe('denied');
+    expect(find('[data-row="managed"] .why')?.getAttribute('data-why')).toBe('unread');
+  });
+
+  it('opens the list of the kind when another cluster was chosen', async () => {
+    const { client } = await render(CONFIG_MAP, {}, '/', null, 'other');
+
+    expect(TestBed.inject(Router).url).toBe('/?to=kube.config_map.list&cluster=other');
+    expect(client.callsOf(OBJECT_GET)).toHaveLength(0);
+  });
+
   it('checks a change of the object and keeps it when the page is refused', async () => {
     const { client, find, openTab, fixture, screen } = await render(CONFIG_MAP, {
-      [OBJECT_GET]: [ok(CONFIG_MAP), ok(SILENT)],
+      [OBJECT_GET]: [ok(CONFIG_MAP), ok(ABSENT)],
       [OBJECT_YAML_CHECK]: ok({ unchanged: true, changes: [] }),
     });
     await openTab(1);
@@ -296,7 +362,7 @@ describe('the page of an object', () => {
     await settle(fixture);
 
     expect(find('.refusal')).toBeNull();
-    expect(find('.lost-object')?.textContent).toContain(SILENT.refusal?.title);
+    expect(find('.lost-object')?.textContent).toContain(ABSENT.refusal?.title);
     expect(find('keel-kube-yaml')).not.toBeNull();
   });
 
@@ -367,7 +433,7 @@ describe('the page of an object', () => {
     });
   });
 
-  it.each(['replaced', 'managed', 'refused', 'unsent', 'lost'])(
+  it.each(['replaced', 'managed', 'refused', 'unsent'])(
     'stays and says why when the object is %s',
     async (outcome) => {
       const { client, leave, text } = await remove(CONFIG_MAP, ended(outcome, 'It was not done'));
@@ -377,6 +443,45 @@ describe('the page of an object', () => {
       expect(client.callsOf(OBJECT_GET)).toHaveLength(2);
     },
   );
+
+  it('leaves the reason of a refusal to the page alone', async () => {
+    const warned = jest.spyOn(PhxToastService.prototype, 'warning');
+    const refused = ok({
+      deleted: 0,
+      results: [{ id: CONFIG_MAP.id, outcome: 'refused', reason: 'It was not done' }],
+      notices: ['ConfigMap shop/checkout-settings: It was not done'],
+    });
+
+    const { text } = await remove(CONFIG_MAP, refused);
+
+    expect(text('.kept')).toBe('It was not done');
+    expect(warned).not.toHaveBeenCalled();
+  });
+
+  it('says that a deletion with a lost answer may have happened', async () => {
+    const { text } = await remove(CONFIG_MAP, ended('lost', 'The cluster did not answer'));
+
+    expect(text('.kept')).toBe('kube.workload.error.lost');
+  });
+
+  it.each([
+    ['keel.error.unavailable', 'kube.workload.error.lost'],
+    ['keel.error.forbidden', null],
+  ])('reads a failed call of a deletion: %s', async (key, said) => {
+    const { screen, fixture, text } = await render(CONFIG_MAP, {
+      [OBJECT_DELETE_PREVIEW]: ok(PREVIEW),
+      [OBJECT_DELETE]: errorEnvelope({ code: 'unavailable', key, params: {} }),
+    });
+    Object.defineProperty(TestBed.inject(PhxConfirmService), 'confirms', { value: signal([{}]) });
+    answer(true);
+
+    const done = screen.remove();
+    fixture.detectChanges();
+    await done;
+    await settle(fixture);
+
+    expect(text('.kept')).toBe(said);
+  });
 
   it('sends the agreement for an object managed by a delivery tool', async () => {
     const { client } = await remove(MANAGED_CONFIG_MAP, ended('deleted'), true);
