@@ -190,6 +190,7 @@ import { pillsOf, type PinnedPill } from './pinned';
 import { dateOf, isRelative, relativeClock, relativeText } from './relative';
 import { offeredFilter, scopeOf, searchOf } from './scope';
 import { tagSlotOf, tagTextOf, tagTokensCss, TAG_HEIGHT, TAG_MIN_WIDTH } from './tag';
+import { grownTexts, sizedColumns, textsOf, type CellTexts } from './widths';
 
 export interface ReadonlyToggle {
   key: string;
@@ -199,6 +200,11 @@ export interface ReadonlyToggle {
 type RowKey = string | number;
 
 type Depth = 'parent' | 'nested';
+
+interface MeasuredTexts {
+  held: string;
+  seen: CellTexts;
+}
 
 function sameNeeds(left: Record<string, number>, right: Record<string, number>): boolean {
   const keys = Object.keys(left);
@@ -536,7 +542,9 @@ export interface BesideTag {
           }
           @for (key of wrappedKeys(); track key) {
             <ng-template [phxTableCell]="key" let-value>
-              <span class="wrapped" [attr.title]="value">{{ value }}</span>
+              <span class="wrapped" [attr.data-lines]="linesOf(key)" [attr.title]="value">{{
+                value
+              }}</span>
             </ng-template>
           }
           @for (key of tagKeys(); track key) {
@@ -606,6 +614,7 @@ export interface BesideTag {
                 } @else {
                   <span
                     [class]="wraps(column) ? 'wrapped' : 'plain'"
+                    [attr.data-lines]="wraps(column) ? linesOf(column.key) : null"
                     [attr.title]="titleOfCell(column, row, text)"
                     >{{ text }}</span
                   >
@@ -859,6 +868,16 @@ export interface BesideTag {
       -webkit-line-clamp: 6;
       line-clamp: 6;
       -webkit-box-orient: vertical;
+    }
+    .wrapped[data-lines='2'] {
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+    }
+    .wrapped[data-lines='1'] {
+      display: block;
+      margin: 0;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .remote {
       min-width: 0;
@@ -1197,10 +1216,29 @@ export class KeelListComponent {
     }
     return shown.flatMap((key) => all.find((column) => column.key === key) ?? []);
   });
+  private readonly texts = linkedSignal<MeasuredTexts, CellTexts>({
+    source: () => {
+      const columns = this.pickedColumns();
+      const descriptor = this.descriptor();
+      return {
+        held: JSON.stringify([descriptor.name, columns.map(({ key, label }) => [key, label])]),
+        seen: textsOf(
+          columns,
+          descriptor.ui?.columns ?? [],
+          this.shownRows(),
+          this.i18n.messages(),
+        ),
+      };
+    },
+    computation: ({ held, seen }, previous) =>
+      previous?.source.held === held ? grownTexts(previous.value, seen) : seen,
+  });
   readonly columns = computed<PhxColumn<Row>[]>(() => {
     const picked = this.pickedColumns();
-    const dotted = this.compact() !== null && this.compactShow().length > 0 && this.compactDot();
-    return dotted ? withDot(picked) : picked;
+    if (this.compact() === null) {
+      return sizedColumns(picked, this.texts());
+    }
+    return this.compactShow().length > 0 && this.compactDot() ? withDot(picked) : picked;
   });
   readonly compactTable = computed<CompactColumn[]>(() => {
     const scope = this.columnScope();
@@ -1617,6 +1655,13 @@ export class KeelListComponent {
   }
 
   protected readonly wraps = wrapsOf;
+
+  protected linesOf(key: string): number | null {
+    if (this.narrow()) {
+      return null;
+    }
+    return this.primaryColumn()?.key === key ? 1 : 2;
+  }
 
   protected emptyOf(key: string, value: unknown): string | null {
     const column = this.columnOf(key);
