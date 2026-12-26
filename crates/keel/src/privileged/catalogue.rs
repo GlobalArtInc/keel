@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 use keel_host_agent::{Failure, Operation, OperationCall, Template};
 use keel_kernel::loader::BootError;
@@ -56,6 +57,10 @@ impl AgentScope for Scope<'_, '_> {
 
     fn caller_uid(&self) -> u32 {
         self.0.caller_uid()
+    }
+
+    fn timeout(&self, tool: &str) -> Duration {
+        self.0.timeout(tool)
     }
 }
 

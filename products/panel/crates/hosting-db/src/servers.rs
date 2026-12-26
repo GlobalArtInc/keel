@@ -1,4 +1,7 @@
+mod cluster;
+
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use keel::prelude::*;
@@ -15,7 +18,10 @@ use keel::sdk::system::{AuditEvent, AuditOutcome, AuditSink, CallExt, SecretCiph
 use keel::sdk::{serde_json, tokio};
 use keel::types::NoteTone;
 use keel_dbclient::api::{DbClient, Flavor, Password, Probe, Server, ServerKind, Tls};
+use keel_host::api::Origin;
 use keel_system::notify::api::{ProblemSource, Raise, Severity};
+
+pub(crate) use cluster::{Gate, Keeper, local};
 
 use crate::databases::{Deleted, MANAGE, taken_or};
 use crate::server::{
@@ -23,7 +29,7 @@ use crate::server::{
     VIA_AGENT, VIA_NETWORK,
 };
 use crate::unassigned::{COUNT as UNASSIGNED_COUNT, LIST as UNASSIGNED};
-use crate::{database, grant, limit, login};
+use crate::{PRODUCT, database, grant, limit, login, postgresql};
 
 pub(crate) const LIST: &str = "hosting.database.server.list";
 const GET: &str = "hosting.database.server.get";
@@ -42,6 +48,7 @@ const ERROR_SAME: &str = "hosting.database.server.error.same";
 const ERROR_TWIN: &str = "hosting.database.server.error.twin";
 const ERROR_MOVED: &str = "hosting.database.server.error.moved";
 const ERROR_LOCAL: &str = "hosting.database.server.error.local";
+const ERROR_CLUSTER: &str = "hosting.database.server.error.cluster";
 const ERROR_RETYPE: &str = "hosting.database.server.error.retype";
 const ERROR_KIND: &str = "hosting.database.server.error.kind";
 const ERROR_SLOW: &str = "hosting.database.server.error.slow";
@@ -61,6 +68,7 @@ const ERROR_OWN_LOGIN: &str = "hosting.database.server.error.own_login";
 const SUBMIT: &str = "hosting.database.server.submit";
 const NOTE_TLS_OFF: &str = "hosting.database.server.note.tls_off";
 const LOCAL_NAME: &str = "hosting.database.server.local_name";
+const CLUSTER_NAME: &str = "hosting.database.postgresql.name";
 const LOCAL_ADDRESS: &str = "hosting.database.server.local_address";
 const NOTE_SUPERUSER: &str = "hosting.database.server.note.superuser";
 const NOTE_DATABASES: &str = "hosting.database.server.note.create_databases";
@@ -79,6 +87,8 @@ const NOTICE_PUBLIC: &str = "public_schema";
 const NOTICE_UNIDENTIFIED: &str = "unidentified";
 const ENCRYPTION_AGENT: &str = "agent";
 const ENCRYPTION_CA: &str = "ca";
+const ENCRYPTION_MACHINE: &str = "machine";
+const KEPT_BY_PANEL: &str = "via == 'agent' || !empty(cluster)";
 const DETAIL: &str = "detail";
 const LOST: [&str; 6] = [
     "dbclient.error.auth",
@@ -378,6 +388,7 @@ struct Listed {
     encryption: String,
     notice: Option<String>,
     databases: u64,
+    cluster: Option<String>,
     state: String,
     error: Option<String>,
     checked_at: Option<DateTime<Utc>>,
@@ -418,6 +429,7 @@ struct Place {
     maintenance_db: Option<String>,
     tls: Encryption,
     ca_pem: Option<String>,
+    socket: Option<String>,
 }
 
 impl Place {
@@ -473,6 +485,7 @@ impl Place {
             maintenance_db,
             tls,
             ca_pem,
+            socket: None,
         })
     }
 
@@ -490,6 +503,9 @@ impl Place {
             (Some(TLS_OFF), _) => Encryption::Off,
             _ => return Err(stored(row, "tls")),
         };
+        if row.cluster.is_some() != row.socket.is_some() {
+            return Err(stored(row, "socket"));
+        }
         Ok(Self {
             kind,
             host,
@@ -498,6 +514,7 @@ impl Place {
             maintenance_db: row.maintenance_db.clone(),
             tls,
             ca_pem: row.ca_pem.clone(),
+            socket: row.socket.clone(),
         })
     }
 
@@ -528,6 +545,7 @@ impl Place {
             && row.login.as_deref() == Some(self.login.as_str())
             && row.tls.as_deref() == Some(self.stored_tls())
             && row.ca_pem == self.ca_pem
+            && row.socket == self.socket
     }
 
     fn server(&self, password: Password) -> Server {
@@ -535,6 +553,7 @@ impl Place {
             kind: self.kind.client(),
             host: self.host.clone(),
             port: self.port,
+            socket: self.socket.as_ref().map(PathBuf::from),
             login: self.login.clone(),
             password,
             maintenance_db: self.maintenance_db.clone().unwrap_or_default(),
@@ -589,7 +608,7 @@ pub(crate) fn list() -> FunctionDef {
             .column(
                 Column::new("name", ColumnType::Link)
                     .to(EDIT, [("id", "$id")])
-                    .plain_if("via == 'agent'")
+                    .plain_if(KEPT_BY_PANEL)
                     .sortable()
                     .primary(),
             )
@@ -601,6 +620,7 @@ pub(crate) fn list() -> FunctionDef {
             .column(Column::new("version", ColumnType::Text))
             .column(Column::new("encryption", ColumnType::Status).map([
                 (ENCRYPTION_AGENT, Tone::Neutral),
+                (ENCRYPTION_MACHINE, Tone::Neutral),
                 (TLS_VERIFY, Tone::Success),
                 (ENCRYPTION_CA, Tone::Success),
                 (TLS_OFF, Tone::Warning),
@@ -626,7 +646,7 @@ pub(crate) fn list() -> FunctionDef {
                 Action::new("edit", ActionRole::Edit)
                     .screen(EDIT)
                     .default()
-                    .hidden_if("via == 'agent'"),
+                    .hidden_if(KEPT_BY_PANEL),
             )
             .action(
                 Action::new("check", ActionRole::Button)
@@ -638,7 +658,7 @@ pub(crate) fn list() -> FunctionDef {
             .action(
                 Action::new("delete", ActionRole::Delete)
                     .function(DELETE)
-                    .hidden_if("via == 'agent'")
+                    .hidden_if(KEPT_BY_PANEL)
                     .confirm_with(ConfirmDetails {
                         destructive: true,
                         items: Some("name".to_owned()),
@@ -651,7 +671,20 @@ pub(crate) fn list() -> FunctionDef {
                     .function(FORGET)
                     .params([("id", "$id")])
                     .icon("eraser")
-                    .hidden_if("via == 'agent'")
+                    .hidden_if(KEPT_BY_PANEL)
+                    .confirm_with(ConfirmDetails {
+                        destructive: true,
+                        items: None,
+                        input: Some(ConfirmInput::Name),
+                        ..ConfirmDetails::default()
+                    }),
+            )
+            .action(
+                Action::new("remove", ActionRole::Button)
+                    .function(postgresql::REMOVE)
+                    .params([("id", "$id")])
+                    .icon("trash-2")
+                    .hidden_if("empty(cluster)")
                     .confirm_with(ConfirmDetails {
                         destructive: true,
                         items: None,
@@ -665,8 +698,8 @@ pub(crate) fn list() -> FunctionDef {
                     .icon("inbox")
                     .count_from(UNASSIGNED_COUNT),
             )
-            .row_actions(["edit", "check", "delete", "forget"])
-            .invalidate_on(["hosting.database.server.*"]))
+            .row_actions(["edit", "check", "delete", "forget", "remove"])
+            .invalidate_on(["hosting.database.server.*", "hosting.database.postgresql.*"]))
         .default_sort("name", SortDir::Asc)
         .source(Listing)
 }
@@ -735,6 +768,8 @@ pub(crate) fn create() -> FunctionDef {
                 detail: Set(None),
                 checked_at: Set(Some(now)),
                 unassigned_count: Set(None),
+                cluster: Set(None),
+                socket: Set(None),
                 created_at: Set(now),
                 updated_at: Set(now),
             }
@@ -766,7 +801,7 @@ pub(crate) fn edit() -> FunctionDef {
                 .one(tx)
                 .await?
                 .ok_or_else(missing)?;
-            fixed(&current)?;
+            by_hand(&current)?;
             let kind = Engine::of(&current)?;
             refuse_kind_change(params.kind, kind)?;
             let place = Place::given(
@@ -853,6 +888,7 @@ pub(crate) async fn settle(
         .await?
         .ok_or_else(missing)?;
     fixed(&current)?;
+    server::refuse_leaving(&current)?;
     if current.updated_at != probed.seen {
         return Err(KeelError::conflict(ERROR_CHANGED).param("name", current.name));
     }
@@ -952,7 +988,7 @@ async fn locked(tx: &Db, ids: &[String]) -> Result<Vec<server::Model>> {
         .lock_exclusive()
         .all(tx)
         .await?;
-    rows.iter().try_for_each(fixed)?;
+    rows.iter().try_for_each(by_hand)?;
     Ok(rows)
 }
 
@@ -1220,7 +1256,7 @@ pub(crate) async fn probe_edit(call: Call<Value>) -> Result<Before> {
         .one(call.db())
         .await?
         .ok_or_else(missing)?;
-    fixed(&current)?;
+    by_hand(&current)?;
     let kind = Engine::of(&current)?;
     refuse_kind_change(given.kind, kind)?;
     let place = Place::given(
@@ -1251,12 +1287,8 @@ pub(crate) async fn probe_check(call: Call<Value>) -> Result<Before> {
         .one(call.db())
         .await?
         .ok_or_else(missing)?;
-    let probed = probed(
-        call.require::<dyn DbClient>()?.as_ref(),
-        call.require::<dyn SecretCipher>()?.as_ref(),
-        &current,
-    )
-    .await?;
+    let origin = Origin::new(PRODUCT, call.principal(), call.request_id());
+    let (_, probed) = Keeper::of(&call)?.probe(call.db(), origin, current).await?;
     Ok(Before::Enrich(json!({ "probed": probed })))
 }
 
@@ -1366,6 +1398,11 @@ pub(crate) fn problems() -> ProblemSource {
     ProblemSource::new(DOWN, |db: Db| async move {
         server::Entity::find()
             .filter(server::Column::State.eq(STATE_ERROR))
+            .filter(
+                server::Column::Error
+                    .is_null()
+                    .or(server::Column::Error.ne(server::LEAVING)),
+            )
             .order_by_asc(server::Column::Id)
             .all(&db)
             .await?
@@ -1712,6 +1749,15 @@ pub(crate) fn fixed(row: &server::Model) -> Result<()> {
     }
 }
 
+fn by_hand(row: &server::Model) -> Result<()> {
+    fixed(row)?;
+    if row.cluster.is_some() {
+        Err(KeelError::forbidden(ERROR_CLUSTER))
+    } else {
+        Ok(())
+    }
+}
+
 fn refuse_kind_change(given: Option<Engine>, kind: Engine) -> Result<()> {
     match given {
         Some(given) if given != kind => Err(KeelError::validation(ERROR_KIND).field("kind")),
@@ -1757,7 +1803,7 @@ fn view(row: server::Model) -> View {
         name: row.name,
         kind: row.kind,
         via: row.via,
-        host: row.host,
+        host: row.socket.or(row.host),
         login: row.login,
         maintenance_db: row.maintenance_db,
         ca_pem: row.ca_pem,
@@ -1772,17 +1818,26 @@ fn view(row: server::Model) -> View {
     }
 }
 
+pub(crate) fn address(row: &server::Model) -> String {
+    match (row.socket.as_ref(), row.host.as_ref(), row.port) {
+        (Some(folder), _, Some(port)) => format!("host={folder} port={port}"),
+        (_, Some(host), Some(port)) if host.contains(':') => format!("[{host}]:{port}"),
+        (_, Some(host), Some(port)) => format!("{host}:{port}"),
+        (_, Some(host), None) => host.clone(),
+        (_, None, _) => String::new(),
+    }
+}
+
 fn listed(texts: &dyn Texts, lang: &str, row: server::Model, databases: u64) -> Listed {
     let local = row.via == VIA_AGENT;
-    let address = match (&row.host, row.port) {
-        _ if local => say(texts, lang, LOCAL_ADDRESS, json!({})),
-        (Some(host), Some(port)) if host.contains(':') => format!("[{host}]:{port}"),
-        (Some(host), Some(port)) => format!("{host}:{port}"),
-        (Some(host), None) => host.clone(),
-        (None, _) => String::new(),
+    let address = if local {
+        say(texts, lang, LOCAL_ADDRESS, json!({}))
+    } else {
+        address(&row)
     };
     let encryption = match (local, row.tls.as_deref(), row.ca_pem.is_some()) {
         (true, _, _) => ENCRYPTION_AGENT,
+        _ if row.cluster.is_some() => ENCRYPTION_MACHINE,
         (false, Some(TLS_VERIFY), true) => ENCRYPTION_CA,
         (false, Some(TLS_VERIFY), false) => TLS_VERIFY,
         _ => TLS_OFF,
@@ -1819,6 +1874,7 @@ fn listed(texts: &dyn Texts, lang: &str, row: server::Model, databases: u64) -> 
         kind: row.kind,
         via: row.via,
         version: row.version,
+        cluster: row.cluster,
         state: row.state,
         checked_at: row.checked_at,
     }
@@ -1828,14 +1884,15 @@ fn findings(texts: &dyn Texts, lang: &str, row: &server::Model, own: &Own) -> Ve
     if row.via == VIA_AGENT {
         return Vec::new();
     }
-    let named = json!({ "name": row.name });
+    let name = shown_name(texts, lang, row);
+    let named = json!({ "name": name });
     let mut notes = Vec::new();
     if own.is(row) {
         notes.push(say(
             texts,
             lang,
             NOTE_OWN,
-            json!({ "name": row.name, "database": own.database, "role": own.role }),
+            json!({ "name": name, "database": own.database, "role": own.role }),
         ));
     }
     if row.superuser {
@@ -1852,7 +1909,7 @@ fn findings(texts: &dyn Texts, lang: &str, row: &server::Model, own: &Own) -> Ve
     if row.public_schema_open {
         notes.push(say(texts, lang, NOTE_PUBLIC, named.clone()));
     }
-    if row.tls.as_deref() == Some(TLS_OFF) {
+    if row.tls.as_deref() == Some(TLS_OFF) && row.cluster.is_none() {
         notes.push(say(texts, lang, NOTE_PLAIN, named.clone()));
     }
     if row.identity.is_none() {
@@ -1864,6 +1921,8 @@ fn findings(texts: &dyn Texts, lang: &str, row: &server::Model, own: &Own) -> Ve
 pub(crate) fn shown_name(texts: &dyn Texts, lang: &str, row: &server::Model) -> String {
     if row.id == LOCAL {
         say(texts, lang, LOCAL_NAME, json!({}))
+    } else if row.cluster.is_some() {
+        say(texts, lang, CLUSTER_NAME, json!({}))
     } else {
         row.name.clone()
     }

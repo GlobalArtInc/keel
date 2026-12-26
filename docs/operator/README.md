@@ -269,13 +269,15 @@ and in forms, and a call of a person or of an API token to it, `keel ctl` includ
 with `keel.error.component_off`. FTP server and Site backups need Web server: they go off with it
 and come back with it, except one that was turned off by hand.
 
-Under a part the list shows the programs it runs on: nginx and PHP, vsftpd, MariaDB, BIND, Postfix and
-Dovecot, each with its state and version. A program that is not installed reads `Not installed`.
-Installed PHP leads to the page of its modules.
+Under a part the list shows the programs it runs on: nginx and PHP, vsftpd, MariaDB and PostgreSQL,
+BIND, Postfix and Dovecot, each with its state and version. A program that is not installed reads
+`Not installed`; PostgreSQL then offers `Install`. Installed PHP leads to the page of its modules.
 When the host agent does not answer, or is of a version before the software catalogue, the programs
 are listed without a state. A part is turned off and on as a whole, so `Turn on` and `Turn off` are not
-for the rows of programs. `Modules` in the menu of the row of PHP opens the page of its modules. While
-its part is off or hidden, a program offers nothing.
+for the rows of programs. With one program selected, `Install` opens the installation of a program that
+is not there and `Remove` removes one that is, after a question; both are also in the menu of the row.
+A program the panel cannot install or remove has neither. `Modules` in the menu of the row of PHP opens
+the page of its modules. While its part is off or hidden, a program offers nothing.
 
 Every part stops working when it is turned off, except Files, which has no service and only leaves the
 screens. Turning a part on again brings everything back.
@@ -285,7 +287,7 @@ screens. Turning a part on again brings everything back.
 | Web server | stops nginx and every installed `php*-fpm`, and with them FTP server and Site backups; sites do not open and certificates are not renewed |
 | Files | hides the file manager; it has no service, and the files stay |
 | FTP server | stops `vsftpd`; open FTP sessions end and nobody signs in |
-| Databases | stops `mariadb`; sites that use a database of this server show an error |
+| Databases | stops `mariadb` and, when it is installed, PostgreSQL for clients, `postgresql@17-clients`; sites that use a database of this server show an error |
 | DNS | stops `named`; the zones of this server are not answered here |
 | Mail server | stops `postfix` and `dovecot`; mail is neither received nor read, and mailboxes are kept |
 | Site backups | pauses the schedules; it has no service, and backups that exist are kept |
@@ -323,8 +325,8 @@ keeps running. The same from the shell, where `hide=true` has to be given or the
 runuser -u keel -- keel ctl keel.component.off ids='["hosting.site"]' hide=true
 ```
 
-Turning Databases off stops MariaDB. The PostgreSQL that holds the data of the panel keeps running, and
-so do databases on other servers. While it is off:
+Turning Databases off stops MariaDB and PostgreSQL for clients. The PostgreSQL that holds the data of
+the panel keeps running, and so do databases on other servers. While it is off:
 
 - sites that use a database of this server show an error, and databases on it that are not in the panel
   stop too;
@@ -332,14 +334,14 @@ so do databases on other servers. While it is off:
   screens, and the panel neither checks these servers nor reports that one is down;
 - scheduled backups of sites whose users have databases here are left out, a backup by hand and a
   restore of such a site are refused;
-- the backup of the panel (`keel backup`) is made without the databases of this server, and
+- the backup of the panel (`keel backup`) is made without the MariaDB databases of this server, and
   `sources/hosting_database.undumped/databases.json` in the archive names them. A restore of such an
   archive leaves these databases as they are on the server. One that the server does not have gets the
   state `error`, with the reason that the backup has no dump of it, when the part is turned on or
   within an hour while MariaDB runs; Retry creates it empty. If MariaDB is `failed` and not stopped, the
   backup fails: repair MariaDB first;
-- a user can be suspended, and his database logins are locked as soon as MariaDB runs again, or at once
-  when it did not stop;
+- a user can be suspended, and his database logins are locked as soon as their server runs again, or at
+  once when it did not stop;
 - an account with databases or database users here cannot be deleted; turn the part on first.
 
 Turning Mail server off stops Postfix and Dovecot: mail is neither received nor read, and other
@@ -398,6 +400,168 @@ root has to add something to `/etc/keel/agent.yaml` is not allowed by the policy
 root adds the named entry to the named list and restarts `keel-privileged.service`. Nothing is
 installed while Web server is turned off or hidden.
 
+## PostgreSQL for clients
+
+`Install` in the row of PostgreSQL in Components, or
+`runuser -u keel -- keel ctl hosting.database.postgresql.install port=5433 php=true`, puts a second
+PostgreSQL server on this machine for the databases of the clients. It has its own port and data
+directory and listens on this machine only; the database of the panel keeps port 5432 and is not
+touched. The form offers the first free port from 5433. `php=true` adds the `pgsql` module to PHP,
+which restarts once. The system must offer the package `postgresql-17`, as Debian 13 does;
+elsewhere the installation ends before it changes anything.
+
+While the installation or the removal runs, that row says "being installed" or "being removed" and
+offers neither. A removal asked for before an installation has ended does not touch what it made: it
+ends with an error that says the server has changed.
+
+When the installation fails, breaks off or is cancelled, run it again: the row of PostgreSQL in
+Components says "Partly installed" and offers `Install`, which goes on from what is there and keeps the port
+the server already has, and `Remove`, which clears what is left. When only the `pgsql` module is
+missing, PostgreSQL already works and stands among the servers: add the module in the modules of PHP,
+or run the `keel ctl` line above again.
+
+An update of Keel may change what the panel writes into `pg_hba.conf` and `conf.d/keel-panel.conf`.
+The same line on a ready server writes both files anew and reloads the server, which ends no session
+and keeps the port and the databases; a change of the addresses it listens on takes effect when
+`postgresql@17-clients` restarts. So keep nothing of your own in these two files: another file in
+`conf.d` stays, a line added to `pg_hba.conf` does not.
+
+The server then stands in Databases → Servers as "PostgreSQL on this server". The panel keeps its
+address, login and password itself and sets a new password when the old one is refused. "Remove
+PostgreSQL" there, or `Remove` in the row of PostgreSQL in Components, takes the server away once no
+database and no database user of the panel is on it. While it is being removed it takes no new
+databases. When a removal breaks off, `Remove` finishes it and `Install` keeps the server. Turn
+Databases on before you remove PostgreSQL: while the part is off the removal is refused.
+
+When somebody has changed the files of this server so that the panel no longer knows it as its own,
+the row in Components shows no state and says what is wrong, and the panel neither installs nor
+removes it. Put right what the row names, or, when nothing on the server is needed any more, have
+root delete it, and open Components again.
+
+Site backups include these databases; see "Site backups" below.
+
+When the form names a setting instead of the button, the policy of the host agent does not allow the
+program: add it to that setting in `/etc/keel/agent.yaml` as root, restart
+`keel-privileged.service` and open the form again.
+
+Sites and clients connect with the directory of the socket, `/run/keel-panel-pg`, as the host, and
+with the port. The clients of PostgreSQL take a directory there, PDO of PHP and `psql` among them:
+
+```
+pgsql:host=/run/keel-panel-pg;port=5433;dbname=shop
+psql "host=/run/keel-panel-pg port=5433 dbname=shop user=shop"
+```
+
+The address is in Databases → Servers; the screens of the clients do not show it, so tell it to them.
+TCP works too, at `127.0.0.1`, `::1` and `localhost` with the same port, but while the server is down
+any user of this machine with a shell can listen there in its place and ask for passwords in clear
+text. An application that has to use TCP sets `require_auth=scram-sha-256` in its connection string,
+or `PGREQUIREAUTH=scram-sha-256` in its environment, with libpq 16 or newer; without it, it must not
+use TCP. On a machine without IPv6, or when another program holds the port at `::1` or `127.0.0.1`,
+the server starts at the other address and leaves a warning in its log.
+
+The panel signs in as the role `keel`, through the socket only; over TCP the server refuses that role
+with any password. The directory of the socket belongs to `keel-panel-pg` with the mode `0755`; when
+others may write to it, the panel sets no password and says so. `systemd-tmpfiles --create keel-panel-pg.conf` as root
+puts it right. The database of the panel stays in the server that was there
+before, `17/main`, and the panel cannot stop or remove that one.
+
+| What | Where |
+|---|---|
+| Service | `postgresql@17-clients` |
+| Unix user, the superuser of this server | `keel-panel-pg`; it has no password and no shell |
+| Data and configuration | `/var/lib/postgresql/17/clients`, `/etc/postgresql/17/clients` |
+| Socket | `/run/keel-panel-pg` |
+| Log | `/var/log/postgresql/postgresql-17-clients.log` |
+| Files of the panel | `/etc/tmpfiles.d/keel-panel-pg.conf`, `/etc/systemd/system/postgresql@17-clients.service.d/keel-panel.conf`, `pg_hba.conf` and `conf.d/keel-panel.conf` in the configuration |
+
+The panel reads the port from the line `port` of `/etc/postgresql/17/clients/postgresql.conf`; a port
+set in another file, `conf.d` included, is not seen by the panel, which then cannot reach the server.
+To get in as root, with that port:
+
+```
+runuser -u keel-panel-pg -- psql -h /run/keel-panel-pg -p 5433 -d postgres
+```
+
+The configuration belongs to root and only root may write to it: when an entry in it has another owner,
+the panel shows PostgreSQL as unfinished, and installing again writes the configuration anew and keeps
+the databases and the port. The time zone, ssl and the limits of connections and memory are then back
+to what PostgreSQL starts with, so set your own again. Remove is refused for such a server: install
+first, then remove.
+
+Remove PostgreSQL works while the server runs and holds no databases and no roles of clients. It
+leaves the packages and the user `keel-panel-pg`. To take everything back by hand, **with every
+database of the clients**, run as root:
+
+```
+systemctl stop postgresql@17-clients
+rm -f /var/spool/cron/crontabs/keel-panel-pg
+pkill -KILL -U keel-panel-pg
+userdel keel-panel-pg
+rm -rf /etc/postgresql/17/clients /var/lib/postgresql/17/clients
+rm -f /var/log/postgresql/postgresql-17-clients.log*
+rm -f /etc/tmpfiles.d/keel-panel-pg.conf
+rm -rf /etc/systemd/system/postgresql@17-clients.service.d /run/keel-panel-pg
+systemctl daemon-reload
+```
+
+`pkill` finding nothing is fine; `userdel` must succeed before you delete the files, since it refuses
+while a process of the user is left. Do not run `pg_dropcluster` while the user exists: it runs as
+root and deletes whatever the files of that user point to.
+
+`keel backup` holds the database of the panel and the MariaDB databases of the clients. It never holds
+the databases of this PostgreSQL, whether Databases is on or off; site backups do.
+
+## Site backups
+
+A backup of a site holds its files, the databases of its hosting user and its mailboxes. Databases
+are taken from this server: from MariaDB and, when PostgreSQL was installed from the panel, from its
+cluster `17/clients`. Databases on other servers are not in the archive, and the log of the task
+names them; back them up where they are.
+
+One database that cannot be dumped, of MariaDB or of PostgreSQL, fails the whole backup: it is listed
+as failed and leaves no archive, not even of the files, and the older archives stay. Its error names
+the reason; put the database right or delete it, then back the site up again. Archives made before
+PostgreSQL was supported restore as before.
+
+Restoring replaces a PostgreSQL database as a whole: tables made after the backup are gone, and open
+connections to it are ended once, at the end. The site keeps using the present database until the
+restored one is complete, so an error leaves that database as it was. An object only a superuser of
+PostgreSQL can make, such as an extension that is not trusted, stops the restore with its name in the
+log. A session that keeps the database locked for more than a minute stops it too; restore again when
+that session has ended. A PostgreSQL database of the backup that is left alone, because it has been
+deleted since or belongs to another role, is named in the log.
+
+The rights given in the panel on a PostgreSQL database come back with it. Rights the customer granted
+or revoked with SQL inside the database do not; they only ever apply between logins of the same
+account, and the customer gives them again.
+
+A restore of a PostgreSQL database needs one and a half times its size and 1 GiB more on the volume
+of the cluster, and a backup needs its size and 1 GiB more on the volume of
+`/var/lib/keel-panel-dumps`. With less the task fails before it touches that database; a restore has
+put back the files and the databases before it by then.
+
+A dump or a restore of a database takes as long as the limits `mariadb` and `mariadb-dump` of the
+section `timeouts` in `/etc/keel/agent.yaml` allow, an hour each as shipped; PostgreSQL uses
+`mariadb-dump` for both, and so do packing and unpacking the archive of a site. The panel waits for
+the answer. Raise `mariadb-dump` when a large site or database fails with a timeout.
+
+Backups and restores of all sites run one after another. So that one of them does not hold the others
+back, a PostgreSQL database gets 15 minutes and a second for every 2 MiB of its size, at most the
+limit: 20 GiB get three hours, once the limit allows as much. A database that is not done by then fails
+the task, and the error says how long it got. A small database that takes longer usually has an index,
+a constraint or a materialized view that waits for something.
+
+What changes while a backup or a restore runs stays changed. A backup deleted in that time leaves no
+archive. A restore leaves out a database that was deleted, stops when the site was deleted, and gives
+the logins of a PostgreSQL database the rights the panel holds when it is done. When the panel stops
+while a backup is being made, the backup shows an error after the start and is made again by hand, and
+so it does within an hour when the database of the panel was away as the backup ended; a
+restore cut that way shows as interrupted in the list of tasks, may have put back only some of the
+files and databases, and is started again.
+
+The backup of the installation, `keel backup`, does not hold the PostgreSQL databases of the clients.
+
 ## Run it
 
 | Task | How |
@@ -424,6 +588,7 @@ that is signed and has not expired.
 | A zone is in `error` | the problem `dns.zone.failed` and the tool's output on the zone; the previous zone file is still served |
 | A host operation fails with a timeout | the limits in `/etc/keel/agent.yaml`, section `timeouts`; "The host agent" of the manual |
 | A package operation is refused | the allowlist, section `packages` of `/etc/keel/agent.yaml` |
+| PostgreSQL for clients does not start | `systemctl status postgresql@17-clients`, `/var/log/postgresql/postgresql-17-clients.log`; `disabled` in its `start.conf` means it was turned off in the panel |
 | The update says the head expired | the channel's head is re-signed weekly; try again later, or read `keel update check` |
 | You need help | `keel support-bundle`, then send the archive |
 
