@@ -347,18 +347,27 @@ new address.
   of a client.
 - **The name server of Podman listens on port 1003.** `aardvark-dns` wants port 53 of the gateway of
   every network, and BIND takes that port on a new bridge first, so on a server with a DNS server no
-  container would start. `/etc/containers/containers.conf.d/10-keel.conf` sets `dns_bind_port = 1003`;
-  Podman redirects port 53 of the gateway there, and containers notice nothing. The file is for all
-  of Podman and not for `keel-podman.service` alone: root has one name server for the whole server,
-  its port is fixed when it starts, and a `podman restart` from a console must name the same one. A
-  port below 1024 cannot be taken by a user of the server, and a published port is never below 1024.
-  A file with a later name overrides ours. `keel containers setup` writes the file before the
-  services start, and `keel-containers.service` writes it when it starts, before it reports ready;
-  `keel-podman.service` is then restarted if it runs. While a name server runs on another port
-  nothing is written, and a file written at that very moment is taken back: the port changes at the
-  next start of the server. `uninstall.sh` leaves the file. The rules of section 9 do not touch this
-  traffic. A firewall of the server that lets the containers reach port 53 of a gateway and drops the
-  rest has to let them reach 1003.
+  container would start. `/etc/containers/containers.conf.d/10-keel.conf` sets `dns_bind_port`
+  to 1003; Podman redirects port 53 of the gateway there, and containers notice nothing. The file is
+  for all of Podman and not for `keel-podman.service` alone: root has one name server for the whole
+  server, its port is fixed when it starts, and a `podman restart` from a console must name the same
+  one. A port below 1024 cannot be taken by a user of the server, and a published port is never
+  below 1024. The file overrides a `dns_bind_port` a person has set in
+  `/etc/containers/containers.conf`: a value of one's own goes into a file of `containers.conf.d`
+  with a name after `10-`. `keel containers setup` writes the file before the services start, and
+  `keel-containers.service` writes it when it starts, before it reports ready; `keel-podman.service`
+  is then restarted if it runs. While a name server runs on another port nothing is written, and a
+  file written at that very moment is taken back: the port changes at the next start of the server.
+  One window stays open: a Podman that has read its settings before the write and starts the name
+  server after the second look puts it on the old port, and the names of new containers are not
+  found until the server starts again. `keel-containers.service` is ordered before
+  `podman-restart.service` as well, so at a start of the server that one reads the new port. Podman
+  of an ordinary user reads the same file. Only the name server of root puts the change off, or any
+  user could hold it up; the users whose name servers run on another port at the write are named by
+  the setup and in the journal, because their containers lose their names until they are restarted.
+  `uninstall.sh` leaves the file. The rules of section 9 do not touch this traffic. A firewall of
+  the server that lets the containers reach port 53 of a gateway and drops the rest has to let them
+  reach 1003.
 - A registry password arrives with the operation and goes to the engine in a header. It reaches
   neither the disk nor the journal. The panel keeps it sealed.
 - When the panel checks a registry, the password goes only to the registry itself, to the address of

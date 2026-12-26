@@ -2,7 +2,7 @@
 Description=keel containers: the port rules and the containers that have to run
 Documentation=https://github.com/GlobalArtInc/keel
 After=local-fs.target nftables.service
-Before=docker.service keel-podman.service keel-privileged.service
+Before=docker.service keel-podman.service keel-privileged.service podman-restart.service
 PartOf=keel-privileged.service
 StartLimitIntervalSec=0
 

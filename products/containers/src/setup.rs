@@ -10,7 +10,7 @@ use clap::{Args, ValueEnum};
 use keel::agent;
 use keel::sdk::serde_json::{self, Value, json};
 use keel_containers_agent::{
-    Error, Host, NamePort, NameServer, Program, ProgramError, Programs, Storage, unit_of,
+    Error, Host, NamePort, NameServer, Program, ProgramError, Programs, Storage, loss_of, unit_of,
 };
 use keel_containers_engine::{Engine, Kind, Timeouts};
 use keel_containers_rules::policy::{self, EngineChoice, Policy, SITE_USERS, Span};
@@ -183,6 +183,7 @@ impl<'a> Setup<'a> {
         let mut storage = PathBuf::from(STORAGE);
         let brings_podman = wanted.engine == Kind::Podman && !self.has(&PODMAN);
         if wanted.engine == Kind::Podman {
+            self.names().plan().map_err(Fault::NameServer)?;
             if !brings_podman {
                 storage = self.storage_of_podman()?;
             }
@@ -519,17 +520,28 @@ impl<'a> Setup<'a> {
         Ok(())
     }
 
+    fn names(&self) -> NameServer {
+        NameServer::under(self.base.clone())
+    }
+
     fn move_name_server(&mut self) -> Result<bool, Fault> {
-        let names = NameServer::under(self.base.clone());
+        let names = self.names();
         let mut port = names.plan().map_err(Fault::NameServer)?;
+        let users = names.users_elsewhere().map_err(Fault::NameServer)?;
         if port == NamePort::Moved && self.plan(&format!("write {}", names.file().display())) {
             port = names.move_port().map_err(Fault::NameServer)?;
         }
         if port == NamePort::Later {
             (self.say)(NAMES_LATER);
         }
+        if port != NamePort::Moved {
+            return Ok(false);
+        }
+        for user in users {
+            (self.say)(&loss_of(user));
+        }
         let podman = unit_of(Kind::Podman);
-        if port != NamePort::Moved || !self.is(podman, "is-active", "active")? {
+        if !self.is(podman, "is-active", "active")? {
             return Ok(false);
         }
         if self.plan(&format!("restart {podman}")) {
@@ -924,11 +936,24 @@ esac
 
         fs::remove_file(room.path(running)).unwrap();
         fs::remove_file(room.path("log")).unwrap();
-        room.run(Asked::default(), None).unwrap();
+        room.put("proc/77/status", "Uid:\t1000\t1000\t1000\t1000\n", 0o444);
+        let said = room.run(Asked::default(), None).unwrap();
+        assert!(said.contains(&loss_of(1000)), "{said:?}");
         assert_eq!(
             room.read("log"),
             "restart keel-podman.service\nrestart keel-privileged.service\n"
         );
+    }
+
+    #[test]
+    fn a_link_on_the_way_to_the_port_of_the_name_server_stops_the_setup_before_anything_changes() {
+        let room = Room::new();
+        room.folder("elsewhere", 0o755);
+        symlink(room.path("elsewhere"), room.path("etc/containers")).unwrap();
+        let before = room.files();
+        let refused = room.run(Asked::default(), None);
+        assert!(matches!(refused, Err(Fault::NameServer(_))), "{refused:?}");
+        assert_eq!(room.files(), before);
     }
 
     #[test]

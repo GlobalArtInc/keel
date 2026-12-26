@@ -59,7 +59,7 @@ pub use lock::Guard;
 pub use logs::{LogPage, LogPlace, LogsRequest, ShownLine};
 pub use machine::{Machine, unit_of};
 pub use mounts::MountView;
-pub use name_server::{NamePort, NameServer};
+pub use name_server::{NamePort, NameServer, loss_of};
 pub use names::{BadText, EngineName};
 pub use operations::{Begun, Done, Failure, Operation, Operations, Outcome};
 pub use programs::{Answer, Program, ProgramError, Programs};

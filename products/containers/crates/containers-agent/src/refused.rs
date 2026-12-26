@@ -14,7 +14,8 @@ use crate::secrets::Secrets;
 
 const BUSY: &str = "containers.failed.busy";
 const NAMES_FAILED: &str = "aardvark-dns failed to start";
-const ADDRESS_TAKEN: &str = ": Address already in use";
+const NAMES_LISTENER: &str = "listener on ";
+const ADDRESS_TAKEN: &str = "Address already in use";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Refused {
@@ -217,8 +218,10 @@ impl From<Error> for Refused {
 
 fn address_of_names(message: &str) -> Option<SocketAddr> {
     let (_, reason) = message.split_once(NAMES_FAILED)?;
-    let (before, _) = reason.split_once(ADDRESS_TAKEN)?;
-    before.rsplit(' ').next()?.parse().ok()
+    let (_, listener) = reason.split_once(NAMES_LISTENER)?;
+    let (address, why) = listener.split_once(": ")?;
+    let address = address.parse().ok()?;
+    why.contains(ADDRESS_TAKEN).then_some(address)
 }
 
 #[cfg(test)]
@@ -234,14 +237,26 @@ mod tests {
                 message,
             })
         };
-        let said = "netavark: error while applying dns entries: aardvark-dns failed to start: failed to bind udp listener on 10.89.0.1:53: Address already in use (os error 98)";
-        let refused = of(said);
-        assert_eq!(refused.key(), "containers.failed.name_server");
-        assert_eq!(refused.params()["address"], "10.89.0.1:53");
-        assert_eq!(refused.params()["message"], said);
+        let udp = "netavark: error while applying dns entries: IO error: aardvark-dns failed to start: Error from child process Error starting server failed to bind udp listener on 10.89.0.1:53: IO error: Address already in use (os error 98)";
+        let broken = udp.replace("process Error", "process\nError");
+        let tcp = udp.replace(
+            "udp listener on 10.89.0.1:53",
+            "tcp listener on [fd00::1]:53",
+        );
+        for (said, address) in [
+            (udp.to_owned(), "10.89.0.1:53"),
+            (broken, "10.89.0.1:53"),
+            (tcp, "[fd00::1]:53"),
+        ] {
+            let refused = of(&said);
+            assert_eq!(refused.key(), "containers.failed.name_server");
+            assert_eq!(refused.params()["address"], address);
+            assert_eq!(refused.params()["message"], said);
+        }
         for other in [
             "rootlessport listen tcp 10.0.0.1:8080: bind: Address already in use",
             "aardvark-dns failed to start: failed to bind udp listener on 10.89.0.1:53: Permission denied",
+            "failed to bind udp listener on 10.89.0.1:53: IO error: Address already in use",
             "aardvark-dns failed to start: failed to bind udp listener on shop: Address already in use",
         ] {
             assert_eq!(of(other).key(), "containers.failed.engine_refused");

@@ -17,6 +17,10 @@ and one on 127.0.0.1, one a person stopped, one that falls at once, one that end
 one that asks the wanted one by its name. podman-bind is podman on a server where BIND
 of Debian took the port 53 of every address before the setup. With podman the name is
 asked before and after the reboot, and the name server of Podman listens on 1003.
+Before the containers are made the file with that port is taken away: while a real name
+server runs on another port neither the setup nor the service writes it, and once it is
+gone the service writes it and restarts Podman, as after an update of keel. In between,
+beside BIND, the test binary gets the refusal the file is there to prevent.
 after: the rules stood before the engine started, the wanted container came up,
 the stopped one did not, the falling one became a problem, the port is closed to
 the server itself, the rules come back after they are deleted, and a neighbour of
@@ -103,7 +107,17 @@ to_neighbour() { said_at "$1" "$2" ip netns exec nb; }
 not_to_neighbour() { ! to_neighbour "$1" "$2"; }
 has_table() { nft list table inet keel_containers; }
 falls() { jq -e '.content.problems | any(.failure.key == "containers.failed.falls")' "$STATE"; }
-listens() { grep -q "\"$1\"" <<<"$(ss -Hlnup "sport = :$2")"; }
+listens() {
+  local program=$1 port=$2 address=${3:-[^[:space:]]+}
+  grep -Eq "[[:space:]]${address}:${port}[[:space:]].*\"$program\"" <<<"$(ss -Hlnup "sport = :$port")"
+}
+no_name_server() { ! listens aardvark-dns "$1"; }
+has_no_names() { [ ! -e "$NAMES" ]; }
+said_later() { grep -qF "its port changes at the next start of the server" <<<"$1"; }
+service_said_later() { said_later "$(journalctl --no-pager -b -u keel-containers.service)"; }
+podman_is_new() {
+  systemctl is-active keel-podman.service && [ "$(moment keel-podman.service MainPID)" != "$1" ]
+}
 finds_by_name() {
   local asking
   asking=$(podman ps --format '{{.Names}}' | grep '^asking-') || return 1
@@ -120,8 +134,50 @@ names() {
   verdict N1 "the name server of Podman" "it listens on 1003" "it does not listen on 1003" \
     listens aardvark-dns 1003
   if [ "$variant" = podman-bind ]; then
-    verdict N1 "BIND beside Podman" "it listens on 53" "it does not listen on 53" listens named 53
+    local gateway
+    gateway=$(podman network inspect stand --format '{{(index .Subnets 0).Gateway}}')
+    verdict N1 "BIND beside Podman" "it has taken $gateway:53" "it does not listen on $gateway:53" \
+      eventually 30 listens named 53 "$gateway"
   fi
+}
+
+names_move() {
+  if [ "$engine" != podman ]; then
+    return
+  fi
+  local policy=$1 other=${NAMES%/*}/99-stand.conf said earlier
+  printf '[network]\ndns_bind_port = 5300\n' >"$other"
+  run_fact podman network create names
+  run_fact podman run --detach --name names --network names "$IMG_ALPINE" sleep 9000
+  verdict N2 "a name server of Podman on another port" "it listens on 5300" \
+    "it does not listen on 5300" eventually 30 listens aardvark-dns 5300
+  rm "$other" "$NAMES"
+  said=$("$KEEL" containers setup 2>>"$STAND_LOG")
+  verdict N2 "setup beside it" "it says that the port changes later" \
+    "it said: ${said//$'\n'/; }" said_later "$said"
+  verdict N2 "setup beside it" "the port is not written" "the port is written" has_no_names
+  run_fact systemctl restart keel-containers.service
+  verdict N2 "the service beside it" "it says that the port changes later" "it does not say so" \
+    eventually 10 service_said_later
+  verdict N2 "the service beside it" "the port is not written" "the port is written" has_no_names
+
+  run_fact podman rm --force --time 0 names
+  run_fact podman network rm names
+  verdict N2 "the name server without containers" "it is gone" "it still listens" \
+    eventually 30 no_name_server 5300
+  if [ "$variant" = podman-bind ]; then
+    run_fact systemctl restart keel-podman.service
+    verdict N3 "a container beside BIND without the port" "the refusal names the taken address" \
+      "the refusal does not name it, or there is none" \
+      env KEEL_TEST_ENGINE=podman "KEEL_TEST_POLICY=$policy" bin/reboot --ignored --nocapture \
+      --exact a_name_server_without_a_port_of_its_own_is_told_with_its_address
+  fi
+  earlier=$(moment keel-podman.service MainPID)
+  run_fact systemctl restart keel-containers.service
+  verdict N2 "the service after an update" "the port is written" "the port is not written" \
+    test -f "$NAMES"
+  verdict N2 "Podman after an update" "it is restarted" "it is not restarted" \
+    eventually 30 podman_is_new "$earlier"
 }
 
 neighbour_comes() {
@@ -201,8 +257,9 @@ before() {
     '{engine: $engine, shared_ids: $shared, site_address: $site, panel_addresses: [$panel],
       site_users: {from: 100000, to: 165535}}')
   pull "$IMG_ALPINE" "$engine"
+  names_move "$policy"
   run_fact env "KEEL_TEST_ENGINE=$engine" "KEEL_TEST_POLICY=$policy" \
-    bin/reboot --ignored --nocapture
+    bin/reboot --ignored --nocapture --exact the_containers_the_reboot_finds
   verdict S1 "the storage of the engine with containers" "closed" "open" storage_is_closed
   verdict C5 "before the reboot" "the wanted container runs" "it does not run" \
     eventually 30 runs wanted
