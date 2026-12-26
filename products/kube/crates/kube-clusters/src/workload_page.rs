@@ -130,7 +130,7 @@ impl Place {
     }
 }
 
-fn covers(scope: &Scope, namespace: &Namespace) -> bool {
+pub(crate) fn covers(scope: &Scope, namespace: &Namespace) -> bool {
     match scope {
         Scope::All => true,
         Scope::Named(names) => names.contains(namespace),

@@ -1,0 +1,290 @@
+use keel::prelude::*;
+use keel::sdk::chrono::{TimeDelta, Utc};
+use keel_testkit::{Harness, Who, tokio};
+
+use crate::fake::{Answer, Authority, Fake, Seen, TOKEN};
+use crate::support::{PRODUCTION, attach, data, execute, seeded};
+
+const OVERVIEW: &str = "kube.cluster.overview";
+const LOAD: &str = "kube.cluster.load";
+const CHECKOUT: &str = "00000000000000000000000011";
+const LOST: &str = "2026-12-25T15:20:00Z";
+
+fn office(seen: &Seen) -> Answer {
+    let list = |items: Value| {
+        Answer::Json(
+            200,
+            json!({ "kind": "PartialObjectMetadataList", "items": items }),
+        )
+    };
+    match seen.path.as_str() {
+        "/version" => Answer::Json(200, json!({ "gitVersion": "v1.34.2" })),
+        "/api/v1/nodes" => list(json!([
+            node("eu-3", "True", ""),
+            node("eu-1", "True", "control-plane"),
+            node("eu-2", "Unknown", ""),
+        ])),
+        "/apis/metrics.k8s.io/v1beta1/nodes" => list(json!([
+            { "metadata": { "name": "eu-1" }, "usage": { "cpu": "1", "memory": "4Gi" } },
+            { "metadata": { "name": "eu-3" }, "usage": { "cpu": "2", "memory": "7Gi" } },
+        ])),
+        "/api/v1/pods" => list(json!([running("eu-1"), running("eu-1"), running("eu-3")])),
+        "/api/v1/events" => list((0..12).map(event).collect()),
+        "/apis/apps/v1/namespaces/shop/deployments/checkout" => Answer::Json(
+            200,
+            json!({
+                "metadata": { "name": "checkout", "namespace": "shop", "uid": "u1",
+                              "annotations": { "deployment.kubernetes.io/revision": "3" } },
+                "spec": { "replicas": 3, "selector": { "matchLabels": { "app": "checkout" } } },
+            }),
+        ),
+        "/apis/apps/v1/namespaces/shop/replicasets" => list(json!([{ "metadata": {
+            "name": "checkout-3", "namespace": "shop", "uid": "r3",
+            "annotations": { "deployment.kubernetes.io/revision": "3" },
+            "ownerReferences": [{ "uid": "u1", "controller": true }],
+        } }])),
+        "/api/v1/namespaces/shop/pods" => list(json!([{
+            "metadata": { "name": "checkout-3-a", "namespace": "shop",
+                          "ownerReferences": [{ "uid": "r3", "controller": true }] },
+            "status": {
+                "conditions": [{ "type": "Ready", "status": "False", "lastTransitionTime": LOST }],
+                "containerStatuses": [{
+                    "name": "app", "state": { "waiting": { "reason": "CrashLoopBackOff" } },
+                    "lastState": { "terminated": { "reason": "OOMKilled", "exitCode": 137 } },
+                }],
+            },
+        }])),
+        _ => Answer::Json(404, json!({ "message": "not found" })),
+    }
+}
+
+fn node(name: &str, ready: &str, role: &str) -> Value {
+    let labels = match role {
+        "" => json!({}),
+        role => json!({ format!("node-role.kubernetes.io/{role}"): "" }),
+    };
+    json!({
+        "metadata": { "name": name, "labels": labels },
+        "status": {
+            "allocatable": { "cpu": "4", "memory": "8Gi", "pods": "110" },
+            "conditions": [{ "type": "Ready", "status": ready, "lastTransitionTime": LOST }],
+        },
+    })
+}
+
+fn running(node: &str) -> Value {
+    json!({ "spec": { "nodeName": node }, "status": { "phase": "Running" } })
+}
+
+fn event(number: i32) -> Value {
+    json!({
+        "metadata": { "name": format!("e{number}"), "namespace": "shop" },
+        "involvedObject": { "kind": "Pod", "name": format!("checkout-{number}"), "namespace": "shop" },
+        "type": "Warning", "reason": "OOMKilling", "message": format!("out of\nmemory\u{202e}{}", "x".repeat(2000)),
+        "count": 3, "lastTimestamp": format!("2026-12-25T17:{number:02}:00Z"),
+    })
+}
+
+async fn page(harness: &Harness) -> Value {
+    let reply = harness
+        .call(Who::Admin, OVERVIEW, json!({ "cluster": PRODUCTION }))
+        .await;
+    data(&reply).clone()
+}
+
+fn asked(fake: &Fake, path: &str) -> bool {
+    fake.seen().iter().any(|seen| seen.path == path)
+}
+
+#[tokio::test]
+async fn the_page_of_a_cluster_shows_it_whole_with_every_kind_of_problem_and_without_its_key() {
+    let ending = Arc::new(Authority::ending(Utc::now() + TimeDelta::days(10)));
+    let fake = Fake::under(&ending, &["127.0.0.1"], office);
+    let harness = seeded().await;
+    attach(&harness, &fake, "work", "[\"shop\"]").await;
+
+    let page = page(&harness).await;
+    assert_eq!(page["silent"], Value::Null, "{page}");
+    assert_eq!(page["name"], json!("production"));
+    assert_eq!(page["metrics"], json!("ok"));
+    assert_eq!(
+        (&page["denied"], &page["unread"]),
+        (&json!([]), &json!([])),
+        "{page}"
+    );
+    assert_eq!(
+        page["account"],
+        json!({ "own": false, "access": "work", "namespaces": ["shop"], "secrets": false })
+    );
+    assert_eq!(
+        page["nodes"],
+        json!({ "ready": 2, "total": 3, "rows": [
+            { "name": "eu-1", "roles": ["control-plane"], "ready": true, "cpu": 0.25, "memory": 0.5, "pods": 2 },
+            { "name": "eu-2", "roles": [], "ready": false, "cpu": null, "memory": null, "pods": 0 },
+            { "name": "eu-3", "roles": [], "ready": true, "cpu": 0.5, "memory": 0.875, "pods": 1 },
+        ] })
+    );
+    assert_eq!(page["pods"], json!({ "running": 3, "capacity": 330 }));
+    assert_eq!(
+        page["workloads"],
+        json!({ "ready": 1, "total": 2, "managed": [{ "by": "flux", "count": 1 }] })
+    );
+
+    let problems = page["problems"].as_array().expect("the problems");
+    let shown: Vec<(&Value, &Value, &Value)> = problems
+        .iter()
+        .map(|problem| (&problem["kind"], &problem["name"], &problem["reason"]))
+        .collect();
+    let reason = |reason: &str| json!(format!("kube.cluster.problem.{reason}"));
+    assert_eq!(
+        shown,
+        [
+            (
+                &json!("cluster"),
+                &json!("production"),
+                &reason("authority_ends")
+            ),
+            (&json!("node"), &json!("eu-2"), &reason("node_not_ready")),
+            (&json!("node"), &json!("eu-3"), &reason("node_memory")),
+            (
+                &json!("workload"),
+                &json!("checkout"),
+                &reason("out_of_memory")
+            ),
+        ]
+    );
+    assert_eq!(problems[1]["since"], json!(LOST));
+    assert_eq!(problems[2]["params"], json!({ "percent": 88 }));
+    assert_eq!(problems[3]["params"], json!({ "ready": 2, "wanted": 3 }));
+    assert_eq!(problems[3]["target"], json!(CHECKOUT));
+    assert_eq!(problems[3]["since"], json!(LOST));
+
+    let events = page["events"].as_array().expect("the events");
+    assert_eq!(events.len(), 10);
+    assert_eq!(events[0]["at"], json!("2026-12-25T17:11:00Z"));
+    assert_eq!(
+        events[0]["object"],
+        json!({ "kind": "Pod", "name": "checkout-11", "namespace": "shop" })
+    );
+    let message = events[0]["message"].as_str().expect("a text");
+    assert!(message.starts_with("out of memoryx"), "{message}");
+    assert_eq!(message.len(), 1000);
+
+    let text = page.to_string();
+    for secret in [TOKEN, "BEGIN CERTIFICATE", "sealed", "credential"] {
+        assert!(!text.contains(secret), "{secret}: {text}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_silent_cluster_and_a_broken_grant_leave_only_what_is_stored() {
+    let fake = Fake::start(office);
+    let harness = seeded().await;
+    attach(&harness, &fake, "work", "null").await;
+    execute(
+        &harness,
+        "UPDATE kube_cluster SET server = 'https://127.0.0.1:1',
+                                 error = 'kube.cluster.error.unauthorized: words of the cluster'",
+    )
+    .await;
+
+    let silent = page(&harness).await;
+    assert_eq!(
+        silent["silent"],
+        json!("kube.cluster.error.unreachable"),
+        "{silent}"
+    );
+    assert_eq!(silent["error"], json!("kube.cluster.error.unauthorized"));
+    assert_eq!(silent["account"]["namespaces"], Value::Null);
+    assert_eq!(
+        (&silent["nodes"], &silent["pods"]),
+        (&Value::Null, &Value::Null)
+    );
+    assert_eq!(silent["workloads"]["total"], json!(2));
+    assert_eq!(
+        silent["problems"][0]["reason"],
+        json!("kube.cluster.problem.not_ready")
+    );
+    assert_eq!(
+        silent["unread"],
+        json!(["nodes", "metrics", "pods", "events"])
+    );
+
+    attach(&harness, &fake, "work", "\"shop\"").await;
+    let broken = page(&harness).await;
+    assert_eq!(broken["account"], Value::Null, "{broken}");
+    assert_eq!(broken["silent"], json!("kube.cluster.error.credential"));
+    assert!(fake.seen().is_empty(), "{:?}", fake.seen());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn what_the_account_may_not_read_differs_from_what_was_not_read() {
+    let fake = Fake::start(|seen| match seen.path.as_str() {
+        "/api/v1/namespaces/shop/events" => Answer::Json(403, json!({ "message": "no" })),
+        "/api/v1/nodes" => Answer::Json(500, json!({ "message": "broken" })),
+        "/apis/metrics.k8s.io/v1beta1/nodes" => Answer::Json(404, json!({})),
+        _ => office(seen),
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "[\"shop\"]").await;
+
+    let page = page(&harness).await;
+    assert_eq!(page["denied"], json!(["pods", "events"]), "{page}");
+    assert_eq!(page["unread"], json!(["nodes"]));
+    assert_eq!(page["metrics"], json!("absent"));
+    assert_eq!(
+        (&page["nodes"], &page["pods"], &page["events"]),
+        (&Value::Null, &Value::Null, &json!([]))
+    );
+    assert!(!asked(&fake, "/api/v1/pods"));
+    assert!(!asked(&fake, "/api/v1/events"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_load_of_an_hour_is_its_means_with_the_gaps_left_empty() {
+    let harness = seeded().await;
+    let left = 300 - harness.clock().now().timestamp() % 300;
+    harness.clock().advance(TimeDelta::seconds(left));
+    let now = harness.clock().now();
+    let ago = |minutes: i64| (now - TimeDelta::minutes(minutes)).to_rfc3339();
+    execute(
+        &harness,
+        &format!(
+            "INSERT INTO kube_cluster_load (cluster_id, at, cpu, cpu_samples, memory, memory_samples)
+             VALUES ('{PRODUCTION}', '{}', 0.25, 5, NULL, 0), ('{PRODUCTION}', '{}', 0.75, 5, 0.5, 5)",
+            ago(10),
+            ago(120)
+        ),
+    )
+    .await;
+    let reply = harness
+        .call(
+            Who::Admin,
+            LOAD,
+            json!({ "cluster": PRODUCTION, "period": "hour" }),
+        )
+        .await;
+    let load = data(&reply);
+    let points = load["points"].as_array().expect("the points");
+    assert_eq!(points.len(), 12, "{load}");
+    assert_eq!(points[0]["at"], load["from"]);
+    assert_eq!(points[11]["at"], load["to"]);
+    assert_eq!(points[9]["cpu"], json!(0.25));
+    assert_eq!(points[9]["memory"], Value::Null);
+    let gaps = points.iter().filter(|point| point["cpu"].is_null());
+    assert_eq!(gaps.count(), 11);
+
+    let missing = harness
+        .call(
+            Who::Admin,
+            LOAD,
+            json!({ "cluster": CHECKOUT, "period": "month" }),
+        )
+        .await;
+    let error = missing.error().expect("a refusal");
+    assert_eq!(error.key, "keel.error.not_found");
+    harness.finish().await;
+}

@@ -36,6 +36,10 @@ const SEEN: &str = "SELECT coalesce(seen_at::text, '-') FROM kube_cluster";
 const RELEASED: &str = "SELECT concat_ws('|', namespace, name, status) FROM kube_release";
 const NOTED: &str = "SELECT coalesce(error, '-') FROM kube_cluster";
 const LOAD: &str = "SELECT concat_ws('|', cpu_used, memory_used) FROM kube_cluster";
+const HISTORY: &str = "SELECT concat_ws('|', count(*), bool_and(cpu_samples > 1),
+    bool_and(cpu > 0.125 AND cpu < 0.375), bool_and(memory > 0.25 AND memory < 0.375))
+    FROM kube_cluster_load";
+const KEPT: &str = "SELECT at::text FROM kube_cluster_load ORDER BY at";
 const EVENTS: &str = "SELECT type FROM keel_outbox WHERE type LIKE 'kube.%' ORDER BY type";
 const AUDITED: &str = "SELECT function FROM audit_call WHERE module = 'kube' ORDER BY at, id";
 
@@ -479,6 +483,52 @@ async fn a_new_load_alone_is_stored_without_an_audit_record() {
     trail.flush().await.expect("the trail is written");
     assert_eq!(rows(&harness, AUDITED).await, ["kube.cluster.polled"]);
     assert_eq!(rows(&harness, EVENTS).await.len(), 2);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn polls_of_the_same_five_minutes_make_one_mean_and_a_month_old_load_leaves() {
+    let (harness, fake) = connected("new").await;
+    let left = 300 - harness.clock().now().timestamp() % 300;
+    harness.clock().advance(TimeDelta::seconds(left));
+    let ago = |days: i64| (harness.clock().now() - TimeDelta::days(days)).to_rfc3339();
+    execute(
+        &harness,
+        &format!(
+            "INSERT INTO kube_cluster_load (cluster_id, at, cpu, cpu_samples)
+             VALUES ('{PRODUCTION}', '{}', 0.5, 5), ('{PRODUCTION}', '{}', 0.5, 5)",
+            ago(32),
+            ago(30)
+        ),
+    )
+    .await;
+    filled(&harness).await;
+    assert_eq!(rows(&harness, KEPT).await.len(), 2);
+
+    execute(
+        &harness,
+        "DELETE FROM kube_cluster_load WHERE cpu_samples = 5",
+    )
+    .await;
+    fake.becomes(Mood::Busier);
+    polled_again(&harness).await;
+    assert_eq!(rows(&harness, HISTORY).await, ["1|t|t|t"]);
+
+    execute(&harness, "DELETE FROM kube_cluster").await;
+    assert!(rows(&harness, KEPT).await.is_empty());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_poll_without_an_answer_leaves_a_gap_in_the_load() {
+    let (harness, fake) = connected("new").await;
+    fake.becomes(Mood::Silent);
+    run(&harness, CLUSTERS).await;
+    eventually("the failure is noted", async || {
+        rows(&harness, NOTED).await != ["-"]
+    })
+    .await;
+    assert!(rows(&harness, KEPT).await.is_empty());
     harness.finish().await;
 }
 

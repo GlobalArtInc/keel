@@ -7,6 +7,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Datelike, Utc};
 use keel::sdk::serde_json;
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
 use rustls::crypto::ring::default_provider;
@@ -27,7 +28,17 @@ pub(crate) struct Pair {
 
 impl Authority {
     pub(crate) fn new() -> Self {
+        Self::of(CertificateParams::new(Vec::new()).expect("parameters"))
+    }
+
+    pub(crate) fn ending(at: DateTime<Utc>) -> Self {
+        let part = |number: u32| u8::try_from(number).expect("a month or a day");
         let mut params = CertificateParams::new(Vec::new()).expect("parameters");
+        params.not_after = rcgen::date_time_ymd(at.year(), part(at.month()), part(at.day()));
+        Self::of(params)
+    }
+
+    fn of(mut params: CertificateParams) -> Self {
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         let key = KeyPair::generate().expect("a key");
         Self(CertifiedIssuer::self_signed(params, key).expect("an authority"))

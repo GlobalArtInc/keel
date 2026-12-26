@@ -136,6 +136,19 @@ page has the problems, the load, the nodes with their readiness, the counts, the
 certificate, what Keel may do and the last events. CPU and memory come from `metrics.k8s.io`; a
 cluster without it shows none, which is not an error.
 
+The parts of the cluster page are read from the cluster at once, within one limit of 15 seconds. A
+part the account has no right to is named in `denied`, a part that was not read for another reason
+in `unread`, and the rest is shown. When the cluster does not answer, `silent` holds the reason and
+the page shows what is stored. Running pods are counted in the whole cluster, so an account that
+sees only some namespaces has no count, and it reads events only in those namespaces. A problem is a
+workload that failed or has fewer ready pods than it should, a node that is not ready, a node whose
+CPU or memory is more than 85 % full, or an authority that ends within 30 days; at most 20 are
+shown. Every reason is a key of what happened, and the same key with `.advice` says what to do.
+
+Every poll adds its share of CPU and memory to the mean of its five minutes, in the transaction that
+stores the rest. The history is kept for 31 days. `kube.cluster.load` answers it for an hour, a day,
+a week or 30 days as at most 120 means; a time without samples is an empty point, not a zero.
+
 With the switch of section 3 on, Secrets are listed by metadata only and the value of one Secret is
 read by a separate call.
 
@@ -211,12 +224,13 @@ All clusters are in one list, and one that does not answer does not hinder the o
 | Table | Columns that matter |
 |-------|---------------------|
 | `kube_cluster` | unique `name`, `server` (`https://…`), `authority` (PEM), `credential_sealed` (never returned), `access` (`view`, `work`, `full`), `namespaces` (null: all), `state`, `error`, `version`, `nodes`, `nodes_ready`, CPU and memory totals and use, `problems`, `seen_at` |
+| `kube_cluster_load` | `cluster_id`, `at` (the start of five minutes; unique together), `cpu`, `memory` (0 to 1, null: not known), `cpu_samples`, `memory_samples` |
 | `kube_workload` | `cluster_id`, `namespace`, `kind`, `name` (unique together), `uid`, `ready`, `wanted`, `status`, `image`, `images`, `manager` (`flux`, `argo`), `manager_name`, `image_updater`, `system` (namespaces such as `kube-*`), `changed_at`, `seen_at` |
 | `kube_release` | `cluster_id`, `namespace`, `name` (unique together), `chart`, `chart_version`, `app_version`, `revision`, `status`, `changed_at`, `seen_at` |
 
-The read functions are `kube.cluster.list`, `kube.cluster.options`, `kube.workload.list` and
-`kube.release.list`. Lists can be searched, sorted and filtered by cluster, namespace, type, state
-and manager; system namespaces are left out by default.
+The read functions are `kube.cluster.list`, `kube.cluster.options`, `kube.cluster.overview`,
+`kube.cluster.load`, `kube.workload.list` and `kube.release.list`. Lists can be searched, sorted and
+filtered by cluster, namespace, type, state and manager; system namespaces are left out by default.
 
 Permissions, all of level `admin`: `kube.cluster.read` and `.manage`, `kube.workload.read`,
 `.operate`, `.edit` and `.logs`, `kube.secret.read`, `kube.release.read`. Components that can be

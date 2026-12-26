@@ -176,6 +176,8 @@ async fn a_reseller_and_a_user_are_refused_every_function() {
             "kube.cluster.list",
             "kube.cluster.options",
             "kube.cluster.get",
+            "kube.cluster.overview",
+            "kube.cluster.load",
             "kube.cluster.manifest",
             "kube.cluster.check",
             "kube.cluster.create",
