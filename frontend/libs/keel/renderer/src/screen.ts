@@ -2,6 +2,7 @@ import { Location, NgComponentOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   Injector,
   booleanAttribute,
   computed,
@@ -63,6 +64,7 @@ import { KeelFollowedActions, arrivalOf, type Arrival } from './action/arrival';
 import { successText } from './action/facts';
 import { labelKeyOf } from './action/runner';
 import { KeelAsideComponent } from './aside/aside.component';
+import { KeelAsideCover } from './aside/cover';
 import { KEEL_ASIDE_CONTENT } from './aside/content';
 import { KEEL_SCREEN_DEPTH } from './depth';
 import { KEEL_WORKSPACE, TAB_PARAM } from './workspace';
@@ -541,6 +543,8 @@ export class KeelScreenComponent {
   });
 
   constructor() {
+    const cover = inject(KeelAsideCover);
+    inject(DestroyRef).onDestroy(cover.report(computed(() => !this.parked() && this.holdsPanel())));
     effect(() => {
       if (this.parked()) {
         return;

@@ -16,7 +16,7 @@ import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
 import { KeelBoot, KeelI18n, KeelProblems } from '@globalart/keel/client';
 import { unreachable } from '@globalart/keel/forms';
 import type { BootBrand } from '@globalart/keel/meta';
-import { describeError } from '@globalart/keel/renderer';
+import { KeelAsideCover, describeError } from '@globalart/keel/renderer';
 import {
   PhxBannerComponent,
   PhxBrandLogoComponent,
@@ -247,6 +247,7 @@ export function plainClick(event: MouseEvent): boolean {
         <phx-tab-group
           #strip
           class="section-tabs"
+          [attr.inert]="covered() ? '' : null"
           [label]="entry.label"
           [selectedIndex]="selectedTab()"
           (change)="openTab($event.index, strip)"
@@ -261,7 +262,11 @@ export function plainClick(event: MouseEvent): boolean {
           }
         </phx-tab-group>
       }
-      <keel-product-shown [value]="product.shownOnly()" (showAll)="showAll()" />
+      <keel-product-shown
+        [attr.inert]="covered() ? '' : null"
+        [value]="product.shownOnly()"
+        (showAll)="showAll()"
+      />
       <router-outlet />
     </phx-layout>
   `,
@@ -417,6 +422,7 @@ export class KeelLayoutComponent {
   private readonly su = inject(KeelSu);
   private readonly toasts = inject(PhxToastService);
   private readonly busy = signal(false);
+  protected readonly covered = inject(KeelAsideCover).covered;
 
   protected readonly workspace = inject(KeelWorkspace);
   protected readonly product = inject(KeelProductMenu);

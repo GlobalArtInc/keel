@@ -467,13 +467,16 @@ column menu lists it unchecked meanwhile; switching it on there shows it empty f
 list is open, a column the person switched off stays off, and only what the person chose is written
 to the preference.
 
-A text or `link` column of the full list is as wide as
-its text (`list/widths.ts`): the longest shown text, the header included, is remembered while the
-list is open with these columns and never shrinks, so a refresh does not move them. Up to 16
-characters the column holds its text whole, at 8 px a character plus the cell padding, and shares
-the free room evenly; a longer one asks for 160 px and takes one to four shares by its length. A
-column of a set width, a width set by the person and the card of the home screen are not measured
-this way. The primary column stays on one line with an ellipsis; a text column that is not
+A column of the full list that shares the free width (a `text`, `link` or `tags` column and the
+primary column of any type) is as wide as what it shows (`list/widths.ts`): the longest shown value
+is remembered while the list is open with these columns and never shrinks, so a refresh does not
+move them. Up to 16 characters the column holds its value whole, at 8 px a character plus the cell
+padding and what stands beside the value, and shares the free room evenly; a longer one asks for
+160 px and takes one to four shares by its length. The pill of a `tag` and the pills of `tags` are
+measured with their padding. The header does not count towards the length: it only sets the width
+the column never goes below, measured glyph by glyph with room for the sort and the filter. A column
+of a set width, a width set by the person and the card of the home screen are not measured this
+way. The primary column stays on one line with an ellipsis; a text column that is not
 sortable, filtered, edited or remote wraps to two lines; on a narrow screen both wrap up to six. The
 whole text is in the title of the cell. A text cell prints a non-empty array of strings and numbers as its items
 separated by commas (`host, dns`) and any other object or array as compact JSON, and a text column
@@ -757,7 +760,8 @@ listing it; unsaved input inside a view is not kept.
 
 A list whose descriptor has `ui.detail` and no `ui.layout` (`List::aside`) opens the object of a row
 in a panel over itself. The panel lies over the right part of the working area; the list under it is
-dimmed and does not work, while the menu, the tabs and the right rail stay live. The query parameter
+dimmed and does not work, and so are the tabs of a section and the line of the namespaces shown,
+while the menu, the header with its tabs and the right rail stay live. The query parameter
 `selected` holds the key of the chosen row and `_at` the step shown inside the panel. A shell built
 before the panel does not read a `detail` that comes without a `layout` and opens the object as a
 page.
@@ -802,9 +806,11 @@ Another row makes the content anew, 250 ms after the last turn, and closing dest
 namespaces close the panel as another cluster does; after "Stay" the menu keeps the old choice.
 
 The panel takes 53% of the working area, from 560 to 880 px. Its edge is a separator that the mouse
-drags and the arrow keys move; it keeps the panel at 480 px or more and 440 px of the list in sight,
-and a double click gives the usual width back. The chosen share of the area is stored in the browser
-under `keel.aside.v1.<principal>` as `{ "share": 0.53 }`; anything else there means the usual width.
+drags and the arrow keys move, and Home and End take to its narrowest and widest; it keeps the panel
+at 480 px or more and 440 px of the list in sight, and a double click gives the usual width back. The
+chosen share of the area is one for every panel of a person, in other tabs of the browser too, and is
+stored under `keel.aside.v1.<principal>` as `{ "share": 0.53 }`; anything else there means the usual
+width.
 "Full width", and `KeelAside.widen()`, give the panel the whole area with a link back to the list in
 its header, and do not make the content anew. A working area under 1010 px is taken whole in the same
 way, with nothing to drag; the area is measured, not the window.
