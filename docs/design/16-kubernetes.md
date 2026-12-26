@@ -333,6 +333,34 @@ its address, key, rights or namespaces have changed or cannot be checked.
 With the switch of section 3 on, Secrets are listed by metadata only and the value of one Secret is
 read by a separate call.
 
+### Autoscaling
+
+`kube.pending_pod.list` lists the pods whose phase is `Pending`, the oldest first. The cluster picks
+them (`fieldSelector`), and they are read whole, because the table names neither the reason nor what
+a pod asks for. The state is one of four: `unscheduled` (no node yet; the reason and the words come
+from the condition `PodScheduled`), `failed`, `image` and `waiting`. The last three come from the
+containers, the worst one first, by the words of the list of Pods. The words a container left when it
+ended are not shown: they may be the end of its log. CPU and memory are the requests as the scheduler
+adds them: the main containers and the init containers that keep running, or the largest init
+container with those started before it when that is more; requests of the pod itself come before
+those of its containers, and the overhead is added.
+
+`kube.autoscaling.overview` counts the autoscalers of a cluster by kind: `HorizontalPodAutoscaler`,
+`VerticalPodAutoscaler`, and `ScaledObject` and `ScaledJob` of KEDA. `limited` has as many replicas
+as its maximum allows and the condition `ScalingLimited` with the reason `TooManyReplicas`; `broken`
+has `ScalingActive` at `False`, or `Ready` at `False` in KEDA; `paused` has the reason
+`ScalingDisabled` or a pause annotation of KEDA. A `VerticalPodAutoscaler` is only counted. An
+autoscaler that KEDA made is counted once, at its `ScaledObject`, which takes its replicas and its
+trouble; scaled to nothing is not a pause there. If that `ScaledObject` was not read, the autoscaler
+is counted as an own one.
+
+Up to 50 autoscalers are named, the broken ones first, and the 20 oldest pending pods. The pods come
+from the snapshot of the list, and every kind has its own, so one that cannot be read hides nothing
+else: `denied` and `unread` name `horizontal`, `vertical`, `scaled_object`, `scaled_job` and
+`pods`. A list that was cut is named in `unread` too, because its counts are not whole. A kind the
+cluster does not serve has no count. `refusal` is there only when nothing could be read. System
+namespaces are counted here, and left out of the list until they are chosen.
+
 ## 6. Changing
 
 Actions on a workload: restart, set the number of pods, delete a pod and go back to an earlier
@@ -440,7 +468,7 @@ All clusters are in one list, and one that does not answer does not hinder the o
 
 | Crate | Module | Functions | `requires` |
 |-------|--------|-----------|------------|
-| `kube-clusters` | `kube` | `kube.cluster.*`, `kube.workload.*`, `kube.deployment.*`, `kube.pod.*`, `kube.service.*`, `kube.config_map.*`, `kube.ingress.*`, `kube.namespace.*`, `kube.object.*` | `cron` |
+| `kube-clusters` | `kube` | `kube.cluster.*`, `kube.workload.*`, `kube.deployment.*`, `kube.pod.*`, `kube.service.*`, `kube.config_map.*`, `kube.ingress.*`, `kube.pending_pod.*`, `kube.autoscaling.*`, `kube.namespace.*`, `kube.object.*` | `cron` |
 | `kube-releases` | `kube_release` | `kube.release.*` | `kube`, `cron` |
 
 `kube-client` is a library without a module. Rows of a cluster go with it (`ON DELETE CASCADE`).
@@ -476,9 +504,9 @@ same reason.
 The general menu has one item, Kubernetes, which opens a menu of its own
 ([05-modules.md](05-modules.md)). On top of it stands the choice of the cluster, with the links to all
 clusters, to editing the chosen one and to connecting one; the list of clusters has no entry of its
-own. The entries are Overview and four branches: Workloads (All workloads, Pods, Deployments), Config
-(Config Maps), Network (Services, Ingresses) and Helm (Releases). Each entry takes the chosen cluster
-as `cluster`. A list keeps to it, and with an id that names no cluster it is empty, not an error.
+own. The entries are Overview and five branches: Workloads (All workloads, Pods, Deployments), Config
+(Config Maps), Autoscaling (Overview, Pending Pods), Network (Services, Ingresses) and Helm
+(Releases). Each entry takes the chosen cluster as `cluster`. A list keeps to it, and with an id that names no cluster it is empty, not an error.
 
 A choice says how its cluster is, from what the panel has stored: green with the number of nodes,
 yellow with the number of problems or when the cluster does not answer, red when it refuses or
@@ -492,6 +520,7 @@ Helm.
 | Releases | Name, State, Cluster, Namespace, Chart, Version, Revision, Changed |
 | Deployments | those of Workloads without Cluster and Type |
 | Pods | Name, State, Namespace, Belongs to, Node, Restarts, CPU, Memory, Created |
+| Pending Pods | Name, State, Namespace, Reason, Message, CPU, Memory, Belongs to, Created |
 | Services | Name, Namespace, Type, Address, Ports, Leads to, Created |
 | Config Maps | Name, Namespace, Keys, Created |
 | Ingresses | Name, Namespace, Class, Hosts, Address, Ports, Created |

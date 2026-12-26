@@ -48,6 +48,7 @@ async fn nothing_of_a_cluster_is_answered_when_the_clusters_are_turned_off() {
         .filter(|name| name.starts_with("kube.") && !name.starts_with("kube.release."))
         .collect();
     for expected in [
+        "kube.autoscaling.overview",
         "kube.cluster.rights",
         "kube.config_map.list",
         "kube.deployment.list",
@@ -59,6 +60,7 @@ async fn nothing_of_a_cluster_is_answered_when_the_clusters_are_turned_off() {
         "kube.object.yaml",
         "kube.object.yaml.apply",
         "kube.object.yaml.check",
+        "kube.pending_pod.list",
         "kube.pod.list",
         "kube.pod.log",
         "kube.service.list",

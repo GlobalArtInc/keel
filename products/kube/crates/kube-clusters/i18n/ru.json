@@ -387,6 +387,7 @@
     "menu": {
       "all_clusters": "Все кластеры",
       "all_workloads": "Все нагрузки",
+      "autoscaling": "Автомасштабирование",
       "cluster": "Кластер",
       "config": "Настройки",
       "connect_cluster": "Подключить кластер",
@@ -635,6 +636,31 @@
       "problemsOne": "Проблем: 1",
       "recheck": "Проверить снова",
       "title": "Обзор"
+    },
+    "pending_pod": {
+      "action": {
+        "delete": "Удалить",
+        "open": "Открыть"
+      },
+      "column": {
+        "cpu": "Запрошено CPU",
+        "memory": "Запрошено памяти",
+        "message": "Сообщение",
+        "namespace": "Пространство имён",
+        "owner": "Принадлежит",
+        "reason": "Причина",
+        "status": "Состояние"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Ожидающие поды"
+      },
+      "status": {
+        "failed": "Сбой",
+        "image": "Образ не скачан",
+        "unscheduled": "Узла ещё нет",
+        "waiting": "Ожидает"
+      }
     },
     "pod": {
       "action": {

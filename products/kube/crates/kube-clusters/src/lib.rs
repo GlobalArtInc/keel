@@ -2,6 +2,7 @@ mod access;
 mod address;
 pub mod api;
 mod assigned;
+mod autoscaling;
 mod cluster;
 mod cluster_page;
 mod clusters;
@@ -21,6 +22,7 @@ mod object_list;
 mod object_page;
 mod object_place;
 mod object_yaml;
+mod pending_pods;
 mod pod_list;
 mod pod_log;
 mod poll;
@@ -146,6 +148,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     object_yaml::register(r, &lanes);
     object_actions::register(r, &lanes);
     kinds::register(r, &reader);
+    autoscaling::register(r, reader);
     rights::register(r);
     Ok(())
 }

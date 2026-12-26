@@ -3,11 +3,12 @@ use keel_kube_client::catalog::KINDS;
 use keel_kube_client::{Kind as WorkloadKind, Shape};
 
 use crate::object_list::{self, Own, Reader, Reads};
+use crate::pending_pods::{self, PendingPods};
 use crate::pod_list::{self, Pods};
 use crate::service_list::{self, Services};
 use crate::{namespaces, workloads};
 
-const BRANCHES: [(&str, &str, &str, i32); 4] = [
+const BRANCHES: [(&str, &str, &str, i32); 5] = [
     (
         "kube/resources/workloads",
         "kube.menu.workloads",
@@ -19,6 +20,12 @@ const BRANCHES: [(&str, &str, &str, i32); 4] = [
         "kube.menu.config",
         "sliders-horizontal",
         60,
+    ),
+    (
+        "kube/resources/autoscaling",
+        "kube.menu.autoscaling",
+        "chevrons-up-down",
+        65,
     ),
     ("kube/resources/network", "kube.menu.network", "network", 70),
     ("kube/resources/helm", "kube.menu.helm", "package", 90),
@@ -55,6 +62,14 @@ pub static SECTIONS: &[Section] = &[
         kinds: &["config_map"],
         columns: &[column("keys", "Data", Shape::Number)],
         own: None,
+    },
+    Section {
+        function: pending_pods::LIST,
+        path: "kube/resources/autoscaling/pending-pods",
+        order: 20,
+        kinds: pending_pods::KINDS,
+        columns: pending_pods::COLUMNS,
+        own: Some(&PendingPods),
     },
     Section {
         function: "kube.service.list",

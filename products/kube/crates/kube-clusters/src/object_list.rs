@@ -64,6 +64,10 @@ pub(crate) trait Own: Send + Sync {
 
     fn search(&self) -> &'static [&'static str];
 
+    fn sort(&self) -> (&'static str, SortDir) {
+        (NAME, SortDir::Asc)
+    }
+
     fn dress(&self, cells: &mut Cells, texts: &dyn Texts, lang: &str);
 
     fn footer(&self, _: &[(usize, &Line)], _: &dyn Texts, _: &str) -> Option<String> {
@@ -732,6 +736,7 @@ pub(crate) fn list(section: &'static Section, reader: Reader) -> FunctionDef {
     } else {
         screen.row_actions([OPEN])
     };
+    let (sorted, dir) = section.own.map_or((NAME, SortDir::Asc), |own| own.sort());
     function::<ListQuery, Page<Listed>>(section.function)
         .kind(Kind::List)
         .access(Level::Admin, READ)
@@ -739,7 +744,7 @@ pub(crate) fn list(section: &'static Section, reader: Reader) -> FunctionDef {
         .ui(screen
             .empty(&format!("{entity}.empty"), None)
             .invalidate_on(["kube.object.*", "kube.workload.*", "kube.cluster.*"]))
-        .default_sort(NAME, SortDir::Asc)
+        .default_sort(sorted, dir)
         .source(Objects { section, reader })
 }
 

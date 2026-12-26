@@ -153,6 +153,7 @@ async fn boot_gives_the_section_its_switcher_and_scoped_entries_in_branches() {
         json!([
             ["kube/resources/workloads", "boxes"],
             ["kube/resources/config", "sliders-horizontal"],
+            ["kube/resources/autoscaling", "chevrons-up-down"],
             ["kube/resources/network", "network"],
             ["kube/resources/helm", "package"],
         ])
@@ -173,6 +174,14 @@ async fn boot_gives_the_section_its_switcher_and_scoped_entries_in_branches() {
                 "kube.deployment.list"
             ],
             ["kube/resources/config/config-maps", "kube.config_map.list"],
+            [
+                "kube/resources/autoscaling/overview",
+                "kube.autoscaling.overview"
+            ],
+            [
+                "kube/resources/autoscaling/pending-pods",
+                "kube.pending_pod.list"
+            ],
             ["kube/resources/network/services", "kube.service.list"],
             ["kube/resources/network/ingresses", "kube.ingress.list"],
             [RELEASES, "kube.release.list"],

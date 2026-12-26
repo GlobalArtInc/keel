@@ -1,8 +1,8 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::{EntityTrait, PaginatorTrait};
 
-use crate::cluster;
 use crate::kinds::{SECTIONS, Section};
+use crate::{autoscaling, cluster};
 
 pub(crate) fn definition() -> ComponentDef {
     ComponentDef::new("kube.cluster", "kube.cluster.component.title")
@@ -15,6 +15,7 @@ pub(crate) fn definition() -> ComponentDef {
             "kube.namespace",
         ])
         .covers(SECTIONS.iter().map(Section::entity))
+        .covers([autoscaling::ENTITY])
         .facts(facts)
 }
 

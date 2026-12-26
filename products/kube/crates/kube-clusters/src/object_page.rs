@@ -95,7 +95,7 @@ struct ClusterView {
 #[derive(Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars", rename = "KubeObjectRefusal")]
-struct RefusalView {
+pub(crate) struct RefusalView {
     reason: &'static str,
     title: String,
     text: String,
@@ -342,7 +342,7 @@ pub(crate) fn known(address: &ObjectAddress) -> &'static str {
 }
 
 impl RefusalView {
-    fn of(refusal: &Refusal, texts: &dyn Texts, lang: &str) -> Self {
+    pub(crate) fn of(refusal: &Refusal, texts: &dyn Texts, lang: &str) -> Self {
         let said = |key: &str, params: &Value| {
             texts
                 .text(lang, key, params)
