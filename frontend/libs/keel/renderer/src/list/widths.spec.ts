@@ -55,7 +55,7 @@ describe('the width of a column by its text', () => {
     ];
     expect(
       sizedColumns(columns, textsOf(columns, wire, rows, WORDS)).map((sized) => sized.width),
-    ).toEqual(['minmax(120px, 1fr)', 'minmax(160px, 2fr)']);
+    ).toEqual(['minmax(74px, 1fr)', 'minmax(160px, 2fr)']);
   });
 
   it('counts the fields of a tag pill and its least width', () => {
