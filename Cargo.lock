@@ -2844,6 +2844,8 @@ dependencies = [
  "keel-kube-client",
  "saphyr-parser",
  "semver",
+ "serde",
+ "serde_json",
  "thiserror",
  "url",
 ]

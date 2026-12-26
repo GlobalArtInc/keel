@@ -12,7 +12,7 @@ pub enum Error {
     NotText,
     #[error("the file is not an index of charts")]
     NotAnIndex,
-    #[error("line {line} is not valid YAML")]
+    #[error("line {line} is neither valid YAML nor valid JSON")]
     Syntax { line: usize },
     #[error("line {line} uses an anchor or an alias, which an index may not")]
     Anchor { line: usize },
@@ -28,6 +28,23 @@ pub enum Error {
     RepeatedKey { line: usize },
     #[error("a value or a bracketed list after line {line} is too long")]
     TooLong { line: usize },
+}
+
+impl Error {
+    pub(super) fn at(mut self, place: usize) -> Self {
+        if let Self::Syntax { line }
+        | Self::Anchor { line }
+        | Self::Tag { line }
+        | Self::SecondDocument { line }
+        | Self::TooDeep { line }
+        | Self::BadKey { line }
+        | Self::RepeatedKey { line }
+        | Self::TooLong { line } = &mut self
+        {
+            *line = place;
+        }
+        self
+    }
 }
 
 impl From<io::Error> for Error {

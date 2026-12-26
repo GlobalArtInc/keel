@@ -3,10 +3,11 @@ use std::io::{self, Chain, Cursor, Read};
 
 use flate2::read::MultiGzDecoder;
 
-use super::{Error, INPUT_LIMIT, VALUE_LIMIT};
+use super::{Error, HELD_LIMIT, INPUT_LIMIT, VALUE_LIMIT};
 
 const GZIP: [u8; 2] = [0x1f, 0x8b];
-const BLOCK: usize = 64 * 1024;
+const BOM: [u8; 3] = [0xef, 0xbb, 0xbf];
+pub(super) const BLOCK: usize = 64 * 1024;
 
 pub(super) struct Capped<R> {
     input: R,
@@ -103,9 +104,42 @@ pub(super) fn unpack_within<R: Read>(input: R, limit: u64) -> Result<Unpacked<R>
     Ok(Unpacked(Capped::new(form, limit)))
 }
 
+pub(super) struct Head {
+    pub bytes: Vec<u8>,
+    pub is_json: bool,
+}
+
+impl Head {
+    pub(super) fn of(input: &mut impl Read) -> Result<Self, Error> {
+        let mut bytes = Vec::new();
+        let mut next = [0];
+        while bytes.len() < BLOCK {
+            match input.read(&mut next) {
+                Ok(0) => break,
+                Ok(_) => bytes.push(next[0]),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error.into()),
+            }
+            if BOM.starts_with(&bytes) || next[0].is_ascii_whitespace() {
+                continue;
+            }
+            let is_json = next == *b"{";
+            if is_json && bytes.starts_with(&BOM) {
+                bytes.drain(..BOM.len());
+            }
+            return Ok(Self { bytes, is_json });
+        }
+        Ok(Self {
+            bytes,
+            is_json: false,
+        })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Gauge {
     waited: Cell<usize>,
+    signs: Cell<usize>,
     line: Cell<usize>,
     fault: Cell<Option<Error>>,
 }
@@ -113,7 +147,12 @@ pub(super) struct Gauge {
 impl Gauge {
     pub(super) fn event(&self, line: usize) {
         self.waited.set(0);
+        self.signs.set(0);
         self.line.set(line);
+    }
+
+    pub(super) fn fail(&self, fault: Error) {
+        self.fault.set(Some(fault));
     }
 
     pub(super) fn fault(&self) -> Option<Error> {
@@ -182,6 +221,13 @@ impl<'g, R: Read> Characters<'g, R> {
     }
 }
 
+fn may_split(sign: char) -> bool {
+    matches!(
+        sign,
+        '[' | ']' | '{' | '}' | ',' | ':' | '?' | '&' | '*' | '!' | '"' | '\''
+    )
+}
+
 impl<R: Read> Iterator for Characters<'_, R> {
     type Item = char;
 
@@ -203,7 +249,8 @@ impl<R: Read> Iterator for Characters<'_, R> {
             }
         }
         let waited = self.gauge.waited.get();
-        if waited == VALUE_LIMIT {
+        let signs = self.gauge.signs.get();
+        if waited == HELD_LIMIT || signs == VALUE_LIMIT {
             let line = self.gauge.line.get();
             self.end(Some(Error::TooLong { line }));
             return None;
@@ -211,6 +258,7 @@ impl<R: Read> Iterator for Characters<'_, R> {
         let sign = self.text[self.at..].chars().next()?;
         self.at += sign.len_utf8();
         self.gauge.waited.set(waited + 1);
+        self.gauge.signs.set(signs + usize::from(may_split(sign)));
         Some(sign)
     }
 }

@@ -1,5 +1,6 @@
 mod error;
 mod feed;
+mod json;
 mod reader;
 mod version;
 
@@ -25,6 +26,7 @@ const TEXT_LIMIT: usize = 250;
 const HOME_LIMIT: usize = 500;
 const KEY_LIMIT: usize = 1024;
 const VALUE_LIMIT: usize = 256 * 1024;
+const HELD_LIMIT: usize = 4 * 1024 * 1024;
 const DEPTH_LIMIT: usize = 32;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -50,6 +52,7 @@ pub struct Chart {
     pub kube_version: Option<String>,
     pub deprecated: bool,
     pub versions: Vec<ChartVersion>,
+    pub versions_cut: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -5,8 +5,8 @@ use flate2::write::GzEncoder;
 
 use super::reader;
 use super::{
-    CHART_LIMIT, DESCRIPTION_LIMIT, Error, Index, LeftOut, TOTAL_VERSION_LIMIT, VALUE_LIMIT,
-    VERSION_LIMIT, newer, read, unpack,
+    CHART_LIMIT, DESCRIPTION_LIMIT, Error, HELD_LIMIT, Index, LeftOut, TOTAL_VERSION_LIMIT,
+    VALUE_LIMIT, VERSION_LIMIT, newer, read, unpack,
 };
 use crate::index::feed::unpack_within;
 
@@ -213,11 +213,82 @@ impl<I: Iterator<Item = Cursor<[u8; 1]>>> Read for OneByOne<I> {
 #[test]
 fn a_value_or_a_bracketed_list_without_an_end_is_refused() {
     for text in [
-        format!("a: {}\n", "x".repeat(2 * VALUE_LIMIT)),
-        format!("# {}\n", "x".repeat(2 * VALUE_LIMIT)),
+        format!("a: {}\n", "x".repeat(HELD_LIMIT + 64)),
+        format!("# {}\n", "x".repeat(HELD_LIMIT + 64)),
         format!("[{}]\n", "a,".repeat(VALUE_LIMIT)),
+        format!("{{\"a\": {}}}", "1".repeat(2 * VALUE_LIMIT)),
     ] {
         assert!(matches!(of(&text), Err(Error::TooLong { .. })));
+    }
+}
+
+#[test]
+fn a_long_annotation_is_dropped_and_its_chart_stays() {
+    let long = "a: [b], ".repeat(VALUE_LIMIT / 7);
+    assert!(long.len() > VALUE_LIMIT);
+    for notes in [
+        format!("\"{long}\""),
+        format!("'{long}'"),
+        format!("|\n        {long}\n        the end"),
+    ] {
+        let index = of(&format!(
+            "entries:\n  shop:\n  - annotations:\n      notes: {notes}\n    version: 1.0.0\n  \
+             late:\n  - version: 2.0.0\n"
+        ))
+        .unwrap();
+        assert_eq!(index.charts.len(), 2);
+        assert_eq!(index.charts[0].version, "1.0.0");
+    }
+}
+
+#[test]
+fn a_large_json_index_is_read_as_a_stream_within_the_same_limits() {
+    let long = "\\ud83d\\ude00\\n\\\"Лавка\\u0041".repeat(VALUE_LIMIT / 16);
+    let mut versions = format!(
+        "{{\"annotations\":{{\"notes\":\"{long}\"}},\"description\":\"{long}\",\"version\":\"9.0.0\"}}"
+    );
+    for minor in 0..=VERSION_LIMIT {
+        versions.push_str(&format!(
+            ",\n{{\"annotations\":{{\"notes\":\"{}\"}},\"appVersion\":{minor},\"deprecated\":true,\
+             \"home\":null,\"version\":\"1.{minor}.0\"}}",
+            "n".repeat(300)
+        ));
+    }
+    let text = format!(
+        "\u{feff} \n{{\"apiVersion\":\"v1\",\"entries\":{{\"shop\":[{versions}],\"late\":[]}},\"more\":[1.5]}}\n"
+    );
+    let index = of(&text).unwrap();
+    let [shop] = &index.charts[..] else {
+        panic!("{:?}", index.charts.len());
+    };
+    assert_eq!(shop.version, "9.0.0");
+    let description = shop.description.as_deref().unwrap();
+    assert!(description.starts_with("😀 \"ЛавкаA😀"), "{description}");
+    assert_eq!(description.chars().count(), DESCRIPTION_LIMIT);
+    assert_eq!(shop.versions.len(), VERSION_LIMIT);
+    assert_eq!(shop.versions[1].app_version.as_deref(), Some("1000"));
+    assert!(shop.versions_cut);
+    assert_eq!(index.over_limit.versions, 2);
+    assert_eq!(index.unusable.charts, 1);
+}
+
+#[test]
+fn what_a_json_index_may_not_hold_is_refused() {
+    let nested = format!("{{\"a\":{}{}}}", "[".repeat(40), "]".repeat(40));
+    let key = format!("{{\"{}\":1}}", "k".repeat(1100));
+    for (text, expected) in [
+        (nested.as_str(), Error::TooDeep { line: 1 }),
+        (key.as_str(), Error::BadKey { line: 1 }),
+        ("{\"apiVersion\":\"v1\"}", Error::NotAnIndex),
+        ("{\"entries\":[]}", Error::NotAnIndex),
+        (
+            "{\"entries\":{},\n\"entries\":{}}",
+            Error::RepeatedKey { line: 2 },
+        ),
+        ("{\"entries\":{}", Error::Syntax { line: 1 }),
+        ("{\"entries\":{}} x", Error::Syntax { line: 1 }),
+    ] {
+        assert_eq!(of(text), Err(expected), "{text}");
     }
 }
 
@@ -252,6 +323,7 @@ fn what_does_not_fit_is_left_out_and_counted() {
     assert_eq!(index.charts.len(), CHART_LIMIT);
     assert_eq!(index.over_limit.charts, 3);
     assert_eq!(index.over_limit.versions, 0);
+    assert!(index.charts.iter().all(|chart| !chart.versions_cut));
 
     let mut text = "entries:\n  shop:\n".to_owned();
     for minor in 0..VERSION_LIMIT + 2 {
@@ -259,6 +331,7 @@ fn what_does_not_fit_is_left_out_and_counted() {
     }
     let index = of(&text).unwrap();
     let versions = &index.charts[0].versions;
+    assert!(index.charts[0].versions_cut);
     assert_eq!(index.over_limit.versions, 2);
     assert_eq!(versions.len(), VERSION_LIMIT);
     assert_eq!(versions[0].version, "1.1001.0");
@@ -303,6 +376,10 @@ fn the_total_of_versions_is_shared_and_no_chart_loses_its_newest() {
     assert_eq!(counts.iter().sum::<usize>(), TOTAL_VERSION_LIMIT);
     assert_eq!((counts[0], counts[large + 1]), (3, 3));
     assert!(counts[1..=large].iter().all(|count| *count >= 999));
+    for (chart, count) in index.charts.iter().zip(&counts) {
+        let is_cut = *count > 3 && *count < VERSION_LIMIT;
+        assert_eq!(chart.versions_cut, is_cut, "{}", chart.name);
+    }
     for chart in &index.charts {
         assert_eq!(chart.version, "1.0.0");
         assert!(chart.versions.iter().any(|entry| entry.version == "1.0.0"));

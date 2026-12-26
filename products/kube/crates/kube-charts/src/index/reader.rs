@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BinaryHeap, HashSet};
-use std::io::Read;
+use std::io::{Cursor, Read};
 
 use chrono::{DateTime, Utc};
 use keel_kube_client::clean;
@@ -7,15 +7,23 @@ use saphyr_parser::{BufferedInput, Event, Parser, ScalarStyle};
 use semver::Version;
 use url::Url;
 
-use super::feed::{Capped, Characters, Gauge};
+use super::feed::{Capped, Characters, Gauge, Head};
 use super::{
     CHART_LIMIT, Chart, ChartVersion, DEPTH_LIMIT, DESCRIPTION_LIMIT, Error, HOME_LIMIT, Index,
-    KEY_LIMIT, NAME_LIMIT, TEXT_LIMIT, TOTAL_VERSION_LIMIT, VERSION_LIMIT, version,
+    KEY_LIMIT, NAME_LIMIT, TEXT_LIMIT, TOTAL_VERSION_LIMIT, VERSION_LIMIT, json, version,
 };
 
 pub(super) fn read(input: impl Read, limit: u64) -> Result<Index, Error> {
     let gauge = Gauge::default();
-    let outcome = follow(Characters::new(Capped::new(input, limit), &gauge), &gauge);
+    let mut input = Capped::new(input, limit);
+    let outcome = Head::of(&mut input).and_then(|head| {
+        let whole = Cursor::new(head.bytes).chain(input);
+        if head.is_json {
+            json::follow(whole, &gauge)
+        } else {
+            follow(Characters::new(whole, &gauge), &gauge)
+        }
+    });
     match gauge.fault() {
         Some(fault) => Err(fault),
         None => outcome,
@@ -32,11 +40,7 @@ fn follow<R: Read>(characters: Characters<'_, R>, gauge: &Gauge) -> Result<Index
         gauge.event(line);
         reader.event(event, line)?;
     }
-    if reader.found {
-        Ok(reader.index)
-    } else {
-        Err(Error::NotAnIndex)
-    }
+    reader.end()
 }
 
 #[derive(Clone, Copy)]
@@ -75,7 +79,7 @@ struct Frame {
 }
 
 #[derive(Default)]
-struct Reader {
+pub(super) struct Reader {
     index: Index,
     names: HashSet<String>,
     largest: BinaryHeap<(usize, usize)>,
@@ -88,6 +92,14 @@ struct Reader {
 }
 
 impl Reader {
+    pub(super) fn end(self) -> Result<Index, Error> {
+        if self.found {
+            Ok(self.index)
+        } else {
+            Err(Error::NotAnIndex)
+        }
+    }
+
     fn event(&mut self, event: Event<'_>, line: usize) -> Result<(), Error> {
         match event {
             Event::DocumentStart(_) if self.started => Err(Error::SecondDocument { line }),
@@ -122,7 +134,7 @@ impl Reader {
         Some((frame.place, slot))
     }
 
-    fn open(&mut self, mapping: bool, line: usize) -> Result<(), Error> {
+    pub(super) fn open(&mut self, mapping: bool, line: usize) -> Result<(), Error> {
         if self.frames.len() == DEPTH_LIMIT {
             return Err(Error::TooDeep { line });
         }
@@ -149,7 +161,7 @@ impl Reader {
         Ok(())
     }
 
-    fn close(&mut self) {
+    pub(super) fn close(&mut self) {
         match self.frames.pop().map(|frame| frame.place) {
             Some(Place::Release) => self.finish_release(),
             Some(Place::Entries) => self.finish_chart(),
@@ -157,7 +169,7 @@ impl Reader {
         }
     }
 
-    fn scalar(&mut self, text: &str, plain: bool, line: usize) -> Result<(), Error> {
+    pub(super) fn scalar(&mut self, text: &str, plain: bool, line: usize) -> Result<(), Error> {
         let null = plain && matches!(text, "" | "~" | "null" | "Null" | "NULL");
         match self.spot() {
             None => return Err(Error::NotAnIndex),
@@ -246,6 +258,7 @@ impl Reader {
             _ => {
                 if let Some(chart) = &mut self.chart {
                     chart.versions.pop_first();
+                    chart.cut = true;
                 }
             }
         }
@@ -270,6 +283,7 @@ impl Reader {
 }
 
 fn drop_oldest(chart: &mut Chart) {
+    chart.versions_cut = true;
     let newest_is_last = chart
         .versions
         .last()
@@ -371,6 +385,7 @@ struct ChartDraft {
     name: String,
     newest: Option<Newest>,
     versions: BTreeMap<(Version, String), ChartVersion>,
+    cut: bool,
 }
 
 impl ChartDraft {
@@ -379,6 +394,7 @@ impl ChartDraft {
             name: name.to_owned(),
             newest: None,
             versions: BTreeMap::new(),
+            cut: false,
         }
     }
 
@@ -412,6 +428,7 @@ impl ChartDraft {
         self.versions.insert(place, entry);
         if self.versions.len() > VERSION_LIMIT {
             self.versions.pop_first();
+            self.cut = true;
             return Added::OverLimit;
         }
         Added::Kept
@@ -436,6 +453,7 @@ impl ChartDraft {
             kube_version: newest.kube_version,
             deprecated: newest.deprecated,
             versions,
+            versions_cut: self.cut,
         })
     }
 }
