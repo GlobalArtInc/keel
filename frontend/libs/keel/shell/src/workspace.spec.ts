@@ -58,6 +58,37 @@ const SECTIONED: BootMenuGroup[] = [
   },
 ];
 
+const DEEP: BootMenuGroup[] = [
+  {
+    id: 'kube',
+    label: 'kube.group',
+    icon: 'cloud',
+    items: [
+      {
+        path: 'kube/resources',
+        label: 'kube.section',
+        func: 'kube.pod.list',
+        own_menu: true,
+        children: [
+          {
+            path: 'kube/resources/workloads',
+            label: 'kube.workloads',
+            func: 'kube.pod.list',
+            children: [
+              {
+                path: 'kube/resources/workloads/pods',
+                label: 'kube.pod.list.title',
+                func: 'kube.pod.list',
+                scoped: true,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+];
+
 const ROUTES: Routes = [
   { path: '', pathMatch: 'full', children: [] },
   { path: 'login', children: [] },
@@ -1122,6 +1153,29 @@ describe('the open pages workspace', () => {
     expect(keel.listState('/f/dns.zone.edit?id=z1', 'dns.zone.edit')).toEqual(LIST);
     expect(storedTabs(ADMIN).map((item) => item.id)).toEqual(ids());
     expect(JSON.parse(localStorage.getItem(KEY(ADMIN)) ?? '{}').v).toBe(2);
+  });
+
+  it('an entry deep in a branch shares the tab of its section and keeps the address only with its value', async () => {
+    payload.set(bootAs(ADMIN, [], DEEP));
+    const keel = workspace();
+    await go('/f/kube.pod.list?cluster=c1&page=2');
+    expect(ids()).toEqual(['/kube/resources']);
+    const [section] = menuEntries(
+      DEEP.flatMap((group) => group.items),
+      (key) => key,
+    );
+    if (section === undefined) {
+      throw new Error('no section entry');
+    }
+
+    await keel.openFunc({ ...section, url: '/f/kube.pod.list?cluster=c1' });
+    await settle();
+    expect(url()).toBe('/f/kube.pod.list?cluster=c1&page=2');
+
+    await keel.openFunc({ ...section, url: '/f/kube.pod.list?cluster=c2' });
+    await settle();
+    expect(url()).toBe('/f/kube.pod.list?cluster=c2');
+    expect(ids()).toEqual(['/kube/resources']);
   });
 
   it('a section screen and a pinned tab cannot be left', async () => {

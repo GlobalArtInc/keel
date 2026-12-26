@@ -16,6 +16,7 @@ import {
 } from '@globalart/keel/shell';
 import { KeelMockClient, okEnvelope, type CannedAnswer } from '@globalart/keel/testing';
 import { PhxSidebarComponent } from '@globalart/phoenix-ui';
+import { problemKeysOf, sectionEntryOf, sectionOf } from './layout/sidebar';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
 
@@ -488,6 +489,23 @@ describe('the sections of the menu', () => {
       'phx-sidebar-item[data-func="mail.box.list"] .badge',
     );
     expect(entry?.textContent?.trim()).toBe('3');
+  });
+
+  it('a function inside a branch belongs to the top section, whose item sums every entry', () => {
+    const boot = withSection([
+      LIST_TAB,
+      {
+        path: 'mail/boxes/more',
+        label: 'mail.more',
+        func: LOG_TAB.func,
+        children: [{ ...LOG_TAB, badge: { problem: 'mail.cert' } }],
+      },
+    ]);
+    expect(sectionOf(boot.menu, LOG_TAB.func)?.path).toBe('mail/boxes');
+    const groups = sidebarOf(boot, (key) => key);
+    const found = sectionEntryOf(groups, LOG_TAB.func);
+    expect(found?.func).toBe(LIST_TAB.func);
+    expect(found === null ? [] : problemKeysOf(found)).toEqual(['mail.cert']);
   });
 
   it('a single tab shows no strip', async () => {

@@ -1,4 +1,13 @@
-import { Component, ElementRef, afterRenderEffect, computed, inject, signal } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  afterRenderEffect,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
 import { KeelBoot, KeelI18n, KeelProblems } from '@globalart/keel/client';
@@ -25,8 +34,13 @@ import { KeelRailComponent } from '../rail/rail.component';
 import { KeelSu } from '../rail/su';
 import { KeelWorkspace } from '../workspace/workspace';
 import { KeelBrandComponent, markImage } from './brand.component';
+import { KeelProductChoices } from './product-choices';
+import { KeelProductHeadComponent } from './product-head.component';
+import { ownSectionOf } from './product-menu';
+import { KeelProductMenu } from './product-menu.service';
 import {
   brandOf,
+  leavesOf,
   problemKeysOf,
   screenFunc,
   sectionEntryOf,
@@ -72,7 +86,9 @@ export function plainClick(event: MouseEvent): boolean {
     PhxTextButtonComponent,
     KeelRailComponent,
     KeelBrandComponent,
+    KeelProductHeadComponent,
   ],
+  providers: [KeelProductChoices, KeelProductMenu],
   template: `
     <phx-layout [storageKey]="storageKey">
       <phx-sidebar phxSidebar density="compact" [label]="menuLabel()">
@@ -86,23 +102,88 @@ export function plainClick(event: MouseEvent): boolean {
             }
           </span>
         </phx-brand-logo>
-        @for (group of groups(); track group.id) {
-          <phx-sidebar-group class="group" [ariaLabel]="group.label" [attr.data-group]="group.id">
-            @for (entry of group.items; track entry.func) {
-              <phx-sidebar-item
-                [label]="entry.label"
-                [icon]="entry.icon"
-                [href]="entry.url"
-                [badge]="badgeOf(entry)"
-                [active]="isActive(entry)"
-                actionIcon="external-link"
-                [actionLabel]="openNewLabel()"
-                [attr.data-func]="entry.func"
-                (click)="open($event, entry)"
-                (action)="openInNewTab(entry)"
-              />
-            }
-          </phx-sidebar-group>
+        @if (product.view(); as view) {
+          <keel-product-head
+            [attr.data-product-menu]="view.path"
+            [name]="view.name"
+            [icon]="view.icon"
+            [switcher]="view.switcher"
+            (back)="showSections($event)"
+            (listed)="product.reload()"
+            (choose)="product.choose($event)"
+            (follow)="product.follow($event)"
+          />
+          @for (block of view.blocks; track $index) {
+            <phx-sidebar-group
+              class="group"
+              [divided]="!$first"
+              [ariaLabel]="view.name"
+              [attr.data-group]="view.path"
+            >
+              @for (entry of block; track entry.path) {
+                @if (entry.tabs.length > 0) {
+                  <phx-sidebar-item
+                    class="branch"
+                    [label]="entry.label"
+                    [icon]="entry.icon"
+                    [badge]="badgeOf(entry)"
+                    [expanded]="product.isOpen(entry)"
+                    (expandedChange)="product.setOpen(entry, $event)"
+                  >
+                    @for (child of entry.tabs; track child.path) {
+                      <phx-sidebar-item
+                        class="kid"
+                        [label]="child.label"
+                        [icon]="null"
+                        [href]="child.url"
+                        [disabled]="child.disabled"
+                        [badge]="badgeOf(child)"
+                        [active]="view.highlighted === child.func"
+                        actionIcon="external-link"
+                        [actionLabel]="openNewLabel()"
+                        [attr.data-func]="child.func"
+                        (click)="open($event, child)"
+                        (action)="openInNewTab(child)"
+                      />
+                    }
+                  </phx-sidebar-item>
+                } @else {
+                  <phx-sidebar-item
+                    [label]="entry.label"
+                    [icon]="entry.icon"
+                    [href]="entry.url"
+                    [disabled]="entry.disabled"
+                    [badge]="badgeOf(entry)"
+                    [active]="view.highlighted === entry.func"
+                    actionIcon="external-link"
+                    [actionLabel]="openNewLabel()"
+                    [attr.data-func]="entry.func"
+                    (click)="open($event, entry)"
+                    (action)="openInNewTab(entry)"
+                  />
+                }
+              }
+            </phx-sidebar-group>
+          }
+        } @else {
+          @for (group of groups(); track group.id) {
+            <phx-sidebar-group class="group" [ariaLabel]="group.label" [attr.data-group]="group.id">
+              @for (entry of group.items; track entry.func) {
+                <phx-sidebar-item
+                  [label]="entry.label"
+                  [icon]="entry.icon"
+                  [href]="entry.url"
+                  [badge]="badgeOf(entry)"
+                  [active]="isActive(entry)"
+                  actionIcon="external-link"
+                  [actionLabel]="openNewLabel()"
+                  [attr.data-func]="entry.func"
+                  (click)="openSection($event, entry)"
+                  (action)="openSectionInNewTab(entry)"
+                />
+              }
+            </phx-sidebar-group>
+          }
         }
       </phx-sidebar>
       <keel-rail phxRail />
@@ -266,6 +347,17 @@ export function plainClick(event: MouseEvent): boolean {
     .acting {
       margin: 0;
     }
+    phx-sidebar-item.branch ::ng-deep .children {
+      padding-left: 6px;
+      margin: 0 0 4px 17px;
+      border-left: 1px solid var(--phx-line);
+    }
+    phx-sidebar phx-sidebar-item.branch phx-sidebar-item.kid ::ng-deep .item {
+      padding-left: 9px;
+    }
+    phx-sidebar.compact phx-sidebar-item.branch ::ng-deep .children {
+      display: none;
+    }
     .section-tabs {
       min-width: 0;
       max-width: 100%;
@@ -304,6 +396,7 @@ export class KeelLayoutComponent {
   private readonly busy = signal(false);
 
   protected readonly workspace = inject(KeelWorkspace);
+  protected readonly product = inject(KeelProductMenu);
   protected readonly tabs = inject(PhxTabsService);
   protected readonly storageKey = SIDEBAR_STORAGE_KEY;
   protected readonly markImage = markImage;
@@ -325,7 +418,11 @@ export class KeelLayoutComponent {
   );
   protected readonly func = computed(() => screenFunc(this.router.parseUrl(this.url())));
   protected readonly section = computed(() => {
-    const entry = sectionEntryOf(this.groups(), this.func());
+    const func = this.func();
+    if (func !== null && ownSectionOf(this.boot.menu(), func) !== null) {
+      return null;
+    }
+    const entry = sectionEntryOf(this.groups(), func);
     return entry !== null && entry.tabs.length > 1 ? entry : null;
   });
   protected readonly selectedTab = computed(() => {
@@ -334,6 +431,7 @@ export class KeelLayoutComponent {
   });
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
 
   constructor() {
     afterRenderEffect(() => {
@@ -370,7 +468,7 @@ export class KeelLayoutComponent {
   }
 
   isActive(entry: MenuEntry): boolean {
-    return [entry, ...entry.tabs].some((item) =>
+    return [entry, ...leavesOf(entry)].some((item) =>
       this.router.isActive(item.url, {
         paths: 'exact',
         queryParams: 'ignored',
@@ -385,11 +483,36 @@ export class KeelLayoutComponent {
       return;
     }
     event.preventDefault();
+    this.product.showProduct();
     void this.workspace.openFunc(entry);
   }
 
   openInNewTab(entry: MenuEntry): void {
+    this.product.showProduct();
     void this.workspace.openInNewTab(entry);
+  }
+
+  showSections(fromKeyboard: boolean): void {
+    const path = this.product.view()?.path;
+    this.product.showGeneral();
+    if (fromKeyboard && path !== undefined) {
+      this.focusSection(path);
+    }
+  }
+
+  openSection(event: MouseEvent, entry: MenuEntry): void {
+    if (!plainClick(event)) {
+      return;
+    }
+    event.preventDefault();
+    const opened = this.product.openSection(entry, false);
+    if (event.detail === 0) {
+      void opened.then(() => this.focusProduct(entry));
+    }
+  }
+
+  openSectionInNewTab(entry: MenuEntry): void {
+    void this.product.openSection(entry, true);
   }
 
   openTab(index: number): void {
@@ -397,6 +520,44 @@ export class KeelLayoutComponent {
     if (tab !== undefined) {
       void this.router.navigateByUrl(this.workspace.address(tab.url), { replaceUrl: true });
     }
+  }
+
+  private focusSection(path: string): void {
+    const menu = this.boot.menu();
+    const entry = this.groups()
+      .flatMap((group) => group.items)
+      .find((item) => ownSectionOf(menu, item.func)?.path === path);
+    if (entry === undefined) {
+      return;
+    }
+    afterNextRender(() => this.itemElement(entry.func)?.focus(), { injector: this.injector });
+  }
+
+  private focusProduct(entry: MenuEntry): void {
+    const path = ownSectionOf(this.boot.menu(), entry.func)?.path;
+    if (path === undefined) {
+      return;
+    }
+    afterNextRender(
+      () => {
+        const view = this.product.view();
+        if (view?.path !== path) {
+          return;
+        }
+        const highlighted = view.highlighted === null ? null : this.itemElement(view.highlighted);
+        highlighted?.focus();
+        if (highlighted === null || document.activeElement !== highlighted) {
+          this.host.nativeElement.querySelector<HTMLElement>('keel-product-head .back')?.focus();
+        }
+      },
+      { injector: this.injector },
+    );
+  }
+
+  private itemElement(func: string): HTMLElement | null {
+    return this.host.nativeElement.querySelector<HTMLElement>(
+      `phx-sidebar-item[data-func="${func}"] .item`,
+    );
   }
 
   async exit(): Promise<void> {

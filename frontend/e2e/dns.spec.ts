@@ -84,6 +84,11 @@ keelTest.describe('dns', () => {
       await expect(item).toBeVisible();
       await item.click();
       await expect(page).toHaveURL(new RegExp(`${ZONE_LIST.replace(/\./g, '\\.')}$`));
+      await expect(sidebar.locator('[data-product-menu="dns/zones"]')).toBeVisible();
+      await expect(
+        sidebar.locator('phx-sidebar-item[data-func="dns.zone.browse"] a'),
+      ).toHaveAttribute('aria-current', 'page');
+      await expect(page.locator('phx-tab-group.section-tabs')).toHaveCount(0);
       const zones = page.locator('keel-list[data-list="dns.zone.browse"]');
       await zones.locator('[data-action="create"]').click();
 
