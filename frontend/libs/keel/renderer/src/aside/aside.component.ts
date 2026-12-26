@@ -250,7 +250,7 @@ function isSettled(event: RouterEvent): boolean {
               (click)="close()"
             ></button>
           </header>
-          <div class="body">
+          <div class="body" tabindex="0">
             @for (item of contents(); track item.key) {
               <ng-container
                 *ngTemplateOutlet="
@@ -392,6 +392,10 @@ function isSettled(event: RouterEvent): boolean {
       min-height: 0;
       overflow: auto;
       padding: 0 1rem 1rem;
+    }
+    .body:focus-visible {
+      outline: var(--phx-focus-ring);
+      outline-offset: -2px;
     }
     @keyframes panel-appears {
       from {
