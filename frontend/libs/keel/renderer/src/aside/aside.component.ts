@@ -153,7 +153,8 @@ function isSettled(event: RouterEvent): boolean {
           #panel
           class="panel"
           tabindex="-1"
-          role="region"
+          role="dialog"
+          aria-modal="true"
           [attr.aria-label]="region()"
           [style.width.px]="full() ? null : width.size()"
         >
@@ -302,7 +303,6 @@ function isSettled(event: RouterEvent): boolean {
         color-mix(in srgb, var(--phx-c-secondary-10) 60%, black) 55%,
         transparent
       );
-      border-radius: var(--phx-radius-large);
       border: 0;
       padding: 0;
       cursor: default;
@@ -317,8 +317,8 @@ function isSettled(event: RouterEvent): boolean {
       width: min(100%, clamp(560px, 53%, 880px));
       overflow: hidden;
       background: var(--phx-surface);
-      border: 1px solid var(--phx-line-strong);
-      border-radius: var(--phx-radius-large);
+      border: 0;
+      border-inline-start: 1px solid var(--phx-line-strong);
       box-shadow: var(--phx-shadow);
       animation: panel-appears var(--phx-transition);
     }
@@ -327,9 +327,7 @@ function isSettled(event: RouterEvent): boolean {
       outline-offset: -2px;
     }
     .wide .panel {
-      width: 100%;
-      border: 0;
-      border-radius: 0;
+      width: calc(100% - var(--keel-aside-left, 0px));
     }
     .head {
       display: flex;

@@ -4,6 +4,7 @@ import {
   ElementRef,
   Injector,
   afterNextRender,
+  afterRender,
   afterRenderEffect,
   computed,
   inject,
@@ -106,8 +107,14 @@ export function plainClick(event: MouseEvent): boolean {
   ],
   providers: [KeelProductChoices, KeelProductMenu],
   template: `
-    <phx-layout [storageKey]="storageKey">
-      <phx-sidebar phxSidebar density="compact" [label]="menuLabel()" [(query)]="query">
+    <phx-layout [storageKey]="storageKey" [class.covered]="covered()">
+      <phx-sidebar
+        phxSidebar
+        density="compact"
+        [attr.inert]="outOfReach()"
+        [label]="menuLabel()"
+        [(query)]="query"
+      >
         <phx-brand-logo [alt]="brand().name">
           <keel-brand phxLogoFull size="menu" [brand]="brand()" />
           <span phxLogoMark class="mark" aria-hidden="true">
@@ -207,9 +214,16 @@ export function plainClick(event: MouseEvent): boolean {
           }
         }
       </phx-sidebar>
-      <keel-rail phxRail />
+      <keel-rail phxRail [attr.inert]="outOfReach()" />
       @if (actor()) {
-        <phx-banner phxLayoutBanner class="acting" status="warning" role="status" data-acting-as>
+        <phx-banner
+          phxLayoutBanner
+          class="acting"
+          status="warning"
+          role="status"
+          data-acting-as
+          [attr.inert]="outOfReach()"
+        >
           {{ actingText() }}
           <button
             phxBannerActions
@@ -225,6 +239,7 @@ export function plainClick(event: MouseEvent): boolean {
       }
       <phx-tab-bar
         phxTabBar
+        [attr.inert]="outOfReach()"
         [tabs]="tabs.tabs()"
         [activeId]="tabs.activeId()"
         [label]="tabsLabel()"
@@ -247,7 +262,7 @@ export function plainClick(event: MouseEvent): boolean {
         <phx-tab-group
           #strip
           class="section-tabs"
-          [attr.inert]="covered() ? '' : null"
+          [attr.inert]="outOfReach()"
           [label]="entry.label"
           [selectedIndex]="selectedTab()"
           (change)="openTab($event.index, strip)"
@@ -263,7 +278,7 @@ export function plainClick(event: MouseEvent): boolean {
         </phx-tab-group>
       }
       <keel-product-shown
-        [attr.inert]="covered() ? '' : null"
+        [attr.inert]="outOfReach()"
         [value]="product.shownOnly()"
         (showAll)="showAll()"
       />
@@ -372,6 +387,13 @@ export function plainClick(event: MouseEvent): boolean {
     phx-layout.mobile ::ng-deep .phx-layout__content > .page {
       padding-top: 16px;
     }
+    phx-layout.covered ::ng-deep .phx-layout__content {
+      z-index: calc(var(--phx-z-sidebar) + 1);
+    }
+    phx-layout.mobile ::ng-deep keel-aside .wide > .panel {
+      width: 100%;
+      border: 0;
+    }
     .acting {
       margin: 0;
     }
@@ -423,6 +445,7 @@ export class KeelLayoutComponent {
   private readonly toasts = inject(PhxToastService);
   private readonly busy = signal(false);
   protected readonly covered = inject(KeelAsideCover).covered;
+  protected readonly outOfReach = computed(() => (this.covered() ? '' : null));
 
   protected readonly workspace = inject(KeelWorkspace);
   protected readonly product = inject(KeelProductMenu);
@@ -473,6 +496,10 @@ export class KeelLayoutComponent {
       this.section();
       this.selectedTab();
       this.revealSelectedTab();
+    });
+    afterRender(() => {
+      const covered = this.covered();
+      this.host.nativeElement.querySelector('phx-topbar')?.toggleAttribute('inert', covered);
     });
   }
 

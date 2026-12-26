@@ -1,12 +1,14 @@
 import type { Routes } from '@angular/router';
-import type { TaskRow } from '@globalart/keel/client';
-import type { BootMenuGroup, Boot, Choices, HomePayload } from '@globalart/keel/meta';
+import { KeelClient, type TaskRow } from '@globalart/keel/client';
+import type { BootMenuGroup, Boot, Choices, Descriptor, HomePayload } from '@globalart/keel/meta';
 import { KeelScreenComponent, SCREEN_PATH } from '@globalart/keel/renderer';
 import {
   ACCOUNT_ID,
   KEEL_BOOT,
   KEEL_PRINCIPALS,
+  KeelMockClient,
   actingAs,
+  catalogueOf,
   descriptorOf,
   errorEnvelope,
   keelDump,
@@ -915,5 +917,85 @@ export const SecurityNarrow: Story = {
       }
     }
     await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+  },
+};
+
+const AUDIT_CALL = {
+  id: '01J8A000000000000000000C14',
+  at: '2026-09-14T09:30:00.000Z',
+  requestId: 'req-7f3a2c1b',
+  function: 'dns.zone.edit',
+  module: 'dns',
+  principalId: '01J8A0000000000000000000B1',
+  principalLogin: 'root',
+  via: 'http',
+  ip: '203.0.113.7',
+  status: 'committed',
+  elapsedMs: 18,
+};
+
+const AUDIT_DETAIL = { screen: 'audit.get', params: { id: '$id' } };
+
+function besideAudit(descriptor: Descriptor): Descriptor {
+  return descriptor.name === 'audit.list'
+    ? ({ ...descriptor, ui: { ...descriptor.ui, detail: AUDIT_DETAIL } } as Descriptor)
+    : descriptor;
+}
+
+function auditClient(): KeelMockClient {
+  const dump = keelDump('admin');
+  return new KeelMockClient({
+    boot: KEEL_BOOT.one,
+    descriptors: dump.descriptors.map(besideAudit),
+    catalogue: catalogueOf(dump),
+    answers: {
+      ...CALLS,
+      'audit.list': pageEnvelope([AUDIT_CALL]),
+      'audit.get': okEnvelope(AUDIT_CALL),
+    },
+  });
+}
+
+export const PanelBesideAList: Story = {
+  name: 'Panel beside a list',
+  decorators: [
+    applicationConfig({ providers: [{ provide: KeelClient, useFactory: auditClient }] }),
+    withKeel({ boot: KEEL_BOOT.one, routes: routesTo('audit.list') }),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByText('dns.zone.edit'));
+    const panel = await waitFor(() => {
+      const found = canvasElement.querySelector<HTMLElement>('.layer > .panel');
+      if (found === null) {
+        throw new Error('the panel is not there yet');
+      }
+      return found;
+    });
+    await expect(panel).toHaveAttribute('role', 'dialog');
+    await expect(panel).toHaveAttribute('aria-modal', 'true');
+    await expect(await within(panel).findByText('req-7f3a2c1b')).toBeInTheDocument();
+    for (const selector of ['phx-sidebar', 'phx-tab-bar', 'keel-rail']) {
+      await expect(canvasElement.querySelector(selector)?.closest('[inert]')).not.toBeNull();
+    }
+    const zIndexOf = (selector: string): number => {
+      const found = canvasElement.querySelector(selector);
+      if (found === null) {
+        throw new Error(`nothing at ${selector}`);
+      }
+      return Number(getComputedStyle(found).zIndex);
+    };
+    await expect(zIndexOf('.phx-layout__content')).toBeGreaterThan(
+      zIndexOf('phx-layout > .sidebar'),
+    );
+    await waitFor(() => {
+      const box = panel.getBoundingClientRect();
+      const window = document.documentElement;
+      expect([box.top, Math.round(box.right), Math.round(box.height)]).toEqual([
+        0,
+        window.clientWidth,
+        window.clientHeight,
+      ]);
+    });
   },
 };

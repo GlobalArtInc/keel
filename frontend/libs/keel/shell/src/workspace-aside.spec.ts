@@ -1,3 +1,4 @@
+import { BreakpointObserver } from '@angular/cdk/layout';
 import { Location } from '@angular/common';
 import { provideHttpClient } from '@angular/common/http';
 import { readFileSync } from 'node:fs';
@@ -14,7 +15,13 @@ import {
   KeelDescriptors,
   KeelI18n,
 } from '@globalart/keel/client';
-import type { Boot, BootMenuGroup, Descriptor, Envelope } from '@globalart/keel/meta';
+import type {
+  Boot,
+  BootMenuGroup,
+  BootPrincipal,
+  Descriptor,
+  Envelope,
+} from '@globalart/keel/meta';
 import {
   KEEL_WORKSPACE,
   KeelAside,
@@ -26,6 +33,7 @@ import {
   type ScreenTarget,
 } from '@globalart/keel/renderer';
 import { KeelMockClient } from '@globalart/keel/testing';
+import { of } from 'rxjs';
 import { PhxConfirmService, PhxTabsService, providePhoenixIcons } from '@globalart/phoenix-ui';
 import { keelRouterFeatures, screenRoutes } from './routes';
 import { KeelLayoutComponent } from './layout/layout.component';
@@ -41,6 +49,12 @@ const ONE = '01J8A0000000000000000000Z1';
 const TWO = '01J8A0000000000000000000Z2';
 const THREE = '01J8A0000000000000000000Z3';
 const PAUSE_PASSED_MS = 320;
+const SUPPORT: BootPrincipal['actor'] = {
+  id: '01J8A0000000000000000000B9',
+  login: 'support',
+  level: 'admin',
+  via: 'su',
+};
 
 const MENU: BootMenuGroup[] = [
   {
@@ -166,13 +180,23 @@ function zones(rows: [string, string][], total = rows.length): Envelope {
 let harness: RouterTestingHarness;
 let client: KeelMockClient;
 
-function configure(params: Record<string, string>, menu = MENU, routes = ROUTES): void {
+function configure(
+  params: Record<string, string>,
+  menu = MENU,
+  routes = ROUTES,
+  actor: BootPrincipal['actor'] = null,
+): void {
   const funcs = ['demo.object.get', 'demo.plain.get', 'demo.other.get'];
   const list = read<Descriptor>('dump/user/functions/dns.zone.list.json');
   const detail = { screen: 'demo.object.get', params };
   const boot = read<Boot>('fixtures/boot.json');
   client = new KeelMockClient({
-    boot: { ...boot, menu, views: funcs },
+    boot: {
+      ...boot,
+      principal: boot.principal ? { ...boot.principal, actor } : null,
+      menu,
+      views: funcs,
+    },
     descriptors: [{ ...list, ui: { ...list.ui, detail } } as Descriptor],
     catalogue: {
       lang: 'en',
@@ -367,10 +391,10 @@ function questions(): number {
   return TestBed.inject(PhxConfirmService).confirms().length;
 }
 
-function lay(width: number): void {
+function lay(width: number, left = 0): void {
   const area = harness.fixture.nativeElement as HTMLElement;
   area.style.overflowY = 'auto';
-  area.getBoundingClientRect = () => ({ top: 0, left: 0, width, height: 800 }) as DOMRect;
+  area.getBoundingClientRect = () => ({ top: 0, left, width, height: 800 }) as DOMRect;
 }
 
 function widthOfPanel(): string {
@@ -548,32 +572,43 @@ describe('a panel beside a list', () => {
     expect(document.activeElement).toBe(input);
   });
 
-  it('puts what stands under it in the layout out of reach, not the header and the menu', async () => {
-    configure({ id: '$id' }, TABBED, IN_LAYOUT);
+  it('puts everything around it in the layout out of reach and gives it back', async () => {
+    configure({ id: '$id' }, TABBED, IN_LAYOUT, SUPPORT);
     TestBed.configureTestingModule({ providers: [provideHttpClient(), provideNoopAnimations()] });
     await load();
     TestBed.inject(Router).setUpLocationChangeListener();
     await go(ZONES);
-    const inert = (selector: string): boolean => element(selector).closest('[inert]') !== null;
-    expect(inert('.section-tabs')).toBe(false);
+    const around = [
+      'phx-sidebar',
+      'phx-tab-bar',
+      'keel-rail',
+      'phx-banner',
+      '.section-tabs',
+      'keel-product-shown',
+    ];
+    const outOfReach = (): string[] =>
+      around.filter((selector) => element(selector).closest('[inert]') !== null);
+    const covered = (): boolean => element('phx-layout').classList.contains('covered');
+    expect(outOfReach()).toEqual([]);
+    expect(covered()).toBe(false);
 
     await open(ONE);
-    expect(inert('.section-tabs')).toBe(true);
-    expect(inert('keel-product-shown')).toBe(true);
-    expect(inert('phx-tab-bar')).toBe(false);
-    expect(inert('phx-sidebar')).toBe(false);
+    expect(outOfReach()).toEqual(around);
+    expect(covered()).toBe(true);
+    expect(element('.layer > .panel').getAttribute('role')).toBe('dialog');
+    expect(element('.layer > .panel').getAttribute('aria-modal')).toBe('true');
 
     await press('.layer .close');
     expect(find('.layer')).toBeNull();
-    expect(inert('.section-tabs')).toBe(false);
-    expect(inert('keel-product-shown')).toBe(false);
+    expect(outOfReach()).toEqual([]);
+    expect(covered()).toBe(false);
 
     await open(ONE);
     await type('draft');
     await go('/f/demo.other.get?id=else');
     expect(shown()).toBe('else');
-    expect(inert('.section-tabs')).toBe(false);
-    expect(inert('keel-product-shown')).toBe(false);
+    expect(outOfReach()).toEqual([]);
+    expect(covered()).toBe(false);
 
     const list = TestBed.inject(PhxTabsService)
       .tabs()
@@ -584,8 +619,34 @@ describe('a panel beside a list', () => {
     void TestBed.inject(KeelWorkspace).activate(list);
     await settle();
     expect(element<HTMLInputElement>('.layer input').value).toBe('draft');
-    expect(inert('.section-tabs')).toBe(true);
-    expect(inert('keel-product-shown')).toBe(true);
+    expect(outOfReach()).toEqual(around);
+    expect(covered()).toBe(true);
+  });
+
+  it('puts the top bar of a phone out of reach too', async () => {
+    configure({ id: '$id' }, MENU, IN_LAYOUT);
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(),
+        provideNoopAnimations(),
+        {
+          provide: BreakpointObserver,
+          useValue: {
+            observe: () => of({ matches: true, breakpoints: { '(max-width: 640px)': true } }),
+          },
+        },
+      ],
+    });
+    await load();
+    TestBed.inject(Router).setUpLocationChangeListener();
+    await go(ZONES);
+    expect(element('phx-topbar').hasAttribute('inert')).toBe(false);
+
+    await open(ONE);
+    expect(element('phx-topbar').hasAttribute('inert')).toBe(true);
+
+    await press('.layer .close');
+    expect(element('phx-topbar').hasAttribute('inert')).toBe(false);
   });
 
   it('keeps row and text on Stay after another row, Back and the menu', async () => {
@@ -1047,7 +1108,7 @@ describe('a panel beside a list', () => {
   it('takes the whole area on demand with a link back to the list, keeping the content', async () => {
     await start();
     await go(ZONES);
-    lay(1440);
+    lay(1440, 264);
     await open(ONE);
     await type('draft');
     expect(find('.to-list')).toBeNull();
@@ -1055,6 +1116,7 @@ describe('a panel beside a list', () => {
     seam().widen?.();
     await settle();
     expect(element('.layer').classList).toContain('wide');
+    expect(element('.layer').style.getPropertyValue('--keel-aside-left')).toBe('264px');
     expect(widthOfPanel()).toBe('');
     expect(find('keel-aside-edge')).toBeNull();
     const listName = TestBed.inject(KeelI18n).t('dns.zone.list.title');
