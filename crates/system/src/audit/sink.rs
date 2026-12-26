@@ -32,7 +32,7 @@ enum Message {
 
 struct Entry {
     row: call::ActiveModel,
-    held: Held,
+    held: Option<Held>,
 }
 
 #[derive(Default)]
@@ -56,13 +56,6 @@ impl Budget {
 
     fn is_half_spent(&self) -> bool {
         self.held.load(Ordering::Acquire) >= CHANNEL_BYTES / 2
-    }
-
-    fn nothing(self: &Arc<Self>) -> Held {
-        Held {
-            bytes: 0,
-            budget: self.clone(),
-        }
     }
 }
 
@@ -142,8 +135,19 @@ impl AuditSink for Sink {
     fn record(&self, event: AuditEvent) {
         let function = event.function.clone();
         let request_id = event.request_id.clone();
-        let entry = Measured::of(event).within(&self.budget, &self.stripped);
+        let entry = Measured::of(event).within(&self.budget);
+        let stripped = entry.held.is_none();
         let refused = match self.tx.try_send(Message::Event(Box::new(entry))) {
+            Ok(()) if stripped => {
+                let stripped = self.stripped.fetch_add(1, Ordering::Relaxed) + 1;
+                tracing::warn!(
+                    function,
+                    request_id,
+                    stripped,
+                    "the audit channel is out of bytes; the event is recorded without its details"
+                );
+                return;
+            }
             Ok(()) => return,
             Err(TrySendError::Full(_)) => "full",
             Err(TrySendError::Closed(_)) => "closed",
@@ -220,7 +224,8 @@ impl Worker {
             }
         }
         if batch.stop.is_some() {
-            while let Ok(message) = self.rx.try_recv() {
+            self.rx.close();
+            while let Some(message) = self.rx.recv().await {
                 batch.take(message);
             }
         }
@@ -231,7 +236,7 @@ impl Worker {
 async fn write(db: &Db, rows: Vec<Entry>, dropped: &AtomicU64) {
     let mut rows = rows.into_iter().peekable();
     while rows.peek().is_some() {
-        let (chunk, _held): (Vec<call::ActiveModel>, Vec<Held>) = rows
+        let (chunk, _held): (Vec<call::ActiveModel>, Vec<Option<Held>>) = rows
             .by_ref()
             .take(BATCH_ROWS)
             .map(|entry| (entry.row, entry.held))
@@ -377,15 +382,9 @@ impl Measured {
             + subject.map(String::len).unwrap_or_default()
     }
 
-    fn within(mut self, budget: &Arc<Budget>, stripped: &AtomicU64) -> Entry {
-        let held = budget.hold(self.weight()).unwrap_or_else(|| {
-            let stripped = stripped.fetch_add(1, Ordering::Relaxed) + 1;
-            tracing::warn!(
-                function = self.row.function.try_as_ref(),
-                request_id = self.row.request_id.try_as_ref(),
-                stripped,
-                "the audit channel is out of bytes; the event is recorded without its details"
-            );
+    fn within(mut self, budget: &Arc<Budget>) -> Entry {
+        let held = budget.hold(self.weight());
+        if held.is_none() {
             self.row.params_redacted = Set(truncated(self.params_bytes));
             self.row.after = Set(self.result_bytes.map(truncated));
             self.row.subject = Set(self
@@ -394,8 +393,7 @@ impl Measured {
                 .take()
                 .flatten()
                 .map(|subject| fit_text(subject, 0)));
-            budget.nothing()
-        });
+        }
         Entry {
             row: self.row,
             held,
@@ -758,6 +756,23 @@ mod tests {
             )),
             "peer:01J8A0000000000000000000A1"
         );
+    }
+
+    #[test]
+    fn an_event_without_its_details_is_counted_only_when_the_channel_takes_it() {
+        let (sink, worker) = channel();
+        let _others = sink.budget.hold(CHANNEL_BYTES).expect("the budget is free");
+        let ordinary = event(principal(Level::User, "a1"), AuditOutcome::Committed);
+        for _ in 0..CHANNEL_CAPACITY {
+            sink.record(ordinary.clone());
+        }
+        let taken = CHANNEL_CAPACITY as u64;
+        assert_eq!((sink.stripped(), sink.dropped()), (taken, 0));
+        sink.record(ordinary.clone());
+        assert_eq!((sink.stripped(), sink.dropped()), (taken, 1));
+        drop(worker);
+        sink.record(ordinary);
+        assert_eq!((sink.stripped(), sink.dropped()), (taken, 2));
     }
 
     #[tokio::test]

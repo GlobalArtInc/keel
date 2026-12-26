@@ -508,6 +508,41 @@ async fn flush_returns_after_the_batch_is_written_and_a_stop_leaves_no_event_unw
 }
 
 #[tokio::test]
+async fn an_event_recorded_during_a_stop_is_written_or_counted() {
+    let harness = Harness::new().module(&MODULE).boot().await;
+    for sql in [
+        "CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(0.1); RETURN NULL; END'",
+        "CREATE TRIGGER slow BEFORE INSERT ON audit_call FOR EACH STATEMENT EXECUTE FUNCTION slow()",
+    ] {
+        harness.database().rows(sql).await;
+    }
+    let services = harness.registry().services();
+    let sink = services
+        .get::<dyn AuditSink>()
+        .expect("the audit module provides the sink");
+    let flush = services
+        .get::<Flush>()
+        .expect("the audit module provides Flush");
+    let a1 = harness.principal(Who::A1).clone();
+    let at = harness.clock().now();
+    let recording = async {
+        let mut taken = 0;
+        loop {
+            sink.record(event(at, &a1, taken));
+            if flush.dropped() > 0 {
+                return taken;
+            }
+            taken += 1;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let (database, taken) = tokio::join!(harness.stop(), recording);
+    assert_eq!(database.rows(FLOOD_COUNT).await, [taken.to_string()]);
+    assert_eq!(flush.dropped(), 1);
+    database.finish().await;
+}
+
+#[tokio::test]
 async fn a_guest_signing_in_with_a_nul_is_refused_at_the_field_and_audited() {
     let (harness, http) = boot().await;
     let refused = http

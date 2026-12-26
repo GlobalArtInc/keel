@@ -1139,8 +1139,9 @@ function attribute ([06-host.md](06-host.md)).
   a bounded channel of 10 000 events and returns at once, the worker writes batches of up to 200
   rows or every 250 milliseconds with one multi-row insert into `audit_call`, and waits for no more
   rows while the channel holds half of its budget of bytes, a full channel
-  drops the event and counts it in the log rather than slowing a call, and `stop` drains the
-  channel; `api::Flush` awaits the worker for tests, for the support bundle and for a call that
+  drops the event and counts it in the log rather than slowing a call, and `stop` closes the channel
+  and writes everything it took, so an event is either in the last batch or refused and counted;
+  `api::Flush` awaits the worker for tests, for the support bundle and for a call that
   answers only once its own record is written. One row never
   costs another: U+0000 is written as U+FFFD in every text and in the JSON of a row, and a batch
   the database refuses is written again row by row, so only a row that fails alone is dropped,
@@ -1150,10 +1151,11 @@ function attribute ([06-host.md](06-host.md)).
 - `api::Flush::dropped` counts what the trail lost since the process started: an event the full or
   closed channel did not take, and a row the database did not take, each once. Every line of the log
   about such a loss carries that total as `dropped`. `flush` succeeds when the worker is through with
-  what was recorded before it, whether or not the database took it, and a lost row is counted before
-  the `flush` behind it is answered. `stripped` counts the events recorded without their details
-  because the byte budget of the channel, described below, was spent; each has a warning in the log
-  with that total, and a value cut to the limit of one event is not counted. So a call that must not
+  what was recorded before it, whether or not the database took it, and fails when the worker is
+  gone; a lost row is counted before the `flush` behind it is answered. `stripped` counts the events
+  the channel took without their details because its byte budget, described below, was spent; each
+  has a warning in the log with that total. An event the channel refused counts as dropped alone, and
+  a value cut to the limit of one event is not counted at all. So a call that must not
   answer without its record reads both numbers before `record` and again after `flush`, under a time
   limit, and refuses when either grew. The loss of a neighbour in that time refuses the call too: the
   counts do not say whose row it was, and a needless refusal is the safe mistake.
