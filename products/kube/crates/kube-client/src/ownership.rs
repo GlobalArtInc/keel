@@ -2,7 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
+use crate::address::{ObjectName, is_group, is_kind, uid};
+use crate::error::Error;
 use crate::model::{Kind, Meta, Workload};
+use crate::table::Row;
+use crate::text::clean;
 
 const FLUX_KUSTOMIZATION: &str = "kustomize.toolkit.fluxcd.io";
 const FLUX_RELEASE: &str = "helm.toolkit.fluxcd.io";
@@ -10,6 +14,9 @@ const ARGO_TRACKING: &str = "argocd.argoproj.io/tracking-id";
 const ARGO_HOME_SERVER: &str = "https://kubernetes.default.svc";
 const ARGO_HOME_NAME: &str = "in-cluster";
 const IMAGE_UPDATER: &str = "keel.sh/";
+const APPS: &str = "apps";
+const BATCH: &str = "batch";
+pub const POD_TEMPLATE_HASH: &str = "pod-template-hash";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -39,6 +46,116 @@ pub struct Application {
     pub namespace: String,
     pub name: String,
     resources: BTreeSet<(Kind, String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Parent {
+    pub group: String,
+    pub kind: String,
+    pub name: ObjectName,
+    pub uid: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PodOwners {
+    pub owners: Vec<Option<Parent>>,
+    pub unread: Option<Error>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RawParent {
+    api_version: Option<String>,
+    kind: Option<String>,
+    name: Option<String>,
+    uid: Option<String>,
+    controller: Option<bool>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RawRun {
+    metadata: RunMeta,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RunMeta {
+    uid: Option<String>,
+    owner_references: Option<Vec<RawParent>>,
+}
+
+#[derive(Default)]
+pub(crate) struct RunOwners(BTreeMap<String, Parent>);
+
+impl Parent {
+    pub(crate) fn read(raw: Option<Vec<RawParent>>) -> Option<Self> {
+        let raw = raw?
+            .into_iter()
+            .find(|owner| owner.controller == Some(true))?;
+        let version = raw.api_version?;
+        let group = version.split_once('/').map_or("", |(group, _)| group);
+        let kind = raw.kind.filter(|kind| is_kind(kind))?;
+        let name = ObjectName::parse(&raw.name?).ok()?;
+        let readable = clean(name.as_str(), name.as_str().len()) == name.as_str();
+        (is_group(group) && readable).then(|| Self {
+            group: group.to_owned(),
+            kind,
+            name,
+            uid: uid(raw.uid),
+        })
+    }
+
+    pub(crate) fn weight(&self) -> usize {
+        self.group.len() + self.kind.len() + self.name.as_str().len() + self.uid.len()
+    }
+
+    pub(crate) fn is_run(&self) -> bool {
+        self.is(BATCH, Kind::Job)
+    }
+
+    fn is(&self, group: &str, kind: Kind) -> bool {
+        self.group == group && self.kind == kind.as_str()
+    }
+
+    fn deployment(&self, hash: &str) -> Option<Self> {
+        if hash.is_empty() || self.group != APPS || self.kind != "ReplicaSet" {
+            return None;
+        }
+        let name = self.name.as_str().strip_suffix(hash)?.strip_suffix('-')?;
+        Some(Self {
+            group: self.group.clone(),
+            kind: Kind::Deployment.as_str().to_owned(),
+            name: ObjectName::parse(name).ok()?,
+            uid: String::new(),
+        })
+    }
+}
+
+impl RunOwners {
+    pub(crate) fn read(raw: Vec<RawRun>) -> Self {
+        Self(
+            raw.into_iter()
+                .filter_map(|run| {
+                    let parent = Parent::read(run.metadata.owner_references)
+                        .filter(|parent| parent.is(BATCH, Kind::CronJob))?;
+                    Some((uid(run.metadata.uid), parent))
+                })
+                .filter(|(run, _)| !run.is_empty())
+                .collect(),
+        )
+    }
+
+    pub(crate) fn owner(&self, pod: &Row) -> Option<Parent> {
+        let direct = pod.owner.as_ref()?;
+        let above = if direct.is_run() {
+            self.0.get(&direct.uid).cloned()
+        } else {
+            pod.labels
+                .get(POD_TEMPLATE_HASH)
+                .and_then(|hash| direct.deployment(hash))
+        };
+        Some(above.unwrap_or_else(|| direct.clone()))
+    }
 }
 
 #[derive(Deserialize)]

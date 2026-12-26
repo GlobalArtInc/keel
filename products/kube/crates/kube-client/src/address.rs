@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::net::IpAddr;
@@ -8,6 +9,7 @@ use crate::error::{Asked, Error};
 
 const LABEL_CAP: usize = 63;
 const NAME_CAP: usize = 253;
+const UID_CAP: usize = 128;
 const SERVER_CAP: usize = 2048;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -135,6 +137,46 @@ impl fmt::Display for Name {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ObjectName(String);
+
+impl ObjectName {
+    pub fn parse(text: &str) -> Result<Self, Error> {
+        let fits = (1..=NAME_CAP).contains(&text.len())
+            && !matches!(text, "." | "..")
+            && !text
+                .chars()
+                .any(|sign| matches!(sign, '/' | '%') || sign.is_control());
+        if fits {
+            Ok(Self(text.to_owned()))
+        } else {
+            Err(Error::invalid("name", "the name is not a valid name"))
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&Name> for ObjectName {
+    fn from(name: &Name) -> Self {
+        Self(name.0.clone())
+    }
+}
+
+impl From<&ObjectName> for ObjectName {
+    fn from(name: &ObjectName) -> Self {
+        name.clone()
+    }
+}
+
+impl fmt::Display for ObjectName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 fn is_label(text: &str) -> bool {
     text.len() <= LABEL_CAP && is_part(text)
 }
@@ -163,11 +205,13 @@ impl Scope {
     }
 }
 
+type Text = Cow<'static, str>;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Resource {
-    pub group: &'static str,
-    pub version: &'static str,
-    pub plural: &'static str,
+pub(crate) struct Resource<T = &'static str> {
+    pub group: T,
+    pub version: T,
+    pub plural: T,
 }
 
 impl Resource {
@@ -184,10 +228,120 @@ impl Resource {
     }
 }
 
+impl From<Resource> for Resource<Text> {
+    fn from(resource: Resource) -> Self {
+        Self {
+            group: Cow::Borrowed(resource.group),
+            version: Cow::Borrowed(resource.version),
+            plural: Cow::Borrowed(resource.plural),
+        }
+    }
+}
+
+impl From<&ObjectKind> for Resource<Text> {
+    fn from(kind: &ObjectKind) -> Self {
+        kind.resource.clone()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObjectKind {
+    resource: Resource<Text>,
+    kind: Text,
+    namespaced: bool,
+}
+
+impl ObjectKind {
+    pub const fn new(
+        group: &'static str,
+        version: &'static str,
+        plural: &'static str,
+        kind: &'static str,
+        namespaced: bool,
+    ) -> Self {
+        Self {
+            resource: Resource {
+                group: Cow::Borrowed(group),
+                version: Cow::Borrowed(version),
+                plural: Cow::Borrowed(plural),
+            },
+            kind: Cow::Borrowed(kind),
+            namespaced,
+        }
+    }
+
+    pub fn parse(
+        group: &str,
+        version: &str,
+        plural: &str,
+        kind: &str,
+        namespaced: bool,
+    ) -> Result<Self, Error> {
+        if !is_group(group) || !is_label(version) || !is_label(plural) || !is_kind(kind) {
+            return Err(Error::invalid("kind", "this is not a kind of object"));
+        }
+        let own = |text: &str| Cow::Owned(text.to_owned());
+        Ok(Self {
+            resource: Resource {
+                group: own(group),
+                version: own(version),
+                plural: own(plural),
+            },
+            kind: own(kind),
+            namespaced,
+        })
+    }
+
+    pub fn group(&self) -> &str {
+        &self.resource.group
+    }
+
+    pub fn version(&self) -> &str {
+        &self.resource.version
+    }
+
+    pub fn plural(&self) -> &str {
+        &self.resource.plural
+    }
+
+    pub fn kind(&self) -> &str {
+        &self.kind
+    }
+
+    pub fn is_namespaced(&self) -> bool {
+        self.namespaced
+    }
+
+    pub fn is_secret(&self) -> bool {
+        self.group().is_empty() && (self.plural() == "secrets" || self.kind() == "Secret")
+    }
+
+    pub(crate) fn api_version(&self) -> String {
+        if self.group().is_empty() {
+            self.version().to_owned()
+        } else {
+            format!("{}/{}", self.group(), self.version())
+        }
+    }
+}
+
+pub(crate) fn uid(text: Option<String>) -> String {
+    text.filter(|text| text.len() <= UID_CAP && text.bytes().all(|byte| byte.is_ascii_graphic()))
+        .unwrap_or_default()
+}
+
+pub(crate) fn is_group(text: &str) -> bool {
+    text.is_empty() || Name::parse(text).is_ok()
+}
+
+pub(crate) fn is_kind(text: &str) -> bool {
+    is_label(&text.to_ascii_lowercase())
+}
+
 pub(crate) struct Path {
-    resource: Option<Resource>,
+    resource: Option<Resource<Text>>,
     namespace: Option<Namespace>,
-    name: Option<Name>,
+    name: Option<ObjectName>,
     part: Option<&'static str>,
     query: Vec<(&'static str, String)>,
 }
@@ -203,16 +357,16 @@ impl Path {
         }
     }
 
-    pub(crate) fn of(resource: Resource, namespace: Option<&Namespace>) -> Self {
+    pub(crate) fn of(resource: impl Into<Resource<Text>>, namespace: Option<&Namespace>) -> Self {
         Self {
-            resource: Some(resource),
+            resource: Some(resource.into()),
             namespace: namespace.cloned(),
             ..Self::version()
         }
     }
 
-    pub(crate) fn name(mut self, name: &Name) -> Self {
-        self.name = Some(name.clone());
+    pub(crate) fn name(mut self, name: impl Into<ObjectName>) -> Self {
+        self.name = Some(name.into());
         self
     }
 
@@ -227,7 +381,7 @@ impl Path {
     }
 
     pub(crate) fn asked(&self, verb: &'static str) -> Asked {
-        let resource = match self.resource {
+        let resource = match &self.resource {
             None => "version".to_owned(),
             Some(resource) => {
                 let part = self.part.map(|part| format!("/{part}")).unwrap_or_default();
@@ -256,7 +410,7 @@ impl Path {
                 .path_segments_mut()
                 .map_err(|()| Error::invalid("server", "the address cannot hold a path"))?;
             segments.pop_if_empty();
-            match self.resource {
+            match &self.resource {
                 None => {
                     segments.push("version");
                 }
@@ -264,13 +418,13 @@ impl Path {
                     if resource.group.is_empty() {
                         segments.push("api");
                     } else {
-                        segments.push("apis").push(resource.group);
+                        segments.push("apis").push(&resource.group);
                     }
-                    segments.push(resource.version);
+                    segments.push(&resource.version);
                     if let Some(namespace) = &self.namespace {
                         segments.push("namespaces").push(namespace.as_str());
                     }
-                    segments.push(resource.plural);
+                    segments.push(&resource.plural);
                     if let Some(name) = &self.name {
                         segments.push(name.as_str());
                     }
