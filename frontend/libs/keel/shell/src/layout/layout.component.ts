@@ -275,8 +275,8 @@ export function plainClick(event: MouseEvent): boolean {
       --phx-rail-width: 56px;
     }
     phx-layout.striped {
-      --phx-sidebar-width: 282px;
-      --phx-sidebar-width-collapsed: 82px;
+      --phx-sidebar-width: 300px;
+      --phx-sidebar-width-collapsed: 100px;
     }
     .side {
       height: 100%;
@@ -285,23 +285,23 @@ export function plainClick(event: MouseEvent): boolean {
     .side.striped {
       display: grid;
       grid-template-rows: minmax(0, 1fr);
-      grid-template-columns: 82px auto;
+      grid-template-columns: 100px auto;
     }
     .side.striped phx-sidebar {
       --phx-sidebar-width: 200px;
       --phx-sidebar-width-collapsed: 0px;
     }
     phx-layout.mobile .side.striped {
-      grid-template-columns: 82px auto;
+      grid-template-columns: 100px auto;
     }
     phx-layout.mobile .side.striped phx-sidebar {
-      --phx-sidebar-width: 240px;
+      --phx-sidebar-width: 222px;
     }
     phx-layout.mobile .side.striped keel-areas:not(.open) {
       transform: translateX(-322px);
     }
     phx-layout.mobile .side.striped phx-sidebar:not(.open) ::ng-deep .panel {
-      transform: translateX(calc(-100% - 82px));
+      transform: translateX(calc(-100% - 100px));
     }
     phx-sidebar.dense ::ng-deep .panel > .header {
       display: flex;
@@ -374,6 +374,11 @@ export function plainClick(event: MouseEvent): boolean {
       background-color: var(--phx-warning-soft-strong);
       border-radius: var(--phx-radius-full);
     }
+    phx-sidebar phx-sidebar-item ::ng-deep .icon-wrapper,
+    phx-sidebar phx-sidebar-item ::ng-deep .icon-wrapper svg {
+      width: 18px;
+      height: 18px;
+    }
     phx-layout.mobile ::ng-deep .phx-layout__content > .page {
       padding-top: 16px;
     }
@@ -389,7 +394,7 @@ export function plainClick(event: MouseEvent): boolean {
     }
     phx-sidebar-item.branch ::ng-deep .children {
       padding-left: 6px;
-      margin: 0 0 4px 17px;
+      margin: 0 0 4px 18px;
       border-left: 1px solid var(--phx-line);
     }
     phx-sidebar phx-sidebar-item.branch phx-sidebar-item.kid ::ng-deep .item {
