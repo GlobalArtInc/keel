@@ -42425,6 +42425,12 @@
                             "$ref": "#/components/schemas/KubeObjectPart"
                           }
                         },
+                        "leftOut": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/KubeObjectPart"
+                          }
+                        },
                         "actions": {
                           "$ref": "#/components/schemas/KubeObjectActions"
                         }
@@ -42447,6 +42453,7 @@
                         "events",
                         "denied",
                         "unread",
+                        "leftOut",
                         "actions"
                       ]
                     },

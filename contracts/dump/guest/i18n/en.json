@@ -3288,6 +3288,7 @@
           "status": "Type"
         },
         "cut": "Only {limit} events were read, and they may not be the newest ones. Choose a namespace to see the rest",
+        "cut_wide": "The cluster holds more events than Keel reads at once: {limit} of them in the chosen namespaces were read, and they may not be the newest ones. Choose 20 namespaces or fewer to see the rest",
         "empty": "Nothing to show",
         "list": {
           "title": "Events"
@@ -3745,6 +3746,7 @@
         "anywhere": "All but system",
         "closed": "Not read: {names}. These namespaces are gone from the cluster, or the account has no rights there",
         "cut": "Only the first {limit} are read. Choose a namespace to see the rest",
+        "cut_wide": "The cluster holds more objects than Keel reads at once: {limit} of them in the chosen namespaces were read. Choose 20 namespaces or fewer to see the rest",
         "delete": {
           "anyway": "Delete even what Flux or Argo CD will put back",
           "kept": "Flux or Argo CD manages some of these objects. They stay unless you agree below",
@@ -3773,6 +3775,7 @@
         },
         "fact": {
           "cluster_address": "Address in the cluster",
+          "events_left_out": "Events in a namespace Keel does not read",
           "external_name": "Leads to",
           "ingress_class": "Class",
           "keys": "Keys",
