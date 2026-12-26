@@ -21,6 +21,7 @@ pub static MANIFEST: ProductManifest = ProductManifest {
         chroma: 0.18,
     },
     modules: MODULES,
+    companion: false,
     bridges: &[],
     menu: &[MenuGroup {
         id: "demo",

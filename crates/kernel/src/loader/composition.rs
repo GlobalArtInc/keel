@@ -806,6 +806,7 @@ mod tests {
                     chroma: 0.0,
                 },
                 modules: &[$($module),*],
+                companion: false,
                 bridges: &[],
                 menu: &[],
                 levels: keel_sdk::LevelLabels {
@@ -834,6 +835,7 @@ mod tests {
             chroma: 0.0,
         },
         modules: &[&HOSTING, &AUTH],
+        companion: false,
         bridges: &[keel_sdk::Bridge {
             to: "dns",
             local: &DNS_LOCAL,

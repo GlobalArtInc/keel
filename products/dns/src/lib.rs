@@ -20,6 +20,7 @@ pub static MANIFEST: ProductManifest = ProductManifest {
         &keel_dns_templates::MODULE,
         &keel_import::MODULE,
     ],
+    companion: false,
     bridges: &[],
     menu: &[MenuGroup {
         id: "dns",

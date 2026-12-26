@@ -304,6 +304,7 @@ static PRODUCT: ProductManifest = ProductManifest {
         chroma: 0.1,
     },
     modules: &[&YARD],
+    companion: false,
     bridges: &[],
     menu: &[MenuGroup {
         id: "yard",

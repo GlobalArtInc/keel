@@ -227,6 +227,7 @@ macro_rules! contributing {
                 chroma: 0.1,
             },
             modules: &[&$module],
+            companion: false,
             bridges: &[],
             menu: &[],
             levels: LevelLabels {

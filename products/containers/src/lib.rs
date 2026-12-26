@@ -26,6 +26,7 @@ pub static MANIFEST: ProductManifest = ProductManifest {
         &keel_containers_core::MODULE,
         &keel_containers_stacks::MODULE,
     ],
+    companion: true,
     bridges: &[],
     menu: &[MenuGroup {
         id: "containers",
@@ -67,6 +68,7 @@ mod tests {
     #[test]
     fn the_bundle_names_the_host_servers_containers_and_stacks_modules_and_one_group() {
         assert_eq!(MANIFEST.id, "containers");
+        assert!(MANIFEST.companion);
         assert_eq!(
             MANIFEST.module_ids().collect::<Vec<_>>(),
             [

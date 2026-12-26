@@ -3384,6 +3384,7 @@ mod tests {
             chroma: 0.1,
         },
         modules: &[&BASE],
+        companion: false,
         bridges: &[],
         menu: &[MenuGroup {
             id: "base",
@@ -3537,6 +3538,7 @@ mod tests {
             chroma: 0.1,
         },
         modules: &[],
+        companion: false,
         bridges: &[],
         menu: &[
             MenuGroup {
@@ -3593,6 +3595,7 @@ mod tests {
             chroma: 0.0,
         },
         modules: &[],
+        companion: false,
         bridges: &[],
         menu: &[
             MenuGroup {
@@ -3985,6 +3988,7 @@ mod tests {
             chroma: 0.0,
         },
         modules: &[&SHOUTING],
+        companion: false,
         bridges: &[],
         menu: &[],
         levels: LevelLabels {
@@ -4686,6 +4690,7 @@ mod tests {
                 chroma: 0.1,
             },
             modules,
+            companion: false,
             bridges: &[],
             menu: &[],
             levels: LevelLabels {
@@ -4950,6 +4955,7 @@ mod tests {
             chroma: 0.1,
         },
         modules: &[&ICONIC],
+        companion: false,
         bridges: &[],
         menu: &[MenuGroup {
             id: "iconic",

@@ -731,8 +731,9 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   their brands, the effective brand, the principal with `lang`, `tz`, `actor` and
   `totp`, the menu already cut to the principal's level
   with a `product` on every group, the dashboard, the list of custom views, the meta version and
-  the count of open problems. The effective brand is the brand of the leading product: the only
-  product enabled, or else the one of several whose `bridges` name every other enabled product
+  the count of open problems. The effective brand is the brand of the leading product, chosen
+  among the enabled products that are not a `companion`, or among all of them when every one is: the
+  only candidate, or else the one of several whose `bridges` name every other candidate
   (`Bridge::to`); with several and no such product, the effective brand is the platform brand; with
   none, the shell shows the platform brand and the platform groups only. `phx-layout` and `phx-sidebar` are
   built from `menu` by `sidebarOf`, which merges the groups into at most three blocks whatever the
