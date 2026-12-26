@@ -291,6 +291,7 @@ pub(super) mod tests {
                 edit: None,
                 create: None,
                 narrow: Some(BootSwitcherNarrow {
+                    also: Vec::new(),
                     label: "note.menu.chapters".into(),
                     func: "note.chapter.options".into(),
                     param: "chapters".into(),

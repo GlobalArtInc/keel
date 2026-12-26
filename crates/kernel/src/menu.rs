@@ -1,7 +1,7 @@
-use keel_sdk::{MenuGroup, MenuNode, MenuSection, MenuSwitcher};
+use keel_sdk::{MenuGroup, MenuNode, MenuSection, MenuSwitcher, ProductManifest};
 use keel_types::{
-    Badge, BootMenuGroup, BootMenuItem, BootSwitcher, BootSwitcherLink, BootSwitcherNarrow, Level,
-    Principal,
+    Badge, BootMenuGroup, BootMenuItem, BootSwitcher, BootSwitcherLink, BootSwitcherNarrow, Kind,
+    Level, Principal,
 };
 
 use crate::http::Projection;
@@ -115,6 +115,24 @@ fn shown(slots: Vec<Slot<'_>>) -> Vec<BootMenuItem> {
     items
 }
 
+fn stands_in(items: &[BootMenuItem], func: &str) -> bool {
+    items.iter().any(|item| {
+        if item.children.is_empty() {
+            item.func == func
+        } else {
+            stands_in(&item.children, func)
+        }
+    })
+}
+
+fn kindred(bundles: &[&ProductManifest], left: &str, right: &str) -> bool {
+    left == right
+        || bundles.iter().any(|bundle| {
+            let holds = |id: &str| bundle.modules.iter().any(|module| module.id == id);
+            holds(left) && holds(right)
+        })
+}
+
 #[derive(Clone, Copy, Default)]
 struct Params<'a> {
     chosen: Option<&'a str>,
@@ -164,7 +182,7 @@ impl Menu<'_> {
     }
 
     fn section(&self, section: &MenuSection, params: Params<'_>) -> Option<BootMenuItem> {
-        let switcher = section
+        let mut switcher = section
             .switcher_value()
             .and_then(|switcher| self.switcher(switcher));
         let params = switcher.as_ref().map_or(params, Params::of);
@@ -175,6 +193,12 @@ impl Menu<'_> {
                 order: section.order_value(),
                 ..only
             });
+        }
+        if let Some(switcher) = &mut switcher {
+            let also = self.off_menu(switcher, &children);
+            if let Some(narrow) = &mut switcher.narrow {
+                narrow.also = also;
+            }
         }
         let first = children.first()?;
         Some(BootMenuItem {
@@ -219,8 +243,33 @@ impl Menu<'_> {
                     label: narrow.label_key().to_owned(),
                     func: narrow.func().to_owned(),
                     param: narrow.param().to_owned(),
+                    also: Vec::new(),
                 }),
         })
+    }
+
+    fn off_menu(&self, switcher: &BootSwitcher, entries: &[BootMenuItem]) -> Vec<String> {
+        let (Some(narrow), Some(chooser)) =
+            (&switcher.narrow, self.registry.function(&switcher.func))
+        else {
+            return Vec::new();
+        };
+        self.registry
+            .functions()
+            .filter(|function| {
+                function.def().kind() == Kind::List
+                    && kindred(
+                        self.registry.products(),
+                        chooser.module(),
+                        function.module(),
+                    )
+                    && self.projection.callable(function.name())
+                    && self.projection.takes(function, &switcher.param)
+                    && self.projection.takes(function, &narrow.param)
+                    && !stands_in(entries, function.name())
+            })
+            .map(|function| function.name().to_owned())
+            .collect()
     }
 
     fn entry(&self, node: &MenuNode, params: Params<'_>) -> Option<BootMenuItem> {
@@ -478,13 +527,17 @@ mod tests {
             .handler(|_: Call<OptionsQuery>| async { Ok(Choices::default()) })
     }
 
-    fn listed(name: &str, scope: &str) -> FunctionDef {
+    fn listing(name: &str, level: Level, scope: &[&str]) -> FunctionDef {
         function::<ListQuery, Page<Nothing>>(name)
             .kind(Kind::List)
-            .level(Level::User)
+            .level(level)
             .unowned()
-            .ui(List::new(name).scope([scope]))
+            .ui(List::new(name).scope(scope.iter().copied()))
             .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) })
+    }
+
+    fn listed(name: &str, scope: &str) -> FunctionDef {
+        listing(name, Level::User, &[scope])
     }
 
     fn fleet_init(r: &mut Registrar) -> Result<()> {
@@ -675,12 +728,108 @@ mod tests {
                 label: "fleet.menu.piers".into(),
                 func: "fleet.piers".into(),
                 param: "piers".into(),
+                also: Vec::new(),
             }),
             ..reseller.clone()
         };
         assert_eq!(fleet(Level::Admin).switcher, Some(admin));
         assert_eq!(fleet(Level::Reseller).switcher, Some(reseller));
         assert_eq!(fleet(Level::User).switcher, None);
+    }
+
+    fn dock_init(r: &mut Registrar) -> Result<()> {
+        let both = ["yard", "piers"];
+        r.function(listing("dock.tab", Level::User, &both))
+            .function(listing("dock.found", Level::User, &both))
+            .function(listing("dock.sealed", Level::Owner, &both))
+            .function(listing("dock.half", Level::User, &["yard"]))
+            .function(docked("dock.probe"))
+            .function(choices("dock.options", Level::User))
+            .function(choices("dock.piers", Level::User))
+            .section(
+                MenuSection::new("system/dock", "dock.menu.dock", "users")
+                    .own_menu()
+                    .switcher(
+                        MenuSwitcher::new("dock.menu.yard", "dock.options", "yard").narrow(
+                            "dock.menu.piers",
+                            "dock.piers",
+                            "piers",
+                        ),
+                    ),
+            )
+            .menu(MenuNode::new("system/dock/tab", "dock.tab").label("dock.tab"))
+            .i18n(
+                "en",
+                r#"{ "dock": {
+                    "tab": "Tab", "found": "Found", "sealed": "Sealed", "half": "Half",
+                    "menu": { "dock": "Dock", "yard": "Yard", "piers": "Piers" } } }"#,
+            );
+        Ok(())
+    }
+
+    module!(DOCK, "dock", [], dock_init);
+
+    fn quay_init(r: &mut Registrar) -> Result<()> {
+        r.function(listing("quay.found", Level::User, &["yard", "piers"]))
+            .i18n("en", r#"{ "quay": { "found": "Found" } }"#);
+        Ok(())
+    }
+
+    module!(QUAY, "quay", [], quay_init);
+
+    #[test]
+    fn a_narrowing_choice_names_the_lists_of_its_module_that_take_both_and_stand_outside_the_menu()
+    {
+        let also = |level: Level| -> Vec<String> {
+            let frozen = Composition::new()
+                .module(&DOCK)
+                .module(&QUAY)
+                .resolve()
+                .unwrap()
+                .init()
+                .unwrap()
+                .freeze()
+                .unwrap();
+            project(frozen.registry(), &someone(level))
+                .into_iter()
+                .flat_map(|group| group.items)
+                .filter(|item| item.path == "system/dock")
+                .filter_map(|item| item.switcher?.narrow)
+                .flat_map(|narrow| narrow.also)
+                .collect()
+        };
+        assert_eq!(also(Level::Admin), ["dock.found"]);
+        assert_eq!(also(Level::Owner), ["dock.found", "dock.sealed"]);
+    }
+
+    static HARBOUR: ProductManifest = ProductManifest {
+        id: "harbour",
+        name: "product.harbour.brand",
+        version: "0.1.0",
+        api: 1,
+        brand: Brand {
+            logo: "product.harbour.logo",
+            hue: 30,
+            chroma: 0.1,
+        },
+        modules: &[&DOCK, &QUAY],
+        companion: false,
+        bridges: &[],
+        menu: &[],
+        levels: LevelLabels {
+            labels: &[],
+            disabled: &[],
+        },
+        account_kinds: &[],
+        i18n: &[],
+        assets: &[],
+    };
+
+    #[test]
+    fn modules_of_one_product_are_kin_and_modules_of_none_are_not() {
+        assert!(kindred(&[&HARBOUR], "dock", "quay"));
+        assert!(!kindred(&[&HARBOUR], "dock", "fleet"));
+        assert!(!kindred(&[], "dock", "quay"));
     }
 
     #[test]
