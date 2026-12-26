@@ -109,7 +109,7 @@ impl Parent {
         self.group.len() + self.kind.len() + self.name.as_str().len() + self.uid.len()
     }
 
-    pub(crate) fn is_run(&self) -> bool {
+    pub fn is_run(&self) -> bool {
         self.is(BATCH, Kind::Job)
     }
 

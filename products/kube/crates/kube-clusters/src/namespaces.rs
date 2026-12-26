@@ -12,6 +12,7 @@ const READS: Reads = Reads {
     section: OPTIONS,
     kinds: &["namespace"],
     columns: &[],
+    own: None,
 };
 
 pub(crate) fn options(reader: Reader) -> FunctionDef {

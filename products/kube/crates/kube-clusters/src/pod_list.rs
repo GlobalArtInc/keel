@@ -1,0 +1,210 @@
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use keel::prelude::*;
+use keel::sdk::system::Texts;
+use keel::sdk::tokio;
+use keel::sdk::tokio::time::Instant;
+use keel_kube_client::ownership::{Parent, PodOwners};
+use keel_kube_client::status::PodStatus;
+use keel_kube_client::{Cell, Error, Namespace, PodUsage, Row, Shape};
+
+use crate::kinds::{OwnColumn, told};
+use crate::object_list::{Asked, Cells, Lines, Own, fitting, plain, table};
+use crate::snapshots::Line;
+use crate::workload_page::within;
+
+const STATUS: &str = "status";
+const STATUS_TEXT: &str = "statusText";
+const CPU: &str = "cpu";
+const MEMORY: &str = "memory";
+const NOT_READY: &str = "kube.pod.not_ready";
+const FAILED: &str = "Failed";
+const USAGE: Duration = Duration::from_secs(5);
+
+pub(crate) const COLUMNS: &[OwnColumn] = &[
+    told(STATUS, Shape::Text),
+    told(STATUS_TEXT, Shape::Text),
+    told("owner", Shape::Text),
+    told("node", Shape::Text),
+    told("restarts", Shape::Number),
+    told(CPU, Shape::Number),
+    told(MEMORY, Shape::Number),
+];
+
+pub(crate) struct Pods;
+
+struct Places {
+    status: Option<usize>,
+    ready: Option<usize>,
+    restarts: Option<usize>,
+    node: Option<usize>,
+}
+
+#[async_trait]
+impl Own for Pods {
+    async fn lines(&self, asked: Asked<'_>) -> Result<Lines, Error> {
+        let (table, usage) =
+            tokio::try_join!(table(asked), async { Ok::<_, Error>(usage(asked).await) })?;
+        let used: BTreeMap<(&str, &str), &PodUsage> = usage
+            .iter()
+            .map(|used| ((used.namespace.as_str(), used.name.as_str()), used))
+            .collect();
+        let place = |name: &str| table.columns.iter().position(|sent| sent.name == name);
+        let places = Places {
+            status: place("Status"),
+            ready: place("Ready"),
+            restarts: place("Restarts"),
+            node: place("Node"),
+        };
+        let (runs, others): (Vec<Row>, Vec<Row>) = table
+            .rows
+            .into_iter()
+            .partition(|pod| pod.owner.as_ref().is_some_and(Parent::is_run));
+        let direct = asked.client.pod_owners(asked.scope, &others).await.owners;
+        let above = run_owners(asked, &runs).await;
+        let lines = others
+            .into_iter()
+            .zip(direct)
+            .chain(runs.into_iter().zip(above))
+            .map(|(pod, owner)| {
+                let namespace = pod.namespace.as_ref().map_or("", Namespace::as_str);
+                let used = used.get(&(namespace, pod.name.as_str())).copied();
+                let cells = cells(&pod, owner.as_ref(), &places, used);
+                Line {
+                    kind: asked.entry,
+                    uid: pod.uid,
+                    name: pod.name,
+                    object: pod.object,
+                    namespace: pod.namespace,
+                    created_at: pod.created_at,
+                    cells,
+                }
+            })
+            .collect();
+        Ok((lines, table.cut))
+    }
+
+    fn column(&self, own: &OwnColumn) -> Option<Column> {
+        match own.key {
+            STATUS => Some(
+                Column::new(STATUS, ColumnType::Status)
+                    .sortable()
+                    .filter_options(PodStatus::ALL.map(PodStatus::key))
+                    .map(PodStatus::ALL.map(|status| (status.key(), tone(status))))
+                    .text_from(STATUS_TEXT)
+                    .beside(),
+            ),
+            STATUS_TEXT => None,
+            CPU => Some(Column::new(CPU, ColumnType::Text).sortable()),
+            MEMORY => Some(Column::new(MEMORY, ColumnType::Bytes).sortable()),
+            _ => Some(plain(own)),
+        }
+    }
+
+    fn search(&self) -> &'static [&'static str] {
+        &["owner", "node"]
+    }
+
+    fn dress(&self, cells: &mut Cells, _: &dyn Texts, _: &str) {
+        let cores = cells.get(CPU).and_then(Value::as_f64);
+        cells.insert(
+            CPU,
+            json!(cores.map(|cores| format!("{:.0} m", cores * 1000.0))),
+        );
+    }
+
+    fn footer(&self, found: &[(usize, &Line)], texts: &dyn Texts, lang: &str) -> Option<String> {
+        let unready: Vec<&str> = PodStatus::ALL
+            .into_iter()
+            .filter(|status| status.is_unready())
+            .map(PodStatus::key)
+            .collect();
+        let count = found
+            .iter()
+            .filter(|(_, pod)| {
+                matches!(pod.cell(0), Some(Cell::Text(status)) if unready.contains(&status.as_str()))
+            })
+            .count();
+        (count > 0).then(|| {
+            texts
+                .text(lang, NOT_READY, &json!({ "count": count }))
+                .unwrap_or_else(|| NOT_READY.to_owned())
+        })
+    }
+}
+
+async fn usage(asked: Asked<'_>) -> Vec<PodUsage> {
+    let until = asked.until.min(Instant::now() + USAGE);
+    match within(until, asked.client.pod_usage(asked.scope)).await {
+        Ok(used) => used.unwrap_or_default(),
+        Err(error) => {
+            tracing::warn!(cluster = asked.cluster, error = %error, "the load of the pods was not read");
+            Vec::new()
+        }
+    }
+}
+
+async fn run_owners(asked: Asked<'_>, runs: &[Row]) -> Vec<Option<Parent>> {
+    let read = async { Ok(asked.client.pod_owners(asked.scope, runs).await) };
+    let PodOwners { owners, unread } =
+        within(asked.until, read)
+            .await
+            .unwrap_or_else(|error| PodOwners {
+                owners: runs.iter().map(|pod| pod.owner.clone()).collect(),
+                unread: Some(error),
+            });
+    if let Some(error) = unread {
+        tracing::warn!(cluster = asked.cluster, error = %error, "the owners of the jobs were not read");
+    }
+    owners
+}
+
+fn cells(
+    pod: &Row,
+    owner: Option<&Parent>,
+    places: &Places,
+    used: Option<&PodUsage>,
+) -> Vec<Option<Cell>> {
+    let cell = |place: Option<usize>| pod.cells.get(place?)?.as_ref();
+    let text = |place| match cell(place) {
+        Some(Cell::Text(text)) => Some(text.as_str()),
+        _ => None,
+    };
+    let reason = text(places.status).unwrap_or_default();
+    let status = PodStatus::of(reason, text(places.ready));
+    let is_told = status == PodStatus::Failed && reason != FAILED;
+    vec![
+        Some(Cell::Text(status.key().to_owned())),
+        is_told.then(|| Cell::Text(reason.to_owned())),
+        owner.map(|owner| Cell::Text(format!("{} {}", owner.kind, owner.name))),
+        cell(places.node).and_then(|node| fitting(Shape::Text, node)),
+        cell(places.restarts).and_then(restarts),
+        used.map(|used| used.cpu)
+            .filter(|cpu| cpu.is_finite())
+            .map(Cell::Number),
+        used.map(|used| Cell::Number(used.memory as f64)),
+    ]
+}
+
+fn restarts(cell: &Cell) -> Option<Cell> {
+    match cell {
+        Cell::Number(_) => Some(cell.clone()),
+        Cell::Text(text) => {
+            let count: u32 = text.split_whitespace().next()?.parse().ok()?;
+            Some(Cell::Number(f64::from(count)))
+        }
+        Cell::Flag(_) => None,
+    }
+}
+
+fn tone(status: PodStatus) -> Tone {
+    match status {
+        PodStatus::Running => Tone::Success,
+        PodStatus::NotReady | PodStatus::Starting => Tone::Warning,
+        PodStatus::Finished | PodStatus::Stopping | PodStatus::Unknown => Tone::Neutral,
+        PodStatus::Crashing | PodStatus::OutOfMemory | PodStatus::Image | PodStatus::Failed => {
+            Tone::Danger
+        }
+    }
+}

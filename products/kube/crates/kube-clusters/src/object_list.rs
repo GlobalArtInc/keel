@@ -26,15 +26,46 @@ const MISSED: &str = "kube.object.missed";
 const NAME: &str = "name";
 const NAMESPACE: &str = "namespace";
 const CREATED_AT: &str = "createdAt";
+const STATUS: &str = "status";
 const NOTHING: &str = "<none>";
 const WHOLE_NUMBERS: f64 = 9_007_199_254_740_992.0;
 const READING: Duration = Duration::from_secs(LOAD.as_secs() - 1);
+const BESIDE: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy)]
 pub(crate) struct Reads {
     pub section: &'static str,
     pub kinds: &'static [&'static str],
     pub columns: &'static [OwnColumn],
+    pub own: Option<&'static dyn Own>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Asked<'r> {
+    pub client: &'r Client,
+    pub cluster: &'r str,
+    pub entry: &'static Entry,
+    pub scope: &'r Scope,
+    pub rows: usize,
+    pub until: Instant,
+}
+
+pub(crate) type Lines = (Vec<Line>, bool);
+pub(crate) type Cells = BTreeMap<&'static str, Value>;
+
+#[async_trait]
+pub(crate) trait Own: Send + Sync {
+    async fn lines(&self, asked: Asked<'_>) -> Result<Lines, Error>;
+
+    fn column(&self, own: &OwnColumn) -> Option<Column>;
+
+    fn search(&self) -> &'static [&'static str];
+
+    fn dress(&self, cells: &mut Cells, texts: &dyn Texts, lang: &str);
+
+    fn footer(&self, _: &[(usize, &Line)], _: &dyn Texts, _: &str) -> Option<String> {
+        None
+    }
 }
 
 #[derive(Clone)]
@@ -44,7 +75,7 @@ pub(crate) struct Reader {
 }
 
 type Step = (&'static Entry, Scope);
-type Part = Result<(Vec<Line>, bool), Refusal>;
+type Part = Result<Lines, Refusal>;
 
 struct Steps {
     open: Vec<Step>,
@@ -121,7 +152,7 @@ impl Reader {
         let load = async move {
             let until = Instant::now() + READING;
             let client = opening.client().await?;
-            let read = |step, rows| part(&client, &gate, step, rows, reads);
+            let read = |step, rows| part(&client, &gate, step, rows, reads, until);
             gathered(open, until, read).await
         };
         Ok(match self.sheets.read(key, load).await {
@@ -180,26 +211,49 @@ async fn part(
     (entry, scope): Step,
     rows: usize,
     reads: Reads,
+    until: Instant,
 ) -> Part {
-    let table = table(client, entry, &scope, rows).await.map_err(|error| {
-        let cluster = gate.row().id.as_str();
+    let cluster = gate.row().id.as_str();
+    let asked = Asked {
+        client,
+        cluster,
+        entry,
+        scope: &scope,
+        rows,
+        until: until - BESIDE,
+    };
+    let read = match reads.own {
+        Some(own) => own.lines(asked).await,
+        None => tabled(asked, reads.columns).await,
+    };
+    read.map_err(|error| {
         tracing::warn!(cluster, section = reads.section, kind = entry.id, error = %error, "a kind of a section of a cluster was not read");
         gate.refusal(&error)
-    })?;
-    let places: Vec<Option<usize>> = reads
-        .columns
+    })
+}
+
+async fn tabled(asked: Asked<'_>, columns: &[OwnColumn]) -> Result<Lines, Error> {
+    let table = table(asked).await?;
+    let places: Vec<Option<usize>> = columns
         .iter()
         .map(|own| table.columns.iter().position(|sent| sent.name == own.from))
         .collect();
     let lines = table
         .rows
         .into_iter()
-        .map(|row| Line::of(entry, row, reads.columns, &places))
+        .map(|row| Line::of(asked.entry, row, columns, &places))
         .collect();
     Ok((lines, table.cut))
 }
 
-async fn table(client: &Client, entry: &Entry, scope: &Scope, rows: usize) -> Result<Table, Error> {
+pub(crate) async fn table(asked: Asked<'_>) -> Result<Table, Error> {
+    let Asked {
+        client,
+        entry,
+        scope,
+        rows,
+        ..
+    } = asked;
     let query = TableQuery { rows, labels: &[] };
     let mut read = Err(Error::NotFound {
         text: entry.kind.to_owned(),
@@ -220,7 +274,7 @@ async fn table(client: &Client, entry: &Entry, scope: &Scope, rows: usize) -> Re
     read
 }
 
-fn fitting(shape: Shape, cell: &Cell) -> Option<Cell> {
+pub(crate) fn fitting(shape: Shape, cell: &Cell) -> Option<Cell> {
     match (shape, cell) {
         (Shape::Number, Cell::Number(_)) | (Shape::Flag, Cell::Flag(_)) => Some(cell.clone()),
         (Shape::Text, Cell::Text(text)) if text == NOTHING => None,
@@ -294,7 +348,7 @@ impl Line {
         }
     }
 
-    fn cell(&self, place: usize) -> Option<&Cell> {
+    pub(crate) fn cell(&self, place: usize) -> Option<&Cell> {
         self.cells.get(place)?.as_ref()
     }
 
@@ -481,7 +535,7 @@ struct Listed {
     namespace: Option<String>,
     created_at: Option<DateTime<Utc>>,
     #[serde(flatten)]
-    cells: BTreeMap<&'static str, Value>,
+    cells: Cells,
 }
 
 impl Listed {
@@ -542,20 +596,35 @@ impl ListSource for Objects {
             .iter()
             .skip(passed)
             .take(size)
-            .map(|(place, line)| Listed::of(cluster, *place, line, columns))
+            .map(|(place, line)| {
+                let mut row = Listed::of(cluster, *place, line, columns);
+                if let Some(own) = self.section.own {
+                    own.dress(&mut row.cells, texts.as_ref(), lang);
+                }
+                row
+            })
             .collect();
         let page = Page::new(data, found.len() as u64);
-        if !sheet.cut {
-            return Ok(page.notes(notes));
+        let own = self.section.own;
+        let mut said: Vec<String> = own
+            .and_then(|own| own.footer(&found, texts.as_ref(), lang))
+            .into_iter()
+            .collect();
+        if sheet.cut {
+            let cut = texts
+                .text(lang, CUT, &json!({ "limit": sheet.lines.len() }))
+                .unwrap_or_else(|| CUT.to_owned());
+            if found.is_empty() {
+                notes.push(cut);
+            } else {
+                said.push(cut);
+            }
         }
-        let cut = texts
-            .text(lang, CUT, &json!({ "limit": sheet.lines.len() }))
-            .unwrap_or_else(|| CUT.to_owned());
-        Ok(if found.is_empty() {
-            notes.push(cut);
-            page.notes(notes)
+        let page = page.notes(notes);
+        Ok(if said.is_empty() {
+            page
         } else {
-            page.notes(notes).footer(cut)
+            page.footer(said.join(". "))
         })
     }
 }
@@ -576,6 +645,15 @@ fn unseen(missed: &[Missed], texts: &dyn Texts, lang: &str) -> Vec<String> {
         .collect()
 }
 
+pub(crate) fn plain(own: &OwnColumn) -> Column {
+    let kind = match own.shape {
+        Shape::Number => ColumnType::Number,
+        Shape::Flag => ColumnType::Boolean,
+        Shape::Text => ColumnType::Text,
+    };
+    Column::new(own.key, kind).sortable()
+}
+
 pub(crate) fn list(section: &'static Section, reader: Reader) -> FunctionDef {
     let entity = section.entity();
     let is_placed = section
@@ -584,15 +662,28 @@ pub(crate) fn list(section: &'static Section, reader: Reader) -> FunctionDef {
         .filter_map(|kind| catalog::by_id(kind))
         .any(|entry| entry.namespaced);
     let namespace = is_placed.then_some(NAMESPACE);
-    let texts = section
-        .columns
-        .iter()
-        .filter(|own| own.shape == Shape::Text)
-        .map(|own| own.key);
+    let searched: Vec<&str> = match section.own {
+        Some(own) => own.search().to_vec(),
+        None => section
+            .columns
+            .iter()
+            .filter(|own| own.shape == Shape::Text)
+            .map(|own| own.key)
+            .collect(),
+    };
+    let drawn = |column: &OwnColumn| match section.own {
+        Some(own) => own.column(column),
+        None => Some(plain(column)),
+    };
+    let (first, others): (Vec<&OwnColumn>, Vec<&OwnColumn>) =
+        section.columns.iter().partition(|own| own.key == STATUS);
     let mut screen = List::new(&format!("{}.title", section.function))
         .scope([CLUSTER_PARAM])
-        .search([NAME].into_iter().chain(namespace).chain(texts))
+        .search([NAME].into_iter().chain(namespace).chain(searched))
         .column(Column::new(NAME, ColumnType::Text).sortable().primary());
+    for column in first.into_iter().filter_map(drawn) {
+        screen = screen.column(column);
+    }
     if let Some(namespace) = namespace {
         screen = screen.column(
             Column::new(namespace, ColumnType::Text)
@@ -600,13 +691,8 @@ pub(crate) fn list(section: &'static Section, reader: Reader) -> FunctionDef {
                 .filter_remote(namespaces::OPTIONS),
         );
     }
-    for own in section.columns {
-        let kind = match own.shape {
-            Shape::Number => ColumnType::Number,
-            Shape::Flag => ColumnType::Boolean,
-            Shape::Text => ColumnType::Text,
-        };
-        screen = screen.column(Column::new(own.key, kind).sortable());
+    for column in others.into_iter().filter_map(drawn) {
+        screen = screen.column(column);
     }
     function::<ListQuery, Page<Listed>>(section.function)
         .kind(Kind::List)

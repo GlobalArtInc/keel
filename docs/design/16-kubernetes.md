@@ -325,7 +325,7 @@ the CRD or the right is missing, the block is not shown.
 ## 8. Helm
 
 Helm releases are read only. Helm keeps them in Secrets labelled `owner=helm`, so with the switch of
-section 3 off the Releases tab is empty and says why. Installing, upgrading and removing a release
+section 3 off the list of releases is empty and says why. Installing, upgrading and removing a release
 need another program beside the panel and are not done.
 
 ## 9. Several clusters
@@ -337,7 +337,7 @@ All clusters are in one list, and one that does not answer does not hinder the o
 
 | Crate | Module | Functions | `requires` |
 |-------|--------|-----------|------------|
-| `kube-clusters` | `kube` | `kube.cluster.*`, `kube.workload.*`, `kube.config_map.*`, `kube.ingress.*`, `kube.namespace.*` | `cron` |
+| `kube-clusters` | `kube` | `kube.cluster.*`, `kube.workload.*`, `kube.deployment.*`, `kube.pod.*`, `kube.service.*`, `kube.config_map.*`, `kube.ingress.*`, `kube.namespace.*` | `cron` |
 | `kube-releases` | `kube_release` | `kube.release.*` | `kube`, `cron` |
 
 `kube-client` is a library without a module. Rows of a cluster go with it (`ON DELETE CASCADE`).
@@ -352,9 +352,22 @@ All clusters are in one list, and one that does not answer does not hinder the o
 The read functions are `kube.cluster.list`, `kube.cluster.options`, `kube.cluster.overview`,
 `kube.cluster.load`, `kube.workload.list` and `kube.release.list`. Lists can be searched, sorted and
 filtered by cluster, namespace, type, state and manager; system namespaces are left out by default.
-`kube.config_map.list`, `kube.ingress.list` and `kube.namespace.options` read one cluster, the one in
-`scope.cluster`: a call without it is refused, and an id that names no cluster gives nothing. The
-sections of this sort are one table, `SECTIONS` in `kinds.rs`.
+`kube.pod.list`, `kube.service.list`, `kube.config_map.list`, `kube.ingress.list` and
+`kube.namespace.options` read one cluster, the one in `scope.cluster`: a call without it is refused,
+and an id that names no cluster gives nothing. The sections of this sort are one table, `SECTIONS`
+in `kinds.rs`. `kube.deployment.list` needs `scope.cluster` as well, but its rows are the stored
+workloads of one kind: they open `kube.workload.get` and have the actions of the workload list.
+
+The state of a pod is one of ten words (`PodStatus` in `status.rs`), made from the columns Status and
+Ready of the cluster's table. A reason outside them is `failed` and is shown as the cluster wrote it.
+A pod belongs to the Deployment above its ReplicaSet and to the CronJob above its Job; the Jobs are
+read only when such pods are listed. CPU and memory come from the metrics API, which is waited for
+five seconds at most. When the metrics or the Jobs cannot be read, the pods are listed without them.
+Under the list stands the number of pods that are not ready, among those the filters leave.
+
+A Service leads to the pods its EndpointSlices name. One with a selector and no such pods says so;
+one of type `ExternalName`, one without a selector, and all of them when the EndpointSlices cannot be
+read, show nothing there.
 
 Permissions, all of level `admin`: `kube.cluster.read` and `.manage`, `kube.workload.read`,
 `.operate`, `.edit` and `.logs`, `kube.object.read`, `.edit` and `.delete`, `kube.secret.read`,
@@ -367,20 +380,23 @@ Reading the YAML of a workload takes `kube.workload.edit`, not `.read`: the text
 The general menu has one item, Kubernetes, which opens a menu of its own
 ([05-modules.md](05-modules.md)). On top of it stands the choice of the cluster, with the links to all
 clusters, to editing the chosen one and to connecting one; the list of clusters has no entry of its
-own. The entries are Overview, Workloads and Releases; each takes the chosen cluster as `cluster`. A
-list keeps to it, and with an id that names no cluster it is empty, not an error. Config
-Maps and Ingresses have their lists and no entry yet; Pods, Services and Events come as pieces of
-their own.
+own. The entries are Overview and four branches: Workloads (All workloads, Pods, Deployments), Config
+(Config Maps), Network (Services, Ingresses) and Helm (Releases). Each entry takes the chosen cluster
+as `cluster`. A list keeps to it, and with an id that names no cluster it is empty, not an error.
 
 A choice says how its cluster is, from what the panel has stored: green with the number of nodes,
 yellow with the number of problems or when the cluster does not answer, red when it refuses or
-fails, grey while it is new. Without the right to read Secrets its menu has no Releases.
+fails, grey while it is new. Without the right to read Secrets its menu has no Releases, and so no
+Helm.
 
 | List | Columns, in order |
 |------|-------------------|
 | Clusters | Name, State, Address, Version, Nodes, CPU, Memory |
 | Workloads | Name, Ready, Cluster, Namespace, Type, Image, Managed by, Changed |
 | Releases | Name, State, Cluster, Namespace, Chart, Version, Revision, Changed |
+| Deployments | those of Workloads without Cluster and Type |
+| Pods | Name, State, Namespace, Belongs to, Node, Restarts, CPU, Memory, Created |
+| Services | Name, Namespace, Type, Address, Ports, Leads to, Created |
 | Config Maps | Name, Namespace, Keys, Created |
 | Ingresses | Name, Namespace, Class, Hosts, Address, Ports, Created |
 

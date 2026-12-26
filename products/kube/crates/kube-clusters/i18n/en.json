@@ -316,6 +316,37 @@
         "title": "Config Maps"
       }
     },
+    "deployment": {
+      "action": {
+        "restart": "Restart",
+        "scale": "Set the number of pods"
+      },
+      "column": {
+        "changedAt": "Changed",
+        "image": "Image",
+        "manager": "Managed by",
+        "namespace": "Namespace",
+        "status": "Ready"
+      },
+      "confirm": {
+        "restart": "The pods are replaced with new ones in the order the workload sets."
+      },
+      "empty": "No Deployments yet",
+      "list": {
+        "title": "Deployments"
+      },
+      "manager": {
+        "argo": "Argo CD",
+        "flux": "Flux"
+      },
+      "status": {
+        "failed": "Failed",
+        "progress": "In progress",
+        "ready": "Ready",
+        "stopped": "Turned off",
+        "unknown": "Unknown"
+      }
+    },
     "edit": {
       "done": "Done",
       "leaveConfirm": "Discard",
@@ -341,11 +372,16 @@
     },
     "menu": {
       "all_clusters": "All clusters",
+      "all_workloads": "All workloads",
       "cluster": "Cluster",
+      "config": "Config",
       "connect_cluster": "Connect a cluster",
       "edit_cluster": "Edit {name}",
+      "helm": "Helm",
+      "network": "Network",
       "overview": "Overview",
-      "title": "Kubernetes"
+      "title": "Kubernetes",
+      "workloads": "Workloads"
     },
     "object": {
       "cut": "Only the first {limit} are read. Choose a namespace to see the rest",
@@ -472,6 +508,57 @@
       "problemsOne": "1 problem",
       "recheck": "Check again",
       "title": "Overview"
+    },
+    "pod": {
+      "column": {
+        "cpu": "CPU",
+        "memory": "Memory",
+        "namespace": "Namespace",
+        "node": "Node",
+        "owner": "Belongs to",
+        "restarts": "Restarts",
+        "status": "State"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Pods"
+      },
+      "not_ready": "Not ready: {count}",
+      "status": {
+        "crashing": "Keeps stopping",
+        "failed": "Failed",
+        "finished": "Finished",
+        "image": "Image not pulled",
+        "not_ready": "Not ready",
+        "out_of_memory": "Out of memory",
+        "running": "Running",
+        "starting": "Starting",
+        "stopping": "Stopping",
+        "unknown": "Unknown"
+      }
+    },
+    "service": {
+      "column": {
+        "address": "Address",
+        "namespace": "Namespace",
+        "pods": "Leads to",
+        "ports": "Ports",
+        "type": "Type"
+      },
+      "count": {
+        "many": "{total} pods",
+        "one": "1 pod",
+        "partial": "{ready} of {total} pods ready"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Services"
+      },
+      "pods": {
+        "none": "No pods",
+        "partial": "Not all ready",
+        "ready": "Ready"
+      }
     },
     "workload": {
       "action": {
