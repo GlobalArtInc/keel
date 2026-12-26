@@ -18,6 +18,7 @@ import { KeelBoot, KeelDescriptors, KeelI18n } from '@globalart/keel/client';
 import { isIconName } from '@globalart/keel/forms';
 import type { BootMenuItem } from '@globalart/keel/meta';
 import {
+  AT_PARAM,
   SCREEN_PATH,
   TAB_PARAM,
   titleKeyOf,
@@ -262,7 +263,12 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       funcOf(last) === entry.func && this.carries(held, entry.url) && !this.widens(held, entry)
         ? held
         : this.numbered(entry.url, this.tabNumberOf(held));
-    return url === held ? this.activate(last) : this.openFromMenu(url);
+    if (url !== held) {
+      return this.openFromMenu(url);
+    }
+    return last.id === this.tabs.activeId() && this.kept.current()?.holdsPanel() === true
+      ? this.openFromMenu(this.withoutPanel(held))
+      : this.activate(last);
   }
 
   latestTab(entry: MenuEntry): PhxTab | null {
@@ -819,12 +825,23 @@ export class KeelWorkspace implements KeelWorkspaceHost {
   private tabId(commands: string[], params: Params): string {
     const kept: Params = Object.fromEntries(
       Object.keys(params)
-        .filter((key) => key !== SELECTED_PARAM)
+        .filter((key) => key !== SELECTED_PARAM && key !== AT_PARAM)
         .filter((key) => key !== TAB_PARAM || tabNumber(params[key]) !== null)
         .sort()
         .map((key) => [key, params[key]]),
     );
     return this.router.serializeUrl(this.router.createUrlTree(commands, { queryParams: kept }));
+  }
+
+  private withoutPanel(url: string): string {
+    const tree = this.router.parseUrl(url);
+    tree.queryParams = Object.fromEntries(
+      Object.entries(tree.queryParams).filter(
+        ([key]) => key !== SELECTED_PARAM && key !== AT_PARAM,
+      ),
+    );
+    tree.fragment = null;
+    return this.router.serializeUrl(tree);
   }
 
   private isOpen(url: string): boolean {

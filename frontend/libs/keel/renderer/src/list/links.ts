@@ -7,6 +7,7 @@ import {
   type Row,
   type TokenScope,
 } from '../action/runner';
+import type { ScreenTarget } from '../navigation';
 import { rowContext, type RowScope } from './actions';
 
 export function hasAlternatives(column: Column): boolean {
@@ -37,4 +38,16 @@ export function linkOf(column: Column, row: Row, scope: RowScope): Link | null {
     }
   }
   return column.to ?? null;
+}
+
+export function screenTargetOf(link: Link): ScreenTarget {
+  return { screen: link.screen, params: link.params ?? {} };
+}
+
+export function opensElsewhere(event: Event): boolean {
+  if (!(event instanceof MouseEvent) && !(event instanceof KeyboardEvent)) {
+    return false;
+  }
+  const away = event instanceof MouseEvent && event.button !== 0;
+  return away || event.ctrlKey || event.metaKey || event.shiftKey;
 }

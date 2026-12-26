@@ -462,12 +462,15 @@ column menu lists it unchecked meanwhile; switching it on there shows it empty f
 list is open, a column the person switched off stays off, and only what the person chose is written
 to the preference.
 
-The primary column asks for
-at least 220 px and every other text column for at least 120 px, and each of them shares the free
-width in proportion to its longest value among the loaded rows (the text width plus the cell
-padding, at most 480 px, the minimum while there are no rows), so nothing is cut while everything
-fits; a text column that is not sortable, filtered, edited or remote wraps like the primary one up
-to six lines. A text cell prints a non-empty array of strings and numbers as its items
+A text or `link` column of the full list is as wide as
+its text (`list/widths.ts`): the longest shown text, the header included, is remembered while the
+list is open with these columns and never shrinks, so a refresh does not move them. Up to 16
+characters the column holds its text whole, at 8 px a character plus the cell padding, and shares
+the free room evenly; a longer one asks for 160 px and takes one to four shares by its length. A
+column of a set width, a width set by the person and the card of the home screen are not measured
+this way. The primary column stays on one line with an ellipsis; a text column that is not
+sortable, filtered, edited or remote wraps to two lines; on a narrow screen both wrap up to six. The
+whole text is in the title of the cell. A text cell prints a non-empty array of strings and numbers as its items
 separated by commas (`host, dns`) and any other object or array as compact JSON, and a text column
 with static filter options prints the same label as its filter, the raw value when there is none. A
 text column whose filter is remote prints the label of its options function the same way: after
@@ -478,6 +481,15 @@ the cell shows the raw value, which the title of the cell holds in every case, a
 carries the raw value. The list renderer resolves the labels in its compact mode and under a
 master-detail layout too, since both render through it; the report and tree renderers print the
 raw value.
+
+A list in the full view whose screen has `ui.detail` and no `ui.layout` takes `KeelAside` from its
+injector when a panel provides one. A click on a row, and on any link of the row,
+goes to `KeelAside.open`, which opens a tab for a screen that cannot stand beside; with Ctrl, Cmd, Shift or the middle button it opens a browser tab. The row
+named by `KeelAside.row` is marked with `aria-current` and scrolled into view. The list attaches
+`KeelAsideRows`: the target of a row is the detail filled from the row and the parameters of the
+screen, none while a value of the row is empty, and such a row does not look openable; `beside` walks
+the shown order past those rows, loading the next or the previous page when the shown one has no
+other; `has` answers from the shown rows, the page number and the total without a request.
 
 A root list, the one at depth 0 of the screen tree (`KEEL_SCREEN_DEPTH`), keeps its search, sort,
 filters and page in the workspace tab it was opened in (`KeelWorkspace.listState` and
@@ -503,7 +515,9 @@ is not `success` also draws its value as a small tag beside the value of the pri
 `link` column, and stays among the unfolded details; a `status` column with `text_from` takes the
 word of a cell from that member of the row when it is a non-empty string, the tone still coming from
 `map` by the value and the tag keeping the word of the value; a `link` column opens its target as an object tab through
-`PhxTabsService`, and a column with a `total` shows the page's footer aggregate.
+`PhxTabsService`, the anchor of the cell carrying the address of that screen so that a click with
+Ctrl, Cmd or Shift and a middle click open a browser tab, and a column with a `total` shows the
+page's footer aggregate.
 
 A `datetime` column that is `relative` is told as an age (`now`, `4 hr. ago`, `3 days ago`, by
 `Intl.RelativeTimeFormat` in the language of the page) in the full list and in the card of the home
@@ -706,6 +720,38 @@ dimmed and does not work, while the menu, the tabs and the right rail stay live.
 before the panel does not read a `detail` that comes without a `layout` and opens the object as a
 page.
 
+The panel is the place a list is handed through `inject(KeelAside, { optional: true })`. The list
+gives it `KeelAsideRows` with `attach` and calls `open(row, target)` for a link of a row. A core
+screen of a descriptor other than a list stands beside, and so does a custom view registered with
+`aside: true`; `open` for any other target opens a tab, as `KeelNavigation.object` does. `open`
+answers `false` only when the person chose "Stay". The arrows of the header walk the rows: `has`
+answers without a request, `beside` may load another page, and `null` from it keeps the row and
+turns that arrow off until the row changes.
+
+The address has `_at`, `function?params`, when the panel shows something else than the row gives by
+default. When `ui.detail.params` name a field of the row the address always has it, so a reload or a
+link needs no list; without it the panel waits for the list and drops `selected` when the row is not
+there. `_at` is external input: a name that is not a function, a screen that does not exist or cannot
+stand beside, or a blank param taken from the row drops `selected` and `_at`. Neither of the two is a
+param of a function, a part of the id of a tab, or a reason to take a kept screen for another one.
+
+Inside the panel `KeelNavigation` is its own. `screen` and `object` to a screen that stands beside
+are a step, anything else is a tab. `leave` goes a step back or closes. `replace` changes the current
+step without a history entry, and closes the panel and opens a tab when the target cannot stand
+beside. A screen may move between its own tabs by the fragment with no `state`: the panel puts its
+own back.
+
+Opening and stepping push a history entry, another row replaces it, so Back closes the panel from the
+first level and returns from a step. The cross unwinds the entries the panel pushed, and replaces the
+address of a panel opened by a link. The path of steps and the full width live in `history.state`: a
+reload keeps them and a link does not carry them.
+
+While the panel lives the list is neither made nor loaded again, and it is `inert` under the veil.
+Another row, a step, a step back, the cross, Escape, a click on the veil, "open in a tab", the
+browser's Back and the menu entry of the list ask the question of unsaved input, once. Another tab of
+the workspace asks nothing and keeps the screen with the panel. Another row makes the content anew,
+250 ms after the last turn, and closing destroys it.
+
 ### `/log`, `/diff` and `/terminal`
 
 Three widgets that know nothing about a product. Containers, Kubernetes and the console of a virtual
@@ -806,8 +852,9 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   to the platform key.
 - The workspace of open pages is `KeelWorkspace` over `PhxTabsService`, the source of truth of the
   tab strip (`phx-tab-bar`). Every `NavigationEnd` on `/f/:func` opens or activates a tab whose id
-  is the path and the query parameters sorted by key, without `selected` (that is the master-detail
-  choice, not another page); the full last URL, `selected` included, is the tab's `url`. The root
+  is the path and the query parameters sorted by key, without `selected` and `_at` (the choice of a
+  row and the step beside it, not another page); the full last URL, both included, is the tab's
+  `url`. The root
   `/` with widgets is a pinned `home` tab, and the login, logout and unknown routes, the modals and
   the drawers create none. A tab is titled by its menu entry; a function of a menu section, a tab of
   it, an entry at any depth of its own menu or the `all` list of its switcher, lives in one workspace

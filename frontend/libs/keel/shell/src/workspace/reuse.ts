@@ -2,11 +2,12 @@ import { Injectable, inject, type ComponentRef } from '@angular/core';
 import {
   ChildrenOutletContexts,
   PRIMARY_OUTLET,
+  UrlSerializer,
   type ActivatedRouteSnapshot,
   type DetachedRouteHandle,
   type RouteReuseStrategy,
 } from '@angular/router';
-import { KeelScreenComponent } from '@globalart/keel/renderer';
+import { AT_PARAM, KeelScreenComponent } from '@globalart/keel/renderer';
 
 interface ScreenHandle {
   componentRef: ComponentRef<KeelScreenComponent>;
@@ -30,9 +31,12 @@ function isScreenRoute(route: ActivatedRouteSnapshot): boolean {
   return route.routeConfig?.component === KeelScreenComponent;
 }
 
+const PANEL_PARAMS: readonly string[] = ['selected', AT_PARAM];
+
 @Injectable({ providedIn: 'root' })
 export class KeelKeptScreens {
   private readonly contexts = inject(ChildrenOutletContexts);
+  private readonly serializer = inject(UrlSerializer);
   private readonly screens = new Map<string, KeptScreen>();
   private departure: Departure | null = null;
   private arrival: string | null = null;
@@ -61,7 +65,7 @@ export class KeelKeptScreens {
 
   expect(tab: string, url: string): void {
     const kept = this.screens.get(tab);
-    if (kept === undefined || kept.url !== url) {
+    if (kept === undefined || !this.sameScreen(kept.url, url)) {
       return;
     }
     if (screenOf(kept).spent()) {
@@ -69,6 +73,26 @@ export class KeelKeptScreens {
     } else {
       this.arrival = tab;
     }
+  }
+
+  private sameScreen(held: string, url: string): boolean {
+    if (held === url) {
+      return true;
+    }
+    const trees = [held, url].map((address) => this.serializer.parse(address));
+    const panelled = trees.some((tree) => PANEL_PARAMS.some((key) => key in tree.queryParams));
+    const [first, second] = trees.map((tree) => {
+      tree.queryParams = Object.fromEntries(
+        Object.entries(tree.queryParams)
+          .filter(([key]) => !PANEL_PARAMS.includes(key))
+          .sort(([a], [b]) => a.localeCompare(b)),
+      );
+      if (panelled) {
+        tree.fragment = null;
+      }
+      return this.serializer.serialize(tree);
+    });
+    return first === second;
   }
 
   departing(): boolean {

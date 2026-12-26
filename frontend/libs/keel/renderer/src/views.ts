@@ -14,6 +14,7 @@ export interface KeelView {
   func: string;
   component: Type<unknown>;
   title?: string;
+  aside?: boolean;
 }
 
 export interface KeelUnsaved {

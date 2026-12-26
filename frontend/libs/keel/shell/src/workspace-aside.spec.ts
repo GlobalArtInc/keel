@@ -1,0 +1,503 @@
+import { Location } from '@angular/common';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { Component, DestroyRef, getDebugNode, inject } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { RouteReuseStrategy, Router, provideRouter, type Routes } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
+import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
+import type { Boot, BootMenuGroup, Descriptor, Envelope } from '@globalart/keel/meta';
+import {
+  KEEL_WORKSPACE,
+  KeelAside,
+  KeelNavigation,
+  injectKeelViewContext,
+  provideKeelViews,
+  type KeelAsideRows,
+  type KeelUnsaved,
+  type ScreenTarget,
+} from '@globalart/keel/renderer';
+import { KeelMockClient } from '@globalart/keel/testing';
+import { PhxConfirmService, PhxTabsService, providePhoenixIcons } from '@globalart/phoenix-ui';
+import { keelRouterFeatures, screenRoutes } from './routes';
+import { KeelRouteReuse } from './workspace/reuse';
+import { KeelWorkspace } from './workspace/workspace';
+
+const CONTRACTS = resolve(__dirname, '../../../../../contracts');
+const ZONES = '/f/dns.zone.list';
+const PLAIN = '/f/demo.plain.get';
+const ONE = '01J8A0000000000000000000Z1';
+const TWO = '01J8A0000000000000000000Z2';
+const PAUSE_PASSED_MS = 320;
+
+const MENU: BootMenuGroup[] = [
+  {
+    id: 'demo',
+    label: 'demo.group',
+    icon: 'globe',
+    items: [
+      { path: 'zones', label: 'demo.zones', func: 'dns.zone.list' },
+      { path: 'other', label: 'demo.other', func: 'demo.other.get' },
+    ],
+  },
+];
+
+const ROUTES: Routes = [
+  { path: '', pathMatch: 'full', children: [] },
+  { path: 'f', children: screenRoutes([]) },
+];
+
+const made: ObjectComponent[] = [];
+
+@Component({
+  selector: 'keel-test-object',
+  template: '<p class="shown">{{ id }}</p><input (input)="type($event)" />',
+})
+class ObjectComponent implements KeelUnsaved {
+  readonly navigation = inject(KeelNavigation);
+  readonly id = String(injectKeelViewContext().params['id']);
+  destroyed = false;
+  private text = '';
+
+  constructor() {
+    made.push(this);
+    inject(DestroyRef).onDestroy(() => (this.destroyed = true));
+  }
+
+  type(event: Event): void {
+    this.text = (event.target as HTMLInputElement).value;
+  }
+
+  unsaved(): boolean {
+    return this.text !== '';
+  }
+}
+
+function read<T>(path: string): T {
+  return JSON.parse(readFileSync(`${CONTRACTS}/${path}`, 'utf8')) as T;
+}
+
+function answered(data: unknown): Envelope {
+  return { ok: true, data, meta: { requestId: 'req-aside' } };
+}
+
+let harness: RouterTestingHarness;
+let client: KeelMockClient;
+
+function configure(params: Record<string, string>): void {
+  const funcs = ['demo.object.get', 'demo.plain.get', 'demo.other.get'];
+  const list = read<Descriptor>('dump/user/functions/dns.zone.list.json');
+  const detail = { screen: 'demo.object.get', params };
+  const boot = read<Boot>('fixtures/boot.json');
+  client = new KeelMockClient({
+    boot: { ...boot, menu: MENU, views: funcs },
+    descriptors: [{ ...list, ui: { ...list.ui, detail } } as Descriptor],
+    catalogue: {
+      lang: 'en',
+      messages: { keel: { shell: { unsaved: { text: 'one', text_many: '{count}' } } } },
+    },
+    answers: {
+      'dns.zone.list': answered({
+        data: [
+          { id: ONE, name: 'one.example', state: 'active', serial: 1 },
+          { id: TWO, name: 'two.example', state: 'active', serial: 1 },
+        ],
+        total: 2,
+        totals: null,
+      }),
+    },
+  });
+  TestBed.configureTestingModule({
+    providers: [
+      providePhoenixIcons(),
+      provideRouter(ROUTES, ...keelRouterFeatures()),
+      { provide: RouteReuseStrategy, useClass: KeelRouteReuse },
+      provideKeelViews(
+        funcs.map((func) => ({
+          func,
+          component: ObjectComponent,
+          aside: func === 'demo.object.get',
+        })),
+      ),
+      { provide: KeelClient, useValue: client },
+      { provide: KEEL_WORKSPACE, useExisting: KeelWorkspace },
+    ],
+  });
+}
+
+async function load(): Promise<void> {
+  await TestBed.inject(KeelBoot).load();
+  await TestBed.inject(KeelI18n).load('en');
+  TestBed.inject(KeelWorkspace);
+  harness = await RouterTestingHarness.create();
+}
+
+async function start(params: Record<string, string> = { id: '$id' }): Promise<void> {
+  configure(params);
+  await load();
+  TestBed.inject(Router).setUpLocationChangeListener();
+}
+
+async function settle(): Promise<void> {
+  for (let round = 0; round < 5; round++) {
+    TestBed.flushEffects();
+    harness.fixture.detectChanges();
+    await new Promise<void>((done) => setTimeout(done, 0));
+  }
+  harness.fixture.detectChanges();
+}
+
+async function paused(): Promise<void> {
+  await new Promise<void>((done) => setTimeout(done, PAUSE_PASSED_MS));
+  await settle();
+}
+
+interface Entry {
+  path: string;
+  state: unknown;
+}
+
+function historyEntry(): Entry {
+  const location = TestBed.inject(Location);
+  return { path: location.path(true), state: location.getState() };
+}
+
+async function reload(history: Entry[]): Promise<void> {
+  TestBed.resetTestingModule();
+  configure({ id: '$id' });
+  const location = TestBed.inject(Location);
+  history.forEach(({ path, state }, at) => {
+    if (at === 0) {
+      location.replaceState(path, '', state);
+    } else {
+      location.go(path, '', state);
+    }
+  });
+  await load();
+  TestBed.inject(Router).initialNavigation();
+  await settle();
+}
+
+async function go(url: string): Promise<void> {
+  await TestBed.inject(Router).navigateByUrl(url);
+  await settle();
+}
+
+async function back(): Promise<void> {
+  TestBed.inject(Location).back();
+  await settle();
+}
+
+function find<T extends HTMLElement>(selector: string): T | null {
+  return (harness.fixture.nativeElement as HTMLElement).querySelector<T>(selector);
+}
+
+function element<T extends HTMLElement>(selector: string): T {
+  const found = find<T>(selector);
+  if (found === null) {
+    throw new Error(`nothing at ${selector}`);
+  }
+  return found;
+}
+
+function url(): string {
+  return TestBed.inject(Router).url;
+}
+
+function shown(): string | null {
+  return find('.shown')?.textContent ?? null;
+}
+
+function current(): ObjectComponent {
+  const last = made[made.length - 1];
+  if (last === undefined) {
+    throw new Error('no object was made');
+  }
+  return last;
+}
+
+function seam(): KeelAside {
+  const node = getDebugNode(element('keel-list'));
+  if (node === null) {
+    throw new Error('the list has no debug node');
+  }
+  return node.injector.get(KeelAside);
+}
+
+function object(id: string, screen = 'demo.object.get'): ScreenTarget {
+  return { screen, params: { id } };
+}
+
+async function open(row: string, target = object(row)): Promise<boolean> {
+  const answer = await seam().open(row, target);
+  await settle();
+  return answer;
+}
+
+function stubRows(
+  beside: KeelAsideRows['beside'] = (row, step) =>
+    Promise.resolve([ONE, TWO][[ONE, TWO].indexOf(row) + step] ?? null),
+  target: KeelAsideRows['target'] = (row) => object(row),
+): KeelAsideRows {
+  return { beside, target, has: () => true, focus: () => undefined };
+}
+
+async function attach(rows: KeelAsideRows): Promise<void> {
+  seam().attach(rows);
+  await settle();
+}
+
+async function press(selector: string): Promise<void> {
+  element(selector).click();
+  await settle();
+}
+
+async function type(text: string): Promise<void> {
+  const input = element<HTMLInputElement>('.body input');
+  input.value = text;
+  input.dispatchEvent(new Event('input'));
+  await settle();
+}
+
+async function answer(leave: boolean): Promise<void> {
+  const [question, ...others] = TestBed.inject(PhxConfirmService).confirms();
+  if (question === undefined || others.length > 0) {
+    throw new Error('not exactly one question');
+  }
+  if (leave) {
+    question.confirm();
+  } else {
+    question.cancel();
+  }
+  await settle();
+}
+
+function questions(): number {
+  return TestBed.inject(PhxConfirmService).confirms().length;
+}
+
+function tabIds(): string[] {
+  return TestBed.inject(PhxTabsService)
+    .tabs()
+    .map((tab) => tab.id);
+}
+
+async function chooseInMenu(): Promise<void> {
+  void TestBed.inject(KeelWorkspace).openFunc({
+    func: 'dns.zone.list',
+    url: ZONES,
+    label: 'demo.zones',
+    icon: null,
+    problem: null,
+    tabs: [],
+  });
+  await settle();
+}
+
+describe('a panel beside a list', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    made.length = 0;
+  });
+
+  afterEach(() => {
+    TestBed.inject(PhxConfirmService).closeAll();
+    TestBed.resetTestingModule();
+    localStorage.clear();
+  });
+
+  it('opens a row, steps inside and closes after two Backs, asking the list once', async () => {
+    await start();
+    await go(ZONES);
+    const tabs = tabIds();
+
+    await expect(open(ONE)).resolves.toBe(true);
+    expect(url()).toBe(`${ZONES}?selected=${ONE}`);
+    expect(shown()).toBe(ONE);
+    expect(element('.under').hasAttribute('inert')).toBe(true);
+
+    await current().navigation.screen(object('child'));
+    await settle();
+    expect(url()).toContain('_at=');
+    expect(shown()).toBe('child');
+    expect(element<HTMLButtonElement>('.next').disabled).toBe(true);
+    expect(tabIds()).toEqual(tabs);
+
+    await back();
+    expect(url()).toBe(`${ZONES}?selected=${ONE}`);
+    expect(shown()).toBe(ONE);
+    await back();
+    expect(url()).toBe(ZONES);
+    expect(find('.layer')).toBeNull();
+    expect(client.callsOf('dns.zone.list')).toHaveLength(1);
+  });
+
+  it('keeps the path and the width over a tab of the object and a reload', async () => {
+    await start();
+    await go(ZONES);
+    const list = historyEntry();
+    await open(ONE);
+    const first = historyEntry();
+    await current().navigation.screen(object('child'));
+    await settle();
+    await press('.width');
+
+    await TestBed.inject(Router).navigateByUrl(`${url()}#yaml`, { replaceUrl: true });
+    await settle();
+    await reload([list, first, historyEntry()]);
+
+    expect(shown()).toBe('child');
+    expect(element('.layer').classList).toContain('wide');
+    expect(element('.crumbs').textContent).toContain('›');
+    await press('.back');
+    expect(shown()).toBe(ONE);
+    await press('.close');
+    expect(url()).toBe(ZONES);
+  });
+
+  it('replaces the address when the cross closes a panel opened by link', async () => {
+    await start();
+    await go('/f/demo.other.get?id=before');
+    await go(`${ZONES}?selected=${ONE}`);
+    expect(shown()).toBe(ONE);
+
+    await press('.close');
+    expect(url()).toBe(ZONES);
+    await back();
+    expect(url()).toBe('/f/demo.other.get?id=before');
+  });
+
+  it('closes on the veil and on Escape', async () => {
+    await start();
+    await go(ZONES);
+    await open(ONE);
+    await press('.veil');
+    expect(url()).toBe(ZONES);
+
+    await open(ONE);
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await settle();
+    expect(url()).toBe(ZONES);
+  });
+
+  it('keeps row and text on Stay after another row, Back and the menu', async () => {
+    await start();
+    await go(ZONES);
+    await open(ONE);
+    await attach(stubRows());
+    await type('draft');
+
+    await press('.next');
+    await answer(false);
+    await back();
+    await answer(false);
+    await chooseInMenu();
+    await answer(false);
+
+    expect(url()).toBe(`${ZONES}?selected=${ONE}`);
+    expect(element<HTMLInputElement>('.body input').value).toBe('draft');
+    expect(made).toHaveLength(1);
+    const unload = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
+
+    await chooseInMenu();
+    await answer(true);
+    expect(url()).toBe(ZONES);
+    expect(find('.layer')).toBeNull();
+    expect(questions()).toBe(0);
+  });
+
+  it('turns to another row after the pause and builds only the last one', async () => {
+    await start();
+    await go(ZONES);
+    await open(ONE);
+    await attach(stubRows());
+
+    await press('.next');
+    expect(url()).toBe(`${ZONES}?selected=${TWO}`);
+    expect(current().destroyed).toBe(true);
+    expect(made).toHaveLength(1);
+
+    await paused();
+    expect(shown()).toBe(TWO);
+    expect(made).toHaveLength(2);
+  });
+
+  it('stays, asks nothing and dims the arrow when there is no row beside', async () => {
+    await start();
+    await go(ZONES);
+    await open(ONE);
+    await attach(stubRows(() => Promise.resolve(null)));
+    await type('draft');
+
+    await press('.next');
+
+    expect(questions()).toBe(0);
+    expect(url()).toBe(`${ZONES}?selected=${ONE}`);
+    expect(element<HTMLButtonElement>('.next').disabled).toBe(true);
+    expect(element<HTMLButtonElement>('.previous').disabled).toBe(false);
+  });
+
+  it('gives a screen that cannot stand beside a tab, from a row and from the panel', async () => {
+    await start();
+    await go(ZONES);
+
+    await expect(open(ONE, object('row', 'demo.plain.get'))).resolves.toBe(true);
+    expect(url()).toBe(`${PLAIN}?id=row`);
+    expect(find('.layer')).toBeNull();
+
+    await go(ZONES);
+    await open(ONE);
+    await type('draft');
+    void current().navigation.replace(object('next', 'demo.plain.get'));
+    await settle();
+    await answer(true);
+    expect(url()).toBe(`${PLAIN}?id=next`);
+    expect(tabIds()).toContain(`${PLAIN}?id=next`);
+    expect(tabIds()).toContain(ZONES);
+  });
+
+  it('drops an address that names no screen beside, and a row without a target', async () => {
+    await start();
+    for (const at of ['demo.plain.get?id=1', 'demo.none.get', '..%2F', 'demo.object.get?id=']) {
+      await go(`${ZONES}?selected=${ONE}&_at=${encodeURIComponent(at)}`);
+      expect(url()).toBe(ZONES);
+      expect(find('.layer')).toBeNull();
+    }
+    await expect(open('', object('x'))).resolves.toBe(true);
+    await expect(open(ONE, object(''))).resolves.toBe(true);
+    expect(url()).toBe(ZONES);
+  });
+
+  it('opens the old address of the object as a page', async () => {
+    await start();
+    await go('/f/demo.object.get?id=page');
+
+    expect(shown()).toBe('page');
+    expect(find('.layer')).toBeNull();
+  });
+
+  it('keeps the target in the address when the row carries it in a field', async () => {
+    const params = { id: '$target' };
+    await start(params);
+    await go(`${ZONES}?selected=${ONE}&_at=${encodeURIComponent('demo.object.get?id=linked')}`);
+    expect(shown()).toBe('linked');
+
+    await attach(stubRows(undefined, (row) => object(`of-${row}`)));
+    await press('.next');
+    await paused();
+    expect(url()).toContain('_at=');
+    expect(shown()).toBe(`of-${TWO}`);
+
+    await go(ZONES);
+    await go(`${ZONES}?selected=${TWO}`);
+    expect(shown()).toBe(`of-${TWO}`);
+    expect(url()).toContain('_at=');
+
+    await go(ZONES);
+    await attach(stubRows(undefined, () => null));
+    await go(`${ZONES}?selected=gone`);
+    expect(url()).toBe(ZONES);
+  });
+});
