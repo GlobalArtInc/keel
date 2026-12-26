@@ -243,13 +243,20 @@ impl UiDef {
             }
         }
         if let Some(link) = &screen.detail {
+            let keyed = screen.layout == Some(Layout::MasterDetail);
+            let allowed = if keyed {
+                DETAIL_VARIABLES
+            } else {
+                LINK_VARIABLES
+            };
             for (key, value) in &link.params {
-                check_token(
-                    &format!("detail param {key}"),
-                    value,
-                    DETAIL_VARIABLES,
-                    |token| token == "$id" || screen_token(token),
-                )?;
+                check_token(&format!("detail param {key}"), value, allowed, |token| {
+                    if keyed {
+                        token == "$id" || screen_token(token)
+                    } else {
+                        link_token(token, row_fields)
+                    }
+                })?;
             }
         }
         for (target, expr) in attached(&screen) {
@@ -2250,7 +2257,7 @@ mod tests {
     }
 
     #[test]
-    fn a_link_takes_the_row_id_a_row_field_or_a_screen_param_and_a_detail_no_row_field() {
+    fn a_link_and_an_aside_take_a_row_field_and_a_master_detail_does_not() {
         let to = |value: &str| -> UiDef {
             List::new("t")
                 .column(Column::new("name", ColumnType::Link).to("m.r.edit", [("id", value)]))
@@ -2279,7 +2286,7 @@ mod tests {
         };
         let row = known(["id", "name", "object", "selected"]);
         let makers: [&dyn Fn(&str) -> UiDef; 4] = [&to, &to_if, &detail, &aside];
-        for (make, takes_fields) in makers.into_iter().zip([true, true, false, false]) {
+        for (make, takes_fields) in makers.into_iter().zip([true, true, false, true]) {
             for (value, admitted) in [
                 ("$id", true),
                 ("literal", true),
