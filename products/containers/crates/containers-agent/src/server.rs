@@ -24,6 +24,7 @@ pub(crate) const READING: Timeouts =
 pub(crate) const CHANGING: Timeouts =
     Timeouts::new(Duration::from_secs(10), Duration::from_secs(120));
 
+pub(crate) const ENGINE_STOPPED: &str = "containers.failed.engine_stopped";
 const LOCK_PATIENCE: Duration = Duration::from_secs(30);
 const DOCKER_PROGRAMS: [&str; 2] = ["usr/bin/dockerd", "usr/sbin/dockerd"];
 const PODMAN_PROGRAMS: [&str; 1] = ["usr/bin/podman"];
@@ -164,7 +165,7 @@ impl Server {
 
     pub(crate) fn engine_is_on(&self) -> Result<(), Refused> {
         let engine = self.wanted()?;
-        let stopped = Refused::new("containers.failed.engine_stopped");
+        let stopped = Refused::new(ENGINE_STOPPED);
         let stopped = stopped
             .with("engine", name_of(engine))
             .with("command", format!("systemctl start {}", unit_of(engine)));

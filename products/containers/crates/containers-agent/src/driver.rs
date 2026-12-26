@@ -7,7 +7,7 @@ use std::time::Duration;
 use keel_containers_rules::names::OperationId;
 
 use crate::containers::Number;
-use crate::keeper::{AGAIN, Clock, MANY_FALLS, PASS, Problem, pause_after};
+use crate::keeper::{AGAIN, Clock, MANY_FALLS, PASS, Problem, is_rising, pause_after};
 use crate::refused::Refused;
 use crate::server::Server;
 use crate::steps::Progress;
@@ -87,7 +87,11 @@ impl Driver {
                 .min()
                 .unwrap_or(PASS),
             Err(refused) => {
-                tracing::warn!(%refused, "the unfinished changes wait");
+                if is_rising(&refused, (self.clock)().passed) {
+                    tracing::info!(%refused, "the unfinished changes wait, the engine is still coming up");
+                } else {
+                    tracing::warn!(%refused, "the unfinished changes wait");
+                }
                 AGAIN
             }
         };

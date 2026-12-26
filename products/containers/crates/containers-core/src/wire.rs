@@ -148,6 +148,10 @@ pub(crate) struct ContainerDetail {
     pub(crate) mounts: Vec<Mount>,
     #[serde(default)]
     pub(crate) published: Vec<Published>,
+    #[serde(default)]
+    pub(crate) restart_policy: Option<String>,
+    #[serde(default)]
+    pub(crate) restarts_at_boot: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]

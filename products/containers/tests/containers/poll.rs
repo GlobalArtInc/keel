@@ -27,6 +27,31 @@ async fn notes(harness: &Harness, function: &str) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn the_first_poll_comes_with_the_start_and_the_processor_is_still_counted() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    assert_eq!(agent.asked("containers.engine.info").len(), 1);
+    assert_eq!(rows(&harness, STATE).await, ["connected"]);
+    let page = listed(&harness, "containers.container.list").await;
+    let shown = page["data"].as_array().expect("the rows").iter();
+    let shown: Vec<(&str, Option<&str>)> = shown
+        .filter_map(|row| Some((row["name"].as_str()?, row["cpu"].as_str())))
+        .filter(|(name, _)| ["db", "web"].contains(name))
+        .collect();
+    assert_eq!(shown, [("db", None), ("web", Some("…"))]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_first_poll_without_an_answer_does_not_stop_the_start() {
+    let agent = Agent::start();
+    agent.answers("containers.engine.info", Answer::Silent);
+    let harness = agent.boot().await;
+    assert_eq!(rows(&harness, STATE).await, ["new"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_poll_fills_the_lists_and_announces_only_what_changed() {
     let agent = Agent::start();
     let harness = agent.boot().await;

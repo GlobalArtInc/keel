@@ -330,6 +330,36 @@ fn an_own_container_tells_who_sees_its_ports_and_a_violator_what_it_mounts() {
 }
 
 #[test]
+fn a_restart_policy_is_told_and_only_podman_is_asked_whether_it_works_at_boot() {
+    for (room, at_boot) in [
+        (shop(), [None; 2]),
+        (shop_on_podman(), [Some(false), Some(true)]),
+    ] {
+        let id = own(&room);
+        let server = room.server();
+        let told = || {
+            let shown = server.get(&asked(json!({ "id": id }))).unwrap();
+            (shown.restart_policy, shown.restarts_at_boot)
+        };
+        assert_eq!(told(), (None, None));
+        let policy = json!({ "Name": "always", "MaximumRetryCount": 0 });
+        let place = id.to_string();
+        room.fake.world().containers.get_mut(&place).unwrap()["HostConfig"]["RestartPolicy"] =
+            policy;
+        for (is_restarting, expected) in [false, true].into_iter().zip(at_boot) {
+            room.ports
+                .is_restarting
+                .store(is_restarting, Ordering::SeqCst);
+            assert_eq!(told(), (Some("always".to_owned()), expected));
+        }
+        room.ports.is_restarting.store(false, Ordering::SeqCst);
+        room.fake.world().containers.get_mut(&place).unwrap()["Config"]["Labels"]["PODMAN_SYSTEMD_UNIT"] =
+            json!("web.service");
+        assert_eq!(told(), (Some("always".to_owned()), None));
+    }
+}
+
+#[test]
 fn a_violator_does_not_start_over_a_volume_an_own_container_wrote_to() {
     let room = shop();
     let own = own(&room);

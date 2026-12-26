@@ -58,7 +58,9 @@ fn composed() -> Builder {
 }
 
 async fn boot() -> Harness {
-    composed().boot().await
+    let harness = composed().boot().await;
+    support::first_polled(&harness, "0").await;
+    harness
 }
 
 async fn run(db: &DatabaseConnection, sql: &str) {

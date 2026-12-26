@@ -195,6 +195,32 @@ async fn a_foreign_container_has_its_mounts_and_no_description() {
 }
 
 #[tokio::test]
+async fn a_foreign_container_says_that_it_stays_down_only_when_that_is_certain() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    let foreign = "Not created by Keel";
+    let down = "Not created by Keel. After a restart of the server it will not start by itself";
+    for (policy, at_boot, note) in [
+        (json!("always"), json!(false), down),
+        (json!("always"), json!(true), foreign),
+        (json!("always"), Value::Null, foreign),
+        (Value::Null, json!(false), foreign),
+    ] {
+        let mut told = details(container("proxy", 'd', "foreign", true), Value::Null);
+        told["previous"] = Value::Null;
+        told["restart_policy"] = policy;
+        told["restarts_at_boot"] = at_boot;
+        agent.answers(AGENT_GET, Answer::Gives(told.clone()));
+        assert_eq!(
+            shown(&harness, "proxy").await["note"],
+            json!(note),
+            "{told}"
+        );
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_violator_has_its_mounts_and_its_reason_and_no_description() {
     let agent = Agent::start();
     let harness = agent.boot().await;

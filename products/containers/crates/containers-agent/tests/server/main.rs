@@ -32,6 +32,7 @@ struct Ports {
     is_broken: Arc<AtomicBool>,
     is_ending: Arc<AtomicBool>,
     is_off: Arc<AtomicBool>,
+    is_restarting: Arc<AtomicBool>,
     restarted: Arc<Mutex<Vec<Kind>>>,
 }
 
@@ -66,6 +67,10 @@ impl System for Ports {
 
     fn is_engine_on(&self, _: Kind) -> Result<bool, String> {
         Ok(!self.is_off.load(Ordering::SeqCst))
+    }
+
+    fn restarts_at_boot(&self) -> Result<bool, String> {
+        Ok(self.is_restarting.load(Ordering::SeqCst))
     }
 
     fn is_going_down(&self, _: Kind) -> Result<bool, String> {

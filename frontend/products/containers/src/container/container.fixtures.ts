@@ -98,7 +98,7 @@ export const FOREIGN: ContainerPage = {
   engineId: 'c83a6f10d92b',
   name: 'gitea',
   kind: 'foreign',
-  note: 'Not created by Keel',
+  note: 'Not created by Keel. After a restart of the server it will not start by itself',
   canRemove: false,
   image: { name: 'gitea/gitea', tag: '1.25.2', digest: null, updateTag: null, previous: null },
   cpu: 0.02,

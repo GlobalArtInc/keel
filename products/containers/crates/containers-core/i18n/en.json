@@ -277,7 +277,8 @@
           "value": "Value",
           "hidden": "Hidden"
         }
-      }
+      },
+      "stays_down": "After a restart of the server it will not start by itself"
     },
     "denied": {
       "adopt_first": "The container was not created by Keel. Take it under management first.",
