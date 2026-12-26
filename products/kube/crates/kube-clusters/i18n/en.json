@@ -1219,10 +1219,15 @@
         },
         "conditions": "Conditions",
         "container": {
+          "asks": "Asks for",
           "code": "code {code}",
+          "cpu": "{count} m CPU",
           "ended": "Ended",
           "lastEnd": "Ended before: {what}",
+          "lastEndTitle": "Last end",
+          "memoryLimit": "Memory limit",
           "running": "Running",
+          "startsAgain": "Waits to start again",
           "waiting": "Waiting"
         },
         "containers": "Containers",
@@ -1241,6 +1246,11 @@
         "ports": "Ports",
         "readOnly": "The text is for reading only. {reason}",
         "ready": "Ready",
+        "readyOf": "{ready} of {total} ready",
+        "restarts": {
+          "many": "{count} restarts",
+          "one": "1 restart"
+        },
         "rules": "Rules",
         "silent": "The cluster does not answer. The page shows what was read before",
         "stale": "The page could not be read again: {reason}",

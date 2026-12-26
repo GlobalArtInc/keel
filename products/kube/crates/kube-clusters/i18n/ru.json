@@ -1219,10 +1219,15 @@
         },
         "conditions": "Условия",
         "container": {
+          "asks": "Просит",
           "code": "код {code}",
+          "cpu": "{count} m CPU",
           "ended": "Завершён",
           "lastEnd": "До этого завершался: {what}",
+          "lastEndTitle": "Прошлое завершение",
+          "memoryLimit": "Предел памяти",
           "running": "Работает",
+          "startsAgain": "Ждёт нового запуска",
           "waiting": "Ждёт"
         },
         "containers": "Контейнеры",
@@ -1241,6 +1246,11 @@
         "ports": "Порты",
         "readOnly": "Текст только для чтения. {reason}",
         "ready": "Готов",
+        "readyOf": "Готовы {ready} из {total}",
+        "restarts": {
+          "many": "Перезапусков: {count}",
+          "one": "1 перезапуск"
+        },
         "rules": "Правила",
         "silent": "Кластер не отвечает. Показано прочитанное раньше",
         "stale": "Не удалось перечитать страницу: {reason}",

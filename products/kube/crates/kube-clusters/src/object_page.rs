@@ -19,7 +19,8 @@ use crate::node_facts;
 use crate::object_actions::{DELETE, DELETED};
 use crate::object_facts::{
     self, CONFIG_MAP, ConditionView, ContainerView, FactView, Facts, INGRESS, KeyView, LabelView,
-    ManagedView, NODE, Opening, POD, PortView, RuleView, SERVICE, StatusView, TlsView,
+    ManagedView, NODE, Opening, POD, PortView, ReadinessView, RuleView, SERVICE, StatusView,
+    TlsView,
 };
 use crate::object_list::READ;
 use crate::object_place::{
@@ -73,6 +74,8 @@ struct Shown {
     created_at: Option<DateTime<Utc>>,
     refusal: Option<RefusalView>,
     status: Option<StatusView>,
+    restarts: Option<i32>,
+    readiness: Option<ReadinessView>,
     managed: Option<ManagedView>,
     owner: Option<OwnerView>,
     facts: Vec<FactView>,
@@ -85,6 +88,7 @@ struct Shown {
     conditions: Vec<ConditionView>,
     labels: Vec<LabelView>,
     events: Vec<EventView>,
+    events_total: usize,
     denied: Vec<Part>,
     unread: Vec<Part>,
     left_out: Vec<Part>,
@@ -488,6 +492,8 @@ impl Shown {
             created_at: None,
             refusal: None,
             status: None,
+            restarts: None,
+            readiness: None,
             managed: None,
             owner: None,
             facts: Vec::new(),
@@ -500,6 +506,7 @@ impl Shown {
             conditions: Vec::new(),
             labels: Vec::new(),
             events: Vec::new(),
+            events_total: 0,
             denied: Vec::new(),
             unread: Vec::new(),
             left_out: Vec::new(),
@@ -518,6 +525,7 @@ impl Shown {
         let Read { object, pod, .. } = read;
         let Facts {
             facts,
+            readiness,
             containers,
             ports,
             keys,
@@ -540,6 +548,8 @@ impl Shown {
             id: row.map_or_else(|| address.to_string(), |row| row.to_string()),
             kind: label(object.kind().kind()),
             created_at: object_facts::moment(object.value(), "/metadata/creationTimestamp"),
+            restarts: pod.as_ref().map(|pod| pod.restarts),
+            readiness,
             facts,
             containers,
             ports,
@@ -584,11 +594,16 @@ impl Shown {
             self.actions.delete.close(withheld(gate.row()));
         }
         match status {
-            Ok(status) => self.status = status,
+            Ok(Some((status, restarts))) => {
+                self.status = Some(status);
+                self.restarts = restarts.or(self.restarts);
+            }
+            Ok(None) => {}
             Err(error) => self.miss(Part::Status, &error),
         }
         match events {
             Ok(Ok(events)) => {
+                self.events_total = events.len();
                 self.events = events.iter().take(EVENTS_CAP).map(EventView::of).collect();
             }
             Ok(Err(error)) => self.miss(Part::Events, &error),
@@ -630,6 +645,10 @@ impl Shown {
             "kube.object.fact.pods_ready",
             format!("{ready} / {}", pods.len()),
         ));
+        self.readiness = Some(ReadinessView {
+            ready,
+            total: pods.len(),
+        });
         if left_out > 0 {
             let fact = FactView::new(PODS_LEFT_OUT, left_out.to_string());
             self.facts.push(fact);
@@ -702,12 +721,12 @@ async fn status(
     pod: Option<&Pod>,
     now: DateTime<Utc>,
     until: Instant,
-) -> Result<Option<StatusView>, Error> {
+) -> Result<Option<(StatusView, Option<i32>)>, Error> {
     let Some(pod) = pod else {
         return Ok(None);
     };
     let table = within(until, client.table_of(object)).await?;
-    Ok(printed(&table).map(|(status, told)| StatusView::of(status, told, pod, object, now)))
+    Ok(printed(&table).map(|told| (StatusView::of(&told, pod, object, now), told.restarts)))
 }
 
 async fn pods(

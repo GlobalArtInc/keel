@@ -471,8 +471,18 @@ write it.
 still a page: the name, the cluster and `refusal`, the rest empty. The object is read first, then
 its events, its manager (section 7), the pods of a `Service` and the owner of a pod, at once and
 within the same 15 seconds. The state of a pod is asked for as a table of one row and read by the
-rule of the list, so the two never differ; the page adds the reason, such as no room on the nodes. A
-part that is refused is named in `denied`, one that failed in `unread`, and neither hides the rest.
+rule of the list, so the two never differ; the page adds the reason, such as no room on the nodes,
+and `code`, the word the cluster printed. `restarts` comes from the same row, or from the containers
+when the row does not say. The state of a container and the way it ended before go through the same
+rule: `word` is a key of the dictionary, in the words of the list of pods, but a container in
+`CrashLoopBackOff` "waits to start again"; `reason` keeps the word of Kubernetes. A container that
+runs without passing its check is not ready, but not one that runs before the others. What a
+container asks for and its memory limit are numbers: cores and bytes, empty when they are not set.
+`readiness` counts the ready containers of a pod without those that run before the others, or the
+ready pods of a `Service`. `events` holds the newest 50 and `eventsTotal` how many there are. The
+service account of a pod is a link in the namespace of the pod.
+
+A part that is refused is named in `denied`, one that failed in `unread`, and neither hides the rest.
 A `ConfigMap` shows its keys with their sizes and never a value; an `Ingress` names the Secret of
 its certificate and does not read it. The events of a static pod carry the
 `kubernetes.io/config.mirror` mark in the place of the `uid`. The owner opens the page of the
