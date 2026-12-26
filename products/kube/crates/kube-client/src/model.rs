@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use crate::address::{Name, ObjectKind, ObjectName, Resource, group_of};
+use crate::catalog::{self, KINDS};
 use crate::history::NUMBER;
 use crate::objects::Object;
 use crate::ownership::{self, Owner};
@@ -726,6 +727,18 @@ struct Series {
     last_observed_time: Option<DateTime<Utc>>,
 }
 
+impl Involved {
+    fn has_keys_in_messages(&self) -> bool {
+        let version = self.api_version.as_deref().unwrap_or_default();
+        if !version.is_empty() {
+            return catalog::has_keys_in_messages(group_of(version));
+        }
+        KINDS.iter().any(|entry| {
+            catalog::has_keys_in_messages(entry.group) && self.kind.as_deref() == Some(entry.kind)
+        })
+    }
+}
+
 impl RawEvent {
     pub(crate) fn is_about(&self, kind: &ObjectKind, name: &ObjectName, uid: Option<&str>) -> bool {
         let about = &self.involved_object;
@@ -749,6 +762,9 @@ impl From<RawEvent> for Event {
             .first_timestamp
             .or(raw.event_time)
             .or(raw.metadata.creation_timestamp);
+        let text = raw
+            .message
+            .filter(|_| !raw.involved_object.has_keys_in_messages());
         Self {
             kind: raw.involved_object.kind.unwrap_or_default(),
             name: raw.involved_object.name.unwrap_or_default(),
@@ -758,7 +774,7 @@ impl From<RawEvent> for Event {
                 .filter(|namespace| !namespace.is_empty()),
             warning: raw.r#type.as_deref() == Some("Warning"),
             reason: raw.reason.unwrap_or_default(),
-            text: raw.message.unwrap_or_default(),
+            text: text.unwrap_or_default(),
             count: count(repeats.or(raw.count)).max(1),
             first_at: first,
             last_at: seen.or(raw.last_timestamp).or(first),

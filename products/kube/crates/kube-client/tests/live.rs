@@ -1,17 +1,17 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::env;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use futures::StreamExt;
 use keel_kube_client::account::{self, CustomKind};
-use keel_kube_client::catalog::{Change, Entry, KINDS};
+use keel_kube_client::catalog::{self, Change, Entry, KINDS};
 use keel_kube_client::ownership::{self, Tool};
 use keel_kube_client::status::{self, Status};
 use keel_kube_client::yaml;
 use keel_kube_client::{
     Access, Authority, Client, Credential, Discovery, Error, FIELD_MANAGER, Kind, LogQuery, Name,
-    Namespace, Object, Scope, SecretText, Server, Subject, owners,
+    Namespace, Object, ObjectKind, Scope, SecretText, Server, Subject, TableQuery, owners,
 };
 use serde_json::{Value, json};
 use tokio::time::sleep;
@@ -22,10 +22,21 @@ const NOTE: &str = "example.com/note";
 const SEE: [&str; 3] = ["get", "list", "watch"];
 const CHANGE: [&str; 4] = ["create", "delete", "patch", "update"];
 const WRITE: [&str; 3] = ["create", "patch", "update"];
-const ABSENT: [&str; 4] = [
+const COLUMNS: &str = include_str!("columns.txt");
+const DEVICES: &str = "resource.k8s.io";
+const FIRST_VERSION: &str = "1.31.";
+const YOUNG: [&str; 2] = [
+    "mutating_admission_policy",
+    "mutating_admission_policy_binding",
+];
+const ABSENT: [&str; 8] = [
+    "autoscaling.k8s.io",
     "gateway.networking.k8s.io",
     "helm.toolkit.fluxcd.io",
+    "image.toolkit.fluxcd.io",
+    "keda.sh",
     "kustomize.toolkit.fluxcd.io",
+    "notification.toolkit.fluxcd.io",
     "source.toolkit.fluxcd.io",
 ];
 const NEVER: [(&str, &str, &str); 5] = [
@@ -129,10 +140,20 @@ async fn known(client: &Client) {
             .iter()
             .find(|served| served.group == group && served.plural == plural)
     };
-    let mut absent = BTreeSet::new();
+    let is_first = client
+        .version()
+        .await
+        .unwrap()
+        .text
+        .starts_with(FIRST_VERSION);
+    let is_absent = |entry: &Entry| {
+        ABSENT.contains(&entry.group)
+            || (is_first && (entry.group == DEVICES || YOUNG.contains(&entry.id)))
+    };
     for entry in KINDS.iter().filter(|entry| !entry.group.is_empty()) {
-        let Some(served) = served(entry.group, entry.plural) else {
-            absent.insert(entry.group);
+        let served = served(entry.group, entry.plural);
+        assert_eq!(served.is_none(), is_absent(entry), "{entry:?}");
+        let Some(served) = served else {
             continue;
         };
         assert_eq!(served.kind, entry.kind);
@@ -140,12 +161,42 @@ async fn known(client: &Client) {
         let newest = entry.versions[0];
         assert!(served.versions.iter().any(|version| version == newest));
     }
-    assert_eq!(absent, BTreeSet::from(ABSENT));
+    drawn(client, is_absent).await;
     let backup = served("example.com", "backups").unwrap();
     assert_eq!((backup.kind.as_str(), backup.namespaced), ("Backup", true));
     assert_eq!(backup.versions, ["v1"]);
     let custom = CustomKind::new("example.com", "backups").unwrap();
     assert_eq!(account::custom(&found).kinds, [custom]);
+}
+
+async fn drawn(client: &Client, is_absent: impl Fn(&Entry) -> bool) {
+    let mut wanted: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for line in COLUMNS.lines() {
+        let (id, column) = line.split_once(": ").unwrap();
+        wanted.entry(id).or_default().push(column);
+    }
+    for (id, columns) in wanted {
+        let entry = catalog::by_id(id).unwrap();
+        if is_absent(entry) {
+            continue;
+        }
+        let kind = ObjectKind::new(
+            entry.group,
+            entry.versions[0],
+            entry.plural,
+            entry.kind,
+            entry.namespaced,
+        );
+        let query = TableQuery {
+            rows: 1,
+            labels: &[],
+        };
+        let table = client.table(&kind, &Scope::All, query).await.unwrap();
+        for column in columns {
+            let is_sent = table.columns.iter().any(|sent| sent.name == column);
+            assert!(is_sent, "{id} has no {column}: {:?}", table.columns);
+        }
+    }
 }
 
 async fn settled(client: &Client) {

@@ -15,6 +15,8 @@ const HELM_RELEASES: Resource = Resource::new("helm.toolkit.fluxcd.io", "v2", "h
 const APPLICATIONS: Resource = Resource::new("argoproj.io", "v1alpha1", "applications");
 const FLUX_SOURCES: &str = "source.toolkit.fluxcd.io";
 const ARGO_NAMESPACE: &str = "argocd";
+const HOST_CAP: usize = 253;
+const PORT_CAP: usize = 5;
 const SCHEMES: [&str; 5] = ["https", "http", "ssh", "git", "oci"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -200,7 +202,7 @@ impl Client {
             .map(|conditions| holds(Some(conditions), "Ready"));
         let history = status.history.unwrap_or_default();
         Ok(Source {
-            address: url.as_deref().and_then(address),
+            address: url.as_deref().and_then(shown_address),
             path: spec.path.or(chart),
             reference: version.or_else(|| reference?.text()),
             revision: status
@@ -284,7 +286,7 @@ impl From<Application> for Source {
             };
         };
         Self {
-            address: source.repository.as_deref().and_then(address),
+            address: source.repository.as_deref().and_then(shown_address),
             path: source.path.or(source.chart),
             reference: source.target_revision,
             revision,
@@ -295,7 +297,7 @@ impl From<Application> for Source {
     }
 }
 
-fn address(text: &str) -> Option<String> {
+pub fn shown_address(text: &str) -> Option<String> {
     let text = text.trim();
     let (text, tail) = text.split_at(text.find(['?', '#']).unwrap_or(text.len()));
     if tail.contains('@') {
@@ -323,7 +325,17 @@ fn address(text: &str) -> Option<String> {
         }
         None => ("oci", host, path.to_owned()),
     };
-    (!host.is_empty()).then(|| format!("{scheme}://{host}{path}"))
+    is_host(host).then(|| format!("{scheme}://{host}{path}"))
+}
+
+fn is_host(text: &str) -> bool {
+    let (host, port) = match text.rsplit_once(':') {
+        Some((host, port)) if !text.ends_with(']') => (host, port),
+        _ => (text, ""),
+    };
+    let is_literal = host.starts_with('[') && host.ends_with(']');
+    let is_port = port.len() <= PORT_CAP && port.bytes().all(|sign| sign.is_ascii_digit());
+    !host.is_empty() && host.len() <= HOST_CAP && is_port && (is_literal || !host.contains(':'))
 }
 
 fn interval(text: &str) -> Option<Duration> {
@@ -389,11 +401,17 @@ mod tests {
             ("x@javascript:alert(1)", Some("ssh://javascript/alert(1)")),
             ("https://robot:hun/ter2@git.example.com/a", None),
             ("https://robot:hunter2@", None),
+            ("https://robot:hunter2", None),
+            ("https://robot:hunter2]", None),
+            (
+                "https://[2001:db8::1]:8443/a",
+                Some("https://[2001:db8::1]:8443/a"),
+            ),
             ("javascript://git.example.com/%0aalert(1)", None),
             ("https://git.example.com/a b", None),
             ("", None),
         ] {
-            assert_eq!(address(text).as_deref(), expected, "{text}");
+            assert_eq!(shown_address(text).as_deref(), expected, "{text}");
         }
     }
 

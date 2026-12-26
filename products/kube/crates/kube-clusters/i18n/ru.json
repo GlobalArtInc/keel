@@ -1,5 +1,54 @@
 {
   "kube": {
+    "admission_policy": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "kind": "Вид",
+        "paramKind": "Вид параметров",
+        "policy": "Политика"
+      },
+      "empty": "Показывать нечего",
+      "kind": {
+        "MutatingAdmissionPolicy": "MutatingAdmissionPolicy",
+        "MutatingAdmissionPolicyBinding": "MutatingAdmissionPolicyBinding",
+        "ValidatingAdmissionPolicy": "ValidatingAdmissionPolicy",
+        "ValidatingAdmissionPolicyBinding": "ValidatingAdmissionPolicyBinding"
+      },
+      "list": {
+        "title": "Admission Policies"
+      }
+    },
+    "autoscaler": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "max": "Максимум",
+        "min": "Минимум",
+        "namespace": "Пространство имён",
+        "reference": "Чем управляет",
+        "replicas": "Поды",
+        "targets": "Метрики"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Horizontal Pod Autoscalers"
+      }
+    },
+    "backend_tls_policy": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "namespace": "Пространство имён"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Backend TLS Policies"
+      }
+    },
     "cluster": {
       "access": "Права",
       "access.full": "Всё",
@@ -312,6 +361,27 @@
       "way.account": "Сервисная учётная запись",
       "way.kubeconfig": "Файл kubeconfig"
     },
+    "cluster_role": {
+      "action": {
+        "open": "Открыть"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Роли кластера"
+      }
+    },
+    "cluster_role_binding": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "role": "Роль"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Привязки ролей кластера"
+      }
+    },
     "config_map": {
       "action": {
         "delete": "Удалить",
@@ -324,6 +394,60 @@
       "empty": "Показывать нечего",
       "list": {
         "title": "Config Maps"
+      }
+    },
+    "cron_job": {
+      "column": {
+        "changedAt": "Изменён",
+        "image": "Образ",
+        "manager": "Управляет",
+        "namespace": "Пространство имён",
+        "status": "Готовность"
+      },
+      "empty": "Cron Jobs пока нет",
+      "list": {
+        "title": "Cron Jobs"
+      },
+      "manager": {
+        "argo": "Argo CD",
+        "flux": "Flux"
+      },
+      "status": {
+        "failed": "Сбой",
+        "progress": "Обновляется",
+        "ready": "Готово",
+        "stopped": "Выключено",
+        "unknown": "Неизвестно"
+      }
+    },
+    "daemon_set": {
+      "action": {
+        "restart": "Перезапустить"
+      },
+      "column": {
+        "changedAt": "Изменён",
+        "image": "Образ",
+        "manager": "Управляет",
+        "namespace": "Пространство имён",
+        "status": "Готовность"
+      },
+      "confirm": {
+        "restart": "Поды заменятся новыми в том порядке, который задан у нагрузки."
+      },
+      "empty": "Daemon Sets пока нет",
+      "list": {
+        "title": "Daemon Sets"
+      },
+      "manager": {
+        "argo": "Argo CD",
+        "flux": "Flux"
+      },
+      "status": {
+        "failed": "Сбой",
+        "progress": "Обновляется",
+        "ready": "Готово",
+        "stopped": "Выключено",
+        "unknown": "Неизвестно"
       }
     },
     "deployment": {
@@ -357,6 +481,30 @@
         "unknown": "Неизвестно"
       }
     },
+    "device_class": {
+      "action": {
+        "open": "Открыть"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Классы устройств"
+      }
+    },
+    "disruption_budget": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "allowed": "Можно остановить",
+        "maxUnavailable": "Максимум недоступных",
+        "minAvailable": "Минимум доступных",
+        "namespace": "Пространство имён"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Pod Disruption Budgets"
+      }
+    },
     "edit": {
       "done": "Готово",
       "leaveConfirm": "Не сохранять",
@@ -366,6 +514,145 @@
       "removeOld": "Уберите прежний доступ",
       "saved": "Сохранено. Завершите изменение в кластере",
       "scopeNamed": "В выбранных пространствах имён"
+    },
+    "endpoint": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "addressType": "Тип адреса",
+        "endpoints": "Адреса",
+        "namespace": "Пространство имён",
+        "ports": "Порты"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Endpoint Slices"
+      }
+    },
+    "endpoints": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "endpoints": "Адреса",
+        "namespace": "Пространство имён"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Endpoints"
+      }
+    },
+    "flux_source": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "kind": "Вид",
+        "message": "Состояние",
+        "namespace": "Пространство имён",
+        "ready": "Готово",
+        "url": "Адрес"
+      },
+      "empty": "Показывать нечего",
+      "kind": {
+        "Bucket": "Bucket",
+        "GitRepository": "GitRepository",
+        "HelmChart": "HelmChart",
+        "HelmRepository": "HelmRepository",
+        "OCIRepository": "OCIRepository"
+      },
+      "list": {
+        "title": "Источники"
+      }
+    },
+    "gateway": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "address": "Адрес",
+        "class": "Класс",
+        "namespace": "Пространство имён",
+        "programmed": "Настроен"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Gateways"
+      }
+    },
+    "gateway_class": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "accepted": "Принят",
+        "controller": "Контроллер"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Gateway Classes"
+      }
+    },
+    "grpc_route": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "hostnames": "Доменные имена",
+        "namespace": "Пространство имён"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "gRPC Routes"
+      }
+    },
+    "helm_release": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "message": "Состояние",
+        "namespace": "Пространство имён",
+        "ready": "Готово"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Helm Releases"
+      }
+    },
+    "http_route": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "hostnames": "Доменные имена",
+        "namespace": "Пространство имён"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "HTTP Routes"
+      }
+    },
+    "image_automation": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "kind": "Вид",
+        "message": "Состояние",
+        "namespace": "Пространство имён",
+        "ready": "Готово"
+      },
+      "empty": "Показывать нечего",
+      "kind": {
+        "ImagePolicy": "ImagePolicy",
+        "ImageRepository": "ImageRepository",
+        "ImageUpdateAutomation": "ImageUpdateAutomation"
+      },
+      "list": {
+        "title": "Обновление образов"
+      }
     },
     "ingress": {
       "action": {
@@ -384,18 +671,155 @@
         "title": "Ingresses"
       }
     },
+    "ingress_class": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "controller": "Контроллер"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Ingress Classes"
+      }
+    },
+    "job": {
+      "column": {
+        "changedAt": "Изменён",
+        "image": "Образ",
+        "manager": "Управляет",
+        "namespace": "Пространство имён",
+        "status": "Готовность"
+      },
+      "empty": "Jobs пока нет",
+      "list": {
+        "title": "Jobs"
+      },
+      "manager": {
+        "argo": "Argo CD",
+        "flux": "Flux"
+      },
+      "status": {
+        "failed": "Сбой",
+        "progress": "Обновляется",
+        "ready": "Готово",
+        "stopped": "Выключено",
+        "unknown": "Неизвестно"
+      }
+    },
+    "kustomization": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "message": "Состояние",
+        "namespace": "Пространство имён",
+        "ready": "Готово"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Kustomizations"
+      }
+    },
+    "lease": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "holder": "Владелец",
+        "namespace": "Пространство имён"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Leases"
+      }
+    },
+    "limit_range": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "namespace": "Пространство имён"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Limit Ranges"
+      }
+    },
+    "listener_set": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "namespace": "Пространство имён"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Listener Sets"
+      }
+    },
     "menu": {
+      "access": "Доступ",
       "all_clusters": "Все кластеры",
       "all_workloads": "Все нагрузки",
+      "autoscaling": "Автомасштабирование",
       "cluster": "Кластер",
       "config": "Настройки",
       "connect_cluster": "Подключить кластер",
+      "devices": "Ресурсы устройств",
       "edit_cluster": "Изменить {name}",
+      "flux": "Flux",
+      "gateway": "Gateway API",
       "helm": "Helm",
       "network": "Сеть",
       "overview": "Обзор",
+      "storage": "Хранилище",
       "title": "Kubernetes",
       "workloads": "Нагрузки"
+    },
+    "mutating_webhook": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "webhooks": "Вебхуки"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Mutating Webhooks"
+      }
+    },
+    "network_policy": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "namespace": "Пространство имён",
+        "podSelector": "Отбор подов"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Сетевые политики"
+      }
+    },
+    "notification": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "kind": "Вид",
+        "namespace": "Пространство имён",
+        "ready": "Готово"
+      },
+      "empty": "Показывать нечего",
+      "kind": {
+        "Alert": "Alert",
+        "Provider": "Provider",
+        "Receiver": "Receiver"
+      },
+      "list": {
+        "title": "Уведомления"
+      }
     },
     "object": {
       "action": {
@@ -668,6 +1092,184 @@
         "unknown": "Неизвестно"
       }
     },
+    "priority_class": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "globalDefault": "По умолчанию",
+        "value": "Значение"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Классы приоритета"
+      }
+    },
+    "quota": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "limit": "Пределы",
+        "namespace": "Пространство имён",
+        "request": "Запросы"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Квоты ресурсов"
+      }
+    },
+    "reference_grant": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "namespace": "Пространство имён"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Reference Grants"
+      }
+    },
+    "replica_set": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "desired": "Нужно",
+        "namespace": "Пространство имён",
+        "ready": "Готово"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Replica Sets"
+      }
+    },
+    "replication_controller": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "desired": "Нужно",
+        "namespace": "Пространство имён",
+        "ready": "Готово"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Replication Controllers"
+      }
+    },
+    "resource_claim": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "namespace": "Пространство имён",
+        "state": "Состояние"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Resource Claims"
+      }
+    },
+    "resource_claim_template": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "namespace": "Пространство имён"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Resource Claim Templates"
+      }
+    },
+    "resource_slice": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "driver": "Драйвер",
+        "node": "Узел",
+        "pool": "Пул"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Resource Slices"
+      }
+    },
+    "role": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "namespace": "Пространство имён"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Роли"
+      }
+    },
+    "role_binding": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "namespace": "Пространство имён",
+        "role": "Роль"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Привязки ролей"
+      }
+    },
+    "runtime_class": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "handler": "Обработчик"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Runtime Classes"
+      }
+    },
+    "scaled_job": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "active": "Активен",
+        "max": "Максимум",
+        "min": "Минимум",
+        "namespace": "Пространство имён",
+        "paused": "На паузе",
+        "ready": "Готово"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Scaled Jobs"
+      }
+    },
+    "scaled_object": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "active": "Активен",
+        "max": "Максимум",
+        "min": "Минимум",
+        "namespace": "Пространство имён",
+        "paused": "На паузе",
+        "ready": "Готово",
+        "target": "Чем управляет"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Scaled Objects"
+      }
+    },
     "service": {
       "action": {
         "delete": "Удалить",
@@ -693,6 +1295,179 @@
         "none": "Подов нет",
         "partial": "Готовы не все",
         "ready": "Готово"
+      }
+    },
+    "service_account": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "namespace": "Пространство имён"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Сервисные учётные записи"
+      }
+    },
+    "stateful_set": {
+      "action": {
+        "restart": "Перезапустить",
+        "scale": "Изменить число подов"
+      },
+      "column": {
+        "changedAt": "Изменён",
+        "image": "Образ",
+        "manager": "Управляет",
+        "namespace": "Пространство имён",
+        "status": "Готовность"
+      },
+      "confirm": {
+        "restart": "Поды заменятся новыми в том порядке, который задан у нагрузки."
+      },
+      "empty": "Stateful Sets пока нет",
+      "list": {
+        "title": "Stateful Sets"
+      },
+      "manager": {
+        "argo": "Argo CD",
+        "flux": "Flux"
+      },
+      "status": {
+        "failed": "Сбой",
+        "progress": "Обновляется",
+        "ready": "Готово",
+        "stopped": "Выключено",
+        "unknown": "Неизвестно"
+      }
+    },
+    "storage_class": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "bindingMode": "Когда выделяется",
+        "expansion": "Можно увеличить",
+        "provisioner": "Поставщик",
+        "reclaimPolicy": "После освобождения"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Классы хранения"
+      }
+    },
+    "tcp_route": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "namespace": "Пространство имён"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "TCP Routes"
+      }
+    },
+    "tls_route": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "namespace": "Пространство имён"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "TLS Routes"
+      }
+    },
+    "trigger_authentication": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "kind": "Вид",
+        "namespace": "Пространство имён"
+      },
+      "empty": "Показывать нечего",
+      "kind": {
+        "ClusterTriggerAuthentication": "ClusterTriggerAuthentication",
+        "TriggerAuthentication": "TriggerAuthentication"
+      },
+      "list": {
+        "title": "Trigger Authentications"
+      }
+    },
+    "udp_route": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "namespace": "Пространство имён"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "UDP Routes"
+      }
+    },
+    "validating_webhook": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "webhooks": "Вебхуки"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Validating Webhooks"
+      }
+    },
+    "vertical_autoscaler": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "cpu": "CPU",
+        "memory": "Память",
+        "mode": "Режим",
+        "namespace": "Пространство имён",
+        "provided": "Рекомендация"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Vertical Pod Autoscalers"
+      }
+    },
+    "volume": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "accessModes": "Режимы доступа",
+        "capacity": "Объём",
+        "claim": "Заявка",
+        "class": "Класс",
+        "reclaimPolicy": "После освобождения",
+        "status": "Состояние"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Persistent Volumes"
+      }
+    },
+    "volume_claim": {
+      "action": {
+        "open": "Открыть"
+      },
+      "column": {
+        "accessModes": "Режимы доступа",
+        "capacity": "Объём",
+        "class": "Класс",
+        "namespace": "Пространство имён",
+        "status": "Состояние",
+        "volume": "Том"
+      },
+      "empty": "Показывать нечего",
+      "list": {
+        "title": "Persistent Volume Claims"
       }
     },
     "workload": {

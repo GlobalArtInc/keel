@@ -18,6 +18,7 @@ const INGRESSES: &str = "kube.ingress.list";
 const NAMESPACES: &str = "kube.namespace.options";
 const PODS: &str = "kube.pod.list";
 const SERVICES: &str = "kube.service.list";
+const SOURCES: &str = "kube.flux_source.list";
 const PATH: &str = "/api/v1/configmaps";
 const PLACES: [&str; 4] = ["shop", "front", "back", "kube-system"];
 
@@ -326,6 +327,125 @@ async fn ingresses_show_their_own_columns_and_a_hostile_row_leads_nowhere() {
     );
     let found = list(&harness, INGRESSES, json!({ "search": "shop.example" })).await;
     assert_eq!(names(rows(&found)), ["web"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_section_of_several_kinds_names_the_kind_of_each_row_and_filters_by_it() {
+    let columns = ["Name", "URL", "Age", "Ready", "Status"];
+    let fake = Fake::start(move |seen| match seen.path.as_str() {
+        "/apis/source.toolkit.fluxcd.io/v1/gitrepositories" => {
+            let login = "https://robot:hunter2@git.example.com/apps.git";
+            let rows = [
+                row(
+                    "shop",
+                    "apps",
+                    json!(["apps", login, "3d", "True", "stored"]),
+                ),
+                row("shop", "infra", json!(["infra", null, "3d", "Unknown", ""])),
+            ];
+            table(&columns, &rows, "")
+        }
+        "/apis/source.toolkit.fluxcd.io/v1/helmrepositories" => {
+            let address = "https://charts.example.com";
+            let cells = json!(["charts", address, "3d", "False", "no such host"]);
+            table(&columns, &[row("shop", "charts", cells)], "")
+        }
+        _ => Answer::Json(404, json!({ "message": "not found" })),
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+
+    let page = list(&harness, SOURCES, json!({})).await;
+    let shown: Vec<Value> = rows(&page)
+        .iter()
+        .map(|row| {
+            let own = ["name", "kind", "url", "ready", "message"];
+            own.iter().map(|key| row[*key].clone()).collect()
+        })
+        .collect();
+    assert_eq!(
+        json!(shown),
+        json!([
+            [
+                "apps",
+                "GitRepository",
+                "https://git.example.com/apps.git",
+                true,
+                "stored"
+            ],
+            [
+                "charts",
+                "HelmRepository",
+                "https://charts.example.com",
+                false,
+                "no such host"
+            ],
+            ["infra", "GitRepository", null, null, null],
+        ])
+    );
+    assert_eq!(page["notes"], Value::Null, "the other kinds are absent");
+    let object = format!("{PRODUCTION}/helm_repository/shop/charts");
+    assert_eq!(rows(&page)[1]["object"], json!(object));
+    let filter = json!({ "filters": [{ "key": "kind", "value": "HelmRepository" }] });
+    let found = list(&harness, SOURCES, filter).await;
+    assert_eq!(names(rows(&found)), ["charts"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_address_of_a_provider_and_the_path_of_a_receiver_stay_out_of_the_list() {
+    let fake = Fake::start(|seen| {
+        let columns = ["Name", "Ready", "Status", "Address"];
+        let cells = |name: &str| json!([name, "True", "path: /hook/hunter2", "https://c/hunter2"]);
+        match seen.path.as_str() {
+            "/apis/notification.toolkit.fluxcd.io/v1/providers" => {
+                table(&columns, &[row("shop", "chat", cells("chat"))], "")
+            }
+            "/apis/notification.toolkit.fluxcd.io/v1/receivers" => {
+                table(&columns, &[row("shop", "git", cells("git"))], "")
+            }
+            _ => Answer::Json(404, json!({ "message": "not found" })),
+        }
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+
+    let page = list(&harness, "kube.notification.list", json!({})).await;
+    assert_eq!(names(rows(&page)), ["chat", "git"]);
+    assert_eq!(rows(&page)[1]["ready"], json!(true));
+    assert!(!page.to_string().contains("hunter2"), "{page}");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn chosen_namespaces_leave_the_classes_open_and_the_volumes_closed() {
+    let fake = Fake::start(|seen| match seen.path.as_str() {
+        "/apis/scheduling.k8s.io/v1/priorityclasses" => {
+            let rows = [row("", "urgent", json!(["urgent", 1000, false, "3d"]))];
+            table(&["Name", "Value", "Global-Default", "Age"], &rows, "")
+        }
+        _ => Answer::Json(404, json!({ "message": "not found" })),
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "[\"shop\"]").await;
+
+    let outside = ["title", "text"].map(|part| {
+        let key = format!("kube.object.refusal.outside.{part}");
+        words(&harness, &key, &json!({}))
+    });
+    for function in ["kube.volume.list", "kube.cluster_role_binding.list"] {
+        let closed = list(&harness, function, json!({})).await;
+        assert_eq!(closed["notes"], json!(outside), "{function}");
+    }
+    assert!(fake.seen().is_empty());
+    let classes = list(&harness, "kube.priority_class.list", json!({})).await;
+    let object = format!("{PRODUCTION}/priority_class//urgent");
+    let first = &rows(&classes)[0];
+    assert_eq!(
+        [&first["object"], &first["value"], &first["globalDefault"]],
+        [&json!(object), &json!(1000), &json!(false)]
+    );
     harness.finish().await;
 }
 

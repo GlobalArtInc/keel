@@ -102,7 +102,6 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(cluster_page::overview())
         .function(load::get())
         .function(workloads::list())
-        .function(workloads::deployments())
         .function(workloads::namespaces())
         .function(workload_page::get())
         .function(workload_actions::restart(&lanes))

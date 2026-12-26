@@ -180,6 +180,34 @@ async fn recent_events_come_newest_first_and_name_the_namespace_of_their_object(
 }
 
 #[tokio::test]
+async fn the_words_of_an_event_that_may_hold_a_key_are_left_out() {
+    let event = |kind: &str, version: Value| {
+        json!({
+            "metadata": { "name": "e" },
+            "involvedObject": { "apiVersion": version, "kind": kind, "name": "git" },
+            "reason": "Succeeded",
+            "message": "Receiver initialized for path: /hook/hunter2",
+        })
+    };
+    for (kind, version, expected) in [
+        ("Receiver", json!("notification.toolkit.fluxcd.io/v1"), ""),
+        ("Alert", json!("notification.toolkit.fluxcd.io/v1beta3"), ""),
+        ("Provider", Value::Null, ""),
+        (
+            "Receiver",
+            json!("example.com/v1"),
+            "Receiver initialized for path: /hook/hunter2",
+        ),
+    ] {
+        let events = json!([event(kind, version.clone())]);
+        let cluster = Cluster::start(move |_| list(&events));
+        let found = cluster.client().recent_events(&Scope::All).await.unwrap();
+        assert_eq!(found[0].reason, "Succeeded");
+        assert_eq!(found[0].text, expected, "{kind} {version}");
+    }
+}
+
+#[tokio::test]
 async fn pods_are_found_by_the_selector_and_never_by_guessing() {
     let message = format!("secret \"db\" not found\n{TOKEN}");
     let state =

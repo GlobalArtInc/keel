@@ -50,7 +50,9 @@ async fn nothing_of_a_cluster_is_answered_when_the_clusters_are_turned_off() {
     for expected in [
         "kube.cluster.rights",
         "kube.config_map.list",
+        "kube.cron_job.list",
         "kube.deployment.list",
+        "kube.flux_source.list",
         "kube.ingress.list",
         "kube.namespace.options",
         "kube.object.delete",
@@ -62,6 +64,7 @@ async fn nothing_of_a_cluster_is_answered_when_the_clusters_are_turned_off() {
         "kube.pod.list",
         "kube.pod.log",
         "kube.service.list",
+        "kube.stateful_set.list",
     ] {
         assert!(functions.iter().any(|name| name == expected), "{expected}");
     }

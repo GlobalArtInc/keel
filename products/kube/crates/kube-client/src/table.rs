@@ -48,6 +48,8 @@ pub enum Shape {
     Number,
     Flag,
     Text,
+    Words,
+    Address,
 }
 
 #[derive(Clone, Debug, PartialEq)]
