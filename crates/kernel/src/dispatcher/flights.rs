@@ -9,8 +9,11 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tracing::Instrument;
 
+pub(super) const PLACE_WAIT: Duration = Duration::from_secs(10);
+
 const AT_ONCE: usize = 128;
-const CUT_WAIT: Duration = Duration::from_secs(1);
+const GUESTS_AT_ONCE: usize = 32;
+const CUT_WAIT: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Errand {
@@ -22,8 +25,14 @@ pub(super) enum Errand {
 
 pub(super) struct Flights {
     board: watch::Sender<Board>,
-    slots: Arc<Semaphore>,
-    spares: Arc<Semaphore>,
+    writes: Arc<Semaphore>,
+    guests: Arc<Semaphore>,
+    reaches: Arc<Semaphore>,
+}
+
+pub(super) struct Place {
+    _taken: OwnedSemaphorePermit,
+    _guest: Option<OwnedSemaphorePermit>,
 }
 
 #[derive(Default)]
@@ -50,21 +59,47 @@ impl Flights {
     pub(super) fn new() -> Self {
         Self {
             board: watch::Sender::new(Board::default()),
-            slots: Arc::new(Semaphore::new(AT_ONCE)),
-            spares: Arc::new(Semaphore::new(AT_ONCE)),
+            writes: Arc::new(Semaphore::new(AT_ONCE)),
+            guests: Arc::new(Semaphore::new(GUESTS_AT_ONCE)),
+            reaches: Arc::new(Semaphore::new(AT_ONCE)),
         }
     }
 
-    pub(super) async fn slot(&self, errand: Errand) -> Option<OwnedSemaphorePermit> {
-        let slots = self.slots.clone();
-        match errand {
-            Errand::Outside => slots.acquire_owned().await.ok(),
-            Errand::Reach | Errand::Inside | Errand::Hooks => slots.try_acquire_owned().ok(),
-        }
+    pub(super) async fn write_place(&self, guest: bool, wait: Duration) -> Option<Place> {
+        let entered = async {
+            let guest = if guest {
+                Some(self.guests.clone().acquire_owned().await.ok()?)
+            } else {
+                None
+            };
+            let taken = self.writes.clone().acquire_owned().await.ok()?;
+            Some(Place {
+                _taken: taken,
+                _guest: guest,
+            })
+        };
+        timeout(wait, entered).await.ok().flatten()
     }
 
-    pub(super) fn spare(&self) -> Option<OwnedSemaphorePermit> {
-        self.spares.clone().try_acquire_owned().ok()
+    pub(super) fn free_write_place(&self, guest: bool) -> Option<Place> {
+        let guest = if guest {
+            Some(self.guests.clone().try_acquire_owned().ok()?)
+        } else {
+            None
+        };
+        let taken = self.writes.clone().try_acquire_owned().ok()?;
+        Some(Place {
+            _taken: taken,
+            _guest: guest,
+        })
+    }
+
+    pub(super) fn free_reach_place(&self) -> Option<Place> {
+        let taken = self.reaches.clone().try_acquire_owned().ok()?;
+        Some(Place {
+            _taken: taken,
+            _guest: None,
+        })
     }
 
     pub(super) fn spawn<F>(
@@ -119,14 +154,14 @@ impl Flights {
     }
 
     pub(super) async fn drain(&self, grace: Duration) {
-        let awaited = |errand: Errand| matches!(errand, Errand::Outside | Errand::Hooks);
-        if !self.landed(grace, awaited).await {
+        let awaited = |errand: Errand| errand != Errand::Inside;
+        if !self.landed(grace.saturating_sub(CUT_WAIT), awaited).await {
             self.cut(|errand| errand == Errand::Outside).await;
         }
     }
 
     pub(super) async fn close(&self, grace: Duration) {
-        self.landed(grace, |_| true).await;
+        self.landed(grace.saturating_sub(CUT_WAIT), |_| true).await;
         self.board.send_modify(|board| board.closed = true);
         self.cut(|_| true).await;
     }
@@ -178,6 +213,8 @@ impl Drop for Ticket {
 
 #[cfg(test)]
 mod tests {
+    use std::future::pending;
+
     use futures::poll;
     use tokio::sync::oneshot;
 
@@ -186,49 +223,58 @@ mod tests {
     const LONG: Duration = Duration::from_secs(60);
 
     #[tokio::test]
-    async fn a_call_from_outside_waits_for_a_free_slot_and_one_from_inside_never_does() {
+    async fn a_write_waits_for_a_free_place_no_longer_than_its_limit() {
         let flights = Flights::new();
         let mut taken = Vec::new();
         for _ in 0..AT_ONCE {
-            taken.push(flights.slot(Errand::Outside).await.expect("a slot"));
+            taken.push(flights.write_place(false, LONG).await.expect("a place"));
         }
-        assert!(flights.slot(Errand::Inside).await.is_none());
-        let mut waiting = Box::pin(flights.slot(Errand::Outside));
+        assert!(flights.free_write_place(false).is_none());
+        assert!(flights.write_place(false, Duration::ZERO).await.is_none());
+        let mut waiting = Box::pin(flights.write_place(false, LONG));
         assert!(poll!(&mut waiting).is_pending());
         taken.pop();
         assert!(waiting.await.is_some());
-        assert!(flights.slot(Errand::Inside).await.is_some());
     }
 
     #[tokio::test]
-    async fn a_drain_leaves_jobs_and_reads_to_the_stop_of_the_modules_and_a_close_ends_them() {
+    async fn guests_hold_no_more_than_their_part_of_the_places() {
         let flights = Flights::new();
-        let (_held, inside) = oneshot::channel::<()>();
-        let nested = flights
-            .spawn(Errand::Inside, "t.inside", "req-1", inside)
-            .expect("the board is open");
-        let (_open, question) = oneshot::channel::<()>();
-        let reach = flights
-            .spawn(Errand::Reach, "t.reach", "req-4", question)
-            .expect("the board is open");
-        let (finish, outside) = oneshot::channel::<()>();
-        let call = flights
-            .spawn(Errand::Outside, "t.outside", "req-2", outside)
-            .expect("the board is open");
+        let mut guests = Vec::new();
+        for _ in 0..GUESTS_AT_ONCE {
+            guests.push(flights.write_place(true, LONG).await.expect("a place"));
+        }
+        assert!(flights.free_write_place(true).is_none());
+        assert!(flights.write_place(true, Duration::ZERO).await.is_none());
+        assert!(flights.free_write_place(false).is_some());
+    }
+
+    #[tokio::test]
+    async fn a_drain_waits_for_everything_but_the_calls_of_jobs() {
+        let flights = Flights::new();
+        let _nested = flights.spawn(Errand::Inside, "t.inside", "req-1", pending::<()>());
+        let (answer, question) = oneshot::channel::<()>();
+        let _reach = flights.spawn(Errand::Reach, "t.reach", "req-2", question);
         let mut drain = Box::pin(flights.drain(LONG));
         assert!(poll!(&mut drain).is_pending());
-        finish.send(()).expect("the call waits");
+        answer.send(()).expect("the call waits");
         drain.await;
-        assert_eq!(call.await.expect("the call ends"), Ok(Ok(())));
-        assert!(!nested.is_finished() && !reach.is_finished());
+    }
+
+    #[tokio::test]
+    async fn a_drain_cuts_only_the_writes_from_outside_and_a_close_ends_the_rest() {
+        let flights = Flights::new();
+        let [inside, reach, outside] = [Errand::Inside, Errand::Reach, Errand::Outside]
+            .map(|errand| flights.spawn(errand, "t.held", "req-1", pending::<()>()))
+            .map(|flight| flight.expect("the board is open"));
+        flights.drain(Duration::ZERO).await;
+        assert_eq!(outside.await.expect("the task ends"), Err(Aborted));
+        assert!(!inside.is_finished() && !reach.is_finished());
 
         flights.close(Duration::ZERO).await;
-        assert_eq!(nested.await.expect("the task ends"), Err(Aborted));
+        assert_eq!(inside.await.expect("the task ends"), Err(Aborted));
         assert_eq!(reach.await.expect("the task ends"), Err(Aborted));
-        assert!(
-            flights
-                .spawn(Errand::Hooks, "t.late", "req-3", async {})
-                .is_none()
-        );
+        let late = flights.spawn(Errand::Hooks, "t.late", "req-2", async {});
+        assert!(late.is_none());
     }
 }

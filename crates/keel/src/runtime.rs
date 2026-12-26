@@ -308,14 +308,14 @@ impl Running {
         self.readiness.draining();
         let begun = Instant::now();
         let mut first: Option<Error> = None;
-        if let Err(error) = self.socket.stop().await {
+        let (socket, http) = tokio::join!(self.socket.stop(), self.http.stop());
+        if let Err(error) = socket {
             first.get_or_insert(error.into());
         }
-        let closing = Instant::now();
-        if let Err(error) = self.http.stop().await {
+        if let Err(error) = http {
             first.get_or_insert(error.into());
         }
-        let left = TLS_SHUTDOWN_GRACE.saturating_sub(closing.elapsed());
+        let left = TLS_SHUTDOWN_GRACE.saturating_sub(begun.elapsed());
         self.dispatcher.drain(left).await;
         if let Err(error) = self.kernel.stop().await {
             first.get_or_insert(error.into());

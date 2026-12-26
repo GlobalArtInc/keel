@@ -39,7 +39,6 @@ use keel_types::{
 };
 use sea_orm::{DatabaseConnection, TransactionTrait};
 use serde_json::{Map, Value};
-use tokio::sync::OwnedSemaphorePermit;
 
 use crate::clock::{Clock, SystemClock};
 use crate::registry::{Function, Registry};
@@ -63,12 +62,12 @@ pub use task::BATCH_LOG_PREFIX;
 pub(crate) use unit::Unit;
 pub use validate::{FILE_ENCODING_KEY, FILE_TOO_LARGE_KEY, FILE_TYPE_KEY, NUL_KEY, SchemaError};
 
-use flights::{Errand, Flights};
+use flights::{Errand, Flights, PLACE_WAIT, Place};
 pub(crate) use strip::Plan;
 pub(crate) use validate::{ParamsValidator, file_encoding, file_too_large, file_type};
 
 pub const GROUP_READ_KEY: &str = "keel.error.group_read";
-const STOPPING_KEY: &str = "keel.error.unavailable";
+const UNAVAILABLE_KEY: &str = "keel.error.unavailable";
 
 pub const HOOK_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -469,10 +468,14 @@ impl Dispatcher {
             .request_id
             .take()
             .unwrap_or_else(generate_request_id);
-        let Some((errand, slot)) = self.inner.apart(func, &principal, &options).await else {
-            return self
-                .conduct(principal, func, params, request_id, options)
-                .await;
+        let (errand, place) = match self.inner.apart(func, &principal, &options).await {
+            Ok(Some(apart)) => apart,
+            Ok(None) => {
+                return self
+                    .conduct(principal, func, params, request_id, options)
+                    .await;
+            }
+            Err(error) => return error_reply(error, &request_id),
         };
         let dispatcher = self.clone();
         let function = func.to_owned();
@@ -481,18 +484,18 @@ impl Dispatcher {
             let reply = dispatcher
                 .conduct(principal, &function, params, id, options)
                 .await;
-            drop(slot);
+            drop(place);
             reply
         };
         let Some(flight) = self.inner.flights.spawn(errand, func, &request_id, work) else {
-            return error_reply(KeelError::unavailable(STOPPING_KEY), &request_id);
+            return error_reply(KeelError::unavailable(UNAVAILABLE_KEY), &request_id);
         };
         match flight.await {
             Ok(Ok(reply)) => reply,
-            Ok(Err(Aborted)) => error_reply(KeelError::unavailable(STOPPING_KEY), &request_id),
+            Ok(Err(Aborted)) => error_reply(KeelError::unavailable(UNAVAILABLE_KEY), &request_id),
             Err(error) => match error.try_into_panic() {
                 Ok(panic) => std::panic::resume_unwind(panic),
-                Err(_) => error_reply(KeelError::unavailable(STOPPING_KEY), &request_id),
+                Err(_) => error_reply(KeelError::unavailable(UNAVAILABLE_KEY), &request_id),
             },
         }
     }
@@ -624,29 +627,41 @@ impl Inner {
         func: &str,
         principal: &Principal,
         options: &CallOptions,
-    ) -> Option<(Errand, OwnedSemaphorePermit)> {
-        if options.task.is_some() {
-            return None;
-        }
-        let def = self.resolve(func)?.function.def();
-        let modes = (def.mode(), natural_mode(def.kind()));
-        let entered = |outside: Errand| {
-            if principal.via == Via::Internal {
-                Errand::Inside
-            } else {
-                outside
-            }
+    ) -> Result<Option<(Errand, Option<Place>)>, KeelError> {
+        let Some(target) = self.resolve(func) else {
+            return Ok(None);
         };
-        match modes {
-            (Mode::Write, _) => {
-                let errand = entered(Errand::Outside);
-                Some((errand, self.flights.slot(errand).await?))
-            }
-            (Mode::Read, Mode::Write) if principal.level != Level::Guest => {
-                Some((entered(Errand::Reach), self.flights.spare()?))
-            }
-            (Mode::Read, _) => None,
+        if options.task.is_some() {
+            return Ok(None);
         }
+        let def = target.function.def();
+        let guest = principal.level == Level::Guest;
+        let inside = principal.via == Via::Internal;
+        Ok(match (def.mode(), natural_mode(def.kind())) {
+            (Mode::Write, _) if inside => {
+                Some((Errand::Inside, self.flights.free_write_place(guest)))
+            }
+            (Mode::Write, _) => {
+                let Some(place) = self.flights.write_place(guest, PLACE_WAIT).await else {
+                    tracing::warn!(
+                        function = func,
+                        guest,
+                        "no place for the write became free in time; it is refused"
+                    );
+                    return Err(KeelError::unavailable(UNAVAILABLE_KEY));
+                };
+                Some((Errand::Outside, Some(place)))
+            }
+            (Mode::Read, Mode::Write) if guest => None,
+            (Mode::Read, Mode::Write) if inside => {
+                Some((Errand::Inside, self.flights.free_reach_place()))
+            }
+            (Mode::Read, Mode::Write) => self
+                .flights
+                .free_reach_place()
+                .map(|place| (Errand::Reach, Some(place))),
+            (Mode::Read, Mode::Read) => None,
+        })
     }
 
     fn spawn_after_commit(

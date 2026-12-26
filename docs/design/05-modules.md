@@ -863,7 +863,9 @@ function attribute ([06-host.md](06-host.md)).
   enabled; the `__Host-` prefix is why the installation listens on TLS only from its first start
   ([09-operations.md](09-operations.md)).
 - `auth.login` is a function of level `guest`, so rate limiting, audit and hooks apply to it
-  like to any other function. Passwords are argon2id PHC strings in `auth_password`; an unknown
+  like to any other function. A login goes on when its client closes the connection
+  ([02-functions.md](02-functions.md)): it still ends the session the request came with, and the
+  cookie of the new one reaches nobody. Passwords are argon2id PHC strings in `auth_password`; an unknown
   login and a wrong password are one answer, `auth.error.credentials`, after the same argon2
   work, since a login without a row is verified against a decoy hash. `LoginMethod` in
   `auth::api` is the module's own extension point of `auth.login` alone, `local` being the
@@ -892,7 +894,8 @@ function attribute ([06-host.md](06-host.md)).
   clears the pairs of a login. A wrong current password or second-factor code given to change one's
   own password, address or second factor is counted by the same policy per login with no address, so
   a stolen session cannot try them without end and the sign-in form stays open; attempts under way
-  count with the failures, so sending many at once gains nothing, and time or `auth.unlock` clears
+  count with the failures until they end, also when their client has closed its connection, so sending
+  many at once gains nothing, and time or `auth.unlock` clears
   that count, a right answer does not. The rate limit gives every guest call
   from one address, an IPv6 one counted by its `/64`, `auth.rate.guest_per_minute` tokens a minute,
   `429` beyond; it counts `auth.provider.*`, `auth.passkey.challenge`, `auth.passkey.verify`,

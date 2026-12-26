@@ -7,7 +7,7 @@ use futures::future::join_all;
 use futures::{FutureExt, poll};
 use keel_sdk::Registrar;
 use keel_sdk::prelude::*;
-use keel_sdk::system::{AuditEvent, AuditSink};
+use keel_sdk::system::{AuditEvent, AuditSink, Caller, CallerOptions};
 use keel_testkit::{Harness, Reply, Who};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, Statement, TransactionTrait};
 use tokio::sync::Semaphore;
@@ -17,6 +17,8 @@ const RUSH: &str = "parcel.rush";
 const TRACK: &str = "parcel.track";
 const CARRY: &str = "parcel.carry";
 const BREAK: &str = "parcel.break";
+const FORWARD: &str = "parcel.forward";
+const DOOR: &str = "door";
 const PATIENCE: Duration = Duration::from_secs(15);
 const LIMIT: Duration = Duration::from_secs(5);
 const LONG: Duration = Duration::from_secs(60);
@@ -102,6 +104,19 @@ impl AuditSink for Trail {
     }
 }
 
+struct Door;
+
+#[async_trait]
+impl Guard for Door {
+    async fn check(&self, _function: &str, call: &Call<Value>) -> Result<()> {
+        if call.params()["label"] == DOOR {
+            let _inside = Inside::enter(DOOR);
+            pass(DOOR).await;
+        }
+        Ok(())
+    }
+}
+
 async fn send(call: Call<Parcel>) -> Result<Nothing> {
     let label = call.params().label.clone();
     let _inside = Inside::enter(&label);
@@ -128,6 +143,20 @@ async fn carry(call: Call<Parcel>) -> Result<Nothing> {
     Ok(Nothing {})
 }
 
+async fn forward(call: Call<Parcel>) -> Result<Nothing> {
+    let params = json!({ "label": call.params().label });
+    let caller = call.require::<dyn Caller>()?;
+    caller
+        .call(
+            call.principal().clone(),
+            SEND,
+            params,
+            CallerOptions::default(),
+        )
+        .await?;
+    Ok(Nothing {})
+}
+
 static PARCEL: ModuleDef = ModuleDef {
     id: "parcel",
     version: "0.1.0",
@@ -139,6 +168,7 @@ static PARCEL: ModuleDef = ModuleDef {
 
 fn init(r: &mut Registrar) -> Result<()> {
     r.provide::<dyn AuditSink>(Arc::new(Trail))
+        .guard(Arc::new(Door))
         .function(
             function::<Parcel, Nothing>(SEND)
                 .kind(Kind::Action)
@@ -168,6 +198,13 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .level(Level::Guest)
                 .unowned()
                 .handler(carry),
+        )
+        .function(
+            function::<Parcel, Nothing>(FORWARD)
+                .kind(Kind::Get)
+                .level(Level::User)
+                .unowned()
+                .handler(forward),
         )
         .function(
             function::<Parcel, Nothing>(BREAK)
@@ -338,6 +375,27 @@ async fn without_a_free_place_an_action_of_mode_read_runs_in_its_request_and_a_w
     };
     let (replies, ()) = tokio::join!(crowd, beside);
     assert!(replies.iter().all(|reply| reply.data().is_some()));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_write_through_the_caller_outlives_its_dropped_parent_without_a_free_place() {
+    let harness = boot().await;
+    let gates = [gate(DOOR), gate("inner")];
+    let crowd = join_all((0..PLACES).map(|_| call(&harness, BREAK, DOOR)));
+    let beside = async {
+        until("every place is taken", async || entered(DOOR) == PLACES).await;
+        dropped_when(call(&harness, FORWARD, "inner"), until_entered("inner")).await;
+        gates[1].add_permits(1);
+        until("the write finishes", async || {
+            seen("inner", |seen| seen.delivered) == 1
+        })
+        .await;
+        gates[0].add_permits(1);
+    };
+    tokio::join!(crowd, beside);
+    assert_eq!(audited("inner"), [true]);
+    assert_eq!(notes(&harness).await, ["inner"]);
     harness.finish().await;
 }
 
