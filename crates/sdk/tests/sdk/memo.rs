@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use keel_sdk::prelude::*;
 use keel_sdk::runtime::{CallBuilder, CallHandle, Ownership};
-use keel_sdk::sea_orm::{ActiveModelTrait, ConnectionTrait, Set, TransactionTrait};
-use keel_sdk::types::ErrorCode;
+use keel_sdk::sea_orm::{ActiveModelTrait, ConnectionTrait, EntityTrait, Set, TransactionTrait};
+use keel_sdk::types::{ErrorCode, Filter, FilterOp, FilterValue};
 
 use crate::support::{CUSTOMER, OTHER, RESELLER, ROOT};
 
@@ -526,6 +526,61 @@ async fn the_entity_source_scopes_searches_sorts_and_pages_by_the_caller() {
             .await
             .expect_err("account_id is not a sortable column");
     assert_eq!(unsortable.code(), ErrorCode::Validation);
+    database.drop().await;
+}
+
+#[tokio::test]
+async fn count_rows_answers_the_total_of_the_page_whatever_its_size() {
+    let database = migrated().await;
+    for (title, weight) in [
+        ("note one", 1),
+        ("note two", 2),
+        ("note three", 3),
+        ("note four", 4),
+        ("draft", 5),
+    ] {
+        let row = item::ActiveModel {
+            id: Set(Id::generate().to_string()),
+            account_id: Set(CUSTOMER.to_owned()),
+            title: Set(title.to_owned()),
+            weight: Set(weight),
+            pinned: Set(false),
+        };
+        row.insert(&database.db).await.expect("seeded");
+    }
+    let spec = ListSpec {
+        search: vec!["title".to_owned()],
+        ..ListSpec::default()
+    };
+    let heavy = Filter {
+        key: "weight".to_owned(),
+        op: FilterOp::Gte,
+        value: FilterValue::One("2".to_owned()),
+    };
+    for (search, filters, expected) in [
+        ("", vec![], 5),
+        ("NOTE", vec![], 4),
+        ("", vec![heavy.clone()], 4),
+        ("NOTE", vec![heavy], 3),
+    ] {
+        let query = ListQuery {
+            page_size: 1,
+            search: search.to_owned(),
+            filters,
+            ..ListQuery::default()
+        };
+        let call = CallBuilder::new(support::principal(Level::User, CUSTOMER), "req")
+            .read(database.db.clone())
+            .call(query);
+        let page = fetch_page(item::Entity::find(), &call, &spec)
+            .await
+            .expect("a page");
+        let count = count_rows(item::Entity::find(), &call, &spec)
+            .await
+            .expect("a count");
+        assert_eq!(page.data.len(), 1);
+        assert_eq!((count, page.total), (expected, expected));
+    }
     database.drop().await;
 }
 
