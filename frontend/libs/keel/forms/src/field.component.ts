@@ -13,6 +13,8 @@ import {
   input,
   signal,
   untracked,
+  viewChild,
+  type TemplateRef,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
@@ -22,7 +24,7 @@ import {
   ValueChangeEvent,
 } from '@angular/forms';
 import { KeelI18n } from '@globalart/keel/client';
-import { lookup, type Choice, type FieldError } from '@globalart/keel/meta';
+import { entityPrefix, lookup, type Choice, type FieldError } from '@globalart/keel/meta';
 import {
   PHX_LABELS,
   PhxButtonComponent,
@@ -45,6 +47,7 @@ import {
   PhxTimeFieldComponent,
   PhxToggleComponent,
   PhxTransferListComponent,
+  type PhxCellContext,
   type PhxColumn,
   type PhxDateValue,
   type PhxLabels,
@@ -53,7 +56,8 @@ import {
   type PhxTransferItem,
 } from '@globalart/phoenix-ui';
 import { PhxCodeEditorComponent } from '@globalart/phoenix-ui/code';
-import type { ControlMapping } from './mapping';
+import { listRowKey, type ListRow } from './list';
+import type { ControlMapping, ListColumn } from './mapping';
 import {
   KeelMatrixComponent,
   type MatrixColumnLabel,
@@ -380,6 +384,9 @@ const UNLIMITED_KEY = 'phx.unlimited';
                 <phx-list-field
                   [formControl]="control()"
                   [columns]="columns()"
+                  [rowKey]="rowKey"
+                  [newRow]="newRow"
+                  [max]="maxRows()"
                   [required]="required()"
                   [error]="error()"
                   width="full"
@@ -457,6 +464,7 @@ const UNLIMITED_KEY = 'phx.unlimited';
         </div>
       </phx-form-row>
     }
+    <ng-template #plainNumber let-value>{{ value }}</ng-template>
   `,
   styles: `
     :host {
@@ -753,13 +761,19 @@ export class KeelFieldComponent {
     const value = this.state().value;
     return typeof value === 'string' ? value : null;
   });
-  protected readonly columns = computed<PhxColumn[]>(() =>
-    (member(this.mapping(), 'phx-list-field')?.columns ?? []).map((key) => ({
-      key,
-      label: this.i18n.t(`${this.field().labelKey}.${key}`),
-      editable: true,
-    })),
+  protected readonly columns = computed<PhxColumn<ListRow>[]>(() =>
+    (member(this.mapping(), 'phx-list-field')?.columns ?? []).map((column) =>
+      this.listColumn(column),
+    ),
   );
+  private readonly plainNumber = viewChild<TemplateRef<PhxCellContext<ListRow>>>('plainNumber');
+  protected readonly rowKey = listRowKey;
+  protected readonly maxRows = computed(
+    () => member(this.mapping(), 'phx-list-field')?.maxRows ?? null,
+  );
+  protected readonly newRow = (): ListRow => ({
+    ...member(this.mapping(), 'phx-list-field')?.blank,
+  });
 
   protected readonly keyPattern = computed(
     () => member(this.mapping(), 'phx-key-value-field')?.keyPattern ?? null,
@@ -955,6 +969,28 @@ export class KeelFieldComponent {
 
   private choice(value: string): { value: string; label: string } {
     return { value, label: this.i18n.t(`${this.field().labelKey}.${value}`) };
+  }
+
+  private listColumn({ name, choices, numeric, min, max }: ListColumn): PhxColumn<ListRow> {
+    const prefix = entityPrefix(this.field().labelKey);
+    const column: PhxColumn<ListRow> = {
+      key: name,
+      label: this.i18n.t(`${prefix}.column.${name}`),
+      editable: true,
+    };
+    if (choices !== null) {
+      column.edit = {
+        options: choices.map((value) => {
+          const key = `${prefix}.${name}.${value}`;
+          return { value, label: this.i18n.has(key) ? this.i18n.t(key) : value };
+        }),
+      };
+    } else if (numeric) {
+      column.type = 'number';
+      column.edit = { min, max };
+      column.template = this.plainNumber();
+    }
+    return column;
   }
 }
 
