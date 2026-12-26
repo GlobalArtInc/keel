@@ -1401,7 +1401,14 @@ mod tests {
         let query: ListQuery = keel::sdk::serde_json::from_value(query).expect("a query");
         let search = ["name", "namespace", "class"].map(str::to_owned);
         let sheet = sheet();
-        let found = chosen(&sheet, &query, &search, COLUMNS, WORDING)?;
+        let found = chosen(
+            &sheet,
+            &query,
+            &search,
+            COLUMNS,
+            &Showing::Ordinary,
+            WORDING,
+        )?;
         Ok(found
             .lines
             .into_iter()
@@ -1492,7 +1499,8 @@ mod tests {
         ] {
             let query = json!({ "sort": { "key": "capacity", "dir": dir } });
             let query: ListQuery = keel::sdk::serde_json::from_value(query).expect("a query");
-            let found = chosen(&sheet, &query, &[], &columns, WORDING).expect("the rows");
+            let found = chosen(&sheet, &query, &[], &columns, &Showing::Ordinary, WORDING)
+                .expect("the rows");
             let names: Vec<&str> = found
                 .lines
                 .iter()
@@ -1598,6 +1606,18 @@ mod tests {
 
     const ROLES: &[&str] = &["cluster_role", "role"];
 
+    fn spaces(names: &[&str]) -> BTreeSet<Namespace> {
+        let named = |name: &&str| Namespace::parse(name).expect("a namespace");
+        names.iter().map(named).collect()
+    }
+
+    fn filtered(names: &[&str]) -> Picked {
+        Picked {
+            names: spaces(names),
+            by_filter: true,
+        }
+    }
+
     struct Keys;
 
     impl Texts for Keys {
@@ -1608,7 +1628,7 @@ mod tests {
 
     async fn roles(first: Option<Refusal>, second: Result<(), Refusal>) -> Result<Sheet, Refusal> {
         let whole = Gate::of(cluster::sample("view"));
-        let steps = Steps::of(&whole, ROLES, &BTreeSet::new()).open;
+        let steps = Steps::of(&whole, ROLES, &Picked::default()).open;
         let until = Instant::now() + Duration::from_millis(100);
         let read = |(entry, _): Step, _| {
             let (first, second) = (first.clone(), second.clone());
@@ -1657,7 +1677,7 @@ mod tests {
             namespaces: Some(json!(["shop"])),
             ..cluster::sample("view")
         });
-        let steps = Steps::of(&gate, ROLES, &BTreeSet::new());
+        let steps = Steps::of(&gate, ROLES, &Picked::default());
         assert_eq!(steps.open.len(), 1);
         assert_eq!(steps.closed, [named(Refusal::Outside)]);
         assert_eq!(
@@ -1675,7 +1695,7 @@ mod tests {
             ..cluster::sample("view")
         });
         let kinds = ["trigger_authentication", "cluster_trigger_authentication"];
-        let steps = Steps::of(&narrow, &kinds, &BTreeSet::new());
+        let steps = Steps::of(&narrow, &kinds, &Picked::default());
         let read: Vec<_> = steps.open.iter().map(|(entry, _)| entry.id).collect();
         assert_eq!(read, ["trigger_authentication"]);
         let closed = Missed {
@@ -1687,7 +1707,7 @@ mod tests {
 
     #[test]
     fn no_section_reads_a_namespace_that_is_left_out() {
-        let bank: BTreeSet<Namespace> = [Namespace::parse("bank").expect("a namespace")].into();
+        let bank = filtered(&["bank"]);
         for (mode, name) in [("only", "shop"), ("except", "bank")] {
             let gate = Gate::of(cluster::Model {
                 secrets: true,
@@ -1732,7 +1752,7 @@ mod tests {
 
     #[test]
     fn a_kind_without_a_namespace_is_passed_over_while_namespaces_are_chosen() {
-        let shop: BTreeSet<Namespace> = [Namespace::parse("shop").expect("a namespace")].into();
+        let shop = filtered(&["shop"]);
         let whole = Gate::of(cluster::sample("view"));
         let narrow = Gate::of(cluster::Model {
             namespaces: Some(json!(["shop"])),
@@ -1745,5 +1765,27 @@ mod tests {
         }
         let alone = Steps::of(&whole, &["cluster_role"], &shop);
         assert_eq!(alone.open.len(), 1);
+    }
+
+    #[test]
+    fn a_choice_in_the_menu_narrows_the_rights_and_never_widens_them() {
+        let narrow = Gate::of(cluster::Model {
+            namespaces: Some(json!(["data", "shop"])),
+            ..cluster::sample("view")
+        });
+        for (menu, expected) in [
+            (&["bank", "shop"][..], Ok(spaces(&["shop"]))),
+            (&["data", "shop"], Ok(spaces(&["data", "shop"]))),
+            (&["bank"], Err(Refusal::Outside)),
+        ] {
+            let picked = Picked::of(&Showing::Named(spaces(menu)), &[]);
+            let picked = picked.expect("no filter").expect("a choice");
+            let mut steps = Steps::of(&narrow, &["role"], &picked);
+            let found = match steps.open.pop() {
+                Some((_, scope)) => Ok(scope),
+                None => Err(steps.closed.remove(0).refusal),
+            };
+            assert_eq!(found, expected.map(Scope::Named), "{menu:?}");
+        }
     }
 }
