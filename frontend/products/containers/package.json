@@ -1,6 +1,6 @@
 {
   "name": "@globalart/keel-containers",
-  "version": "0.8.0-rc.9",
+  "version": "0.8.0-rc.10",
   "private": true,
   "description": "The KeelContainers product package: the containers product id, its brand, its menu group icon, the screen of a new container and the page of a container for the shell",
   "repository": {
