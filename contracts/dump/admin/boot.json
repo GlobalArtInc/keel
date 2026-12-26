@@ -78,37 +78,151 @@
   },
   "menu": [
     {
-      "id": "demo",
-      "product": "demo",
-      "label": "menu.demo",
-      "icon": "book-open",
+      "id": "panel",
+      "product": "panel",
+      "label": "menu.panel",
+      "icon": "globe",
       "items": [
         {
-          "path": "demo/notes",
-          "label": "note.list.title",
-          "func": "note.list",
+          "path": "panel/web",
+          "label": "hosting.site.menu.web",
+          "func": "hosting.site.list",
           "kind": "list",
-          "icon": "book-open",
-          "badge": {
-            "problem": "note.overdue"
-          },
-          "order": 10
+          "icon": "globe",
+          "order": 10,
+          "children": [
+            {
+              "path": "panel/web/sites",
+              "label": "hosting.site.list.title",
+              "func": "hosting.site.list",
+              "kind": "list",
+              "icon": "globe",
+              "order": 10
+            },
+            {
+              "path": "panel/web/certificates",
+              "label": "hosting.certificate.list.title",
+              "func": "hosting.certificate.list",
+              "kind": "list",
+              "icon": "shield-check",
+              "badge": {
+                "problem": "hosting.certificate.expiring"
+              },
+              "order": 20
+            }
+          ]
         },
         {
-          "path": "demo/tags",
-          "label": "note.tag.list.title",
-          "func": "note.tag.list",
-          "kind": "list",
-          "icon": "tag",
+          "path": "panel/files",
+          "label": "hosting.file-manager.title",
+          "func": "hosting.file-manager",
+          "icon": "folder",
           "order": 20
         },
         {
-          "path": "demo/report",
-          "label": "note.report.tags.title",
-          "func": "note.report.tags",
-          "kind": "report",
-          "icon": "chart-bar",
+          "path": "panel/ftp",
+          "label": "hosting.ftp.list.title",
+          "func": "hosting.ftp.list",
+          "kind": "list",
+          "icon": "upload",
           "order": 30
+        },
+        {
+          "path": "panel/db",
+          "label": "hosting.database.menu.db",
+          "func": "hosting.database.list",
+          "kind": "list",
+          "icon": "database",
+          "order": 40,
+          "children": [
+            {
+              "path": "panel/db/databases",
+              "label": "hosting.database.list.title",
+              "func": "hosting.database.list",
+              "kind": "list",
+              "icon": "database",
+              "order": 10
+            },
+            {
+              "path": "panel/db/database-users",
+              "label": "hosting.database.user.menu",
+              "func": "hosting.database.user.list",
+              "kind": "list",
+              "icon": "key",
+              "order": 20
+            },
+            {
+              "path": "panel/db/servers",
+              "label": "hosting.database.server.menu",
+              "func": "hosting.database.server.list",
+              "kind": "list",
+              "icon": "server",
+              "badge": {
+                "problem": "hosting.database.server.down"
+              },
+              "order": 30
+            }
+          ]
+        },
+        {
+          "path": "panel/mail",
+          "label": "hosting.mail.menu.mail",
+          "func": "hosting.mail.domain.list",
+          "kind": "list",
+          "icon": "mail",
+          "order": 50,
+          "children": [
+            {
+              "path": "panel/mail/mail-domains",
+              "label": "hosting.mail.domain.list.title",
+              "func": "hosting.mail.domain.list",
+              "kind": "list",
+              "icon": "mail",
+              "order": 10
+            },
+            {
+              "path": "panel/mail/mailboxes",
+              "label": "hosting.mail.mailbox.list.title",
+              "func": "hosting.mail.mailbox.list",
+              "kind": "list",
+              "icon": "inbox",
+              "order": 20
+            }
+          ]
+        },
+        {
+          "path": "panel/backup",
+          "label": "hosting.backup.menu.backup",
+          "func": "hosting.backup.list",
+          "kind": "list",
+          "icon": "archive",
+          "order": 60,
+          "children": [
+            {
+              "path": "panel/backup/backups",
+              "label": "hosting.backup.list.title",
+              "func": "hosting.backup.list",
+              "kind": "list",
+              "icon": "archive",
+              "order": 10
+            },
+            {
+              "path": "panel/backup/backup-schedules",
+              "label": "hosting.backup.schedule.list.title",
+              "func": "hosting.backup.schedule.list",
+              "kind": "list",
+              "icon": "calendar",
+              "order": 20
+            }
+          ]
+        },
+        {
+          "path": "panel/users",
+          "label": "hosting.user.list.title",
+          "func": "hosting.user.list",
+          "kind": "list",
+          "icon": "users",
+          "order": 70
         }
       ]
     },
@@ -116,7 +230,7 @@
       "id": "dns",
       "product": "dns",
       "label": "menu.dns",
-      "icon": "globe",
+      "icon": "network",
       "items": [
         {
           "path": "dns/zones",
@@ -166,6 +280,82 @@
               "kind": "form",
               "icon": "sliders-horizontal",
               "order": 50
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "containers",
+      "product": "containers",
+      "label": "menu.containers",
+      "icon": "boxes",
+      "items": [
+        {
+          "path": "containers/containers",
+          "label": "containers.server.menu",
+          "func": "containers.container.list",
+          "kind": "list",
+          "icon": "boxes",
+          "order": 46,
+          "own_menu": true,
+          "children": [
+            {
+              "path": "containers/containers/containers",
+              "label": "containers.container.list.title",
+              "func": "containers.container.list",
+              "kind": "list",
+              "icon": "boxes",
+              "order": 10
+            },
+            {
+              "path": "containers/containers/stacks",
+              "label": "containers.stack.list.title",
+              "func": "containers.stack.list",
+              "kind": "list",
+              "icon": "blocks",
+              "order": 20
+            },
+            {
+              "path": "containers/containers/images",
+              "label": "containers.image.list.title",
+              "func": "containers.image.list",
+              "kind": "list",
+              "icon": "layers",
+              "order": 30
+            },
+            {
+              "path": "containers/containers/volumes",
+              "label": "containers.volume.list.title",
+              "func": "containers.volume.list",
+              "kind": "list",
+              "icon": "hard-drive",
+              "order": 40
+            },
+            {
+              "path": "containers/containers/networks",
+              "label": "containers.network.list.title",
+              "func": "containers.network.list",
+              "kind": "list",
+              "icon": "network",
+              "order": 50
+            },
+            {
+              "path": "containers/containers/registries",
+              "label": "containers.registry.list.title",
+              "func": "containers.registry.list",
+              "kind": "list",
+              "icon": "store",
+              "order": 60,
+              "divided": true
+            },
+            {
+              "path": "containers/containers/servers",
+              "label": "containers.server.list.title",
+              "func": "containers.server.list",
+              "kind": "list",
+              "icon": "server",
+              "order": 70
             }
           ]
         }
@@ -913,255 +1103,37 @@
       ]
     },
     {
-      "id": "panel",
-      "product": "panel",
-      "label": "menu.panel",
-      "icon": "server",
+      "id": "demo",
+      "product": "demo",
+      "label": "menu.demo",
+      "icon": "book-open",
       "items": [
         {
-          "path": "panel/web",
-          "label": "hosting.site.menu.web",
-          "func": "hosting.site.list",
+          "path": "demo/notes",
+          "label": "note.list.title",
+          "func": "note.list",
           "kind": "list",
-          "icon": "globe",
-          "order": 10,
-          "children": [
-            {
-              "path": "panel/web/sites",
-              "label": "hosting.site.list.title",
-              "func": "hosting.site.list",
-              "kind": "list",
-              "icon": "globe",
-              "order": 10
-            },
-            {
-              "path": "panel/web/certificates",
-              "label": "hosting.certificate.list.title",
-              "func": "hosting.certificate.list",
-              "kind": "list",
-              "icon": "shield-check",
-              "badge": {
-                "problem": "hosting.certificate.expiring"
-              },
-              "order": 20
-            }
-          ]
+          "icon": "book-open",
+          "badge": {
+            "problem": "note.overdue"
+          },
+          "order": 10
         },
         {
-          "path": "panel/files",
-          "label": "hosting.file-manager.title",
-          "func": "hosting.file-manager",
-          "icon": "folder",
+          "path": "demo/tags",
+          "label": "note.tag.list.title",
+          "func": "note.tag.list",
+          "kind": "list",
+          "icon": "tag",
           "order": 20
         },
         {
-          "path": "panel/ftp",
-          "label": "hosting.ftp.list.title",
-          "func": "hosting.ftp.list",
-          "kind": "list",
-          "icon": "upload",
+          "path": "demo/report",
+          "label": "note.report.tags.title",
+          "func": "note.report.tags",
+          "kind": "report",
+          "icon": "chart-bar",
           "order": 30
-        },
-        {
-          "path": "panel/db",
-          "label": "hosting.database.menu.db",
-          "func": "hosting.database.list",
-          "kind": "list",
-          "icon": "database",
-          "order": 40,
-          "children": [
-            {
-              "path": "panel/db/databases",
-              "label": "hosting.database.list.title",
-              "func": "hosting.database.list",
-              "kind": "list",
-              "icon": "database",
-              "order": 10
-            },
-            {
-              "path": "panel/db/database-users",
-              "label": "hosting.database.user.menu",
-              "func": "hosting.database.user.list",
-              "kind": "list",
-              "icon": "key",
-              "order": 20
-            },
-            {
-              "path": "panel/db/servers",
-              "label": "hosting.database.server.menu",
-              "func": "hosting.database.server.list",
-              "kind": "list",
-              "icon": "server",
-              "badge": {
-                "problem": "hosting.database.server.down"
-              },
-              "order": 30
-            }
-          ]
-        },
-        {
-          "path": "panel/mail",
-          "label": "hosting.mail.menu.mail",
-          "func": "hosting.mail.domain.list",
-          "kind": "list",
-          "icon": "mail",
-          "order": 50,
-          "children": [
-            {
-              "path": "panel/mail/mail-domains",
-              "label": "hosting.mail.domain.list.title",
-              "func": "hosting.mail.domain.list",
-              "kind": "list",
-              "icon": "mail",
-              "order": 10
-            },
-            {
-              "path": "panel/mail/mailboxes",
-              "label": "hosting.mail.mailbox.list.title",
-              "func": "hosting.mail.mailbox.list",
-              "kind": "list",
-              "icon": "inbox",
-              "order": 20
-            }
-          ]
-        },
-        {
-          "path": "panel/backup",
-          "label": "hosting.backup.menu.backup",
-          "func": "hosting.backup.list",
-          "kind": "list",
-          "icon": "archive",
-          "order": 60,
-          "children": [
-            {
-              "path": "panel/backup/backups",
-              "label": "hosting.backup.list.title",
-              "func": "hosting.backup.list",
-              "kind": "list",
-              "icon": "archive",
-              "order": 10
-            },
-            {
-              "path": "panel/backup/backup-schedules",
-              "label": "hosting.backup.schedule.list.title",
-              "func": "hosting.backup.schedule.list",
-              "kind": "list",
-              "icon": "calendar",
-              "order": 20
-            }
-          ]
-        },
-        {
-          "path": "panel/users",
-          "label": "hosting.user.list.title",
-          "func": "hosting.user.list",
-          "kind": "list",
-          "icon": "users",
-          "order": 70
-        },
-        {
-          "path": "panel/server",
-          "label": "hosting.service.menu.server",
-          "func": "hosting.service.list",
-          "kind": "list",
-          "icon": "server",
-          "order": 80,
-          "children": [
-            {
-              "path": "panel/server/services",
-              "label": "hosting.service.list.title",
-              "func": "hosting.service.list",
-              "kind": "list",
-              "icon": "activity",
-              "badge": {
-                "problem": "hosting.service.down"
-              },
-              "order": 10
-            },
-            {
-              "path": "panel/server/config",
-              "label": "hosting.site.config-editor.title",
-              "func": "hosting.site.config-editor",
-              "icon": "file-code",
-              "order": 20
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "containers",
-      "product": "containers",
-      "label": "menu.containers",
-      "icon": "boxes",
-      "items": [
-        {
-          "path": "containers/containers",
-          "label": "containers.server.menu",
-          "func": "containers.container.list",
-          "kind": "list",
-          "icon": "boxes",
-          "order": 46,
-          "own_menu": true,
-          "children": [
-            {
-              "path": "containers/containers/containers",
-              "label": "containers.container.list.title",
-              "func": "containers.container.list",
-              "kind": "list",
-              "icon": "boxes",
-              "order": 10
-            },
-            {
-              "path": "containers/containers/stacks",
-              "label": "containers.stack.list.title",
-              "func": "containers.stack.list",
-              "kind": "list",
-              "icon": "blocks",
-              "order": 20
-            },
-            {
-              "path": "containers/containers/images",
-              "label": "containers.image.list.title",
-              "func": "containers.image.list",
-              "kind": "list",
-              "icon": "layers",
-              "order": 30
-            },
-            {
-              "path": "containers/containers/volumes",
-              "label": "containers.volume.list.title",
-              "func": "containers.volume.list",
-              "kind": "list",
-              "icon": "hard-drive",
-              "order": 40
-            },
-            {
-              "path": "containers/containers/networks",
-              "label": "containers.network.list.title",
-              "func": "containers.network.list",
-              "kind": "list",
-              "icon": "network",
-              "order": 50
-            },
-            {
-              "path": "containers/containers/registries",
-              "label": "containers.registry.list.title",
-              "func": "containers.registry.list",
-              "kind": "list",
-              "icon": "store",
-              "order": 60,
-              "divided": true
-            },
-            {
-              "path": "containers/containers/servers",
-              "label": "containers.server.list.title",
-              "func": "containers.server.list",
-              "kind": "list",
-              "icon": "server",
-              "order": 70
-            }
-          ]
         }
       ]
     },
@@ -1243,7 +1215,7 @@
       "id": "monitor",
       "product": null,
       "label": "menu.monitor",
-      "icon": "activity",
+      "icon": "server",
       "items": [
         {
           "path": "monitor/problems",
@@ -1254,64 +1226,64 @@
           "order": 10
         },
         {
-          "path": "monitor/tasks",
-          "label": "keel.menu.tasks",
-          "func": "task.list",
+          "path": "monitor/services",
+          "label": "hosting.service.list.title",
+          "func": "hosting.service.list",
           "kind": "list",
-          "icon": "list-checks",
-          "order": 20,
-          "children": [
-            {
-              "path": "monitor/tasks/queue",
-              "label": "task.menu.queue",
-              "func": "task.list",
-              "kind": "list",
-              "icon": "list-checks",
-              "order": 10
-            },
-            {
-              "path": "monitor/tasks/cron",
-              "label": "cron.menu.schedule",
-              "func": "cron.job.list",
-              "kind": "list",
-              "icon": "timer",
-              "order": 20
-            }
-          ]
-        },
-        {
-          "path": "monitor/logs",
-          "label": "keel.menu.logs",
-          "func": "audit.list",
-          "kind": "list",
-          "icon": "history",
-          "order": 30,
-          "children": [
-            {
-              "path": "monitor/logs/audit",
-              "label": "audit.list.title",
-              "func": "audit.list",
-              "kind": "list",
-              "icon": "history",
-              "order": 10
-            },
-            {
-              "path": "monitor/logs/server",
-              "label": "keel.menu.server_log",
-              "func": "keel.logs.stream",
-              "kind": "stream",
-              "icon": "file-text",
-              "order": 20
-            }
-          ]
+          "icon": "activity",
+          "badge": {
+            "problem": "hosting.service.down"
+          },
+          "order": 20
         },
         {
           "path": "monitor/health",
           "label": "keel.doctor.run.title",
           "func": "keel.doctor.run",
           "kind": "list",
-          "icon": "activity",
-          "order": 40
+          "icon": "gauge",
+          "order": 30
+        },
+        {
+          "path": "monitor/tasks",
+          "label": "task.list.title",
+          "func": "task.list",
+          "kind": "list",
+          "icon": "list-checks",
+          "order": 40,
+          "divided": true
+        },
+        {
+          "path": "monitor/schedule",
+          "label": "cron.menu.schedule",
+          "func": "cron.job.list",
+          "kind": "list",
+          "icon": "timer",
+          "order": 50
+        },
+        {
+          "path": "monitor/audit",
+          "label": "audit.list.title",
+          "func": "audit.list",
+          "kind": "list",
+          "icon": "history",
+          "order": 60,
+          "divided": true
+        },
+        {
+          "path": "monitor/server-log",
+          "label": "keel.menu.server_log",
+          "func": "keel.logs.stream",
+          "kind": "stream",
+          "icon": "file-text",
+          "order": 70
+        },
+        {
+          "path": "monitor/config",
+          "label": "hosting.site.config-editor.title",
+          "func": "hosting.site.config-editor",
+          "icon": "file-code",
+          "order": 80
         }
       ]
     },
@@ -1319,7 +1291,7 @@
       "id": "system",
       "product": null,
       "label": "menu.system",
-      "icon": "settings",
+      "icon": "sliders-horizontal",
       "items": [
         {
           "path": "system/settings",
