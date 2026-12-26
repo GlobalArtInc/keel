@@ -18,6 +18,13 @@ describe('the step in the address', () => {
     expect(parseAt(['demo.object.get', 'demo.object.get'])).toBeNull();
   });
 
+  it('refuses a step longer than the limit', () => {
+    const lead = 'demo.object.get?id=';
+
+    expect(parseAt(lead + 'a'.repeat(2048 - lead.length))).not.toBeNull();
+    expect(parseAt(lead + 'a'.repeat(2049 - lead.length))).toBeNull();
+  });
+
   it('knows which params come from the row and refuses them blank', () => {
     const detail = { screen: 'demo.object.get', params: { id: '$target', note: 'fixed' } };
 

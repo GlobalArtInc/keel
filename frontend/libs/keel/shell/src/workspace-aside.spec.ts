@@ -5,7 +5,13 @@ import { Component, DestroyRef, getDebugNode, inject } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { RouteReuseStrategy, Router, provideRouter, type Routes } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
+import {
+  KeelBoot,
+  KeelCallError,
+  KeelClient,
+  KeelDescriptors,
+  KeelI18n,
+} from '@globalart/keel/client';
 import type { Boot, BootMenuGroup, Descriptor, Envelope } from '@globalart/keel/meta';
 import {
   KEEL_WORKSPACE,
@@ -20,6 +26,8 @@ import {
 import { KeelMockClient } from '@globalart/keel/testing';
 import { PhxConfirmService, PhxTabsService, providePhoenixIcons } from '@globalart/phoenix-ui';
 import { keelRouterFeatures, screenRoutes } from './routes';
+import { KeelProductChoices } from './layout/product-choices';
+import { KeelProductMenu } from './layout/product-menu.service';
 import { KeelRouteReuse } from './workspace/reuse';
 import { KeelWorkspace } from './workspace/workspace';
 
@@ -28,6 +36,7 @@ const ZONES = '/f/dns.zone.list';
 const PLAIN = '/f/demo.plain.get';
 const ONE = '01J8A0000000000000000000Z1';
 const TWO = '01J8A0000000000000000000Z2';
+const THREE = '01J8A0000000000000000000Z3';
 const PAUSE_PASSED_MS = 320;
 
 const MENU: BootMenuGroup[] = [
@@ -38,6 +47,37 @@ const MENU: BootMenuGroup[] = [
     items: [
       { path: 'zones', label: 'demo.zones', func: 'dns.zone.list' },
       { path: 'other', label: 'demo.other', func: 'demo.other.get' },
+    ],
+  },
+];
+
+const NARROWED: BootMenuGroup[] = [
+  {
+    id: 'demo',
+    label: 'demo.group',
+    icon: 'globe',
+    items: [
+      {
+        path: 'zones',
+        label: 'demo.zones',
+        func: 'dns.zone.list',
+        own_menu: true,
+        switcher: {
+          label: 'demo.cluster',
+          func: 'demo.cluster.options',
+          param: 'cluster',
+          narrow: { label: 'demo.spaces', func: 'demo.space.options', param: 'namespaces' },
+        },
+        children: [
+          {
+            path: 'zones/list',
+            label: 'demo.zones',
+            func: 'dns.zone.list',
+            scoped: true,
+            narrowed: true,
+          },
+        ],
+      },
     ],
   },
 ];
@@ -55,6 +95,7 @@ const made: ObjectComponent[] = [];
 })
 class ObjectComponent implements KeelUnsaved {
   readonly navigation = inject(KeelNavigation);
+  readonly aside = inject(KeelAside, { optional: true });
   readonly id = String(injectKeelViewContext().params['id']);
   destroyed = false;
   private text = '';
@@ -81,30 +122,40 @@ function answered(data: unknown): Envelope {
   return { ok: true, data, meta: { requestId: 'req-aside' } };
 }
 
+function zones(rows: [string, string][], total = rows.length): Envelope {
+  return answered({
+    data: rows.map(([id, name]) => ({ id, name, state: 'active', serial: 1 })),
+    total,
+    totals: null,
+  });
+}
+
 let harness: RouterTestingHarness;
 let client: KeelMockClient;
 
-function configure(params: Record<string, string>): void {
+function configure(params: Record<string, string>, menu = MENU): void {
   const funcs = ['demo.object.get', 'demo.plain.get', 'demo.other.get'];
   const list = read<Descriptor>('dump/user/functions/dns.zone.list.json');
   const detail = { screen: 'demo.object.get', params };
   const boot = read<Boot>('fixtures/boot.json');
   client = new KeelMockClient({
-    boot: { ...boot, menu: MENU, views: funcs },
+    boot: { ...boot, menu, views: funcs },
     descriptors: [{ ...list, ui: { ...list.ui, detail } } as Descriptor],
     catalogue: {
       lang: 'en',
-      messages: { keel: { shell: { unsaved: { text: 'one', text_many: '{count}' } } } },
+      messages: {
+        keel: {
+          aside: { opened: 'Opened: {name}' },
+          shell: { unsaved: { text: 'one', text_many: '{count}' } },
+        },
+      },
     },
     answers: {
-      'dns.zone.list': answered({
-        data: [
-          { id: ONE, name: 'one.example', state: 'active', serial: 1 },
-          { id: TWO, name: 'two.example', state: 'active', serial: 1 },
-        ],
-        total: 2,
-        totals: null,
-      }),
+      'demo.cluster.options': answered({ data: [{ value: 'c1', label: 'one' }], more: false }),
+      'dns.zone.list': zones([
+        [ONE, 'one.example'],
+        [TWO, 'two.example'],
+      ]),
     },
   });
   TestBed.configureTestingModule({
@@ -113,14 +164,16 @@ function configure(params: Record<string, string>): void {
       provideRouter(ROUTES, ...keelRouterFeatures()),
       { provide: RouteReuseStrategy, useClass: KeelRouteReuse },
       provideKeelViews(
-        funcs.map((func) => ({
+        [...funcs, 'demo.hidden.get'].map((func) => ({
           func,
           component: ObjectComponent,
-          aside: func === 'demo.object.get',
+          aside: func === 'demo.object.get' || func === 'demo.hidden.get',
         })),
       ),
       { provide: KeelClient, useValue: client },
       { provide: KEEL_WORKSPACE, useExisting: KeelWorkspace },
+      KeelProductChoices,
+      KeelProductMenu,
     ],
   });
 }
@@ -132,8 +185,8 @@ async function load(): Promise<void> {
   harness = await RouterTestingHarness.create();
 }
 
-async function start(params: Record<string, string> = { id: '$id' }): Promise<void> {
-  configure(params);
+async function start(params: Record<string, string> = { id: '$id' }, menu = MENU): Promise<void> {
+  configure(params, menu);
   await load();
   TestBed.inject(Router).setUpLocationChangeListener();
 }
@@ -247,13 +300,18 @@ async function attach(rows: KeelAsideRows): Promise<void> {
   await settle();
 }
 
+function listRows(): HTMLElement[] {
+  const root = harness.fixture.nativeElement as HTMLElement;
+  return [...root.querySelectorAll<HTMLElement>('.under .body .row')];
+}
+
 async function press(selector: string): Promise<void> {
   element(selector).click();
   await settle();
 }
 
 async function type(text: string): Promise<void> {
-  const input = element<HTMLInputElement>('.body input');
+  const input = element<HTMLInputElement>('.layer input');
   input.value = text;
   input.dispatchEvent(new Event('input'));
   await settle();
@@ -274,6 +332,46 @@ async function answer(leave: boolean): Promise<void> {
 
 function questions(): number {
   return TestBed.inject(PhxConfirmService).confirms().length;
+}
+
+function lay(width: number): void {
+  const area = harness.fixture.nativeElement as HTMLElement;
+  area.style.overflowY = 'auto';
+  area.getBoundingClientRect = () => ({ top: 0, left: 0, width, height: 800 }) as DOMRect;
+}
+
+function widthOfPanel(): string {
+  return element('.layer > .panel').style.width;
+}
+
+function storedWidth(): string | null {
+  const person = TestBed.inject(KeelBoot).principal()?.id;
+  return localStorage.getItem(`keel.aside.v1.${person}`);
+}
+
+async function mouse(type: string, clientX: number): Promise<void> {
+  element('keel-aside-edge').dispatchEvent(
+    new MouseEvent(type, { button: 0, clientX, bubbles: true }),
+  );
+  await settle();
+}
+
+async function key(selector: string, name: string): Promise<void> {
+  element(selector).dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true }));
+  await settle();
+}
+
+function describing(answers: Record<string, () => Promise<Descriptor>>): void {
+  const descriptors = TestBed.inject(KeelDescriptors);
+  const get = descriptors.get.bind(descriptors);
+  jest
+    .spyOn(descriptors, 'get')
+    .mockImplementation((func) => (func in answers ? answers[func]() : get(func)));
+}
+
+function threeRows(): KeelAsideRows {
+  const ids = [ONE, TWO, THREE];
+  return stubRows((row, step) => Promise.resolve(ids[ids.indexOf(row) + step] ?? null));
 }
 
 function tabIds(): string[] {
@@ -395,7 +493,7 @@ describe('a panel beside a list', () => {
     await answer(false);
 
     expect(url()).toBe(`${ZONES}?selected=${ONE}`);
-    expect(element<HTMLInputElement>('.body input').value).toBe('draft');
+    expect(element<HTMLInputElement>('.layer input').value).toBe('draft');
     expect(made).toHaveLength(1);
     const unload = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(unload);
@@ -406,6 +504,316 @@ describe('a panel beside a list', () => {
     expect(url()).toBe(ZONES);
     expect(find('.layer')).toBeNull();
     expect(questions()).toBe(0);
+  });
+
+  it('asks once when a draft on a step of a panel opened by link is left', async () => {
+    await start();
+    const leaving = [
+      () => press('.close'),
+      () => press('.veil'),
+      async () => {
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await settle();
+      },
+    ];
+    for (const leave of leaving) {
+      await go(`${ZONES}?selected=${ONE}`);
+      await current().navigation.screen(object('child'));
+      await settle();
+      await type('draft');
+
+      await leave();
+      await answer(true);
+
+      expect(questions()).toBe(0);
+      expect(url()).toBe(ZONES);
+      expect(find('.layer')).toBeNull();
+    }
+  });
+
+  it('takes the list back to its page on Stay at its edge', async () => {
+    await start();
+    const first = zones(
+      [
+        [ONE, 'one.example'],
+        [TWO, 'two.example'],
+      ],
+      27,
+    );
+    client.answer('dns.zone.list', [first, zones([[THREE, 'three.example']], 27), first]);
+    await go(ZONES);
+    listRows()[1].click();
+    await settle();
+    await type('draft');
+
+    await press('.next');
+    expect(listRows()).toHaveLength(1);
+    await answer(false);
+    await settle();
+
+    expect(url()).toBe(`${ZONES}?selected=${TWO}`);
+    expect(listRows().map((row) => row.getAttribute('aria-current'))).toEqual([null, 'true']);
+    expect(element<HTMLButtonElement>('.next').disabled).toBe(false);
+    expect(element<HTMLInputElement>('.layer input').value).toBe('draft');
+    expect(client.callsOf('dns.zone.list')).toHaveLength(3);
+  });
+
+  it('takes the list back when the walk to another page is cut short', async () => {
+    await start();
+    await go(ZONES);
+    await open(TWO);
+    let page = 1;
+    let arrive = (): void => undefined;
+    await attach({
+      ...stubRows(),
+      has: () => page === 1,
+      beside: (_row, step) => {
+        if (step < 0) {
+          page = 1;
+          return Promise.resolve(TWO);
+        }
+        return new Promise((done) => {
+          arrive = () => {
+            page = 2;
+            done(THREE);
+          };
+        });
+      },
+    });
+
+    await press('.next');
+    await press('.close');
+    arrive();
+    await settle();
+
+    expect(page).toBe(1);
+    expect(url()).toBe(ZONES);
+  });
+
+  it('keeps the draft in the panel over a visit to another tab', async () => {
+    await start();
+    await go(ZONES);
+    await open(ONE);
+    await current().navigation.screen(object('child'));
+    await settle();
+    await type('draft');
+    const held = current();
+
+    await go('/f/demo.other.get?id=else');
+    const list = TestBed.inject(PhxTabsService)
+      .tabs()
+      .find((tab) => tab.id === ZONES);
+    if (list === undefined) {
+      throw new Error('the list has no tab');
+    }
+    void TestBed.inject(KeelWorkspace).activate(list);
+    await settle();
+
+    expect(questions()).toBe(0);
+    expect(held.destroyed).toBe(false);
+    expect(shown()).toBe('child');
+    expect(url()).toContain('_at=');
+    expect(element<HTMLInputElement>('.layer input').value).toBe('draft');
+  });
+
+  it('builds one screen for arrows pressed in a row', async () => {
+    await start();
+    await go(ZONES);
+    await open(ONE);
+    await attach(threeRows());
+
+    await press('.next');
+    await press('.next');
+    await paused();
+
+    expect(shown()).toBe(THREE);
+    expect(made).toHaveLength(2);
+  });
+
+  it('ignores the navigation and the name of a content that is gone', async () => {
+    await start();
+    await go(ZONES);
+    await open(ONE);
+    await attach(stubRows());
+    const gone = current();
+    await press('.next');
+    await paused();
+
+    await expect(gone.navigation.screen(object('child'))).resolves.toBe(false);
+    await expect(gone.navigation.object(object('child'), 'edge-1')).resolves.toBe(false);
+    await expect(gone.navigation.replace(object('child'))).resolves.toBe(false);
+    gone.navigation.leave();
+    gone.aside?.about?.('gone', 'Gone');
+    await settle();
+
+    expect(url()).toBe(`${ZONES}?selected=${TWO}`);
+    expect(shown()).toBe(TWO);
+    expect(element('.layer > .panel').getAttribute('aria-label')).not.toContain('gone');
+  });
+
+  it('says what the screen calls itself in the header, the region and the crumb', async () => {
+    await start();
+    await go(ZONES);
+    await open(ONE);
+    current().aside?.about?.('checkout', 'Service in shop-prod');
+    await settle();
+
+    expect(element('.kind').textContent?.trim()).toBe('Service in shop-prod');
+    expect(element('.layer > .panel').getAttribute('aria-label')).toBe(
+      'checkout, Service in shop-prod',
+    );
+    expect(element('.said').textContent).toBe('Opened: checkout, Service in shop-prod');
+
+    await current().navigation.screen(object('child'));
+    await settle();
+    expect(element('.crumbs .crumb').textContent?.trim()).toBe('checkout');
+    expect(element('.layer > .panel').getAttribute('aria-label')).not.toContain('checkout');
+  });
+
+  it('gives an action a tab and drops a screen the person may not see', async () => {
+    await start();
+    await go(ZONES);
+    describing({
+      'demo.zone.restart': () =>
+        Promise.resolve({ name: 'demo.zone.restart', kind: 'action' } as Descriptor),
+      'demo.zone.secret': () =>
+        Promise.reject(new KeelCallError({ code: 'forbidden', key: 'keel.error.forbidden' })),
+    });
+    const opened = jest.spyOn(TestBed.inject(KeelNavigation), 'screen').mockResolvedValue(true);
+
+    for (const screen of ['demo.zone.restart', 'demo.zone.secret', 'demo.hidden.get']) {
+      await go(`${ZONES}?selected=${ONE}&_at=${encodeURIComponent(`${screen}?id=1`)}`);
+      expect(url()).toBe(ZONES);
+
+      await open(ONE, object('row', screen));
+      expect(opened).toHaveBeenLastCalledWith(object('row', screen));
+      expect(find('.layer')).toBeNull();
+    }
+  });
+
+  it('does nothing for a row once the place is off the screen', async () => {
+    await start();
+    await go(ZONES);
+    let arrive = (): void => undefined;
+    describing({
+      'demo.zone.restart': () =>
+        new Promise((done) => {
+          arrive = () => done({ name: 'demo.zone.restart', kind: 'action' } as Descriptor);
+        }),
+    });
+
+    const opening = seam().open(ONE, object('x', 'demo.zone.restart'));
+    await go('/f/demo.other.get?id=else');
+    arrive();
+    await expect(opening).resolves.toBe(true);
+    await settle();
+
+    expect(url()).toBe('/f/demo.other.get?id=else');
+  });
+
+  it('carries the tab of the screen into the tab it opens', async () => {
+    await start();
+    await go(ZONES);
+    await open(ONE);
+    await TestBed.inject(Router).navigateByUrl(`${url()}#yaml`, { replaceUrl: true });
+    await settle();
+
+    await press('.open-tab');
+
+    expect(url()).toBe(`/f/demo.object.get?id=${ONE}#yaml`);
+  });
+
+  it('names after the row the tab of a screen that cannot stand beside', async () => {
+    await start();
+    await go(ZONES);
+
+    await seam().open(ONE, object('row', 'demo.plain.get'), 'edge-1');
+    await settle();
+
+    const labels = TestBed.inject(PhxTabsService)
+      .tabs()
+      .map((tab) => tab.label);
+    expect(labels).toContain('edge-1');
+  });
+
+  it('takes the focus into the panel and gives it back to the row', async () => {
+    await start();
+    await go(ZONES);
+    const given: string[] = [];
+    await attach({ ...stubRows(), focus: (row) => given.push(row) });
+    await open(ONE);
+    expect(document.activeElement).toBe(element('.layer > .panel'));
+
+    await press('.next');
+    await paused();
+    expect(element('.layer > .panel').contains(document.activeElement)).toBe(true);
+    expect(given).toEqual([]);
+
+    element<HTMLButtonElement>('.layer .close').focus();
+    await press('.layer .close');
+    expect(given).toEqual([TWO]);
+  });
+
+  it('leaves Escape to a field, a menu and a dialog inside before it closes', async () => {
+    await start();
+    await go(ZONES);
+    await open(ONE);
+    const escape = async (target: Element, taken = false): Promise<void> => {
+      const event = new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+      });
+      if (taken) {
+        event.preventDefault();
+      }
+      target.dispatchEvent(event);
+      await settle();
+    };
+
+    await escape(element('.layer input'));
+    await escape(element('.layer .close'), true);
+    const overlay = document.createElement('div');
+    overlay.className = 'cdk-overlay-container';
+    overlay.innerHTML = '<div role="dialog" aria-modal="true"></div>';
+    document.body.append(overlay);
+    await escape(document.body);
+    overlay.remove();
+    expect(url()).toBe(`${ZONES}?selected=${ONE}`);
+
+    await escape(element('.layer .close'));
+    expect(url()).toBe(ZONES);
+  });
+
+  it('names the panel by what it shows and says it once it is there', async () => {
+    await start();
+    await go(ZONES);
+    expect(element('.said').textContent).toBe('');
+    await open(ONE);
+    const kind = element('.layer > .panel').getAttribute('aria-label');
+    expect(element('.said').textContent).toBe(`Opened: ${kind}`);
+
+    await current().navigation.object(object('child'), 'edge-1');
+    await settle();
+    expect(element('.layer > .panel').getAttribute('aria-label')).toBe(`edge-1, ${kind}`);
+    expect(element('.said').textContent).toBe(`Opened: edge-1, ${kind}`);
+
+    await press('.close');
+    expect(element('.said').textContent).toBe('');
+  });
+
+  it('says in the header what is shown until there are steps', async () => {
+    await start();
+    await go(ZONES);
+    await open(ONE);
+    expect(element('.kind').textContent?.trim()).toBe(
+      element('.layer > .panel').getAttribute('aria-label'),
+    );
+
+    await current().navigation.screen(object('child'));
+    await settle();
+    expect(find('.kind')).toBeNull();
+    expect(find('.crumbs')).not.toBeNull();
   });
 
   it('turns to another row after the pause and builds only the last one', async () => {
@@ -468,6 +876,127 @@ describe('a panel beside a list', () => {
     await expect(open('', object('x'))).resolves.toBe(true);
     await expect(open(ONE, object(''))).resolves.toBe(true);
     expect(url()).toBe(ZONES);
+  });
+
+  it('closes the panel on other namespaces, asking first when there is a draft', async () => {
+    await start({ id: '$id' }, NARROWED);
+    const menu = TestBed.inject(KeelProductMenu);
+    await go(`${ZONES}?cluster=c1`);
+    await open(ONE);
+    await type('draft');
+
+    menu.narrowTo('shop');
+    await settle();
+    await answer(false);
+    expect(questions()).toBe(0);
+    expect(url()).toBe(`${ZONES}?cluster=c1&selected=${ONE}`);
+    expect(element<HTMLInputElement>('.layer input').value).toBe('draft');
+
+    menu.narrowTo('shop');
+    await settle();
+    await answer(true);
+    expect(questions()).toBe(0);
+    expect(url()).toBe(`${ZONES}?cluster=c1&namespaces=shop`);
+    expect(find('.layer')).toBeNull();
+  });
+
+  it('moves the edge by arrows and mouse, keeps the share and gives the usual width back', async () => {
+    await start();
+    await go(ZONES);
+    lay(1440);
+    await open(ONE);
+    expect(widthOfPanel()).toBe('763px');
+    expect(element('keel-aside-edge').getAttribute('aria-valuenow')).toBe('763');
+    expect(element('keel-aside-edge').getAttribute('aria-valuemax')).toBe('1000');
+
+    await key('keel-aside-edge', 'ArrowLeft');
+    expect(widthOfPanel()).toBe('795px');
+    await key('keel-aside-edge', 'ArrowRight');
+    expect(widthOfPanel()).toBe('763px');
+
+    await mouse('pointerdown', 700);
+    await mouse('pointermove', 2000);
+    await mouse('pointerup', 2000);
+    expect(widthOfPanel()).toBe('480px');
+    expect(JSON.parse(storedWidth() ?? '')).toEqual({ share: 480 / 1440 });
+
+    await press('.close');
+    await open(ONE);
+    expect(widthOfPanel()).toBe('480px');
+
+    await mouse('dblclick', 700);
+    expect(widthOfPanel()).toBe('763px');
+    expect(storedWidth()).toBeNull();
+  });
+
+  it('takes the whole area on demand with a link back to the list, keeping the content', async () => {
+    await start();
+    await go(ZONES);
+    lay(1440);
+    await open(ONE);
+    await type('draft');
+    expect(find('.to-list')).toBeNull();
+
+    seam().widen?.();
+    await settle();
+    expect(element('.layer').classList).toContain('wide');
+    expect(widthOfPanel()).toBe('');
+    expect(find('keel-aside-edge')).toBeNull();
+    const listName = TestBed.inject(KeelI18n).t('dns.zone.list.title');
+    expect(element('.to-list').textContent).toContain(listName);
+
+    await press('.width');
+    expect(element('.layer').classList).not.toContain('wide');
+    expect(widthOfPanel()).toBe('763px');
+    expect(element<HTMLInputElement>('.layer input').value).toBe('draft');
+    expect(made).toHaveLength(1);
+
+    await press('.width');
+    await press('.to-list');
+    await answer(true);
+    expect(url()).toBe(ZONES);
+  });
+
+  it('follows the width of the area, not of the window, down to the whole of it', async () => {
+    const observed = globalThis.ResizeObserver;
+    const seen: (() => void)[] = [];
+    globalThis.ResizeObserver = class implements ResizeObserver {
+      constructor(private readonly changed: ResizeObserverCallback) {}
+
+      observe(target: Element): void {
+        if (target === harness.fixture.nativeElement) {
+          seen.push(() => this.changed([], this));
+        }
+      }
+
+      unobserve(): void {
+        return;
+      }
+
+      disconnect(): void {
+        return;
+      }
+    };
+    try {
+      await start();
+      await go(ZONES);
+      lay(900);
+      await open(ONE);
+      expect(element('.layer').classList).toContain('wide');
+      expect(find('.to-list')).not.toBeNull();
+      expect(find('.width')).toBeNull();
+      expect(find('keel-aside-edge')).toBeNull();
+
+      lay(1440);
+      seen.forEach((change) => change());
+      await settle();
+      expect(element('.layer').classList).not.toContain('wide');
+      expect(find('.to-list')).toBeNull();
+      expect(find('keel-aside-edge')).not.toBeNull();
+      expect(made).toHaveLength(1);
+    } finally {
+      globalThis.ResizeObserver = observed;
+    }
   });
 
   it('opens the old address of the object as a page', async () => {
