@@ -19,8 +19,10 @@ use crate::{section, service};
 
 const POLICY: &str = "etc/keel/agent.yaml";
 const UNITS: &str = "etc/systemd/system";
-const DOCKER: [&str; 3] = ["usr/bin/dockerd", "usr/sbin/dockerd", "run/docker.sock"];
+const DOCKER_SOCKET: &str = "run/docker.sock";
+const DOCKER: [&str; 3] = ["usr/bin/dockerd", "usr/sbin/dockerd", DOCKER_SOCKET];
 const PODMAN: [&str; 1] = ["usr/bin/podman"];
+const ABOUT_PODMAN: &str = "{{.Version.Version}} {{.Store.ContainerStore.Number}}";
 const STORAGE: &str = "/var/lib/containers/storage";
 const PODMAN_SOCKET: &str = "run/keel-containers/podman.sock";
 const KEEPER: &str = "keel-containers.service";
@@ -46,6 +48,11 @@ Without that the panel shows containers and their logs, starts and stops them.
 The other ways are userns-remap on an empty Docker, or Podman.
 May the panel create containers? [yes/No]";
 const TWO_ENGINES: &str = "Docker and Podman are both installed, and keel runs containers in one of them. Which one? [docker/podman]";
+const DOCKER_UNSEEN: &str = "Docker and Podman are both installed: Podman is taken, and the panel does not show the containers of Docker; root changes that with engine: docker in the section of containers";
+const SEPARATE_IDS: &str = "this Docker separates the user numbers of containers already, so nothing is accepted: shared_ids: refuse";
+const ANSWER: usize = 16 << 10;
+const DETAIL: usize = 12 << 10;
+const STICKY: u32 = 0o1000;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Fault {
@@ -80,9 +87,9 @@ pub(crate) enum Fault {
     )]
     UndecidedPolicy,
     #[error(
-        "the section of containers is already in the policy and says otherwise than --{key}={value}; change it there by hand"
+        "the section of containers is already in the policy and says otherwise than --engine={0}; change it there by hand"
     )]
-    SaysOtherwise { key: &'static str, value: String },
+    SaysOtherwise(&'static str),
     #[error(
         "there is no container engine, and only Debian 13 brings a Podman that fits; this server says it is {0:?}"
     )]
@@ -103,6 +110,37 @@ pub(crate) enum Fault {
     NameServer(Error),
     #[error("Podman does not name the folder of its storage: it says {0:?}")]
     NoStorage(String),
+    #[error("the answer of the check is over {max} bytes", max = ANSWER)]
+    TooLong,
+}
+
+impl Fault {
+    fn refusal(&self) -> Option<&'static str> {
+        match self {
+            Self::NotRoot
+            | Self::Io { .. }
+            | Self::Terminal(_)
+            | Self::Program(_)
+            | Self::Changed(_)
+            | Self::TooLong
+            | Self::Host(agent::PolicyError::Read { .. })
+            | Self::OpenStorage(Error::Io { .. })
+            | Self::NameServer(Error::Io { .. }) => None,
+            Self::Host(_) => Some("policy"),
+            Self::NotPlain(_) => Some("policy_not_plain"),
+            Self::Section(_) => Some("section"),
+            Self::Layout(_) => Some("policy_layout"),
+            Self::NewPolicy(_) | Self::Misread => Some("new_policy"),
+            Self::NoSiteUsers => Some("no_uid_range"),
+            Self::TwoEngines | Self::UndecidedPolicy => Some("two_engines"),
+            Self::SaysOtherwise(_) => Some("other_engine"),
+            Self::NotDebian(_) => Some("not_debian"),
+            Self::NoDocker => Some("no_docker"),
+            Self::OpenStorage(_) => Some("open_storage"),
+            Self::NoStorage(_) => Some("no_storage"),
+            Self::NameServer(_) => Some("name_server"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -123,14 +161,20 @@ pub(crate) struct Asked {
     check: bool,
     #[arg(
         long,
+        requires = "check",
+        help = "Print what the check has found as one line of JSON"
+    )]
+    pub(crate) json: bool,
+    #[arg(
+        long,
         value_name = "ENGINE",
-        help = "The engine to use when Docker and Podman are both installed"
+        help = "The engine to use when Docker and Podman are both installed; without a terminal the answer is podman"
     )]
     engine: Option<EngineName>,
     #[arg(
         long,
         value_name = "ANSWER",
-        help = "Whether the panel may create containers in a Docker without separate user numbers; without a terminal the answer is refuse"
+        help = "Whether the panel may create containers in a Docker without separate user numbers; without a terminal the answer is refuse. It also changes the answer that is in the policy already"
     )]
     shared_ids: Option<SharedIds>,
 }
@@ -148,7 +192,10 @@ pub(crate) struct Setup<'a> {
     asked: Asked,
     ask: Ask<'a>,
     say: Say<'a>,
-    changes: usize,
+    engine: Option<Kind>,
+    accepts: Option<bool>,
+    packages: Vec<&'static str>,
+    changes: Vec<String>,
 }
 
 struct Wanted {
@@ -174,12 +221,108 @@ impl<'a> Setup<'a> {
             asked,
             ask,
             say,
-            changes: 0,
+            engine: None,
+            accepts: None,
+            packages: Vec::new(),
+            changes: Vec::new(),
         }
     }
 
     pub(crate) fn run(&mut self) -> Result<(), Fault> {
+        self.steps()?;
+        match (self.changes.is_empty(), self.asked.check) {
+            (true, _) => (self.say)("nothing to change"),
+            (false, true) => (self.say)("nothing is changed: this was a check"),
+            (false, false) => (self.say)(READY),
+        }
+        Ok(())
+    }
+
+    pub(crate) fn answer(&mut self) -> Result<String, Fault> {
+        (self.asked.check, self.asked.json) = (true, true);
+        let mut refusal = Value::Null;
+        if let Err(fault) = self.steps() {
+            let Some(key) = fault.refusal() else {
+                return Err(fault);
+            };
+            refusal = json!({ "key": key, "detail": short(&fault.to_string()) });
+            self.packages.clear();
+            self.changes.clear();
+        }
+        let mut found = vec![Kind::Docker, Kind::Podman];
+        found.retain(|engine| self.is_present(*engine));
+        let known = match (self.engine, found.as_slice()) {
+            (Some(engine), _) => found.contains(&engine).then_some(engine),
+            (None, [only]) => Some(*only),
+            (None, _) => None,
+        };
+        let about = known.and_then(|engine| self.about(engine));
+        let (version, containers) = about.unzip();
+        let other = self.engine.and_then(|engine| {
+            let mut others = found.iter().filter(|found| **found != engine);
+            others.next().map(|other| section::engine(*other))
+        });
+        let found: Vec<_> = found.into_iter().map(section::engine).collect();
+        let answer = json!({
+            "engine": self.engine.map(section::engine),
+            "found": found,
+            "version": version,
+            "containers": containers,
+            "sharedIds": self.accepts.map(section::shared_ids),
+            "other": other,
+            "packages": self.packages,
+            "changes": self.changes,
+            "refusal": refusal,
+        });
+        let answer = answer.to_string();
+        match answer.len() < ANSWER {
+            true => Ok(answer),
+            false => Err(Fault::TooLong),
+        }
+    }
+
+    fn about(&mut self, engine: Kind) -> Option<(String, usize)> {
+        let about = match engine {
+            Kind::Docker => self.about_docker(),
+            Kind::Podman => self.about_podman(),
+        };
+        about
+            .inspect_err(|reason| {
+                (self.say)(&format!(
+                    "the version and the containers of {} are not known: {reason}",
+                    section::engine(engine)
+                ));
+            })
+            .ok()
+    }
+
+    fn about_docker(&self) -> Result<(String, usize), String> {
+        let unit = unit_of(Kind::Docker);
+        if !self.is_on(unit).map_err(|fault| fault.to_string())? {
+            return Err(format!("{unit} is stopped"));
+        }
+        let socket = self.base.join(DOCKER_SOCKET);
+        let docker = Engine::connect(&socket, ANSWERING).map_err(|error| error.to_string())?;
+        let listed = docker.containers(ANSWERING).list(true);
+        let containers = listed.map_err(|error| error.to_string())?.len();
+        Ok((docker.version().to_owned(), containers))
+    }
+
+    fn about_podman(&self) -> Result<(String, usize), String> {
+        let args = ["info", "--format", ABOUT_PODMAN];
+        let answer = self.programs.run(Program::Podman, &args, None)?.whole()?;
+        let said = answer.out.trim();
+        said.split_once(' ')
+            .and_then(|(version, containers)| Some((version.to_owned(), containers.parse().ok()?)))
+            .ok_or_else(|| format!("it says {said:?}"))
+    }
+
+    fn steps(&mut self) -> Result<(), Fault> {
         let wanted = self.wanted()?;
+        self.accepts = Some(wanted.policy.shared_ids() == policy::SharedIds::Accept);
+        if let Some((_, after)) = &wanted.text {
+            self.try_policy(after, &wanted.policy)?;
+        }
         let mut storage = PathBuf::from(STORAGE);
         let brings_podman = wanted.engine == Kind::Podman && !self.has(&PODMAN);
         if wanted.engine == Kind::Podman {
@@ -202,11 +345,6 @@ impl<'a> Setup<'a> {
             let root = self.storage_of_the_service(&storage);
             self.storage_is_closed(&root).map_err(Fault::OpenStorage)?;
         }
-        match (self.changes, self.asked.check) {
-            (0, _) => (self.say)("nothing to change"),
-            (_, true) => (self.say)("nothing is changed: this was a check"),
-            (_, false) => (self.say)(READY),
-        }
         Ok(())
     }
 
@@ -225,17 +363,19 @@ impl<'a> Setup<'a> {
                 .and_then(|fields| fields.insert(SITE_USERS.to_owned(), named.clone()));
             let policy = Policy::parse(&class)?;
             let engine = self.chosen(&policy)?;
-            let text = match earlier == Some(named) {
-                true => None,
-                false => {
-                    let after = section::with_site_users(&before, users)?;
-                    Some((before, after))
-                }
-            };
+            let mut after = None;
+            if earlier != Some(named) {
+                after = Some(section::with_site_users(&before, users)?);
+            }
+            if let Some(accepts) = self.new_answer(engine, &policy)? {
+                let text = after.as_deref().unwrap_or(&before);
+                after = Some(section::with_shared_ids(text, accepts)?);
+                class[section::SHARED_IDS] = section::shared_ids(accepts).into();
+            }
             return Ok(Wanted {
                 engine,
-                policy,
-                text,
+                policy: Policy::parse(&class)?,
+                text: after.map(|after| (before, after)),
             });
         }
         let engine = match (self.asked.engine, self.has(&DOCKER), self.has(&PODMAN)) {
@@ -244,6 +384,7 @@ impl<'a> Setup<'a> {
             (None, true, false) => Kind::Docker,
             (None, false, _) => Kind::Podman,
         };
+        self.engine = Some(engine);
         self.is_there(engine)?;
         let accepts = engine == Kind::Docker && self.accepts_shared_ids()?;
         let after = section::added(&before, engine, accepts, users)?;
@@ -259,7 +400,7 @@ impl<'a> Setup<'a> {
         })
     }
 
-    fn chosen(&self, policy: &Policy) -> Result<Kind, Fault> {
+    fn chosen(&mut self, policy: &Policy) -> Result<Kind, Fault> {
         let engine = match policy.engine() {
             EngineChoice::Docker => Kind::Docker,
             EngineChoice::Podman => Kind::Podman,
@@ -269,20 +410,24 @@ impl<'a> Setup<'a> {
                 (false, _) => Kind::Podman,
             },
         };
-        if let Some(asked) = self.asked.engine
-            && Kind::from(asked) != engine
+        self.engine = Some(engine);
+        if let Some(asked) = self.asked.engine.map(Kind::from)
+            && asked != engine
         {
-            return Err(otherwise("engine", asked));
-        }
-        let accepts = policy.shared_ids() == policy::SharedIds::Accept;
-        if let Some(asked) = self.asked.shared_ids
-            && engine == Kind::Docker
-            && (asked == SharedIds::Accept) != accepts
-        {
-            return Err(otherwise("shared-ids", asked));
+            return Err(Fault::SaysOtherwise(section::engine(asked)));
         }
         self.is_there(engine)?;
         Ok(engine)
+    }
+
+    fn new_answer(&mut self, engine: Kind, policy: &Policy) -> Result<Option<bool>, Fault> {
+        let accepts = policy.shared_ids() == policy::SharedIds::Accept;
+        let wanted = match (self.asked.shared_ids, engine) {
+            (Some(SharedIds::Refuse), _) => false,
+            (Some(SharedIds::Accept), Kind::Docker) if !accepts => self.accepts_shared_ids()?,
+            _ => accepts,
+        };
+        Ok((wanted != accepts).then_some(wanted))
     }
 
     fn is_there(&self, engine: Kind) -> Result<(), Fault> {
@@ -294,22 +439,37 @@ impl<'a> Setup<'a> {
     }
 
     fn one_of_two(&mut self) -> Result<Kind, Fault> {
-        let answer = (self.ask)(TWO_ENGINES).map_err(Fault::Terminal)?;
-        match answer.as_deref() {
+        match self.answer_to(TWO_ENGINES)?.as_deref() {
             Some("docker") => Ok(Kind::Docker),
             Some("podman") => Ok(Kind::Podman),
-            _ => Err(Fault::TwoEngines),
+            Some(_) => Err(Fault::TwoEngines),
+            None => {
+                (self.say)(DOCKER_UNSEEN);
+                Ok(Kind::Podman)
+            }
+        }
+    }
+
+    fn answer_to(&mut self, question: &str) -> Result<Option<String>, Fault> {
+        match self.asked.json {
+            true => Ok(None),
+            false => (self.ask)(question).map_err(Fault::Terminal),
         }
     }
 
     fn accepts_shared_ids(&mut self) -> Result<bool, Fault> {
-        let socket = self.base.join("run/docker.sock");
+        let socket = self.base.join(DOCKER_SOCKET);
         let docker = unit_of(Kind::Docker);
         if self.is_on(docker)? {
             let info =
                 Engine::connect(&socket, ANSWERING).and_then(|docker| docker.info(ANSWERING));
             match info {
-                Ok(info) if info.userns_remap => return Ok(false),
+                Ok(info) if info.userns_remap => {
+                    if self.asked.shared_ids == Some(SharedIds::Accept) {
+                        (self.say)(SEPARATE_IDS);
+                    }
+                    return Ok(false);
+                }
                 Ok(_) => {}
                 Err(error) => (self.say)(&format!(
                     "Docker does not say whether it separates user numbers, so it is taken for one that does not: {error}"
@@ -323,7 +483,7 @@ impl<'a> Setup<'a> {
         if let Some(asked) = self.asked.shared_ids {
             return Ok(asked == SharedIds::Accept);
         }
-        let answer = (self.ask)(SHARED_IDS).map_err(Fault::Terminal)?;
+        let answer = self.answer_to(SHARED_IDS)?;
         let accepts = answer.as_deref() == Some("yes");
         if !accepts {
             (self.say)("the panel may not create containers in this Docker: shared_ids: refuse");
@@ -345,6 +505,7 @@ impl<'a> Setup<'a> {
         let path = self.base.join(root.strip_prefix("/").unwrap_or(root));
         let shown = root.display();
         if !path.try_exists().map_err(at(&path))? {
+            self.can_be_closed(root)?;
             if self.plan(&format!("make {shown} for root alone")) {
                 let above = path.parent().unwrap_or(&path);
                 let mut parents = fs::DirBuilder::new();
@@ -374,6 +535,23 @@ impl<'a> Setup<'a> {
         Ok(())
     }
 
+    fn can_be_closed(&self, root: &Path) -> Result<(), Fault> {
+        let is_there = |above: &&Path| {
+            let above = above.strip_prefix("/").unwrap_or(above);
+            self.base.join(above).exists()
+        };
+        let above = root.ancestors().skip(1).find(is_there);
+        let (owner, _) = ourselves();
+        match self.storage_is_closed(above.unwrap_or(Path::new("/"))) {
+            Err(Error::Open { uid, mode, .. })
+                if (uid == 0 || uid == owner) && (mode & 0o022 == 0 || mode & STICKY != 0) =>
+            {
+                Ok(())
+            }
+            closed => closed.map_err(Fault::OpenStorage),
+        }
+    }
+
     fn storage_is_closed(&self, root: &Path) -> Result<(), Error> {
         let storage = Storage {
             kind: Kind::Podman,
@@ -400,7 +578,7 @@ impl<'a> Setup<'a> {
     }
 
     fn install(&mut self, engine: Kind) -> Result<(), Fault> {
-        let packages: &[&str] = match engine {
+        let packages: &[&'static str] = match engine {
             Kind::Docker if self.programs.has(Program::Nft) => &[],
             Kind::Docker => &FOR_DOCKER,
             Kind::Podman => &FOR_PODMAN,
@@ -411,6 +589,7 @@ impl<'a> Setup<'a> {
                 missing.push(*package);
             }
         }
+        self.packages.clone_from(&missing);
         if missing.is_empty() || !self.plan(&format!("install {}", missing.join(" "))) {
             return Ok(());
         }
@@ -442,6 +621,13 @@ impl<'a> Setup<'a> {
         }
     }
 
+    fn try_policy(&self, text: &str, wanted: &Policy) -> Result<(), Fault> {
+        let trial = format!("run/keel-containers-setup.{}", std::process::id());
+        let (owner, group) = ourselves();
+        let trial = Staged::write(&self.base.join(trial), text, (owner, group, 0o600))?;
+        reads_as(&trial.path, wanted)
+    }
+
     fn replace_policy(&mut self, before: &str, after: &str, wanted: &Policy) -> Result<(), Fault> {
         let path = self.base.join(POLICY);
         let kept = path.with_extension("yaml.before-containers");
@@ -456,10 +642,7 @@ impl<'a> Setup<'a> {
         let found = plain(&path)?;
         let rights = (found.uid(), found.gid(), found.mode() & 0o7777);
         let new = Staged::write(&path, after, rights)?;
-        let (loaded, _) = service::section(&new.path).map_err(Fault::NewPolicy)?;
-        if loaded != *wanted {
-            return Err(Fault::Misread);
-        }
+        reads_as(&new.path, wanted)?;
         Staged::write(&kept, before, rights)?.put()?;
         if fs::read_to_string(&path).map_err(at(&path))? != before {
             return Err(Fault::Changed(path));
@@ -551,13 +734,13 @@ impl<'a> Setup<'a> {
     }
 
     fn plan(&mut self, what: &str) -> bool {
-        self.changes += 1;
+        self.changes.push(what.to_owned());
         let is_done = !self.asked.check;
-        let line = match is_done {
-            true => format!("==> {what}"),
-            false => format!("to do: {what}"),
-        };
-        (self.say)(&line);
+        match (is_done, self.asked.json) {
+            (true, _) => (self.say)(&format!("==> {what}")),
+            (false, false) => (self.say)(&format!("to do: {what}")),
+            (false, true) => {}
+        }
         is_done
     }
 
@@ -578,6 +761,13 @@ impl<'a> Setup<'a> {
             .programs
             .run(Program::Systemctl, &["is-active", unit], None)?;
         Ok(matches!(said.out.trim(), "active" | "reloading"))
+    }
+
+    fn is_present(&self, engine: Kind) -> bool {
+        match engine {
+            Kind::Docker => self.has(&DOCKER),
+            Kind::Podman => self.has(&PODMAN),
+        }
     }
 
     fn has(&self, paths: &[&str]) -> bool {
@@ -708,20 +898,35 @@ fn at(path: &Path) -> impl FnOnce(io::Error) -> Fault {
     move |source| Fault::Io { path, source }
 }
 
-fn otherwise(key: &'static str, value: impl ValueEnum) -> Fault {
-    let value = value.to_possible_value();
-    Fault::SaysOtherwise {
-        key,
-        value: value.map_or_else(String::new, |value| value.get_name().to_owned()),
+fn reads_as(path: &Path, wanted: &Policy) -> Result<(), Fault> {
+    let (loaded, _) = service::section(path).map_err(Fault::NewPolicy)?;
+    match loaded == *wanted {
+        true => Ok(()),
+        false => Err(Fault::Misread),
     }
+}
+
+fn short(text: &str) -> String {
+    let mut length = 0;
+    let fits = |c: &char| {
+        length += match c {
+            '"' | '\\' => 2,
+            c if c.is_control() => 6,
+            c => c.len_utf8(),
+        };
+        length <= DETAIL
+    };
+    text.chars().take_while(fits).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::io::{BufRead, BufReader};
     use std::os::unix::fs::symlink;
     use std::os::unix::net::UnixListener;
     use std::sync::{Mutex, MutexGuard, PoisonError};
+    use std::thread;
 
     use super::*;
 
@@ -734,13 +939,21 @@ shift 3
 for name; do echo "$name" >>"$here/installed"; done
 cp -p "$here/podman-package" "$here/usr/bin/podman"
 "#;
-    const PODMAN_INFO: &str =
-        r#"cat "$here/graphroot" 2>/dev/null || echo /var/lib/containers/storage"#;
+    const PODMAN_INFO: &str = r#"case $3 in
+  *Version*) echo 5.4.2 3 ;;
+  *) cat "$here/graphroot" 2>/dev/null || echo /var/lib/containers/storage ;;
+esac
+"#;
     const DPKG_QUERY: &str = r#"grep -qx "$3" "$here/installed" 2>/dev/null && echo installed"#;
     const SYSTEMCTL: &str = r#"case $1 in
   is-enabled) [ -e "$here/enabled-$2" ] && echo enabled || echo disabled ;;
   is-active) [ -e "$here/active-$2" ] && echo active || echo inactive ;;
   *)
+    if [ "$*" = "start keel-podman.service" ] &&
+      ! grep -q 1003 "$here/etc/containers/containers.conf.d/10-keel.conf"; then
+      echo "Podman starts before its name server has a port" >&2
+      exit 1
+    fi
     echo "$*" >>"$here/log"
     case $1 in
       enable) : >"$here/enabled-$2" ;;
@@ -763,6 +976,7 @@ esac
                 _alone: ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner),
             };
             room.folder("", 0o755);
+            room.folder("run", 0o755);
             for (name, script) in [
                 ("apt-get", APT_GET),
                 ("dpkg-query", DPKG_QUERY),
@@ -825,6 +1039,56 @@ esac
             let base = self.temporary.path().to_owned();
             Setup::new(base, asked, &mut ask, &mut say).run()?;
             Ok(said)
+        }
+
+        fn json(&self, asked: Asked) -> Result<Value, Fault> {
+            let mut ask = |question: &str| -> io::Result<Option<String>> { panic!("{question}") };
+            let mut say = |line: &str| assert!(!line.contains("to do"), "{line}");
+            let base = self.temporary.path().to_owned();
+            let before = self.files();
+            let answer = Setup::new(base, asked, &mut ask, &mut say).answer();
+            assert_eq!(self.files(), before);
+            let answer = answer?;
+            assert!(answer.len() < 16 << 10 && !answer.contains('\n'));
+            Ok(serde_json::from_str(&answer).unwrap())
+        }
+
+        fn put_docker_with_ids_of_its_own(&self) {
+            self.put("usr/bin/dockerd", "", 0o755);
+            self.put("installed", "nftables\n", 0o644);
+            self.put("active-docker.service", "", 0o644);
+            let socket = UnixListener::bind(self.path(DOCKER_SOCKET)).unwrap();
+            thread::spawn(move || {
+                for stream in socket.incoming() {
+                    let stream = stream.unwrap();
+                    let mut asked = String::new();
+                    let mut head = BufReader::new(&stream);
+                    while head.read_line(&mut asked).unwrap() > 2 {}
+                    let one = json!({ "Id": "a", "Created": 1, "State": "running" });
+                    let line = asked.lines().next().unwrap();
+                    let answer = if line.contains("/_ping") {
+                        "OK".to_owned()
+                    } else if line.contains("/version") {
+                        let engine = json!({ "Name": "Engine", "Version": "29.0.1" });
+                        json!({ "Version": "29.0.1", "ApiVersion": "1.51", "Components": [engine] })
+                            .to_string()
+                    } else if line.contains("/containers/json") {
+                        json!([one, one]).to_string()
+                    } else {
+                        json!({
+                            "DockerRootDir": "/var/lib/docker",
+                            "MemTotal": 1,
+                            "SecurityOptions": ["name=userns"],
+                        })
+                        .to_string()
+                    };
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                        answer.len()
+                    );
+                    (&stream).write_all((head + &answer).as_bytes()).unwrap();
+                }
+            });
         }
 
         fn files(&self) -> BTreeMap<PathBuf, Vec<u8>> {
@@ -920,7 +1184,9 @@ esac
         for asked in [check, Asked::default()] {
             let said = room.run(asked, None).unwrap();
             let written = place(&said, &step).unwrap();
-            assert!(written < place(&said, "start keel-containers").unwrap());
+            for service in ["keel-containers", "keel-podman"] {
+                assert!(written < place(&said, &format!("start {service}")).unwrap());
+            }
             assert_eq!(names.file().exists(), !asked.check);
         }
 
@@ -972,25 +1238,197 @@ esac
             let line = format!("shared_ids: {shared_ids}\n");
             assert!(policy.contains(&line), "{asked:?} {answer:?} {policy}");
             assert!(!room.path(&format!("{UNITS}/keel-podman.service")).exists());
-            let again = room.run(accept(), None);
-            match shared_ids {
-                "accept" => assert_eq!(again.unwrap().last().unwrap(), "nothing to change"),
-                _ => assert!(
-                    matches!(again, Err(Fault::SaysOtherwise { .. })),
-                    "{again:?}"
-                ),
-            }
+            let again = room.run(Asked::default(), Some("yes")).unwrap();
+            assert_eq!(again.last().unwrap(), "nothing to change");
+            assert_eq!(room.read(POLICY), policy);
         }
     }
 
     #[test]
-    fn two_engines_without_a_choice_and_a_system_without_podman_are_refused() {
+    fn the_answer_in_the_policy_is_changed_by_the_key_alone_and_another_engine_is_refused() {
         let room = Room::new();
-        for engine in ["dockerd", "podman"] {
-            room.put(&format!("usr/bin/{engine}"), "", 0o755);
+        room.put("usr/bin/dockerd", "", 0o755);
+        room.run(Asked::default(), None).unwrap();
+        let refuse = Asked {
+            shared_ids: Some(SharedIds::Refuse),
+            ..Asked::default()
+        };
+        for (asked, from, to) in [(accept(), "refuse", "accept"), (refuse, "accept", "refuse")] {
+            let before = room.read(POLICY);
+            fs::remove_file(room.path("log")).unwrap();
+            room.run(asked, None).unwrap();
+            let line = |answer: &str| format!("shared_ids: {answer}\n");
+            let after = before.replacen(&line(from), &line(to), 1);
+            assert_ne!(after, before);
+            assert_eq!(room.read(POLICY), after);
+            assert_eq!(room.read("etc/keel/agent.yaml.before-containers"), before);
+            assert_eq!(
+                room.read("log"),
+                "restart keel-containers.service\nrestart keel-privileged.service\n"
+            );
+            let again = room.run(asked, None).unwrap();
+            assert_eq!(again.last().unwrap(), "nothing to change");
         }
-        assert!(matches!(room.run(accept(), None), Err(Fault::TwoEngines)));
+        let podman = Asked {
+            engine: Some(EngineName::Podman),
+            ..accept()
+        };
+        let before = room.files();
+        let refused = room.run(podman, None);
+        assert!(
+            matches!(refused, Err(Fault::SaysOtherwise("podman"))),
+            "{refused:?}"
+        );
+        assert_eq!(room.files(), before);
+    }
+
+    #[test]
+    fn a_change_the_policy_would_not_take_is_refused_before_anything_changes() {
+        let room = Room::new();
+        room.put("usr/bin/dockerd", "", 0o755);
+        let policy = section::added(FOREIGN, Kind::Docker, false, users()).unwrap();
+        let line = "          shared_ids: refuse\n";
+        assert!(policy.contains(line), "{policy}");
+        room.put(POLICY, &policy.replacen(line, &line.repeat(2), 1), 0o640);
+        let before = room.files();
+        let refused = room.run(accept(), None);
+        assert!(matches!(refused, Err(Fault::Misread)), "{refused:?}");
+        assert_eq!(room.files(), before);
+        assert_eq!(room.json(accept()).unwrap()["refusal"]["key"], "new_policy");
+    }
+
+    #[test]
+    fn a_docker_with_user_numbers_of_its_own_is_described_and_accepts_nothing() {
+        let room = Room::new();
+        room.put_docker_with_ids_of_its_own();
+        room.run(accept(), None).unwrap();
+        assert!(room.read(POLICY).contains("shared_ids: refuse\n"));
+        let again = room.run(accept(), None).unwrap();
+        assert_eq!(again[0], SEPARATE_IDS);
+        assert_eq!(again.last().unwrap(), "nothing to change");
+        assert_eq!(
+            room.json(accept()).unwrap(),
+            json!({
+                "engine": "docker", "found": ["docker"], "version": "29.0.1", "containers": 2,
+                "sharedIds": "refuse", "other": null, "packages": [], "changes": [],
+                "refusal": null,
+            })
+        );
+    }
+
+    #[test]
+    fn the_json_of_a_check_says_what_the_text_does_and_nothing_after_the_setup() {
+        let room = Room::new();
+        let check = Asked {
+            check: true,
+            ..Asked::default()
+        };
+        let said = room.run(check, None).unwrap();
+        let changes: Vec<_> = said
+            .iter()
+            .filter_map(|l| l.strip_prefix("to do: "))
+            .collect();
+        assert_eq!(
+            room.json(Asked::default()).unwrap(),
+            json!({
+                "engine": "podman", "found": [], "version": null, "containers": null,
+                "sharedIds": "refuse", "other": null, "packages": FOR_PODMAN, "changes": changes,
+                "refusal": null,
+            })
+        );
+        room.run(Asked::default(), None).unwrap();
+        assert_eq!(
+            room.json(Asked::default()).unwrap(),
+            json!({
+                "engine": "podman", "found": ["podman"], "version": "5.4.2", "containers": 3,
+                "sharedIds": "refuse", "other": null, "packages": [], "changes": [],
+                "refusal": null,
+            })
+        );
+    }
+
+    #[test]
+    fn what_the_setup_would_refuse_is_in_the_json_and_stops_it_before_anything_changes() {
+        fn section_of(room: &Room, engine: &str) {
+            let policy = section::added(FOREIGN, Kind::Docker, false, users()).unwrap();
+            let policy = policy.replacen("engine: docker", engine, 1);
+            room.put(POLICY, &policy, 0o640);
+        }
+        let cases: [(&str, fn(&Room)); 11] = [
+            ("policy", |room| room.put(POLICY, "policy: [\n", 0o640)),
+            ("policy_not_plain", |room| {
+                fs::rename(room.path(POLICY), room.path("elsewhere.yaml")).unwrap();
+                symlink(room.path("elsewhere.yaml"), room.path(POLICY)).unwrap();
+            }),
+            ("policy_layout", |room| {
+                let policy = "policy: { uid_range: { from: 100000, to: 165535 } }\n";
+                room.put(POLICY, policy, 0o640);
+            }),
+            ("no_uid_range", |room| {
+                room.put(POLICY, "policy:\n  services: [named]\n", 0o640);
+            }),
+            ("section", |room| section_of(room, "engine: another")),
+            ("no_docker", |room| section_of(room, "engine: docker")),
+            ("two_engines", |room| {
+                section_of(room, "engine: auto");
+                room.put("usr/bin/dockerd", "", 0o755);
+                room.put_podman("usr/bin/podman");
+            }),
+            ("not_debian", |room| {
+                let release = format!("ID={}\n", "\\".repeat(20_000));
+                room.put("etc/os-release", &release, 0o644);
+            }),
+            ("name_server", |room| {
+                room.folder("elsewhere", 0o755);
+                symlink(room.path("elsewhere"), room.path("etc/containers")).unwrap();
+            }),
+            ("open_storage", |room| {
+                room.folder("var/lib/containers", 0o777);
+            }),
+            ("no_storage", |room| {
+                room.put_podman("usr/bin/podman");
+                room.put("graphroot", "nowhere\n", 0o644);
+            }),
+        ];
+        for (key, prepare) in cases {
+            let room = Room::new();
+            prepare(&room);
+            let answer = room.json(Asked::default()).unwrap();
+            assert_eq!(answer["refusal"]["key"], key, "{answer}");
+            assert_eq!(answer["packages"], json!([]));
+            assert_eq!(answer["changes"], json!([]));
+            let before = room.files();
+            let refused = room.run(Asked::default(), None).unwrap_err().to_string();
+            let detail = answer["refusal"]["detail"].as_str().unwrap();
+            assert!(refused.starts_with(detail), "{key}: {refused}");
+            assert!(detail == refused || key == "not_debian", "{key}: {detail}");
+            assert_eq!(room.files(), before, "{key}");
+            assert!(!room.path(&STORAGE[1..]).exists(), "{key}");
+        }
+        let room = Room::new();
+        fs::remove_file(room.path(POLICY)).unwrap();
+        let broken = room.json(Asked::default());
+        assert!(matches!(broken, Err(Fault::Host(_))), "{broken:?}");
+    }
+
+    #[test]
+    fn of_two_engines_podman_is_taken_without_a_terminal_and_a_system_without_podman_is_refused() {
+        let room = Room::new();
+        room.put("usr/bin/dockerd", "", 0o755);
+        room.put_podman("usr/bin/podman");
+        let refused = room.run(accept(), Some(""));
+        assert!(matches!(refused, Err(Fault::TwoEngines)), "{refused:?}");
         assert_eq!(room.read(POLICY), FOREIGN);
+        let answer = room.json(Asked::default()).unwrap();
+        assert_eq!(answer["engine"], "podman");
+        assert_eq!(answer["found"], json!(["docker", "podman"]));
+        assert_eq!(answer["other"], "docker");
+        let said = room.run(accept(), None).unwrap();
+        assert_eq!(said[0], DOCKER_UNSEEN);
+        let section = section::text(Kind::Podman, false, users(), 4);
+        assert!(room.read(POLICY).contains(&section));
+        let again = room.run(accept(), None).unwrap();
+        assert_eq!(again.last().unwrap(), "nothing to change");
         drop(room);
         let room = Room::new();
         room.put("etc/os-release", "ID=debian\nVERSION_ID=\"12\"\n", 0o644);

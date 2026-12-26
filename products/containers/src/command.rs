@@ -68,6 +68,12 @@ fn set_up(asked: Asked) -> Result<(), crate::setup::Fault> {
     if !rustix::process::geteuid().is_root() {
         return Err(crate::setup::Fault::NotRoot);
     }
+    if asked.json {
+        let mut note = |line: &str| eprintln!("{line}");
+        let answer = Setup::new("/".into(), asked, &mut ask, &mut note).answer()?;
+        println!("{answer}");
+        return Ok(());
+    }
     Setup::new("/".into(), asked, &mut ask, &mut |line: &str| {
         println!("{line}")
     })
@@ -101,6 +107,7 @@ mod tests {
         assert_eq!(code(&["--help"]), ExitCode::SUCCESS);
         assert_eq!(code(&["setup", "--help"]), ExitCode::SUCCESS);
         assert_eq!(code(&["setup", "--shared-ids=yes"]), ExitCode::from(2));
+        assert_eq!(code(&["setup", "--json"]), ExitCode::from(2));
         assert_eq!(code(&[]), ExitCode::from(2));
     }
 }

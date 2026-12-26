@@ -643,17 +643,50 @@ server. It installs Podman from Debian when there is no engine, adds the section
 previous file, a check by loading the policy, then the replacement), asks about `shared_ids` when it
 finds Docker, and sets up the services. The installation of a remote server runs the same. Nothing
 is added to `packages.allow`: the panel does not install engines. `--check` shows what would be
-changed. Without a terminal the answers are the keys `--engine=docker|podman`, asked when both are
-installed, and `--shared-ids=refuse|accept`. A repeat changes only what is missing; every setup ends
-with a restart of a running `keel-privileged.service`, so one cut short is made good. The section is
-put in as text, so every other byte of the file stays; a file laid out in another way is refused with
-the lines to add by hand.
+changed. A repeat changes only what is missing; every setup ends with a restart of a running
+`keel-privileged.service`, so one cut short is made good. The section is put in as text, so every
+other byte of the file stays; a file laid out in another way is refused with the lines to add by
+hand. Every refusal that can be known beforehand comes before the first change; for that the new text
+of the policy is loaded from a copy in `/run`, which is removed again, also with `--check`.
+
+**Answers without a terminal.** The keys are `--engine=docker|podman`, asked when both are installed,
+and `--shared-ids=refuse|accept`. With both engines and no `--engine` the setup takes Podman and says
+that the panel does not show the containers of Docker; root changes that with `engine: docker` in the
+section. Without `--shared-ids=accept` the answer about Docker is `refuse`.
+
+**A section that is there already.** The setup changes two values in it and nothing else:
+`site_users`, and `shared_ids` when `--shared-ids` says otherwise than the file, with the same copy of
+the previous file and the same check. `accept` is written for Docker alone, and not for one with
+`userns-remap`, which shares no numbers; for Podman the key `--shared-ids=accept` changes nothing.
+Another `--engine` than the one in the section is refused.
+
+**The check for a program.** `keel containers setup --check --json` asks nothing and prints one line
+of JSON of at most 16 KiB to the standard output; remarks go to the standard error. `--json` without
+`--check` is not accepted.
+
+| Field | Meaning |
+|-------|---------|
+| `engine` | the engine that would be used, `docker` or `podman`; `null` when the setup refuses before it is chosen |
+| `found` | the engines that are present |
+| `version`, `containers` | of `engine` when it is present, or of the only engine found when none is chosen; `null` when that engine does not say, for example a stopped Docker, which is not started |
+| `sharedIds` | `shared_ids` after the setup; `null` when the setup refuses before it is known |
+| `other` | the engine that is present and would not be used |
+| `packages` | what would be installed |
+| `changes` | the lines the text form prints as "to do" |
+| `refusal` | `null`, or `key`, a fixed word, and `detail`, the message with the lines to write or the command to run; `packages` and `changes` are then empty |
+
+The keys are `policy` (the policy does not load), `policy_not_plain`, `policy_layout`, `new_policy`
+(the changed policy would not load or would read otherwise), `section`, `no_uid_range`, `two_engines`
+(the section leaves the choice open), `other_engine`, `not_debian`, `no_docker`, `open_storage`,
+`no_storage` and `name_server`. The exit code is 0 with a refusal too; another code means that the
+check itself broke, for example because a file cannot be read or a program does not run.
 
 Podman 5.4 of Debian makes its storage, `/var/lib/containers/storage`, with the mode 0755, and the
 agent does not work over an open storage. The setup makes it before the first start of Podman, or
 closes an open one, as `root:root 0700`, when it installs Podman itself or the storage holds no
 container, image or volume. An open storage in use is left as it is: the setup stops before any
-change and prints the `chmod` to run. Where the storage is Podman itself says: before any change when
+change and prints the `chmod` to run. It also stops there when somebody else can write to a directory
+above a storage that is still to be made. Where the storage is Podman itself says: before any change when
 it is there already, also with `--check`, otherwise right after its installation and before the
 policy is written. The service does not mend it either: it starts nothing and
 shows the problem `containers.failed.open_folder` of the server with the same command.
