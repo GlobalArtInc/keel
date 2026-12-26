@@ -85,7 +85,7 @@ impl Client {
         namespace: &Namespace,
         secret: &Name,
     ) -> Result<ReleaseChart, Error> {
-        let packed = self.release(namespace, secret).await?;
+        let packed = self.packed_release(namespace, secret).await?;
         let turn = UNPACKING.acquire().await.map_err(|_| unreadable())?;
         task::spawn_blocking(move || {
             let _turn = turn;

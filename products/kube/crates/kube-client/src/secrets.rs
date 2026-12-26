@@ -204,6 +204,23 @@ impl Client {
         namespace: &Namespace,
         secret: &Name,
     ) -> Result<SecretBytes, Error> {
+        let release = self.encoded_release(namespace, secret).await?;
+        Ok(SecretBytes::from(release.0.as_bytes().to_vec()))
+    }
+
+    pub(crate) async fn packed_release(
+        &self,
+        namespace: &Namespace,
+        secret: &Name,
+    ) -> Result<SecretBytes, Error> {
+        self.encoded_release(namespace, secret).await?.decoded()
+    }
+
+    async fn encoded_release(
+        &self,
+        namespace: &Namespace,
+        secret: &Name,
+    ) -> Result<Encoded, Error> {
         let raw = self.raw_secret(namespace, secret).await?;
         if raw.r#type.as_deref() != Some(HELM_TYPE) || raw.label("owner") != Some(HELM_OWNER) {
             return Err(Error::NotFound {
@@ -212,7 +229,6 @@ impl Client {
         }
         raw.data
             .and_then(|mut data| data.remove(HELM_DATA)?)
-            .map(|release| SecretBytes::from(release.0.as_bytes().to_vec()))
             .ok_or_else(|| Error::broken("the secret of the release is empty"))
     }
 
