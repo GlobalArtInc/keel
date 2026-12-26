@@ -40,7 +40,12 @@ export const CHART: ChartPage = {
     deprecated: false,
     changedAt: '2026-12-09T10:00:00Z',
   },
-  repository: { id: '01900000-0000-7000-8000-000000000862', name: 'shop' },
+  repository: {
+    id: '01900000-0000-7000-8000-000000000862',
+    name: 'shop',
+    kind: 'index',
+    needsLogin: false,
+  },
   versions: VERSIONS,
   versionsCut: false,
   cluster: CLUSTER,
@@ -70,6 +75,21 @@ export const CHART: ChartPage = {
   command: [
     'helm upgrade --install storefront storefront \\',
     '  --repo https://charts.example.com/shop \\',
+    '  --version 4.2.1 \\',
+    '  --namespace storefront --create-namespace',
+  ].join('\n'),
+};
+
+export const LOCKED_CHART: ChartPage = {
+  ...CHART,
+  repository: { ...CHART.repository, needsLogin: true },
+};
+
+export const LOCKED_REGISTRY_CHART: ChartPage = {
+  ...CHART,
+  repository: { ...CHART.repository, kind: 'oci', needsLogin: true },
+  command: [
+    'helm upgrade --install storefront oci://registry.example.com/charts/storefront \\',
     '  --version 4.2.1 \\',
     '  --namespace storefront --create-namespace',
   ].join('\n'),

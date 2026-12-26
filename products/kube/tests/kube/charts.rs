@@ -495,6 +495,10 @@ async fn a_chart_in_a_registry_is_read_by_its_tags_and_its_newest_version_descri
     let command = shown["command"].as_str().expect("a command");
     let first = format!("helm upgrade --install shop {url} \\\n  --version 1.1.0+build.2 \\\n");
     assert!(command.starts_with(&first), "{command}");
+    assert_eq!(shown["repository"]["kind"], json!("oci"));
+    assert_eq!(shown["repository"]["needsLogin"], json!(true));
+    let told = shown.to_string();
+    assert!(!told.contains("\"ci\"") && !told.contains(PASSWORD));
 
     harness.clock().advance(TimeDelta::hours(6));
     run(&harness, JOB).await;
@@ -952,7 +956,7 @@ async fn a_chart_opens_with_its_versions_its_releases_and_the_command() {
             "appVersion": "v3.6", "kubeVersion": ">=1.30", "home": "https://proxy.example.com/",
             "deprecated": false, "changedAt": "2026-12-01T10:00:00Z",
         },
-        "repository": { "id": repository, "name": "opened" },
+        "repository": { "id": repository, "name": "opened", "kind": "index", "needsLogin": false },
         "versions": [version("39.0.0-rc.1", json!([])), newest, version("37.1.0", json!(["traefik"]))],
         "versionsCut": false,
         "cluster": { "id": PRODUCTION, "name": "production" },

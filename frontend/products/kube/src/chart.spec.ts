@@ -13,6 +13,8 @@ import {
   CHART,
   CHART_FUNCTIONS,
   DEPRECATED_CHART,
+  LOCKED_CHART,
+  LOCKED_REGISTRY_CHART,
   NAMESAKES_CHART,
   NOT_INSTALLED_CHART,
   NO_CLUSTER_CHART,
@@ -130,6 +132,24 @@ describe('the page of a chart', () => {
 
     expect(find('.absent')?.textContent?.trim()).toBe(absent);
     expect(find('.unread')?.textContent?.trim()).toBe(unread);
+  });
+
+  it.each([
+    ['open', CHART, undefined],
+    [
+      'an index with a login',
+      LOCKED_CHART,
+      'This repository needs a login: first run helm repo add with --username and --password-stdin, then name the chart as repository/chart and leave --repo out',
+    ],
+    [
+      'a registry with a login',
+      LOCKED_REGISTRY_CHART,
+      'This repository needs a login: run helm registry login first',
+    ],
+  ])('says how to log in beside the command when the repository is %s', async (_, page, told) => {
+    const { find } = await render(page);
+
+    expect(find('[data-section="command"] .login')?.textContent?.trim()).toBe(told);
   });
 
   it('names releases of one name with their namespaces', async () => {

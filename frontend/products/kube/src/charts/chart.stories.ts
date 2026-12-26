@@ -9,6 +9,8 @@ import {
   CHART,
   CHART_FUNCTIONS,
   DEPRECATED_CHART,
+  LOCKED_CHART,
+  LOCKED_REGISTRY_CHART,
   LONG_CHART,
   NAMESAKES_CHART,
   NOT_INSTALLED_CHART,
@@ -60,6 +62,10 @@ export const NotInstalled: Story = shown(NOT_INSTALLED_CHART);
 export const PartlyRead: Story = shown(PARTLY_READ_CHART);
 
 export const Unread: Story = shown(UNREAD_CHART);
+
+export const Locked: Story = shown(LOCKED_CHART);
+
+export const LockedRegistry: Story = shown(LOCKED_REGISTRY_CHART);
 
 export const Refused: Story = shown(REFUSED_CHART);
 

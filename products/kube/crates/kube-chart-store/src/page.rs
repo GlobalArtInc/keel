@@ -66,11 +66,17 @@ struct ChartView {
 }
 
 #[derive(Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde")]
-#[schemars(crate = "keel::sdk::schemars", rename = "KubeChartRepositoryName")]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "KubeChartRepositoryName",
+    rename_all = "camelCase"
+)]
 struct RepositoryView {
     id: String,
     name: String,
+    kind: String,
+    needs_login: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -259,8 +265,10 @@ pub(crate) fn get() -> FunctionDef {
                     changed_at: row.changed_at,
                 },
                 repository: RepositoryView {
+                    needs_login: repository.login.is_some(),
                     id: repository.id,
                     name: repository.name,
+                    kind: repository.kind,
                 },
                 versions,
                 versions_cut: row.versions_cut,

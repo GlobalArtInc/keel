@@ -94,6 +94,11 @@ import { KubeChartVersionsComponent } from './versions.component';
                 [label]="t(keys.command)"
                 [copyLabel]="t(connect.copyCommand)"
               />
+              @if (page.repository.needsLogin) {
+                <p class="note login">
+                  {{ t(page.repository.kind === 'oci' ? keys.loginOci : keys.loginIndex) }}
+                </p>
+              }
               <p class="note">{{ t(keys.installNote) }}</p>
             </keel-kube-card>
             <keel-kube-card data-section="chart" [heading]="t(keys.title)">

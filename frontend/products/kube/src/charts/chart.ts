@@ -3,6 +3,7 @@ import { EMPTY_VALUE } from '@globalart/keel/renderer';
 import { CERTIFICATE } from '../cluster/format';
 import type { Refusal } from '../object/object';
 import { DATE } from '../shared/time';
+import type { RepositoryKind } from './repository';
 
 export const CHART_GET = 'kube.chart.get';
 
@@ -37,6 +38,8 @@ export const CHART_KEYS = {
   install: `${VIEW}.install`,
   command: `${VIEW}.command`,
   installNote: `${VIEW}.installNote`,
+  loginIndex: `${VIEW}.loginIndex`,
+  loginOci: `${VIEW}.loginOci`,
   repository: `${VIEW}.repository`,
   newestVersion: `${VIEW}.newestVersion`,
   publishedOn: `${VIEW}.publishedOn`,
@@ -59,6 +62,8 @@ export interface ChartFacts {
 export interface ChartRepositoryName {
   id: string;
   name: string;
+  kind: RepositoryKind;
+  needsLogin: boolean;
 }
 
 export interface ChartCluster {

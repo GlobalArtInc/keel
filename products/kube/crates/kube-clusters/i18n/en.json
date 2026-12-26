@@ -152,6 +152,8 @@
         "install": "Install or update",
         "command": "Command",
         "installNote": "Keel does not install charts itself. Run the command where helm has access to the cluster, with your own release name and namespace.",
+        "loginIndex": "This repository needs a login: first run helm repo add with --username and --password-stdin, then name the chart as repository/chart and leave --repo out",
+        "loginOci": "This repository needs a login: run helm registry login first",
         "repository": "Repository",
         "newestVersion": "Newest version",
         "publishedOn": "{version}, published {date}",

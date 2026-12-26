@@ -797,7 +797,10 @@ the address and the version in it are foreign text, so whatever is more than let
 few safe signs is put in single quotes, and a chart whose name does not start with a letter or a
 digit is left out: it would be read as an option. A chart of an index is named with `--repo`, a chart
 in a registry by its `oci://` address alone. The release and the namespace take the name of the
-chart, made to fit Kubernetes. The login of the repository is not in the command.
+chart, made to fit Kubernetes. The login of the repository is not in the command. For a repository
+with a login the page says under the command to log in first: with `helm registry login` for a
+registry, with `helm repo add` for an index, for `helm upgrade` takes a password only as an argument,
+which stays in the history of the shell.
 
 `kube.chart.flux` tells the form of a new repository what the Flux of a cluster reads: its
 `HelmRepository` and `OCIRepository` objects with the kind, the name, the namespace and the address, and
