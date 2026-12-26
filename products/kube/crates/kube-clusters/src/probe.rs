@@ -367,7 +367,7 @@ fn unasked(granted: &Granted, reason: &str) -> Vec<CheckRow> {
 
 fn places(scope: &Scope) -> Vec<Option<&Namespace>> {
     match scope {
-        Scope::All => vec![None],
+        Scope::All | Scope::Except(_) => vec![None],
         Scope::Named(names) => names.iter().map(Some).collect(),
     }
 }
@@ -513,7 +513,7 @@ fn rights(granted: &Granted, kinds: &Resources) -> [Right; 3] {
     [
         change,
         Right::new(granted.secrets, scope, &LOOK, &SECRETS, OPENS),
-        Right::new(true, &granted.reading(), &LIST, &kinds.placed, SEES).with_whole(&kinds.whole),
+        Right::new(true, &granted.permitted(), &LIST, &kinds.placed, SEES).with_whole(&kinds.whole),
     ]
 }
 
@@ -536,7 +536,7 @@ async fn judged(client: &Client, right: Option<Right>, until: Instant) -> Judged
 }
 
 pub(crate) async fn held(client: &Client, granted: &Granted, until: Instant) -> Held {
-    let [change, secrets, see] = fitting(rights(granted, &kinds::resources(&granted.reading())));
+    let [change, secrets, see] = fitting(rights(granted, &kinds::resources(&granted.permitted())));
     let (change, secrets, see) = tokio::join!(
         judged(client, change, until),
         judged(client, secrets, until),
@@ -619,10 +619,10 @@ async fn metrics(client: &Client, until: Instant) -> CheckRow {
 }
 
 async fn found(client: &Client, granted: &Granted, until: Instant) -> Found {
-    let scope = granted.reading();
     let nodes = known("nodes", within(until, client.nodes()).await).map(|nodes| nodes.len());
-    let applications = within(until, client.applications(&scope)).await;
+    let applications = within(until, client.applications(&granted.permitted())).await;
     let applications = known("applications", applications).map(Option::unwrap_or_default);
+    let scope = granted.reading();
     let mut workloads = 0;
     let mut managers: BTreeMap<&str, usize> = BTreeMap::new();
     for kind in WorkloadKind::ALL {
@@ -678,6 +678,7 @@ mod tests {
             rights,
             scope: Scope::Named((0..namespaces).map(name).collect()),
             secrets: false,
+            reads: Scope::All,
         }
     }
 
@@ -706,7 +707,7 @@ mod tests {
     fn every_right_is_asked_at_the_limit_and_a_kind_without_a_namespace_once() {
         for rights in [Rights::View, Rights::Work, Rights::Full] {
             let granted = granted(rights, PLACES_CAP);
-            let asked = super::rights(&granted, &kinds::resources(&granted.reading()));
+            let asked = super::rights(&granted, &kinds::resources(&granted.permitted()));
             let [.., see] = &asked;
             let places = |plural: &str| -> Vec<Option<&Namespace>> {
                 let own = see

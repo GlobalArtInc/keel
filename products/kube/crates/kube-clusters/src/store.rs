@@ -8,6 +8,7 @@ use keel::sdk::sea_orm::{
     QueryFilter, Set, TransactionTrait,
 };
 
+use crate::access::Granted;
 use crate::load::{self, Shares};
 use crate::poll::{Failure, Reading};
 use crate::{cluster, snapshot, workload};
@@ -15,7 +16,6 @@ use crate::{cluster, snapshot, workload};
 const UNKNOWN: &str = "unknown";
 const FAILED: &str = "failed";
 const CONNECTED: &str = "connected";
-const VIEW: &str = "view";
 const BATCH: usize = 500;
 const MISSING: &str = "keel.error.service_missing";
 
@@ -115,15 +115,15 @@ pub(crate) async fn write(
 }
 
 async fn forget_outside<C: ConnectionTrait>(tx: &C, row: &cluster::Model) -> Result<bool> {
-    let Some(names) = (row.access == VIEW)
-        .then(|| snapshot::listed(row))
-        .flatten()
-    else {
+    let Ok(granted) = Granted::stored(row) else {
+        return Ok(false);
+    };
+    let Some(outside) = snapshot::outside(&granted.reading(), workload::Column::Namespace) else {
         return Ok(false);
     };
     let deleted = workload::Entity::delete_many()
         .filter(workload::Column::ClusterId.eq(row.id.as_str()))
-        .filter(workload::Column::Namespace.is_not_in(names.iter().map(|name| name.as_str())))
+        .filter(outside)
         .exec(tx)
         .await?;
     Ok(deleted.rows_affected > 0)

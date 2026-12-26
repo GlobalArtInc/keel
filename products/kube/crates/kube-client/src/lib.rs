@@ -42,7 +42,7 @@ pub use events::{EventList, ListedEvent};
 pub use flux::{FluxApplied, FluxObject, FluxObjects, FluxState};
 pub use history::Revision;
 pub use logs::{LogLine, LogQuery};
-pub use metrics::{NodeUsage, PodUsage};
+pub use metrics::{NodeUsage, PodLoad, PodUsage};
 pub use model::{
     Container, ContainerState, Ended, Event, Kind, NamespaceEntry, Node, Pod, RunningPods, Subject,
     Workload,

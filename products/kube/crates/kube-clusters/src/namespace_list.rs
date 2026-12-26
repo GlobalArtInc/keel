@@ -45,7 +45,11 @@ impl Own for Namespaces {
                 }
             })
             .collect();
-        Ok((lines, found.cut))
+        Ok(Lines {
+            lines,
+            cut: found.cut,
+            closed: found.closed,
+        })
     }
 
     fn column(&self, own: &OwnColumn) -> Option<Column> {

@@ -20,8 +20,9 @@ use crate::access::{Granted, Rights};
 use crate::api::Clusters;
 use crate::event_list::is_open;
 use crate::load::share;
+use crate::object_place::is_wide;
 use crate::probe::{Held, Judged};
-use crate::workload_page::{LIMIT, clean, covers, label, opened, within};
+use crate::workload_page::{LIMIT, clean, label, opened, within};
 use crate::{cluster, probe, workload};
 
 pub(crate) const OVERVIEW: &str = "kube.cluster.overview";
@@ -380,18 +381,17 @@ impl Shown {
         now: DateTime<Utc>,
     ) {
         let reading = &granted.reading();
-        let secrets = granted.secrets();
         let pods = async {
-            match reading {
+            match granted.permitted() {
                 Scope::All => Some(within(until, client.running_pods()).await),
-                Scope::Named(_) => None,
+                Scope::Named(_) | Scope::Except(_) => None,
             }
         };
         let (nodes, usage, pods, events, causes, held) = tokio::join!(
             within(until, client.nodes()),
             within(until, client.node_usage()),
             pods,
-            recent(client, reading, secrets.as_ref(), until),
+            recent(client, granted, until),
             causes(client, reading, unwell, until, now),
             probe::held(client, granted, until),
         );
@@ -515,7 +515,7 @@ impl AccountView {
             access: granted.rights,
             namespaces: match &granted.scope {
                 Scope::All => None,
-                Scope::Named(_) => Some(granted.namespaces()),
+                Scope::Named(_) | Scope::Except(_) => Some(granted.namespaces()),
             },
             secrets: granted.secrets,
             granted: GrantedView::default(),
@@ -646,7 +646,7 @@ fn place(reading: &Scope, row: &workload::Model) -> Option<Place> {
         kind,
         WorkloadKind::Deployment | WorkloadKind::StatefulSet | WorkloadKind::DaemonSet
     );
-    (by_pods && row.ready < row.wanted && covers(reading, &namespace))
+    (by_pods && row.ready < row.wanted && reading.covers(&namespace))
         .then_some((kind, namespace, name))
 }
 
@@ -705,26 +705,32 @@ async fn cause(
 
 async fn recent(
     client: &Client,
-    reading: &Scope,
-    secrets: Option<&Scope>,
+    granted: &Granted,
     until: Instant,
 ) -> Vec<Result<Vec<Event>, Error>> {
+    let (reading, secrets) = (&granted.reading(), &granted.secrets());
+    let is_whole = is_wide(&granted.permitted(), reading);
     let places: Vec<Scope> = match reading {
-        Scope::All => vec![Scope::All],
-        Scope::Named(names) => names
+        Scope::Named(names) if !is_whole => names
             .iter()
             .map(|name| Scope::Named([name.clone()].into()))
             .collect(),
+        Scope::All | Scope::Named(_) => vec![Scope::All],
+        Scope::Except(_) => vec![reading.clone()],
     };
     let asked: Vec<_> = places
         .into_iter()
         .map(|place| async move {
-            let read = within(until, client.recent_events(&place)).await;
+            let read = within(until, client.recent_events(&place, reading)).await;
             read.map(|mut events| {
                 events.retain(|event| {
                     let named = event.namespace.as_deref().map(Namespace::parse);
                     let namespace = named.and_then(Result::ok);
-                    is_open(event.is_about_a_secret(), namespace.as_ref(), secrets)
+                    is_open(
+                        event.is_about_a_secret(),
+                        namespace.as_ref(),
+                        secrets.as_ref(),
+                    )
                 });
                 events.truncate(EVENTS_CAP);
                 events

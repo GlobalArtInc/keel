@@ -193,6 +193,7 @@ impl Wanted {
                 Scope::Named(names)
             },
             secrets: self.secrets,
+            reads: Scope::All,
         })
     }
 }
@@ -210,6 +211,7 @@ impl Rewanted {
             rights: self.access,
             scope,
             secrets: self.secrets,
+            reads: Scope::All,
         })
     }
 }
@@ -218,7 +220,7 @@ impl Reach {
     pub(crate) fn of(scope: &Scope) -> Self {
         match scope {
             Scope::All => Self::All,
-            Scope::Named(_) => Self::Named,
+            Scope::Named(_) | Scope::Except(_) => Self::Named,
         }
     }
 }

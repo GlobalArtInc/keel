@@ -9,7 +9,6 @@ use crate::namespaces;
 use crate::object_list::{Asked, Cells, Lines, Listed, Objects, Own, READ, Reader};
 use crate::object_page::GET;
 use crate::snapshots::Line;
-use crate::workload_page::covers;
 
 const STATUS: &str = "status";
 const REASON: &str = "reason";
@@ -62,13 +61,23 @@ impl Own for Events {
         let lines = found
             .events
             .into_iter()
+            .filter(|event| asked.wanted.keeps(event.home.as_ref()))
             .filter(|event| {
                 let is_secret = event.is_about_a_secret();
                 is_open(is_secret, event.namespace.as_ref(), asked.secrets)
             })
             .map(|event| line(asked, event))
             .collect();
-        Ok((lines, found.cut))
+        Ok(Lines {
+            lines,
+            cut: found.cut,
+            closed: found.closed,
+        })
+    }
+
+    fn keeps(&self, asked: Asked<'_>, line: &Line) -> bool {
+        let namespace = line.namespace.as_ref();
+        namespace.is_none_or(|namespace| asked.wanted.covers(namespace))
     }
 
     fn column(&self, own: &OwnColumn) -> Option<Column> {
@@ -189,7 +198,7 @@ pub(crate) fn is_open(
     !is_about_a_secret
         || secrets
             .zip(namespace)
-            .is_some_and(|(scope, namespace)| covers(scope, namespace))
+            .is_some_and(|(scope, namespace)| scope.covers(namespace))
 }
 
 fn line(asked: Asked<'_>, event: ListedEvent) -> Line {

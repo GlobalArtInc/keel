@@ -17,6 +17,7 @@ mod object_yaml;
 mod objects;
 mod pods;
 mod poll;
+mod reads;
 mod rights;
 mod secrets;
 mod services;

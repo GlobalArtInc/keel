@@ -339,15 +339,15 @@ async fn gathered(
 ) -> Reading {
     let narrowed = match &granted.scope {
         Scope::Named(names) => Some(names),
-        Scope::All => None,
+        Scope::All | Scope::Except(_) => None,
     };
-    let reading = granted.reading();
-    let view_only = matches!(reading, Scope::Named(_));
+    let permitted = granted.permitted();
+    let view_only = permitted != Scope::All;
     let listed = Kind::ALL.map(|kind| list(client, kind, narrowed, view_only, until));
     let (nodes, usage, applications, listed) = tokio::join!(
         within(until, client.nodes()),
         within(until, client.node_usage()),
-        within(until, client.applications(&reading)),
+        within(until, client.applications(&permitted)),
         join_all(listed),
     );
     let applications_read = applications.is_ok();

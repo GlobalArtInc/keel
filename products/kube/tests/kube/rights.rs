@@ -5,6 +5,7 @@ use keel_testkit::{Harness, Who, tokio};
 
 use crate::connect::{GET, at, connected, refused, rows_of, stored, with, without};
 use crate::fake::{Answer, CHANGED, Fake, Seen, TOKEN, packed, well};
+use crate::reads::{only, reading};
 use crate::support::{PRODUCTION, attach, data, execute, journal};
 
 const RIGHTS: &str = "kube.cluster.rights";
@@ -124,6 +125,9 @@ async fn the_manifest_of_a_connected_cluster_names_its_own_kinds_and_nothing_of_
         assert_eq!(manifest.replace(CUSTOM_RULE, ""), bare);
         assert_eq!(manifest.contains("- secrets\n"), secrets, "{manifest}");
     }
+    let whole = rights(&harness).await["manifest"].clone();
+    reading(&harness, &only(&["blog"])).await;
+    assert_eq!(rights(&harness).await["manifest"], whole);
     let before = asked(&fake);
     attach(&harness, &fake, "full", "null").await;
     let bare = bare(&harness, json!({ "access": "full", "secrets": true })).await;

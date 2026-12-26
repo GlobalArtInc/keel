@@ -247,7 +247,7 @@ pub(crate) async fn probe(call: Call<Value>) -> Result<Before> {
 }
 
 fn holds(row: &cluster::Model, granted: &Granted) -> bool {
-    Granted::stored(row).is_ok_and(|former| former == *granted)
+    Granted::stored(row).is_ok_and(|former| former.holds_the_rights_of(granted))
 }
 
 async fn stored<C: ConnectionTrait>(db: &C, id: &str) -> Result<cluster::Model> {

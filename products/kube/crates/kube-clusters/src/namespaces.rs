@@ -38,15 +38,16 @@ async fn offered(call: &Call<OptionsQuery>, reader: &Reader) -> Result<Choices> 
             .filter_map(|value| Namespace::parse(value).ok());
         return Ok(choices(known, false));
     }
-    let names = match gate.reading()? {
+    let names = match gate.readable()? {
         Scope::Named(names) => names,
-        Scope::All => reader
+        reading @ (Scope::All | Scope::Except(_)) => reader
             .sheet(call.db(), &gate, READS, &BTreeSet::new())
             .await??
             .sheet
             .lines
             .iter()
             .filter_map(|line| Namespace::parse(&line.name).ok())
+            .filter(|name| reading.covers(name))
             .collect(),
     };
     let search = query.search.trim().to_lowercase();

@@ -157,10 +157,10 @@ impl Desk {
         let Some(_lane) = Lane::take(&actor.lanes, id) else {
             return Err(KeelError::conflict(ERROR_BUSY));
         };
-        let reading = seat.operable(&EDITED)?;
+        let permitted = seat.operable(&EDITED)?;
         let draft = self.edit.read().await?;
         let until = Instant::now() + LIMIT;
-        let site = Site::open(actor, seat.cluster(), reading, until).await?;
+        let site = Site::open(actor, seat.cluster(), permitted, until).await?;
         let live = within(until, seat.live(&site.client))
             .await
             .map_err(|error| actor.unread(&error))?;

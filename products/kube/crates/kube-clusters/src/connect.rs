@@ -11,7 +11,7 @@ use keel::sdk::serde_json;
 use keel::sdk::system::{AuditEvent, AuditOutcome, AuditSink, CallExt, SecretCipher, Texts};
 use keel::sdk::tokio::time::timeout;
 use keel::types::NoteTone;
-use keel_kube_client::{Client, account};
+use keel_kube_client::{Client, Scope, account};
 use keel_system::audit::api::Flush;
 
 use crate::access::{self, Granted};
@@ -198,7 +198,7 @@ impl Left {
             Self::Nothing
         } else if !after.own_account || elsewhere {
             Self::Account
-        } else if Granted::stored(before).is_ok_and(|former| former == *granted) {
+        } else if Granted::stored(before).is_ok_and(|former| former.holds_the_rights_of(granted)) {
             Self::Nothing
         } else {
             Self::Rights
@@ -550,8 +550,10 @@ fn refuse_move(key: &Key, current: &cluster::Model) -> Result<()> {
 }
 
 pub(crate) fn listed(granted: &Granted) -> Option<Value> {
-    let names = granted.namespaces();
-    (!names.is_empty()).then(|| json!(names))
+    match &granted.scope {
+        Scope::All => None,
+        Scope::Named(_) | Scope::Except(_) => Some(json!(granted.namespaces())),
+    }
 }
 
 pub(crate) fn named(name: &str) -> Result<String> {

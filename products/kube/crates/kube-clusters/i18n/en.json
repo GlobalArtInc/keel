@@ -1004,6 +1004,7 @@
         "unread": "The object has not been read",
         "waiting": "You chose this right for Keel, but the cluster has not granted it yet. Apply the file on the rights page of the cluster"
       },
+      "closed": "Not read: {names}. These namespaces are gone from the cluster, or the account has no rights there",
       "cut": "Only the first {limit} are read. Choose a namespace to see the rest",
       "delete": {
         "anyway": "Delete even what Flux or Argo CD will put back",
@@ -1039,6 +1040,7 @@
         "node": "Node",
         "outside_address": "Address outside",
         "pod_address": "Address of the pod",
+        "pods_left_out": "Pods in namespaces Keel does not read",
         "pods_ready": "Ready pods",
         "quality": "Quality of service",
         "restart_policy": "Restart",
@@ -1065,6 +1067,14 @@
         "foreign": {
           "text": "The account from the kubeconfig file has no right to {verb} {resource} in the API group {group}. Grant it in the cluster and try again",
           "title": "Keel may not look here"
+        },
+        "left_out": {
+          "text": "Keel is set not to read this namespace. The settings of the cluster say what it reads",
+          "title": "Keel does not read this namespace"
+        },
+        "nothing_read": {
+          "text": "Keel is set to read only namespaces its account is not given. Choose others in the settings of the cluster",
+          "title": "None of these namespaces can be read"
         },
         "outdated": {
           "text": "The account of Keel in this cluster was created before this section and lacks the right to read it. Its rights need an update",

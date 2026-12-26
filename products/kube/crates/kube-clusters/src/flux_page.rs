@@ -23,6 +23,7 @@ use crate::workload_page::within;
 const OVERVIEW: &str = "kube.flux.overview";
 const PATH: &str = "kube/resources/flux/overview";
 const ABSENT: &str = "kube.flux.absent";
+const CLOSED: &str = "kube.cluster.error.forbidden";
 const TOOLKIT: &str = ".toolkit.fluxcd.io";
 const COUNTS: &str = "counts";
 const FAILURE: &str = "failure";
@@ -262,9 +263,12 @@ async fn gathered(
         let refusal = match read {
             Ok(found) => {
                 lines.extend(summed(entry, &found.objects));
-                found
-                    .cut
-                    .then(|| Refusal::Silent(probe::reason(&Error::TooLarge)))
+                if found.cut {
+                    Some(Refusal::Silent(probe::reason(&Error::TooLarge)))
+                } else {
+                    let is_closed = !found.closed.is_empty();
+                    is_closed.then(|| Refusal::Silent(CLOSED.to_owned()))
+                }
             }
             Err(refusal) => Some(refusal),
         };
@@ -285,12 +289,17 @@ async fn part(
     client: &Client,
     gate: &Gate,
     entry: &'static Entry,
-    scope: &Scope,
+    wanted: &Scope,
     served: &ServedKinds,
     until: Instant,
 ) -> Result<FluxObjects, Refusal> {
-    let error = match within(until, objects(client, entry, scope)).await {
-        Ok(found) => return Ok(found),
+    let scope = gate.way(entry, wanted)?;
+    let error = match within(until, objects(client, entry, &scope)).await {
+        Ok(mut found) => {
+            let objects = &mut found.objects;
+            objects.retain(|object| wanted.keeps(object.namespace.as_ref()));
+            return Ok(found);
+        }
         Err(error) => error,
     };
     let is_forbidden = matches!(error.cause(), Error::Forbidden { .. });

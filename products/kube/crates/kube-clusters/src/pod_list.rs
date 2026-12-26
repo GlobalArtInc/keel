@@ -67,6 +67,23 @@ pub(crate) fn states(table: &Table) -> Vec<Option<PodStatus>> {
     table.rows.iter().map(status).collect()
 }
 
+pub(crate) fn nodes(table: &Table) -> Vec<(Option<String>, Option<PodStatus>)> {
+    let places = Places::of(&table.columns);
+    let node = |pod: &Row| {
+        let cell = pod.cells.get(places.node?)?.as_ref()?;
+        match fitting(Shape::Text, cell)? {
+            Cell::Text(node) => Some(node),
+            Cell::Number(_) | Cell::Flag(_) => None,
+        }
+    };
+    let status = |pod: &Row| state(pod, &places).map(|(status, _)| status);
+    table
+        .rows
+        .iter()
+        .map(|pod| (node(pod), status(pod)))
+        .collect()
+}
+
 fn state<'r>(pod: &'r Row, places: &Places) -> Option<(PodStatus, Option<&'r str>)> {
     let text = |place: usize| match pod.cells.get(place)?.as_ref() {
         Some(Cell::Text(text)) => Some(text.as_str()),
@@ -118,7 +135,11 @@ impl Own for Pods {
                 }
             })
             .collect();
-        Ok((lines, table.cut))
+        Ok(Lines {
+            lines,
+            cut: table.cut,
+            closed: table.closed,
+        })
     }
 
     fn column(&self, own: &OwnColumn) -> Option<Column> {
@@ -173,7 +194,18 @@ impl Own for Pods {
 async fn usage(asked: Asked<'_>) -> Vec<PodUsage> {
     let until = asked.until.min(Instant::now() + USAGE);
     match within(until, asked.client.pod_usage(asked.scope)).await {
-        Ok(used) => used.unwrap_or_default(),
+        Ok(used) => {
+            let load = used.unwrap_or_default();
+            if !load.closed.is_empty() {
+                let namespaces = load.closed.len();
+                tracing::warn!(
+                    cluster = asked.cluster,
+                    namespaces,
+                    "the load of the pods of some namespaces was not read"
+                );
+            }
+            load.pods
+        }
         Err(error) => {
             tracing::warn!(cluster = asked.cluster, error = %error, "the load of the pods was not read");
             Vec::new()

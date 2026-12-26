@@ -28,7 +28,7 @@ use crate::pod_list::printed;
 use crate::pod_log::LOG;
 use crate::probe::{UPDATE, withholds};
 use crate::workload_log::LOGS;
-use crate::workload_page::{LIMIT, clean, covers, label, opened, operable, within};
+use crate::workload_page::{LIMIT, clean, label, opened, operable, within};
 use crate::{cluster, probe, workload};
 
 pub(crate) const GET: &str = "kube.object.get";
@@ -38,6 +38,7 @@ const REASON_READ_ONLY: &str = "kube.object.action.read_only";
 const REASON_RIGHT: &str = "kube.object.action.right";
 const REASON_SOURCE: &str = "kube.object.action.source";
 pub(crate) const REASON_UNREAD: &str = "kube.object.action.unread";
+const PODS_LEFT_OUT: &str = "kube.object.fact.pods_left_out";
 const EVENTS_HOME: &str = "default";
 pub(crate) const EVENTS_CAP: usize = 50;
 const PODS_CAP: usize = 500;
@@ -172,6 +173,11 @@ pub(crate) struct Offer {
 }
 
 type Placed = (Option<Namespace>, ServicePod);
+
+struct Behind {
+    pods: Vec<Placed>,
+    left_out: usize,
+}
 
 pub(crate) struct Viewer<'c> {
     catalogue: Arc<dyn PermissionCatalogue>,
@@ -549,18 +555,18 @@ impl Shown {
         now: DateTime<Utc>,
         until: Instant,
     ) -> Result<Option<Parent>> {
-        let reading = gate.reading()?;
+        let (permitted, reading) = (gate.permitted()?, gate.reading()?);
         let Read {
             client,
             object,
             pod,
         } = read;
-        let managers = Managers::new(reading.clone());
+        let managers = Managers::new(permitted.clone());
         let (edits, deletes) = (self.actions.edit.allowed, self.actions.delete.allowed);
         let (status, events, pods, (owner, unowned), managed, no_edit, no_delete) = tokio::join!(
             status(client, object, pod.as_ref(), now, until),
             events(client, &reading, object, until),
-            pods(client, address, object, &reading, until),
+            pods(client, address, object, (&permitted, &reading), until),
             owner(client, object, pod.is_some(), until),
             managers.owner(client, object, until),
             async { edits && withholds(client, UPDATE, address, until).await },
@@ -584,7 +590,7 @@ impl Shown {
             None => self.denied.push(Part::Events),
         }
         match pods {
-            Ok(Some(pods)) => self.stand(address, pods),
+            Ok(Some(behind)) => self.stand(address, behind),
             Ok(None) if known(address) == NODE => self.denied.push(Part::Pods),
             Ok(None) => {}
             Err(error) => self.miss(Part::Pods, &error),
@@ -608,12 +614,16 @@ impl Shown {
         self.actions.delete.close(REASON_SOURCE);
     }
 
-    fn stand(&mut self, address: &ObjectAddress, mut pods: Vec<Placed>) {
+    fn stand(&mut self, address: &ObjectAddress, Behind { mut pods, left_out }: Behind) {
         let ready = pods.iter().filter(|(_, pod)| pod.ready).count();
         self.facts.push(FactView::new(
             "kube.object.fact.pods_ready",
             format!("{ready} / {}", pods.len()),
         ));
+        if left_out > 0 {
+            let fact = FactView::new(PODS_LEFT_OUT, left_out.to_string());
+            self.facts.push(fact);
+        }
         pods.sort_by_key(|(_, pod)| pod.ready);
         self.pods = pods
             .into_iter()
@@ -666,7 +676,7 @@ async fn events(
         Some(namespace) => namespace.clone(),
         None => Namespace::parse(EVENTS_HOME).ok()?,
     };
-    if !covers(reading, &home) {
+    if !reading.covers(&home) {
         return None;
     }
     let asked = client.object_events(
@@ -696,18 +706,27 @@ async fn pods(
     client: &Client,
     address: &ObjectAddress,
     object: &Object,
-    reading: &Scope,
+    (permitted, reading): (&Scope, &Scope),
     until: Instant,
-) -> Result<Option<Vec<Placed>>, Error> {
+) -> Result<Option<Behind>, Error> {
     match known(address) {
         SERVICE => {
             let found = within(until, client.service_pods(object)).await?;
             let placed = |pod| (address.namespace.clone(), pod);
-            Ok(found.map(|pods| pods.into_iter().map(placed).collect()))
+            Ok(found.map(|pods| Behind {
+                pods: pods.into_iter().map(placed).collect(),
+                left_out: 0,
+            }))
         }
-        NODE if *reading == Scope::All => within(until, node_facts::pods(client, address))
-            .await
-            .map(Some),
+        NODE if *permitted == Scope::All => {
+            let mut pods = within(until, node_facts::pods(client, address)).await?;
+            let all = pods.len();
+            pods.retain(|(namespace, _)| reading.keeps(namespace.as_ref()));
+            Ok(Some(Behind {
+                left_out: all - pods.len(),
+                pods,
+            }))
+        }
         _ => Ok(None),
     }
 }

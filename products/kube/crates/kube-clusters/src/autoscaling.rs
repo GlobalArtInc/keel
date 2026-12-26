@@ -314,7 +314,11 @@ impl Own for Scalers {
                 created_at: scaler.created_at,
             })
             .collect();
-        Ok((lines, found.cut))
+        Ok(Lines {
+            lines,
+            cut: found.cut,
+            closed: found.closed,
+        })
     }
 
     fn column(&self, _: &OwnColumn) -> Option<Column> {
@@ -564,7 +568,7 @@ impl Shown {
 
     fn note(&mut self, part: Part, loaded: &Loaded) {
         match loaded {
-            Ok(sheet) if !sheet.cut => {}
+            Ok(sheet) if !sheet.cut && sheet.closed.is_empty() => {}
             Err(Refusal::Absent) if part != Part::Pods => {}
             Ok(_) | Err(Refusal::Absent | Refusal::Silent(_)) => self.unread.push(part),
             Err(_) => self.denied.push(part),

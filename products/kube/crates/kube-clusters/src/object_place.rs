@@ -11,7 +11,7 @@ use keel_kube_client::{Error, Namespace, ObjectName, Scope};
 
 use crate::access::{Granted, Refused};
 use crate::api::scoped_cluster;
-use crate::workload_page::covers;
+use crate::namespace_facts::NAMESPACE;
 use crate::{cluster, probe};
 
 pub(crate) const ERROR_ADDRESS: &str = "kube.object.error.address";
@@ -22,6 +22,7 @@ const UID_CAP: usize = 128;
 pub(crate) const ROW_CAP: usize = ADDRESS_CAP + 1 + UID_CAP;
 const PLACES_CAP: usize = 20;
 const SECRET: &str = "secret";
+const LEFT_OUT: &str = "left_out";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AddressKind {
@@ -64,6 +65,10 @@ impl AddressKind {
 
     fn is_secret(&self) -> bool {
         matches!(self, Self::Known(entry) if entry.id == SECRET)
+    }
+
+    fn is_namespace(&self) -> bool {
+        matches!(self, Self::Known(entry) if entry.id == NAMESPACE)
     }
 
     fn is_seen_anywhere(&self) -> bool {
@@ -182,6 +187,8 @@ pub enum Refusal {
         group: String,
     },
     Outside,
+    LeftOut,
+    NothingRead,
     SecretsOff,
     Absent,
     Silent(String),
@@ -193,6 +200,8 @@ impl Refusal {
             Self::Outdated => "outdated",
             Self::Foreign { .. } => "foreign",
             Self::Outside => "outside",
+            Self::LeftOut => LEFT_OUT,
+            Self::NothingRead => "nothing_read",
             Self::SecretsOff => "secrets_off",
             Self::Absent => "absent",
             Self::Silent(_) => "silent",
@@ -248,7 +257,7 @@ impl From<Refusal> for KeelError {
         }
         let key = format!("{REFUSAL}.{}.text", refusal.reason());
         let error = match refusal {
-            Refusal::Outside => KeelError::forbidden(key),
+            Refusal::Outside | Refusal::LeftOut | Refusal::NothingRead => KeelError::forbidden(key),
             _ => KeelError::unavailable(key),
         };
         refusal
@@ -327,33 +336,62 @@ impl Gate {
         &self.row
     }
 
+    pub fn permitted(&self) -> Result<Scope, Refusal> {
+        Ok(self.granted()?.permitted())
+    }
+
     pub fn reading(&self) -> Result<Scope, Refusal> {
         Ok(self.granted()?.reading())
     }
 
+    pub fn readable(&self) -> Result<Scope, Refusal> {
+        some(self.reading()?)
+    }
+
     pub fn list(&self, kind: &Entry, asked: &BTreeSet<Namespace>) -> Result<Scope, Refusal> {
-        let scope = if kind.id == SECRET {
-            self.secrets()?
-        } else {
-            self.reading()?
-        };
-        match scope {
-            Scope::Named(_) if !kind.namespaced && !account::is_seen_from_namespaces(kind) => {
-                Err(Refusal::Outside)
-            }
-            _ if !kind.namespaced => Ok(Scope::All),
-            scope if asked.is_empty() => Ok(scope),
-            Scope::All if asked.len() > PLACES_CAP => Ok(Scope::All),
-            Scope::All => Ok(Scope::Named(asked.clone())),
-            Scope::Named(own) => {
-                let both: BTreeSet<Namespace> = own.intersection(asked).cloned().collect();
-                if both.is_empty() {
-                    Err(Refusal::Outside)
-                } else {
-                    Ok(Scope::Named(both))
-                }
-            }
+        let granted = self.granted()?;
+        if kind.id == NAMESPACE {
+            self.readable()?;
+            return Ok(granted.reads.clone());
         }
+        let rights = self.rights(kind)?;
+        if !kind.namespaced {
+            let is_seen = rights == Scope::All || account::is_seen_from_namespaces(kind);
+            return is_seen.then_some(Scope::All).ok_or(Refusal::Outside);
+        }
+        let read = some(rights.clone().common(granted.reads.clone()))?;
+        if asked.is_empty() {
+            return Ok(read);
+        }
+        let asked = Scope::Named(asked.clone());
+        if rights.clone().common(asked.clone()).is_empty() {
+            return Err(Refusal::Outside);
+        }
+        let wanted = read.clone().common(asked);
+        if wanted.is_empty() {
+            return Err(Refusal::LeftOut);
+        }
+        Ok(if is_wide(&rights, &wanted) {
+            read
+        } else {
+            wanted
+        })
+    }
+
+    pub(crate) fn way(&self, kind: &Entry, wanted: &Scope) -> Result<Scope, Refusal> {
+        let is_whole = !kind.namespaced || is_wide(&self.rights(kind)?, wanted);
+        Ok(if is_whole { Scope::All } else { wanted.clone() })
+    }
+
+    fn rights(&self, kind: &Entry) -> Result<Scope, Refusal> {
+        let granted = self.granted()?;
+        if kind.id != SECRET {
+            return Ok(granted.permitted());
+        }
+        granted
+            .secrets
+            .then(|| granted.scope.clone())
+            .ok_or(Refusal::SecretsOff)
     }
 
     pub fn refusal(&self, error: &Error) -> Refusal {
@@ -373,29 +411,59 @@ impl Gate {
     }
 
     fn sees(&self, address: &ObjectAddress) -> Result<(), Refusal> {
-        let scope = self.reading()?;
-        let seen = match &address.namespace {
-            Some(namespace) => covers(&scope, namespace),
-            None => scope == Scope::All || address.kind.is_seen_anywhere(),
-        };
-        seen.then_some(()).ok_or(Refusal::Outside)
+        let granted = self.granted()?;
+        let rights = granted.permitted();
+        if let Some(namespace) = &address.namespace {
+            return placed(&rights, &granted.reads, namespace);
+        }
+        if rights != Scope::All && !address.kind.is_seen_anywhere() {
+            return Err(Refusal::Outside);
+        }
+        let own = Namespace::parse(address.name.as_str()).ok();
+        if address.kind.is_namespace() && !granted.reads.keeps(own.as_ref()) {
+            return Err(Refusal::LeftOut);
+        }
+        Ok(())
     }
 
     fn sees_secret(&self, address: &ObjectAddress) -> Result<(), Refusal> {
-        let scope = self.secrets()?;
-        let seen = address
-            .namespace
-            .as_ref()
-            .is_some_and(|namespace| covers(&scope, namespace));
-        seen.then_some(()).ok_or(Refusal::Outside)
-    }
-
-    fn secrets(&self) -> Result<Scope, Refusal> {
-        self.granted()?.secrets().ok_or(Refusal::SecretsOff)
+        let granted = self.granted()?;
+        if !granted.secrets {
+            return Err(Refusal::SecretsOff);
+        }
+        let namespace = address.namespace.as_ref().ok_or(Refusal::Outside)?;
+        placed(&granted.scope, &granted.reads, namespace)
     }
 
     fn granted(&self) -> Result<&Granted, Refusal> {
         self.granted.as_ref().map_err(|refused| (*refused).into())
+    }
+}
+
+fn some(scope: Scope) -> Result<Scope, Refusal> {
+    if scope.is_empty() {
+        Err(Refusal::NothingRead)
+    } else {
+        Ok(scope)
+    }
+}
+
+pub(crate) fn is_wide(rights: &Scope, wanted: &Scope) -> bool {
+    match (rights, wanted) {
+        (Scope::All, Scope::Named(names)) => names.len() > PLACES_CAP,
+        (Scope::All, Scope::All | Scope::Except(_)) | (Scope::Named(_) | Scope::Except(_), _) => {
+            false
+        }
+    }
+}
+
+pub(crate) fn placed(rights: &Scope, reads: &Scope, namespace: &Namespace) -> Result<(), Refusal> {
+    if !rights.covers(namespace) {
+        Err(Refusal::Outside)
+    } else if !reads.covers(namespace) {
+        Err(Refusal::LeftOut)
+    } else {
+        Ok(())
     }
 }
 
@@ -419,6 +487,14 @@ mod tests {
         Gate::of(cluster::Model {
             namespaces: (!namespaces.is_empty()).then(|| json!(namespaces)),
             ..cluster::sample(access)
+        })
+    }
+
+    fn choosing(access: &str, namespaces: &[&str], mode: &str, names: &[&str]) -> Gate {
+        Gate::of(cluster::Model {
+            secrets: true,
+            reads: Some(json!({ "mode": mode, "namespaces": names })),
+            ..gate(access, namespaces).row
         })
     }
 
@@ -613,6 +689,90 @@ mod tests {
     }
 
     #[test]
+    fn an_object_of_every_kind_is_closed_in_a_namespace_that_is_left_out() {
+        let sees = |gate: &Gate, text: &str| {
+            let address = ObjectAddress::parse(&format!("{HOME}/{text}")).expect("an address");
+            if address.kind.is_secret() {
+                gate.sees_secret(&address)
+            } else {
+                gate.sees(&address)
+            }
+        };
+        let kinds = catalog::KINDS.iter().filter(|entry| entry.namespaced);
+        let mut kinds: Vec<&str> = kinds.map(|entry| entry.id).collect();
+        kinds.push("backups.example.com");
+        for access in ["view", "work", "full"] {
+            for gate in [
+                choosing(access, &["bank", "shop"], "only", &["shop"]),
+                choosing(access, &["bank", "shop"], "except", &["bank"]),
+            ] {
+                for kind in &kinds {
+                    let own = sees(&gate, &format!("{kind}/shop/one"));
+                    assert_eq!(own, Ok(()), "{kind}");
+                    let left_out = sees(&gate, &format!("{kind}/bank/one"));
+                    assert_eq!(left_out, Err(Refusal::LeftOut), "{kind}");
+                }
+                assert_eq!(sees(&gate, "namespace//shop"), Ok(()));
+                assert_eq!(sees(&gate, "namespace//bank"), Err(Refusal::LeftOut));
+                assert_eq!(sees(&gate, "storage_class//fast"), Ok(()));
+            }
+        }
+        let narrow = choosing("view", &["shop"], "only", &["blog"]);
+        let outside = sees(&narrow, "config_map/blog/one");
+        assert_eq!(outside, Err(Refusal::Outside));
+    }
+
+    #[test]
+    fn a_list_reads_only_what_is_chosen_and_says_when_nothing_is_left() {
+        let (none, maps) = (BTreeSet::new(), kind("config_map"));
+        let only = choosing("view", &[], "only", &["blog", "shop"]);
+        let except = choosing("view", &[], "except", &["bank"]);
+        let hidden = Scope::Except(named(&["bank"]));
+        let shop = Scope::Named(named(&["shop"]));
+        for (gate, asked, expected) in [
+            (&only, &["bank", "shop"][..], Ok(shop.clone())),
+            (&only, &[], Ok(Scope::Named(named(&["blog", "shop"])))),
+            (&only, &["bank"], Err(Refusal::LeftOut)),
+            (&except, &[], Ok(hidden.clone())),
+            (&except, &["bank", "shop"], Ok(shop)),
+            (&except, &["bank"], Err(Refusal::LeftOut)),
+        ] {
+            assert_eq!(gate.list(maps, &named(asked)), expected, "{asked:?}");
+        }
+        assert_eq!(except.list(kind("namespace"), &none), Ok(hidden));
+        assert_eq!(except.list(kind("node"), &none), Ok(Scope::All));
+
+        let apart = choosing("view", &["shop"], "only", &["blog"]);
+        for id in ["config_map", "secret", "namespace"] {
+            let read = apart.list(kind(id), &none);
+            assert_eq!(read, Err(Refusal::NothingRead), "{id}");
+        }
+        assert_eq!(apart.readable(), Err(Refusal::NothingRead));
+        assert_eq!(apart.permitted(), Ok(Scope::Named(named(&["shop"]))));
+    }
+
+    #[test]
+    fn many_namespaces_are_read_as_the_whole_cluster_only_where_it_was_given() {
+        let names =
+            |count: usize| -> Vec<String> { (0..count).map(|place| format!("n{place}")).collect() };
+        let over = PLACES_CAP + 1;
+        for (given, count, is_whole) in
+            [(0, PLACES_CAP, false), (0, over, true), (over, over, false)]
+        {
+            let (given, chosen) = (names(given), names(count));
+            let given: Vec<&str> = given.iter().map(String::as_str).collect();
+            let chosen: Vec<&str> = chosen.iter().map(String::as_str).collect();
+            let gate = choosing("view", &given, "only", &chosen);
+            let maps = kind("config_map");
+            let wanted = gate.list(maps, &BTreeSet::new()).expect("a scope");
+            assert_eq!(wanted, Scope::Named(named(&chosen)));
+            let way = gate.way(maps, &wanted).expect("a way");
+            assert_eq!(way == Scope::All, is_whole, "{count}");
+            assert!(is_whole || way == wanted, "{count}");
+        }
+    }
+
+    #[test]
     fn every_refusal_comes_with_its_own_words() {
         let own = Gate::of(cluster::Model {
             own_account: true,
@@ -636,6 +796,8 @@ mod tests {
                 json!({ "verb": "list", "resource": "configmaps", "group": "\"\"" }),
             ),
             (Refusal::Outside, "outside", json!({})),
+            (Refusal::LeftOut, "left_out", json!({})),
+            (Refusal::NothingRead, "nothing_read", json!({})),
             (Refusal::SecretsOff, "secrets_off", json!({})),
             (own.refusal(&missing), "absent", json!({})),
             (
@@ -659,9 +821,11 @@ mod tests {
         assert_eq!(error.params()["resource"], json!("configmaps"));
         let silent = KeelError::from(Refusal::Silent("kube.cluster.error.timeout".to_owned()));
         assert_eq!(silent.key(), "kube.cluster.error.timeout");
-        let outside = KeelError::from(Refusal::Outside);
-        let codes = [error, silent, outside].map(|error| error.code());
-        let (unavailable, forbidden) = (ErrorCode::Unavailable, ErrorCode::Forbidden);
-        assert_eq!(codes, [unavailable, unavailable, forbidden]);
+        for error in [error, silent] {
+            assert_eq!(error.code(), ErrorCode::Unavailable);
+        }
+        for refusal in [Refusal::Outside, Refusal::LeftOut, Refusal::NothingRead] {
+            assert_eq!(KeelError::from(refusal).code(), ErrorCode::Forbidden);
+        }
     }
 }

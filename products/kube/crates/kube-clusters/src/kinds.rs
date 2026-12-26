@@ -665,14 +665,14 @@ pub(crate) struct Resources {
     pub whole: Vec<Resource>,
 }
 
-pub(crate) fn resources(reading: &Scope) -> Resources {
+pub(crate) fn resources(permitted: &Scope) -> Resources {
     let is_shown = |entry: &Entry| {
         let mut sections = SECTIONS.iter();
         sections.any(|section| section.kinds.contains(&entry.id))
             || WorkloadKind::parse(entry.kind).is_some()
     };
     let is_given =
-        |entry: &Entry| *reading == Scope::All || account::is_seen_from_namespaces(entry);
+        |entry: &Entry| *permitted == Scope::All || account::is_seen_from_namespaces(entry);
     let mut found = Resources::default();
     for entry in KINDS.iter().filter(|entry| is_shown(entry)) {
         let resource = (entry.group, entry.plural);

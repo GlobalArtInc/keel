@@ -3,7 +3,8 @@ use keel_testkit::{Harness, Who, tokio};
 
 use crate::fake::{Answer, Fake, Seen};
 use crate::objects::{list, paths, row, rows, table, words};
-use crate::support::{PRODUCTION, attach, data, names, seeded};
+use crate::reads::{only, reading};
+use crate::support::{PRODUCTION, attach, data, execute, names, seeded};
 
 const NODES: &str = "kube.node.list";
 const LISTED: &str = "/api/v1/nodes";
@@ -129,6 +130,14 @@ async fn nodes_are_listed_without_the_metrics_and_without_the_pods() {
     let empty = ["cpu", "memory", "pods"].map(|key| &one[key]);
     assert_eq!(empty, [&Value::Null; 3]);
 
+    let whole = Fake::start(office);
+    attach(&harness, &whole, "view", "null").await;
+    reading(&harness, &only(&["shop"])).await;
+    let found = list(&harness, NODES, json!({})).await;
+    let counted: Vec<&Value> = rows(&found).iter().map(|row| &row["pods"]).collect();
+    assert_eq!(json!(counted), json!([0, 2, 0, 1]), "{found}");
+    execute(&harness, "UPDATE kube_cluster SET reads = NULL").await;
+
     let narrow = Fake::start(office);
     attach(&harness, &narrow, "view", "[\"shop\"]").await;
     let found = list(&harness, NODES, json!({})).await;
@@ -185,6 +194,17 @@ async fn the_page_of_a_node_shows_what_it_is_and_the_pods_on_it() {
     let asked = fake.seen().into_iter().find(|seen| seen.path == PODS);
     let query = asked.expect("the pods were asked for").query;
     assert!(query.contains("spec.nodeName%3Done"), "{query}");
+
+    reading(&harness, &only(&["shop"])).await;
+    let shown = page(&harness).await;
+    assert_eq!(names(shown["pods"].as_array().expect("the pods")), ["web"]);
+    let left_out = shown["facts"]
+        .as_array()
+        .expect("the facts")
+        .iter()
+        .find(|fact| fact["key"] == "kube.object.fact.pods_left_out");
+    assert_eq!(left_out.map(|fact| &fact["value"]), Some(&json!("1")));
+    execute(&harness, "UPDATE kube_cluster SET reads = NULL").await;
 
     let narrow = Fake::start(office);
     attach(&harness, &narrow, "view", "[\"shop\"]").await;

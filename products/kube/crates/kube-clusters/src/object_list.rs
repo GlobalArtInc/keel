@@ -18,17 +18,19 @@ use keel_kube_client::{
 
 use crate::api::{CLUSTER_PARAM, Stored};
 use crate::kinds::{OwnColumn, Section};
-use crate::namespaces;
 use crate::object_actions::{DELETE, DELETED, PREVIEW};
 use crate::object_page::GET;
 use crate::object_place::{Gate, ObjectAddress, ObjectRow, Refusal};
 use crate::poll::is_system;
 use crate::snapshots::{Key, Line, Missed, ROWS, Sheet, Sheets, unanswered};
+use crate::{namespace_facts, namespaces};
 
 pub(crate) const READ: &str = "kube.object.read";
 const CUT: &str = "kube.object.cut";
 const SYSTEM: &str = "kube.object.system";
 const MISSED: &str = "kube.object.missed";
+const CLOSED: &str = "kube.object.closed";
+const CLOSED_NAMED: usize = 5;
 const NAME: &str = "name";
 const NAMESPACE: &str = "namespace";
 const KIND: &str = "kind";
@@ -55,12 +57,19 @@ pub(crate) struct Asked<'r> {
     pub cluster: &'r str,
     pub entry: &'static Entry,
     pub scope: &'r Scope,
+    pub wanted: &'r Scope,
     pub secrets: Option<&'r Scope>,
     pub rows: usize,
     pub until: Instant,
 }
 
-pub(crate) type Lines = (Vec<Line>, bool);
+#[derive(Default)]
+pub(crate) struct Lines {
+    pub lines: Vec<Line>,
+    pub cut: bool,
+    pub closed: Vec<Namespace>,
+}
+
 pub(crate) type Cells = BTreeMap<&'static str, Value>;
 
 #[derive(Clone, Copy)]
@@ -78,18 +87,21 @@ pub(crate) struct Tally {
 
 impl Tally {
     fn of(&self, line: &Line) -> Option<Cell> {
-        let is_among = match &self.among {
-            Scope::All => true,
-            Scope::Named(names) => names.iter().any(|own| own.as_str() == line.name),
-        };
+        let own = Namespace::parse(&line.name).ok();
         let count = self.counts.get(&line.name).copied().unwrap_or_default();
-        is_among.then_some(Cell::Number(count as f64))
+        self.among
+            .keeps(own.as_ref())
+            .then_some(Cell::Number(count as f64))
     }
 }
 
 #[async_trait]
 pub(crate) trait Own: Send + Sync {
     async fn lines(&self, asked: Asked<'_>) -> Result<Lines, Error>;
+
+    fn keeps(&self, asked: Asked<'_>, line: &Line) -> bool {
+        is_kept(asked, line)
+    }
 
     fn column(&self, own: &OwnColumn) -> Option<Column>;
 
@@ -134,10 +146,7 @@ struct Steps {
 
 impl Steps {
     fn of(gate: &Gate, kinds: &[&'static str], asked: &BTreeSet<Namespace>) -> Self {
-        let entries: Vec<_> = kinds
-            .iter()
-            .filter_map(|kind| catalog::by_id(kind))
-            .collect();
+        let entries: Vec<_> = entries(kinds).collect();
         let only_placed = !asked.is_empty() && entries.iter().any(|entry| entry.namespaced);
         let (mut open, mut closed) = (Vec::new(), Vec::new());
         for entry in entries {
@@ -155,10 +164,21 @@ impl Steps {
         Self { open, closed }
     }
 
+    fn whole(kinds: &[&'static str]) -> Self {
+        Self {
+            open: entries(kinds).map(|entry| (entry, Scope::All)).collect(),
+            closed: Vec::new(),
+        }
+    }
+
     fn key(&self, gate: &Gate, section: &'static str) -> Key {
         let reads = self.open.iter().map(|(entry, scope)| (entry.id, scope));
         Key::new(gate.row(), section, reads)
     }
+}
+
+fn entries(kinds: &[&'static str]) -> impl Iterator<Item = &'static Entry> {
+    kinds.iter().filter_map(|kind| catalog::by_id(kind))
 }
 
 pub(crate) struct Found {
@@ -213,6 +233,29 @@ impl Reader {
                 return Ok(Ok(Found::of(sheet, own.closed)));
             }
         }
+        self.load(db, gate, reads, own).await
+    }
+
+    pub(crate) async fn whole(
+        &self,
+        db: &Db,
+        gate: &Gate,
+        reads: Reads,
+    ) -> Result<Result<Found, Refusal>> {
+        match gate.permitted() {
+            Ok(Scope::All) => self.load(db, gate, reads, Steps::whole(reads.kinds)).await,
+            Ok(Scope::Named(_) | Scope::Except(_)) => Ok(Err(Refusal::Outside)),
+            Err(refusal) => Ok(Err(refusal)),
+        }
+    }
+
+    async fn load(
+        &self,
+        db: &Db,
+        gate: &Gate,
+        reads: Reads,
+        own: Steps,
+    ) -> Result<Result<Found, Refusal>> {
         let key = own.key(gate, reads.section);
         if let Some(sheet) = self.sheets.fresh(&key) {
             return Ok(Ok(Found::of(sheet, own.closed)));
@@ -251,15 +294,17 @@ where
     F: Future<Output = Part>,
 {
     let (mut lines, mut cut, mut missed) = (Vec::new(), false, Vec::new());
+    let mut closed = Vec::new();
     let all = steps.len();
     for (step, left) in steps.into_iter().zip((1..=all as u32).rev()) {
         let kind = step.0.kind;
         let share = until.saturating_duration_since(Instant::now()) / left;
         let rows = ROWS.saturating_sub(lines.len());
         match timeout(share, read(step, rows)).await {
-            Ok(Ok((found, is_cut))) => {
-                lines.extend(found);
-                cut |= is_cut;
+            Ok(Ok(found)) => {
+                lines.extend(found.lines);
+                cut |= found.cut;
+                closed.extend(found.closed);
             }
             Ok(Err(refusal)) => missed.push(Missed { kind, refusal }),
             Err(_) => missed.push(Missed {
@@ -272,18 +317,19 @@ where
         return Err(closing(missed.into_iter().map(|one| one.refusal)));
     }
     missed.retain(|one| one.refusal != Refusal::Absent);
-    Ok(Sheet::new(lines, cut, missed))
+    Ok(Sheet::new(lines, cut, missed).without(closed))
 }
 
 async fn part(
     client: &Client,
     gate: &Gate,
-    (entry, scope): Step,
+    (entry, wanted): Step,
     rows: usize,
     reads: Reads,
     until: Instant,
 ) -> Part {
     let cluster = gate.row().id.as_str();
+    let scope = gate.way(entry, &wanted)?;
     let secrets =
         catalog::by_id(SECRET).and_then(|secret| gate.list(secret, &BTreeSet::new()).ok());
     let asked = Asked {
@@ -291,6 +337,7 @@ async fn part(
         cluster,
         entry,
         scope: &scope,
+        wanted: &wanted,
         secrets: secrets.as_ref(),
         rows,
         until: until - BESIDE,
@@ -299,13 +346,30 @@ async fn part(
         Some(own) => own.lines(asked).await,
         None => tabled(asked, reads.columns).await,
     };
-    read.map_err(|error| {
+    let mut found = read.map_err(|error| {
         let refusal = gate.refusal(&error);
         if refusal != Refusal::Absent {
             tracing::warn!(cluster, section = reads.section, kind = entry.id, error = %error, "a kind of a section of a cluster was not read");
         }
         refusal
-    })
+    })?;
+    found.lines.retain(|line| match reads.own {
+        Some(own) => own.keeps(asked, line),
+        None => is_kept(asked, line),
+    });
+    if !found.closed.is_empty() {
+        let names = named(&found.closed);
+        tracing::warn!(cluster, section = reads.section, kind = entry.id, namespaces = %names, "some namespaces of a cluster did not open");
+    }
+    Ok(found)
+}
+
+fn is_kept(asked: Asked<'_>, line: &Line) -> bool {
+    if asked.entry.id == namespace_facts::NAMESPACE {
+        let own = Namespace::parse(&line.name).ok();
+        return asked.wanted.keeps(own.as_ref());
+    }
+    asked.wanted.keeps(line.namespace.as_ref())
 }
 
 async fn tabled(asked: Asked<'_>, columns: &[OwnColumn]) -> Result<Lines, Error> {
@@ -320,7 +384,11 @@ async fn tabled(asked: Asked<'_>, columns: &[OwnColumn]) -> Result<Lines, Error>
         .into_iter()
         .map(|row| Line::of(asked.entry, row, columns, &places))
         .collect();
-    Ok((lines, table.cut))
+    Ok(Lines {
+        lines,
+        cut: table.cut,
+        closed: table.closed,
+    })
 }
 
 pub(crate) async fn table(asked: Asked<'_>) -> Result<Table, Error> {
@@ -724,6 +792,7 @@ impl ListSource for Objects {
             None => sheet,
         };
         let mut notes = unseen(&missed, texts.as_ref(), lang);
+        notes.extend(unopened(&sheet, texts.as_ref(), lang));
         let Chosen {
             lines: found,
             hidden,
@@ -790,6 +859,25 @@ fn unseen(missed: &[Missed], texts: &dyn Texts, lang: &str) -> Vec<String> {
                 .unwrap_or_else(|| MISSED.to_owned())
         })
         .collect()
+}
+
+fn unopened(sheet: &Sheet, texts: &dyn Texts, lang: &str) -> Option<String> {
+    let names = named(&sheet.closed);
+    (!names.is_empty()).then(|| {
+        texts
+            .text(lang, CLOSED, &json!({ "names": names }))
+            .unwrap_or_else(|| CLOSED.to_owned())
+    })
+}
+
+fn named<'n>(closed: impl IntoIterator<Item = &'n Namespace>) -> String {
+    let closed: Vec<&str> = closed.into_iter().map(Namespace::as_str).collect();
+    let shown = closed.len().min(CLOSED_NAMED);
+    let names = closed[..shown].join(", ");
+    match closed.len() - shown {
+        0 => names,
+        more => format!("{names} +{more}"),
+    }
 }
 
 pub(crate) fn plain(own: &OwnColumn) -> Column {
@@ -903,6 +991,7 @@ mod tests {
 
     use super::*;
     use crate::cluster;
+    use crate::kinds::SECTIONS;
 
     const COLUMNS: &[OwnColumn] = &[
         OwnColumn {
@@ -1126,9 +1215,10 @@ mod tests {
             let (first, second) = (first.clone(), second.clone());
             async move {
                 match first {
-                    _ if entry.id == "role" => {
-                        second.map(|()| (vec![line("shop", "viewer", [None, None])], false))
-                    }
+                    _ if entry.id == "role" => second.map(|()| Lines {
+                        lines: vec![line("shop", "viewer", [None, None])],
+                        ..Lines::default()
+                    }),
                     Some(refusal) => Err(refusal),
                     None => pending().await,
                 }
@@ -1194,6 +1284,51 @@ mod tests {
             refusal: Refusal::Outside,
         };
         assert_eq!(steps.closed, [closed]);
+    }
+
+    #[test]
+    fn no_section_reads_a_namespace_that_is_left_out() {
+        let bank: BTreeSet<Namespace> = [Namespace::parse("bank").expect("a namespace")].into();
+        for (mode, name) in [("only", "shop"), ("except", "bank")] {
+            let gate = Gate::of(cluster::Model {
+                secrets: true,
+                reads: Some(json!({ "mode": mode, "namespaces": [name] })),
+                ..cluster::sample("full")
+            });
+            for section in SECTIONS {
+                let placed = entries(section.kinds).filter(|entry| entry.namespaced);
+                let closed: Vec<_> = placed.map(|entry| entry.kind).collect();
+                if closed.is_empty() {
+                    continue;
+                }
+                let steps = Steps::of(&gate, section.kinds, &bank);
+                assert!(steps.open.is_empty(), "{}", section.function);
+                let refused = steps.closed.into_iter();
+                let refused: Vec<_> = refused.map(|one| (one.kind, one.refusal)).collect();
+                let expected: Vec<_> = closed
+                    .into_iter()
+                    .map(|kind| (kind, Refusal::LeftOut))
+                    .collect();
+                assert_eq!(refused, expected, "{}", section.function);
+            }
+        }
+    }
+
+    #[test]
+    fn namespaces_that_did_not_open_are_named_and_a_crowd_of_them_is_numbered() {
+        let sheet = |count: usize| {
+            let closed = (0..count).filter_map(|own| Namespace::parse(&format!("n{own}")).ok());
+            sheet().without(closed)
+        };
+        for (count, expected) in [
+            (0, None),
+            (2, Some("n0, n1")),
+            (7, Some("n0, n1, n2, n3, n4 +2")),
+        ] {
+            let told = expected.map(|names| format!("{CLOSED} {}", json!({ "names": names })));
+            assert_eq!(unopened(&sheet(count), &Keys, "en"), told);
+        }
+        assert!(!sheet(1).is_whole());
     }
 
     #[test]

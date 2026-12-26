@@ -105,7 +105,7 @@ async fn missing_metrics_are_none_and_forbidden_ones_an_error() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!((usage[0].cpu, usage[0].memory), (0.75, 128 << 20));
+    assert_eq!((usage.pods[0].cpu, usage.pods[0].memory), (0.75, 128 << 20));
 }
 
 #[tokio::test]
@@ -170,7 +170,11 @@ async fn recent_events_come_newest_first_and_name_the_namespace_of_their_object(
     ]);
     let cluster = Cluster::start(move |_| list(&events));
     let scope = Scope::Named([shop()].into());
-    let found = cluster.client().recent_events(&scope).await.unwrap();
+    let found = cluster
+        .client()
+        .recent_events(&scope, &Scope::All)
+        .await
+        .unwrap();
     let shown: Vec<_> = found
         .iter()
         .map(|event| (event.name.as_str(), event.namespace.as_deref()))
@@ -201,7 +205,11 @@ async fn the_words_of_an_event_that_may_hold_a_key_are_left_out() {
     ] {
         let events = json!([event(kind, version.clone())]);
         let cluster = Cluster::start(move |_| list(&events));
-        let found = cluster.client().recent_events(&Scope::All).await.unwrap();
+        let found = cluster
+            .client()
+            .recent_events(&Scope::All, &Scope::All)
+            .await
+            .unwrap();
         assert_eq!(found[0].reason, "Succeeded");
         assert_eq!(found[0].text, expected, "{kind} {version}");
     }

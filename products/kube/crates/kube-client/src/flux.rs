@@ -4,7 +4,7 @@ use serde::Deserialize;
 use crate::address::{Namespace, ObjectKind, ObjectName, Path, Scope};
 use crate::client::Client;
 use crate::error::Error;
-use crate::pages::Objects;
+use crate::pages::{Objects, Placed};
 use crate::source::without_logins;
 use crate::text::clean;
 
@@ -26,6 +26,7 @@ const DIGEST_SHOWN: usize = 7;
 pub struct FluxObjects {
     pub objects: Vec<FluxObject>,
     pub cut: bool,
+    pub closed: Vec<Namespace>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,6 +113,12 @@ struct RawSnapshot {
     metadata: Option<RawRevision>,
 }
 
+impl Placed for RawFlux {
+    fn home(&self) -> Option<&str> {
+        self.metadata.as_ref()?.namespace.as_deref()
+    }
+}
+
 impl Client {
     pub async fn flux_objects(
         &self,
@@ -122,7 +129,7 @@ impl Client {
         let mut found = self
             .wire
             .capped(
-                &scope.places(),
+                scope,
                 |namespace| Path::of(kind, namespace),
                 &mut Objects(RawFlux::read),
                 most,
@@ -136,6 +143,7 @@ impl Client {
         Ok(FluxObjects {
             objects: found.items,
             cut: found.cut,
+            closed: found.closed,
         })
     }
 }
