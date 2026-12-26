@@ -26,7 +26,16 @@ async function bootWith(tz: string | null, lang = 'en'): Promise<KeelDates> {
   return TestBed.inject(KeelDates);
 }
 
+function browserNames(timeZone: string): void {
+  const options = new Intl.DateTimeFormat().resolvedOptions();
+  jest
+    .spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+    .mockReturnValue({ ...options, timeZone });
+}
+
 describe('KeelDates', () => {
+  afterEach(() => jest.restoreAllMocks());
+
   it('formats the wire instant in the principal zone and answers the day of a filter there', async () => {
     const tokyo = await bootWith('Asia/Tokyo');
     expect(tokyo.zone()).toBe('Asia/Tokyo');
@@ -36,10 +45,18 @@ describe('KeelDates', () => {
     expect(tokyo.parse(INSTANT).toISOString()).toBe('2026-09-13T20:00:00.000Z');
 
     TestBed.resetTestingModule();
+    browserNames('UTC');
     const utc = await bootWith(null);
     expect(utc.zone()).toBe('UTC');
     expect(utc.format(INSTANT)).toBe('Sep 13, 2026, 8:00 PM');
     expect(utc.dayFilter(INSTANT)).toBe('2026-09-13');
+  });
+
+  it('takes the zone of the browser while the principal has none', async () => {
+    browserNames('Asia/Tokyo');
+    const dates = await bootWith(null);
+    expect(dates.zone()).toBe('Asia/Tokyo');
+    expect(dates.dayFilter(INSTANT)).toBe('2026-09-14');
   });
 
   it('formats in the principal language and falls back to UTC on an unknown zone', async () => {
