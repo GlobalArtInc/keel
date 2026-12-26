@@ -57,6 +57,9 @@ th {
   font-weight: 400;
   color: var(--phx-ink-muted);
 }
+.value {
+  white-space: pre-wrap;
+}
 .others {
   display: block;
   font: var(--phx-text-12);

@@ -121,8 +121,12 @@ const EDITOR_HEIGHT = 520;
                             </span>
                           }
                         </td>
-                        <td>{{ change.before ?? '—' }}</td>
-                        <td>{{ change.after ?? '—' }}</td>
+                        <td>
+                          <span class="value">{{ change.before ?? '—' }}</span>
+                        </td>
+                        <td>
+                          <span class="value">{{ change.after ?? '—' }}</span>
+                        </td>
                       </tr>
                     }
                   </tbody>
@@ -222,7 +226,7 @@ export class KubeYamlComponent {
   });
   protected readonly lines = computed(() => {
     const compared = this.compared();
-    return compared === null ? null : gitLines(compared.before, compared.after);
+    return compared === null ? null : gitLines(compared.before, compared.after, compared.changes);
   });
   protected readonly warnings = computed(() => {
     const typed = { key: YAML_KEYS.unseen, ...unseen(this.store.text()) };

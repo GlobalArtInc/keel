@@ -104,6 +104,11 @@ fn what_is_not_one_plain_object_is_refused_at_its_line() {
             Defect::Unfolds,
             Some(2),
         ),
+        (
+            "a: &x 1\nb: {?&x q: 2}\nc: &y 3\nd: *x\n",
+            Defect::Unfolds,
+            Some(2),
+        ),
         (bomb.as_str(), Defect::Unfolds, None),
         (deep.as_str(), Defect::Deep, None),
         ("- a\n", Defect::Shape, Some(1)),

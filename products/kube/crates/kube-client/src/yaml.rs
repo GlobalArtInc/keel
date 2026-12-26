@@ -123,7 +123,7 @@ fn is_plain(sign: char) -> bool {
 }
 
 fn may_start(before: char) -> bool {
-    before.is_whitespace() || matches!(before, '[' | '{' | ',' | ':')
+    before.is_whitespace() || matches!(before, '[' | '{' | ',' | ':' | '?')
 }
 
 fn anchored_twice(text: &str) -> Option<usize> {

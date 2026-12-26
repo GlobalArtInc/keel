@@ -12,7 +12,7 @@ use crate::api::Clusters;
 use crate::workload_actions::{self, AGAIN, ANSWER, READ_ONLY, closed};
 use crate::workload_diff::{self, Change};
 use crate::workload_page::{ERROR_GONE, LIMIT, Place, fault, label, opened, within};
-use crate::workload_refusal::{self, ERROR_REFUSED};
+use crate::workload_refusal;
 
 pub(crate) const APPLY: &str = "kube.workload.yaml.apply";
 pub(crate) const EDIT: &str = "kube.workload.edit";
@@ -28,6 +28,7 @@ const ERROR_LOSSY: &str = "kube.workload.error.yaml_lossy";
 const ERROR_OTHER: &str = "kube.workload.error.yaml_other";
 const ERROR_UNCHECKED: &str = "kube.workload.error.yaml_unchecked";
 const ERROR_UNREAD: &str = "kube.workload.error.yaml_unread";
+const ERROR_UNREAD_AGAIN: &str = "kube.workload.error.yaml_unread_again";
 const CHANGES_CAP: usize = 200;
 const PATHS_CAP: usize = 50;
 const MANAGERS_CAP: usize = 50;
@@ -269,10 +270,9 @@ impl Miss {
     ) -> KeelError {
         match self {
             Self::Refused(refusal) => refusal,
-            Self::Unread(error) => match error.cause() {
-                Error::NotFound { .. } => KeelError::not_found(ERROR_GONE),
-                _ => KeelError::validation(ERROR_REFUSED).param("reason", words(&fault(&error))),
-            },
+            Self::Unread(error) => missed(&error, |key| {
+                KeelError::unavailable(ERROR_UNREAD_AGAIN).param("reason", words(key))
+            }),
             Self::Cluster(error) => otherwise(&error),
         }
     }

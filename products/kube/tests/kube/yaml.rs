@@ -361,6 +361,28 @@ async fn a_change_made_meanwhile_is_never_overwritten() {
 }
 
 #[tokio::test]
+async fn a_workload_that_cannot_be_read_again_is_not_called_refused() {
+    let harness = seeded().await;
+    for function in [CHECK, APPLY] {
+        let puts = AtomicUsize::new(0);
+        let fake = cluster(false, move |seen, kept| {
+            if seen.method == "PUT" {
+                moved(kept, puts.fetch_add(1, Ordering::SeqCst));
+                return None;
+            }
+            (seen.path == DEPLOYMENT && puts.load(Ordering::SeqCst) > 0)
+                .then(|| Answer::Json(500, json!({ "message": "broken" })))
+        });
+        attach(&harness, &fake, "work", HERE).await;
+        let (text, version) = opened(&harness).await;
+        let reply = asked(&harness, function, &version, &text).await;
+        assert_eq!(key(&reply), "kube.workload.error.yaml_unread_again");
+        assert_eq!(writes(&fake).len(), 1, "{function}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_text_that_is_not_this_workload_is_not_sent() {
     let fake = plain();
     let harness = working(&fake).await;

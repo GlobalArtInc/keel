@@ -4,7 +4,7 @@ use keel_kube_client::{Error, Field, Object, Outcome};
 use crate::workload_page::{clean, label};
 use crate::workload_yaml::{ERROR_CHANGED, TEXT};
 
-pub(crate) const ERROR_REFUSED: &str = "kube.workload.error.yaml_refused";
+const ERROR_REFUSED: &str = "kube.workload.error.yaml_refused";
 const ERROR_RIGHT: &str = "kube.workload.error.yaml_right";
 const ERROR_UNKNOWN: &str = "kube.workload.error.yaml_unknown";
 const ERROR_TYPE: &str = "kube.workload.error.yaml_type";
@@ -29,6 +29,10 @@ const OPEN_KEYS: [&str; 8] = [
     "protocol",
     "image",
     "uid",
+];
+const AMOUNT_KEYS: [&str; 3] = ["limits", "requests", "sizeLimit"];
+const UNITS: [&str; 15] = [
+    "n", "u", "m", "k", "M", "G", "T", "P", "E", "Ki", "Mi", "Gi", "Ti", "Pi", "Ei",
 ];
 
 pub(crate) fn refused(error: &Error, sent: &Object) -> Option<KeelError> {
@@ -190,7 +194,7 @@ fn unquoted(text: &str) -> String {
 
 fn hushed(text: &str, sent: &Value) -> String {
     let mut values = Vec::new();
-    collect(sent, &mut values);
+    collect(sent, false, &mut values);
     values.sort_by_key(|value| std::cmp::Reverse(value.len()));
     values.dedup();
     let mut text = text.to_owned();
@@ -223,20 +227,35 @@ fn begun(text: &str, value: &str) -> Option<usize> {
         .map(|end| text.len() - end)
 }
 
-fn collect<'v>(value: &'v Value, values: &mut Vec<&'v str>) {
+fn collect<'v>(value: &'v Value, amounts: bool, values: &mut Vec<&'v str>) {
     match value {
         Value::String(text) => values.extend(
             text.split(|sign: char| sign.is_control())
                 .map(str::trim)
-                .filter(|part| part.chars().count() >= WORD),
+                .filter(|part| part.chars().count() >= WORD && !is_amount(part, amounts)),
         ),
-        Value::Array(list) => list.iter().for_each(|value| collect(value, values)),
+        Value::Array(list) => list
+            .iter()
+            .for_each(|value| collect(value, amounts, values)),
         Value::Object(fields) => fields
             .iter()
             .filter(|(key, value)| !(value.is_string() && is_open(key)))
-            .for_each(|(_, value)| collect(value, values)),
+            .for_each(|(key, value)| {
+                let amounts = amounts || AMOUNT_KEYS.contains(&key.as_str());
+                collect(value, amounts, values);
+            }),
         _ => {}
     }
+}
+
+fn is_amount(text: &str, bare: bool) -> bool {
+    let number = text.trim_end_matches(|sign: char| sign.is_ascii_alphabetic());
+    let unit = &text[number.len()..];
+    let counted = number.starts_with(|sign: char| sign.is_ascii_digit())
+        && number
+            .chars()
+            .all(|sign| sign.is_ascii_digit() || sign == '.');
+    counted && (UNITS.contains(&unit) || (bare && unit.is_empty()))
 }
 
 fn is_open(key: &str) -> bool {
@@ -293,6 +312,24 @@ mod tests {
             error.params()["reason"],
             json!(
                 "admission webhook \"rules.example.com\" denied the request: the value \u{2026} is bad"
+            )
+        );
+    }
+
+    #[test]
+    fn a_refused_amount_stays_readable_and_a_value_of_the_environment_does_not() {
+        let sent = json!({ "spec": {
+            "env": [{ "name": "PIN", "value": "48151623" }, { "name": "WORD", "value": "one two" }],
+            "resources": { "limits": { "memory": "512Mi", "cpu": "1500m", "pods": "134217728" } },
+        } });
+        let error = denied(
+            "exceeded quota: small, requested: memory=512Mi,cpu=1500m,pods=134217728, used: memory=2Gi, 48151623, one two",
+            &sent,
+        );
+        assert_eq!(
+            error.params()["reason"],
+            json!(
+                "exceeded quota: small, requested: memory=512Mi,cpu=1500m,pods=134217728, used: memory=2Gi, \u{2026}, \u{2026}"
             )
         );
     }

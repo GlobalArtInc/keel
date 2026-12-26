@@ -327,9 +327,65 @@ describe('the YAML of a workload', () => {
     expect(window.location.href).not.toContain('sample-env-value');
   });
 
-  it('gives the lines for Git only when the difference is in values', () => {
-    expect(gitLines('a:\n  b: 1\n', 'a:\n  b: 2\n')).toBe('  b: 2');
-    expect(gitLines('a: 1\n', 'a: 1\nb: 2\n')).toBeNull();
-    expect(gitLines('a: 1\nb: 2\n', 'c: 3\na: 1\n')).toBeNull();
+  it('shows a refusal or a lost answer of an apply on the tab the person moved to', async () => {
+    const { client, find, click, screen, fixture } = await checked(HEALTHY);
+    client.holding = WORKLOAD_YAML_APPLY;
+    await click('button.apply-change');
+    await screen.selectTab(0);
+
+    client.held[0].next(failed('kube.workload.error.yaml_changed'));
+    client.held[0].complete();
+    await settle(fixture);
+
+    expect(screen.tab()).toBe('overview');
+    expect(find('.failed')?.textContent).toContain('kube.workload.error.yaml_changed');
+  });
+
+  it('says that a sent change is already on its way when the page is closed', async () => {
+    const { client, click, screen, confirm, leave } = await checked(HEALTHY);
+    client.holding = WORKLOAD_YAML_APPLY;
+    await click('button.apply-change');
+    confirm.mockResolvedValue(false);
+
+    await screen.leave();
+
+    expect(confirm).toHaveBeenLastCalledWith(
+      expect.objectContaining({ text: 'kube.workload.view.yaml.leaveText' }),
+    );
+    expect(leave).not.toHaveBeenCalled();
+  });
+
+  it('gives the lines for Git with the path of each group, only for values the server named', () => {
+    const resources = (memory: string) =>
+      [
+        'spec:',
+        '  containers:',
+        '  - image: web',
+        '    name: web',
+        '    resources:',
+        '      limits:',
+        `        memory: ${memory}`,
+        '      requests:',
+        `        memory: ${memory}`,
+        '',
+      ].join('\n');
+    const change = (part: string) => ({
+      path: `spec.containers[web].resources.${part}.memory`,
+      before: '1Gi',
+      after: '2Gi',
+      others: [],
+    });
+    const both = [change('limits'), change('requests')];
+
+    expect(gitLines(resources('1Gi'), resources('2Gi'), both)).toBe(
+      [
+        '# spec.containers[web].resources.limits',
+        '        memory: 2Gi',
+        '# spec.containers[web].resources.requests',
+        '        memory: 2Gi',
+      ].join('\n'),
+    );
+    expect(gitLines(resources('1Gi'), resources('2Gi'), [change('limits')])).toBeNull();
+    expect(gitLines('a: 1\n', 'a: 1\nb: 2\n', both)).toBeNull();
   });
 });

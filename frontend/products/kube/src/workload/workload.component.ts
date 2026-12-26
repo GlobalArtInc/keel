@@ -265,7 +265,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
               </button>
             </phx-banner>
           }
-          @if (outcome(); as outcome) {
+          @if (notice(); as outcome) {
             @if (outcome.kind === 'lost') {
               <phx-banner class="lost" status="warning" role="alert">
                 {{ t(lostKey) }}
@@ -494,6 +494,9 @@ export class KubeWorkloadComponent {
   protected readonly tabs = computed(() =>
     this.editable() || this.tab() === 'yaml' ? TABS : TABS.filter((entry) => entry.id !== 'yaml'),
   );
+  protected readonly notice = computed(() =>
+    this.tab() === 'yaml' && this.yaml.problem() !== null ? null : this.outcome(),
+  );
   protected readonly busy = computed(() => this.acting() !== null || this.yaml.applying());
   protected readonly keys = KEYS;
   protected readonly yamlKeys = YAML_KEYS;
@@ -560,7 +563,13 @@ export class KubeWorkloadComponent {
 
   constructor() {
     this.load();
-    this.yaml.sent.pipe(takeUntilDestroyed()).subscribe(() => this.load());
+    this.yaml.sent.pipe(takeUntilDestroyed()).subscribe(() => {
+      const problem = this.yaml.problem();
+      if (this.tab() !== 'yaml' && problem !== null) {
+        this.outcome.set(problem);
+      }
+      this.load();
+    });
     invalidations(inject(KeelEvents).dataInvalidate$, () => EVENT_MASKS)
       .pipe(takeUntilDestroyed())
       .subscribe(() => this.refresh());

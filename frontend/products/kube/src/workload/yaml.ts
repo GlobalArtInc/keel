@@ -47,6 +47,9 @@ export const YAML_KEYS = {
   keep: `${YAML}.keep`,
   keepPath: `${YAML}.keepPath`,
   copyLines: `${YAML}.copyLines`,
+  leave: `${YAML}.leave`,
+  leaveText: `${YAML}.leaveText`,
+  leaveTitle: `${YAML}.leaveTitle`,
   unseen: `${YAML}.unseen`,
   unseenAfter: `${YAML}.unseenAfter`,
 } as const;
@@ -104,24 +107,108 @@ function keyOf(line: string): string | null {
   return /^ *(?:- )?[^\s:#-][^:]*:(?= )/.exec(line)?.[0] ?? null;
 }
 
-export function gitLines(before: string, after: string): string | null {
+interface Item {
+  index: number;
+  name: string | null;
+  list: Item[];
+}
+
+interface Frame {
+  column: number;
+  part: string | Item;
+  list: Item[];
+}
+
+function bare(scalar: string): string {
+  return /^(['"])(.*)\1$/.exec(scalar)?.[2] ?? scalar;
+}
+
+function placesOf(lines: readonly string[]): Frame['part'][][] {
+  const stack: Frame[] = [];
+  const root: Item[] = [];
+  const dropFrom = (column: number, keepKey: boolean): void => {
+    let top = stack.at(-1);
+    while (
+      top &&
+      (top.column > column || (top.column === column && !(keepKey && typeof top.part === 'string')))
+    ) {
+      stack.pop();
+      top = stack.at(-1);
+    }
+  };
+  return lines.map((line) => {
+    let column = line.length - line.trimStart().length;
+    let rest = line.slice(column);
+    while (rest.startsWith('- ')) {
+      dropFrom(column, true);
+      const list = stack.at(-1)?.list ?? root;
+      const item: Item = { index: list.length, name: null, list };
+      list.push(item);
+      stack.push({ column, part: item, list: [] });
+      column += 2;
+      rest = rest.slice(2);
+    }
+    const found = /^([^\s#][^:]*):(?: (.*))?$/.exec(rest);
+    if (found !== null) {
+      dropFrom(column, false);
+      const key = bare(found[1]);
+      const parent = stack.at(-1)?.part;
+      if (key === 'name' && typeof parent === 'object') {
+        parent.name = bare(found[2] ?? '');
+      }
+      stack.push({ column, part: key, list: [] });
+    }
+    return stack.map((frame) => frame.part);
+  });
+}
+
+function named(list: readonly Item[]): boolean {
+  const names = new Set(list.map((item) => item.name));
+  return !names.has(null) && names.size === list.length;
+}
+
+function pathOf(parts: readonly Frame['part'][]): string {
+  return parts.reduce<string>((path, part) => {
+    if (typeof part !== 'string') {
+      return `${path}[${named(part.list) ? part.name : part.index}]`;
+    }
+    if (!/^[A-Za-z0-9_-]+$/.test(part)) {
+      return `${path}[${part}]`;
+    }
+    return path === '' ? part : `${path}.${part}`;
+  }, '');
+}
+
+export function gitLines(
+  before: string,
+  after: string,
+  changes: readonly YamlChange[],
+): string | null {
   const was = before.split('\n');
   const is = after.split('\n');
   if (was.length !== is.length) {
     return null;
   }
-  const changed: string[] = [];
+  const places = placesOf(is);
+  const known = new Set(changes.map((change) => change.path));
+  const copied: string[] = [];
+  let group: string | null = null;
   for (const [index, line] of is.entries()) {
     if (line === was[index]) {
       continue;
     }
     const key = keyOf(line);
-    if (key === null || key !== keyOf(was[index])) {
+    if (key === null || key !== keyOf(was[index]) || !known.has(pathOf(places[index]))) {
       return null;
     }
-    changed.push(line);
+    const parent = pathOf(places[index].slice(0, -1));
+    if (parent !== group && parent !== '') {
+      copied.push(`# ${parent}`);
+    }
+    group = parent;
+    copied.push(line);
   }
-  return changed.length > 0 ? changed.join('\n') : null;
+  return copied.length > 0 ? copied.join('\n') : null;
 }
 
 function pace({ way, maxSurge, maxUnavailable }: YamlPods): string {

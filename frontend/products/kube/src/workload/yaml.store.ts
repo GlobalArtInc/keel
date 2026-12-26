@@ -184,11 +184,12 @@ export class KubeYamlStore {
     if (!this.dirty()) {
       return true;
     }
+    const sent = this.applying();
     const agreed = await this.confirms.confirm({
-      title: this.i18n.t(YAML_KEYS.discardTitle),
-      text: this.i18n.t(YAML_KEYS.discardText),
-      confirmLabel: this.i18n.t(YAML_KEYS.discard),
-      destructive: true,
+      title: this.i18n.t(sent ? YAML_KEYS.leaveTitle : YAML_KEYS.discardTitle),
+      text: this.i18n.t(sent ? YAML_KEYS.leaveText : YAML_KEYS.discardText),
+      confirmLabel: this.i18n.t(sent ? YAML_KEYS.leave : YAML_KEYS.discard),
+      destructive: !sent,
     });
     return agreed && !this.gone;
   }
