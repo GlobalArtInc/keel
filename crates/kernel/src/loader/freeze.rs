@@ -4241,7 +4241,7 @@ mod tests {
         freeze(&[&HOLD], &[]).expect("the list takes the parameter");
     }
 
-    fn chosen(name: &str) -> FunctionDef {
+    fn options_named(name: &str) -> FunctionDef {
         function::<OptionsQuery, Choices>(name)
             .kind(Kind::Options)
             .unowned()
@@ -4271,7 +4271,7 @@ mod tests {
             )
             .menu(MenuNode::new(&format!("{path}/one"), "thin.placed").label("thin.menu.one"));
         }
-        r.function(chosen("thin.options"))
+        r.function(options_named("thin.options"))
             .function(options("thin.shut"))
             .function(placed("thin.placed"))
             .i18n("en", r#"{ "thin": { "menu": { "one": "One" } } }"#);
@@ -4336,7 +4336,7 @@ mod tests {
             "users",
         ))
         .function(options("mute.options"))
-        .function(chosen("mute.chosen"))
+        .function(options_named("mute.chosen"))
         .function(placed("mute.placed"))
         .menu(MenuNode::new("system/area/more/one", "mute.placed").label("mute.menu.area"))
         .i18n("en", r#"{ "mute": { "menu": { "area": "Area" } } }"#);
