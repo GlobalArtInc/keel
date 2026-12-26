@@ -174,6 +174,7 @@ export type HomeBody =
       kind: 'chart';
     };
 export type NoticeTone = 'warning' | 'info' | 'danger';
+export type PageColumnType = 'text' | 'number' | 'boolean';
 export type HomeRange = 'today' | 'week' | 'month';
 export type HomeState =
   | {
@@ -637,6 +638,7 @@ export interface Page {
   notes?: string[];
   footer?: string | null;
   notice?: Notice | null;
+  columns?: PageColumns | null;
 }
 export interface Notice {
   tone: NoticeTone;
@@ -649,6 +651,16 @@ export interface NoticeLink {
   label: string;
   screen: string;
   params?: Record<string, unknown>;
+}
+export interface PageColumns {
+  before?: string | null;
+  items: PageColumn[];
+}
+export interface PageColumn {
+  key: string;
+  label: string;
+  type: PageColumnType;
+  hidden: boolean;
 }
 export interface HomeLine {
   key: string;
