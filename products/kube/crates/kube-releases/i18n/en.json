@@ -24,7 +24,7 @@
         "unread": "The list of releases was not read"
       },
       "footer": {
-        "dash": "A dash in New version: none of your repositories has this chart in the installed version, or they differ on the newest one.",
+        "dash": "A dash in New version: none of your repositories has this chart in the installed version, or they differ on the newest one, or the chart of the release is not read yet.",
         "new_versions": "New versions: {count}."
       },
       "in_git": "{version}, change the version in Git",
