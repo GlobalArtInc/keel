@@ -38,6 +38,7 @@
 }
 :host(.beside) phx-tab-group ::ng-deep [role='tablist'] {
   border-bottom: 1px solid var(--phx-selected);
+  margin-bottom: 12px;
 }
 :host(.beside) phx-tab-group ::ng-deep [role='tablist']::after {
   content: none;
