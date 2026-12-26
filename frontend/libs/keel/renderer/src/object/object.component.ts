@@ -11,6 +11,7 @@ import {
   PhxPanelComponent,
 } from '@globalart/phoenix-ui';
 import { catchError, combineLatest, map, of, startWith, switchMap } from 'rxjs';
+import { withFacts } from '../action/facts';
 import { KeelActionRunner, labelKeyOf, lacksScreenParams, type Row } from '../action/runner';
 import {
   appearanceOf,
@@ -160,10 +161,8 @@ export class KeelObjectComponent {
     }
     const screen = action.screen ?? null;
     if (screen !== null) {
-      void this.navigation.screen({
-        screen,
-        params: screenParamsOf(this.descriptor(), action, this.params()),
-      });
+      const params = screenParamsOf(this.descriptor(), action, this.params());
+      void this.navigation.screen(withFacts(this.i18n, { screen, params }, this.data()));
       return;
     }
     if (action.function) {

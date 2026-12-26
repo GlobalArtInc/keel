@@ -35,6 +35,7 @@ impl Own for Namespaces {
                     _ => None,
                 };
                 Line {
+                    pause_unread: false,
                     kind: asked.entry,
                     uid: row.uid,
                     name: row.name,
@@ -45,7 +46,11 @@ impl Own for Namespaces {
                 }
             })
             .collect();
-        Ok((lines, found.cut))
+        Ok(Lines {
+            lines,
+            cut: found.cut,
+            closed: found.closed,
+        })
     }
 
     fn column(&self, own: &OwnColumn) -> Option<Column> {

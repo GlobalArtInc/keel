@@ -20,6 +20,7 @@ const MORE: &str = "…";
 pub struct EventList {
     pub events: Vec<ListedEvent>,
     pub cut: bool,
+    pub closed: Vec<Namespace>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +37,7 @@ pub struct ListedEvent {
     pub name: String,
     pub object: Option<ObjectName>,
     pub namespace: Option<Namespace>,
+    pub home: Option<Namespace>,
 }
 
 pub(crate) struct Origin {
@@ -73,6 +75,7 @@ impl ListedEvent {
                 .filter(|_| name == event.name),
             name,
             namespace,
+            home: placed(&origin.namespace),
         }
     }
 
@@ -113,7 +116,7 @@ impl Client {
         let found = self
             .wire
             .capped(
-                &scope.places(),
+                scope,
                 |namespace| Path::of(EVENTS, namespace),
                 &mut Objects(RawEvent::listed),
                 most,
@@ -122,6 +125,7 @@ impl Client {
         Ok(EventList {
             events: found.items,
             cut: found.cut,
+            closed: found.closed,
         })
     }
 }

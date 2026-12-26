@@ -91,6 +91,9 @@
           }
         ]
       },
+      "namespaces": {
+        "$ref": "#/$defs/ClusterOverviewNamespaces"
+      },
       "workloads": {
         "$ref": "#/$defs/ClusterOverviewWorkloads"
       },
@@ -143,6 +146,7 @@
       "name",
       "server",
       "state",
+      "namespaces",
       "workloads",
       "problems",
       "events",
@@ -283,6 +287,25 @@
           "roles",
           "ready"
         ]
+      },
+      "ClusterOverviewNamespaces": {
+        "type": "object",
+        "properties": {
+          "read": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
       },
       "ClusterOverviewWorkloads": {
         "type": "object",

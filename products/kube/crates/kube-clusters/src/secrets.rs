@@ -44,6 +44,7 @@ pub(crate) static SECTION: Section = Section {
             other: None,
             shape: Shape::Text,
             standing: None,
+            is_placed: false,
         },
         OwnColumn {
             key: "keys",
@@ -51,6 +52,7 @@ pub(crate) static SECTION: Section = Section {
             other: None,
             shape: Shape::Number,
             standing: None,
+            is_placed: false,
         },
     ],
     own: None,

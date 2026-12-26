@@ -71,6 +71,8 @@ export const OBJECT_KEYS = {
   stale: `${VIEW}.stale`,
   readOnly: `${VIEW}.readOnly`,
   silent: `${VIEW}.silent`,
+  nodeEventsLeftOut: `${VIEW}.leftOut.nodeEvents`,
+  eventsLeftOut: `${VIEW}.leftOut.events`,
 } as const;
 
 export type Part = 'status' | 'managed' | 'owner' | 'pods' | 'events';
@@ -81,7 +83,15 @@ export interface Opening {
 }
 
 export interface Refusal {
-  reason: 'outdated' | 'foreign' | 'outside' | 'secrets_off' | 'absent' | 'silent';
+  reason:
+    | 'outdated'
+    | 'foreign'
+    | 'outside'
+    | 'left_out'
+    | 'nothing_read'
+    | 'secrets_off'
+    | 'absent'
+    | 'silent';
   title: string;
   text: string;
 }
@@ -207,6 +217,7 @@ export interface ObjectPage {
   events: ObjectEvent[];
   denied: Part[];
   unread: Part[];
+  leftOut: Part[];
   actions: { yaml: Offer; edit: Offer; delete: Offer; logs: Offer };
 }
 

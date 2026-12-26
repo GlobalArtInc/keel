@@ -17,12 +17,15 @@ import {
   EMPTY,
   FOREIGN,
   INGRESS,
+  LEFT_OUT,
   LOG_LINES,
   LONG,
   MANAGED_CONFIG_MAP,
   MANAGED_PREVIEW,
   NAMESPACE,
   NODE,
+  NODE_EVENTS_LEFT_OUT,
+  NOTHING_READ,
   OBJECT_FUNCTIONS,
   OPENED_OBJECT,
   OUTDATED,
@@ -144,6 +147,8 @@ export const PartialEvents: Story = shown(PARTIAL, 'events');
 
 export const Events: Story = shown(POD, 'events');
 
+export const EventsLeftOut: Story = shown(NODE_EVENTS_LEFT_OUT, 'events');
+
 export const Log: Story = shown(POD, 'logs');
 
 export const Yaml: Story = shown(CONFIG_MAP, 'yaml');
@@ -157,6 +162,10 @@ export const RefusedOutdated: Story = shown(OUTDATED);
 export const RefusedForeign: Story = shown(FOREIGN);
 
 export const RefusedOutside: Story = shown(OUTSIDE);
+
+export const RefusedLeftOut: Story = shown(LEFT_OUT);
+
+export const RefusedNothingRead: Story = shown(NOTHING_READ);
 
 export const RefusedSecretsOff: Story = shown(SECRETS_OFF);
 
