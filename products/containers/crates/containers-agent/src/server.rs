@@ -11,6 +11,7 @@ use keel_containers_rules::policy::{EngineChoice, Policy, Span};
 use crate::error::Error;
 use crate::folders::Folders;
 use crate::host::Host;
+use crate::known::Reached;
 use crate::lock::Guard;
 use crate::look::Look;
 use crate::machine::unit_of;
@@ -144,23 +145,28 @@ impl Server {
     }
 
     pub(crate) fn connect(&self) -> Result<Engine, Refused> {
-        self.engine_is_on().map_err(Refused::passing)?;
-        self.connect_and_wake()
+        Ok(self.reach()?.client)
     }
 
-    pub(crate) fn connect_and_wake(&self) -> Result<Engine, Refused> {
+    pub(crate) fn reach(&self) -> Result<Reached, Refused> {
+        self.engine_is_on().map_err(Refused::passing)?;
+        self.reach_and_wake()
+    }
+
+    pub(crate) fn reach_and_wake(&self) -> Result<Reached, Refused> {
         let wanted = self.wanted()?;
         let socket = match wanted {
             Kind::Docker => &self.paths.docker,
             Kind::Podman => &self.paths.podman,
         };
-        let engine = Engine::connect(socket, READING)?;
-        if engine.kind() != wanted {
+        let reached = Reached::through(Engine::greet(socket, READING)?, &self.host)?;
+        let found = reached.client.kind();
+        if found != wanted {
             return Err(Refused::new("containers.failed.other_engine")
                 .with("expected", name_of(wanted))
-                .with("found", name_of(engine.kind())));
+                .with("found", name_of(found)));
         }
-        Ok(engine)
+        Ok(reached)
     }
 
     pub(crate) fn engine_is_on(&self) -> Result<(), Refused> {

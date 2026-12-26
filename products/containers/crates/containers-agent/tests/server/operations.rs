@@ -659,6 +659,7 @@ fn a_network_that_was_made_anew_is_a_reason_of_its_own() {
 #[test]
 fn an_image_is_pulled_only_when_the_engine_names_its_insecure_registries() {
     let room = shop();
+    room.listens_as("dockerd", 7);
     let server = room.server_with(json!({ "engine": "docker", "min_free": "1MiB" }));
     let pull = |number| {
         let credentials = json!({ "username": "shop", "password": SECRET });

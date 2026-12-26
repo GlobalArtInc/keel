@@ -28,6 +28,7 @@ pub struct World {
     pub networks: BTreeMap<String, String>,
     pub network_labels: BTreeMap<String, Value>,
     pub calls: Vec<String>,
+    pub reads: Vec<String>,
     pub lost: Option<&'static str>,
     pub cut: Option<Cut>,
     pub spoil: Option<(&'static str, Value)>,
@@ -111,6 +112,8 @@ impl Fake {
         let mut world = self.world();
         if method != "GET" {
             world.calls.push(format!("{method} {path}"));
+        } else {
+            world.reads.push(path.to_owned());
         }
         if world.silent.as_ref().is_some_and(|silent| path == silent) {
             return;

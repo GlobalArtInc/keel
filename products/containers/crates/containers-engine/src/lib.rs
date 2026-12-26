@@ -21,7 +21,7 @@ pub use containers::{
     Created, Exit, Health, Mount, Port, Stats,
 };
 pub use decode::Ending;
-pub use engine::{ApiVersion, Engine, Info, Inspect, Kind};
+pub use engine::{ApiVersion, Engine, Greeted, Info, Inspect, Kind};
 pub use error::Error;
 pub use events::{ContainerAction, ContainerEvent, EngineEvent, HealthState};
 pub use exec::{Exec, ExecState, TerminalSize};
