@@ -10,12 +10,14 @@ use keel_kube_client::catalog;
 use keel_kube_client::{Cell, Error, Namespace, ObjectKind, Scaler, ScalerState};
 
 use crate::api::CLUSTER_PARAM;
+use crate::cluster;
 use crate::kinds::{OwnColumn, SECTIONS};
 use crate::object_list::{Asked, Cells, Lines, Own, Picked, READ, Reader, Reads};
 use crate::object_page::RefusalView;
 use crate::object_place::{Gate, ObjectAddress, Refusal};
 use crate::pending_pods;
 use crate::served::ServedKinds;
+use crate::showing::{LONGEST, NamespacesView, Showing};
 use crate::snapshots::{Line, Loaded, Sheet};
 
 pub(crate) const ENTITY: &str = "kube.autoscaling";
@@ -35,6 +37,9 @@ const MADE_BY: usize = 5;
 #[schemars(crate = "keel::sdk::schemars", rename = "AutoscalingOverviewPick")]
 struct Pick {
     cluster: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = LONGEST))]
+    namespaces: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -43,8 +48,10 @@ struct Pick {
 struct Shown {
     cluster: ClusterView,
     refusal: Option<RefusalView>,
+    namespaces: NamespacesView,
     counts: Vec<CountView>,
     attention: Vec<AttentionView>,
+    elsewhere: usize,
     pending: PendingView,
     denied: Vec<Part>,
     unread: Vec<Part>,
@@ -120,6 +127,7 @@ struct AttentionView {
 struct PendingView {
     total: usize,
     unscheduled: usize,
+    elsewhere: usize,
     rows: Vec<PendingRow>,
 }
 
@@ -157,6 +165,7 @@ fn overview(reader: Reader) -> FunctionDef {
             let reader = reader.clone();
             async move {
                 let cluster = call.params().cluster;
+                let showing = Showing::of_param(call.params().namespaces.as_deref())?;
                 let gate = Gate::read(call.db(), cluster).await?;
                 let everywhere = Picked::default();
                 let read = |reads: Reads| {
@@ -177,7 +186,7 @@ fn overview(reader: Reader) -> FunctionDef {
                     (ScalerKind::ScaledJob, jobs),
                 ];
                 drop_unserved(&reader, call.db(), &gate, &mut scalers).await?;
-                let mut shown = Shown::of(cluster, &gate.row().name, &scalers, &pending);
+                let mut shown = Shown::of(cluster, gate.row(), &showing, &scalers, &pending);
                 if let Some(refusal) = closed(&scalers, &pending) {
                     let texts = call.require::<dyn Texts>()?;
                     let lang = call.principal().lang.as_str();
@@ -476,8 +485,13 @@ impl<'l> Scaling<'l> {
 }
 
 impl CountView {
-    fn of(kind: ScalerKind, scalings: &[Scaling<'_>]) -> Self {
-        let own = || scalings.iter().filter(move |scaling| scaling.kind == kind);
+    fn of(kind: ScalerKind, scalings: &[Scaling<'_>], showing: &Showing) -> Self {
+        let own = || {
+            scalings.iter().filter(move |scaling| {
+                let home = scaling.line.namespace.as_ref();
+                scaling.kind == kind && home.is_none_or(|home| showing.shows(home.as_str()))
+            })
+        };
         let count =
             |state: ScalerState| own().filter(|scaling| scaling.state == Some(state)).count();
         Self {
@@ -492,13 +506,13 @@ impl CountView {
 }
 
 impl PendingView {
-    fn of(cluster: Id, sheet: &Sheet) -> Self {
+    fn of(cluster: Id, sheet: &Sheet, showing: &Showing) -> Self {
+        let is_shown = |line: &&Line| showing.shows_problem(line.namespace.as_ref());
         let pods = || {
-            sheet
-                .lines
-                .iter()
-                .map(|line| (line, pending_pods::Shown::of(line)))
+            let shown = sheet.lines.iter().filter(is_shown);
+            shown.map(|line| (line, pending_pods::Shown::of(line)))
         };
+        let total = pods().count();
         let mut waiting: Vec<_> = pods()
             .filter_map(|(line, pod)| Some((line.created_at?, line, pod)))
             .collect();
@@ -506,8 +520,9 @@ impl PendingView {
             (one, &first.namespace, &first.name).cmp(&(other, &second.namespace, &second.name))
         });
         Self {
-            total: sheet.lines.len(),
+            total,
             unscheduled: pods().filter(|(_, pod)| pod.is_unscheduled).count(),
+            elsewhere: sheet.lines.len() - total,
             rows: waiting
                 .into_iter()
                 .take(PENDING_CAP)
@@ -527,24 +542,38 @@ impl PendingView {
 }
 
 impl Shown {
-    fn of(cluster: Id, name: &str, scalers: &[(ScalerKind, Loaded)], pending: &Loaded) -> Self {
+    fn of(
+        cluster: Id,
+        row: &cluster::Model,
+        showing: &Showing,
+        scalers: &[(ScalerKind, Loaded)],
+        pending: &Loaded,
+    ) -> Self {
         let mut shown = Self {
             cluster: ClusterView {
                 id: cluster.to_string(),
-                name: name.to_owned(),
+                name: row.name.clone(),
             },
             refusal: None,
+            namespaces: NamespacesView::of(row, showing),
             counts: Vec::new(),
             attention: Vec::new(),
+            elsewhere: 0,
             pending: PendingView::default(),
             denied: Vec::new(),
             unread: Vec::new(),
         };
-        let mut scalings = Scaling::all(scalers);
+        let (mut scalings, others): (Vec<_>, Vec<_>) = Scaling::all(scalers)
+            .into_iter()
+            .partition(|scaling| showing.shows_problem(scaling.line.namespace.as_ref()));
+        shown.elsewhere = others
+            .iter()
+            .filter(|scaling| scaling.state.is_some())
+            .count();
         for (kind, loaded) in scalers {
             shown.note((*kind).into(), loaded);
             if loaded.is_ok() {
-                shown.counts.push(CountView::of(*kind, &scalings));
+                shown.counts.push(CountView::of(*kind, &scalings, showing));
             }
         }
         shown.note(Part::Pods, pending);
@@ -562,7 +591,7 @@ impl Shown {
             .take(ATTENTION_CAP)
             .collect();
         if let Ok(sheet) = pending {
-            shown.pending = PendingView::of(cluster, sheet);
+            shown.pending = PendingView::of(cluster, sheet, showing);
         }
         shown
     }
@@ -646,7 +675,14 @@ mod tests {
     }
 
     fn shown(scalers: &[(ScalerKind, Loaded)], pending: &Loaded) -> Shown {
-        Shown::of(Id::ROOT_ACCOUNT, "production", scalers, pending)
+        let row = cluster::sample("view");
+        Shown::of(
+            Id::ROOT_ACCOUNT,
+            &row,
+            &Showing::Everything,
+            scalers,
+            pending,
+        )
     }
 
     fn counted(shown: &Shown) -> Vec<(ScalerKind, [usize; 4])> {

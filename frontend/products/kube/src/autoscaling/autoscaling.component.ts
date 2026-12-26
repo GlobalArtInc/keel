@@ -42,7 +42,7 @@ const NOTES: readonly (readonly [AutoscalerState, CountNote['tone']])[] = [
       @if (source.content(); as page) {
         <keel-kube-counts [tiles]="tiles()" (opened)="source.openScreen($event)" />
 
-        <keel-kube-card class="attention" [heading]="t(keys.attention)">
+        <keel-kube-card class="attention" [heading]="t(keys.attention)" [note]="source.narrowed()">
           @if (page.attention.length) {
             <keel-kube-attention
               [rows]="page.attention"
@@ -54,6 +54,9 @@ const NOTES: readonly (readonly [AutoscalerState, CountNote['tone']])[] = [
               <p class="good">{{ t(keys.nothing) }}</p>
             }
           }
+          @if (elsewhere(); as text) {
+            <p class="shown elsewhere">{{ text }}</p>
+          }
           @if (lacking().any) {
             <keel-kube-lacking
               [denied]="lacking().denied"
@@ -64,7 +67,7 @@ const NOTES: readonly (readonly [AutoscalerState, CountNote['tone']])[] = [
           }
         </keel-kube-card>
 
-        <keel-kube-card class="pending" [heading]="t(keys.pending)">
+        <keel-kube-card class="pending" [heading]="t(keys.pending)" [note]="source.narrowed()">
           @if (podsMissing(); as why) {
             <keel-kube-unavailable [why]="why" />
           }
@@ -84,6 +87,9 @@ const NOTES: readonly (readonly [AutoscalerState, CountNote['tone']])[] = [
             @if (!podsMissing()) {
               <p class="good">{{ t(keys.noPending) }}</p>
             }
+          }
+          @if (pendingElsewhere(); as text) {
+            <p class="shown elsewhere">{{ text }}</p>
           }
           @if (!podsMissing() && source.can(pendingList)) {
             <button type="button" class="link all-pending" (click)="source.openScreen(pendingList)">
@@ -123,6 +129,12 @@ export class KubeAutoscalingComponent {
     const unread = named(page?.unread ?? []);
     return { denied, unread, any: denied.length + unread.length > 0 };
   });
+  protected readonly elsewhere = computed(() =>
+    this.source.others(this.source.content()?.elsewhere),
+  );
+  protected readonly pendingElsewhere = computed(() =>
+    this.source.others(this.source.content()?.pending.elsewhere),
+  );
   protected readonly podsMissing = computed<Missing | null>(() => {
     const page = this.source.content();
     if (page?.denied.includes(PODS_PART)) {

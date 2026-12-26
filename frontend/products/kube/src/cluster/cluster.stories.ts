@@ -21,6 +21,7 @@ import {
   HEALTHY,
   LEFTOVER,
   LOAD,
+  NARROWED,
   NO_METRICS,
   PROBLEM_TEXTS,
   REFUSED_FILE,
@@ -70,6 +71,8 @@ function shown(page: ClusterPage, load: ClusterLoad = LOAD): Story {
 export const Full: Story = shown(FULL);
 
 export const NoProblems: Story = shown(HEALTHY);
+
+export const ThreeNamespaces: Story = shown(NARROWED);
 
 export const Loading: Story = story({}, true);
 

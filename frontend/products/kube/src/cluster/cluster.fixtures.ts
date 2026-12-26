@@ -94,6 +94,7 @@ export const FULL: ClusterPage = {
     ready: 4,
     total: 4,
   },
+  namespaces: { shown: null, read: 24, total: 24 },
   workloads: { ready: 6, total: 7, managed: [{ by: 'flux', count: 6 }] },
   pods: { running: 42, capacity: 440 },
   problems: [
@@ -114,6 +115,7 @@ export const FULL: ClusterPage = {
       since: '2026-12-25T15:20:00Z',
     },
   ],
+  elsewhere: 0,
   events: [
     {
       at: '2026-12-25T17:36:00Z',
@@ -141,6 +143,13 @@ export const HEALTHY: ClusterPage = {
   ...FULL,
   workloads: { ready: 7, total: 7, managed: [] },
   problems: [],
+};
+
+export const NARROWED: ClusterPage = {
+  ...FULL,
+  namespaces: { shown: 3, read: 24, total: 24 },
+  pods: { running: 12, capacity: null },
+  elsewhere: 2,
 };
 
 export const SILENT: ClusterPage = {

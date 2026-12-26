@@ -118,6 +118,17 @@ async fn the_overview_and_the_list_tell_of_the_same_pods_from_one_reading() {
         })
     );
 
+    for (chosen, total, waiting, elsewhere) in [("shop", 2, 2, [0, 1]), ("data", 0, 0, [1, 3])] {
+        let params = json!({ "cluster": PRODUCTION, "namespaces": chosen });
+        let reply = harness.call(Who::Admin, OVERVIEW, params).await;
+        let narrow = data(&reply);
+        assert_eq!(narrow["counts"][0]["total"], json!(total), "{chosen}");
+        assert_eq!(narrow["pending"]["total"], json!(waiting), "{chosen}");
+        let told = [&narrow["elsewhere"], &narrow["pending"]["elsewhere"]];
+        assert_eq!(json!(told), json!(elsewhere), "{chosen}");
+        assert_eq!(narrow["namespaces"]["shown"], json!(1), "{chosen}");
+    }
+
     let listed = list(&harness, PENDING, json!({})).await;
     assert_eq!(names(rows(&listed)), ["old", "young"]);
     for (search, expected) in [("no node yet", "old"), ("imagepullbackoff", "young")] {
@@ -175,7 +186,7 @@ async fn refused_pods_leave_the_counts_and_a_refusal_of_everything_closes_the_pa
     assert_eq!(part["counts"][0]["total"], json!(2));
     assert_eq!(
         part["pending"],
-        json!({ "total": 0, "unscheduled": 0, "rows": [] })
+        json!({ "total": 0, "unscheduled": 0, "elsewhere": 0, "rows": [] })
     );
 
     let closed = Fake::start(|_| Answer::Json(403, json!({ "message": "no" })));

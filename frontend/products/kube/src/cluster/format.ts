@@ -1,4 +1,5 @@
 import type { KeelDates } from '@globalart/keel/client';
+import { podsShownText, shownText } from '../shared/showing';
 import type { Tone, Translate } from '../workload/workload';
 import {
   KEYS,
@@ -85,7 +86,7 @@ export function statusOf(page: ClusterPage, t: Translate): StatusText {
   if (page.state === 'refused' || page.state === 'error') {
     return { text: t(`kube.cluster.state.${page.state}`), tone: 'danger' };
   }
-  const count = page.problems.length;
+  const count = page.problems.length + page.elsewhere;
   if (count > 0) {
     return {
       text: t(count === 1 ? KEYS.problemsOne : KEYS.problemsCount, { count }),
@@ -169,6 +170,7 @@ export function factRows(page: ClusterPage, dates: KeelDates, t: Translate): Fac
     rows.push({ id, label: t(label), lines: [t(text)], tone: null, denied: why === 'denied' });
   };
   const { nodes, pods, workloads } = page;
+  const narrowed = shownText(page.namespaces, t);
   const noNodes = missing(page, 'nodes') ?? (nodes === null ? lack(page) : null);
   if (noNodes === null && nodes !== null) {
     add(
@@ -183,15 +185,19 @@ export function factRows(page: ClusterPage, dates: KeelDates, t: Translate): Fac
   add(
     'workloads',
     KEYS.factWorkloads,
-    [t(KEYS.readyOf, { ready: workloads.ready, total: workloads.total })],
+    [
+      t(KEYS.readyOf, { ready: workloads.ready, total: workloads.total }),
+      ...(narrowed === null ? [] : [narrowed]),
+    ],
     share(workloads.ready, workloads.total),
   );
   const noPods = missing(page, 'pods') ?? (pods === null ? lack(page) : null);
   if (noPods === null && pods !== null) {
     add('pods', KEYS.factPods, [
-      typeof pods.capacity === 'number'
-        ? t(KEYS.podsOf, { running: pods.running, capacity: pods.capacity })
-        : t(KEYS.podsRunning, { running: pods.running }),
+      podsShownText(pods.running, page.namespaces, t) ??
+        (typeof pods.capacity === 'number'
+          ? t(KEYS.podsOf, { running: pods.running, capacity: pods.capacity })
+          : t(KEYS.podsRunning, { running: pods.running })),
     ]);
   } else {
     gone('pods', KEYS.factPods, noPods ?? lack(page));

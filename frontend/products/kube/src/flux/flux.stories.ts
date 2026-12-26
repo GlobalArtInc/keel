@@ -6,7 +6,7 @@ import { of } from 'rxjs';
 import en from '../../../../../products/kube/crates/kube-clusters/i18n/en.json';
 import { FLUX_OVERVIEW, type FluxPage } from './flux';
 import { KubeFluxComponent } from './flux.component';
-import { ABSENT, FULL, FUNCTIONS, HEALTHY, HUGE, PARTIAL } from './flux.fixtures';
+import { ABSENT, FULL, FUNCTIONS, HEALTHY, HUGE, NARROWED, PARTIAL } from './flux.fixtures';
 
 const meta: Meta<KubeFluxComponent> = {
   title: 'Kube/Flux',
@@ -41,6 +41,8 @@ function shown(page: FluxPage): Story {
 export const Full: Story = shown(FULL);
 
 export const AllGood: Story = shown(HEALTHY);
+
+export const ThreeNamespaces: Story = shown(NARROWED);
 
 export const PartlyUnread: Story = shown(PARTIAL);
 

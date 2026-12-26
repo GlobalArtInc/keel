@@ -34,10 +34,14 @@ fn office(seen: &Seen) -> Answer {
             json!({
                 "kind": "Table",
                 "columnDefinitions": [{ "name": "Name" }, { "name": "Node", "priority": 1 }],
-                "rows": [running("eu-1"), running("eu-1"), running("eu-3")],
+                "rows": [
+                    running("eu-1", "shop"),
+                    running("eu-1", "kube-system"),
+                    running("eu-3", "data"),
+                ],
             }),
         ),
-        "/api/v1/events" => list((0..12).map(event).collect()),
+        "/api/v1/events" | "/api/v1/namespaces/shop/events" => list((0..12).map(event).collect()),
         "/apis/apps/v1/namespaces/shop/deployments/checkout" => Answer::Json(
             200,
             json!({
@@ -80,8 +84,9 @@ fn node(name: &str, ready: &str, role: &str) -> Value {
     })
 }
 
-fn running(node: &str) -> Value {
-    json!({ "cells": ["checkout", node], "object": { "metadata": { "name": "checkout" } } })
+fn running(node: &str, namespace: &str) -> Value {
+    let metadata = json!({ "name": "checkout", "namespace": namespace });
+    json!({ "cells": ["checkout", node], "object": { "metadata": metadata } })
 }
 
 fn event(number: i32) -> Value {
@@ -98,6 +103,11 @@ async fn page(harness: &Harness) -> Value {
         .call(Who::Admin, OVERVIEW, json!({ "cluster": PRODUCTION }))
         .await;
     data(&reply).clone()
+}
+
+async fn page_of(harness: &Harness, namespaces: &str) -> Value {
+    let params = json!({ "cluster": PRODUCTION, "namespaces": namespaces });
+    data(&harness.call(Who::Admin, OVERVIEW, params).await).clone()
 }
 
 async fn workloads(harness: &Harness, kind: &str, status: &str, ready: i32, count: i32) {
@@ -149,10 +159,10 @@ async fn the_page_of_a_cluster_shows_it_whole_with_every_kind_of_problem_and_wit
             { "name": "eu-3", "roles": [], "ready": true, "cpu": 0.5, "memory": 0.875, "pods": 1 },
         ] })
     );
-    assert_eq!(page["pods"], json!({ "running": 3, "capacity": 330 }));
+    assert_eq!(page["pods"], json!({ "running": 2, "capacity": null }));
     assert_eq!(
         page["workloads"],
-        json!({ "ready": 1, "total": 3, "managed": [{ "by": "flux", "count": 1 }] })
+        json!({ "ready": 0, "total": 2, "managed": [{ "by": "flux", "count": 1 }] })
     );
 
     let problems = page["problems"].as_array().expect("the problems");
@@ -204,6 +214,66 @@ async fn the_page_of_a_cluster_shows_it_whole_with_every_kind_of_problem_and_wit
 }
 
 #[tokio::test]
+async fn a_showing_narrows_the_page_but_the_nodes_and_counts_the_problems_elsewhere() {
+    let fake = Fake::start(office);
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+    execute(
+        &harness,
+        &format!(
+            "INSERT INTO kube_workload (id, cluster_id, namespace, kind, name, uid, ready, wanted, status,
+                                        image, system, seen_at)
+             SELECT 'job-' || place, '{PRODUCTION}', place, 'Job', 'of-' || place, 'u', 0, 1, 'failed',
+                    'app:1', place = 'kube-system', now()
+             FROM unnest(ARRAY['data', 'kube-system', 'shop']) AS place;
+             UPDATE kube_cluster SET namespaces_read = 24, namespaces_total = 30"
+        ),
+    )
+    .await;
+    let troubled = |page: &Value| -> Vec<Value> {
+        let problems = page["problems"].as_array().expect("the problems");
+        let of_node = problems.iter().filter(|one| one["kind"] == json!("node"));
+        assert_eq!(of_node.count(), 2, "{page}");
+        let workloads = problems
+            .iter()
+            .filter(|one| one["kind"] == json!("workload"));
+        workloads.map(|one| one["name"].clone()).collect()
+    };
+
+    let ordinary = page(&harness).await;
+    assert_eq!(
+        json!(troubled(&ordinary)),
+        json!(["of-data", "of-kube-system", "of-shop", "checkout"])
+    );
+    assert_eq!(ordinary["elsewhere"], json!(0));
+    assert_eq!(ordinary["workloads"]["total"], json!(3));
+    assert_eq!(
+        ordinary["namespaces"],
+        json!({ "shown": null, "read": 24, "total": 30 })
+    );
+
+    let shop = page_of(&harness, "shop").await;
+    assert_eq!(json!(troubled(&shop)), json!(["of-shop", "checkout"]));
+    assert_eq!(shop["elsewhere"], json!(2));
+    assert_eq!(shop["workloads"]["total"], json!(2));
+    assert_eq!(shop["pods"], json!({ "running": 1, "capacity": null }));
+    assert_eq!(shop["namespaces"]["shown"], json!(1));
+    assert_eq!(shop["nodes"], ordinary["nodes"]);
+    assert_eq!(shop["events"].as_array().map(Vec::len), Some(10));
+    assert!(asked(&fake, "/api/v1/namespaces/shop/events"));
+
+    let all = page_of(&harness, "*").await;
+    assert_eq!(all["workloads"]["total"], json!(5));
+    assert_eq!(all["pods"], json!({ "running": 3, "capacity": 330 }));
+
+    let crooked = json!({ "cluster": PRODUCTION, "namespaces": "shop,shop" });
+    let refused = harness.call(Who::Admin, OVERVIEW, crooked).await;
+    let field = refused.error().and_then(|error| error.fields.first());
+    assert_eq!(field.map(|field| field.path.as_str()), Some("namespaces"));
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_silent_cluster_and_a_broken_grant_leave_only_what_is_stored() {
     let fake = Fake::start(office);
     let harness = seeded().await;
@@ -227,7 +297,7 @@ async fn a_silent_cluster_and_a_broken_grant_leave_only_what_is_stored() {
         (&silent["nodes"], &silent["pods"]),
         (&Value::Null, &Value::Null)
     );
-    assert_eq!(silent["workloads"]["total"], json!(2));
+    assert_eq!(silent["workloads"]["total"], json!(1));
     assert_eq!(
         silent["problems"][0]["reason"],
         json!("kube.cluster.problem.not_ready")

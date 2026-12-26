@@ -18,6 +18,8 @@ const MIB = 1024 ** 2;
 export const FULL: AutoscalingPage = {
   cluster: CLUSTER,
   refusal: null,
+  namespaces: { shown: null, read: 24, total: 24 },
+  elsewhere: 0,
   counts: [
     { kind: 'horizontal', total: 12, limited: 1, broken: 1, paused: 0, screen: HPA_LIST },
     { kind: 'vertical', total: 3, limited: 0, broken: 0, paused: 0, screen: null },
@@ -61,6 +63,7 @@ export const FULL: AutoscalingPage = {
   pending: {
     total: 2,
     unscheduled: 1,
+    elsewhere: 0,
     rows: [
       {
         name: 'importer-0',
@@ -92,14 +95,21 @@ export const HEALTHY: AutoscalingPage = {
   ...FULL,
   counts: FULL.counts.map((count) => ({ ...count, limited: 0, broken: 0, paused: 0 })),
   attention: [],
-  pending: { total: 0, unscheduled: 0, rows: [] },
+  pending: { total: 0, unscheduled: 0, elsewhere: 0, rows: [] },
+};
+
+export const NARROWED: AutoscalingPage = {
+  ...HEALTHY,
+  namespaces: { shown: 1, read: 24, total: 24 },
+  elsewhere: 2,
+  pending: { ...HEALTHY.pending, elsewhere: 1 },
 };
 
 export const PARTIAL: AutoscalingPage = {
   ...FULL,
   counts: FULL.counts.filter((count) => count.kind === 'horizontal'),
   attention: [],
-  pending: { total: 0, unscheduled: 0, rows: [] },
+  pending: { total: 0, unscheduled: 0, elsewhere: 0, rows: [] },
   denied: ['pods'],
   unread: ['scaled_object'],
 };
@@ -136,6 +146,7 @@ export const HUGE: AutoscalingPage = {
   pending: {
     total: 12_480,
     unscheduled: 9_311,
+    elsewhere: 0,
     rows: FULL.pending.rows.map((row) => ({
       ...row,
       name: `${LONG_NAME}-${row.name}`,

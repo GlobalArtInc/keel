@@ -74,6 +74,7 @@ export interface PendingPod {
 export interface Pending {
   total: number;
   unscheduled: number;
+  elsewhere: number;
   rows: PendingPod[];
 }
 

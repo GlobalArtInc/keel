@@ -102,6 +102,9 @@ impl Client {
         let mut found = RunningPods::default();
         for row in &table.rows {
             found.total += 1;
+            if let Some(namespace) = &row.namespace {
+                *found.by_namespace.entry(namespace.clone()).or_default() += 1;
+            }
             if let Some(Cell::Text(node)) = table.cell(row, NODE) {
                 *found.by_node.entry(node.clone()).or_default() += 1;
             }

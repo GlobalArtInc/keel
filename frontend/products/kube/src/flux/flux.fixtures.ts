@@ -13,6 +13,8 @@ const CLUSTER = { id: 'kc_1', name: 'production' };
 export const FULL: FluxPage = {
   cluster: CLUSTER,
   refusal: null,
+  namespaces: { shown: null, read: 24, total: 24 },
+  elsewhere: 0,
   counts: [
     {
       kind: 'kustomization',
@@ -99,6 +101,12 @@ export const HEALTHY: FluxPage = {
   })),
   failures: [],
   suspended: [],
+};
+
+export const NARROWED: FluxPage = {
+  ...FULL,
+  namespaces: { shown: 3, read: 24, total: 24 },
+  elsewhere: 2,
 };
 
 export const PARTIAL: FluxPage = {

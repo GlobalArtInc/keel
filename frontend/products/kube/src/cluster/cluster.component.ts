@@ -46,6 +46,7 @@ import { EVENT_MASKS, callErrorOf } from '../shared/call';
 import { KubeCardComponent } from '../shared/card.component';
 import { KubeEventTableComponent, type EventRow } from '../shared/event-table.component';
 import { Reader } from '../shared/reader';
+import { elsewhereText, overviewParams, shownText } from '../shared/showing';
 import { moment } from '../shared/time';
 import { WORKLOAD_GET } from '../workload/workload';
 import { KubeAccessComponent } from './access.component';
@@ -197,13 +198,16 @@ type Acting = 'recheck' | 'disconnect';
         <div class="board">
           <div class="columns">
             <div class="column">
-              <keel-kube-card class="problems" [heading]="t(keys.problems)">
+              <keel-kube-card class="problems" [heading]="t(keys.problems)" [note]="narrowed()">
                 <keel-kube-problems
                   [problems]="page.problems"
                   [silent]="!!page.silent"
                   [linked]="can(workloadGet)"
                   (opened)="openWorkload($event)"
                 />
+                @if (elsewhere(); as text) {
+                  <p class="note elsewhere">{{ text }}</p>
+                }
               </keel-kube-card>
               <keel-kube-card class="load" [heading]="t(keys.load)">
                 <keel-kube-load
@@ -265,7 +269,7 @@ type Acting = 'recheck' | 'disconnect';
                   (rightsOpened)="openList(rightsScreen)"
                 />
               </keel-kube-card>
-              <keel-kube-card class="events" [heading]="t(keys.events)">
+              <keel-kube-card class="events" [heading]="t(keys.events)" [note]="narrowed()">
                 @if (eventsMissing(); as why) {
                   <keel-kube-unavailable
                     [why]="why"
@@ -353,7 +357,8 @@ export class KubeClusterComponent {
   private readonly navigation = inject(KeelNavigation);
   private readonly runner = inject(KeelActionRunner);
   private readonly document = inject(DOCUMENT);
-  private readonly id = String(injectKeelViewContext().params['cluster'] ?? '');
+  private readonly params = overviewParams(injectKeelViewContext().params);
+  private readonly id = this.params.cluster;
 
   private gone = false;
   private missed = false;
@@ -365,7 +370,7 @@ export class KubeClusterComponent {
   private readonly functions = signal<ReadonlyMap<string, Descriptor>>(new Map());
 
   protected readonly reader = new Reader<ClusterPage>(() =>
-    this.client.call<ClusterPage>(CLUSTER_OVERVIEW, { cluster: this.id }),
+    this.client.call<ClusterPage>(CLUSTER_OVERVIEW, this.params),
   );
   protected readonly loads = new Reader<ClusterLoad>(() =>
     this.client.call<ClusterLoad>(CLUSTER_LOAD, { cluster: this.id, period: this.period() }),
@@ -425,6 +430,13 @@ export class KubeClusterComponent {
       ? this.i18n.t(KEYS.silent, { ...params, time: moment(page.seenAt, this.dates) })
       : this.i18n.t(KEYS.neverSeen, params);
   });
+  protected readonly narrowed = computed(() => {
+    const page = this.page();
+    return page === null ? null : shownText(page.namespaces, this.translate);
+  });
+  protected readonly elsewhere = computed(() =>
+    elsewhereText(this.page()?.elsewhere ?? 0, this.translate),
+  );
   protected readonly metricsMissing = computed(() => {
     const page = this.page();
     const why = page === null ? null : missing(page, 'metrics');

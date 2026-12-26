@@ -1,6 +1,6 @@
 import { DestroyRef, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { KeelClient, KeelDescriptors, KeelEvents } from '@globalart/keel/client';
+import { KeelClient, KeelDescriptors, KeelEvents, KeelI18n } from '@globalart/keel/client';
 import type { CallError } from '@globalart/keel/meta';
 import {
   KEEL_WORKSPACE,
@@ -11,6 +11,7 @@ import {
 import { OBJECT_GET, type Refusal } from '../object/object';
 import { callErrorOf } from './call';
 import { Reader } from './reader';
+import { elsewhereText, overviewParams, shownText, type NamespacesShown } from './showing';
 
 export const OVERVIEW_MASKS: readonly string[] = ['kube.object.*', 'kube.cluster.*'];
 
@@ -27,6 +28,8 @@ export const OVERVIEW_KEYS = {
 export interface OverviewAnswer {
   cluster: { id: string; name: string };
   refusal: Refusal | null;
+  namespaces: NamespacesShown;
+  elsewhere: number;
   denied: string[];
   unread: string[];
 }
@@ -42,9 +45,14 @@ export class OverviewSource<T extends OverviewAnswer> {
   private readonly client = inject(KeelClient);
   private readonly descriptors = inject(KeelDescriptors);
   private readonly navigation = inject(KeelNavigation);
-  private readonly cluster = String(injectKeelViewContext().params['cluster'] ?? '');
+  private readonly i18n = inject(KeelI18n);
+  private readonly params = overviewParams(injectKeelViewContext().params);
+  private readonly cluster = this.params.cluster;
 
-  readonly reader = new Reader<T>(() => this.client.call<T>(this.func, { cluster: this.cluster }));
+  private readonly translate = (key: string, params?: Record<string, unknown>): string =>
+    this.i18n.t(key, params);
+
+  readonly reader = new Reader<T>(() => this.client.call<T>(this.func, this.params));
   readonly failed = signal<CallError | null>(null);
   private readonly functions = signal<ReadonlySet<string>>(new Set());
   readonly screens = this.functions.asReadonly();
@@ -53,6 +61,10 @@ export class OverviewSource<T extends OverviewAnswer> {
   readonly content = computed(() => {
     const page = this.page();
     return page === null || page.refusal !== null ? null : page;
+  });
+  readonly narrowed = computed(() => {
+    const page = this.content();
+    return page === null ? null : shownText(page.namespaces, this.translate);
   });
   readonly linked = computed(() => this.can(OBJECT_GET));
 
@@ -74,6 +86,10 @@ export class OverviewSource<T extends OverviewAnswer> {
 
   can(func: string): boolean {
     return this.functions().has(func);
+  }
+
+  others(count = 0): string | null {
+    return elsewhereText(count, this.translate);
   }
 
   openObject(id: string): void {

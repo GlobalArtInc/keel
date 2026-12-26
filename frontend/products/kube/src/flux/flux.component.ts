@@ -33,7 +33,7 @@ const NOTES: readonly (readonly [FluxNote, CountNote['tone']])[] = [
       @if (source.content(); as page) {
         <keel-kube-counts [tiles]="tiles()" (opened)="source.openScreen($event)" />
 
-        <keel-kube-card class="failures" [heading]="t(keys.failures)">
+        <keel-kube-card class="failures" [heading]="t(keys.failures)" [note]="source.narrowed()">
           @if (page.failures.length) {
             <keel-kube-flux-failures
               [rows]="page.failures"
@@ -48,6 +48,9 @@ const NOTES: readonly (readonly [FluxNote, CountNote['tone']])[] = [
               <p class="good">{{ t(keys.noFailures) }}</p>
             }
           }
+          @if (elsewhere(); as text) {
+            <p class="shown elsewhere">{{ text }}</p>
+          }
           @if (lacking().any) {
             <keel-kube-lacking
               [denied]="lacking().denied"
@@ -61,7 +64,11 @@ const NOTES: readonly (readonly [FluxNote, CountNote['tone']])[] = [
         <div class="board">
           <div class="columns">
             <div class="column">
-              <keel-kube-card class="suspended" [heading]="t(keys.suspended)">
+              <keel-kube-card
+                class="suspended"
+                [heading]="t(keys.suspended)"
+                [note]="source.narrowed()"
+              >
                 @if (page.suspended.length) {
                   <keel-kube-flux-suspended
                     [rows]="page.suspended"
@@ -86,7 +93,7 @@ const NOTES: readonly (readonly [FluxNote, CountNote['tone']])[] = [
               </keel-kube-card>
             </div>
             <div class="column">
-              <keel-kube-card class="latest" [heading]="t(keys.latest)">
+              <keel-kube-card class="latest" [heading]="t(keys.latest)" [note]="source.narrowed()">
                 @if (page.latest.length) {
                   <keel-kube-flux-latest
                     [rows]="page.latest"
@@ -152,6 +159,9 @@ export class KubeFluxComponent {
     return { denied, unread, any: denied.length + unread.length > 0 };
   });
   protected readonly failedTotal = computed(() => this.total('failed'));
+  protected readonly elsewhere = computed(() =>
+    this.source.others(this.source.content()?.elsewhere),
+  );
   protected readonly suspendedTotal = computed(() => this.total('suspended'));
 
   protected t(key: string): string {

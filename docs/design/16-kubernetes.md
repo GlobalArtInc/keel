@@ -536,6 +536,27 @@ given. The panel stores nothing of the answer: the call only reads, and the valu
 What the cluster says in an error about Secrets is dropped in the client, because it could repeat a
 value.
 
+### Overviews and the chosen namespaces
+
+The overviews of a cluster, of Flux and of autoscaling take `namespaces`, the same words as
+`scope.namespaces` of a list (`showing.rs`), and refuse a crooked value the same way. The answer has
+`namespaces`: how many of the chosen ones are read (`shown`, null without a choice), how many are
+read at all and how many there are. Without a choice the counts leave `kube-*` out, but the problems
+there are shown in full: the workloads with a problem, the failures of Flux, the troubled
+autoscalers and the pending pods. With a choice the problems keep to it too, and `elsewhere` says
+how many more there are in the other namespaces Keel reads; the pending pods have an `elsewhere` of
+their own. A page that narrows says so on its cards.
+
+Nodes, their load, the number of pods on each of them, the certificate and the rights of Keel do
+not depend on the choice, and neither do the problems of nodes. The number of running pods does, so
+it stands beside the capacity of the nodes only when every pod of the cluster is counted: with `*`
+and nothing left out of what Keel reads. The last events of a cluster are asked for by the rule of a
+list: up to 20 namespaces one by one, more of them from the whole cluster. Flux and autoscaling are
+read once for everything Keel reads, and the choice is made from that snapshot: only so
+`elsewhere` is exact, and choosing other namespaces asks the cluster nothing. The snapshot of Flux
+therefore keeps its counts, and the newest failures, suspended objects and changes, for each
+namespace.
+
 ### Flux: Overview
 
 `kube.flux.overview`, the first entry of the branch Flux, takes `kube.object.read` and answers for
@@ -596,7 +617,8 @@ else: `denied` and `unread` name `horizontal`, `vertical`, `scaled_object`, `sca
 `pods`. A list that was cut is named in `unread` too, because its counts are not whole. A kind the
 cluster does not serve has no count, and one that is refused is looked for in the list of served
 kinds, as in the overview of Flux: a kind it lacks is not in `denied` either. `refusal` is there only
-when nothing could be read. System namespaces are counted here, and left out of the list until they are chosen.
+when nothing could be read. The pending pods of system namespaces are counted here, because a pod
+that waits is a problem, and left out of the list until they are chosen.
 
 ## 6. Changing
 

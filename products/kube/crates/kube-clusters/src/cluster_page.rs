@@ -6,7 +6,8 @@ use keel::sdk::chrono::{DateTime, TimeDelta, Utc};
 use keel::sdk::futures::stream::{self, StreamExt};
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{
-    ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, Condition, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    Select,
 };
 use keel::sdk::tokio;
 use keel::sdk::tokio::time::Instant;
@@ -22,6 +23,7 @@ use crate::event_list::is_open;
 use crate::load::share;
 use crate::object_place::is_wide;
 use crate::probe::{Held, Judged};
+use crate::showing::{LONGEST, NamespacesView, Showing};
 use crate::workload_page::{LIMIT, clean, label, opened, within};
 use crate::{cluster, probe, snapshot, workload};
 
@@ -49,6 +51,9 @@ const ENDS_SOON: TimeDelta = TimeDelta::days(30);
 #[schemars(crate = "keel::sdk::schemars", rename = "ClusterOverviewPick")]
 struct Pick {
     cluster: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = LONGEST))]
+    namespaces: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -73,6 +78,7 @@ struct Shown {
     workloads: WorkloadsView,
     pods: Option<PodsView>,
     problems: Vec<ProblemView>,
+    elsewhere: u64,
     events: Vec<EventView>,
     metrics: Metrics,
     silent: Option<String>,
@@ -146,14 +152,6 @@ struct NodeView {
     cpu: Option<f64>,
     memory: Option<f64>,
     pods: Option<usize>,
-}
-
-#[derive(Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde")]
-#[schemars(crate = "keel::sdk::schemars", rename = "ClusterOverviewNamespaces")]
-struct NamespacesView {
-    read: Option<i32>,
-    total: Option<i32>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, JsonSchema)]
@@ -235,19 +233,27 @@ pub(crate) fn overview() -> FunctionDef {
         .key("cluster")
         .unowned()
         .handler(|call: Call<Pick>| async move {
+            let showing = Showing::of_param(call.params().namespaces.as_deref())?;
             let row = cluster::Entity::find_by_id(call.params().cluster.to_string())
                 .one(call.db())
                 .await?
                 .ok_or_else(|| KeelError::not_found("keel.error.not_found"))?;
             let now = call.require::<dyn Clock>()?.now();
-            let counts = WorkloadsView::read(call.db(), &row).await?;
-            let unwell = unwell(call.db(), &row).await?;
-            let mut shown = Shown::stored(&row, counts, now);
+            let counts = WorkloadsView::read(call.db(), &row, &showing).await?;
+            let unwell = unwell(call.db(), &row, &showing).await?;
+            let mut shown = Shown::stored(&row, &showing, counts, now);
+            shown.elsewhere = elsewhere(call.db(), &row, &showing).await?;
             let until = Instant::now() + LIMIT;
             let clusters = call.require::<dyn Clusters>()?;
             match reached(clusters.as_ref(), call.db(), &row, until).await? {
                 Ok((client, granted)) => {
-                    shown.look(&client, &granted, &unwell, until, now).await;
+                    let sight = Sight {
+                        client: &client,
+                        granted: &granted,
+                        showing: &showing,
+                        until,
+                    };
+                    shown.look(sight, &unwell, now).await;
                 }
                 Err(key) => {
                     shown.silent = Some(key);
@@ -280,18 +286,24 @@ async fn reached(
     })
 }
 
-async fn unwell(db: &Db, row: &cluster::Model) -> Result<Vec<workload::Model>> {
+fn troubled(row: &cluster::Model) -> Select<workload::Entity> {
     let short = Condition::all()
         .add(workload::Column::Status.eq(PROGRESS))
         .add(workload::Column::Kind.is_not_in([JOB, CRON_JOB]))
         .add(Expr::col(workload::Column::Ready).lt(Expr::col(workload::Column::Wanted)));
-    Ok(workload::Entity::find()
+    workload::Entity::find()
         .filter(snapshot::workloads(row))
         .filter(
             Condition::any()
                 .add(workload::Column::Status.eq(FAILED))
                 .add(short),
         )
+}
+
+async fn unwell(db: &Db, row: &cluster::Model, showing: &Showing) -> Result<Vec<workload::Model>> {
+    let shown = snapshot::inside(&showing.scope(), workload::Column::Namespace);
+    Ok(troubled(row)
+        .filter(Condition::all().add_option(shown))
         .order_by_asc(workload::Column::Status)
         .order_by_asc(workload::Column::Namespace)
         .order_by_asc(workload::Column::Name)
@@ -301,14 +313,29 @@ async fn unwell(db: &Db, row: &cluster::Model) -> Result<Vec<workload::Model>> {
         .await?)
 }
 
+async fn elsewhere(db: &Db, row: &cluster::Model, showing: &Showing) -> Result<u64> {
+    match snapshot::outside(&showing.scope(), workload::Column::Namespace) {
+        Some(outside) => Ok(troubled(row).filter(outside).count(db).await?),
+        None => Ok(0),
+    }
+}
+
 impl WorkloadsView {
-    async fn read(db: &Db, row: &cluster::Model) -> Result<Self> {
+    async fn read(db: &Db, row: &cluster::Model, showing: &Showing) -> Result<Self> {
+        let shown = snapshot::inside(&showing.scope(), workload::Column::Namespace);
+        let ordinary = showing
+            .hides_system()
+            .then(|| workload::Column::System.eq(false));
         let counted = workload::Entity::find()
             .select_only()
             .column(workload::Column::Status)
             .column(workload::Column::Manager)
             .column_as(workload::Column::Id.count(), "count")
-            .filter(snapshot::workloads(row))
+            .filter(
+                snapshot::workloads(row)
+                    .add_option(shown)
+                    .add_option(ordinary),
+            )
             .group_by(workload::Column::Status)
             .group_by(workload::Column::Manager)
             .into_tuple::<(String, Option<String>, i64)>()
@@ -344,7 +371,12 @@ impl WorkloadsView {
 }
 
 impl Shown {
-    fn stored(row: &cluster::Model, workloads: WorkloadsView, now: DateTime<Utc>) -> Self {
+    fn stored(
+        row: &cluster::Model,
+        showing: &Showing,
+        workloads: WorkloadsView,
+        now: DateTime<Utc>,
+    ) -> Self {
         let authority_until = Authority::from_pem(&row.authority)
             .ok()
             .and_then(|authority| authority.until());
@@ -357,10 +389,7 @@ impl Shown {
             error: row.error.as_deref().map(key_alone),
             seen_at: row.seen_at,
             authority_until,
-            namespaces: NamespacesView {
-                read: row.namespaces_read,
-                total: row.namespaces_total,
-            },
+            namespaces: NamespacesView::of(row, showing),
             account: Granted::stored(row)
                 .ok()
                 .map(|granted| AccountView::of(row.own_account, &granted)),
@@ -371,6 +400,7 @@ impl Shown {
                 .and_then(|until| ProblemView::of_authority(&row.name, until, now))
                 .into_iter()
                 .collect(),
+            elsewhere: 0,
             events: Vec::new(),
             metrics: Metrics::Ok,
             silent: None,
@@ -385,14 +415,13 @@ impl Shown {
         }
     }
 
-    async fn look(
-        &mut self,
-        client: &Client,
-        granted: &Granted,
-        unwell: &[workload::Model],
-        until: Instant,
-        now: DateTime<Utc>,
-    ) {
+    async fn look(&mut self, sight: Sight<'_>, unwell: &[workload::Model], now: DateTime<Utc>) {
+        let Sight {
+            client,
+            granted,
+            showing,
+            until,
+        } = sight;
         let reading = &granted.reading();
         let pods = async {
             match granted.permitted() {
@@ -404,7 +433,7 @@ impl Shown {
             within(until, client.nodes()),
             within(until, client.node_usage()),
             pods,
-            recent(client, granted, until),
+            recent(sight),
             causes(client, reading, unwell, until, now),
             probe::held(client, granted, until),
         );
@@ -426,9 +455,10 @@ impl Shown {
         };
         self.hear(events);
         self.weigh(held);
+        let is_whole = *showing == Showing::Everything && *reading == Scope::All;
         self.pods = pods.as_ref().map(|pods| PodsView {
-            running: pods.total,
-            capacity: nodes.as_deref().and_then(capacity),
+            running: running(pods, reading, showing),
+            capacity: nodes.as_deref().filter(|_| is_whole).and_then(capacity),
         });
         let nodes = nodes.as_deref().map(|nodes| measured(nodes, &usage));
         self.nodes = nodes
@@ -534,6 +564,22 @@ impl AccountView {
             granted: GrantedView::default(),
         }
     }
+}
+
+#[derive(Clone, Copy)]
+struct Sight<'s> {
+    client: &'s Client,
+    granted: &'s Granted,
+    showing: &'s Showing,
+    until: Instant,
+}
+
+fn running(pods: &RunningPods, reading: &Scope, showing: &Showing) -> usize {
+    let mine = pods
+        .by_namespace
+        .iter()
+        .filter(|(namespace, _)| reading.covers(namespace) && showing.shows(namespace.as_str()));
+    mine.map(|(_, count)| count).sum()
 }
 
 struct Measured<'a> {
@@ -716,34 +762,45 @@ async fn cause(
     }
 }
 
-async fn recent(
-    client: &Client,
-    granted: &Granted,
-    until: Instant,
-) -> Vec<Result<Vec<Event>, Error>> {
-    let (reading, secrets) = (&granted.reading(), &granted.secrets());
-    let is_whole = is_wide(&granted.permitted(), reading);
-    let places: Vec<Scope> = match reading {
+async fn recent(sight: Sight<'_>) -> Vec<Result<Vec<Event>, Error>> {
+    let Sight {
+        client,
+        granted,
+        showing,
+        until,
+    } = sight;
+    let (reading, secrets) = (granted.reading(), &granted.secrets());
+    let has_any = !reading.is_empty();
+    let wanted = &reading.common(showing.scope());
+    if has_any && wanted.is_empty() {
+        return vec![Ok(Vec::new())];
+    }
+    let is_whole = is_wide(&granted.permitted(), wanted);
+    let places: Vec<Scope> = match wanted {
         Scope::Named(names) if !is_whole => names
             .iter()
             .map(|name| Scope::Named([name.clone()].into()))
             .collect(),
         Scope::All | Scope::Named(_) => vec![Scope::All],
-        Scope::Except(_) => vec![reading.clone()],
+        Scope::Except(_) => vec![wanted.clone()],
     };
     let asked: Vec<_> = places
         .into_iter()
         .map(|place| async move {
-            let read = within(until, client.recent_events(&place, reading)).await;
+            let read = within(until, client.recent_events(&place, wanted)).await;
             read.map(|mut events| {
                 events.retain(|event| {
                     let named = event.namespace.as_deref().map(Namespace::parse);
                     let namespace = named.and_then(Result::ok);
-                    is_open(
-                        event.is_about_a_secret(),
-                        namespace.as_ref(),
-                        secrets.as_ref(),
-                    )
+                    let is_shown = namespace
+                        .as_ref()
+                        .is_none_or(|namespace| showing.shows(namespace.as_str()));
+                    is_shown
+                        && is_open(
+                            event.is_about_a_secret(),
+                            namespace.as_ref(),
+                            secrets.as_ref(),
+                        )
                 });
                 events.truncate(EVENTS_CAP);
                 events

@@ -1260,7 +1260,7 @@
         "nodes": "Nodes",
         "pods": "Pods",
         "podsOf": "{running} of {capacity}, with the system ones",
-        "podsRunning": "{running}, with the system ones",
+        "podsRunning": "{running} running",
         "ready": "{ready} of {total} ready",
         "title": "In the cluster",
         "unmanaged": "Neither Flux nor Argo CD",
@@ -1351,6 +1351,13 @@
       "problemsOne": "1 problem",
       "recheck": "Check again",
       "refresh": "Refresh",
+      "showing": {
+        "count": "{count} namespaces",
+        "elsewhere": "{count} more in other namespaces",
+        "one": "1 namespace",
+        "pods": "{running} in {count} namespaces",
+        "podsInOne": "{running} in 1 namespace"
+      },
       "title": "Overview"
     },
     "pending_pod": {

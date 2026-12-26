@@ -12,6 +12,7 @@ use crate::poll::is_system;
 
 pub const NAMESPACES_PARAM: &str = "namespaces";
 pub(crate) const MOST: usize = 50;
+pub(crate) const LONGEST: usize = MOST * 64;
 const EVERYTHING: &str = "*";
 const ERROR: &str = "kube.object.error.namespaces";
 const COUNT: &str = "kube.object.showing.count";
@@ -75,6 +76,12 @@ impl Showing {
             .map_or(Scope::All, |names| Scope::Named(names.clone()))
     }
 
+    pub(crate) fn shows_problem(&self, namespace: Option<&Namespace>) -> bool {
+        self.names()
+            .zip(namespace)
+            .is_none_or(|(names, namespace)| names.contains(namespace))
+    }
+
     pub fn hides_system(&self) -> bool {
         *self == Self::Ordinary
     }
@@ -87,6 +94,12 @@ impl Showing {
         }
     }
 
+    fn read_of(&self, row: &cluster::Model) -> Option<usize> {
+        let names = self.names()?;
+        let reading = Granted::stored(row).ok()?.reading();
+        Some(names.iter().filter(|name| reading.covers(name)).count())
+    }
+
     pub(crate) fn told(
         &self,
         row: &cluster::Model,
@@ -95,8 +108,7 @@ impl Showing {
         lang: &str,
     ) -> Option<String> {
         let names = self.names()?;
-        let reading = Granted::stored(row).ok()?.reading();
-        let count = names.iter().filter(|name| reading.covers(name)).count();
+        let count = self.read_of(row)?;
         if is_empty && count == names.len() {
             return Some(nothing(names, texts, lang));
         }
@@ -105,6 +117,25 @@ impl Showing {
             None => (COUNT, json!({ "count": count })),
         };
         Some(said(key, &params, texts, lang))
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "KubeNamespacesShown")]
+pub(crate) struct NamespacesView {
+    shown: Option<usize>,
+    read: Option<i32>,
+    total: Option<i32>,
+}
+
+impl NamespacesView {
+    pub(crate) fn of(row: &cluster::Model, showing: &Showing) -> Self {
+        Self {
+            shown: showing.read_of(row),
+            read: row.namespaces_read,
+            total: row.namespaces_total,
+        }
     }
 }
 

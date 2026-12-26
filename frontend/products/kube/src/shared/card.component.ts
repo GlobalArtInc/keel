@@ -8,6 +8,9 @@ import { PhxContentToggleComponent, PhxPanelComponent } from '@globalart/phoenix
     <phx-panel padding="compact">
       <phx-content-toggle [title]="heading()" [(open)]="open">
         <div class="content">
+          @if (note(); as text) {
+            <p class="narrowed">{{ text }}</p>
+          }
           <ng-content />
         </div>
       </phx-content-toggle>
@@ -47,11 +50,15 @@ import { PhxContentToggleComponent, PhxPanelComponent } from '@globalart/phoenix
     .content ::ng-deep p {
       margin: 0;
     }
+    .narrowed {
+      color: var(--phx-ink-muted);
+    }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class KubeCardComponent {
   readonly heading = input.required<string>();
+  readonly note = input<string | null>(null);
 
   readonly open = model(true);
 }

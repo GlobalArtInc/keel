@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
@@ -17,6 +17,7 @@ use crate::object_list::READ;
 use crate::object_place::{Gate, ObjectAddress, Refusal};
 use crate::probe;
 use crate::served::ServedKinds;
+use crate::showing::{LONGEST, NamespacesView, Showing};
 use crate::snapshots::{Key, Line, Loaded, Missed, ROWS, Sheet, Sheets};
 use crate::workload_page::within;
 
@@ -29,9 +30,11 @@ const COUNTS: &str = "counts";
 const FAILURE: &str = "failure";
 const PAUSE: &str = "pause";
 const CHANGE: &str = "change";
+const ROLES: [&str; 4] = [COUNTS, FAILURE, PAUSE, CHANGE];
 const FAILURES_CAP: usize = 50;
 const SUSPENDED_CAP: usize = 50;
 const LATEST_CAP: usize = 10;
+const FAILED_PLACE: usize = 2;
 
 type Step = (&'static Entry, Scope);
 
@@ -40,6 +43,9 @@ type Step = (&'static Entry, Scope);
 #[schemars(crate = "keel::sdk::schemars", rename = "KubeFluxPick")]
 struct Pick {
     cluster: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = LONGEST))]
+    namespaces: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -52,8 +58,10 @@ struct Pick {
 struct Shown {
     cluster: ClusterView,
     refusal: Option<RefusalView>,
+    namespaces: NamespacesView,
     counts: Vec<CountView>,
     failures: Vec<FailureView>,
+    elsewhere: usize,
     suspended: Vec<SuspendedView>,
     latest: Vec<LatestView>,
     applied_unknown: bool,
@@ -170,10 +178,11 @@ fn overview(flux: Flux) -> FunctionDef {
             let flux = flux.clone();
             async move {
                 let cluster = call.params().cluster;
+                let showing = Showing::of_param(call.params().namespaces.as_deref())?;
                 let gate = Gate::read(call.db(), cluster).await?;
-                let mut shown = Shown::empty(&gate);
+                let mut shown = Shown::empty(&gate, &showing);
                 match flux.sheet(call.db(), &gate).await? {
-                    Ok(sheet) => shown.fill(cluster, &sheet),
+                    Ok(sheet) => shown.fill(cluster, &sheet, &showing),
                     Err(refusal) => {
                         let texts = call.require::<dyn Texts>()?;
                         let lang = call.principal().lang.as_str();
@@ -287,6 +296,11 @@ async fn gathered(
         let first = missed.into_iter().next();
         return Err(first.map_or(Refusal::Absent, |one| one.refusal));
     }
+    lines.sort_by(|one: &Line, other| {
+        role(one)
+            .cmp(&role(other))
+            .then_with(|| ordered(one, other))
+    });
     Ok(Sheet::new(lines, false, missed))
 }
 
@@ -344,7 +358,27 @@ pub(crate) async fn objects(
 }
 
 fn summed(entry: &'static Entry, objects: &[FluxObject]) -> Vec<Line> {
-    let in_state = |state: FluxState| objects.iter().filter(move |object| object.state == state);
+    let mut placed: BTreeMap<Option<&Namespace>, Vec<&FluxObject>> =
+        BTreeMap::from([(None, Vec::new())]);
+    for object in objects {
+        let home = object.namespace.as_ref();
+        placed.entry(home).or_default().push(object);
+    }
+    placed
+        .into_iter()
+        .flat_map(|(home, objects)| summed_in(entry, home, &objects))
+        .collect()
+}
+
+fn summed_in(
+    entry: &'static Entry,
+    home: Option<&Namespace>,
+    objects: &[&FluxObject],
+) -> Vec<Line> {
+    let in_state = |state: FluxState| {
+        let objects = objects.iter().copied();
+        objects.filter(move |object| object.state == state)
+    };
     let count = |state| Some(Cell::Number(in_state(state).count() as f64));
     let mut lines = vec![Line {
         pause_unread: false,
@@ -352,7 +386,7 @@ fn summed(entry: &'static Entry, objects: &[FluxObject]) -> Vec<Line> {
         uid: String::new(),
         name: String::new(),
         object: None,
-        namespace: None,
+        namespace: home.cloned(),
         created_at: None,
         cells: vec![
             Some(Cell::Text(COUNTS.to_owned())),
@@ -431,6 +465,13 @@ fn ordered(one: &Line, other: &Line) -> Ordering {
         .then_with(|| place(one).cmp(&place(other)))
 }
 
+fn role(line: &Line) -> Option<usize> {
+    let Some(Cell::Text(own)) = line.cell(0) else {
+        return None;
+    };
+    ROLES.iter().position(|role| role == own)
+}
+
 fn text(line: &Line, place: usize) -> Option<String> {
     match line.cell(place)? {
         Cell::Text(text) => Some(text.clone()),
@@ -450,6 +491,11 @@ fn noted_as<'s>(sheet: &'s Sheet, role: &str) -> Vec<&'s Line> {
     let mut lines: Vec<&Line> = sheet.lines.iter().filter(is_own).collect();
     lines.sort_by(|one, other| ordered(one, other));
     lines
+}
+
+fn is_shown(line: &Line, showing: &Showing) -> bool {
+    let home = line.namespace.as_ref();
+    home.is_none_or(|home| showing.shows(home.as_str()))
 }
 
 fn address(cluster: Id, line: &Line) -> Option<String> {
@@ -481,7 +527,7 @@ impl RefusalView {
 }
 
 impl CountView {
-    fn of(family: Family, lines: &[&Line]) -> Option<Self> {
+    fn of(family: Family, lines: &[&Line], showing: &Showing) -> Option<Self> {
         let own: Vec<_> = lines
             .iter()
             .filter(|line| Family::of(line.kind) == Some(family))
@@ -489,8 +535,9 @@ impl CountView {
         if own.is_empty() {
             return None;
         }
-        let sum = |place| own.iter().map(|line| number(line, place)).sum::<usize>();
-        let [ready, failed, progressing, suspended] = [1, 2, 3, 4].map(sum);
+        let shown = || own.iter().filter(|line| is_shown(line, showing));
+        let sum = |place| shown().map(|line| number(line, place)).sum::<usize>();
+        let [ready, failed, progressing, suspended] = [1, FAILED_PLACE, 3, 4].map(sum);
         Some(Self {
             kind: family,
             total: ready + failed + progressing + suspended,
@@ -504,7 +551,7 @@ impl CountView {
 }
 
 impl Shown {
-    fn empty(gate: &Gate) -> Self {
+    fn empty(gate: &Gate, showing: &Showing) -> Self {
         let row = gate.row();
         Self {
             cluster: ClusterView {
@@ -512,8 +559,10 @@ impl Shown {
                 name: row.name.clone(),
             },
             refusal: None,
+            namespaces: NamespacesView::of(row, showing),
             counts: Vec::new(),
             failures: Vec::new(),
+            elsewhere: 0,
             suspended: Vec::new(),
             latest: Vec::new(),
             applied_unknown: false,
@@ -522,17 +571,24 @@ impl Shown {
         }
     }
 
-    fn fill(&mut self, cluster: Id, sheet: &Sheet) {
+    fn fill(&mut self, cluster: Id, sheet: &Sheet, showing: &Showing) {
         let counted = noted_as(sheet, COUNTS);
         self.counts = Family::ALL
             .into_iter()
-            .filter_map(|family| CountView::of(family, &counted))
+            .filter_map(|family| CountView::of(family, &counted, showing))
             .collect();
+        self.elsewhere = counted
+            .iter()
+            .filter(|line| !showing.shows_problem(line.namespace.as_ref()))
+            .map(|line| number(line, FAILED_PLACE))
+            .sum();
         self.applied_unknown = counted
             .iter()
+            .filter(|line| is_shown(line, showing))
             .any(|line| matches!(line.cell(5), Some(Cell::Flag(true))));
         self.failures = noted_as(sheet, FAILURE)
             .into_iter()
+            .filter(|line| showing.shows_problem(line.namespace.as_ref()))
             .take(FAILURES_CAP)
             .map(|line| FailureView {
                 kind: line.kind.kind,
@@ -547,6 +603,7 @@ impl Shown {
             .collect();
         self.suspended = noted_as(sheet, PAUSE)
             .into_iter()
+            .filter(|line| is_shown(line, showing))
             .take(SUSPENDED_CAP)
             .map(|line| SuspendedView {
                 kind: line.kind.kind,
@@ -557,6 +614,7 @@ impl Shown {
             .collect();
         self.latest = noted_as(sheet, CHANGE)
             .into_iter()
+            .filter(|line| is_shown(line, showing))
             .filter_map(|line| {
                 Some(LatestView {
                     kind: line.kind.kind,
@@ -608,7 +666,12 @@ mod tests {
         };
         let objects: Vec<FluxObject> = (0..60).map(failed).collect();
         let sheet = Sheet::new(summed(entry, &objects), false, Vec::new());
-        let count = CountView::of(Family::Source, &noted_as(&sheet, COUNTS)).expect("a count");
+        let count = CountView::of(
+            Family::Source,
+            &noted_as(&sheet, COUNTS),
+            &Showing::Ordinary,
+        )
+        .expect("a count");
         assert_eq!((count.total, count.failed), (60, 60));
         let failures = noted_as(&sheet, FAILURE);
         assert_eq!(failures.len(), FAILURES_CAP);

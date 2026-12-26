@@ -33,6 +33,7 @@ import {
   FULL,
   FUNCTIONS,
   LOAD,
+  NARROWED,
   NO_METRICS,
   PROBLEM_TEXTS,
   REFUSED_FILE,
@@ -77,6 +78,7 @@ const RIGHTS: RightsCase[] = [
 interface Setup {
   answers?: Record<string, Envelope | Envelope[]>;
   descriptors?: Descriptor[];
+  namespaces?: string;
 }
 
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
@@ -86,7 +88,10 @@ async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   }
 }
 
-async function render(page: ClusterPage, { answers = {}, descriptors = FUNCTIONS }: Setup = {}) {
+async function render(
+  page: ClusterPage,
+  { answers = {}, descriptors = FUNCTIONS, namespaces }: Setup = {},
+) {
   const messages = mergeMessages(JSON.parse(readFileSync(EN, 'utf8')) as Messages, PROBLEM_TEXTS);
   const client = new KeelMockClient({
     answers: { [CLUSTER_OVERVIEW]: ok(page), [CLUSTER_LOAD]: ok(LOAD), ...answers },
@@ -105,7 +110,7 @@ async function render(page: ClusterPage, { answers = {}, descriptors = FUNCTIONS
       { provide: KeelRestart, useValue: { expect: jest.fn() } },
       { provide: KeelTasks, useValue: {} },
       { provide: KeelNavigation, useValue: { screen, leave: jest.fn() } },
-      { provide: KEEL_VIEW_CONTEXT, useValue: { params: { cluster: page.id } } },
+      { provide: KEEL_VIEW_CONTEXT, useValue: { params: { cluster: page.id, namespaces } } },
     ],
   });
   await TestBed.inject(KeelI18n).load('en');
@@ -131,6 +136,22 @@ describe('the page of a cluster', () => {
     jest.useRealTimers();
   });
 
+  it('asks for the chosen namespaces and says what is counted in them and what is left', async () => {
+    const { client, text } = await render(NARROWED, { namespaces: 'data,shop,web' });
+
+    expect(client.callsOf(CLUSTER_OVERVIEW)[0].params).toEqual({
+      cluster: 'kc_1',
+      namespaces: 'data,shop,web',
+    });
+    expect(text('.problems .narrowed')).toBe('3 namespaces');
+    expect(text('.problems .elsewhere')).toBe('2 more in other namespaces');
+    expect(text('.events .narrowed')).toBe('3 namespaces');
+    expect(text('.ready')).toBe('4 problems');
+    expect(text('[data-row="nodes"]')).toBe('4 of 4 ready');
+    expect(text('[data-row="workloads"]')).toContain('3 namespaces');
+    expect(text('[data-row="pods"]')).toBe('12 in 3 namespaces');
+  });
+
   it('shows the cluster, its problems and what Keel may do', async () => {
     const { find, text, element, screen } = await render(FULL);
 
@@ -141,6 +162,7 @@ describe('the page of a cluster', () => {
     expect(text('[data-row="nodes"]')).toBe('4 of 4 ready');
     expect(text('[data-row="pods"]')).toBe('42 of 440, with the system ones');
     expect(text('[data-row="managed"]')).toBe('Flux, 6 of 7 workloads');
+    expect(find('.narrowed, .elsewhere')).toBeNull();
     expect(text('.may [data-row="change"]')).toContain(
       'Change workloads and their settings in shop and data Yes',
     );

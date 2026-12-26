@@ -1260,7 +1260,7 @@
         "nodes": "Узлы",
         "pods": "Поды",
         "podsOf": "{running} из {capacity}, вместе с системными",
-        "podsRunning": "{running}, вместе с системными",
+        "podsRunning": "Работают: {running}",
         "ready": "Готовы {ready} из {total}",
         "title": "В кластере",
         "unmanaged": "Ни Flux, ни Argo CD",
@@ -1351,6 +1351,13 @@
       "problemsOne": "Проблем: 1",
       "recheck": "Проверить снова",
       "refresh": "Обновить",
+      "showing": {
+        "count": "Пространств имён: {count}",
+        "elsewhere": "Ещё {count} в других пространствах имён",
+        "one": "1 пространство имён",
+        "pods": "{running}, пространств имён: {count}",
+        "podsInOne": "{running} в 1 пространстве имён"
+      },
       "title": "Обзор"
     },
     "pending_pod": {
