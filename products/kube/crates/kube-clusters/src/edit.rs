@@ -114,7 +114,10 @@ pub(crate) fn edit() -> FunctionDef {
                 "context",
             ],
         )
-        .page("rights", ["access", "scope", "namespaces", "secrets"])
+        .page(
+            "rights",
+            ["access", "scope", "namespaces", "secrets", "terminal"],
+        )
         .note_after(NOTE_PODS)
         .note_tone(NoteTone::Warning)
         .note_if("access != 'view'"))
@@ -142,6 +145,7 @@ pub(crate) fn edit() -> FunctionDef {
             row.access = Set(granted.rights.as_str().to_owned());
             row.namespaces = Set(listed(&granted));
             row.secrets = Set(granted.secrets);
+            row.terminal = Set(granted.terminal);
             if !granted.reads_as(&current) {
                 row.namespaces_read = Set(None);
             }
@@ -289,6 +293,7 @@ fn announce<P>(call: &Call<P>, before: &cluster::Model, after: &cluster::Model) 
         ("access", before.access != after.access),
         ("namespaces", before.namespaces != after.namespaces),
         ("secrets", before.secrets != after.secrets),
+        ("terminal", before.terminal != after.terminal),
         (READS, before.reads != after.reads),
     ]
     .into_iter()

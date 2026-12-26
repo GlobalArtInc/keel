@@ -29,9 +29,10 @@ and picks one of two ways.
 account: `ServiceAccount` `keel` in the namespace `keel-access`, a role, its bindings and a `Secret`
 of type `kubernetes.io/service-account-token`, labelled `app.kubernetes.io/managed-by: keelkube`.
 The right to read Secrets is a separate parameter of the account: `get` and `list` are added only
-when "Let Keel show values of Secrets" is on. The administrator reads the YAML and applies it with
-`kubectl`; until then Keel has no access. Keel shows the command that prints the token, and the
-administrator pastes the answer.
+when "Let Keel show values of Secrets" is on. So is the terminal of pods: `create` and `get` on
+`pods/exec` are added only when "Let Keel open a terminal in pods" is on. The administrator reads the
+YAML and applies it with `kubectl`; until then Keel has no access. Keel shows the command that prints
+the token, and the administrator pastes the answer.
 
 **kubeconfig file.** It is accepted only when everything it needs is inside it: at most 256 KiB, and
 only `certificate-authority-data`, `token`, `client-certificate-data` and `client-key-data`. `exec`,
@@ -41,7 +42,8 @@ its own reason and the name of the context. YAML anchors that inflate the file a
 
 Before connecting, the screen checks and shows: whether the cluster answers and which version it
 runs, whether its certificate matches, whether workloads can be changed in each chosen namespace,
-whether values of Secrets can be seen, whether CPU and memory numbers are there, and what was found:
+whether values of Secrets can be seen, whether a terminal can be opened in pods (a line that is there
+only when the terminal was chosen), whether CPU and memory numbers are there, and what was found:
 nodes, workloads and who manages them. Workloads are listed the way a poll lists them, so a
 namespace that refuses or does not answer is only missing from the count; there is no count when a
 kind was read in no namespace. A cluster can be connected with a right missing and the right added
@@ -117,10 +119,11 @@ in every cluster, and a section works as soon as its add-on is installed.
 
 No role of Keel holds `*`: the rules of Kubernetes only add, so a star would take in Secrets and
 every kind that appears later. The built-in role `view` is not used either, because other operators
-extend it after the administrator has read the YAML. Keel never asks for `pods/exec`, `pods/attach`,
-`pods/portforward`, `nodes/proxy`, `serviceaccounts/token` or `impersonate`, nor for writing the
-objects of Flux and Argo CD: a change of those starts anything under the account of their
-controller, which is usually `cluster-admin`.
+extend it after the administrator has read the YAML. `pods/exec` is asked for only with the separate
+switch of the terminal, described below. Keel never asks for `pods/attach`, `pods/portforward`,
+`nodes/proxy`, `serviceaccounts/token` or `impersonate`, nor for writing the objects of Flux and
+Argo CD: a change of those starts anything under the account of their controller, which is usually
+`cluster-admin`.
 
 The custom kinds of a cluster are listed by name, from what the cluster says it serves. The empty
 group, the groups of the catalog, the other groups of Kubernetes itself and of its metrics, a
@@ -149,6 +152,30 @@ the names of their keys, and a value takes `kube.secret.reveal` (section 5). Hel
 the same switch. There is no narrower right for names alone: `list` on Secrets returns their
 contents.
 
+**The terminal of a pod** has a switch of its own, "Let Keel open a terminal in pods", `terminal` of
+`kube_cluster`. It is off unless the administrator turns it on, also in every cluster connected
+before it existed, and a request that leaves it out turns it off. With it on, the role that carries
+the right on Secrets gets `create` and `get` on `pods/exec`, where the rights are given: in the
+whole cluster or in the chosen namespaces, never beside them, although `work` and `full` read the
+whole cluster. The level does not matter: `view` with the switch opens a terminal, and `full`
+without it does not. An `Everything` account could open one at any time, so there Keel itself
+refuses (`terminal_off`), and so it does outside the chosen namespaces (`outside`) and in those
+chosen not to be read (`left_out`).
+
+In `keel-access` no terminal is opened at any level and with any switches (`terminal_own`): a pod
+there can mount the Secret with the key of Keel, which does not expire. Only Keel keeps this closed.
+The rules of Kubernetes add rights and cannot except a namespace, so an account given the terminal
+in the whole cluster has the right there too.
+
+A shell runs commands as the pod: it reads its Secrets, its variables and the token of its service
+account, changes its data and acts in the cluster with the rights of that account, even when the
+switch of Secrets is off and the level is `view`; in a privileged pod it reaches the node itself. In
+the whole cluster, with `kube-system` in it, the terminal is therefore close to `full`; the form
+says what such commands can do and advises to choose the namespaces that need it. A change of the
+switch, either way, changes the manifest of a `view` or `work` account, and an edit answers with the
+new one. Until it is applied, an account whose switch was turned off keeps the right in the cluster,
+and only Keel refuses.
+
 **Whoever can change workloads can also reach the Secrets of the same namespaces through a pod.**
 A pod can also run under any service account of its namespace and, where the namespace has no Pod
 Security restrictions, as a privileged one, which is root on the node. `work` in the whole cluster,
@@ -171,14 +198,17 @@ is never wider than the rights: with `view` in chosen namespaces a name of `only
 refused when it is saved. When the rights are narrowed later, only what both allow is read, and when
 nothing is left the lists say so (`nothing_read`).
 
-**Another level.** Kubernetes does not let the role of an existing binding change, and a new manifest
-does not remove what the earlier one gave. At every change of the level, up or down, the screen first
-gives the command that removes the roles and bindings of Keel by their label and then the new
-manifest. The account and its token stay. A newer manifest of the same level needs no removal: the
-names of the roles are the same, and applying it over the earlier one gives the new rights.
+**Another level.** Kubernetes does not let the role of an existing binding change, and a new
+manifest does not remove what the earlier one gave. At every change of the level, up or down, the
+screen first gives the command that removes the roles and bindings of Keel by their label and then
+the new manifest. The account and its token stay. A newer manifest of the same level needs no
+removal: the names of the roles are the same, and applying it over the earlier one gives the new
+rights. When the scope is narrowed, the earlier binding keeps the former scope until the removal
+command is run, and since it binds the role of the same name, what the switches of Secrets and of
+the terminal give reaches that far as well.
 
 **The rights of a connected cluster.** `kube.cluster.rights` gives the name of a cluster that is
-already connected, the manifest of today for it, with the stored level, namespaces and switch, and
+already connected, the manifest of today for it, with the stored level, namespaces and switches, and
 the command that applies it: the account and the token stay. `cleanupCommand` removes the roles and
 bindings given earlier; it runs before the manifest and is needed when the level changed, up or down,
 or when the access moved between the whole cluster and chosen namespaces.
@@ -286,18 +316,19 @@ a week or 30 days as at most 120 means; a time without samples is an empty point
 stored level and, in `granted`, what the cluster allows now, asked with `SelfSubjectAccessReview` at
 once with the other parts. `see` asks to `list` the kinds that have a section and the workloads,
 `change` asks what the check of section 3 asks and at `full` for `*` on `*`, `secrets` to `get` and
-`list` Secrets. Each is asked whatever was chosen, because applying a manifest does not take back
-what an earlier one gave. `see` is asked where Keel reads: in the whole cluster at `work` and
-`full`, whatever namespaces were chosen. The others are asked in the whole cluster or in every
-chosen namespace. A manifest binds one role to all of them, so the whole list is asked in the first
-namespace and one question for each right in every other: `list pods`, `patch deployments` (`*` on
-`*` at `full`) and `list secrets`. A kind without a namespace is asked once, without one, and at
-`view` with chosen namespaces only when section 3 gives it. A chosen right is `true` only when every
-place has it; one that was not chosen is `true` when any place still has it. `null` means that it was not asked or not
-answered, never yes or no, and `unread` then names `rights`. A right is not asked in more than 20
-namespaces, and one page asks at most 200 questions: `change` comes first, then `secrets`, then
-`see`, and what does not fit is `null`. Former rights in a namespace that is no longer chosen are
-not looked for.
+`list` Secrets, `terminal` to `create` and `get` `pods/exec`. Each is asked whatever was chosen,
+because applying a manifest does not take back what an earlier one gave. `see` is asked where Keel
+reads: in the whole cluster at `work` and `full`, whatever namespaces were chosen. The others are
+asked in the whole cluster or in every chosen namespace. A manifest binds one role to all of them,
+so the whole list is asked in the first namespace and one question for each right in every other:
+`list pods`, `patch deployments` (`*` on `*` at `full`), `list secrets` and `create pods/exec`. A
+kind without a namespace is asked once, without one, and at `view` with chosen namespaces only when
+section 3 gives it. A chosen right is `true` only when every place has it; one that was not chosen
+is `true` when any place still has it. `null` means that it was not asked or not answered, never yes
+or no, and `unread` then names `rights`. A right is not asked in more than 20 namespaces, and one
+page asks at most 200 questions: `change` comes first, then `secrets`, then `terminal`, then `see`,
+and what does not fit is `null`. Former rights in a namespace that is no longer chosen are not
+looked for.
 
 **Lists of other kinds** are read as the table the cluster itself makes, with the metadata of each
 object and nothing else of it. Cells are found by the name of their column. Pages hold 500 objects; a
@@ -411,8 +442,8 @@ The name in every section is a link to the page of the row, and in Events the ob
 has no address shows the text alone, and so does an event about an object without a namespace that
 the account of chosen namespaces may not read. A section that is closed says why in place of the
 table, with a button: to the rights of Keel for `outdated`, to the settings of the cluster for
-`outside`, `left_out`, `nothing_read` and `secrets_off`, to the page of the cluster for `foreign`,
-`absent` and `silent`.
+`outside`, `left_out`, `nothing_read`, `secrets_off` and `terminal_off`, to the page of the cluster
+for `foreign`, `absent` and `silent`.
 
 A click on a row opens that page beside the list: every section of the catalog, the lists of
 workloads and the list of Secrets have `ui.detail` with the screen and the parameters of the link of
@@ -433,15 +464,17 @@ and one that hangs takes only its share of the time. A kind without a namespace 
 the Namespace filter names one.
 
 One gate, `object_place.rs`, stands before every list and object of a cluster. It reads the stored
-rights on every call, asks the cluster nothing and refuses for nine reasons, each with its own
+rights on every call, asks the cluster nothing and refuses for twelve reasons, each with its own
 words: `outdated` (the account of Keel lacks a newer right), `foreign` (the same with an account
 from a kubeconfig, naming the verb, the resource and the group), `outside` (beyond the chosen
 namespaces), `left_out` (a namespace that was chosen not to be read), `nothing_read` (none is left
-to read), `secrets_off`, `closed` (the cluster calls a kind of its own `Secret`), `absent` (the
-cluster does not serve the kind) and `silent` (no answer, with the reason). A function that has no
-page to show the refusal on, such as the log or the YAML, answers it as an error: `outside`,
-`left_out`, `nothing_read` and `closed` are `forbidden`, a right the account lacks and silence are
-`unavailable`. The address of an object is
+to read), `secrets_off`, `terminal_off` (the switches of section 3), `terminal_own` (a terminal in
+the namespace of Keel itself), `kind` (a terminal in something that is not a pod), `closed` (the
+cluster calls a kind of its own `Secret`), `absent` (the cluster does not serve the kind) and
+`silent` (no answer, with the reason). A function that has no page to show the refusal on, such as
+the log or the YAML, answers it as an error: `outside`, `left_out`, `nothing_read`, `terminal_off`,
+`terminal_own` and `closed` are `forbidden`, `kind` is `validation`, and `secrets_off`, a right the
+account lacks and silence are `unavailable`. The address of an object is
 `<cluster>/<kind>/<namespace or nothing>/<name>`, at most 512 bytes, where the kind is an id of the
 catalog or `<plural>.<group>` of a custom resource; groups of the catalog and of Kubernetes are
 refused there, and Secrets have no address in `kube.object.*`. A row carries the address as
@@ -544,7 +577,8 @@ name single objects (`resourceNames`). A second refusal closes the action:
 `kube.object.action.foreign` for one from a kubeconfig file. Without an answer the action stays open
 and the request itself decides. YAML stays readable, because the object was read. Editing and
 deletion decide by the same rules (`operable` in `workload_page.rs` and `managers.rs`) and check all
-of it again.
+of it again. `terminal` is open only for a pod where the gate lets a terminal through; it does not
+speak of the rights of the person and the cluster is not asked about it.
 
 `kube.pod.log` is the log of a pod by its address. Without `container` it takes the first main one,
 and a container the pod does not have is refused before the log is asked for. It shares
@@ -986,7 +1020,7 @@ All clusters are in one list, and one that does not answer does not hinder the o
 
 | Table | Columns that matter |
 |-------|---------------------|
-| `kube_cluster` | unique `name`, `server` (`https://…`), `authority` (PEM), `credential_sealed` (never returned), `access` (`view`, `work`, `full`), `namespaces` (null: all), `reads` (`mode` `only` or `except` and `namespaces`, null: all), `namespaces_total` and `namespaces_read` (how many there are and how many of them are read, null: not known), `state`, `error`, `version`, `nodes`, `nodes_ready`, CPU and memory totals and use, `problems`, `kinds` (ids of the catalog the cluster serves, null: not known), `workloads_read` (where the last poll read all five kinds of workloads: `true` for everywhere, or namespaces, null: nowhere; cleared together with `kinds`), `seen_at` |
+| `kube_cluster` | unique `name`, `server` (`https://…`), `authority` (PEM), `credential_sealed` (never returned), `access` (`view`, `work`, `full`), `namespaces` (null: all), `secrets` and `terminal` (the switches of section 3, off by default), `reads` (`mode` `only` or `except` and `namespaces`, null: all), `namespaces_total` and `namespaces_read` (how many there are and how many of them are read, null: not known), `state`, `error`, `version`, `nodes`, `nodes_ready`, CPU and memory totals and use, `problems`, `kinds` (ids of the catalog the cluster serves, null: not known), `workloads_read` (where the last poll read all five kinds of workloads: `true` for everywhere, or namespaces, null: nowhere; cleared together with `kinds`), `seen_at` |
 | `kube_cluster_load` | `cluster_id`, `at` (the start of five minutes; unique together), `cpu`, `memory` (0 to 1, null: not known), `cpu_samples`, `memory_samples` |
 | `kube_workload` | `cluster_id`, `namespace`, `kind`, `name` (unique together), `uid`, `ready`, `wanted`, `status`, `image`, `images`, `manager` (`flux`, `argo`), `manager_name`, `image_updater`, `system` (namespaces such as `kube-*`), `changed_at`, `seen_at` |
 | `kube_release` | `cluster_id`, `namespace`, `name` (unique together), `chart`, `chart_version`, `app_version`, `revision`, `status`, `managed_by` (`flux`, null: nobody known), `changed_at`, `seen_at` |

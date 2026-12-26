@@ -29,7 +29,7 @@ use crate::object_facts::{
 };
 use crate::object_list::READ;
 use crate::object_place::{
-    AddressKind, ERROR_ADDRESS, Gate, ObjectAddress, ObjectRow, Refusal, placed,
+    AddressKind, ERROR_ADDRESS, Gate, ObjectAddress, ObjectRow, REASON_KIND, Refusal, placed,
 };
 use crate::object_yaml::{self, EDIT, EDITED};
 use crate::pod_list::printed;
@@ -41,10 +41,13 @@ use crate::{cluster, probe, workload};
 
 pub(crate) const GET: &str = "kube.object.get";
 pub(crate) const ID_MAX: usize = 512;
-const REASON_KIND: &str = "kube.object.action.kind";
 const REASON_READ_ONLY: &str = "kube.object.action.read_only";
 const REASON_RIGHT: &str = "kube.object.action.right";
 const REASON_SOURCE: &str = "kube.object.action.source";
+const REASON_TERMINAL_OFF: &str = "kube.object.refusal.terminal_off.text";
+const REASON_TERMINAL_OWN: &str = "kube.object.refusal.terminal_own.text";
+const REASON_OUTSIDE: &str = "kube.object.refusal.outside.text";
+const REASON_LEFT_OUT: &str = "kube.object.refusal.left_out.text";
 pub(crate) const REASON_UNREAD: &str = "kube.object.action.unread";
 const PODS_LEFT_OUT: &str = "kube.object.fact.pods_left_out";
 const EVENTS_LEFT_OUT: &str = "kube.object.fact.events_left_out";
@@ -182,6 +185,7 @@ struct Actions {
     edit: Offer,
     delete: Offer,
     logs: Offer,
+    terminal: Offer,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, JsonSchema)]
@@ -449,6 +453,17 @@ impl Offer {
     }
 }
 
+fn terminal_reason(refusal: &Refusal) -> &'static str {
+    match refusal {
+        Refusal::Kind => REASON_KIND,
+        Refusal::TerminalOff => REASON_TERMINAL_OFF,
+        Refusal::TerminalOwn => REASON_TERMINAL_OWN,
+        Refusal::Outside => REASON_OUTSIDE,
+        Refusal::LeftOut => REASON_LEFT_OUT,
+        _ => REASON_UNREAD,
+    }
+}
+
 impl Actions {
     fn none() -> Self {
         let closed = || Offer::unless(Some(REASON_UNREAD));
@@ -457,12 +472,13 @@ impl Actions {
             edit: closed(),
             delete: closed(),
             logs: closed(),
+            terminal: closed(),
         }
     }
 
-    fn of(viewer: &Viewer<'_>, cluster: &cluster::Model, address: &ObjectAddress) -> Self {
+    fn of(viewer: &Viewer<'_>, gate: &Gate, address: &ObjectAddress) -> Self {
         let kind = known(address);
-        let granted = Granted::stored(cluster);
+        let granted = Granted::stored(gate.row());
         let changed = |kinds: &[&str], function: &str, permission: &str| {
             Offer::unless(
                 (!kinds.contains(&kind))
@@ -480,6 +496,11 @@ impl Actions {
             } else {
                 Some(REASON_KIND)
             }),
+            terminal: Offer::unless(
+                gate.terminal(address)
+                    .err()
+                    .map(|refusal| terminal_reason(&refusal)),
+            ),
         }
     }
 }
@@ -548,7 +569,7 @@ impl Shown {
         };
         let row = format!("{address}/{}", object.uid().unwrap_or_default());
         let row = ObjectRow::parse(&row).ok();
-        let mut actions = Actions::of(viewer, gate.row(), address);
+        let mut actions = Actions::of(viewer, gate, address);
         if row.is_none() {
             actions.delete.close(ERROR_ADDRESS);
         }

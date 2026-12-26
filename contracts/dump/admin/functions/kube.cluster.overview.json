@@ -189,6 +189,9 @@
           "secrets": {
             "type": "boolean"
           },
+          "terminal": {
+            "type": "boolean"
+          },
           "granted": {
             "$ref": "#/$defs/ClusterOverviewGranted"
           }
@@ -197,6 +200,7 @@
           "own",
           "access",
           "secrets",
+          "terminal",
           "granted"
         ]
       },
@@ -224,6 +228,12 @@
             ]
           },
           "secrets": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "terminal": {
             "type": [
               "boolean",
               "null"

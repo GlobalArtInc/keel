@@ -61,6 +61,9 @@
       "secrets": {
         "type": "boolean"
       },
+      "terminal": {
+        "type": "boolean"
+      },
       "reads": {
         "$ref": "#/$defs/ClusterReads"
       },
@@ -97,6 +100,7 @@
       "scope",
       "namespaces",
       "secrets",
+      "terminal",
       "reads",
       "state"
     ],

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::process::ExitCode;
 
-use keel_kube_client::account::{CustomKind, Level, cleanup, manifest};
+use keel_kube_client::account::{CustomKind, Level, Switches, cleanup, manifest};
 use keel_kube_client::{Namespace, Scope};
 
 fn main() -> ExitCode {
@@ -34,6 +34,6 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    print!("{}", manifest(level, &scope, false, &custom));
+    print!("{}", manifest(level, &scope, Switches::default(), &custom));
     ExitCode::SUCCESS
 }

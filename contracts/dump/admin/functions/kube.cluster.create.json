@@ -104,6 +104,14 @@
           "help": "kube.cluster.help.secrets"
         }
       },
+      "terminal": {
+        "type": "boolean",
+        "default": false,
+        "x-ui": {
+          "control": "checkbox",
+          "help": "kube.cluster.help.terminal"
+        }
+      },
       "reads": {
         "anyOf": [
           {
@@ -207,6 +215,9 @@
       "secrets": {
         "type": "boolean"
       },
+      "terminal": {
+        "type": "boolean"
+      },
       "reads": {
         "$ref": "#/$defs/ClusterReads"
       },
@@ -243,6 +254,7 @@
       "scope",
       "namespaces",
       "secrets",
+      "terminal",
       "reads",
       "state"
     ],
@@ -303,7 +315,8 @@
         "fields": [
           "access",
           "namespaces",
-          "secrets"
+          "secrets",
+          "terminal"
         ],
         "note_after": [
           {

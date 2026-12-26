@@ -89,6 +89,7 @@ pub(crate) fn same(one: &cluster::Model, other: &cluster::Model) -> bool {
         && one.access == other.access
         && one.namespaces == other.namespaces
         && one.secrets == other.secrets
+        && one.terminal == other.terminal
         && one.reads == other.reads
 }
 
@@ -100,6 +101,7 @@ pub(crate) fn print(row: &cluster::Model) -> [u8; 32] {
         row.access,
         row.namespaces,
         row.secrets,
+        row.terminal,
         row.reads,
     ]);
     Sha256::digest(seen.to_string().as_bytes()).into()
@@ -212,12 +214,16 @@ mod tests {
     }
 
     #[test]
-    fn another_choice_of_what_is_read_makes_former_answers_useless() {
+    fn another_choice_of_what_is_read_or_allowed_makes_former_answers_useless() {
         let row = |mode: &str| cluster::Model {
             reads: Some(json!({ "mode": mode, "namespaces": ["shop"] })),
             ..cluster::sample("view")
         };
-        let rows = [row("only"), row("except"), cluster::sample("view")];
+        let open = cluster::Model {
+            terminal: true,
+            ..cluster::sample("view")
+        };
+        let rows = [row("only"), row("except"), open, cluster::sample("view")];
         for (place, one) in rows.iter().enumerate() {
             for (other_place, other) in rows.iter().enumerate() {
                 let is_same = place == other_place;

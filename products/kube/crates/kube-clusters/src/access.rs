@@ -5,7 +5,7 @@ use keel::prelude::*;
 use keel::sdk::serde::Deserializer;
 use keel::sdk::serde_json;
 use keel::sdk::system::SecretCipher;
-use keel_kube_client::account;
+use keel_kube_client::account::{self, Switches};
 use keel_kube_client::{
     Authority, Client, Credential, Error, Namespace, Scope, SecretBytes, SecretText,
 };
@@ -218,6 +218,7 @@ pub(crate) struct Granted {
     pub rights: Rights,
     pub scope: Scope,
     pub secrets: bool,
+    pub terminal: bool,
     pub reads: Scope,
 }
 
@@ -232,6 +233,7 @@ impl Granted {
             rights,
             scope,
             secrets: row.secrets,
+            terminal: row.terminal,
             reads: chosen(row)?,
         })
     }
@@ -255,12 +257,25 @@ impl Granted {
         self.secrets.then(|| self.placed())
     }
 
+    pub(crate) fn terminal(&self) -> Option<Scope> {
+        self.terminal.then(|| self.placed())
+    }
+
+    pub(crate) fn switches(&self) -> Switches {
+        Switches {
+            secrets: self.secrets,
+            terminal: self.terminal,
+        }
+    }
+
     pub(crate) fn reads_as(&self, row: &cluster::Model) -> bool {
         Self::stored(row).is_ok_and(|stored| stored.reading() == self.reading())
     }
 
     pub(crate) fn holds_the_rights_of(&self, other: &Self) -> bool {
-        self.rights == other.rights && self.scope == other.scope && self.secrets == other.secrets
+        self.rights == other.rights
+            && self.scope == other.scope
+            && self.switches() == other.switches()
     }
 
     pub(crate) fn namespaces(&self) -> Vec<String> {

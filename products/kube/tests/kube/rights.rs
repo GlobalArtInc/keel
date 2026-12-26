@@ -3,7 +3,8 @@ use std::collections::BTreeSet;
 use keel::prelude::*;
 use keel_testkit::{Harness, Who, tokio};
 
-use crate::connect::{GET, at, connected, refused, rows_of, stored, with, without};
+use crate::connect::{GET, at, connected, refused, rows_of, stored, told, with, without};
+use crate::edit::audited;
 use crate::fake::{Answer, CHANGED, Fake, Seen, TOKEN, packed, well};
 use crate::reads::{only, reading};
 use crate::support::{PRODUCTION, attach, data, execute, journal};
@@ -301,6 +302,62 @@ async fn the_other_kinds_are_asked_only_where_workloads_may_be_changed() {
         .map(|asked| asked["resource"].to_string())
         .collect();
     assert_eq!(blog, BTreeSet::from([r#""deployments""#.to_owned()]));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_switch_of_the_terminal_gives_a_new_command_both_ways_and_is_off_when_left_out() {
+    let fake = Fake::start(telling);
+    let harness = connected(&fake).await;
+    attach(&harness, &fake, "view", r#"["shop"]"#).await;
+    let wanted = |switch: Value| {
+        let place = json!({ "scope": "named", "namespaces": ["shop"] });
+        with(with(edited(&fake.address, "view"), place), switch)
+    };
+    for (switch, is_on) in [
+        (json!({ "terminal": true }), true),
+        (json!({ "terminal": false }), false),
+        (json!({ "terminal": true }), true),
+        (json!({}), false),
+    ] {
+        let params = wanted(switch);
+        let changed = harness.call(Who::Admin, EDIT, params.clone()).await;
+        let changed = data(&changed);
+        assert_eq!(changed["terminal"], json!(is_on));
+        assert_eq!(changed["applyCommand"], json!(APPLY));
+        let (_, command) = told(changed).expect("a command");
+        assert_eq!(command, CLEANUP);
+        let manifest = changed["manifest"].as_str().expect("a manifest");
+        assert_eq!(manifest.contains("- pods/exec\n"), is_on, "{manifest}");
+        assert_eq!(rights(&harness).await["manifest"], changed["manifest"]);
+
+        let same = harness.call(Who::Admin, EDIT, params).await;
+        assert_eq!(data(&same)["manifest"], Value::Null);
+        assert_eq!(told(data(&same)), None);
+    }
+    let event = audited(&fake.address).await;
+    assert_eq!(event.params["changed"], json!(["terminal"]));
+
+    let params = without(wanted(json!({ "terminal": true })), "name");
+    let checked = harness
+        .call(Who::Admin, "kube.cluster.edit.check", params)
+        .await;
+    let missing = json!(["terminal", null, "no", "kube.cluster.error.right"]);
+    assert_eq!(rows_of(data(&checked))[4], missing);
+    let asked: BTreeSet<String> = fake
+        .seen()
+        .iter()
+        .map(|seen| &seen.body["spec"]["resourceAttributes"])
+        .filter(|asked| asked["subresource"] == "exec")
+        .map(|asked| {
+            format!(
+                "{} {} {}",
+                asked["verb"], asked["resource"], asked["namespace"]
+            )
+        })
+        .collect();
+    let expected = ["create", "get"].map(|verb| format!("{verb:?} \"pods\" \"shop\""));
+    assert_eq!(asked, BTreeSet::from(expected));
     harness.finish().await;
 }
 

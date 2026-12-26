@@ -65,6 +65,9 @@ pub(crate) struct Wanted {
     #[serde(default)]
     #[schemars(extend("x-ui" = json!({ "control": "checkbox", "help": "kube.cluster.help.secrets" })))]
     secrets: bool,
+    #[serde(default)]
+    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "help": "kube.cluster.help.terminal" })))]
+    terminal: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -115,6 +118,9 @@ pub(crate) struct Rewanted {
     namespaces: Vec<String>,
     #[schemars(extend("x-ui" = json!({ "control": "checkbox", "help": "kube.cluster.help.secrets" })))]
     secrets: bool,
+    #[serde(default)]
+    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "help": "kube.cluster.help.terminal" })))]
+    terminal: bool,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -222,6 +228,7 @@ impl Wanted {
                 Scope::Named(names)
             },
             secrets: self.secrets,
+            terminal: self.terminal,
             reads: Scope::All,
         })
     }
@@ -240,6 +247,7 @@ impl Rewanted {
             rights: self.access,
             scope,
             secrets: self.secrets,
+            terminal: self.terminal,
             reads: Scope::All,
         })
     }
