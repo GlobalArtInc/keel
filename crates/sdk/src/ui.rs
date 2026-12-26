@@ -2151,9 +2151,8 @@ mod tests {
                 .into()
         };
         let row = known(["id", "name", "object", "selected"]);
-        let makers: [(&dyn Fn(&str) -> UiDef, bool); 3] =
-            [(&to, true), (&to_if, true), (&detail, false)];
-        for (make, takes_fields) in makers {
+        let makers: [&dyn Fn(&str) -> UiDef; 3] = [&to, &to_if, &detail];
+        for (make, takes_fields) in makers.into_iter().zip([true, true, false]) {
             for (value, admitted) in [
                 ("$id", true),
                 ("literal", true),
