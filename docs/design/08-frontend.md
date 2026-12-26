@@ -483,8 +483,8 @@ master-detail layout too, since both render through it; the report and tree rend
 raw value.
 
 A list in the full view whose screen has `ui.detail` and no `ui.layout` takes `KeelAside` from its
-injector when a panel provides one. A click on a row, and on a link to the screen of the detail,
-goes to `KeelAside.open`; with Ctrl, Cmd, Shift or the middle button it opens a browser tab. The row
+injector when a panel provides one. A click on a row, and on any link of the row,
+goes to `KeelAside.open`, which opens a tab for a screen that cannot stand beside; with Ctrl, Cmd, Shift or the middle button it opens a browser tab. The row
 named by `KeelAside.row` is marked with `aria-current` and scrolled into view. The list attaches
 `KeelAsideRows`: the target of a row is the detail filled from the row and the parameters of the
 screen, none while a value of the row is empty, and such a row does not look openable; `beside` walks
