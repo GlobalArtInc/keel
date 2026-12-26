@@ -1,4 +1,5 @@
 mod caller;
+mod flights;
 mod group;
 pub(crate) mod guards;
 pub(crate) mod idempotency;
@@ -22,9 +23,10 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
-use futures::future::BoxFuture;
+use futures::future::{Aborted, BoxFuture};
 use keel_sdk::runtime::{
     AfterCommitHook, Before, CallBuilder, CallHandle, CommitHook, Invoked, Invoker, Stored,
+    natural_mode,
 };
 use keel_sdk::system::{AuditEvent, AuditOutcome, AuditSink, Client, SessionChange, TaskRunner};
 use keel_sdk::{
@@ -60,10 +62,12 @@ pub use task::BATCH_LOG_PREFIX;
 pub(crate) use unit::Unit;
 pub use validate::{FILE_ENCODING_KEY, FILE_TOO_LARGE_KEY, FILE_TYPE_KEY, NUL_KEY, SchemaError};
 
+use flights::{Errand, Flights, PLACE_WAIT, Place};
 pub(crate) use strip::Plan;
 pub(crate) use validate::{ParamsValidator, file_encoding, file_too_large, file_type};
 
 pub const GROUP_READ_KEY: &str = "keel.error.group_read";
+const UNAVAILABLE_KEY: &str = "keel.error.unavailable";
 
 pub const HOOK_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -83,6 +87,7 @@ struct Inner {
     fingerprints: Option<Arc<idempotency::Fingerprints>>,
     clock: Arc<dyn Clock>,
     hook_timeout: Duration,
+    flights: Flights,
 }
 
 struct Prepared {
@@ -177,6 +182,11 @@ struct Performed {
     data: Value,
     download: Option<Download>,
     lines: Option<Lines>,
+}
+
+enum Stage {
+    Ended(Box<Executed>),
+    Performed(CallHandle, Result<Performed, KeelError>),
 }
 
 fn audited(def: &FunctionDef) -> bool {
@@ -398,6 +408,7 @@ impl Dispatcher {
                 fingerprints,
                 clock,
                 hook_timeout: HOOK_TIMEOUT,
+                flights: Flights::new(),
             }),
         })
     }
@@ -438,14 +449,65 @@ impl Dispatcher {
         &self.inner.db
     }
 
+    pub async fn drain(&self, grace: Duration) {
+        self.inner.flights.drain(grace).await;
+    }
+
+    pub async fn close(&self, grace: Duration) {
+        self.inner.flights.close(grace).await;
+    }
+
     pub async fn call(
         &self,
         principal: Principal,
         func: &str,
         params: Value,
+        mut options: CallOptions,
+    ) -> Reply {
+        let request_id = options
+            .request_id
+            .take()
+            .unwrap_or_else(generate_request_id);
+        let (errand, place) = match self.inner.apart(func, &principal, &options).await {
+            Ok(Some(apart)) => apart,
+            Ok(None) => {
+                return self
+                    .conduct(principal, func, params, request_id, options)
+                    .await;
+            }
+            Err(error) => return error_reply(error, &request_id),
+        };
+        let dispatcher = self.clone();
+        let function = func.to_owned();
+        let id = request_id.clone();
+        let work = async move {
+            let reply = dispatcher
+                .conduct(principal, &function, params, id, options)
+                .await;
+            drop(place);
+            reply
+        };
+        let Some(flight) = self.inner.flights.spawn(errand, func, &request_id, work) else {
+            return error_reply(KeelError::unavailable(UNAVAILABLE_KEY), &request_id);
+        };
+        match flight.await {
+            Ok(Ok(reply)) => reply,
+            Ok(Err(Aborted)) => error_reply(KeelError::unavailable(UNAVAILABLE_KEY), &request_id),
+            Err(error) => match error.try_into_panic() {
+                Ok(panic) => std::panic::resume_unwind(panic),
+                Err(_) => error_reply(KeelError::unavailable(UNAVAILABLE_KEY), &request_id),
+            },
+        }
+    }
+
+    async fn conduct(
+        &self,
+        principal: Principal,
+        func: &str,
+        params: Value,
+        request_id: String,
         options: CallOptions,
     ) -> Reply {
-        let request_id = options.request_id.unwrap_or_else(generate_request_id);
         let started = Instant::now();
         let meta_principal = match meta_principal(&principal) {
             Ok(meta_principal) => meta_principal,
@@ -504,7 +566,7 @@ impl Dispatcher {
                 if let Some(context) = executed.context
                     && !executed.after.is_empty()
                 {
-                    spawn_after_commit(executed.after, context);
+                    self.inner.spawn_after_commit(func, executed.after, context);
                 }
                 let meta = Meta {
                     request_id,
@@ -559,21 +621,79 @@ fn error_reply(error: KeelError, request_id: &str) -> Reply {
     }
 }
 
-fn spawn_after_commit(hooks: Vec<AfterCommitHook>, context: AfterContext) {
-    tokio::spawn(async move {
-        for hook in hooks {
-            if let Err(error) = hook(context.clone()).await {
-                tracing::error!(
-                    request_id = context.request_id(),
-                    error = %error,
-                    "after_commit hook failed"
-                );
-            }
-        }
-    });
-}
-
 impl Inner {
+    async fn apart(
+        &self,
+        func: &str,
+        principal: &Principal,
+        options: &CallOptions,
+    ) -> Result<Option<(Errand, Option<Place>)>, KeelError> {
+        let Some(target) = self.resolve(func) else {
+            return Ok(None);
+        };
+        if options.task.is_some() {
+            return Ok(None);
+        }
+        let def = target.function.def();
+        let guest = principal.level == Level::Guest;
+        let inside = principal.via == Via::Internal;
+        Ok(match (def.mode(), natural_mode(def.kind())) {
+            (Mode::Write, _) if inside => {
+                Some((Errand::Inside, self.flights.free_write_place(guest)))
+            }
+            (Mode::Write, _) => {
+                let Some(place) = self.flights.write_place(guest, PLACE_WAIT).await else {
+                    tracing::warn!(
+                        function = func,
+                        guest,
+                        "no place for the write became free in time; it is refused"
+                    );
+                    return Err(KeelError::unavailable(UNAVAILABLE_KEY));
+                };
+                Some((Errand::Outside, Some(place)))
+            }
+            (Mode::Read, Mode::Write) if guest => None,
+            (Mode::Read, Mode::Write) if inside => {
+                Some((Errand::Inside, self.flights.free_reach_place()))
+            }
+            (Mode::Read, Mode::Write) => self
+                .flights
+                .free_reach_place()
+                .map(|place| (Errand::Reach, Some(place))),
+            (Mode::Read, Mode::Read) => None,
+        })
+    }
+
+    fn spawn_after_commit(
+        &self,
+        function: &str,
+        hooks: Vec<AfterCommitHook>,
+        context: AfterContext,
+    ) {
+        let request_id = context.request_id().to_owned();
+        let work = async move {
+            for hook in hooks {
+                if let Err(error) = hook(context.clone()).await {
+                    tracing::error!(
+                        request_id = context.request_id(),
+                        error = %error,
+                        "after_commit hook failed"
+                    );
+                }
+            }
+        };
+        let spawned = self
+            .flights
+            .spawn(Errand::Hooks, function, &request_id, work);
+        if spawned.is_none() {
+            tracing::error!(
+                function,
+                request_id,
+                "the dispatcher is closed; the after_commit hooks of the call are dropped"
+            );
+        }
+    }
+
     fn resolve(&self, func: &str) -> Option<Target<'_>> {
         let function = self.registry.function(func)?;
         let prepared = self.prepared.get(func)?;
@@ -698,12 +818,12 @@ impl Inner {
                     )
                     .await?
             {
-                return Ok(spawned);
+                return Ok(Stage::Ended(Box::new(spawned)));
             }
             match def.mode() {
                 Mode::Read => {
                     let performed = self.perform(target, &pool, params, &after).await?;
-                    Ok(Executed {
+                    Ok(Stage::Ended(Box::new(Executed {
                         data: performed.data,
                         replay: false,
                         after: Vec::new(),
@@ -711,7 +831,7 @@ impl Inner {
                         session: pool.take_session_change(),
                         download: performed.download,
                         lines: performed.lines,
-                    })
+                    })))
                 }
                 Mode::Write => {
                     let transaction = self.db.begin().await?;
@@ -725,7 +845,8 @@ impl Inner {
                         .await?
                     {
                         transaction.rollback().await?;
-                        return replay(record, def.name(), &keyed.fingerprint);
+                        return replay(record, def.name(), &keyed.fingerprint)
+                            .map(|replayed| Stage::Ended(Box::new(replayed)));
                     }
                     let handle = CallBuilder::new(principal.clone(), request_id)
                         .services(self.registry.services().clone())
@@ -740,15 +861,20 @@ impl Inner {
                         Some(group) => Work::Group(group),
                         None => Work::Single(params),
                     };
-                    self.commit(target, handle, work, idempotency, &after).await
+                    let performed = self.work(target, &handle, work, idempotency, &after).await;
+                    Ok(Stage::Performed(handle, performed))
                 }
             }
         };
-        match def.limits().timeout {
+        let stage = match def.limits().timeout {
             Some(limit) => tokio::time::timeout(limit, body)
                 .await
                 .map_err(|_| KeelError::unavailable("keel.error.timeout"))?,
             None => body.await,
+        }?;
+        match stage {
+            Stage::Ended(executed) => Ok(*executed),
+            Stage::Performed(handle, performed) => self.settle(handle, performed, &after).await,
         }
     }
 
@@ -768,47 +894,43 @@ impl Inner {
         Ok(idempotency::ttl(setting))
     }
 
-    async fn commit(
+    async fn work(
         self: &Arc<Self>,
         target: &Target<'_>,
-        handle: CallHandle,
+        handle: &CallHandle,
         work: Work,
         idempotency: Option<idempotency::Keyed>,
         after: &Shared,
-    ) -> Result<Executed, KeelError> {
-        let principal = handle.principal().clone();
-        let performed = async {
-            let Performed {
-                data,
-                download,
-                lines,
-            } = match work {
-                Work::Single(params) => self.perform(target, &handle, params, after).await?,
-                Work::Group(group) => self.perform_group(target, &handle, group, after).await?,
-            };
-            if let Some(keyed) = idempotency {
-                let mut stored = data.clone();
-                target.prepared.result.mask_once(&mut stored);
-                if let idempotency::Recorded::Taken = idempotency::record(
-                    handle.db(),
-                    principal.id,
-                    &keyed,
-                    target.function.name(),
-                    &stored,
-                    self.clock.now(),
-                )
-                .await?
-                {
-                    return Err(KeelError::conflict(idempotency::RACE_KEY));
-                }
+    ) -> Result<Performed, KeelError> {
+        let performed = match work {
+            Work::Single(params) => self.perform(target, handle, params, after).await?,
+            Work::Group(group) => self.perform_group(target, handle, group, after).await?,
+        };
+        if let Some(keyed) = idempotency {
+            let mut stored = performed.data.clone();
+            target.prepared.result.mask_once(&mut stored);
+            if let idempotency::Recorded::Taken = idempotency::record(
+                handle.db(),
+                handle.principal().id,
+                &keyed,
+                target.function.name(),
+                &stored,
+                self.clock.now(),
+            )
+            .await?
+            {
+                return Err(KeelError::conflict(idempotency::RACE_KEY));
             }
-            Ok::<Performed, KeelError>(Performed {
-                data,
-                download,
-                lines,
-            })
         }
-        .await;
+        Ok(performed)
+    }
+
+    async fn settle(
+        &self,
+        handle: CallHandle,
+        performed: Result<Performed, KeelError>,
+        after: &Shared,
+    ) -> Result<Executed, KeelError> {
         let outcome = match performed {
             Ok(Performed {
                 data,

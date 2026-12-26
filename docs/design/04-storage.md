@@ -85,7 +85,8 @@ Transactions are opened by the kernel, not by handlers. The rules, in full in
 - A function with `mode: write` runs inside a transaction that the kernel opens in `Call`. Modules
   never call `begin()` themselves. A nested `call.invoke` reuses the transaction of the outer call.
   The outbox row and the idempotency record are written in the same transaction, and `within` hooks
-  (quotas, limits, invariant checks) run inside it.
+  (quotas, limits, invariant checks) run inside it. The transaction does not end with the request:
+  the call runs in a task of its own, so a client that goes away cancels neither it nor its commit.
 - A function with `mode: read` has no transaction: it takes one connection from the pool, with no
   idempotency and no outbox.
 - `before` hooks run outside the transaction with a timeout. Operations on the operating system and

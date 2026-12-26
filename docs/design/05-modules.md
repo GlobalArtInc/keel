@@ -141,8 +141,9 @@ Between process start and the first served request the kernel runs these steps, 
    modules and nothing else, so a backup source finds that state with the service stopped. The
    start hooks registered in `init` run in graph order; background work is spawned through
    `ctx.spawn`. `stop` runs in reverse order: a module's stop hook runs first, then the tasks it
-   spawned are cancelled and awaited. An attach or start hook that fails stops the modules
-   already started and fails the boot.
+   spawned are cancelled and awaited. The writes of the transports have ended by then
+   ([09-operations.md](09-operations.md)), so the audit still takes their events. An attach or start
+   hook that fails stops the modules already started and fails the boot.
 8. `ready(ctx)`: once every module has started and the runtime has filled the caller and the
    outbox, the ready hooks run in the order of the starts. They spawn the background loops that
    read the state of other modules, such as the cron leader, the task worker and the consumers of
@@ -862,7 +863,9 @@ function attribute ([06-host.md](06-host.md)).
   enabled; the `__Host-` prefix is why the installation listens on TLS only from its first start
   ([09-operations.md](09-operations.md)).
 - `auth.login` is a function of level `guest`, so rate limiting, audit and hooks apply to it
-  like to any other function. Passwords are argon2id PHC strings in `auth_password`; an unknown
+  like to any other function. A login goes on when its client closes the connection
+  ([02-functions.md](02-functions.md)): it still ends the session the request came with, and the
+  cookie of the new one reaches nobody. Passwords are argon2id PHC strings in `auth_password`; an unknown
   login and a wrong password are one answer, `auth.error.credentials`, after the same argon2
   work, since a login without a row is verified against a decoy hash. `LoginMethod` in
   `auth::api` is the module's own extension point of `auth.login` alone, `local` being the
@@ -891,7 +894,8 @@ function attribute ([06-host.md](06-host.md)).
   clears the pairs of a login. A wrong current password or second-factor code given to change one's
   own password, address or second factor is counted by the same policy per login with no address, so
   a stolen session cannot try them without end and the sign-in form stays open; attempts under way
-  count with the failures, so sending many at once gains nothing, and time or `auth.unlock` clears
+  count with the failures until they end, also when their client has closed its connection, so sending
+  many at once gains nothing, and time or `auth.unlock` clears
   that count, a right answer does not. The rate limit gives every guest call
   from one address, an IPv6 one counted by its `/64`, `auth.rate.guest_per_minute` tokens a minute,
   `429` beyond; it counts `auth.provider.*`, `auth.passkey.challenge`, `auth.passkey.verify`,

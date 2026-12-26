@@ -429,6 +429,44 @@ connection from the pool without a transaction.
 
 There is no read-only mode of an installation.
 
+### A write that began runs to its end
+
+The dispatcher runs a call of a `mode: write` function in a task of its own, from the guards to the
+hand-over of its `after_commit` callbacks, and the request only waits for the answer. A client that
+closes its connection therefore loses the answer and nothing else: the change is committed or rolled
+back whole, its audit event is raised and its callbacks run. Without this a request dropped while
+`COMMIT` was on its way to the database left the change without its audit row and its callbacks. A
+panic of the handler reaches whoever waits as it would without the task.
+
+- A `form`, `action`, `wizard` or `upload` declared `mode: read` changes the world without a
+  transaction of its own: through the `Caller`, on a cluster, at a neighbour. It runs apart as well,
+  so a lost connection does not stop it between two steps. A call of a guest stays in the request,
+  since a stranger must not pile up work that outlives its connection.
+- Every other `mode: read` call stays in the request, so closing the connection cancels a long read;
+  so do a `download` and a `stream`, which are audited and open no transaction.
+- A nested `call.invoke` shares the transaction of the outer call and stays in its task. A write
+  through the `Caller` has its own transaction and its own task, awaited in place, so the order of the
+  steps does not change. It is committed or rolled back on its own: a parent that is cut, fails or
+  runs out of its time afterwards takes nothing of it back, and the answer of the parent does not tell
+  that it stands.
+- A call that runs as a job stays in the task of its worker: the grace of the worker's stop relies on
+  cutting it, since the job is then marked `interrupted` and may run again.
+- At most 128 writes from outside run apart at once, and guests hold at most 32 of these places, so
+  strangers cannot stop the writes of the people inside. A call waits for a free place in its own
+  request, so a client that goes away leaves the queue, and connections opened and dropped cannot pile
+  up more writes than that. After 10 seconds without a place the call is refused with
+  `503 keel.error.unavailable`, and nothing of it has run. A call through the `Caller` takes a place
+  when one is free and never waits for it, because the call it serves may hold one: without a place it
+  runs in a task of its own all the same. The transactions among them are bounded by the pool
+  ([04-storage.md](04-storage.md)).
+- The `mode: read` calls that run apart have 128 places of their own and never wait for one: without a
+  free place the call stays in the request. Slow work outside the panel thus never holds back a write.
+- The body of a request, an upload included, is read whole before the call begins, so a slow client
+  holds no place while it sends.
+
+A stop waits for these tasks and for the `after_commit` callbacks
+([09-operations.md](09-operations.md)).
+
 ### Guards
 
 The guard stage runs the checks a function's `access` and its registrations imply:
@@ -623,7 +661,8 @@ The details the mechanism fixes:
   transaction, or of the transaction that queues the job of a `result: task` function, reads the
   record again under it and replays or refuses what the first call committed, so the handler runs
   once; the repeat's `before` hooks have run by then, and the wait is bounded by the function's own
-  timeout.
+  timeout. The same holds after a lost connection: the first call goes on without its client, and the
+  repeat waits for it and replays its response.
 - A keyed call of a `result: task` function inserts its job through that transaction with
   `TaskRunner::enqueue(db, spec)`, writes the record in it, commits, and only then calls
   `TaskRunner::wake(id)`, which publishes the job's state and wakes the worker; so the job and the
@@ -708,7 +747,8 @@ only then `dns.apply(&ctx, &row)` renders the zone file. This keeps the transact
 keeps a slow or failed external step from leaving the database undecided. A task is the vehicle
 when the work must survive a restart, report progress or be cancelled (see
 [05-modules.md](05-modules.md)); the design does not define retry semantics for a failed
-`after_commit` callback beyond that.
+`after_commit` callback beyond that. A stop waits for the callbacks that run, as long as
+[09-operations.md](09-operations.md) says.
 
 A change of the software of the host runs for minutes in a unit of its own, and a task follows it
 with `keel_host::api::follow_software(task, host, job)`. It asks the agent for the progress of the
@@ -726,7 +766,7 @@ Per function, declared on the definition:
 
 | Limit             | Effect                                                                                        |
 |-------------------|-----------------------------------------------------------------------------------------------|
-| `timeout`         | Upper bound on the call.                                                                       |
+| `timeout`         | Upper bound on the call up to its commit: a handler over it is cut and its transaction rolled back, while a `COMMIT` that was sent is waited for, so the answer never says `keel.error.timeout` about a change of the call itself that stands; what the handler wrote through the `Caller` before the bound was committed on its own and stays. The queueing of a job by a `result: task` function is inside the bound. |
 | `max_page_size`   | Cap on `ListQuery.page_size` for lists.                                                        |
 | `default_sort`    | Sort applied when the query carries none.                                                      |
 | `batch_threshold` | A group-edit or batch call with more ids than this is not executed inline: it becomes a task with progress and log, one call and one transaction per chunk, after the ownership guard admitted every id. The same member on `keel.export` is its row threshold: an export of more rows becomes a task whose result carries a `download` ([10-contracts.md](10-contracts.md)). Without a `TaskRunner` in the composition the threshold is inert and the batch runs inline. |

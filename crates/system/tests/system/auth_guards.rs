@@ -17,6 +17,7 @@ use keel_testkit::{
 use super::auth_standing::lock_waits;
 
 const PASSWORD: &str = "correct-horse";
+const RENEWED: &str = "battery-staple";
 const ATTACKER: &str = "10.1.1.1";
 const LOCAL: &str = "127.0.0.1";
 
@@ -335,7 +336,7 @@ async fn own_from(harness: &Harness, ip: &str, func: &str, params: Value) -> Rep
 async fn five_wrong_current_passwords_lock_the_own_changes_from_everywhere_and_not_the_sign_in() {
     let harness = boot().await;
     let address = |current: &str| json!({ "value": "a1@example.org", "current": current });
-    let password = || json!({ "current": PASSWORD, "password": "battery-staple" });
+    let password = || json!({ "current": PASSWORD, "password": RENEWED });
     for _ in 0..LOCKOUT_THRESHOLD {
         let wrong = own_from(&harness, ATTACKER, "auth.address.set", address("wrong")).await;
         refused(
@@ -389,37 +390,38 @@ async fn wrong_current_passwords_sent_at_once_are_answered_no_more_often_than_th
 }
 
 #[tokio::test]
-async fn an_attempt_under_way_holds_its_place_and_a_cancelled_one_gives_it_back() {
+async fn attempts_under_way_hold_their_places_until_they_end_even_when_their_connections_are_gone()
+{
     let harness = boot().await;
-    let change = || {
-        let params = json!({ "current": PASSWORD, "password": "battery-staple" });
+    let wait = std::time::Duration::from_secs(30);
+    let change = |current: &str, password: &str| {
+        let params = json!({ "current": current, "password": password });
         own_from(&harness, ATTACKER, "auth.password.set", params)
     };
     let held = harness.db().begin().await.expect("a transaction");
     held.execute_unprepared("LOCK TABLE auth_password IN ACCESS EXCLUSIVE MODE")
         .await
         .expect("the passwords are held");
-    {
-        let under_way = join_all((0..LOCKOUT_THRESHOLD).map(|_| change()));
-        let all_wait = async {
-            while lock_waits(&harness).await < LOCKOUT_THRESHOLD as usize {
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            }
-        };
-        tokio::pin!(under_way);
-        tokio::select! {
-            answers = &mut under_way => panic!("{} calls did not wait", answers.len()),
-            waited = tokio::time::timeout(std::time::Duration::from_secs(30), all_wait) => {
-                waited.expect("every call waits for its password");
-            }
+    let all_wait = async {
+        while lock_waits(&harness).await < LOCKOUT_THRESHOLD as usize {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        let sixth = change().await;
-        refused(&sixth, 403, ErrorCode::Forbidden, "auth.error.locked");
+    };
+    tokio::select! {
+        answers = join_all((0..LOCKOUT_THRESHOLD).map(|_| change(PASSWORD, RENEWED))) => {
+            panic!("{} calls did not wait", answers.len())
+        }
+        waited = tokio::time::timeout(wait, all_wait) => {
+            waited.expect("every call waits for its password");
+        }
     }
+    let sixth = change(PASSWORD, RENEWED).await;
+    refused(&sixth, 403, ErrorCode::Forbidden, "auth.error.locked");
+
     held.rollback().await.expect("the passwords are let go");
-    let changed = change().await;
+    harness.dispatcher().drain(wait).await;
+    let changed = change(RENEWED, PASSWORD).await;
     assert_eq!(changed.status(), 200, "{:?}", changed.error());
-    assert!(lockout(&harness).is_empty());
     harness.finish().await;
 }
 
