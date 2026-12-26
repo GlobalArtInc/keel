@@ -5,6 +5,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use keel::prelude::*;
 use keel::sdk::chrono::TimeDelta;
 use keel_system::audit::api::Flush;
@@ -22,6 +26,8 @@ use crate::support::{PRODUCTION, boot, data, execute, kinds, sealed_token};
 
 const CLUSTERS: &str = "kube.cluster.poll";
 const RELEASES: &str = "kube.release.poll";
+const FLUX_RELEASES: &str = "/apis/helm.toolkit.fluxcd.io/v2/helmreleases";
+const INGRESS_SECRETS: &str = "/api/v1/namespaces/ingress/secrets";
 const RECHECK: &str = "kube.cluster.recheck";
 const TOKEN: &str = "eyJhbGciOiJSUzI1NiJ9.c2VjcmV0LWtleQ.signature_of-the.key";
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -36,6 +42,12 @@ const STATE: &str = "SELECT state FROM kube_cluster";
 const SEEN: &str = "SELECT coalesce(seen_at::text, '-') FROM kube_cluster";
 const RELEASED: &str = "SELECT concat_ws('|', namespace, name, status) FROM kube_release";
 const COUNTED: &str = "SELECT coalesce(workloads_read::text, '-') FROM kube_cluster";
+const CHARTS: &str = "SELECT concat_ws('|', name, revision, chart, chart_version, app_version)
+    FROM kube_release ORDER BY name";
+const CHARTED: &str = "SELECT name FROM kube_release WHERE chart <> ''";
+const RELEASE_SECRETS: &str = "/api/v1/namespaces/ingress/secrets/sh.helm.release.v1.";
+const SECOND: &str = "/api/v1/namespaces/ingress/secrets/sh.helm.release.v1.traefik.v2";
+const THIRD: &str = "/api/v1/namespaces/ingress/secrets/sh.helm.release.v1.traefik.v3";
 const PLACES: &str = "SELECT concat(namespaces_read, ' of ', namespaces_total) FROM kube_cluster";
 const HIDE_BLOG: &str =
     r#"UPDATE kube_cluster SET reads = '{"mode":"except","namespaces":["blog"]}'"#;
@@ -65,6 +77,12 @@ enum Mood {
     ShopRefused,
     Crowded,
     NoReleases,
+    NoCharts,
+    Upgraded,
+    Fleet,
+    Flux,
+    FarFlux,
+    NoFlux,
     Named,
     NamedMore,
     NamedWithoutPods,
@@ -224,6 +242,21 @@ fn answer(path: &str, mood: Mood) -> Answer {
         (Mood::NoPods, "/api/v1/namespaces/shop/pods") => return refused(500),
         (Mood::ShopRefused, "/apis/apps/v1/namespaces/shop/deployments") => return refused(403),
         (Mood::NoReleases, "/api/v1/secrets") => return refused(500),
+        (Mood::NoCharts, SECOND) => return refused(403),
+        (Mood::Upgraded, "/api/v1/secrets") => {
+            return names(json!([
+                release("traefik", "2", "superseded"),
+                release("traefik", "3", "deployed"),
+            ]));
+        }
+        (Mood::Upgraded, THIRD) => return release_secret("hunter2"),
+        (Mood::Fleet, "/api/v1/secrets") => {
+            return names(
+                (0..25)
+                    .map(|number| release(&format!("app-{number}"), "1", "deployed"))
+                    .collect(),
+            );
+        }
         (Mood::Named | Mood::NamedMore | Mood::NamedLate, "/api") => {
             return summary("", &["pods", "services"]);
         }
@@ -284,10 +317,20 @@ fn answer(path: &str, mood: Mood) -> Answer {
                 { "name": "app", "state": { "waiting": { "reason": "ImagePullBackOff" } } },
             ] },
         }])),
-        "/api/v1/secrets" => names(json!([
-            release("1", "superseded"),
-            release("2", "deployed")
+        "/api/v1/secrets" | INGRESS_SECRETS => names(json!([
+            release("traefik", "1", "superseded"),
+            release("traefik", "2", "deployed")
         ])),
+        FLUX_RELEASES if mood == Mood::Flux => list(json!([{
+            "metadata": { "name": "edge", "namespace": "ingress" },
+            "spec": { "releaseName": "traefik" },
+        }])),
+        FLUX_RELEASES if mood == Mood::FarFlux => list(json!([{
+            "metadata": { "name": "edge", "namespace": "flux-system" },
+            "spec": { "releaseName": "traefik", "storageNamespace": "ingress" },
+        }])),
+        FLUX_RELEASES if mood == Mood::NoFlux => refused(500),
+        path if path.starts_with(RELEASE_SECRETS) => release_secret(&packed_release()),
         _ => Answer::Json(404, json!({ "message": "not found" })),
     }
 }
@@ -372,12 +415,37 @@ fn crowd() -> Value {
         .collect()
 }
 
-fn release(revision: &str, status: &str) -> Value {
+fn release(name: &str, revision: &str, status: &str) -> Value {
     json!({ "metadata": {
-        "name": format!("sh.helm.release.v1.traefik.v{revision}"),
+        "name": format!("sh.helm.release.v1.{name}.v{revision}"),
         "namespace": "ingress",
-        "labels": { "owner": "helm", "name": "traefik", "version": revision, "status": status },
+        "labels": { "owner": "helm", "name": name, "version": revision, "status": status },
     } })
+}
+
+fn packed_release() -> String {
+    let metadata = json!({ "name": "traefik", "version": "37.1.0", "appVersion": "v3.5.0" });
+    let release = json!({
+        "chart": { "metadata": metadata, "values": { "password": "hunter2" } },
+        "manifest": "hunter2",
+    });
+    let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
+    packed
+        .write_all(release.to_string().as_bytes())
+        .expect("the release is packed");
+    STANDARD.encode(packed.finish().expect("the release is packed"))
+}
+
+fn release_secret(release: &str) -> Answer {
+    Answer::Json(
+        200,
+        json!({
+            "kind": "Secret",
+            "type": "helm.sh/release.v1",
+            "metadata": { "labels": { "owner": "helm" } },
+            "data": { "release": STANDARD.encode(release) },
+        }),
+    )
 }
 
 async fn connected(state: &str) -> (Harness, Fake) {
@@ -400,7 +468,7 @@ async fn seeded_cluster(harness: Harness, state: &str) -> (Harness, Fake) {
     (harness, fake)
 }
 
-async fn run(harness: &Harness, job: &str) {
+pub(crate) async fn run(harness: &Harness, job: &str) {
     let scheduler = harness
         .registry()
         .services()
@@ -422,7 +490,7 @@ async fn run(harness: &Harness, job: &str) {
         .expect("the outcome is read");
 }
 
-async fn eventually<F>(what: &str, mut done: F)
+pub(crate) async fn eventually<F>(what: &str, mut done: F)
 where
     F: AsyncFnMut() -> bool,
 {
@@ -791,6 +859,103 @@ async fn a_cluster_whose_poll_is_still_going_is_not_asked_again() {
 }
 
 #[tokio::test]
+async fn the_chart_of_a_revision_is_read_once_and_a_failed_reading_waits_ten_minutes() {
+    let (harness, fake) = connected("connected").await;
+    released(&harness).await;
+    released(&harness).await;
+    assert_eq!(
+        rows(&harness, CHARTS).await,
+        ["traefik|2|traefik|37.1.0|v3.5.0"]
+    );
+    assert_eq!(fake.asked(SECOND), 1);
+
+    fake.becomes(Mood::Upgraded);
+    released(&harness).await;
+    released(&harness).await;
+    assert_eq!(rows(&harness, CHARTS).await, ["traefik|3||"]);
+    assert_eq!(fake.asked(THIRD), 1);
+
+    harness.clock().advance(TimeDelta::minutes(10));
+    released(&harness).await;
+    assert_eq!(fake.asked(THIRD), 2);
+
+    fake.becomes(Mood::Well);
+    released(&harness).await;
+    assert_eq!(
+        rows(&harness, CHARTS).await,
+        ["traefik|2|traefik|37.1.0|v3.5.0"]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_release_whose_secret_may_not_be_read_stays_without_a_chart() {
+    let (harness, fake) = connected("connected").await;
+    fake.becomes(Mood::NoCharts);
+    released(&harness).await;
+    assert_eq!(rows(&harness, CHARTS).await, ["traefik|2||"]);
+    assert_eq!(rows(&harness, RELEASED).await, ["ingress|traefik|deployed"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_release_of_flux_is_marked_and_a_failed_reading_keeps_the_mark() {
+    let (harness, fake) = connected("connected").await;
+    let managed = "SELECT concat_ws('|', name, coalesce(managed_by, '-')) FROM kube_release";
+    for (mood, marked) in [
+        (Mood::NoFlux, "traefik|-"),
+        (Mood::Flux, "traefik|flux"),
+        (Mood::NoFlux, "traefik|flux"),
+        (Mood::Well, "traefik|-"),
+    ] {
+        fake.becomes(mood);
+        released(&harness).await;
+        assert_eq!(rows(&harness, managed).await, [marked]);
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_mark_of_flux_stays_when_only_some_namespaces_are_read() {
+    let (harness, fake) = connected("connected").await;
+    let managed = "SELECT concat_ws('|', status, coalesce(managed_by, '-')) FROM kube_release";
+    fake.becomes(Mood::Flux);
+    released(&harness).await;
+    assert_eq!(rows(&harness, managed).await, ["deployed|flux"]);
+
+    fake.becomes(Mood::Well);
+    execute(
+        &harness,
+        r#"UPDATE kube_cluster SET namespaces = '["ingress"]'; UPDATE kube_release SET status = 'unknown'"#,
+    )
+    .await;
+    released(&harness).await;
+    assert_eq!(fake.asked(INGRESS_SECRETS), 1);
+    assert_eq!(rows(&harness, managed).await, ["deployed|flux"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn one_poll_reads_twenty_charts_and_the_next_one_the_rest() {
+    let (harness, fake) = connected("connected").await;
+    fake.becomes(Mood::Fleet);
+    run(&harness, RELEASES).await;
+    eventually("the first charts are stored", async || {
+        !rows(&harness, CHARTED).await.is_empty()
+    })
+    .await;
+    assert_eq!(rows(&harness, CHARTED).await.len(), 20);
+    assert_eq!(rows(&harness, CHARTS).await.len(), 25);
+
+    eventually("the rest is stored", async || {
+        run(&harness, RELEASES).await;
+        rows(&harness, CHARTED).await.len() == 25
+    })
+    .await;
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn without_a_right_to_secrets_the_releases_are_empty_and_the_list_says_why() {
     let (harness, fake) = connected("connected").await;
     released(&harness).await;
@@ -840,6 +1005,7 @@ async fn with_secrets_switched_off_they_are_not_asked_for_at_any_level() {
         json!(["Keel may not see Secrets on production, so it does not read the releases there"])
     );
     assert_eq!(fake.asked("/api/v1/secrets"), 1);
+    assert_eq!(fake.asked(SECOND), 1);
     harness.finish().await;
 }
 
@@ -1241,16 +1407,68 @@ async fn a_poll_keeps_only_what_is_chosen_to_read_and_counts_the_namespaces_of_t
 #[tokio::test]
 async fn releases_are_kept_only_where_keel_reads_even_when_the_cluster_sends_more() {
     let (harness, fake) = connected("connected").await;
-    let mut many: Vec<String> = (0..20).map(|place| format!("n{place}")).collect();
+    let mut many: Vec<String> = (0..21).map(|place| format!("n{place}")).collect();
+    let apart = json!({ "mode": "only", "namespaces": many });
     let without = json!({ "mode": "except", "namespaces": ["ingress"] });
     many.push("ingress".to_owned());
     let with = json!({ "mode": "only", "namespaces": many });
-    for (asked, (chosen, expected)) in [(1, (with, 1)), (2, (without, 0))] {
+    for (asked, (chosen, expected, charts)) in
+        [(1, (apart, 0, 0)), (2, (with, 1, 1)), (3, (without, 0, 1))]
+    {
         let sql = format!("UPDATE kube_cluster SET reads = '{chosen}'");
         execute(&harness, &sql).await;
         released(&harness).await;
         assert_eq!(rows(&harness, RELEASED).await.len(), expected, "{chosen}");
         assert_eq!(fake.asked("/api/v1/secrets"), asked, "{chosen}");
+        assert_eq!(fake.asked(SECOND), charts, "{chosen}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn flux_marks_a_release_from_any_namespace_and_its_own_object_is_named_nowhere() {
+    let (harness, fake) = connected("connected").await;
+    fake.becomes(Mood::FarFlux);
+    let managed = "SELECT coalesce(managed_by, '-') FROM kube_release";
+    let mut many: Vec<String> = (0..20).map(|place| format!("n{place}")).collect();
+    many.push("ingress".to_owned());
+    let many = json!({ "mode": "only", "namespaces": many });
+    let hidden = json!({ "mode": "except", "namespaces": ["flux-system"] });
+    for (chosen, mood, marked) in [
+        (many, Mood::FarFlux, "flux"),
+        (hidden.clone(), Mood::Well, "-"),
+        (hidden, Mood::FarFlux, "flux"),
+    ] {
+        fake.becomes(mood);
+        let sql = format!("UPDATE kube_cluster SET reads = '{chosen}'");
+        execute(&harness, &sql).await;
+        released(&harness).await;
+        assert_eq!(rows(&harness, managed).await, [marked], "{chosen}");
+        let reply = harness
+            .call(Who::Admin, "kube.release.list", json!({}))
+            .await;
+        let shown = data(&reply).to_string();
+        assert!(!shown.contains("flux-system"), "{shown}");
+        assert!(!shown.contains("edge"), "{shown}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_cluster_that_has_no_helm_releases_is_not_asked_for_them() {
+    let (harness, fake) = connected("connected").await;
+    let managed = "SELECT coalesce(managed_by, '-') FROM kube_release";
+    fake.becomes(Mood::Flux);
+    for (kinds, asked, marked) in [
+        (r#"["pod", "helm_release"]"#, 1, "flux"),
+        (r#"["pod"]"#, 1, "-"),
+        ("null", 2, "flux"),
+    ] {
+        let sql = format!("UPDATE kube_cluster SET kinds = nullif('{kinds}', 'null')::jsonb");
+        execute(&harness, &sql).await;
+        released(&harness).await;
+        assert_eq!(fake.asked(FLUX_RELEASES), asked, "{kinds}");
+        assert_eq!(rows(&harness, managed).await, [marked], "{kinds}");
     }
     harness.finish().await;
 }

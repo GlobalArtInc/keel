@@ -10,15 +10,17 @@ use keel_kube_client::catalog::{self, Entry};
 use keel_kube_client::{Error, Namespace, ObjectName, Scope};
 
 use crate::access::{Granted, Refused};
-use crate::api::{CLUSTER_PARAM, scoped_cluster};
-use crate::cluster_page::OVERVIEW;
+use crate::api::{CLUSTER_PARAM, CONNECTED, scoped_cluster};
+use crate::cluster_page::{OVERVIEW, key_alone};
 use crate::edit::EDIT;
 use crate::namespace_facts::NAMESPACE;
 use crate::rights::RIGHTS;
+use crate::showing::Showing;
 use crate::{cluster, probe};
 
 pub(crate) const ERROR_ADDRESS: &str = "kube.object.error.address";
 const ERROR_CLUSTER: &str = "kube.object.error.cluster";
+const UNCHECKED: &str = "kube.cluster.error.polling";
 const REFUSAL: &str = "kube.object.refusal";
 const UPDATE_RIGHTS: &str = "kube.object.view.updateRights";
 const EDIT_CLUSTER: &str = "kube.object.view.editCluster";
@@ -232,7 +234,7 @@ impl Refusal {
         }
     }
 
-    pub(crate) fn words(&self, texts: &dyn Texts, lang: &str) -> [String; 2] {
+    pub fn words(&self, texts: &dyn Texts, lang: &str) -> [String; 2] {
         let said = |key: &str, params: &Value| {
             texts
                 .text(lang, key, params)
@@ -323,7 +325,7 @@ impl Gate {
         Ok(Self::find(db, cluster).await?.map(|gate| (cluster, gate)))
     }
 
-    async fn find(db: &Db, cluster: Id) -> Result<Option<Self>> {
+    pub async fn find(db: &Db, cluster: Id) -> Result<Option<Self>> {
         let row = cluster::Entity::find_by_id(cluster.to_string())
             .one(db)
             .await?;
@@ -371,6 +373,19 @@ impl Gate {
         &self.row
     }
 
+    pub fn id(&self) -> &str {
+        &self.row.id
+    }
+
+    pub fn name(&self) -> &str {
+        &self.row.name
+    }
+
+    pub fn silence(&self) -> Option<Refusal> {
+        let reason = || key_alone(self.row.error.as_deref().unwrap_or(UNCHECKED));
+        (self.row.state != CONNECTED).then(|| Refusal::Silent(reason()))
+    }
+
     pub fn permitted(&self) -> Result<Scope, Refusal> {
         Ok(self.granted()?.permitted())
     }
@@ -398,14 +413,7 @@ impl Gate {
         if asked.is_empty() {
             return Ok(read);
         }
-        let asked = Scope::Named(asked.clone());
-        if rights.clone().common(asked.clone()).is_empty() {
-            return Err(Refusal::Outside);
-        }
-        let wanted = read.clone().common(asked);
-        if wanted.is_empty() {
-            return Err(Refusal::LeftOut);
-        }
+        let wanted = narrowed(&rights, read.clone(), asked)?;
         Ok(if is_wide(&rights, &wanted) {
             read
         } else {
@@ -485,6 +493,18 @@ impl Gate {
         placed(&granted.scope, &granted.reads, namespace)
     }
 
+    pub fn secrets(&self) -> Result<Scope, Refusal> {
+        some(self.granted()?.secrets().ok_or(Refusal::SecretsOff)?)
+    }
+
+    pub fn secrets_shown(&self, showing: &Showing) -> Result<Scope, Refusal> {
+        let read = self.secrets()?;
+        match showing.names() {
+            None => Ok(read),
+            Some(asked) => narrowed(&self.granted()?.scope, read, asked),
+        }
+    }
+
     fn granted(&self) -> Result<&Granted, Refusal> {
         self.granted.as_ref().map_err(|refused| (*refused).into())
     }
@@ -495,6 +515,19 @@ fn some(scope: Scope) -> Result<Scope, Refusal> {
         Err(Refusal::NothingRead)
     } else {
         Ok(scope)
+    }
+}
+
+fn narrowed(rights: &Scope, read: Scope, asked: &BTreeSet<Namespace>) -> Result<Scope, Refusal> {
+    let asked = Scope::Named(asked.clone());
+    if rights.clone().common(asked.clone()).is_empty() {
+        return Err(Refusal::Outside);
+    }
+    let wanted = read.common(asked);
+    if wanted.is_empty() {
+        Err(Refusal::LeftOut)
+    } else {
+        Ok(wanted)
     }
 }
 
@@ -789,6 +822,7 @@ mod tests {
         ] {
             assert_eq!(gate.list(maps, &named(asked)), expected, "{asked:?}");
         }
+        assert_eq!(except.secrets(), Ok(hidden.clone()));
         assert_eq!(except.list(kind("namespace"), &none), Ok(hidden));
         assert_eq!(except.list(kind("node"), &none), Ok(Scope::All));
 
@@ -798,6 +832,7 @@ mod tests {
             assert_eq!(read, Err(Refusal::NothingRead), "{id}");
         }
         assert_eq!(apart.readable(), Err(Refusal::NothingRead));
+        assert_eq!(apart.secrets(), Err(Refusal::NothingRead));
         assert_eq!(apart.permitted(), Ok(Scope::Named(named(&["shop"]))));
     }
 
@@ -862,6 +897,26 @@ mod tests {
                 ["title", "text"].map(|part| format!("{REFUSAL}.{reason}.{part} {params}"))
             );
         }
+    }
+
+    #[test]
+    fn a_silent_cluster_is_told_by_the_key_of_its_error_alone() {
+        let standing = |state: &str, error: Option<&str>| {
+            Gate::of(cluster::Model {
+                state: state.to_owned(),
+                error: error.map(str::to_owned),
+                ..cluster::sample("view")
+            })
+            .silence()
+        };
+        let told = |key: &str| Some(Refusal::Silent(key.to_owned()));
+        let refused = "kube.cluster.error.unauthorized: refused for someone";
+        assert_eq!(standing("connected", Some(refused)), None);
+        assert_eq!(
+            standing("refused", Some(refused)),
+            told("kube.cluster.error.unauthorized")
+        );
+        assert_eq!(standing("new", None), told(UNCHECKED));
     }
 
     #[test]

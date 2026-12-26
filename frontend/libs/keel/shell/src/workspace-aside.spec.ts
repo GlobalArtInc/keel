@@ -976,6 +976,16 @@ describe('a panel beside a list', () => {
     expect(tabIds()).toContain(ZONES);
   });
 
+  it('gives a tab to a row whose step would not fit in the address', async () => {
+    await start();
+    await go(ZONES);
+    const long = 'x'.repeat(2048);
+
+    await expect(open(ONE, object(long))).resolves.toBe(true);
+    expect(url()).toBe(`/f/demo.object.get?id=${long}`);
+    expect(find('.layer')).toBeNull();
+  });
+
   it('drops an address that names no screen beside, and a row without a target', async () => {
     await start();
     for (const at of ['demo.plain.get?id=1', 'demo.none.get', '..%2F', 'demo.object.get?id=']) {

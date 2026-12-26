@@ -4872,15 +4872,241 @@
           }
         }
       },
+      "chart": {
+        "action": {
+          "repository": "Add repository"
+        },
+        "column": {
+          "appVersion": "App version",
+          "changedAt": "Changed",
+          "description": "Description",
+          "installed": "Installed",
+          "name": "Name",
+          "repositoryId": "Repository",
+          "state": "State",
+          "version": "Version"
+        },
+        "component": {
+          "charts": "{count} charts",
+          "charts_one": "1 chart",
+          "charts_zero": "no charts",
+          "repositories": "{count} repositories",
+          "repositories_one": "1 repository",
+          "repositories_zero": "no repositories",
+          "title": "Charts"
+        },
+        "empty": "No repositories",
+        "footer": {
+          "former": "{name}: {reason}. Its charts are from {at}.",
+          "installed": "Installed: {count}.",
+          "releases": "{count} releases are not read yet.",
+          "releases_one": "1 release is not read yet.",
+          "safety": "Keel shows what the repositories say about their charts. It does not check whether a chart is safe.",
+          "unread": "{name}: {reason}.",
+          "waiting": "{name} is waiting to be read."
+        },
+        "installed": {
+          "newest": "Newest",
+          "outdated": "Outdated",
+          "unknown": "Unknown"
+        },
+        "list": {
+          "title": "Charts"
+        },
+        "notice": {
+          "none": "The repositories hold no charts",
+          "waiting": "The charts are not read yet"
+        },
+        "repository": {
+          "action": {
+            "create": "Add repository",
+            "delete": "Delete",
+            "edit": "Edit",
+            "refresh": "Refresh"
+          },
+          "column": {
+            "charts": "Charts",
+            "kind": "Type",
+            "login": "Login",
+            "name": "Name",
+            "readAt": "Last read",
+            "state": "State",
+            "url": "Address"
+          },
+          "confirm": {
+            "delete": "Keel forgets the repository together with its login and its charts. The releases on the clusters stay as they are."
+          },
+          "create": {
+            "submit": "Add",
+            "title": "Add repository"
+          },
+          "edit": {
+            "submit": "Save",
+            "title": "Edit repository"
+          },
+          "empty": "No repositories",
+          "error": {
+            "credentials": "Take the login and the password out of the address: they have fields of their own",
+            "forbidden": "Keel never connects to this address",
+            "full": "There are already {limit} repositories, and Keel keeps no more. Delete one first",
+            "login": "Enter the login, without a colon",
+            "name": "The name is empty or holds foreign signs",
+            "name_taken": "A repository with this name is already here",
+            "oci": "The address looks like oci://registry.example.com/charts/shop, without a login, a tag or a question mark",
+            "password": "Enter the password",
+            "retype": "Enter the password again: the address has another host, or the stored password cannot be opened",
+            "url": "The address looks like https://charts.example.com/stable, without a login, a question mark or a hash sign",
+            "url_taken": "A repository with this address is already here"
+          },
+          "footer": {
+            "charts": "Charts: {count}.",
+            "cut": "{name} holds more charts or versions than Keel keeps, so the rest is left out.",
+            "hours": "Keel reads every repository again about every 6 hours. Refresh reads the chosen ones now.",
+            "unread": "Not read: {count}."
+          },
+          "help": {
+            "kept": "Leave empty to keep the stored password; enter it again when the address has another host",
+            "login": "Leave empty if the repository is open to everyone",
+            "password": "Stored encrypted, never shown again",
+            "url": "Index: https, without index.yaml at the end. OCI: oci://, the registry and one chart, without a tag"
+          },
+          "kind": {
+            "index": "Index",
+            "oci": "OCI"
+          },
+          "list": {
+            "title": "Repositories"
+          },
+          "login": "Login",
+          "name": "Name",
+          "notice": {
+            "open": "Edit repository",
+            "title": "{name} was not read"
+          },
+          "password": "Password",
+          "placeholder": {
+            "url": "https://charts.example.com/stable"
+          },
+          "reason": {
+            "address": "The address is not usable",
+            "certificate": "The certificate is not trusted",
+            "config_too_large": "What the registry says of the chart is larger than 1 MB",
+            "damaged": "The index is damaged",
+            "denied": "Access is denied",
+            "forbidden": "Keel never connects to this address",
+            "login_elsewhere": "Another address asks for the login",
+            "login_missing": "A login is needed",
+            "login_token": "A token is asked for, not a login",
+            "login_wrong": "Login not accepted",
+            "no_chart": "The registry has no such chart",
+            "no_versions": "None of its tags is a version",
+            "not_chart": "The registry holds something else there, not a chart",
+            "not_file": "The answer is not an index",
+            "not_found": "There is no index.yaml at this address",
+            "not_index": "The index was not understood",
+            "not_registry": "The answer is not from a registry",
+            "redirect": "It redirects to an address that is not allowed",
+            "redirects": "It redirects too many times",
+            "sealed": "The stored password cannot be opened",
+            "slow": "It did not answer in time",
+            "storage": "The index was not kept on this server",
+            "too_deep": "It is nested deeper than Keel reads, 32 levels",
+            "too_large": "The index is larger than 64 MB",
+            "too_long": "A value or a list in it is longer than Keel reads",
+            "too_many_tags": "It has more than 10,000 tags",
+            "unreachable": "It does not answer",
+            "unsaved": "What was read could not be saved"
+          },
+          "state": {
+            "error": "Error",
+            "new": "New",
+            "ready": "Ready"
+          },
+          "url": "Address",
+          "view": {
+            "actions": "Actions",
+            "add": "Add",
+            "addChart": "Add a chart from it",
+            "addTitle": "Add repository",
+            "addToKeel": "Add to Keel",
+            "added": "Added",
+            "address": "Address",
+            "cancel": "Cancel",
+            "credentials": "Login and password",
+            "credentialsHint": "Leave empty if the repository is open. The password is stored encrypted",
+            "editTitle": "Edit repository",
+            "flux": "Used by Flux in {cluster}",
+            "fluxFailed": "The repositories of Flux were not read: {reason}",
+            "hostHint": "The address has another host: enter the password again",
+            "index": "Index",
+            "indexHint": "Only https, without index.yaml at the end",
+            "keepHint": "Leave the password empty to keep the stored one",
+            "login": "Login",
+            "name": "Name",
+            "namespace": "Namespace",
+            "oci": "OCI",
+            "ociHint": "One chart: oci://host/path/chart",
+            "password": "Password",
+            "retypeHint": "The password was cleared after sending. Enter it again",
+            "save": "Save",
+            "type": "Type",
+            "typeHint": "Index: a list of many charts. OCI: one chart in a registry"
+          }
+        },
+        "state": {
+          "deprecated": "Deprecated"
+        },
+        "uses": {
+          "outdated": "{version}, outdated",
+          "several": "{count} releases",
+          "several_outdated": "{count} releases, {outdated} outdated"
+        },
+        "view": {
+          "appVersion": "App version",
+          "command": "Command",
+          "cut": "Only the newest {count} versions are kept",
+          "deprecated": "Deprecated",
+          "fluxNote": "Flux manages {releases}: change the version in Git.",
+          "home": "Home page",
+          "install": "Install or update",
+          "installNote": "Keel does not install charts itself. Run the command where helm has access to the cluster, with your own release name and namespace.",
+          "installed": "Installed in {cluster}",
+          "installedAs": "Installed as",
+          "kubeVersion": "Needs Kubernetes",
+          "loginIndex": "This repository needs a login: first run helm repo add with --username and --password-stdin, then name the chart as repository/chart and leave --repo out",
+          "loginOci": "This repository needs a login: run helm registry login first",
+          "managedBy": "Managed by",
+          "namespace": "Namespace",
+          "newVersion": "New version",
+          "newest": "Newest",
+          "newestVersion": "Newest version",
+          "notInstalled": "Not installed in this cluster",
+          "notInstalledWhereChosen": "Not installed in the chosen namespaces that Keel reads",
+          "notInstalledWhereRead": "Not installed in the namespaces Keel reads",
+          "published": "Published",
+          "publishedOn": "{version}, published {date}",
+          "release": "Release",
+          "repository": "Repository",
+          "showAll": "Show all {count} versions",
+          "showFewer": "Show fewer versions",
+          "title": "Chart",
+          "unread": "{count} releases are not read yet",
+          "unreadOne": "1 release is not read yet",
+          "version": "Version",
+          "versions": "Versions"
+        }
+      },
       "release": {
         "column": {
           "changedAt": "Changed",
           "chart": "Chart",
-          "chartVersion": "Version",
           "clusterId": "Cluster",
+          "managedBy": "Managed by",
           "namespace": "Namespace",
+          "newVersion": "New version",
           "revision": "Revision",
-          "status": "State"
+          "status": "State",
+          "version": "Version"
         },
         "component": {
           "releases": "{count} releases",
@@ -4890,10 +5116,23 @@
         },
         "empty": "No releases yet",
         "error": {
-          "detached": "The poll of the releases has not started"
+          "detached": "The poll of the releases has not started",
+          "unread": "The list of releases was not read"
         },
+        "footer": {
+          "dash": "A dash in New version: none of your repositories has this chart in the installed version, or they differ on the newest one, or the chart of the release is not read yet.",
+          "new_versions": "New versions: {count}."
+        },
+        "in_git": "{version}, change the version in Git",
         "list": {
           "title": "Releases"
+        },
+        "managedBy": {
+          "flux": "Flux"
+        },
+        "newVersion": {
+          "newest": "Newest",
+          "outdated": "Outdated"
         },
         "note": {
           "secrets": "Keel may not see Secrets on {clusters}, so it does not read the releases there",

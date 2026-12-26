@@ -1,4 +1,5 @@
 mod autoscaling;
+mod charts;
 mod cluster_page;
 mod components;
 mod connect;

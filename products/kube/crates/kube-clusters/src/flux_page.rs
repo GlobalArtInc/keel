@@ -24,7 +24,7 @@ use crate::workload_page::within;
 const OVERVIEW: &str = "kube.flux.overview";
 const PATH: &str = "kube/resources/flux/overview";
 const ABSENT: &str = "kube.flux.absent";
-const CLOSED: &str = "kube.cluster.error.forbidden";
+pub(crate) const CLOSED: &str = "kube.cluster.error.forbidden";
 pub(crate) const TOOLKIT: &str = ".toolkit.fluxcd.io";
 const COUNTS: &str = "counts";
 const FAILURE: &str = "failure";
@@ -314,24 +314,34 @@ async fn part(
     until: Instant,
 ) -> Result<FluxObjects, Refusal> {
     let scope = gate.way(entry, wanted)?;
-    let error = match within(until, objects(client, entry, &scope)).await {
+    match within(until, objects(client, entry, &scope)).await {
         Ok(mut found) => {
             let objects = &mut found.objects;
             objects.retain(|object| wanted.keeps(object.namespace.as_ref()));
-            return Ok(found);
+            Ok(found)
         }
-        Err(error) => error,
-    };
+        Err(error) => Err(refused(client, gate, entry, served, until, &error).await),
+    }
+}
+
+pub(crate) async fn refused(
+    client: &Client,
+    gate: &Gate,
+    entry: &'static Entry,
+    served: &ServedKinds,
+    until: Instant,
+    error: &Error,
+) -> Refusal {
     let is_forbidden = matches!(error.cause(), Error::Forbidden { .. });
     if is_forbidden && !served.may_have(client, entry, until).await {
-        return Err(Refusal::Absent);
+        return Refusal::Absent;
     }
-    let refusal = gate.refusal(&error);
+    let refusal = gate.refusal(error);
     if refusal != Refusal::Absent {
         let cluster = gate.row().id.as_str();
         tracing::warn!(cluster, kind = entry.id, error = %error, "a kind of Flux was not read");
     }
-    Err(refusal)
+    refusal
 }
 
 pub(crate) async fn objects(

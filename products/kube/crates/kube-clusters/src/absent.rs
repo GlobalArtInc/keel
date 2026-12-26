@@ -130,6 +130,12 @@ fn hidden(
         .collect()
 }
 
+pub(crate) fn may_have(kinds: Option<&Value>, id: &str) -> bool {
+    kinds
+        .and_then(stored)
+        .is_none_or(|kinds| kinds.contains(id))
+}
+
 fn stored(kinds: &Value) -> Option<BTreeSet<&str>> {
     kinds.as_array()?.iter().map(Value::as_str).collect()
 }

@@ -771,6 +771,23 @@
                   "order": 10,
                   "scoped": true,
                   "narrowed": true
+                },
+                {
+                  "path": "kube/resources/helm/charts",
+                  "label": "kube.chart.list.title",
+                  "func": "kube.chart.list",
+                  "kind": "list",
+                  "order": 20,
+                  "scoped": true,
+                  "narrowed": true
+                },
+                {
+                  "path": "kube/resources/helm/repositories",
+                  "label": "kube.chart.repository.list.title",
+                  "func": "kube.chart.repository.list",
+                  "kind": "list",
+                  "order": 30,
+                  "scoped": true
                 }
               ]
             },

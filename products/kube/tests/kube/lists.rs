@@ -32,7 +32,7 @@ async fn the_lists_answer_the_stored_rows_in_the_words_of_the_screens() {
 
     let releases = rows(&harness, "kube.release.list", json!({})).await;
     assert_eq!(names(&releases), ["traefik"]);
-    assert_eq!(releases[0]["chartVersion"], json!("37.1.0"));
+    assert_eq!(releases[0]["version"], json!("37.1.0"));
 
     let options = harness
         .call(
@@ -90,6 +90,13 @@ async fn a_row_of_every_section_opens_beside_the_list_what_its_name_leads_to() {
         let (screen, params) = match name {
             "kube.release.list" => continue,
             "kube.cluster.list" => ("kube.cluster.overview", json!({ "cluster": "$id" })),
+            "kube.chart.list" => {
+                let mut params = of_the_row("$id");
+                params["cluster"] = json!("$screen.params.cluster?");
+                params["namespaces"] = json!("$screen.params.namespaces?");
+                ("kube.chart.get", params)
+            }
+            "kube.chart.repository.list" => ("kube.chart.repository.edit", json!({ "id": "$id" })),
             "kube.event.list" => ("kube.object.get", of_the_row("$target")),
             "kube.secret.list" => ("kube.secret.get", of_the_row("$object")),
             "kube.workload.list"
@@ -104,7 +111,7 @@ async fn a_row_of_every_section_opens_beside_the_list_what_its_name_leads_to() {
         let link = json!({ "screen": screen, "params": params });
         assert_eq!(own["to"], link, "{name}");
         let beside = match name {
-            "kube.cluster.list" => Value::Null,
+            "kube.cluster.list" | "kube.chart.repository.list" => Value::Null,
             _ => link,
         };
         assert_eq!(ui["detail"], beside, "{name}");
@@ -402,6 +409,16 @@ async fn a_reseller_and_a_user_are_refused_every_function() {
             "kube.workload.log",
             "kube.release.list",
             "kube.release.namespaces",
+            "kube.chart.list",
+            "kube.chart.get",
+            "kube.chart.flux",
+            "kube.chart.repository.list",
+            "kube.chart.repository.options",
+            "kube.chart.repository.get",
+            "kube.chart.repository.create",
+            "kube.chart.repository.edit",
+            "kube.chart.repository.refresh",
+            "kube.chart.repository.delete",
         ] {
             let reply = harness.call(who, function, json!({})).await;
             let error = reply

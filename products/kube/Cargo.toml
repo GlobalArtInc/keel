@@ -11,11 +11,13 @@ repository.workspace = true
 
 [dependencies]
 keel = { workspace = true }
+keel-kube-chart-store = { workspace = true }
 keel-kube-clusters = { workspace = true }
 keel-kube-releases = { workspace = true }
 
 [dev-dependencies]
 base64 = { workspace = true }
+flate2 = { workspace = true }
 keel-system = { workspace = true, features = ["audit", "cron"] }
 keel-testkit = { workspace = true }
 rcgen = { workspace = true }

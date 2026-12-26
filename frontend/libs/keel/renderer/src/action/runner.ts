@@ -45,6 +45,7 @@ import { confirmKeyOf, filledText, type Facts } from './facts';
 
 export const ROW_PLACEHOLDER = '$id';
 export const SCREEN_PARAM_PREFIX = '$screen.params.';
+const OPTIONAL_MARK = '?';
 export const DEFAULT_KEY = 'id';
 
 export type Row = Record<string, unknown>;
@@ -165,7 +166,7 @@ export function completeParams(
 ): Record<string, unknown> | null {
   const resolved = resolveTokens(params, scope);
   const lacking = Object.entries(params).some(
-    ([name, value]) => isToken(value) && isBlank(resolved[name]),
+    ([name, value]) => isToken(value) && !isOptional(value) && isBlank(resolved[name]),
   );
   return lacking ? null : resolved;
 }
@@ -174,9 +175,17 @@ export function isToken(value: unknown): value is string {
   return typeof value === 'string' && value.startsWith('$');
 }
 
+function isOptional(token: string): boolean {
+  return token.startsWith(SCREEN_PARAM_PREFIX) && token.endsWith(OPTIONAL_MARK);
+}
+
 function tokenValue(value: unknown, scope: TokenScope): unknown {
   if (!isToken(value)) {
     return value;
+  }
+  if (isOptional(value)) {
+    const current = scope.screen[value.slice(SCREEN_PARAM_PREFIX.length, -OPTIONAL_MARK.length)];
+    return isBlank(current) ? undefined : current;
   }
   if (value.startsWith(SCREEN_PARAM_PREFIX)) {
     const current = scope.screen[value.slice(SCREEN_PARAM_PREFIX.length)];

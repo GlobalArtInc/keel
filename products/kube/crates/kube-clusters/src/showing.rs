@@ -13,7 +13,7 @@ use crate::poll::is_system;
 
 pub const NAMESPACES_PARAM: &str = "namespaces";
 pub(crate) const MOST: usize = 50;
-pub(crate) const LONGEST: usize = MOST * 64;
+pub const LONGEST: usize = MOST * 64;
 const EVERYTHING: &str = "*";
 const ERROR: &str = "kube.object.error.namespaces";
 const COUNT: &str = "kube.object.showing.count";
@@ -58,7 +58,7 @@ impl Showing {
             .ok_or_else(|| refused(&format!("scope.{NAMESPACES_PARAM}")))
     }
 
-    pub(crate) fn of_param(given: Option<&str>) -> Result<Self> {
+    pub fn of_param(given: Option<&str>) -> Result<Self> {
         given.map_or_else(
             || Ok(Self::default()),
             |given| Self::parse(given).ok_or_else(|| refused(NAMESPACES_PARAM)),
@@ -129,7 +129,7 @@ impl Showing {
 #[derive(Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars", rename = "KubeNamespacesShown")]
-pub(crate) struct NamespacesView {
+pub struct NamespacesView {
     shown: Option<usize>,
     read: Option<i32>,
     total: Option<i32>,
@@ -143,6 +143,15 @@ impl NamespacesView {
                 .and_then(|granted| showing.count_in(&granted.reading())),
             read: row.namespaces_read,
             total: row.namespaces_total,
+        }
+    }
+
+    pub fn of_secrets(gate: &Gate, showing: &Showing) -> Self {
+        let readable = gate.secrets().ok();
+        Self {
+            shown: readable.and_then(|readable| showing.count_in(&readable)),
+            read: gate.row().namespaces_read,
+            total: gate.row().namespaces_total,
         }
     }
 }

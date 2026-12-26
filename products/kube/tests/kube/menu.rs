@@ -147,6 +147,11 @@ const ENTRIES: &[[&str; 2]] = &[
         "kube.resource_slice.list",
     ],
     [RELEASES, "kube.release.list"],
+    ["kube/resources/helm/charts", "kube.chart.list"],
+    [
+        "kube/resources/helm/repositories",
+        "kube.chart.repository.list",
+    ],
     ["kube/resources/flux/overview", "kube.flux.overview"],
     [
         "kube/resources/flux/kustomizations",
@@ -412,6 +417,9 @@ async fn boot_gives_the_section_its_switcher_and_scoped_entries_in_branches() {
         ("kube.flux.overview", true),
         ("kube.autoscaling.overview", true),
         ("kube.pending_pod.list", true),
+        ("kube.release.list", true),
+        ("kube.chart.list", true),
+        ("kube.chart.repository.list", false),
         ("kube.node.list", false),
         ("kube.namespace.list", false),
         ("kube.cluster_role.list", false),

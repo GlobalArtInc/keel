@@ -13,6 +13,8 @@ mod edit;
 mod event_list;
 mod flux_page;
 mod given;
+mod helm;
+mod helm_sources;
 mod kinds;
 mod lanes;
 mod load;
@@ -79,11 +81,13 @@ fn init(r: &mut Registrar) -> Result<()> {
     let opening = Arc::clone(&stored);
     let reader = object_list::Reader::new(Arc::clone(&stored), poller.sheets());
     let flux = flux_page::Flux::new(Arc::clone(&stored), poller.sheets());
+    let sources = helm_sources::Sources::new(Arc::clone(&stored), poller.sheets());
     let lanes = Arc::new(workload_actions::Lanes::new(poller.sheets()));
     r.require::<dyn SecretCipher>()
         .require::<dyn Components>()
         .require::<dyn SettingsSource>()
         .provide::<dyn api::Clusters>(stored)
+        .provide::<dyn api::HelmSources>(Arc::new(sources))
         .function(poll::polled())
         .contribute(Arc::clone(&poller).job())
         .attach(move |ctx| async move {
