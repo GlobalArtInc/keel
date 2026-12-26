@@ -179,9 +179,9 @@ interface AreaRow {
       height: 16px;
       padding: 0 4px;
       font: 600 12px / 16px var(--phx-font-sans);
-      color: var(--phx-ground);
+      color: var(--phx-ink);
       text-align: center;
-      background-color: var(--phx-warning);
+      background-color: var(--phx-warning-soft-strong);
       border-radius: var(--phx-radius-full);
     }
     :host(.mobile) {
