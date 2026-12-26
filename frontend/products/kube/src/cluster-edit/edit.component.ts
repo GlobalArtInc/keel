@@ -12,7 +12,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
-import { KeelClient, KeelDates, KeelDescriptors, KeelI18n } from '@globalart/keel/client';
+import { KeelClient, KeelDates, KeelI18n } from '@globalart/keel/client';
 import { KeelFindingsComponent, newIdempotencyKey } from '@globalart/keel/forms';
 import type { CallError } from '@globalart/keel/meta';
 import {
@@ -184,11 +184,6 @@ function watched<T>(control: FormControl<T>): Signal<T> {
               </button>
             </div>
           } @else {
-            @if (!editable()) {
-              <phx-banner class="read-only" status="info" [role]="null">
-                {{ t(keys.readOnly) }}
-              </phx-banner>
-            }
             @if (refusal().general.length) {
               <keel-findings class="general" [findings]="refusal().general" />
             }
@@ -275,7 +270,12 @@ function watched<T>(control: FormControl<T>): Signal<T> {
                   <div class="stack">
                     <phx-radio-group [formControl]="choice" [label]="t(keys.key)">
                       <div class="choice" data-choice="keep">
-                        <phx-radio value="keep" [label]="t(keys.keyKeep)" />
+                        <phx-radio
+                          value="keep"
+                          [label]="t(keys.keyKeep)"
+                          [disabled]="authorityValue() === 'new'"
+                          [describedBy]="authorityValue() === 'new' ? 'kube-edit-key-needed' : null"
+                        />
                       </div>
                       <div class="choice" data-choice="token">
                         <phx-radio value="token" [label]="t(keys.keyToken)" />
@@ -284,6 +284,9 @@ function watched<T>(control: FormControl<T>): Signal<T> {
                         <phx-radio value="file" [label]="t(keys.keyFile)" />
                       </div>
                     </phx-radio-group>
+                    @if (authorityValue() === 'new') {
+                      <p class="needed" id="kube-edit-key-needed">{{ t(keys.keyNeeded) }}</p>
+                    }
                     @if (errors().key; as error) {
                       <phx-field-error [text]="error" />
                     }
@@ -426,28 +429,26 @@ function watched<T>(control: FormControl<T>): Signal<T> {
             </phx-form-section>
 
             <div class="buttons actions">
-              @if (editable()) {
-                <button
-                  phxButton="primary"
-                  type="button"
-                  class="save"
-                  [loading]="saving()"
-                  [disabled]="!savable()"
-                  (click)="save()"
-                >
-                  {{ t(keys.submit) }}
-                </button>
-                <button
-                  phxButton
-                  type="button"
-                  class="check"
-                  [loading]="running()"
-                  [disabled]="!checkable()"
-                  (click)="check()"
-                >
-                  {{ t(keys.checkOnly) }}
-                </button>
-              }
+              <button
+                phxButton="primary"
+                type="button"
+                class="save"
+                [loading]="saving()"
+                [disabled]="!savable()"
+                (click)="save()"
+              >
+                {{ t(keys.submit) }}
+              </button>
+              <button
+                phxButton
+                type="button"
+                class="check"
+                [loading]="running()"
+                [disabled]="!checkable()"
+                (click)="check()"
+              >
+                {{ t(keys.checkOnly) }}
+              </button>
               <button
                 phxButton
                 type="button"
@@ -530,6 +531,11 @@ function watched<T>(control: FormControl<T>): Signal<T> {
     .certificate ::ng-deep textarea {
       font: var(--phx-mono-14);
     }
+    .needed {
+      margin: 0;
+      font: var(--phx-text-14);
+      color: var(--phx-ink-muted);
+    }
     .notice {
       margin: 0;
       font: var(--phx-text-14);
@@ -589,7 +595,6 @@ export class KubeClusterEditComponent {
 
   private readonly viewContext = injectKeelViewContext();
   private readonly client = inject(KeelClient);
-  private readonly descriptors = inject(KeelDescriptors);
   private readonly i18n = inject(KeelI18n);
   private readonly dates = inject(KeelDates);
   private readonly toasts = inject(PhxToastService);
@@ -603,7 +608,6 @@ export class KubeClusterEditComponent {
 
   private readonly heldStored = signal<Connection | null>(null);
   private readonly heldFailure = signal<CallError | null>(null);
-  private readonly heldEditable = signal(false);
   private readonly heldOutcome = signal<Edited | null>(null);
   private readonly heldRefusal = signal<Refusal<EditPlace>>(NO_REFUSAL);
   private readonly contexts = signal<ContextRow[] | null>(null);
@@ -624,12 +628,12 @@ export class KubeClusterEditComponent {
 
   private checkSequence = 0;
   private tokenAsked = false;
+  private keyForced = false;
   private idempotencyKey: string | null = null;
   private gone = false;
 
   readonly stored = this.heldStored.asReadonly();
   readonly failure = this.heldFailure.asReadonly();
-  readonly editable = this.heldEditable.asReadonly();
   readonly outcome = this.heldOutcome.asReadonly();
   readonly refusal = this.heldRefusal.asReadonly();
   readonly saving = this.heldSaving.asReadonly();
@@ -657,12 +661,9 @@ export class KubeClusterEditComponent {
     const names = scope === 'named' ? namespaces : [];
     return checkLines({ access, namespaces: names, secrets }, this.checkState());
   });
-  readonly checkable = computed(
-    () => this.editable() && !this.saving() && !this.running() && complete(this.draft()),
-  );
+  readonly checkable = computed(() => !this.saving() && !this.running() && complete(this.draft()));
   readonly savable = computed(
     () =>
-      this.editable() &&
       !this.saving() &&
       !this.heldSaved() &&
       this.heldName().trim() !== '' &&
@@ -741,6 +742,9 @@ export class KubeClusterEditComponent {
         this.loadTokenCommand();
       }
     });
+    this.authority.valueChanges.pipe(takeUntilDestroyed()).subscribe((authority) => {
+      this.followAuthority(authority);
+    });
     this.destroyRef.onDestroy(() => {
       this.gone = true;
       this.wipe();
@@ -766,12 +770,7 @@ export class KubeClusterEditComponent {
 
   unsaved(): boolean {
     const stored = this.stored();
-    return (
-      stored !== null &&
-      this.editable() &&
-      !this.heldSaved() &&
-      changed(stored, this.name.value, this.draft())
-    );
+    return stored !== null && !this.heldSaved() && changed(stored, this.name.value, this.draft());
   }
 
   holdUnload(event: Event): void {
@@ -782,16 +781,10 @@ export class KubeClusterEditComponent {
 
   load(): void {
     this.heldFailure.set(null);
-    Promise.all([
-      ask<Connection>(this.client, CLUSTER_GET, { id: this.id }),
-      this.descriptors.list(),
-    ]).then(
-      ([cluster, functions]) => {
+    ask<Connection>(this.client, CLUSTER_GET, { id: this.id }).then(
+      (cluster) => {
         if (!this.gone) {
-          this.fill(
-            cluster,
-            functions.some((entry) => entry.name === CLUSTER_EDIT),
-          );
+          this.fill(cluster);
         }
       },
       (error: unknown) => this.heldFailure.set(callErrorOf(error)),
@@ -879,29 +872,24 @@ export class KubeClusterEditComponent {
     return this.files.pick(event);
   }
 
-  private fill(cluster: Connection, editable: boolean): void {
+  private fill(cluster: Connection): void {
     this.name.setValue(cluster.name);
     this.server.setValue(cluster.server);
     this.access.setValue(cluster.access);
     this.scope.setValue(cluster.scope);
     this.namespaces.setValue(cluster.namespaces);
     this.secrets.setValue(cluster.secrets);
-    if (!editable) {
-      for (const control of [
-        this.name,
-        this.server,
-        this.authority,
-        this.choice,
-        this.access,
-        this.scope,
-        this.namespaces,
-        this.secrets,
-      ]) {
-        control.disable({ emitEvent: false });
-      }
-    }
-    this.heldEditable.set(editable);
     this.heldStored.set(cluster);
+  }
+
+  private followAuthority(authority: Keeping): void {
+    if (authority === 'new' && this.choice.value === 'keep') {
+      this.keyForced = true;
+      this.choice.setValue('token');
+    } else if (authority === 'keep' && this.keyForced) {
+      this.keyForced = false;
+      this.choice.setValue('keep');
+    }
   }
 
   private saved(edited: Edited): void {
