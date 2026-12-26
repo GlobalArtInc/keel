@@ -27,6 +27,11 @@
         "secrets": "Keel may not see Secrets on {clusters}, so it does not read the releases there",
         "unread": "The releases on {clusters} could not be read, so their state is unknown"
       },
+      "notice": {
+        "edit": "Edit the cluster",
+        "open": "Open the cluster",
+        "title": "No releases are visible"
+      },
       "status": {
         "deployed": "Deployed",
         "failed": "Failed",

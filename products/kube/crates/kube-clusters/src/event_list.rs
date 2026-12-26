@@ -1,12 +1,14 @@
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::system::Texts;
+use keel_kube_client::account::is_seen_from_namespaces;
+use keel_kube_client::catalog::Entry;
 use keel_kube_client::{Cell, Error, ListedEvent, Namespace, Scope, Shape};
 
 use crate::api::CLUSTER_PARAM;
 use crate::kinds::{OwnColumn, Section, told};
 use crate::namespaces;
-use crate::object_list::{Asked, Cells, Lines, Listed, Objects, Own, READ, Reader};
+use crate::object_list::{ANYWHERE, Asked, Cells, Lines, Listed, Objects, Own, READ, Reader};
 use crate::object_page::GET;
 use crate::snapshots::Line;
 use crate::workload_page::covers;
@@ -21,7 +23,9 @@ const LAST_AT: &str = "lastAt";
 const NORMAL: &str = "normal";
 const WARNING: &str = "warning";
 const OPEN: &str = "open";
+const OPENED: [(&str, &str); 2] = [("id", "$target"), (CLUSTER_PARAM, "$screen.params.cluster")];
 const CUT: &str = "kube.event.cut";
+const ANY_TYPE: &str = "kube.event.any_type";
 
 pub(crate) const COLUMNS: &[OwnColumn] = &[
     told(STATUS, Shape::Text),
@@ -78,16 +82,18 @@ impl Own for Events {
                     Column::new(STATUS, ColumnType::Status)
                         .sortable()
                         .filter_options([NORMAL, WARNING])
+                        .pinned(ANY_TYPE)
                         .map([(NORMAL, Tone::Neutral), (WARNING, Tone::Warning)]),
                 );
             }
+            OBJECT => ColumnType::Link,
             COUNT => ColumnType::Number,
             LAST_AT => ColumnType::Datetime,
             _ => ColumnType::Text,
         };
         let column = Column::new(own.key, kind).sortable();
         Some(if own.key == OBJECT {
-            column.primary()
+            column.to(GET, OPENED).primary()
         } else {
             column
         })
@@ -112,7 +118,8 @@ impl Own for Events {
                 screen = screen.column(
                     Column::new(NAMESPACE, ColumnType::Text)
                         .sortable()
-                        .filter_remote(namespaces::OPTIONS),
+                        .filter_remote(namespaces::OPTIONS)
+                        .pinned(ANYWHERE),
                 );
             }
             if let Some(column) = self.column(own) {
@@ -127,7 +134,7 @@ impl Own for Events {
                 .action(
                     Action::new(OPEN, ActionRole::Child)
                         .screen(GET)
-                        .params([("id", "$target"), (CLUSTER_PARAM, "$screen.params.cluster")])
+                        .params(OPENED)
                         .icon("folder-open")
                         .hidden_if("target == null")
                         .default()
@@ -197,7 +204,12 @@ fn line(asked: Asked<'_>, event: ListedEvent) -> Line {
     let text = |text: String| (!text.is_empty()).then_some(Cell::Text(text));
     let status = if event.warning { WARNING } else { NORMAL };
     let about = format!("{} {}", event.kind, event.name);
-    let leads = event.entry.filter(|_| !event.is_about_a_secret());
+    let is_seen = |entry: &Entry| {
+        entry.namespaced || *asked.scope == Scope::All || is_seen_from_namespaces(entry)
+    };
+    let leads = event
+        .entry
+        .filter(|entry| !event.is_about_a_secret() && is_seen(entry));
     Line {
         kind: leads.unwrap_or(asked.entry),
         object: event.object.filter(|_| leads.is_some()),

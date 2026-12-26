@@ -311,6 +311,7 @@ async fn the_lists_keep_to_the_chosen_cluster_and_a_crooked_one_holds_nothing() 
 #[tokio::test]
 async fn the_notes_of_the_releases_speak_of_the_chosen_cluster_only() {
     let harness = seeded().await;
+    let chosen = json!({ "scope": { "cluster": PRODUCTION } });
     for (params, noted) in [
         (json!({}), true),
         (json!({ "scope": { "cluster": PRODUCTION } }), true),
@@ -322,6 +323,23 @@ async fn the_notes_of_the_releases_speak_of_the_chosen_cluster_only() {
         let notes = data(&reply)["notes"].to_string();
         assert_eq!(notes.contains("production"), noted, "{params} {notes}");
     }
+    execute(&harness, "DELETE FROM kube_release").await;
+    let reply = harness
+        .call(Who::Admin, "kube.release.list", json!({}))
+        .await;
+    let page = data(&reply);
+    assert_eq!(page["notice"], Value::Null, "no cluster is chosen");
+    assert!(page["notes"].to_string().contains("production"), "{page}");
+    let reply = harness.call(Who::Admin, "kube.release.list", chosen).await;
+    let page = data(&reply);
+    assert_eq!(page["notes"], Value::Null);
+    assert_eq!(
+        (
+            &page["notice"]["open"]["screen"],
+            &page["notice"]["open"]["params"]
+        ),
+        (&json!("kube.cluster.edit"), &json!({ "id": PRODUCTION }))
+    );
     harness.finish().await;
 }
 

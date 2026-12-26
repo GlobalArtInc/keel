@@ -23,6 +23,7 @@ import {
 
 interface ListArgs {
   func: string;
+  params: Record<string, string>;
 }
 
 const meta: Meta<ListArgs> = {
@@ -37,7 +38,7 @@ const meta: Meta<ListArgs> = {
   argTypes: { func: { control: false } },
   render: (args) => ({
     props: args,
-    template: '<keel-screen [func]="func" />',
+    template: '<keel-screen [func]="func" [params]="params" />',
   }),
 };
 
@@ -46,13 +47,14 @@ type Story = StoryObj<ListArgs>;
 
 function listed(func: string, rows: readonly object[]): Story {
   return {
-    args: { func },
+    args: { func, params: { cluster: CLUSTER } },
     decorators: [
       withKeel({
         calls: {
           [func]: okEnvelope({ data: [...rows], total: rows.length }),
           'kube.cluster.options': okEnvelope(CLUSTER_OPTIONS),
           'kube.namespace.options': okEnvelope(NAMESPACE_OPTIONS),
+          'kube.workload.namespaces': okEnvelope(NAMESPACE_OPTIONS),
         },
       }),
     ],
