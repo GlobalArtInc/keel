@@ -1,0 +1,76 @@
+{
+  "keel": 1,
+  "name": "kube.cluster.recheck",
+  "module": "kube",
+  "kind": "action",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.cluster.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "ClusterPicked",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "ClusterRechecked",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      },
+      "answered": {
+        "type": "boolean"
+      },
+      "reason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "seenAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "notices": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "x-ui": {
+          "notice": true
+        }
+      }
+    },
+    "required": [
+      "id",
+      "state",
+      "answered",
+      "notices"
+    ]
+  }
+}

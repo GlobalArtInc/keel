@@ -184,4 +184,4 @@ export {
 } from './multi/multi-form.component';
 export type { GroupBody, MultiFormRequest, MultiOutcome } from './multi/multi-form.component';
 
-export const KEEL_RENDERER_VERSION = '0.8.0-rc.11';
+export const KEEL_RENDERER_VERSION = '0.8.0-rc.12';

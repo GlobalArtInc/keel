@@ -1,0 +1,500 @@
+{
+  "keel": 1,
+  "name": "kube.cluster.edit",
+  "module": "kube",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "kube.cluster.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "ClusterEdit",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "x-ui": {
+          "help": "kube.cluster.help.name"
+        }
+      },
+      "authority": {
+        "$ref": "#/$defs/ClusterKeeping",
+        "default": "keep",
+        "x-ui": {
+          "control": "switcher"
+        }
+      },
+      "certificate": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "textarea",
+          "help": "kube.cluster.help.certificate"
+        },
+        "maxLength": 262144
+      },
+      "key": {
+        "$ref": "#/$defs/ClusterKeeping",
+        "default": "keep",
+        "x-ui": {
+          "control": "switcher",
+          "help": "kube.cluster.help.key"
+        }
+      },
+      "server": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 300,
+        "x-ui": {
+          "help": "kube.cluster.help.server"
+        }
+      },
+      "way": {
+        "$ref": "#/$defs/ClusterWay",
+        "default": "account",
+        "x-ui": {
+          "control": "switcher",
+          "help": "kube.cluster.help.way"
+        }
+      },
+      "answer": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "textarea",
+          "help": "kube.cluster.help.answer"
+        },
+        "maxLength": 262144
+      },
+      "kubeconfig": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "textarea",
+          "help": "kube.cluster.help.kubeconfig"
+        },
+        "maxLength": 262144
+      },
+      "context": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 253
+      },
+      "access": {
+        "$ref": "#/$defs/ClusterRights",
+        "x-ui": {
+          "control": "switcher"
+        }
+      },
+      "scope": {
+        "$ref": "#/$defs/ClusterReach",
+        "x-ui": {
+          "control": "switcher"
+        }
+      },
+      "namespaces": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 100,
+        "default": [],
+        "x-ui": {
+          "control": "tags",
+          "help": "kube.cluster.help.named"
+        }
+      },
+      "secrets": {
+        "type": "boolean",
+        "x-ui": {
+          "control": "checkbox",
+          "help": "kube.cluster.help.secrets"
+        }
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "access",
+      "scope",
+      "secrets"
+    ],
+    "$defs": {
+      "ClusterKeeping": {
+        "type": "string",
+        "enum": [
+          "keep",
+          "new"
+        ]
+      },
+      "Secret": {
+        "type": "string",
+        "writeOnly": true
+      },
+      "ClusterWay": {
+        "type": "string",
+        "enum": [
+          "account",
+          "kubeconfig"
+        ]
+      },
+      "ClusterRights": {
+        "type": "string",
+        "enum": [
+          "view",
+          "work",
+          "full"
+        ]
+      },
+      "ClusterReach": {
+        "type": "string",
+        "enum": [
+          "all",
+          "named"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "ClusterEdited",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "server": {
+        "type": "string"
+      },
+      "authorityUntil": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "ownAccount": {
+        "type": "boolean"
+      },
+      "access": {
+        "type": "string"
+      },
+      "scope": {
+        "$ref": "#/$defs/ClusterReach"
+      },
+      "namespaces": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "secrets": {
+        "type": "boolean"
+      },
+      "state": {
+        "type": "string"
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notices": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "x-ui": {
+          "notice": true
+        }
+      },
+      "cleanupCommand": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "x-ui": {
+          "notice": true
+        }
+      },
+      "manifest": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "applyCommand": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "server",
+      "ownAccount",
+      "access",
+      "scope",
+      "namespaces",
+      "secrets",
+      "state",
+      "notices",
+      "cleanupCommand"
+    ],
+    "$defs": {
+      "ClusterReach": {
+        "type": "string",
+        "enum": [
+          "all",
+          "named"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "kube.cluster.edit.title",
+    "read": "kube.cluster.get",
+    "pages": [
+      {
+        "id": "cluster",
+        "fields": [
+          "name",
+          "server",
+          "authority",
+          "certificate",
+          "key",
+          "way",
+          "answer",
+          "kubeconfig",
+          "context"
+        ]
+      },
+      {
+        "id": "rights",
+        "fields": [
+          "access",
+          "scope",
+          "namespaces",
+          "secrets"
+        ],
+        "note_after": [
+          {
+            "text": "kube.cluster.note.pods",
+            "tone": "warning",
+            "show_if": {
+              "ne": [
+                "access",
+                "view"
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "fields": {
+      "answer": {
+        "show_if": {
+          "and": [
+            {
+              "eq": [
+                "key",
+                "new"
+              ]
+            },
+            {
+              "eq": [
+                "way",
+                "account"
+              ]
+            }
+          ]
+        },
+        "required_if": {
+          "and": [
+            {
+              "eq": [
+                "key",
+                "new"
+              ]
+            },
+            {
+              "eq": [
+                "way",
+                "account"
+              ]
+            }
+          ]
+        }
+      },
+      "certificate": {
+        "show_if": {
+          "eq": [
+            "authority",
+            "new"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "authority",
+            "new"
+          ]
+        }
+      },
+      "context": {
+        "show_if": {
+          "and": [
+            {
+              "eq": [
+                "key",
+                "new"
+              ]
+            },
+            {
+              "eq": [
+                "way",
+                "kubeconfig"
+              ]
+            }
+          ]
+        }
+      },
+      "kubeconfig": {
+        "show_if": {
+          "and": [
+            {
+              "eq": [
+                "key",
+                "new"
+              ]
+            },
+            {
+              "eq": [
+                "way",
+                "kubeconfig"
+              ]
+            }
+          ]
+        },
+        "required_if": {
+          "and": [
+            {
+              "eq": [
+                "key",
+                "new"
+              ]
+            },
+            {
+              "eq": [
+                "way",
+                "kubeconfig"
+              ]
+            }
+          ]
+        }
+      },
+      "namespaces": {
+        "show_if": {
+          "eq": [
+            "scope",
+            "named"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "scope",
+            "named"
+          ]
+        }
+      },
+      "server": {
+        "show_if": {
+          "or": [
+            {
+              "eq": [
+                "key",
+                "keep"
+              ]
+            },
+            {
+              "eq": [
+                "way",
+                "account"
+              ]
+            }
+          ]
+        },
+        "required_if": {
+          "or": [
+            {
+              "eq": [
+                "key",
+                "keep"
+              ]
+            },
+            {
+              "eq": [
+                "way",
+                "account"
+              ]
+            }
+          ]
+        }
+      },
+      "way": {
+        "show_if": {
+          "eq": [
+            "key",
+            "new"
+          ]
+        }
+      }
+    },
+    "submit": "kube.cluster.edit.submit",
+    "submit_icon": "save"
+  }
+}

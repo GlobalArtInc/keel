@@ -36,6 +36,16 @@
       "server": {
         "type": "string"
       },
+      "authorityUntil": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "ownAccount": {
+        "type": "boolean"
+      },
       "access": {
         "type": "string"
       },
@@ -65,6 +75,7 @@
       "id",
       "name",
       "server",
+      "ownAccount",
       "access",
       "scope",
       "namespaces",

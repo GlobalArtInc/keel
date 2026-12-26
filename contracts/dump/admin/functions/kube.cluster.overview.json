@@ -1,0 +1,446 @@
+{
+  "keel": 1,
+  "name": "kube.cluster.overview",
+  "module": "kube",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.cluster.read"
+  },
+  "key": "cluster",
+  "params": {
+    "title": "ClusterOverviewPick",
+    "type": "object",
+    "properties": {
+      "cluster": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "cluster"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "ClusterOverview",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "server": {
+        "type": "string"
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "state": {
+        "type": "string"
+      },
+      "error": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "seenAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "authorityUntil": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "account": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ClusterOverviewAccount"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "nodes": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ClusterOverviewNodes"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "workloads": {
+        "$ref": "#/$defs/ClusterOverviewWorkloads"
+      },
+      "pods": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ClusterOverviewPods"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "problems": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ClusterProblem"
+        }
+      },
+      "events": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ClusterOverviewEvent"
+        }
+      },
+      "metrics": {
+        "$ref": "#/$defs/ClusterOverviewMetrics"
+      },
+      "silent": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "denied": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ClusterOverviewPart"
+        }
+      },
+      "unread": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ClusterOverviewPart"
+        }
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "server",
+      "state",
+      "workloads",
+      "problems",
+      "events",
+      "metrics",
+      "denied",
+      "unread"
+    ],
+    "$defs": {
+      "ClusterOverviewAccount": {
+        "type": "object",
+        "properties": {
+          "own": {
+            "type": "boolean"
+          },
+          "access": {
+            "$ref": "#/$defs/ClusterRights"
+          },
+          "namespaces": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "secrets": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "own",
+          "access",
+          "secrets"
+        ]
+      },
+      "ClusterRights": {
+        "type": "string",
+        "enum": [
+          "view",
+          "work",
+          "full"
+        ]
+      },
+      "ClusterOverviewNodes": {
+        "type": "object",
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ClusterOverviewNode"
+            }
+          },
+          "ready": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "rows",
+          "ready",
+          "total"
+        ]
+      },
+      "ClusterOverviewNode": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "cpu": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "memory": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "pods": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "name",
+          "roles",
+          "ready"
+        ]
+      },
+      "ClusterOverviewWorkloads": {
+        "type": "object",
+        "properties": {
+          "ready": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "managed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ClusterOverviewManaged"
+            }
+          }
+        },
+        "required": [
+          "ready",
+          "total",
+          "managed"
+        ]
+      },
+      "ClusterOverviewManaged": {
+        "type": "object",
+        "properties": {
+          "by": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "by",
+          "count"
+        ]
+      },
+      "ClusterOverviewPods": {
+        "type": "object",
+        "properties": {
+          "running": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "capacity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        },
+        "required": [
+          "running"
+        ]
+      },
+      "ClusterProblem": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/$defs/ClusterProblemKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "reason",
+          "params"
+        ]
+      },
+      "ClusterProblemKind": {
+        "type": "string",
+        "enum": [
+          "workload",
+          "node",
+          "cluster"
+        ]
+      },
+      "ClusterOverviewEvent": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "warning": {
+            "type": "boolean"
+          },
+          "object": {
+            "$ref": "#/$defs/ClusterOverviewObject"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "required": [
+          "at",
+          "warning",
+          "object",
+          "reason",
+          "message",
+          "count"
+        ]
+      },
+      "ClusterOverviewObject": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ]
+      },
+      "ClusterOverviewMetrics": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "absent"
+        ]
+      },
+      "ClusterOverviewPart": {
+        "type": "string",
+        "enum": [
+          "nodes",
+          "metrics",
+          "pods",
+          "events"
+        ]
+      }
+    }
+  }
+}
