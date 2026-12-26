@@ -9,6 +9,7 @@ use keel_kube_client::{Client, Error, Kind as WorkloadKind, Object, owners};
 use sha2::{Digest as _, Sha256};
 
 use crate::api::Clusters;
+use crate::assigned;
 use crate::workload_actions::{self, AGAIN, ANSWER, READ_ONLY, closed};
 use crate::workload_diff::{self, Change};
 use crate::workload_page::{ERROR_GONE, LIMIT, Place, fault, label, opened, within};
@@ -24,11 +25,11 @@ const GET: &str = "kube.workload.yaml";
 const CHECK: &str = "kube.workload.yaml.check";
 const ERROR_KEPT: &str = "kube.workload.error.yaml_kept";
 const ERROR_LONG: &str = "kube.workload.error.yaml_long";
-const ERROR_LOSSY: &str = "kube.workload.error.yaml_lossy";
-const ERROR_OTHER: &str = "kube.workload.error.yaml_other";
+pub(crate) const ERROR_LOSSY: &str = "kube.workload.error.yaml_lossy";
+pub(crate) const ERROR_OTHER: &str = "kube.workload.error.yaml_other";
 const ERROR_UNCHECKED: &str = "kube.workload.error.yaml_unchecked";
 const ERROR_UNREAD: &str = "kube.workload.error.yaml_unread";
-const ERROR_UNREAD_AGAIN: &str = "kube.workload.error.yaml_unread_again";
+pub(crate) const ERROR_UNREAD_AGAIN: &str = "kube.workload.error.yaml_unread_again";
 const CHANGES_CAP: usize = 200;
 const PATHS_CAP: usize = 50;
 const MANAGERS_CAP: usize = 50;
@@ -52,6 +53,7 @@ const SAME: [(&str, &str); 5] = [
     ("/metadata/uid", "metadata.uid"),
 ];
 const COUNTED: [&str; 2] = ["generation", "resourceVersion"];
+const KEYED: [&str; 2] = ["data", "binaryData"];
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -78,7 +80,7 @@ struct WorkloadYamlCheck {
     rename = "WorkloadYaml",
     rename_all = "camelCase"
 )]
-struct Shown {
+pub(crate) struct Shown {
     text: String,
     version: String,
     managers: Vec<WriterView>,
@@ -105,7 +107,7 @@ struct WriterView {
     rename = "WorkloadYamlChecked",
     rename_all = "camelCase"
 )]
-struct Checked {
+pub(crate) struct Checked {
     unchanged: bool,
     before: String,
     after: String,
@@ -142,6 +144,30 @@ struct Replaced {
     max_unavailable: Option<String>,
     max_surge: Option<String>,
     partition: Option<i64>,
+}
+
+#[async_trait]
+pub(crate) trait Target: Send + Sync {
+    fn cluster(&self) -> &str;
+
+    async fn live(&self, client: &Client) -> Result<Object, Error>;
+
+    async fn holds(&self, db: &Db) -> Result<bool>;
+}
+
+#[async_trait]
+impl Target for Place {
+    fn cluster(&self) -> &str {
+        self.cluster.id.as_str()
+    }
+
+    async fn live(&self, client: &Client) -> Result<Object, Error> {
+        client.get(self.kind, &self.namespace, &self.name).await
+    }
+
+    async fn holds(&self, db: &Db) -> Result<bool> {
+        self.stands(db).await
+    }
 }
 
 pub(crate) struct Edit {
@@ -195,14 +221,15 @@ impl Draft {
                 annotations.insert(LAST_APPLIED.to_owned(), hidden.clone());
             }
         }
-        Object::new(value).map_err(|_| misplaced(ERROR_OTHER, "metadata"))
+        assigned::restore(live.value(), &mut value);
+        Object::of(live.kind(), value).map_err(|_| misplaced(ERROR_OTHER, "metadata"))
     }
 }
 
 pub(crate) struct Pen<'p> {
     pub client: &'p Client,
     pub db: &'p Db,
-    pub place: &'p Place,
+    pub place: &'p dyn Target,
     pub draft: &'p Draft,
     pub version: &'p str,
     pub dry: bool,
@@ -210,7 +237,7 @@ pub(crate) struct Pen<'p> {
 
 pub(crate) struct Answered {
     live: Object,
-    taken: Object,
+    taken: Value,
 }
 
 pub(crate) enum Miss {
@@ -224,27 +251,29 @@ impl Pen<'_> {
         let (mut live, mut sent) = (live, sent);
         let mut answer = self.once(&sent).await;
         if matches!(answer, Err(Error::Conflict { .. })) {
-            let place = self.place;
-            let asked = self.client.get(place.kind, &place.namespace, &place.name);
-            live = within(Instant::now() + LIMIT, asked)
+            live = within(Instant::now() + LIMIT, self.place.live(self.client))
                 .await
                 .map_err(Miss::Unread)?;
             sent = self
                 .draft
                 .over(&live, self.version)
                 .map_err(Miss::Refused)?;
-            if !place.stands(self.db).await.map_err(Miss::Refused)? {
+            if !self.place.holds(self.db).await.map_err(Miss::Refused)? {
                 let changed = KeelError::conflict(workload_actions::ERROR_CHANGED);
                 return Err(Miss::Refused(changed));
             }
             answer = self.once(&sent).await;
         }
         match answer {
-            Ok(taken) => Ok(Answered { live, taken }),
-            Err(error) => Err(match workload_refusal::refused(&error, &sent) {
-                Some(refusal) => Miss::Refused(refusal),
-                None => Miss::Cluster(error),
-            }),
+            Ok(taken) => {
+                let mut taken = taken.into_value();
+                assigned::leave_out(sent.value(), &mut taken);
+                Ok(Answered { live, taken })
+            }
+            Err(error) => {
+                let refusal = workload_refusal::refused(&error, &without_keys(sent));
+                Err(refusal.map_or(Miss::Cluster(error), Miss::Refused))
+            }
         }
     }
 
@@ -260,6 +289,17 @@ impl Pen<'_> {
             .await
             .unwrap_or(Err(Error::Timeout { sent: true }))
     }
+}
+
+fn without_keys(sent: Object) -> Object {
+    let kind = sent.kind().clone();
+    let mut value = sent.value().clone();
+    for part in KEYED {
+        if let Some(Value::Object(fields)) = value.get(part) {
+            value[part] = Value::Array(fields.values().cloned().collect());
+        }
+    }
+    Object::of(&kind, value).unwrap_or(sent)
 }
 
 impl Miss {
@@ -287,44 +327,46 @@ pub(crate) fn get() -> FunctionDef {
         .handler(|call: Call<WorkloadYamlPick>| async move {
             let place = Place::read(call.db(), &call.params().id).await?;
             place.readable().map_err(|key| closed(&place, key))?;
-            let texts = call.require::<dyn Texts>()?;
-            let lang = call.principal().lang.clone();
-            let unread = |key: &str| {
-                KeelError::unavailable(ERROR_UNREAD)
-                    .param("reason", words(texts.as_ref(), &lang, key))
-            };
-            let until = Instant::now() + LIMIT;
-            let clusters = call.require::<dyn Clusters>()?;
-            let client = opened(clusters.as_ref(), call.db(), &place.cluster.id, until)
-                .await?
-                .map_err(|key| unread(&key))?;
-            let live = within(until, client.get(place.kind, &place.namespace, &place.name))
-                .await
-                .map_err(|error| missed(&error, unread))?;
-            let version = fingerprint(&live);
-            let managers = owners(&live, "")
-                .into_iter()
-                .take(MANAGERS_CAP)
-                .map(|manager| WriterView {
-                    name: label(&manager.name),
-                    subresource: manager.subresource.as_deref().map(label),
-                    at: manager.at,
-                })
-                .collect();
-            let mut value = live.into_value();
-            let mut not_shown: Vec<String> =
-                KEPT.iter().map(|(_, path)| (*path).to_owned()).collect();
-            strip(&mut value);
-            if hide(&mut value) {
-                not_shown.push(LAST_APPLIED_SHOWN.to_owned());
-            }
-            Ok(Shown {
-                text: aside(move || written(&value)).await?,
-                version,
-                managers,
-                not_shown,
-            })
+            shown(&call, &place).await
         })
+}
+
+pub(crate) async fn shown<P>(call: &Call<P>, place: &dyn Target) -> Result<Shown> {
+    let texts = call.require::<dyn Texts>()?;
+    let lang = call.principal().lang.clone();
+    let unread = |key: &str| {
+        KeelError::unavailable(ERROR_UNREAD).param("reason", words(texts.as_ref(), &lang, key))
+    };
+    let until = Instant::now() + LIMIT;
+    let clusters = call.require::<dyn Clusters>()?;
+    let client = opened(clusters.as_ref(), call.db(), place.cluster(), until)
+        .await?
+        .map_err(|key| unread(&key))?;
+    let live = within(until, place.live(&client))
+        .await
+        .map_err(|error| missed(&error, unread))?;
+    let version = fingerprint(&live);
+    let managers = owners(&live, "")
+        .into_iter()
+        .take(MANAGERS_CAP)
+        .map(|manager| WriterView {
+            name: label(&manager.name),
+            subresource: manager.subresource.as_deref().map(label),
+            at: manager.at,
+        })
+        .collect();
+    let mut value = live.into_value();
+    let mut not_shown: Vec<String> = KEPT.iter().map(|(_, path)| (*path).to_owned()).collect();
+    strip(&mut value);
+    if hide(&mut value) {
+        not_shown.push(LAST_APPLIED_SHOWN.to_owned());
+    }
+    Ok(Shown {
+        text: aside(move || written(&value)).await?,
+        version,
+        managers,
+        not_shown,
+    })
 }
 
 pub(crate) fn check() -> FunctionDef {
@@ -345,53 +387,62 @@ pub(crate) fn check() -> FunctionDef {
                 version: params.version.clone(),
                 text: params.text.clone(),
             };
-            let draft = edit.read().await?;
-            let texts = call.require::<dyn Texts>()?;
-            let lang = call.principal().lang.clone();
-            let words = |key: &str| words(texts.as_ref(), &lang, key);
-            let unchecked =
-                |key: &str| KeelError::unavailable(ERROR_UNCHECKED).param("reason", words(key));
-            let until = Instant::now() + LIMIT;
-            let clusters = call.require::<dyn Clusters>()?;
-            let client = opened(clusters.as_ref(), call.db(), &place.cluster.id, until)
-                .await?
-                .map_err(|key| unchecked(&key))?;
-            let live = within(until, client.get(place.kind, &place.namespace, &place.name))
-                .await
-                .map_err(|error| missed(&error, unchecked))?;
-            let object = draft.over(&live, &edit.version)?;
-            if !place.stands(call.db()).await? {
-                return Err(KeelError::conflict(workload_actions::ERROR_CHANGED));
-            }
-            let pen = Pen {
-                client: &client,
-                db: call.db(),
-                place: &place,
-                draft: &draft,
-                version: &edit.version,
-                dry: true,
-            };
-            let answered = pen
-                .put(live, object)
-                .await
-                .map_err(|miss| miss.told(words, |error| missed(error, unchecked)))?;
-            let kind = place.kind;
-            let mut checked = aside(move || compared(kind, answered)).await?;
+            let (client, mut checked) = checked(&call, &place, &edit, Some(place.kind)).await?;
             if let Some(pods) = &mut checked.pods {
                 pods.count = wanted(&client, &place)
                     .await
                     .map(|wanted| (wanted - pods.partition.unwrap_or_default()).max(0));
             }
-            Ok(Checked {
-                unchanged: checked.total == 0,
-                before: checked.before,
-                after: checked.after,
-                changes: checked.changes,
-                changes_total: checked.total,
-                pods: checked.pods,
-                checked_at: call.require::<dyn Clock>()?.now(),
-            })
+            Ok(checked)
         })
+}
+
+pub(crate) async fn checked<P>(
+    call: &Call<P>,
+    place: &dyn Target,
+    edit: &Edit,
+    workload: Option<WorkloadKind>,
+) -> Result<(Client, Checked)> {
+    let draft = edit.read().await?;
+    let texts = call.require::<dyn Texts>()?;
+    let lang = call.principal().lang.clone();
+    let words = |key: &str| words(texts.as_ref(), &lang, key);
+    let unchecked = |key: &str| KeelError::unavailable(ERROR_UNCHECKED).param("reason", words(key));
+    let until = Instant::now() + LIMIT;
+    let clusters = call.require::<dyn Clusters>()?;
+    let client = opened(clusters.as_ref(), call.db(), place.cluster(), until)
+        .await?
+        .map_err(|key| unchecked(&key))?;
+    let live = within(until, place.live(&client))
+        .await
+        .map_err(|error| missed(&error, unchecked))?;
+    let object = draft.over(&live, &edit.version)?;
+    if !place.holds(call.db()).await? {
+        return Err(KeelError::conflict(workload_actions::ERROR_CHANGED));
+    }
+    let pen = Pen {
+        client: &client,
+        db: call.db(),
+        place,
+        draft: &draft,
+        version: &edit.version,
+        dry: true,
+    };
+    let answered = pen
+        .put(live, object)
+        .await
+        .map_err(|miss| miss.told(words, |error| missed(error, unchecked)))?;
+    let compared = aside(move || compared(workload, answered)).await?;
+    let checked = Checked {
+        unchanged: compared.total == 0,
+        before: compared.before,
+        after: compared.after,
+        changes: compared.changes,
+        changes_total: compared.total,
+        pods: compared.pods,
+        checked_at: call.require::<dyn Clock>()?.now(),
+    };
+    Ok((client, checked))
 }
 
 pub(crate) fn changed(live: &Object, sent: &Object) -> (Vec<String>, usize) {
@@ -412,9 +463,9 @@ struct Compared {
     pods: Option<Replaced>,
 }
 
-fn compared(kind: WorkloadKind, answered: Answered) -> Result<Compared> {
+fn compared(workload: Option<WorkloadKind>, answered: Answered) -> Result<Compared> {
     let Answered { live, taken } = answered;
-    let (mut before, mut after) = (live.value().clone(), taken.into_value());
+    let (mut before, mut after) = (live.value().clone(), taken);
     let same = before.pointer(LAST_APPLIED_AT) == after.pointer(LAST_APPLIED_AT);
     for value in [&mut before, &mut after] {
         strip(value);
@@ -428,7 +479,7 @@ fn compared(kind: WorkloadKind, answered: Answered) -> Result<Compared> {
         after: written(&after)?,
         changes: changes.found,
         total: changes.total,
-        pods: replaced(kind, &before, &after),
+        pods: workload.and_then(|kind| replaced(kind, &before, &after)),
     })
 }
 

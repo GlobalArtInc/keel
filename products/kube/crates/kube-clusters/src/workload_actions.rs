@@ -15,6 +15,7 @@ use keel_kube_client::status;
 use keel_kube_client::{Client, Error, Kind as WorkloadKind, Name, Outcome, Scope, Workload};
 
 use crate::api::Clusters;
+use crate::snapshots::Sheets;
 use crate::workload;
 use crate::workload_page::{
     self, Doubt, ERROR_GONE, LIMIT, Place, clean, label, opened, owned, within,
@@ -36,8 +37,9 @@ pub(crate) const AGAIN: Duration = Duration::from_secs(5);
 const PROGRESS: &str = "progress";
 const MANAGED: &str = "managed";
 const POD: &str = "pod";
+const POD_KIND: &str = "pod";
 const NUMBER: &str = "number";
-const ERROR_KIND: &str = "kube.workload.error.kind";
+pub(crate) const ERROR_KIND: &str = "kube.workload.error.kind";
 const ERROR_BUSY: &str = "kube.workload.error.busy";
 pub(crate) const ERROR_CHANGED: &str = "kube.workload.error.changed";
 const ERROR_MANAGED: &str = "kube.workload.error.managed";
@@ -211,18 +213,39 @@ struct Done {
     seen: bool,
 }
 
-#[derive(Default)]
-pub(crate) struct Lanes(Mutex<BTreeSet<String>>);
+pub(crate) struct Lanes {
+    taken: Mutex<BTreeSet<String>>,
+    pub sheets: Arc<Sheets>,
+}
 
-struct Lane {
+impl Lanes {
+    pub(crate) fn new(sheets: Arc<Sheets>) -> Self {
+        Self {
+            taken: Mutex::default(),
+            sheets,
+        }
+    }
+
+    fn forget_pods(&self, cluster: &str, error: Option<&KeelError>) {
+        if landed(error) {
+            self.sheets.forget(cluster, POD_KIND);
+        }
+    }
+}
+
+pub(crate) fn landed(error: Option<&KeelError>) -> bool {
+    error.is_none_or(|error| error.key() == ERROR_LOST)
+}
+
+pub(crate) struct Lane {
     lanes: Arc<Lanes>,
     id: String,
 }
 
 impl Lane {
-    fn take(lanes: &Arc<Lanes>, id: &str) -> Option<Self> {
+    pub(crate) fn take(lanes: &Arc<Lanes>, id: &str) -> Option<Self> {
         lanes
-            .0
+            .taken
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(id.to_owned())
@@ -236,7 +259,7 @@ impl Lane {
 impl Drop for Lane {
     fn drop(&mut self) {
         self.lanes
-            .0
+            .taken
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&self.id);
@@ -370,16 +393,7 @@ async fn perform<P>(
 ) -> Result<Done> {
     let desk = Desk {
         place: Place::read(call.db(), id).await?,
-        db: call.db().clone(),
-        clusters: call.require::<dyn Clusters>()?,
-        clock: call.require::<dyn Clock>()?,
-        caller: call.require::<dyn Caller>()?,
-        texts: call.require::<dyn Texts>()?,
-        sink: call.require::<dyn AuditSink>().ok(),
-        principal: call.principal().clone(),
-        visitor: call.client().cloned(),
-        request_id: call.request_id().to_owned(),
-        lanes,
+        actor: Actor::of(call, lanes)?,
         managed,
         act,
     };
@@ -389,10 +403,10 @@ async fn perform<P>(
         .map_err(|error| KeelError::internal("keel.error.internal").source(error))?
 }
 
-struct Desk {
-    place: Place,
-    db: Db,
-    clusters: Arc<dyn Clusters>,
+pub(crate) struct Actor {
+    pub db: Db,
+    pub clusters: Arc<dyn Clusters>,
+    pub lanes: Arc<Lanes>,
     clock: Arc<dyn Clock>,
     caller: Arc<dyn Caller>,
     texts: Arc<dyn Texts>,
@@ -400,7 +414,123 @@ struct Desk {
     principal: Principal,
     visitor: Option<Visitor>,
     request_id: String,
-    lanes: Arc<Lanes>,
+}
+
+impl Actor {
+    pub(crate) fn of<P>(call: &Call<P>, lanes: Arc<Lanes>) -> Result<Self> {
+        Ok(Self {
+            db: call.db().clone(),
+            clusters: call.require::<dyn Clusters>()?,
+            lanes,
+            clock: call.require::<dyn Clock>()?,
+            caller: call.require::<dyn Caller>()?,
+            texts: call.require::<dyn Texts>()?,
+            sink: call.require::<dyn AuditSink>().ok(),
+            principal: call.principal().clone(),
+            visitor: call.client().cloned(),
+            request_id: call.request_id().to_owned(),
+        })
+    }
+
+    pub(crate) fn may_write(&self, function: &str) -> Result<()> {
+        if self.principal.scope.admits_write() {
+            Ok(())
+        } else {
+            Err(KeelError::forbidden(READ_ONLY).param("function", function))
+        }
+    }
+
+    pub(crate) async fn announce(&self, function: &str, params: Value) {
+        let options = CallerOptions {
+            request_id: Some(self.request_id.clone()),
+            task: None,
+        };
+        let about = params.to_string();
+        let announced = self
+            .caller
+            .call(self.principal.clone(), function, params, options)
+            .await;
+        if let Err(error) = announced {
+            tracing::warn!(function, about, error = %error, "a change in a cluster was not announced");
+        }
+    }
+
+    pub(crate) fn tell(
+        &self,
+        function: &str,
+        subject: &str,
+        params: Map<String, Value>,
+        error: Option<&KeelError>,
+        started: Instant,
+    ) {
+        let params = Value::Object(params);
+        let Some(sink) = &self.sink else {
+            tracing::warn!(
+                function,
+                about = %params,
+                "something in a cluster was acted on and there is no audit to name it"
+            );
+            return;
+        };
+        sink.record(AuditEvent {
+            request_id: self.request_id.clone(),
+            function: function.to_owned(),
+            module: crate::MODULE.id.to_owned(),
+            mode: Mode::Write,
+            principal: self.principal.clone(),
+            client: self.visitor.clone(),
+            subject: Some(subject.to_owned()),
+            params,
+            result: None,
+            outcome: match error {
+                None => AuditOutcome::Committed,
+                Some(error) => AuditOutcome::Failed {
+                    error: error.to_call_error(),
+                },
+            },
+            at: self.clock.now(),
+            elapsed: started.elapsed(),
+        });
+    }
+
+    pub(crate) fn unread(&self, error: &Error) -> KeelError {
+        match error.cause() {
+            Error::NotFound { .. } => KeelError::not_found(ERROR_GONE),
+            _ => self.unsent(&workload_page::fault(error)),
+        }
+    }
+
+    pub(crate) fn unsent(&self, key: &str) -> KeelError {
+        KeelError::unavailable(ERROR_NOT_SENT).param("reason", self.words(key))
+    }
+
+    pub(crate) fn failed(&self, error: &Error, gone: &str) -> KeelError {
+        match (error.outcome(), error.cause()) {
+            (Outcome::Lost, _) => KeelError::conflict(ERROR_LOST),
+            (Outcome::NotSent, _) => self.unread(error),
+            (Outcome::Refused, Error::NotFound { .. }) => KeelError::not_found(gone),
+            (Outcome::Refused, Error::Conflict { text } | Error::Invalid { text, .. }) => {
+                KeelError::conflict(ERROR_REFUSED).param("reason", clean(text))
+            }
+            (Outcome::Refused, _) => KeelError::conflict(ERROR_REFUSED)
+                .param("reason", self.words(&workload_page::fault(error))),
+        }
+    }
+
+    pub(crate) fn words(&self, key: &str) -> String {
+        self.said(key, &json!({}))
+    }
+
+    pub(crate) fn said(&self, key: &str, params: &Value) -> String {
+        self.texts
+            .text(&self.principal.lang, key, params)
+            .unwrap_or_else(|| key.to_owned())
+    }
+}
+
+struct Desk {
+    place: Place,
+    actor: Actor,
     managed: bool,
     act: Act,
 }
@@ -409,36 +539,23 @@ impl Desk {
     async fn run(self, id: Id) -> Result<Done> {
         let started = Instant::now();
         let mut told = self.act.told();
-        if !self.principal.scope.admits_write() {
-            let refused = KeelError::forbidden(READ_ONLY).param("function", self.act.function());
+        if let Err(refused) = self.actor.may_write(self.act.function()) {
             self.tell(told, Some(&refused), started);
             return Err(refused);
         }
-        let Some(_lane) = Lane::take(&self.lanes, &self.place.row.id) else {
+        let Some(_lane) = Lane::take(&self.actor.lanes, &self.place.row.id) else {
             let busy = KeelError::conflict(ERROR_BUSY);
             self.tell(told, Some(&busy), started);
             return Err(busy);
         };
         let ended = self.attempt(&mut told).await;
-        self.tell(told, ended.as_ref().err(), started);
+        let error = ended.as_ref().err();
+        self.tell(told, error, started);
+        let cluster = &self.place.cluster.id;
+        self.actor.lanes.forget_pods(cluster, error);
         let client = ended?;
         let done = self.settle(&client).await;
-        let options = CallerOptions {
-            request_id: Some(self.request_id.clone()),
-            task: None,
-        };
-        let announced = self
-            .caller
-            .call(
-                self.principal.clone(),
-                CHANGED,
-                json!({ "id": id }),
-                options,
-            )
-            .await;
-        if let Err(error) = announced {
-            tracing::warn!(workload = self.place.row.id, error = %error, "the change of a workload was not announced");
-        }
+        self.actor.announce(CHANGED, json!({ "id": id })).await;
         Ok(done)
     }
 
@@ -453,15 +570,16 @@ impl Desk {
             _ => None,
         };
         let until = Instant::now() + LIMIT;
-        let client = opened(self.clusters.as_ref(), &self.db, &place.cluster.id, until)
+        let (db, clusters) = (&self.actor.db, self.actor.clusters.as_ref());
+        let client = opened(clusters, db, &place.cluster.id, until)
             .await?
-            .map_err(|key| self.unsent(&key))?;
+            .map_err(|key| self.actor.unsent(&key))?;
         let live = within(
             until,
             client.workload(place.kind, &place.namespace, &place.name),
         )
         .await
-        .map_err(|error| self.unread(&error))?;
+        .map_err(|error| self.actor.unread(&error))?;
         if self.act.rewrites_the_source()
             && let Some(owner) = self.owner(&client, &live, &reading, until).await?
         {
@@ -478,7 +596,7 @@ impl Desk {
             return Ok(client);
         }
         self.aim(&client, &live, until, told).await?;
-        if !place.stands(&self.db).await? {
+        if !place.stands(&self.actor.db).await? {
             return Err(KeelError::conflict(ERROR_CHANGED));
         }
         match timeout(ANSWER, self.act.send(&client, place))
@@ -501,17 +619,17 @@ impl Desk {
         let place = &self.place;
         let live = within(until, client.get(place.kind, &place.namespace, &place.name))
             .await
-            .map_err(|error| self.unread(&error))?;
+            .map_err(|error| self.actor.unread(&error))?;
         let sent = draft.over(&live, &edit.version)?;
         let (paths, total) = workload_yaml::changed(&live, &sent);
         told.insert("fields".to_owned(), json!(paths));
         told.insert("fieldsTotal".to_owned(), json!(total));
-        if !place.stands(&self.db).await? {
+        if !place.stands(&self.actor.db).await? {
             return Err(KeelError::conflict(ERROR_CHANGED));
         }
         let pen = Pen {
             client,
-            db: &self.db,
+            db: &self.actor.db,
             place,
             draft,
             version: &edit.version,
@@ -520,7 +638,7 @@ impl Desk {
         pen.put(live, sent)
             .await
             .map(drop)
-            .map_err(|miss| miss.told(|key| self.words(key), |error| self.failed(error)))
+            .map_err(|miss| miss.told(|key| self.actor.words(key), |error| self.failed(error)))
     }
 
     async fn owner(
@@ -532,7 +650,7 @@ impl Desk {
     ) -> Result<Option<Owner>> {
         match owned(client, live, reading, until).await {
             Ok(owner) => Ok(owner),
-            Err(Doubt::Unread(error)) => Err(self.unread(&error)),
+            Err(Doubt::Unread(error)) => Err(self.actor.unread(&error)),
             Err(Doubt::Partial) => Err(KeelError::conflict(ERROR_SOURCE)),
         }
     }
@@ -557,7 +675,7 @@ impl Desk {
                     client.pods(place.kind, &place.namespace, &place.name),
                 )
                 .await
-                .map_err(|error| self.unread(&error))?;
+                .map_err(|error| self.actor.unread(&error))?;
                 let found = pods
                     .iter()
                     .find(|found| {
@@ -576,7 +694,7 @@ impl Desk {
                     client.history(place.kind, &place.namespace, &place.name),
                 )
                 .await
-                .map_err(|error| self.unread(&error))?;
+                .map_err(|error| self.actor.unread(&error))?;
                 if let Some(current) = versions.iter().find(|version| version.current) {
                     told.insert("from".to_owned(), json!(current.number));
                 }
@@ -595,70 +713,19 @@ impl Desk {
         }
     }
 
-    fn unread(&self, error: &Error) -> KeelError {
-        match error.cause() {
-            Error::NotFound { .. } => KeelError::not_found(ERROR_GONE),
-            _ => self.unsent(&workload_page::fault(error)),
-        }
-    }
-
-    fn unsent(&self, key: &str) -> KeelError {
-        KeelError::unavailable(ERROR_NOT_SENT).param("reason", self.words(key))
-    }
-
     fn failed(&self, error: &Error) -> KeelError {
-        match (error.outcome(), error.cause()) {
-            (Outcome::Lost, _) => KeelError::conflict(ERROR_LOST),
-            (Outcome::NotSent, _) => self.unread(error),
-            (Outcome::Refused, Error::NotFound { .. }) => KeelError::not_found(match self.act {
-                Act::DeletePod { .. } => ERROR_POD,
-                Act::Restart | Act::Scale(_) | Act::Rollback(_) | Act::Yaml(_) => ERROR_GONE,
-            }),
-            (Outcome::Refused, Error::Conflict { text } | Error::Invalid { text, .. }) => {
-                KeelError::conflict(ERROR_REFUSED).param("reason", clean(text))
-            }
-            (Outcome::Refused, _) => KeelError::conflict(ERROR_REFUSED)
-                .param("reason", self.words(&workload_page::fault(error))),
-        }
-    }
-
-    fn words(&self, key: &str) -> String {
-        self.texts
-            .text(&self.principal.lang, key, &json!({}))
-            .unwrap_or_else(|| key.to_owned())
+        let gone = match self.act {
+            Act::DeletePod { .. } => ERROR_POD,
+            Act::Restart | Act::Scale(_) | Act::Rollback(_) | Act::Yaml(_) => ERROR_GONE,
+        };
+        self.actor.failed(error, gone)
     }
 
     fn tell(&self, told: Map<String, Value>, error: Option<&KeelError>, started: Instant) {
         let mut params = self.place.named();
         params.extend(told);
-        let params = Value::Object(params);
-        let Some(sink) = &self.sink else {
-            tracing::warn!(
-                function = self.act.function(),
-                workload = %params,
-                "a workload was acted on and there is no audit to name it"
-            );
-            return;
-        };
-        sink.record(AuditEvent {
-            request_id: self.request_id.clone(),
-            function: self.act.function().to_owned(),
-            module: crate::MODULE.id.to_owned(),
-            mode: Mode::Write,
-            principal: self.principal.clone(),
-            client: self.visitor.clone(),
-            subject: Some(self.place.row.id.clone()),
-            params,
-            result: None,
-            outcome: match error {
-                None => AuditOutcome::Committed,
-                Some(error) => AuditOutcome::Failed {
-                    error: error.to_call_error(),
-                },
-            },
-            at: self.clock.now(),
-            elapsed: started.elapsed(),
-        });
+        let (function, subject) = (self.act.function(), &self.place.row.id);
+        self.actor.tell(function, subject, params, error, started);
     }
 
     async fn settle(&self, client: &Client) -> Done {
@@ -679,7 +746,7 @@ impl Desk {
         let stored = workload::Entity::update_many()
             .set(change)
             .filter(workload::Column::Id.eq(place.row.id.as_str()))
-            .exec(&self.db)
+            .exec(&self.actor.db)
             .await;
         if let Err(error) = stored {
             tracing::error!(workload = place.row.id, error = %error, "the state of a workload was not stored after an action");
@@ -688,7 +755,7 @@ impl Desk {
     }
 
     fn fresh(&self, live: &Workload) -> (workload::ActiveModel, Done) {
-        let now = self.clock.now();
+        let now = self.actor.clock.now();
         let status = status::of(live, &[], now).key();
         let images: Vec<String> = live.images.iter().map(|image| clean(image)).collect();
         let change = workload::ActiveModel {
@@ -721,7 +788,7 @@ impl Desk {
         let change = workload::ActiveModel {
             wanted: Set(wanted),
             status: Set(PROGRESS.to_owned()),
-            changed_at: Set(Some(self.clock.now())),
+            changed_at: Set(Some(self.actor.clock.now())),
             ..workload::ActiveModel::default()
         };
         let done = Done {
@@ -736,14 +803,46 @@ impl Desk {
 }
 
 pub(crate) fn closed(place: &Place, key: &str) -> KeelError {
-    KeelError::forbidden(key)
-        .param("cluster", place.cluster.name.as_str())
-        .param("namespace", place.namespace.as_str())
+    barred(&place.cluster.name, place.namespace.as_str(), key)
 }
 
-fn manager(tool: Tool) -> &'static str {
+pub(crate) fn barred(cluster: &str, namespace: &str, key: &str) -> KeelError {
+    KeelError::forbidden(key)
+        .param("cluster", cluster)
+        .param("namespace", namespace)
+}
+
+pub(crate) fn manager(tool: Tool) -> &'static str {
     match tool {
         Tool::FluxKustomization | Tool::FluxRelease => "Flux",
         Tool::ArgoApplication => "Argo CD",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cluster;
+    use crate::snapshots::{Key, Sheet};
+
+    #[tokio::test(crate = "keel::sdk::tokio")]
+    async fn the_pods_are_read_again_after_an_action_that_may_have_reached_the_cluster() {
+        let sheets = Arc::new(Sheets::default());
+        let lanes = Lanes::new(Arc::clone(&sheets));
+        let row = cluster::sample("work");
+        let key = || Key::new(&row, "kube.pod.list", [(POD_KIND, &Scope::All)].into_iter());
+        for (error, is_kept) in [
+            (None, false),
+            (Some(ERROR_LOST), false),
+            (Some(ERROR_REFUSED), true),
+        ] {
+            let read = sheets.read(key(), async {
+                Ok(Sheet::new(Vec::new(), false, Vec::new()))
+            });
+            assert!(read.await.is_ok());
+            let refusal = error.map(KeelError::conflict);
+            lanes.forget_pods(&row.id, refusal.as_ref());
+            assert_eq!(sheets.fresh(&key()).is_some(), is_kept, "{error:?}");
+        }
     }
 }
