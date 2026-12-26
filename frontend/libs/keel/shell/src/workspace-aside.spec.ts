@@ -97,7 +97,16 @@ const TABBED: BootMenuGroup[] = [
         func: 'dns.zone.list',
         children: [
           { path: 'zones/list', label: 'demo.zones', func: 'dns.zone.list' },
-          { path: 'zones/other', label: 'demo.other', func: 'demo.other.get' },
+          { path: 'zones/stats', label: 'demo.stats', func: 'demo.zone.stats' },
+        ],
+      },
+      {
+        path: 'other',
+        label: 'demo.other',
+        func: 'demo.other.get',
+        children: [
+          { path: 'other/one', label: 'demo.other', func: 'demo.other.get' },
+          { path: 'other/plain', label: 'demo.plain', func: 'demo.plain.get' },
         ],
       },
     ],
@@ -543,6 +552,7 @@ describe('a panel beside a list', () => {
     configure({ id: '$id' }, TABBED, IN_LAYOUT);
     TestBed.configureTestingModule({ providers: [provideHttpClient(), provideNoopAnimations()] });
     await load();
+    TestBed.inject(Router).setUpLocationChangeListener();
     await go(ZONES);
     const inert = (selector: string): boolean => element(selector).closest('[inert]') !== null;
     expect(inert('.section-tabs')).toBe(false);
@@ -554,8 +564,28 @@ describe('a panel beside a list', () => {
     expect(inert('phx-sidebar')).toBe(false);
 
     await press('.layer .close');
+    expect(find('.layer')).toBeNull();
     expect(inert('.section-tabs')).toBe(false);
     expect(inert('keel-product-shown')).toBe(false);
+
+    await open(ONE);
+    await type('draft');
+    await go('/f/demo.other.get?id=else');
+    expect(shown()).toBe('else');
+    expect(inert('.section-tabs')).toBe(false);
+    expect(inert('keel-product-shown')).toBe(false);
+
+    const list = TestBed.inject(PhxTabsService)
+      .tabs()
+      .find((tab) => tab.id === '/zones');
+    if (list === undefined) {
+      throw new Error('the list has no tab');
+    }
+    void TestBed.inject(KeelWorkspace).activate(list);
+    await settle();
+    expect(element<HTMLInputElement>('.layer input').value).toBe('draft');
+    expect(inert('.section-tabs')).toBe(true);
+    expect(inert('keel-product-shown')).toBe(true);
   });
 
   it('keeps row and text on Stay after another row, Back and the menu', async () => {
