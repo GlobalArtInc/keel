@@ -45,7 +45,12 @@ import type { BrandView } from './sidebar';
         </span>
       </phx-brand-logo>
     }
-    <phx-sidebar-search [(query)]="query" [(expanded)]="expanded" (keydown)="fromField($event)" />
+    <phx-sidebar-search
+      [compact]="true"
+      [(query)]="query"
+      [(expanded)]="expanded"
+      (keydown)="fromField($event)"
+    />
     @if (state.mobile()) {
       <button
         phxIconButton

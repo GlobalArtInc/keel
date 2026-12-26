@@ -5,7 +5,7 @@ export const DNS_ID = 'dns';
 
 export const DNS_BRAND = 'KeelDNS';
 
-export const DNS_ICON = 'globe';
+export const DNS_ICON = 'network';
 
 export const DNS_VIEWS: readonly KeelView[] = [];
 

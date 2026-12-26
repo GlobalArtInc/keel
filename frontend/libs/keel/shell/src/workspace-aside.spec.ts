@@ -578,14 +578,7 @@ describe('a panel beside a list', () => {
     await load();
     TestBed.inject(Router).setUpLocationChangeListener();
     await go(ZONES);
-    const around = [
-      'phx-sidebar',
-      'phx-tab-bar',
-      'keel-rail',
-      'phx-banner',
-      '.section-tabs',
-      'keel-product-shown',
-    ];
+    const around = ['phx-sidebar', 'phx-tab-bar', 'keel-rail', 'phx-banner', 'keel-product-shown'];
     const outOfReach = (): string[] =>
       around.filter((selector) => element(selector).closest('[inert]') !== null);
     const covered = (): boolean => element('phx-layout').classList.contains('covered');

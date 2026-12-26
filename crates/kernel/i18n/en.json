@@ -477,7 +477,7 @@
       "install": "Installation",
       "principals": "Users",
       "server_log": "Server log",
-      "settings": "Settings",
+      "settings": "General",
       "users": "Users"
     },
     "name": "Name",
@@ -714,7 +714,6 @@
       },
       "logout": "Log out",
       "menu": {
-        "all": "All sections",
         "found": "Search results",
         "narrow_all": "All, system too",
         "narrow_chosen": "{count} chosen",

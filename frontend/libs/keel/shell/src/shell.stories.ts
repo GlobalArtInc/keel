@@ -22,7 +22,7 @@ import { of } from 'rxjs';
 import { expect, screen, userEvent, waitFor, within } from 'storybook/test';
 import en from '../../../../../crates/kernel/i18n/en.json';
 import { KeelHomeComponent } from './home/home.component';
-import { KeelLayoutComponent } from './layout/layout.component';
+import { KeelLayoutComponent, SIDEBAR_STORAGE_KEY } from './layout/layout.component';
 import { KeelLoginComponent } from './login/login.component';
 import { KeelSetupComponent } from './login/setup.component';
 import { screenRoutes } from './routes';
@@ -292,9 +292,22 @@ function brandTextOf(root: HTMLElement): string | null {
 }
 
 function groupsOf(root: HTMLElement): string[] {
-  return [...root.querySelectorAll<HTMLElement>('phx-sidebar-group.group')].map(
-    (group) => group.dataset['group'] ?? '',
+  const groups = [...root.querySelectorAll<HTMLElement>('phx-sidebar-group.group')];
+  return [...new Set(groups.map((group) => group.dataset['group'] ?? ''))];
+}
+
+function areasShown(root: HTMLElement): string[] {
+  return [...root.querySelectorAll<HTMLElement>('keel-areas a[data-area]')].map(
+    (area) => area.dataset['area'] ?? '',
   );
+}
+
+function found(root: HTMLElement, selector: string): HTMLElement {
+  const element = root.querySelector<HTMLElement>(selector);
+  if (element === null) {
+    throw new Error(`nothing at ${selector}`);
+  }
+  return element;
 }
 
 function captionsOf(root: HTMLElement): number {
@@ -333,9 +346,10 @@ export const NoProduct: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await canvas.findByRole('tree', { name: 'Accounts' });
-    await expect(brandTextOf(canvasElement)).toBe('Keel');
-    await expect(canvasElement.querySelector('phx-brand-logo img')).toBeNull();
-    await expect(groupsOf(canvasElement)).toEqual(['monitor', 'system']);
+    await expect(areasShown(canvasElement)).toEqual(['monitor', 'system']);
+    await expect(canvasElement.querySelector('keel-areas .glyph')).not.toBeNull();
+    await expect(canvasElement.querySelector('phx-brand-logo')).toBeNull();
+    await expect(groupsOf(canvasElement)).toEqual(['system']);
     await expect(captionsOf(canvasElement)).toBe(0);
     await expect(canvas.getByRole('heading', { name: 'Accounts' })).toBeInTheDocument();
   },
@@ -346,13 +360,35 @@ export const OneProduct: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await canvas.findByText('Renew the certificates');
-    await expect(brandTextOf(canvasElement)).toBe('Keel Demo');
-    await expect(canvasElement.querySelector('phx-brand-logo .sign')).not.toBeNull();
-    await expect(canvasElement.querySelector('phx-brand-logo img')).toBeNull();
-    await expect(groupsOf(canvasElement)).toEqual(['main', 'monitor', 'system']);
+    await expect(areasShown(canvasElement)).toEqual(['demo', 'monitor', 'system']);
+    await expect(groupsOf(canvasElement)).toEqual(['demo']);
     await expect(captionsOf(canvasElement)).toBe(0);
     await expect(canvas.getByRole('link', { name: /Notes/ })).toBeInTheDocument();
     await expect(canvas.getByRole('heading', { name: 'Notes' })).toBeInTheDocument();
+  },
+};
+
+export const ClientWithOneArea: Story = {
+  name: 'Client with one area',
+  decorators: [
+    withKeel({
+      level: 'user',
+      boot: demoOnly(keelDump('user').boot),
+      calls: CALLS,
+      routes: routesTo('note.list'),
+    }),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByText('Renew the certificates');
+    await expect(canvasElement.querySelector('keel-areas')).toBeNull();
+    await expect(brandTextOf(canvasElement)).toBe('Keel Demo');
+    await expect(canvasElement.querySelector('phx-brand-logo .sign')).not.toBeNull();
+    await expect(canvasElement.querySelector('phx-brand-logo img')).toBeNull();
+    await expect(groupsOf(canvasElement)).toEqual(['demo']);
+    await expect(
+      canvasElement.querySelectorAll('phx-sidebar-group.group.divided').length,
+    ).toBeGreaterThan(0);
   },
 };
 
@@ -391,12 +427,12 @@ export const TwoProducts: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await canvas.findByRole('tree', { name: 'Accounts' });
-    await expect(brandTextOf(canvasElement)).toBe('KeelPanel');
-    await expect(canvasElement.querySelector('phx-brand-logo img')).toBeNull();
-    await expect(groupsOf(canvasElement)).toEqual(['main', 'system']);
+    await expect(areasShown(canvasElement)).toEqual(['dns', 'hosting', 'account']);
+    await expect(groupsOf(canvasElement)).toEqual(['account']);
     await expect(captionsOf(canvasElement)).toBe(0);
+    await userEvent.click(found(canvasElement, 'keel-areas a[data-area="dns"]'));
+    await waitFor(() => expect(groupsOf(canvasElement)).toEqual(['dns']));
     await expect(canvas.getByRole('link', { name: /Zones/ })).toBeInTheDocument();
-    await expect(canvas.getByRole('link', { name: /Sites/ })).toBeInTheDocument();
   },
 };
 
@@ -415,16 +451,37 @@ export const CompactHeader: Story = {
     const header = canvasElement.querySelector<HTMLElement>('phx-sidebar .panel > .header');
     await expect(header?.offsetHeight).toBe(HEADER_HEIGHT);
     const controls = canvasElement.querySelectorAll<HTMLElement>(
-      'phx-sidebar .actions phx-sidebar-search, phx-sidebar .actions button.pin',
+      'keel-menu-head phx-sidebar-search, phx-sidebar .actions button.pin',
     );
     await expect([...controls].map((control) => control.offsetHeight)).toEqual([
       CONTROL_SIZE,
       CONTROL_SIZE,
     ]);
-    await expect(canvasElement.querySelector('phx-brand-logo .brand')).toHaveAttribute(
-      'title',
-      'KeelPanel',
-    );
+    await expect(found(canvasElement, 'keel-menu-head h2')).toHaveTextContent('Account');
+  },
+};
+
+export const CollapsedMenu: Story = {
+  name: 'Collapsed menu',
+  decorators: [withKeel({ boot: KEEL_BOOT.one, calls: CALLS, routes: routesTo('note.list') })],
+  loaders: [
+    () => {
+      localStorage.setItem(SIDEBAR_STORAGE_KEY, 'true');
+      return Promise.resolve({});
+    },
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByText('Renew the certificates');
+    const side = found(canvasElement, '.side');
+    const menu = found(canvasElement, 'phx-sidebar');
+    await waitFor(() => expect(menu).toHaveClass('compact'));
+    await expect(areasShown(canvasElement)).toEqual(['demo', 'monitor', 'system']);
+    await userEvent.hover(side);
+    await waitFor(() => expect(menu).toHaveClass('floating'));
+    await userEvent.unhover(side);
+    await waitFor(() => expect(menu).toHaveClass('compact'));
+    localStorage.removeItem(SIDEBAR_STORAGE_KEY);
   },
 };
 
@@ -443,7 +500,7 @@ export const ActingAs: Story = {
     await expect(
       canvas.getByRole('button', { name: 'Return to your own session' }),
     ).toBeInTheDocument();
-    await expect(groupsOf(canvasElement)).toEqual(['main', 'monitor', 'system']);
+    await expect(groupsOf(canvasElement)).toEqual(['demo']);
     await expect(captionsOf(canvasElement)).toBe(0);
   },
 };
@@ -735,8 +792,11 @@ export const Workspace: Story = {
     await expect(
       canvasElement.querySelectorAll('phx-tab-bar .cluster_joined [role="tab"]'),
     ).toHaveLength(2);
-    await userEvent.click(menuItem(canvasElement, 'keel.principal.list'));
+    await userEvent.click(found(canvasElement, 'keel-areas a[data-area="system"]'));
     await waitFor(() => expect(openPages(canvasElement)).toHaveLength(4));
+    await userEvent.click(found(canvasElement, 'keel-areas a[data-area="demo"]'));
+    await waitFor(() => expect(groupsOf(canvasElement)).toEqual(['demo']));
+    await expect(openPages(canvasElement)).toHaveLength(4);
     const another = menuItem(canvasElement, 'note.list').querySelector<HTMLElement>(
       'button.action',
     );
@@ -750,17 +810,8 @@ export const Workspace: Story = {
   },
 };
 
-function sectionTab(root: HTMLElement, label: string): HTMLElement {
-  const tab = [
-    ...root.querySelectorAll<HTMLElement>('phx-tab-group.section-tabs [role="tab"]'),
-  ].find((item) => item.querySelector('.tab__label')?.textContent?.trim() === label);
-  if (tab === undefined) {
-    throw new Error(`no section tab ${label}`);
-  }
-  return tab;
-}
-
-export const Sections: Story = {
+export const AreaBranches: Story = {
+  name: 'Branches of an area',
   decorators: [
     withKeel({
       boot: KEEL_BOOT.one,
@@ -769,21 +820,25 @@ export const Sections: Story = {
     }),
   ],
   play: async ({ canvasElement }) => {
-    await waitFor(() =>
-      expect(sectionTab(canvasElement, 'Users').getAttribute('aria-selected')).toBe('true'),
-    );
-    await expect(menuItem(canvasElement, 'keel.principal.list').classList.contains('active')).toBe(
-      true,
-    );
-    await userEvent.click(sectionTab(canvasElement, 'Accounts'));
-    await waitFor(() =>
-      expect(sectionTab(canvasElement, 'Accounts').getAttribute('aria-selected')).toBe('true'),
-    );
-    await expect(sectionTab(canvasElement, 'Users').getAttribute('aria-selected')).toBe('false');
+    const link = (func: string): HTMLElement => found(menuItem(canvasElement, func), 'a');
+    await waitFor(() => expect(link('keel.principal.list')).toHaveClass('item_active'));
+    await expect(
+      found(canvasElement, 'phx-sidebar-item[data-branch="access/users"] > .row > button.item'),
+    ).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(link('keel.account.list'));
+    await waitFor(() => expect(link('keel.account.list')).toHaveClass('item_active'));
+    await expect(link('keel.principal.list')).not.toHaveClass('item_active');
   },
 };
 
-export const SectionsNarrow: Story = {
+export const PhoneColumns: Story = {
+  name: 'Two columns on a phone',
+  globals: { viewport: { value: 'phone' } },
+  parameters: {
+    viewport: {
+      options: { phone: { name: 'Phone', styles: { width: '390px', height: '844px' } } },
+    },
+  },
   decorators: [
     withKeel({
       boot: KEEL_BOOT.one,
@@ -791,21 +846,15 @@ export const SectionsNarrow: Story = {
       routes: routesTo('keel.principal.list'),
     }),
   ],
-  render: () => ({ template: '<div style="width: 320px"><keel-layout /></div>' }),
   play: async ({ canvasElement }) => {
+    await waitFor(() => expect(groupsOf(canvasElement)).toEqual(['system']));
+    const strip = found(canvasElement, 'keel-areas');
+    const panel = found(canvasElement, 'phx-sidebar .panel');
     await waitFor(() =>
-      expect(sectionTab(canvasElement, 'Users').getAttribute('aria-selected')).toBe('true'),
+      expect(Math.round(panel.getBoundingClientRect().left)).toBe(
+        Math.round(strip.getBoundingClientRect().right),
+      ),
     );
-    const strip = canvasElement.querySelector<HTMLElement>(
-      'phx-tab-group.section-tabs [role="tablist"]',
-    );
-    if (strip === null) {
-      throw new Error('no section tab strip');
-    }
-    for (const label of strip.querySelectorAll<HTMLElement>('.tab__label')) {
-      await expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
-    }
-    await expect(strip.scrollWidth).toBeGreaterThan(strip.clientWidth);
     await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
   },
 };

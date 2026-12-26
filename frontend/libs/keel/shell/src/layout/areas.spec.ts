@@ -4,6 +4,7 @@ import {
   ACCOUNT_KEY,
   SERVER_AREA,
   SETTINGS_AREA,
+  areaHolding,
   areaItems,
   areaOfFunc,
   areaOfTrail,
@@ -164,6 +165,11 @@ describe('which area is open', () => {
   it('else the one whose function names start most alike', () => {
     expect(areaOfTrail(areas, ['hosting.site.edit'])?.id).toBe('hosting');
     expect(areaOfTrail(areas, ['hosting.service.log'])?.id).toBe(SERVER_AREA);
+  });
+
+  it('counts a tab to an area only by a function that the area has', () => {
+    expect(areaHolding(areas, ['hosting.site.edit'])).toBeNull();
+    expect(areaHolding(areas, ['hosting.site.edit', 'dns.zone.list'])?.id).toBe('dns/zones');
   });
 
   it('none for an unknown name or an empty trail', () => {

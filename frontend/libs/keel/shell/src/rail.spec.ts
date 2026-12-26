@@ -273,7 +273,7 @@ describe('the rail and the user menu', () => {
     expect(element.querySelector('phx-sidebar nav.menu')?.getAttribute('aria-label')).toBe(
       'System (ru)',
     );
-    expect(element.querySelector('phx-brand-logo .brand')?.textContent?.trim()).toBe('Keel (ru)');
+    expect(element.querySelector('a[data-area="system"] .label')?.textContent).toBe('System (ru)');
   });
 
   it('a refused preference is shown as a toast and the catalogue stays', async () => {

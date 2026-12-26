@@ -161,12 +161,20 @@ function closestArea(areas: readonly MenuArea[], func: string): MenuArea | null 
   return closest;
 }
 
-export function areaOfTrail(areas: readonly MenuArea[], trail: readonly string[]): MenuArea | null {
+export function areaHolding(areas: readonly MenuArea[], trail: readonly string[]): MenuArea | null {
   for (const func of trail) {
     const area = areaOfFunc(areas, func);
     if (area !== null) {
       return area;
     }
+  }
+  return null;
+}
+
+export function areaOfTrail(areas: readonly MenuArea[], trail: readonly string[]): MenuArea | null {
+  const holding = areaHolding(areas, trail);
+  if (holding !== null) {
+    return holding;
   }
   const [active] = trail;
   return active === undefined ? null : closestArea(areas, active);
