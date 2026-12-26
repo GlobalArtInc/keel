@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
-import type { Column, Row } from './format';
+import type { Column, Detail, Row } from './format';
 import type { Opening } from './object';
 
 @Component({
@@ -29,12 +29,13 @@ import type { Opening } from './object';
                     [class.state]="cell.tone"
                     [class.mono]="cell.mono"
                     [attr.data-tone]="cell.tone"
+                    [attr.title]="cell.hint"
                   >
                     {{ cell.text }}
                   </span>
                 }
                 @for (note of cell.notes; track $index) {
-                  <span class="note">{{ note }}</span>
+                  <span class="note" [attr.title]="note.hint">{{ note.text }}</span>
                 }
               </td>
             }
@@ -42,8 +43,16 @@ import type { Opening } from './object';
         }
       </tbody>
     </table>
+    @if (details().length) {
+      <dl class="facts">
+        @for (detail of details(); track detail.id) {
+          <dt>{{ detail.label }}</dt>
+          <dd [attr.data-detail]="detail.id" [attr.title]="detail.hint">{{ detail.text }}</dd>
+        }
+      </dl>
+    }
   `,
-  styleUrl: '../shared/table.css',
+  styleUrls: ['../shared/table.css', '../shared/facts.css'],
   styles: `
     .mono {
       font-family: var(--phx-font-mono);
@@ -53,12 +62,18 @@ import type { Opening } from './object';
       white-space: normal;
       color: var(--phx-ink-muted);
     }
+    .facts {
+      font: var(--phx-text-14);
+      overflow-wrap: anywhere;
+      border-top: 1px solid var(--phx-line);
+    }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class KubeObjectTableComponent {
   readonly columns = input.required<readonly Column[]>();
   readonly rows = input.required<readonly Row[]>();
+  readonly details = input<readonly Detail[]>([]);
 
   readonly opened = output<Opening>();
 }

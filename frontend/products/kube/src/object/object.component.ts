@@ -170,7 +170,17 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
         >
           <span phxTitleSuffix class="place">{{ place() }}</span>
           @if (status(); as status) {
-            <span phxActions class="ready" [attr.data-tone]="status.tone">{{ status.text }}</span>
+            <span
+              phxActions
+              class="ready"
+              [attr.data-tone]="status.tone"
+              [attr.title]="page.status?.code"
+            >
+              {{ status.text }}
+            </span>
+          }
+          @if (restarts(); as text) {
+            <span phxActions class="age restarts">{{ text }}</span>
           }
           @if (unmanaged(); as text) {
             <span phxActions class="age managed-missing">{{ text }}</span>
@@ -428,6 +438,11 @@ export class KubeObjectComponent {
     }
     const word = this.i18n.t(`kube.pod.status.${status.key}`);
     return { tone: status.tone, text: status.text ? `${word}: ${status.text}` : word };
+  });
+  protected readonly restarts = computed(() => {
+    const count = this.page()?.restarts ?? 0;
+    const word = count === 1 ? OBJECT_KEYS.restartOnce : OBJECT_KEYS.restarts;
+    return count > 0 ? this.i18n.t(word, { count }) : null;
   });
   protected readonly unmanaged = computed(() => {
     const page = this.page();

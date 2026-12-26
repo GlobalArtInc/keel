@@ -44,6 +44,8 @@ function objectPage(
     createdAt: '2026-12-22T10:00:00Z',
     refusal: null,
     status: null,
+    restarts: null,
+    readiness: null,
     managed: null,
     owner: null,
     facts: [],
@@ -56,6 +58,7 @@ function objectPage(
     conditions: [],
     labels: [],
     events: [],
+    eventsTotal: 0,
     denied: [],
     unread: [],
     leftOut: [],
@@ -65,7 +68,9 @@ function objectPage(
 }
 
 export const POD = objectPage('pod', 'Pod', 'checkout-6d9f7c-p7d5s', {
-  status: { key: 'crashing', tone: 'danger', text: null },
+  status: { key: 'crashing', tone: 'danger', text: null, code: 'CrashLoopBackOff' },
+  restarts: 6,
+  readiness: { ready: 1, total: 2 },
   managed: { by: 'flux', name: 'apps', namespace: 'flux-system' },
   owner: {
     kind: 'Deployment',
@@ -83,6 +88,16 @@ export const POD = objectPage('pod', 'Pod', 'checkout-6d9f7c-p7d5s', {
       },
     },
     { key: 'kube.object.fact.pod_address', value: '10.42.1.17', mono: true, open: null },
+    {
+      key: 'kube.object.fact.service_account',
+      value: 'checkout',
+      mono: false,
+      open: {
+        screen: OBJECT_GET,
+        params: { id: addressOf('service_account', 'shop', 'checkout'), cluster: CLUSTER.id },
+      },
+    },
+    { key: 'kube.object.fact.quality', value: 'Burstable', mono: false, open: null },
   ],
   containers: [
     {
@@ -92,8 +107,12 @@ export const POD = objectPage('pod', 'Pod', 'checkout-6d9f7c-p7d5s', {
       restarts: 0,
       status: 'ended',
       reason: 'Completed',
+      state: { word: 'kube.pod.status.finished', tone: 'neutral' },
       lastEnd: null,
       init: true,
+      cpuRequest: null,
+      memoryRequest: null,
+      memoryLimit: null,
     },
     {
       name: 'checkout',
@@ -102,8 +121,17 @@ export const POD = objectPage('pod', 'Pod', 'checkout-6d9f7c-p7d5s', {
       restarts: 6,
       status: 'waiting',
       reason: 'CrashLoopBackOff',
-      lastEnd: { reason: 'OOMKilled', code: 137, at: '2026-12-25T17:36:00Z' },
+      state: { word: 'kube.object.view.container.startsAgain', tone: 'danger' },
+      lastEnd: {
+        reason: 'OOMKilled',
+        word: 'kube.pod.status.out_of_memory',
+        code: 137,
+        at: '2026-12-25T17:36:00Z',
+      },
       init: false,
+      cpuRequest: 0.1,
+      memoryRequest: 268435456,
+      memoryLimit: 536870912,
     },
     {
       name: 'proxy',
@@ -112,8 +140,12 @@ export const POD = objectPage('pod', 'Pod', 'checkout-6d9f7c-p7d5s', {
       restarts: 0,
       status: 'running',
       reason: null,
+      state: { word: 'kube.pod.status.running', tone: 'success' },
       lastEnd: null,
       init: false,
+      cpuRequest: 0.05,
+      memoryRequest: null,
+      memoryLimit: null,
     },
   ],
   conditions: [
@@ -135,6 +167,7 @@ export const POD = objectPage('pod', 'Pod', 'checkout-6d9f7c-p7d5s', {
       lastAt: '2026-12-25T17:36:00Z',
     },
   ],
+  eventsTotal: 1,
   actions: { yaml: OPEN, edit: closed(KIND_REASON), delete: OPEN, logs: OPEN },
 });
 
@@ -155,10 +188,29 @@ export const SERVICE = objectPage('service', 'Service', 'checkout', {
       ready: false,
       node: 'eu-3',
       object: addressOf('pod', 'shop', 'checkout-6d9f7c-p7d5s'),
+      createdAt: '2026-12-25T10:00:00Z',
     },
-    { name: 'checkout-6d9f7c-4kqzt', namespace: 'shop', ready: true, node: 'eu-2', object: null },
+    {
+      name: 'checkout-6d9f7c-4kqzt',
+      namespace: 'shop',
+      ready: true,
+      node: 'eu-2',
+      object: null,
+      createdAt: null,
+    },
+  ],
+  readiness: { ready: 1, total: 2 },
+  labels: [
+    { name: 'app', value: 'checkout' },
+    { name: 'team', value: 'shop' },
   ],
 });
+
+export const POD_OF_ONE_CONTAINER: ObjectPage = {
+  ...POD,
+  containers: [POD.containers[1]],
+  readiness: { ready: 0, total: 1 },
+};
 
 export const CONFIG_MAP = objectPage('config_map', 'ConfigMap', 'checkout-settings', {
   facts: [{ key: 'kube.object.fact.keys', value: '2', mono: false, open: null }],
@@ -245,6 +297,7 @@ export const NODE = wholePage('node', 'Node', 'eu-3', {
       ready: false,
       node: 'eu-3',
       object: addressOf('pod', 'shop', 'checkout-6d9f7c-p7d5s'),
+      createdAt: null,
     },
     {
       name: 'coredns-7f8d9c-x2lqv',
@@ -252,6 +305,7 @@ export const NODE = wholePage('node', 'Node', 'eu-3', {
       ready: true,
       node: 'eu-3',
       object: addressOf('pod', 'kube-system', 'coredns-7f8d9c-x2lqv'),
+      createdAt: null,
     },
   ],
   conditions: [

@@ -1,16 +1,19 @@
 import type { KeelDates } from '@globalart/keel/client';
+import { AUTOSCALING_KEYS } from '../autoscaling/autoscaling';
 import { KEYS as CLUSTER_KEYS, type Missing } from '../cluster/cluster';
 import type { EventRow } from '../shared/event-table.component';
 import { moment } from '../shared/time';
 import { bytes } from '../workload/format';
-import { KEYS, type Tone, type Translate } from '../workload/workload';
+import { KEYS, type Translate } from '../workload/workload';
 import {
   OBJECT_GET,
   OBJECT_KEYS,
+  type ContainerEnd,
   type ObjectContainer,
   type ObjectPage,
   type Opening,
   type Part,
+  type Shade,
 } from './object';
 
 export interface Column {
@@ -19,12 +22,25 @@ export interface Column {
   wide?: boolean;
 }
 
+export interface Note {
+  text: string;
+  hint?: string | null;
+}
+
 export interface Cell {
   text: string;
-  notes?: string[];
-  tone?: Tone;
+  notes?: Note[];
+  tone?: Shade;
+  hint?: string | null;
   mono?: boolean;
   open?: Opening | null;
+}
+
+export interface Detail {
+  id: string;
+  label: string;
+  text: string;
+  hint: string | null;
 }
 
 export interface Row {
@@ -38,7 +54,13 @@ export interface Section {
   columns: Column[];
   rows: Row[];
   missing: Missing | null;
+  count: string | null;
+  details: Detail[];
 }
+
+type Drafted = Omit<Section, 'count' | 'details'> & Partial<Pick<Section, 'count' | 'details'>>;
+
+export type AgeWords = Record<'days' | 'hours' | 'minutes', string>;
 
 export interface FactLine {
   id: string;
@@ -79,14 +101,19 @@ export function eventsLeftOut(
   return t(page.kind === 'Node' ? OBJECT_KEYS.nodeEventsLeftOut : OBJECT_KEYS.eventsLeftOut);
 }
 
-export function ageText(createdAt: string, now: number, t: Translate): string {
+export function ageText(
+  createdAt: string,
+  now: number,
+  t: Translate,
+  words: AgeWords = OBJECT_KEYS,
+): string {
   const minutes = Math.max(0, Math.floor((now - Date.parse(createdAt)) / MINUTE_MS));
   if (minutes < HOUR_MINUTES) {
-    return t(OBJECT_KEYS.minutes, { count: minutes });
+    return t(words.minutes, { count: minutes });
   }
   return minutes < DAY_MINUTES
-    ? t(OBJECT_KEYS.hours, { count: Math.floor(minutes / HOUR_MINUTES) })
-    : t(OBJECT_KEYS.days, { count: Math.floor(minutes / DAY_MINUTES) });
+    ? t(words.hours, { count: Math.floor(minutes / HOUR_MINUTES) })
+    : t(words.days, { count: Math.floor(minutes / DAY_MINUTES) });
 }
 
 export function sizeText(size: number, locale: string): string {
@@ -116,27 +143,77 @@ function filled(...values: (string | null)[]): string[] {
   return values.filter((value): value is string => value !== null && value !== '');
 }
 
-function containerState(container: ObjectContainer, t: Translate): Cell {
-  const tone: Tone =
-    container.status === 'ended'
-      ? 'muted'
-      : container.status === 'running' && container.ready
-        ? 'success'
-        : 'warning';
-  return { text: container.reason ?? t(OBJECT_KEYS[container.status]), tone };
+function noted(...values: (string | Note | null)[]): Note[] {
+  return values
+    .map((value) => (typeof value === 'string' ? { text: value } : value))
+    .filter((note): note is Note => note !== null && note.text !== '');
 }
 
-function lastEnd(container: ObjectContainer, dates: KeelDates, t: Translate): string | null {
-  const end = container.lastEnd;
-  if (end === null) {
-    return null;
-  }
-  const what = filled(
-    end.reason,
+function containerState(container: ObjectContainer, t: Translate): Cell {
+  return { text: t(container.state.word), tone: container.state.tone, hint: container.reason };
+}
+
+function endText(end: ContainerEnd, dates: KeelDates, t: Translate): string {
+  return filled(
+    t(end.word),
     t(OBJECT_KEYS.code, { code: end.code }),
     end.at === null ? null : moment(end.at, dates),
+  ).join(', ');
+}
+
+function askedText(container: ObjectContainer, locale: string, t: Translate): string {
+  const { cpuRequest, memoryRequest } = container;
+  const asked = filled(
+    cpuRequest === null ? null : t(OBJECT_KEYS.cpu, { count: Math.round(cpuRequest * 1000) }),
+    memoryRequest === null ? null : bytes(memoryRequest, locale),
   );
-  return t(OBJECT_KEYS.lastEnd, { what: what.join(', ') });
+  return asked.length ? asked.join(', ') : t(KEYS.nothingAsked);
+}
+
+function containerNotes(
+  container: ObjectContainer,
+  alone: boolean,
+  dates: KeelDates,
+  t: Translate,
+): Note[] {
+  const init = container.init ? t(OBJECT_KEYS.init) : null;
+  if (alone) {
+    return noted(init);
+  }
+  const end = container.lastEnd;
+  return noted(
+    container.image,
+    init,
+    end === null
+      ? null
+      : { text: t(OBJECT_KEYS.lastEnd, { what: endText(end, dates, t) }), hint: end.reason },
+    `${t(OBJECT_KEYS.asks)}: ${askedText(container, dates.locale(), t)}`,
+  );
+}
+
+function containerDetails(container: ObjectContainer, dates: KeelDates, t: Translate): Detail[] {
+  const end = container.lastEnd;
+  const last: Detail[] =
+    end === null
+      ? []
+      : [
+          {
+            id: 'lastEnd',
+            label: t(OBJECT_KEYS.lastEndTitle),
+            text: endText(end, dates, t),
+            hint: end.reason,
+          },
+        ];
+  return [
+    { id: 'image', label: t(KEYS.image), text: container.image || NOTHING, hint: null },
+    ...last,
+    {
+      id: 'asks',
+      label: t(OBJECT_KEYS.asks),
+      text: askedText(container, dates.locale(), t),
+      hint: null,
+    },
+  ];
 }
 
 export function sectionsOf(
@@ -146,7 +223,14 @@ export function sectionsOf(
   t: Translate,
 ): Section[] {
   const onNode = page.namespace === null;
-  const sections: Section[] = [
+  const now = Date.now();
+  const alone = page.containers.length === 1;
+  const { readiness } = page;
+  const counted =
+    readiness === null
+      ? null
+      : t(OBJECT_KEYS.readyOf, { ready: readiness.ready, total: readiness.total });
+  const sections: Drafted[] = [
     {
       id: 'containers',
       heading: t(OBJECT_KEYS.containers),
@@ -154,23 +238,25 @@ export function sectionsOf(
         { label: t(KEYS.logContainer) },
         { label: t(KEYS.state) },
         { label: t(KEYS.restarts), number: true },
+        { label: t(OBJECT_KEYS.memoryLimit), number: true },
       ],
       rows: page.containers.map((container) => ({
         id: container.name,
         cells: [
-          {
-            text: container.name,
-            notes: filled(
-              container.image,
-              container.init ? t(OBJECT_KEYS.init) : null,
-              lastEnd(container, dates, t),
-            ),
-          },
+          { text: container.name, notes: containerNotes(container, alone, dates, t) },
           containerState(container, t),
           { text: String(container.restarts) },
+          {
+            text:
+              container.memoryLimit === null
+                ? t(KEYS.noLimit)
+                : bytes(container.memoryLimit, dates.locale()),
+          },
         ],
       })),
       missing: null,
+      count: counted,
+      details: alone ? containerDetails(page.containers[0], dates, t) : [],
     },
     {
       id: 'ports',
@@ -183,7 +269,7 @@ export function sectionsOf(
       rows: page.ports.map((port) => ({
         id: port.name ?? String(port.port),
         cells: [
-          { text: `${port.port}/${port.protocol}`, notes: filled(port.name) },
+          { text: `${port.port}/${port.protocol}`, notes: noted(port.name) },
           { text: port.target ?? NOTHING },
           { text: port.node === null ? NOTHING : String(port.node) },
         ],
@@ -197,7 +283,12 @@ export function sectionsOf(
         { label: t(KEYS.pod) },
         ...(onNode ? [{ label: t('kube.pod.column.namespace') }] : []),
         { label: t(KEYS.state) },
-        ...(onNode ? [] : [{ label: t(KEYS.node), wide: true }]),
+        ...(onNode
+          ? []
+          : [
+              { label: t(KEYS.node), wide: true },
+              { label: t(OBJECT_KEYS.age), number: true },
+            ]),
       ],
       rows: page.pods.map((pod) => ({
         id: onNode ? `${pod.namespace}/${pod.name}` : pod.name,
@@ -217,10 +308,21 @@ export function sectionsOf(
             text: t(pod.ready ? OBJECT_KEYS.ready : OBJECT_KEYS.notReady),
             tone: pod.ready ? 'success' : 'warning',
           },
-          ...(onNode ? [] : [{ text: pod.node ?? NOTHING }]),
+          ...(onNode
+            ? []
+            : [
+                { text: pod.node ?? NOTHING },
+                {
+                  text:
+                    pod.createdAt === null
+                      ? NOTHING
+                      : ageText(pod.createdAt, now, t, AUTOSCALING_KEYS),
+                },
+              ]),
         ],
       })),
       missing: missingPart(page, 'pods'),
+      count: counted,
     },
     {
       id: 'keys',
@@ -229,7 +331,7 @@ export function sectionsOf(
       rows: page.keys.map((key) => ({
         id: key.name,
         cells: [
-          { text: key.name, mono: true, notes: key.binary ? [t(OBJECT_KEYS.binary)] : [] },
+          { text: key.name, mono: true, notes: noted(key.binary ? t(OBJECT_KEYS.binary) : null) },
           { text: sizeText(key.bytes, dates.locale()) },
         ],
       })),
@@ -280,14 +382,16 @@ export function sectionsOf(
         cells: [
           { text: condition.type },
           { text: condition.status },
-          { text: condition.reason ?? NOTHING, notes: filled(condition.message) },
+          { text: condition.reason ?? NOTHING, notes: noted(condition.message) },
           { text: condition.changedAt === null ? NOTHING : moment(condition.changedAt, dates) },
         ],
       })),
       missing: null,
     },
   ];
-  return sections.filter((section) => section.rows.length > 0 || section.missing !== null);
+  return sections
+    .filter((section) => section.rows.length > 0 || section.missing !== null)
+    .map((section) => ({ count: null, details: [], ...section }));
 }
 
 function unreadLine(page: Gaps, part: Part, label: string): FactLine[] {

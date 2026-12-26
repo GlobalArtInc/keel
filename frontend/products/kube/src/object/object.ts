@@ -59,9 +59,14 @@ export const OBJECT_KEYS = {
   anyHost: `${VIEW}.anyHost`,
   binary: `${VIEW}.binary`,
   init: `${VIEW}.init`,
-  running: `${VIEW}.container.running`,
-  waiting: `${VIEW}.container.waiting`,
-  ended: `${VIEW}.container.ended`,
+  memoryLimit: `${VIEW}.container.memoryLimit`,
+  lastEndTitle: `${VIEW}.container.lastEndTitle`,
+  asks: `${VIEW}.container.asks`,
+  cpu: `${VIEW}.container.cpu`,
+  age: `${VIEW}.column.age`,
+  readyOf: `${VIEW}.readyOf`,
+  restartOnce: `${VIEW}.restarts.one`,
+  restarts: `${VIEW}.restarts.many`,
   lastEnd: `${VIEW}.container.lastEnd`,
   code: `${VIEW}.container.code`,
   ready: `${VIEW}.ready`,
@@ -74,6 +79,8 @@ export const OBJECT_KEYS = {
   nodeEventsLeftOut: `${VIEW}.leftOut.nodeEvents`,
   eventsLeftOut: `${VIEW}.leftOut.events`,
 } as const;
+
+export const PODS_READY_FACT = 'kube.object.fact.pods_ready';
 
 export type Part = 'status' | 'managed' | 'owner' | 'pods' | 'events';
 
@@ -96,10 +103,18 @@ export interface Refusal {
   text: string;
 }
 
+export type Shade = Tone | 'info' | 'neutral';
+
 export interface ObjectStatus {
   key: string;
-  tone: Tone | 'info' | 'neutral';
+  tone: Shade;
   text: string | null;
+  code: string | null;
+}
+
+export interface Readiness {
+  ready: number;
+  total: number;
 }
 
 export interface Managed {
@@ -121,6 +136,13 @@ export interface Fact {
   open: Opening | null;
 }
 
+export interface ContainerEnd {
+  reason: string | null;
+  word: string;
+  code: number;
+  at: string | null;
+}
+
 export interface ObjectContainer {
   name: string;
   image: string;
@@ -128,8 +150,12 @@ export interface ObjectContainer {
   restarts: number;
   status: 'waiting' | 'running' | 'ended';
   reason: string | null;
-  lastEnd: { reason: string | null; code: number; at: string | null } | null;
+  state: { word: string; tone: Shade };
+  lastEnd: ContainerEnd | null;
   init: boolean;
+  cpuRequest: number | null;
+  memoryRequest: number | null;
+  memoryLimit: number | null;
 }
 
 export interface Port {
@@ -146,6 +172,7 @@ export interface ServicePod {
   ready: boolean;
   node: string | null;
   object: string | null;
+  createdAt: string | null;
 }
 
 export interface DataKey {
@@ -203,6 +230,8 @@ export interface ObjectPage {
   createdAt: string | null;
   refusal: Refusal | null;
   status: ObjectStatus | null;
+  restarts: number | null;
+  readiness: Readiness | null;
   managed: Managed | null;
   owner: Owner | null;
   facts: Fact[];
@@ -215,6 +244,7 @@ export interface ObjectPage {
   conditions: Condition[];
   labels: Label[];
   events: ObjectEvent[];
+  eventsTotal: number;
   denied: Part[];
   unread: Part[];
   leftOut: Part[];
