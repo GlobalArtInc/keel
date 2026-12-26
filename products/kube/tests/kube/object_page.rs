@@ -13,6 +13,7 @@ use crate::support::{PRODUCTION, STAGING, attach, data, execute, journal, seeded
 const GET: &str = "kube.object.get";
 const LOG: &str = "kube.pod.log";
 const DELETE: &str = "kube.object.delete";
+const PODS: &str = "/api/v1/namespaces/shop/pods";
 const APPLICATIONS: &str = "/apis/argoproj.io/v1alpha1/applications";
 const CHECKOUT: &str = "00000000000000000000000011";
 const VALUE: &str = "words-of-the-owner";
@@ -73,6 +74,10 @@ fn printed(cells: &[(&str, &str, &str)]) -> Answer {
 
 fn shop(seen: &Seen) -> Answer {
     let found = |value: Value| Answer::Json(200, value);
+    if seen.path == PODS {
+        let rows = ["web-a", "web-c"].map(|name| row("shop", name, json!([name])));
+        return table(&["Name"], &rows, "");
+    }
     if seen.query.contains("includeObject") {
         let name = seen.path.rsplit('/').next().unwrap_or_default();
         let cells = json!([name, "0/1", "CrashLoopBackOff", "4 (2m ago)"]);
@@ -366,8 +371,8 @@ async fn a_service_a_config_map_and_an_ingress_show_their_own_parts() {
     assert_eq!(
         service["pods"],
         json!([
-            { "name": "web-b", "namespace": "shop", "ready": false, "node": "one", "object": address("pod/shop/web-b") },
-            { "name": "web-a", "namespace": "shop", "ready": true, "node": "one", "object": address("pod/shop/web-a") },
+            { "name": "web-b", "namespace": "shop", "ready": false, "node": "one", "createdAt": null, "object": address("pod/shop/web-b") },
+            { "name": "web-a", "namespace": "shop", "ready": true, "node": "one", "createdAt": "2026-12-25T15:20:00Z", "object": address("pod/shop/web-a") },
         ])
     );
     assert_eq!(fact(&service, "pods_ready")["value"], json!("1 / 2"));
@@ -382,6 +387,14 @@ async fn a_service_a_config_map_and_an_ingress_show_their_own_parts() {
         slices[0].query.contains("service-name%3Dweb"),
         "{}",
         slices[0].query
+    );
+    let mut listed = fake.seen();
+    listed.retain(|seen| seen.path == PODS);
+    assert_eq!(listed.len(), 1);
+    assert!(
+        listed[0].query.contains("labelSelector=app%3Dweb"),
+        "{}",
+        listed[0].query
     );
     assert_eq!(fact(&service, "selector")["value"], json!("app=web"));
     assert_eq!(
@@ -424,6 +437,61 @@ async fn a_service_a_config_map_and_an_ingress_show_their_own_parts() {
         ingress["tls"],
         json!([{ "hosts": ["shop.example.com"], "secret": "shop-tls" }])
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_pods_of_a_service_are_shown_without_ages_when_their_list_is_closed() {
+    let harness = seeded().await;
+    let closed = Fake::start(|seen| match seen.path.as_str() {
+        PODS => Answer::Json(403, json!({ "message": "not for you" })),
+        _ => shop(seen),
+    });
+    attach(&harness, &closed, "work", "[\"shop\"]").await;
+    let service = page(&harness, "service/shop/web").await;
+    let pods = service["pods"].as_array().expect("the pods");
+    let ages: Vec<_> = pods
+        .iter()
+        .map(|pod| [&pod["name"], &pod["createdAt"]])
+        .collect();
+    assert_eq!(json!(ages), json!([["web-b", null], ["web-a", null]]));
+    assert_eq!(service["refusal"], Value::Null);
+    for part in ["denied", "unread"] {
+        let named = service[part].as_array().expect("the parts");
+        assert!(!named.contains(&json!("pods")), "{part}: {named:?}");
+    }
+    assert!(closed.seen().iter().any(|seen| seen.path == PODS));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_service_without_a_plain_selector_asks_for_no_list_of_pods() {
+    let harness = seeded().await;
+    let fake = Fake::start(|seen| {
+        let service = |name: &str, spec: Value| {
+            let metadata = head(name, json!({}));
+            let service = json!({ "apiVersion": "v1", "kind": "Service", "metadata": metadata, "spec": spec });
+            Answer::Json(200, service)
+        };
+        match seen.path.as_str() {
+            "/api/v1/namespaces/shop/services/bare" => {
+                service("bare", json!({ "type": "ClusterIP" }))
+            }
+            "/api/v1/namespaces/shop/services/odd" => {
+                service("odd", json!({ "selector": { "app": "web,tier=front" } }))
+            }
+            _ => shop(seen),
+        }
+    });
+    attach(&harness, &fake, "work", "[\"shop\"]").await;
+    for name in ["bare", "odd"] {
+        let shown = page(&harness, &format!("service/shop/{name}")).await;
+        assert_eq!(
+            [&shown["refusal"], &shown["pods"]],
+            [&Value::Null, &json!([])]
+        );
+    }
+    assert!(fake.seen().iter().all(|seen| seen.path != PODS));
     harness.finish().await;
 }
 
