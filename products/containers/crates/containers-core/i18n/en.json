@@ -17,11 +17,11 @@
         "memoryUsed": "Memory",
         "note": "Note",
         "project": "Stack",
+        "readOnly": "Read-only",
         "serverId": "Server",
         "status": "State",
-        "updateTag": "Update",
-        "readOnly": "Read-only",
         "target": "Path inside",
+        "updateTag": "Update",
         "value": "Value"
       },
       "component": {
@@ -45,6 +45,7 @@
         "expired": "The action waited too long and was not performed. Start it again if it is still needed.",
         "id": "There is no such container",
         "left": "Left on the server: {left}. What happened: {cause}",
+        "log_unread": "The log could not be read: {reason}",
         "login_changed": "The login of the registry {registry} was changed while the image was being downloaded. Start this again",
         "lost": "{name}: the server did not say how it ended. Look at the list before trying again.",
         "name": "A name of up to 63 lowercase letters, digits, dots, dashes and underscores",
@@ -70,8 +71,7 @@
         "too_many": "There can be {most} variables and secrets together",
         "unrecorded": "{name}: the chosen version is in place, but the outcome could not be written down. The reason: {cause}. The service keel-containers on the server keeps trying. To see how it goes, run on the server as root: {command}",
         "value": "The value is longer than 32 KiB",
-        "variable": "A name starts with a letter or an underscore and holds letters, digits, dots, dashes and underscores",
-        "log_unread": "The log could not be read: {reason}"
+        "variable": "A name starts with a letter or an underscore and holds letters, digits, dots, dashes and underscores"
       },
       "foreign": "Not created by Keel",
       "hint": {
@@ -94,6 +94,12 @@
       "list": {
         "title": "Containers"
       },
+      "log": {
+        "broken": "The log ended: {reason}",
+        "changed": "The container was replaced or removed, the log is closed",
+        "cut": "the line is cut",
+        "unchecked": "The container could not be checked again, the log is closed"
+      },
       "memory": "Memory, MiB",
       "name": "Name",
       "network": "Network",
@@ -106,8 +112,8 @@
         "cpu": "CPU cores",
         "error": {
           "nameless": "Give a name",
-          "volume": "Choose a volume or type a new name",
-          "paste": "Nothing was pasted: line {line} is not NAME=value with a valid name, or its quote is not closed"
+          "paste": "Nothing was pasted: line {line} is not NAME=value with a valid name, or its quote is not closed",
+          "volume": "Choose a volume or type a new name"
         },
         "item": {
           "container": "the container {name}",
@@ -195,90 +201,84 @@
         "unknown": "Outcome unknown",
         "violates": "Breaks the policy"
       },
+      "stays_down": "After a restart of the server it will not start by itself",
       "variables": "Variables",
-      "volumes": "Volumes",
-      "log": {
-        "broken": "The log ended: {reason}",
-        "changed": "The container was replaced or removed, the log is closed",
-        "cut": "the line is cut",
-        "unchecked": "The container could not be checked again, the log is closed"
-      },
       "view": {
-        "title": "Container",
+        "address": {
+          "address": "Address",
+          "inside": "Port inside",
+          "internet": "The whole internet",
+          "open": "Open to",
+          "panel": "The panel",
+          "server": "This server only",
+          "title": "Address"
+        },
+        "health": {
+          "checks": "Checks",
+          "every": "Every {seconds} seconds",
+          "failures": "{count} failures in a row",
+          "healthy": "Healthy",
+          "often": "How often",
+          "result": "Result",
+          "starting": "Starting",
+          "title": "Health check",
+          "unhealthy": "Unhealthy",
+          "unhealthyAfter": "Unhealthy after"
+        },
+        "image": {
+          "digest": "Digest",
+          "name": "Name",
+          "newer": "{tag} is available",
+          "previous": "Before it",
+          "registry": "In the registry",
+          "tag": "Tag",
+          "title": "Image"
+        },
+        "limits": {
+          "afterFailure": "After a failure",
+          "cores": "{used} of {limit} cores",
+          "coresUsed": "{used} cores",
+          "cpu": "CPU",
+          "memory": "Memory",
+          "of": "{used} of {limit}",
+          "restarts": "Restarts by itself",
+          "starts": "Starts by itself",
+          "stays": "Stays stopped",
+          "title": "Limits and restart",
+          "withServer": "With the server"
+        },
         "log": {
           "gone": "This container is no longer on the server, there is no log to read"
         },
-        "tab": {
-          "overview": "Overview",
-          "logs": "Logs"
+        "secrets": {
+          "hidden": "Hidden",
+          "name": "Name",
+          "title": "Secrets",
+          "value": "Value"
         },
         "stack": "stack {name}",
         "stale": "{reason}. Shown is what was known at {time}.",
         "staleUnknown": "{reason}. Shown is what was last known.",
+        "tab": {
+          "logs": "Logs",
+          "overview": "Overview"
+        },
+        "title": "Container",
         "unreloaded": "{reason}. Shown is what was read before.",
-        "limits": {
-          "title": "Limits and restart",
-          "memory": "Memory",
-          "cpu": "CPU",
-          "of": "{used} of {limit}",
-          "cores": "{used} of {limit} cores",
-          "coresUsed": "{used} cores",
-          "afterFailure": "After a failure",
-          "withServer": "With the server",
-          "restarts": "Restarts by itself",
-          "starts": "Starts by itself",
-          "stays": "Stays stopped"
-        },
-        "address": {
-          "title": "Address",
-          "address": "Address",
-          "inside": "Port inside",
-          "open": "Open to",
-          "internet": "The whole internet",
-          "panel": "The panel",
-          "server": "This server only"
-        },
-        "image": {
-          "title": "Image",
-          "name": "Name",
-          "tag": "Tag",
-          "digest": "Digest",
-          "registry": "In the registry",
-          "newer": "{tag} is available",
-          "previous": "Before it"
-        },
-        "health": {
-          "title": "Health check",
-          "result": "Result",
-          "checks": "Checks",
-          "often": "How often",
-          "every": "Every {seconds} seconds",
-          "unhealthyAfter": "Unhealthy after",
-          "failures": "{count} failures in a row",
-          "healthy": "Healthy",
-          "unhealthy": "Unhealthy",
-          "starting": "Starting"
-        },
-        "volumes": {
-          "title": "Volumes",
-          "volume": "Volume",
-          "folder": "Folder inside",
-          "size": "Size",
-          "readOnly": "read only"
-        },
         "variables": {
-          "title": "Variables",
           "name": "Name",
+          "title": "Variables",
           "value": "Value"
         },
-        "secrets": {
-          "title": "Secrets",
-          "name": "Name",
-          "value": "Value",
-          "hidden": "Hidden"
+        "volumes": {
+          "folder": "Folder inside",
+          "readOnly": "read only",
+          "size": "Size",
+          "title": "Volumes",
+          "volume": "Volume"
         }
       },
-      "stays_down": "After a restart of the server it will not start by itself"
+      "volumes": "Volumes"
     },
     "denied": {
       "adopt_first": "The container was not created by Keel. Take it under management first.",
