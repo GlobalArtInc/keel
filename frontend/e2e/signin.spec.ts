@@ -161,11 +161,14 @@ async function keptAttempts(page: Page): Promise<string[]> {
 
 async function settledStep(totp: TOTP): Promise<number> {
   const period = totp.period * 1000;
-  const left = period - (Date.now() % period);
-  if (left < STEP_MARGIN_MS) {
-    await new Promise((done) => setTimeout(done, left));
+  const now = Date.now();
+  const step = Math.floor(now / period);
+  const left = period - (now % period);
+  if (left >= STEP_MARGIN_MS) {
+    return step;
   }
-  return Math.floor(Date.now() / period);
+  await new Promise((done) => setTimeout(done, left));
+  return step + 1;
 }
 
 function codeAt(totp: TOTP, step: number): string {
