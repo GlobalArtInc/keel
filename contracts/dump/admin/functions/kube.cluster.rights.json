@@ -1,0 +1,55 @@
+{
+  "keel": 1,
+  "name": "kube.cluster.rights",
+  "module": "kube",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.cluster.manage"
+  },
+  "key": "cluster",
+  "params": {
+    "title": "ClusterRightsPick",
+    "type": "object",
+    "properties": {
+      "cluster": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "cluster"
+    ]
+  },
+  "result": {
+    "title": "ClusterRightsManifest",
+    "type": "object",
+    "properties": {
+      "own": {
+        "type": "boolean"
+      },
+      "manifest": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "applyCommand": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "customKnown": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "own",
+      "customKnown"
+    ]
+  }
+}

@@ -271,6 +271,12 @@
           "string",
           "null"
         ]
+      },
+      "customKnown": {
+        "type": [
+          "boolean",
+          "null"
+        ]
       }
     },
     "required": [

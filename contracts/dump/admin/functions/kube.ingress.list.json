@@ -1,0 +1,157 @@
+{
+  "keel": 1,
+  "name": "kube.ingress.list",
+  "module": "kube",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.object.read"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_KubeObjectRow",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/KubeObjectRow"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "KubeObjectRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "ui": {
+    "title": "kube.ingress.list.title",
+    "search": [
+      "name",
+      "namespace",
+      "class",
+      "hosts",
+      "address",
+      "ports"
+    ],
+    "columns": [
+      {
+        "key": "name",
+        "type": "text",
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "namespace",
+        "type": "text",
+        "sortable": true,
+        "filter": {
+          "remote": "kube.namespace.options"
+        }
+      },
+      {
+        "key": "class",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "hosts",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "address",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "ports",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "createdAt",
+        "type": "datetime",
+        "sortable": true
+      }
+    ],
+    "empty": {
+      "title": "kube.ingress.empty"
+    },
+    "invalidate_on": [
+      "kube.object.*",
+      "kube.workload.*",
+      "kube.cluster.*"
+    ]
+  }
+}

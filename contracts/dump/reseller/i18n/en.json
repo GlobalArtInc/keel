@@ -2658,7 +2658,7 @@
         "access.submit": "Save",
         "access.title": "Change the access",
         "access.view": "Only look",
-        "access.work": "Change workloads",
+        "access.work": "Change workloads and their settings",
         "action": {
           "access": "Change access",
           "connect": "Connect a cluster",
@@ -2721,7 +2721,7 @@
           "may": "What Keel may do",
           "name": "Name",
           "namespaces": "In namespaces",
-          "namespacesHint": "Elsewhere Keel can only look",
+          "namespacesHint": "With \"Only look\" Keel sees only these namespaces. With the other levels it changes things only in them but reads the whole cluster, Config Maps included",
           "nodes": "Nodes",
           "result": "Result",
           "result.applyAgain": "No, apply the file again",
@@ -2735,7 +2735,7 @@
           "rights": "Rights",
           "rightsFull": "Everything",
           "rightsView": "Only look",
-          "rightsWork": "Change workloads",
+          "rightsWork": "Change workloads and their settings",
           "row": {
             "answers": "The cluster answers",
             "certificate": "Its certificate matches",
@@ -2868,8 +2868,8 @@
           "key": "The present key is never shown",
           "kubeconfig": "The keys must be inside the file. Stored encrypted",
           "name": "Only for Keel. Nothing changes in the cluster",
-          "named": "Elsewhere Keel can only look",
-          "namespaces": "Elsewhere Keel can only look. Empty means the whole cluster",
+          "named": "With \"Only look\" Keel sees only these namespaces. With the other levels it changes things only in them but reads the whole cluster, Config Maps included",
+          "namespaces": "With \"Only look\" Keel sees only these namespaces. With the other levels it changes things only in them but reads the whole cluster, Config Maps included. Empty means the whole cluster",
           "secrets": "Off: Keel sees nothing of them, and Helm releases stay hidden",
           "server": "The panel must be able to reach it",
           "way": "A service account has only the rights you choose here"
@@ -2939,6 +2939,9 @@
           "rollout": "the new version does not start",
           "rollout.advice": "The former pods still run. Open the workload to see why"
         },
+        "rights": {
+          "custom_unknown": "The cluster did not list its own kinds, so this command leaves them out. Run it again later to see them"
+        },
         "scope": "Where",
         "scope.all": "In the whole cluster",
         "scope.named": "Only in some namespaces",
@@ -2955,6 +2958,16 @@
         "way.account": "Service account",
         "way.kubeconfig": "kubeconfig file"
       },
+      "config_map": {
+        "column": {
+          "keys": "Keys",
+          "namespace": "Namespace"
+        },
+        "empty": "Nothing to show",
+        "list": {
+          "title": "Config Maps"
+        }
+      },
       "edit": {
         "done": "Done",
         "leaveConfirm": "Discard",
@@ -2965,6 +2978,19 @@
         "saved": "Saved. Finish the change in the cluster",
         "scopeNamed": "In chosen namespaces"
       },
+      "ingress": {
+        "column": {
+          "address": "Address",
+          "class": "Class",
+          "hosts": "Hosts",
+          "namespace": "Namespace",
+          "ports": "Ports"
+        },
+        "empty": "Nothing to show",
+        "list": {
+          "title": "Ingresses"
+        }
+      },
       "menu": {
         "all_clusters": "All clusters",
         "cluster": "Cluster",
@@ -2972,6 +2998,39 @@
         "edit_cluster": "Edit {name}",
         "overview": "Overview",
         "title": "Kubernetes"
+      },
+      "object": {
+        "cut": "Only the first {limit} are read. Choose a namespace to see the rest",
+        "error": {
+          "address": "There is no such object address",
+          "cluster": "Choose a cluster"
+        },
+        "refusal": {
+          "absent": {
+            "text": "This cluster has no objects of this kind",
+            "title": "Nothing of this kind here"
+          },
+          "foreign": {
+            "text": "The account from the kubeconfig file has no right to {verb} {resource} in the API group {group}. Grant it in the cluster and open the section again",
+            "title": "Keel may not look here"
+          },
+          "outdated": {
+            "text": "The account of Keel in this cluster was created before this section and lacks the right to read it. Its rights need an update",
+            "title": "Keel may not look here"
+          },
+          "outside": {
+            "text": "Keel is connected to this cluster with chosen namespaces, and this lies outside them",
+            "title": "Keel does not see this"
+          },
+          "secrets_off": {
+            "text": "Reading Secrets is not allowed for this cluster. Allow it in the settings of the cluster",
+            "title": "Secrets are closed"
+          },
+          "silent": {
+            "text": "{reason}. Refresh the list to try again",
+            "title": "The cluster gave no list"
+          }
+        }
       },
       "overview": {
         "cluster": {
@@ -3015,10 +3074,10 @@
           "all": "Change everything",
           "allIn": "Change everything in {namespaces}",
           "allowed": "Allowed",
-          "change": "Change workloads",
+          "change": "Change workloads and their settings",
           "changeAccess": "Change access",
-          "changeElsewhere": "Change workloads elsewhere",
-          "changeIn": "Change workloads in {namespaces}",
+          "changeElsewhere": "Change workloads and their settings elsewhere",
+          "changeIn": "Change workloads and their settings in {namespaces}",
           "foreign": "The account comes from the kubeconfig file.",
           "no": "No",
           "secrets": "See values of Secrets",
