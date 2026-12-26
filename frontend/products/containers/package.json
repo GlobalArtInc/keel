@@ -2,7 +2,7 @@
   "name": "@globalart/keel-containers",
   "version": "0.8.0-rc.6",
   "private": true,
-  "description": "The KeelContainers product package: the containers product id, its brand and its menu group icon for the shell, with no custom views",
+  "description": "The KeelContainers product package: the containers product id, its brand, its menu group icon and the page of a container for the shell",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/GlobalArtInc/keel.git",

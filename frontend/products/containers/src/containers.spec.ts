@@ -20,13 +20,13 @@ const LOGO = `/brand/${CONTAINERS_ID}/logo.svg`;
 describe('@globalart/keel-containers', () => {
   afterEach(() => TestBed.resetTestingModule());
 
-  it('carries the containers id and registers no custom view, as views.json says', () => {
+  it('carries the containers id and registers the views views.json names', () => {
     const listed = JSON.parse(readFileSync(VIEWS, 'utf8')) as string[];
-    expect(listed).toEqual([]);
+    expect(listed).toEqual(['containers.container.get']);
     expect(CONTAINERS_VIEWS.map((view) => view.func)).toEqual(listed);
     TestBed.configureTestingModule({ providers: [provideKeelContainers()] });
     const views = TestBed.runInInjectionContext(injectKeelViews);
-    expect(views).toEqual([]);
+    expect(views.map((view) => view.func)).toEqual(listed);
     expect(CONTAINERS_ID).toBe('containers');
   });
 
