@@ -2526,7 +2526,8 @@
           "yaml_type": "{path} takes a value of the type {type}",
           "yaml_unchecked": "The change is not checked: {reason}. Nothing is written",
           "yaml_unknown": "The cluster does not know these fields: {path}",
-          "yaml_unread": "The YAML cannot be read: {reason}"
+          "yaml_unread": "The YAML cannot be read: {reason}",
+          "yaml_unread_again": "The workload changed and could not be read again: {reason}. Nothing is written"
         },
         "help": {
           "managed": "If Flux or Argo CD manages the workload, it puts the change back at its next check"
@@ -2749,6 +2750,9 @@
             "field": "Field",
             "keep": "To keep it, put the same lines into Git.",
             "keepPath": "To keep it, put the same lines into Git: {path}.",
+            "leave": "Close",
+            "leaveText": "The change is already sent to the cluster. The answer will be shown only on this page.",
+            "leaveTitle": "Close the page?",
             "nothing": "Nothing changed",
             "now": "Now",
             "openFresh": "Open the fresh one",
