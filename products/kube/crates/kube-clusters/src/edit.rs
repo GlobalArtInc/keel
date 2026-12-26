@@ -5,21 +5,22 @@ use keel::sdk::tokio::time::Instant;
 use keel::types::NoteTone;
 use sha2::{Digest as _, Sha256};
 
-use crate::access::Granted;
+use crate::access::{self, Granted};
 use crate::api::Clusters;
-use crate::cluster;
 use crate::connect::{
     self, APPLY, CONNECTED, Checked, Cleanup, Connection, ERROR_CHANGED, ERROR_UNCHECKED, GET,
     ID_MAX, Left, MANAGE, NAME_MAX, NOTE_PODS, listed, missing, named, proven, refuse_name,
     taken_or,
 };
-use crate::given::Draft;
+use crate::given::{Draft, ReadsChoice};
 use crate::probe::{PROOF, Proof};
 use crate::rights::Drawn;
+use crate::{cluster, store};
 
 pub(crate) const EDIT: &str = "kube.cluster.edit";
 pub(crate) const CHECK: &str = "kube.cluster.edit.check";
 const EDITED: &str = "kube.cluster.edited";
+const READS: &str = "reads";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -120,7 +121,6 @@ pub(crate) fn edit() -> FunctionDef {
         .handler(|call: Call<ClusterEdit>| async move {
             let params = call.params();
             let name = named(&params.name)?;
-            let granted = params.draft.granted()?;
             let tx = call.tx()?;
             let current = cluster::Entity::find_by_id(params.id.as_str())
                 .lock_exclusive()
@@ -134,6 +134,7 @@ pub(crate) fn edit() -> FunctionDef {
             if seen != print(&current) {
                 return Err(KeelError::conflict(ERROR_CHANGED));
             }
+            let granted = params.draft.granted(&current)?;
             refuse_name(tx, &name, Some(&current.id)).await?;
             let now = call.require::<dyn Clock>()?.now();
             let mut row: cluster::ActiveModel = current.clone().into();
@@ -141,6 +142,10 @@ pub(crate) fn edit() -> FunctionDef {
             row.access = Set(granted.rights.as_str().to_owned());
             row.namespaces = Set(listed(&granted));
             row.secrets = Set(granted.secrets);
+            if access::chosen(&current).as_ref() != Ok(&granted.reads) {
+                row.reads = Set(access::kept(&granted.reads));
+                row.workloads_read = Set(None);
+            }
             row.updated_at = Set(now);
             if params.draft.touches(&current)? {
                 let cipher = call.require::<dyn SecretCipher>()?;
@@ -157,12 +162,14 @@ pub(crate) fn edit() -> FunctionDef {
                 row.version = Set(Some(proof.version.clone()));
                 row.kinds = Set(None);
                 row.workloads_read = Set(None);
+                row.namespaces_total = Set(None);
                 row.seen_at = Set(Some(now));
             }
             let row = row
                 .update(tx)
                 .await
                 .map_err(|error| taken_or(error, &name))?;
+            let row = store::narrowed(tx, row).await?;
             announce(&call, &current, &row)?;
             let left = Left::after_change(&current, &row, &granted);
             let server = if left == Left::Rights {
@@ -197,8 +204,8 @@ pub(crate) fn check() -> FunctionDef {
         .handler(|call: Call<ClusterEditCheck>| async move {
             connect::refuse_reader(&call, CHECK)?;
             let ClusterEditCheck { id, draft } = call.params();
-            let granted = draft.granted()?;
             let current = stored(call.db(), id).await?;
+            let granted = draft.granted(&current)?;
             let cipher = call.require::<dyn SecretCipher>()?;
             let read = draft.read(&current, cipher.as_ref())?;
             if !draft.renews_the_key()
@@ -220,8 +227,8 @@ pub(crate) async fn probe(call: Call<Value>) -> Result<Before> {
     let until = Instant::now() + PROOF;
     let given: ClusterEdit = connect::parsed(&call)?;
     let name = named(&given.name)?;
-    let granted = given.draft.granted()?;
     let current = stored(call.db(), &given.id).await?;
+    let granted = given.draft.granted(&current)?;
     refuse_name(call.db(), &name, Some(&current.id)).await?;
     let seen = print(&current);
     let redrawn = !holds(&current, &granted);
@@ -265,6 +272,10 @@ fn print(row: &cluster::Model) -> String {
         .collect()
 }
 
+fn told(row: &cluster::Model) -> Value {
+    access::chosen(row).map_or_else(|_| json!(row.reads), |reads| json!(ReadsChoice::of(&reads)))
+}
+
 fn announce<P>(call: &Call<P>, before: &cluster::Model, after: &cluster::Model) -> Result<()> {
     let changed: Vec<&str> = [
         ("name", before.name != after.name),
@@ -274,6 +285,7 @@ fn announce<P>(call: &Call<P>, before: &cluster::Model, after: &cluster::Model) 
         ("access", before.access != after.access),
         ("namespaces", before.namespaces != after.namespaces),
         ("secrets", before.secrets != after.secrets),
+        (READS, before.reads != after.reads),
     ]
     .into_iter()
     .filter(|(_, differs)| *differs)
@@ -282,13 +294,18 @@ fn announce<P>(call: &Call<P>, before: &cluster::Model, after: &cluster::Model) 
     if changed.is_empty() {
         return Ok(());
     }
-    let from = json!({ "name": before.name, "server": before.server });
+    let mut from = json!({ "name": before.name, "server": before.server });
+    if changed.contains(&READS) {
+        from[READS] = told(before);
+    }
+    let reads = told(after);
     call.emit(
         EDITED,
         &json!({
             "id": after.id,
             "name": after.name,
             "server": after.server,
+            "reads": reads,
             "changed": changed,
             "from": from,
         }),
@@ -302,6 +319,7 @@ fn announce<P>(call: &Call<P>, before: &cluster::Model, after: &cluster::Model) 
             "server": after.server,
             "access": after.access,
             "namespaces": after.namespaces,
+            "reads": reads,
             "changed": changed,
             "from": from,
         }),

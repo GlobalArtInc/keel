@@ -9,6 +9,8 @@ use keel_kube_clusters::api::{Clusters, Scope};
 use keel_testkit::{ErrorCode, Harness, Who, tokio};
 
 use crate::fake::{Answer, Authority, Fake, TOKEN, packed, well};
+use crate::objects::{row, table};
+use crate::reads::{except, only};
 use crate::support::{
     PRODUCTION, STAGING, boot, data, execute, journal, kinds, sealed_token, seeded,
 };
@@ -494,7 +496,12 @@ async fn the_check_answers_row_by_row_and_a_missing_right_does_not_hinder() {
     assert_eq!(checked["checks"][0]["version"], json!("1.33.6"));
     assert_eq!(
         checked["found"],
-        json!({ "nodes": 1, "workloads": 2, "managers": [{ "manager": "flux", "workloads": 1 }] })
+        json!({
+            "nodes": 1,
+            "workloads": 2,
+            "managers": [{ "manager": "flux", "workloads": 1 }],
+            "namespaces": null,
+        })
     );
     let asked = fake.seen();
     assert!(!asked.iter().any(|seen| seen.path == "/api/v1/secrets"));
@@ -599,6 +606,9 @@ async fn a_changed_access_names_its_scope_and_the_address_moves_only_with_a_key(
             "scope": "named",
             "namespaces": ["shop"],
             "secrets": false,
+            "reads": { "mode": "all", "namespaces": [] },
+            "namespacesRead": null,
+            "namespacesTotal": null,
             "state": "connected",
             "version": "1.34.2",
         })
@@ -732,5 +742,77 @@ async fn the_manifest_carries_the_chosen_rights_and_the_two_commands() {
         answer["tokenCommand"],
         json!("kubectl -n keel-access get secret keel -o yaml")
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_check_names_the_namespaces_and_counts_pods_where_the_account_may_look() {
+    let fake = Fake::start(|seen| match seen.path.as_str() {
+        "/api/v1/namespaces" => {
+            let found =
+                ["shop", "kube-system", "bank"].map(|name| json!({ "metadata": { "name": name } }));
+            Answer::Json(200, json!({ "items": found }))
+        }
+        "/api/v1/pods" => {
+            let pods = [("shop", "a"), ("shop", "b"), ("bank", "c")];
+            table(
+                &["Name"],
+                &pods.map(|(home, name)| row(home, name, json!([name]))),
+                "",
+            )
+        }
+        "/api/v1/namespaces/shop/pods" => table(
+            &["Name"],
+            &["a", "b"].map(|name| row("shop", name, json!([name]))),
+            "",
+        ),
+        _ => well(seen),
+    });
+    let harness = boot().await;
+    let params = without(
+        pasted("office", &fake.address, &fake.authority.pasted()),
+        "name",
+    );
+    let narrow = json!({ "access": "view", "namespaces": ["shop"] });
+    for (params, bank, system) in [
+        (params.clone(), json!(1), json!(0)),
+        (with(params, narrow), Value::Null, Value::Null),
+    ] {
+        let checked = harness.call(Who::Admin, CHECK, params).await;
+        assert_eq!(
+            data(&checked)["found"]["namespaces"],
+            json!([
+                { "name": "bank", "system": false, "pods": bank },
+                { "name": "kube-system", "system": true, "pods": system },
+                { "name": "shop", "system": false, "pods": 2 },
+            ])
+        );
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_new_cluster_is_read_from_the_start_only_where_it_was_chosen() {
+    let fake = Fake::start(well);
+    let harness = boot().await;
+    let params = with(
+        pasted("office", &fake.address, &fake.authority.pasted()),
+        json!({ "access": "view" }),
+    );
+    let outside = with(params.clone(), json!({ "reads": only(&["bank"]) }));
+    assert_eq!(
+        refused(&harness, CREATE, outside).await,
+        at("reads", "not_given")
+    );
+    assert!(fake.seen().is_empty());
+
+    let chosen = with(params, json!({ "reads": except(&["blog"]) }));
+    let created = harness.call(Who::Admin, CREATE, chosen).await;
+    data(&created);
+    let kept = harness
+        .database()
+        .rows("SELECT concat_ws(' ', reads->>'mode', reads->'namespaces') FROM kube_cluster")
+        .await;
+    assert_eq!(kept, [r#"except ["blog"]"#]);
     harness.finish().await;
 }

@@ -66,6 +66,7 @@ pub(crate) async fn write(
             after.memory_total = nodes.and_then(|nodes| nodes.memory);
             after.cpu_used = usage.map(|usage| usage.cpu);
             after.memory_used = usage.map(|usage| usage.memory);
+            after.namespaces_total = reading.namespaces;
             if let Some(kinds) = &reading.kinds {
                 after.kinds = Some(json!(kinds));
             }
@@ -107,11 +108,25 @@ pub(crate) async fn write(
         row.problems = Set(after.problems);
         row.kinds = Set(after.kinds);
         row.workloads_read = Set(after.workloads_read);
+        row.namespaces_total = Set(after.namespaces_total);
         row.seen_at = Set(after.seen_at);
         row.update(&tx).await?;
     }
     tx.commit().await?;
     Ok(Some(changed))
+}
+
+pub(crate) async fn narrowed<C: ConnectionTrait>(
+    tx: &C,
+    row: cluster::Model,
+) -> Result<cluster::Model> {
+    if !forget_outside(tx, &row).await? {
+        return Ok(row);
+    }
+    let left = problems(tx, &row).await?;
+    let mut row = row.into_active_model();
+    row.problems = Set(left);
+    Ok(row.update(tx).await?)
 }
 
 async fn forget_outside<C: ConnectionTrait>(tx: &C, row: &cluster::Model) -> Result<bool> {
@@ -138,6 +153,7 @@ struct Shown<'a> {
     problems: i32,
     kinds: Option<&'a Value>,
     workloads_read: Option<&'a Value>,
+    namespaces_total: Option<i32>,
 }
 
 fn shown(row: &cluster::Model) -> Shown<'_> {
@@ -149,6 +165,7 @@ fn shown(row: &cluster::Model) -> Shown<'_> {
         problems: row.problems,
         kinds: row.kinds.as_ref(),
         workloads_read: row.workloads_read.as_ref(),
+        namespaces_total: row.namespaces_total,
     }
 }
 

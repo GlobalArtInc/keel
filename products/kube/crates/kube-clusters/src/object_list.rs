@@ -249,6 +249,18 @@ impl Reader {
         }
     }
 
+    pub(crate) async fn unnarrowed(
+        &self,
+        db: &Db,
+        gate: &Gate,
+        reads: Reads,
+    ) -> Result<Result<Found, Refusal>> {
+        match gate.permitted() {
+            Ok(_) => self.load(db, gate, reads, Steps::whole(reads.kinds)).await,
+            Err(refusal) => Ok(Err(refusal)),
+        }
+    }
+
     async fn load(
         &self,
         db: &Db,

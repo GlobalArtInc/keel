@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::slice;
 use std::time::Duration;
 
@@ -7,7 +7,8 @@ use keel::sdk::tokio;
 use keel::sdk::tokio::time::{Instant, timeout_at};
 use keel_kube_client::ownership;
 use keel_kube_client::{
-    Access as Question, CertificateFault, Client, Error, Kind as WorkloadKind, Namespace, Scope,
+    Access as Question, CertificateFault, Client, Error, Kind as WorkloadKind, Namespace,
+    ObjectKind, Scope, TableQuery,
 };
 
 use crate::access::{Granted, Rights};
@@ -15,9 +16,13 @@ use crate::address::{self, Address, Fault};
 use crate::given::{Fields, Place, SERVER};
 use crate::kinds::{self, Resources};
 use crate::object_place::ObjectAddress;
+use crate::poll::is_system;
+use crate::snapshots::ROWS;
 
 pub(crate) const PROOF: Duration = Duration::from_secs(4);
 const LIMIT: Duration = Duration::from_secs(20);
+const PODS_LIMIT: Duration = Duration::from_secs(5);
+const POD: ObjectKind = ObjectKind::new("", "v1", "pods", "Pod", true);
 const SUFFIX_MAX: usize = 32;
 const PLACES_CAP: usize = 20;
 const QUESTIONS_CAP: usize = 200;
@@ -112,6 +117,16 @@ pub(crate) struct Found {
     nodes: Option<usize>,
     workloads: Option<usize>,
     managers: Option<Vec<Managed>>,
+    namespaces: Option<Vec<FoundNamespace>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "ClusterFoundNamespace")]
+struct FoundNamespace {
+    name: String,
+    system: bool,
+    pods: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -304,12 +319,17 @@ pub(crate) async fn examine(
         Ok(version) => version,
         Err(error) => return Ok((refused(granted, &error), None)),
     };
-    let (changes, secrets, metrics, found) = tokio::join!(
+    let (changes, secrets, metrics, found, namespaces) = tokio::join!(
         changes(&client, granted, until),
         secrets(&client, granted, until),
         metrics(&client, until),
         found(&client, granted, until),
+        namespaces(&client, granted, until),
     );
+    let found = Found {
+        namespaces,
+        ..found
+    };
     let mut answers = CheckRow::new(Subject::Answers, Verdict::Yes);
     answers.version = Some(version);
     let mut rows = vec![answers, CheckRow::new(Subject::Certificate, Verdict::Yes)];
@@ -632,6 +652,7 @@ async fn found(client: &Client, granted: &Granted, until: Instant) -> Found {
                 nodes,
                 workloads: None,
                 managers: None,
+                namespaces: None,
             };
         };
         workloads += listed.len();
@@ -654,7 +675,58 @@ async fn found(client: &Client, granted: &Granted, until: Instant) -> Found {
                 })
                 .collect()
         }),
+        namespaces: None,
     }
+}
+
+async fn namespaces(
+    client: &Client,
+    granted: &Granted,
+    until: Instant,
+) -> Option<Vec<FoundNamespace>> {
+    let permitted = granted.permitted();
+    let (names, pods) = tokio::join!(
+        within(until, client.namespaces()),
+        pods(client, &permitted, until.min(Instant::now() + PODS_LIMIT)),
+    );
+    let names: BTreeSet<Namespace> = known("namespaces", names)?
+        .iter()
+        .filter_map(|entry| Namespace::parse(&entry.name).ok())
+        .collect();
+    let counted = |name: &Namespace| {
+        let (counts, closed) = pods.as_ref()?;
+        let is_counted = permitted.covers(name) && !closed.contains(name);
+        is_counted.then(|| counts.get(name).copied().unwrap_or_default())
+    };
+    let found = names.iter().map(|name| FoundNamespace {
+        name: name.to_string(),
+        system: is_system(name.as_str()),
+        pods: counted(name),
+    });
+    Some(found.collect())
+}
+
+async fn pods(
+    client: &Client,
+    permitted: &Scope,
+    until: Instant,
+) -> Option<(BTreeMap<Namespace, usize>, Vec<Namespace>)> {
+    let query = TableQuery {
+        rows: ROWS,
+        labels: &[],
+    };
+    let table = known(
+        "pods",
+        within(until, client.table(&POD, permitted, query)).await,
+    )?;
+    if table.cut {
+        return None;
+    }
+    let mut counts = BTreeMap::new();
+    for pod in table.rows {
+        *counts.entry(pod.namespace?).or_default() += 1;
+    }
+    Some((counts, table.closed))
 }
 
 fn known<T>(what: &str, read: Result<T, Error>) -> Option<T> {

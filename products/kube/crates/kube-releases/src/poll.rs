@@ -147,6 +147,13 @@ impl Attached {
             ..Trouble::default()
         };
         if let Seen::Listed(listing) = &mut seen {
+            let reading = snapshot.reading();
+            listing.found.retain(|entry| {
+                Namespace::parse(&entry.namespace)
+                    .ok()
+                    .zip(reading.as_ref())
+                    .is_some_and(|(home, reading)| reading.covers(&home))
+            });
             listing.stale = listing
                 .failed
                 .intersection(&before.failed)
@@ -180,7 +187,8 @@ impl Attached {
         if !cluster.reachable {
             return Seen::Silent;
         }
-        Seen::Listed(self.list(db, &cluster.id, scope).await)
+        let whole = if cluster.at_once { &Scope::All } else { scope };
+        Seen::Listed(self.list(db, &cluster.id, whole).await)
     }
 
     async fn list(&self, db: &Db, cluster: &str, scope: &Scope) -> Listing {

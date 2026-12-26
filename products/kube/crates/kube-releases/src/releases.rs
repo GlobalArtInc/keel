@@ -26,7 +26,7 @@ pub(crate) const STATUSES: [(&str, Tone); 9] = [
 
 struct Releases;
 
-async fn readable(db: &Db) -> Result<Condition> {
+pub(crate) async fn readable(db: &Db) -> Result<Condition> {
     let mut readable = Condition::all();
     for (cluster, snapshot) in snapshots(db).await? {
         let elsewhere = release::Column::ClusterId.ne(cluster);

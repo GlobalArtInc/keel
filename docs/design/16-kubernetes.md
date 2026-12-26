@@ -68,6 +68,19 @@ cluster and the former and the new address; when the audit does not take the rec
 sent. The audit and the event `kube.cluster.edited` name the changed fields and the former and the
 new name and address, never the key or the certificate.
 
+**What is read** is chosen with `reads` of `kube.cluster.create`, `.edit` and `.edit.check`:
+`{ mode, namespaces }`, where the mode is `all`, `only` or `except`. A call without the field reads
+everything of a new cluster and keeps what an older one has. The list has 1 to 100 different
+DNS-1123 names, and none with `all`. A name need not be in the cluster yet: with `except` a new
+namespace is read as soon as it appears, with `only` it is not. A change of `reads` alone asks the
+cluster nothing and gives no manifest and no command. The audit and `kube.cluster.edited` have what
+is read now, and what was read before when it changed.
+
+`kube.cluster.check` and `.edit.check` answer with the namespaces of the cluster in
+`found.namespaces`, each with its number of pods, for the choice to be made from. The number is null
+where the account may not look or the pods could not all be counted, and the whole list is null when
+the names could not be read.
+
 `kube.cluster.recheck` polls one cluster at once on the way of the scheduled poll and through its
 lanes, eight clusters at once, so one cluster is never polled twice at the same time. A second asking
 is refused, and the reason says whether the cluster is being polled or waits for a free lane.
@@ -146,6 +159,12 @@ bindings and the cluster-wide authentications of KEDA do not, because they tell 
 namespaces: the manifest does not ask for them and a list answers `outside`. **At `work` and
 `full` the whole cluster is read, and that takes in the Config Maps of every namespace**; the form
 says so.
+
+**What is read is not a protection.** It decides what Keel asks for, stores and shows; the rights in
+the cluster stay as they are, and neither the manifest nor the questions about rights follow it. It
+is never wider than the rights: with `view` in chosen namespaces a name of `only` outside them is
+refused when it is saved. When the rights are narrowed later, only what both allow is read, and when
+nothing is left the lists say so (`nothing_read`).
 
 **Another level.** Kubernetes does not let the role of an existing binding change, and a new manifest
 does not remove what the earlier one gave. At every change of the level, up or down, the screen first
@@ -234,6 +253,24 @@ is more than 85 % full, or an authority that ends within 30 days; at most 20 are
 left out of the counts. Every reason is a key of what happened, and the same key with `.advice` says
 what to do.
 
+**A poll reads by what was chosen.** Up to 20 namespaces of `only` are asked for one by one, and so
+are all of them when the account may look only there; more are picked from a list of the whole
+cluster. With `except` the whole cluster is asked without the hidden namespaces. Whatever comes, a
+row outside what is read is not stored. The applications of Argo CD and the objects of Flux are read
+wherever the account may look, because they tell who manages a workload. Nodes, load and capacity
+are always those of the whole cluster.
+
+**A narrower choice takes effect at once.** The stored workloads outside it leave in the transaction
+of the change, and the problems are counted again. The releases outside it leave with the next poll;
+until then every list and count passes them over. A poll begun before the change writes nothing.
+When a namespace is read again, its workloads and releases come back with new ids.
+
+**How much is read.** Each poll counts the namespaces of the cluster in `namespaces_total`, null
+when the account may not list them. `kube.cluster.get` has `reads`, `namespacesRead` and
+`namespacesTotal`, and the cluster page has `namespaces.read` and `namespaces.total`. The number read
+is worked out from the choice and that total, so a chosen name the cluster does not have is counted
+too, up to the total.
+
 Every poll adds its share of CPU and memory to the mean of its five minutes, in the transaction that
 stores the rest. The history is kept for 31 days. `kube.cluster.load` answers it for an hour, a day,
 a week or 30 days as at most 120 means; a time without samples is an empty point, not a zero.
@@ -308,17 +345,18 @@ mentioned while another one is shown. The kinds are read one after another, and 
 only its share of the time. A kind without a namespace is not read while namespaces are chosen.
 
 One gate, `object_place.rs`, stands before every list and object of a cluster. It reads the stored
-rights on every call, asks the cluster nothing and refuses for six reasons, each with its own words:
-`outdated` (the account of Keel lacks a newer right), `foreign` (the same with an account from a
-kubeconfig, naming the verb, the resource and the group), `outside` (beyond the chosen namespaces),
-`secrets_off`, `absent` (the cluster does not serve the kind) and `silent` (no answer, with the
-reason). A function that has no page to show the refusal on, such as the log or the YAML, answers it
-as an error: `outside` is `forbidden`, a right the account lacks and silence are `unavailable`. The
-address of an object is `<cluster>/<kind>/<namespace or nothing>/<name>`, at most 512 bytes, where
-the kind is an id of the catalog or `<plural>.<group>` of a custom resource; groups of the catalog
-and of Kubernetes are refused there, and Secrets have no address in `kube.object.*`. A row carries
-the address as `object`, and as `id` the address with the `uid` of the object, which is what a
-deletion takes.
+rights on every call, asks the cluster nothing and refuses for eight reasons, each with its own
+words: `outdated` (the account of Keel lacks a newer right), `foreign` (the same with an account
+from a kubeconfig, naming the verb, the resource and the group), `outside` (beyond the chosen
+namespaces), `left_out` (a namespace that was chosen not to be read), `nothing_read` (none is left
+to read), `secrets_off`, `absent` (the cluster does not serve the kind) and `silent` (no answer,
+with the reason). A function that has no page to show the refusal on, such as the log or the YAML,
+answers it as an error: `outside`, `left_out` and `nothing_read` are `forbidden`, a right the
+account lacks and silence are `unavailable`. The address of an object is
+`<cluster>/<kind>/<namespace or nothing>/<name>`, at most 512 bytes, where the kind is an id of the
+catalog or `<plural>.<group>` of a custom resource; groups of the catalog and of Kubernetes are
+refused there, and Secrets have no address in `kube.object.*`. A row carries the address as
+`object`, and as `id` the address with the `uid` of the object, which is what a deletion takes.
 
 The state of a pod is one of ten words (`PodStatus` in `status.rs`), made from the columns Status
 and Ready of the cluster's table. A reason outside them is `failed` and is shown as the cluster
@@ -605,7 +643,7 @@ All clusters are in one list, and one that does not answer does not hinder the o
 
 | Table | Columns that matter |
 |-------|---------------------|
-| `kube_cluster` | unique `name`, `server` (`https://…`), `authority` (PEM), `credential_sealed` (never returned), `access` (`view`, `work`, `full`), `namespaces` (null: all), `state`, `error`, `version`, `nodes`, `nodes_ready`, CPU and memory totals and use, `problems`, `kinds` (ids of the catalog the cluster serves, null: not known), `workloads_read` (where the last poll read all five kinds of workloads: `true` for everywhere, or namespaces, null: nowhere; cleared together with `kinds`), `seen_at` |
+| `kube_cluster` | unique `name`, `server` (`https://…`), `authority` (PEM), `credential_sealed` (never returned), `access` (`view`, `work`, `full`), `namespaces` (null: all), `reads` (`mode` `only` or `except` and `namespaces`, null: all), `namespaces_total` (null: not known), `state`, `error`, `version`, `nodes`, `nodes_ready`, CPU and memory totals and use, `problems`, `kinds` (ids of the catalog the cluster serves, null: not known), `workloads_read` (where the last poll read all five kinds of workloads: `true` for everywhere, or namespaces, null: nowhere; cleared together with `kinds`), `seen_at` |
 | `kube_cluster_load` | `cluster_id`, `at` (the start of five minutes; unique together), `cpu`, `memory` (0 to 1, null: not known), `cpu_samples`, `memory_samples` |
 | `kube_workload` | `cluster_id`, `namespace`, `kind`, `name` (unique together), `uid`, `ready`, `wanted`, `status`, `image`, `images`, `manager` (`flux`, `argo`), `manager_name`, `image_updater`, `system` (namespaces such as `kube-*`), `changed_at`, `seen_at` |
 | `kube_release` | `cluster_id`, `namespace`, `name` (unique together), `chart`, `chart_version`, `app_version`, `revision`, `status`, `changed_at`, `seen_at` |
@@ -615,9 +653,12 @@ The read functions are `kube.cluster.list`, `kube.cluster.options`, `kube.cluste
 filtered by cluster, namespace, type, state and manager; system namespaces are left out by default,
 and the lists of workloads say how many rows are hidden so. The lists of the sections and
 `kube.namespace.options` read one cluster, the one in `scope.cluster`: a call without it is refused,
-and an id that names no cluster gives nothing. The sections of this sort are one table, `SECTIONS`
-in `kinds.rs`: a kind takes a line in `catalog.rs`, a line there and its words.
-`kube.deployment.list`, `kube.stateful_set.list`, `kube.daemon_set.list`, `kube.job.list` and
+and an id that names no cluster gives nothing. `kube.namespace.options` gives up to 1000 names, each
+with a hint of how many pods it has, from the snapshot of the Pods section; that is waited for two
+seconds at most, and the names then come without hints. With `scope.all`, which takes
+`kube.cluster.manage`, it also names what is not read, without a hint. The sections of this sort are
+one table, `SECTIONS` in `kinds.rs`: a kind takes a line in `catalog.rs`, a line there and its
+words. `kube.deployment.list`, `kube.stateful_set.list`, `kube.daemon_set.list`, `kube.job.list` and
 `kube.cron_job.list` need `scope.cluster` as well, but their rows are the stored workloads of one
 kind (`STORED` in `workloads.rs`): they open `kube.workload.get` and have those actions of the
 workload list the kind takes. Secrets stand apart from the table: they have functions of their own.

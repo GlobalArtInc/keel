@@ -2,13 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::sea_query::SimpleExpr;
-use keel::sdk::sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QuerySelect};
+use keel::sdk::sea_orm::{ColumnTrait, Condition, ConnectionTrait, EntityTrait, QuerySelect};
 use keel_kube_client::{Kind as WorkloadKind, Namespace, Scope};
 use sha2::{Digest as _, Sha256};
 
 use crate::access::Granted;
-use crate::cluster;
 use crate::poll::Place;
+use crate::{cluster, workload};
 
 pub struct Snapshot(cluster::Model);
 
@@ -72,6 +72,20 @@ pub fn inside(scope: &Scope, namespace: impl ColumnTrait) -> Option<SimpleExpr> 
         Scope::Named(names) => Some(namespace.is_in(texts(names))),
         Scope::Except(names) => Some(namespace.is_not_in(texts(names))),
     }
+}
+
+pub(crate) fn read_in(row: &cluster::Model, namespace: impl ColumnTrait) -> Option<SimpleExpr> {
+    let reading = Granted::stored(row).map_or_else(
+        |_| Scope::Named(BTreeSet::new()),
+        |granted| granted.reading(),
+    );
+    inside(&reading, namespace)
+}
+
+pub(crate) fn workloads(row: &cluster::Model) -> Condition {
+    Condition::all()
+        .add(workload::Column::ClusterId.eq(row.id.as_str()))
+        .add_option(read_in(row, workload::Column::Namespace))
 }
 
 pub fn outside(scope: &Scope, namespace: impl ColumnTrait) -> Option<SimpleExpr> {

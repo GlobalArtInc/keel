@@ -17,6 +17,7 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 
+use crate::reads::{except, only};
 use crate::support::{PRODUCTION, boot, data, execute, kinds, sealed_token};
 
 const CLUSTERS: &str = "kube.cluster.poll";
@@ -35,6 +36,9 @@ const STATE: &str = "SELECT state FROM kube_cluster";
 const SEEN: &str = "SELECT coalesce(seen_at::text, '-') FROM kube_cluster";
 const RELEASED: &str = "SELECT concat_ws('|', namespace, name, status) FROM kube_release";
 const COUNTED: &str = "SELECT coalesce(workloads_read::text, '-') FROM kube_cluster";
+const TOTAL: &str = "SELECT coalesce(namespaces_total::text, '-') FROM kube_cluster";
+const HIDE_BLOG: &str =
+    r#"UPDATE kube_cluster SET reads = '{"mode":"except","namespaces":["blog"]}'"#;
 const NOTED: &str = "SELECT coalesce(error, '-') FROM kube_cluster";
 const LOAD: &str = "SELECT concat_ws('|', cpu_used, memory_used) FROM kube_cluster";
 const HISTORY: &str = "SELECT concat_ws('|', count(*), bool_and(cpu_samples > 1),
@@ -211,7 +215,9 @@ fn answer(path: &str, mood: Mood) -> Answer {
         (Mood::Silent, _) => return Answer::Close,
         (Mood::Unauthorized, _) => return refused(401),
         (Mood::Stuck, _) => return Answer::Hold,
-        (Mood::Changed, "/apis/apps/v1/statefulsets") => return refused(403),
+        (Mood::Changed, "/apis/apps/v1/statefulsets" | "/api/v1/namespaces") => {
+            return refused(403);
+        }
         (Mood::NoSecrets, "/api/v1/secrets") => return refused(403),
         (Mood::NoPods, "/api/v1/namespaces/shop/pods") => return refused(500),
         (Mood::ShopRefused, "/apis/apps/v1/namespaces/shop/deployments") => return refused(403),
@@ -228,6 +234,11 @@ fn answer(path: &str, mood: Mood) -> Answer {
     }
     match path {
         "/version" => Answer::Json(200, json!({ "gitVersion": "v1.34.2" })),
+        "/api/v1/namespaces" => list(json!([
+            { "metadata": { "name": "blog" } },
+            { "metadata": { "name": "ingress" } },
+            { "metadata": { "name": "shop" } },
+        ])),
         "/api/v1/nodes" => list(json!([node("one", "True"), node("two", "False")])),
         "/apis/metrics.k8s.io/v1beta1/nodes" if mood == Mood::Busier => list(json!([
             { "metadata": { "name": "one" }, "usage": { "cpu": "3", "memory": "6Gi" } },
@@ -870,7 +881,8 @@ async fn what_was_read_under_a_former_access_or_of_a_deleted_cluster_is_not_writ
 
     for (asked, change) in [
         (1, "UPDATE kube_cluster SET access = 'work'"),
-        (2, "DELETE FROM kube_cluster"),
+        (2, HIDE_BLOG),
+        (3, "DELETE FROM kube_cluster"),
     ] {
         fake.lets_through(false);
         run(&harness, RELEASES).await;
@@ -921,7 +933,8 @@ async fn a_cluster_poll_that_waited_through_a_change_of_access_or_a_deletion_wri
 
     for (asked, change) in [
         (1, "UPDATE kube_cluster SET access = 'work'"),
-        (2, "DELETE FROM kube_cluster"),
+        (2, HIDE_BLOG),
+        (3, "DELETE FROM kube_cluster"),
     ] {
         fake.lets_through(false);
         run(&harness, CLUSTERS).await;
@@ -1149,5 +1162,51 @@ async fn a_cluster_that_waits_for_its_turn_is_not_said_to_be_checked() {
     expected.insert(0, "kube.cluster.error.busy");
     assert_eq!(said, expected);
     fake.lets_through(true);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_poll_keeps_only_what_is_chosen_to_read_and_counts_the_namespaces_of_the_cluster() {
+    let (harness, fake) = connected("new").await;
+    let shop: &[&str] = &["broken", "checkout", "db"];
+    let mut many: Vec<String> = (0..20).map(|place| format!("n{place}")).collect();
+    many.push("shop".to_owned());
+    for (chosen, expected, at_once) in [
+        (only(&["shop"]), shop, 0),
+        (only(&["blog"]), &["wiki"], 0),
+        (except(&["shop"]), &[], 1),
+        (except(&["blog"]), shop, 1),
+        (json!({ "mode": "only", "namespaces": many }), shop, 1),
+    ] {
+        let asked = fake.asked("/apis/apps/v1/deployments");
+        let sql = format!("UPDATE kube_cluster SET reads = '{chosen}'");
+        execute(&harness, &sql).await;
+        polled_again(&harness).await;
+        let found = rows(&harness, "SELECT name FROM kube_workload ORDER BY name").await;
+        assert_eq!(found, expected, "{chosen}");
+        let asked = fake.asked("/apis/apps/v1/deployments") - asked;
+        assert_eq!(asked > 0, at_once == 1, "{chosen}");
+        assert_eq!(rows(&harness, TOTAL).await, ["3"]);
+    }
+    fake.becomes(Mood::Changed);
+    polled_again(&harness).await;
+    assert_eq!(rows(&harness, TOTAL).await, ["-"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn releases_are_kept_only_where_keel_reads_even_when_the_cluster_sends_more() {
+    let (harness, fake) = connected("connected").await;
+    let mut many: Vec<String> = (0..20).map(|place| format!("n{place}")).collect();
+    let without = json!({ "mode": "except", "namespaces": ["ingress"] });
+    many.push("ingress".to_owned());
+    let with = json!({ "mode": "only", "namespaces": many });
+    for (asked, (chosen, expected)) in [(1, (with, 1)), (2, (without, 0))] {
+        let sql = format!("UPDATE kube_cluster SET reads = '{chosen}'");
+        execute(&harness, &sql).await;
+        released(&harness).await;
+        assert_eq!(rows(&harness, RELEASED).await.len(), expected, "{chosen}");
+        assert_eq!(fake.asked("/api/v1/secrets"), asked, "{chosen}");
+    }
     harness.finish().await;
 }

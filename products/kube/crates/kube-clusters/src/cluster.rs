@@ -21,6 +21,8 @@ pub struct Model {
     #[serde(skip)]
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub reads: Option<Json>,
+    #[serde(skip)]
+    pub namespaces_total: Option<i32>,
     pub state: String,
     pub error: Option<String>,
     pub version: Option<String>,
@@ -60,6 +62,7 @@ pub(crate) fn sample(access: &str) -> Model {
         namespaces: None,
         secrets: false,
         reads: None,
+        namespaces_total: None,
         state: "connected".to_owned(),
         error: None,
         version: None,

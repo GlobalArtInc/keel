@@ -24,7 +24,7 @@ pub(crate) fn only(names: &[&str]) -> Value {
     json!({ "mode": "only", "namespaces": names })
 }
 
-fn except(names: &[&str]) -> Value {
+pub(crate) fn except(names: &[&str]) -> Value {
     json!({ "mode": "except", "namespaces": names })
 }
 
@@ -286,5 +286,90 @@ async fn the_questions_about_the_rights_do_not_follow_what_is_read() {
     }
     assert!(!asked[0].is_empty());
     assert_eq!([&asked[1], &asked[2]], [&asked[0]; 2]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn stored_workloads_of_a_namespace_left_out_are_neither_listed_nor_counted() {
+    let fake = Fake::start(well);
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+    execute(&harness, "UPDATE kube_cluster SET namespaces_total = 24").await;
+    for (chosen, listed, total, read) in [
+        (Value::Null, 1, 2, Some(24)),
+        (only(&["shop", "blog"]), 1, 1, Some(2)),
+        (except(&["shop"]), 0, 1, Some(23)),
+        (
+            json!({ "mode": "only", "namespaces": ["Not a name"] }),
+            0,
+            0,
+            None,
+        ),
+    ] {
+        reading(&harness, &chosen).await;
+        for function in [
+            "kube.workload.list",
+            "kube.deployment.list",
+            "kube.workload.namespaces",
+        ] {
+            let page = list(&harness, function, json!({})).await;
+            let found = page.to_string().contains("\"shop\"");
+            assert_eq!(found, listed == 1, "{function} {chosen}");
+        }
+        let everywhere = harness
+            .call(Who::Admin, "kube.workload.list", json!({}))
+            .await;
+        let everywhere = names(rows(data(&everywhere))).contains(&"collector");
+        assert!(everywhere, "{chosen}");
+
+        let params = json!({ "cluster": PRODUCTION });
+        let page = harness
+            .call(Who::Admin, "kube.cluster.overview", params)
+            .await;
+        let page = data(&page);
+        assert_eq!(page["workloads"]["total"], json!(total), "{chosen}");
+        let counted = json!({ "read": read, "total": 24 });
+        assert_eq!(page["namespaces"], counted, "{chosen}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_form_is_offered_what_is_left_out_too_and_pods_are_counted_only_where_keel_reads() {
+    let fake = Fake::start(|seen| match seen.path.as_str() {
+        "/api/v1/namespaces" => {
+            let found = ["bank", "blog", "shop"].map(|name| row("", name, json!([name])));
+            table(&["Name"], &found, "")
+        }
+        "/api/v1/pods" => {
+            let pods = [("bank", "a"), ("blog", "b"), ("shop", "c"), ("shop", "d")];
+            let found = pods.map(|(home, name)| row(home, name, json!([name])));
+            table(&["Name"], &found, "")
+        }
+        _ => Answer::Json(404, json!({ "message": "not found" })),
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+    reading(&harness, &except(&["bank"])).await;
+    let asked = |all: Value| json!({ "scope": { "cluster": PRODUCTION, "all": all } });
+
+    let blog = json!(["blog", "1 pod"]);
+    let shop = json!(["shop", "2 pods"]);
+    for (all, expected) in [
+        (json!(false), vec![blog.clone(), shop.clone()]),
+        (json!(true), vec![json!(["bank", null]), blog, shop]),
+    ] {
+        let offered = harness.call(Who::Admin, NAMESPACES, asked(all)).await;
+        let offered: Vec<Value> = rows(data(&offered))
+            .iter()
+            .map(|choice| json!([choice["value"], choice["hint"]]))
+            .collect();
+        assert_eq!(offered, expected);
+    }
+    let odd = harness
+        .call(Who::Admin, NAMESPACES, asked(json!("yes")))
+        .await;
+    let error = odd.error().expect("a refusal");
+    assert_eq!(error.fields[0].path, "scope.all");
     harness.finish().await;
 }

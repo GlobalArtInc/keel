@@ -228,15 +228,11 @@ impl Granted {
             None => Scope::All,
             Some(listed) => Scope::Named(named(listed).ok_or(Refused::Stored)?),
         };
-        let reads = match row.reads.as_ref().filter(|chosen| !chosen.is_null()) {
-            None => Scope::All,
-            Some(chosen) => reads(chosen).ok_or(Refused::Stored)?,
-        };
         Ok(Self {
             rights,
             scope,
             secrets: row.secrets,
-            reads,
+            reads: chosen(row)?,
         })
     }
 
@@ -257,6 +253,18 @@ impl Granted {
 
     pub(crate) fn secrets(&self) -> Option<Scope> {
         self.secrets.then(|| self.placed())
+    }
+
+    pub(crate) fn count(&self, total: Option<i32>) -> Option<i32> {
+        let number = |names: &BTreeSet<Namespace>| i32::try_from(names.len()).unwrap_or(i32::MAX);
+        match self.reading() {
+            Scope::All => total,
+            Scope::Named(names) => {
+                let named = number(&names);
+                Some(total.map_or(named, |total| named.min(total)))
+            }
+            Scope::Except(names) => total.map(|total| total.saturating_sub(number(&names)).max(0)),
+        }
     }
 
     pub(crate) fn holds_the_rights_of(&self, other: &Self) -> bool {
@@ -292,6 +300,23 @@ fn named(listed: &Value) -> Option<BTreeSet<Namespace>> {
         .map(|name| Namespace::parse(name.as_str()?).ok())
         .collect();
     names.filter(|names| !names.is_empty())
+}
+
+pub(crate) fn chosen(row: &cluster::Model) -> Result<Scope, Refused> {
+    match row.reads.as_ref().filter(|chosen| !chosen.is_null()) {
+        None => Ok(Scope::All),
+        Some(chosen) => reads(chosen).ok_or(Refused::Stored),
+    }
+}
+
+pub(crate) fn kept(reads: &Scope) -> Option<Value> {
+    let (mode, names) = match reads {
+        Scope::All => return None,
+        Scope::Named(names) => (ONLY, names),
+        Scope::Except(names) => (EXCEPT, names),
+    };
+    let names: Vec<&str> = names.iter().map(Namespace::as_str).collect();
+    Some(json!({ MODE: mode, NAMESPACES: names }))
 }
 
 pub(crate) fn reads(chosen: &Value) -> Option<Scope> {
@@ -481,6 +506,25 @@ mod tests {
         }
         let most = json!({ "mode": "only", "namespaces": names(READS_CAP) });
         assert!(reads(&most).is_some());
+    }
+
+    #[test]
+    fn a_choice_of_reading_is_kept_as_it_is_read_back_and_counted_among_all() {
+        let both = scope(&["bank", "shop"]);
+        for (chosen, of_known, of_unknown) in [
+            (Scope::All, Some(24), None),
+            (Scope::Named(both.clone()), Some(2), Some(2)),
+            (Scope::Except(both), Some(22), None),
+        ] {
+            let row = cluster::Model {
+                reads: kept(&chosen),
+                ..cluster::sample("view")
+            };
+            let granted = Granted::stored(&row).expect("the rights");
+            assert_eq!(granted.reads, chosen);
+            assert_eq!(granted.count(Some(24)), of_known, "{chosen:?}");
+            assert_eq!(granted.count(None), of_unknown, "{chosen:?}");
+        }
     }
 
     #[test]

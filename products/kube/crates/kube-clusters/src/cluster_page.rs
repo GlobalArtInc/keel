@@ -23,7 +23,7 @@ use crate::load::share;
 use crate::object_place::is_wide;
 use crate::probe::{Held, Judged};
 use crate::workload_page::{LIMIT, clean, label, opened, within};
-use crate::{cluster, probe, workload};
+use crate::{cluster, probe, snapshot, workload};
 
 pub(crate) const OVERVIEW: &str = "kube.cluster.overview";
 const READ: &str = "kube.cluster.read";
@@ -69,6 +69,7 @@ struct Shown {
     authority_until: Option<DateTime<Utc>>,
     account: Option<AccountView>,
     nodes: Option<NodesView>,
+    namespaces: NamespacesView,
     workloads: WorkloadsView,
     pods: Option<PodsView>,
     problems: Vec<ProblemView>,
@@ -145,6 +146,14 @@ struct NodeView {
     cpu: Option<f64>,
     memory: Option<f64>,
     pods: Option<usize>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "ClusterOverviewNamespaces")]
+struct NamespacesView {
+    read: Option<i32>,
+    total: Option<i32>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, JsonSchema)]
@@ -231,8 +240,8 @@ pub(crate) fn overview() -> FunctionDef {
                 .await?
                 .ok_or_else(|| KeelError::not_found("keel.error.not_found"))?;
             let now = call.require::<dyn Clock>()?.now();
-            let counts = WorkloadsView::read(call.db(), &row.id).await?;
-            let unwell = unwell(call.db(), &row.id).await?;
+            let counts = WorkloadsView::read(call.db(), &row).await?;
+            let unwell = unwell(call.db(), &row).await?;
             let mut shown = Shown::stored(&row, counts, now);
             let until = Instant::now() + LIMIT;
             let clusters = call.require::<dyn Clusters>()?;
@@ -271,13 +280,13 @@ async fn reached(
     })
 }
 
-async fn unwell(db: &Db, cluster: &str) -> Result<Vec<workload::Model>> {
+async fn unwell(db: &Db, row: &cluster::Model) -> Result<Vec<workload::Model>> {
     let short = Condition::all()
         .add(workload::Column::Status.eq(PROGRESS))
         .add(workload::Column::Kind.is_not_in([JOB, CRON_JOB]))
         .add(Expr::col(workload::Column::Ready).lt(Expr::col(workload::Column::Wanted)));
     Ok(workload::Entity::find()
-        .filter(workload::Column::ClusterId.eq(cluster))
+        .filter(snapshot::workloads(row))
         .filter(
             Condition::any()
                 .add(workload::Column::Status.eq(FAILED))
@@ -293,13 +302,13 @@ async fn unwell(db: &Db, cluster: &str) -> Result<Vec<workload::Model>> {
 }
 
 impl WorkloadsView {
-    async fn read(db: &Db, cluster: &str) -> Result<Self> {
+    async fn read(db: &Db, row: &cluster::Model) -> Result<Self> {
         let counted = workload::Entity::find()
             .select_only()
             .column(workload::Column::Status)
             .column(workload::Column::Manager)
             .column_as(workload::Column::Id.count(), "count")
-            .filter(workload::Column::ClusterId.eq(cluster))
+            .filter(snapshot::workloads(row))
             .group_by(workload::Column::Status)
             .group_by(workload::Column::Manager)
             .into_tuple::<(String, Option<String>, i64)>()
@@ -339,6 +348,7 @@ impl Shown {
         let authority_until = Authority::from_pem(&row.authority)
             .ok()
             .and_then(|authority| authority.until());
+        let granted = Granted::stored(row).ok();
         Self {
             id: row.id.clone(),
             name: row.name.clone(),
@@ -348,9 +358,13 @@ impl Shown {
             error: row.error.as_deref().map(key_alone),
             seen_at: row.seen_at,
             authority_until,
-            account: Granted::stored(row)
-                .ok()
-                .map(|granted| AccountView::of(row.own_account, &granted)),
+            namespaces: NamespacesView {
+                read: granted
+                    .as_ref()
+                    .and_then(|granted| granted.count(row.namespaces_total)),
+                total: row.namespaces_total,
+            },
+            account: granted.map(|granted| AccountView::of(row.own_account, &granted)),
             nodes: None,
             workloads,
             pods: None,
