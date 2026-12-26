@@ -12,11 +12,25 @@ function toDate(value: string | Date): Date {
   return value instanceof Date ? value : new Date(value);
 }
 
+function namedZone(): string | null {
+  const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (!zone) {
+    return null;
+  }
+  try {
+    new Intl.DateTimeFormat(DEFAULT_LOCALE, { timeZone: zone });
+    return zone;
+  } catch {
+    return null;
+  }
+}
+
 @Injectable({ providedIn: 'root' })
 export class KeelDates {
   private readonly boot = inject(KeelBoot);
 
-  readonly zone = computed(() => this.boot.principal()?.tz ?? UTC);
+  readonly browserZone = namedZone();
+  readonly zone = computed(() => this.boot.principal()?.tz ?? this.browserZone ?? UTC);
   readonly locale = computed(() => this.boot.principal()?.lang ?? DEFAULT_LOCALE);
 
   parse(wire: string): Date {
