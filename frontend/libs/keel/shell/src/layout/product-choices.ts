@@ -2,7 +2,7 @@ import { Injectable, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { KeelBoot, KeelCallError, KeelClient, KeelEvents } from '@globalart/keel/client';
 import { optionsQuery, unreachable } from '@globalart/keel/forms';
-import type { Choice, Choices } from '@globalart/keel/meta';
+import type { Choice, Choices, Envelope } from '@globalart/keel/meta';
 import { invalidations } from '@globalart/keel/renderer';
 import { firstValueFrom } from 'rxjs';
 import type { ChoiceList } from './product-menu';
@@ -17,7 +17,9 @@ async function readChoices(client: KeelClient, func: string): Promise<ChoiceList
   const choices: Choice[] = [];
   let cursor: string | null = null;
   for (let page = 0; page < CHOICE_PAGES; page++) {
-    const envelope = await firstValueFrom(client.call<Choices>(func, optionsQuery('', {}, cursor)));
+    const envelope: Envelope<Choices> = await firstValueFrom(
+      client.call<Choices>(func, optionsQuery('', {}, cursor)),
+    );
     if (!envelope.ok) {
       throw new KeelCallError(envelope.error);
     }
