@@ -695,6 +695,10 @@
         "verify": "Verify"
       },
       "logout": "Log out",
+      "menu": {
+        "all": "All sections",
+        "none": "Nothing to choose yet"
+      },
       "method": {
         "add": "Add",
         "check": {

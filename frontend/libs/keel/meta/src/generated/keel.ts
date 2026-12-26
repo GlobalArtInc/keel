@@ -351,7 +351,23 @@ export interface BootMenuItem {
   icon?: string | null;
   badge?: Badge | null;
   order?: number;
+  own_menu?: boolean;
+  switcher?: BootSwitcher | null;
+  scoped?: boolean;
+  divided?: boolean;
   children?: BootMenuItem[];
+}
+export interface BootSwitcher {
+  label: string;
+  func: string;
+  param: string;
+  all?: BootSwitcherLink | null;
+  edit?: BootSwitcherLink | null;
+  create?: BootSwitcherLink | null;
+}
+export interface BootSwitcherLink {
+  func: string;
+  label: string;
 }
 export interface BootWidget {
   kind: WidgetKind;
@@ -424,6 +440,8 @@ export interface Choice {
   icon?: string | null;
   group?: string | null;
   locked?: string[];
+  tone?: Tone | null;
+  absent?: string[];
 }
 export interface Choices {
   data: Choice[];
@@ -486,6 +504,7 @@ export interface Descriptor {
 export interface ScreenUi {
   title: string;
   search?: string[];
+  scope?: string[];
   columns?: Column[];
   actions?: Action[];
   row_actions?: string[];

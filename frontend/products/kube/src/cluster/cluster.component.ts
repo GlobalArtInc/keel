@@ -158,6 +158,7 @@ type Acting = 'recheck' | 'disconnect';
                 icon="chevron-down"
                 class="more-actions"
                 [label]="t(keys.more)"
+                [title]="t(keys.more)"
                 [loading]="acting() !== null"
                 [phxDropdownTrigger]="menu"
               ></button>

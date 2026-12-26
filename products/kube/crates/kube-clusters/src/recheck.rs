@@ -9,11 +9,13 @@ use keel::sdk::tokio::time::timeout;
 use crate::access::Refused;
 use crate::cluster;
 use crate::connect::{ClusterPicked, ERROR_CHANGED, MANAGE, missing, refuse_reader};
+use crate::lanes::{Closed, Stage};
 use crate::poll::{Herald, NOT_STARTED, Poller, Visit};
 
 pub(crate) const RECHECK: &str = "kube.cluster.recheck";
 const WAIT: Duration = Duration::from_secs(55);
 const ERROR_POLLING: &str = "kube.cluster.error.polling";
+const ERROR_BUSY: &str = "kube.cluster.error.busy";
 
 #[derive(Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -58,13 +60,15 @@ async fn polled(call: &Call<ClusterPicked>, poller: &Poller) -> Result<Rechecked
         principal: call.principal().clone(),
         request_id: call.request_id().to_owned(),
     };
-    let polling = || KeelError::conflict(ERROR_POLLING);
     let outcome = poller
         .once(call.db().clone(), id, herald)?
-        .ok_or_else(polling)?;
+        .map_err(|closed| match closed {
+            Closed::Stopped => KeelError::unavailable(NOT_STARTED),
+            Closed::Taken(stage) => taken(stage),
+        })?;
     let visit = timeout(WAIT, outcome)
         .await
-        .map_err(|_| polling())?
+        .map_err(|_| taken(poller.stage(id).unwrap_or(Stage::Working)))?
         .map_err(|_| KeelError::unavailable(NOT_STARTED))??;
     let reason = match visit {
         Visit::Done { failure, .. } => failure,
@@ -83,6 +87,13 @@ async fn polled(call: &Call<ClusterPicked>, poller: &Poller) -> Result<Rechecked
         state: row.state,
         version: row.version,
         seen_at: row.seen_at,
+    })
+}
+
+fn taken(stage: Stage) -> KeelError {
+    KeelError::conflict(match stage {
+        Stage::Waiting => ERROR_BUSY,
+        Stage::Working => ERROR_POLLING,
     })
 }
 

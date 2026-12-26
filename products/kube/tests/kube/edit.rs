@@ -13,7 +13,7 @@ use crate::connect::{
     with, without,
 };
 use crate::fake::{Authority, Fake, TOKEN, packed, well};
-use crate::support::{PRODUCTION, data, execute, journal, sealed_token, seeded};
+use crate::support::{PRODUCTION, booted, data, execute, journal, planted, sealed_token, seeded};
 
 const EDIT: &str = "kube.cluster.edit";
 const CHECK: &str = "kube.cluster.edit.check";
@@ -84,18 +84,9 @@ async fn the_stored_key_follows_the_address_only_under_the_stored_authority() {
         (&misnamed, "certificate.wrong_name"),
         (&public, "certificate.not_kubernetes"),
     ] {
-        let params = kept(&fake.address);
         assert_eq!(
-            refused(&harness, EDIT, params.clone()).await,
+            refused(&harness, EDIT, kept(&fake.address)).await,
             at("server", reason)
-        );
-        let checked = harness
-            .call(Who::Admin, CHECK, without(params, "name"))
-            .await;
-        let reason = format!("kube.cluster.error.{reason}");
-        assert_eq!(
-            rows_of(data(&checked))[0],
-            json!(["answers", null, "no", reason])
         );
         assert!(fake.seen().is_empty(), "{reason}");
     }
@@ -132,10 +123,9 @@ async fn the_stored_key_follows_the_address_only_under_the_stored_authority() {
 }
 
 #[tokio::test]
-async fn a_new_authority_with_the_stored_key_is_one_certificate_that_proves_the_stored_address() {
+async fn another_authority_is_taken_only_together_with_a_new_key() {
     let fake = Fake::under(&Arc::new(Authority::new()), &API, well);
     let elsewhere = Fake::under(&fake.authority, &API, well);
-    let nameless = Fake::start(well);
     let harness = attached(&fake).await;
     let former = Authority::new().pem();
     execute(
@@ -143,21 +133,15 @@ async fn a_new_authority_with_the_stored_key_is_one_certificate_that_proves_the_
         &format!("UPDATE kube_cluster SET authority = '{}'", former.trim()),
     )
     .await;
-    let (own, foreign) = (fake.authority.pem(), Authority::new().pem());
+    let own = fake.authority.pem();
     let params = with(
         kept(&fake.address),
         json!({ "authority": "new", "certificate": own }),
     );
 
     for (changes, expected) in [
-        (
-            json!({ "certificate": foreign }),
-            at("certificate", "certificate.unknown_issuer"),
-        ),
-        (
-            json!({ "certificate": format!("{own}{foreign}") }),
-            at("certificate", "several"),
-        ),
+        (json!({}), at("key", "new_key")),
+        (json!({ "server": elsewhere.address }), at("key", "new_key")),
         (
             json!({ "certificate": "nonsense" }),
             at("certificate", "certificate.authority"),
@@ -171,7 +155,6 @@ async fn a_new_authority_with_the_stored_key_is_one_certificate_that_proves_the_
             json!({ "answer": fake.authority.pasted() }),
             at("answer", "unchosen"),
         ),
-        (json!({ "server": elsewhere.address }), at("key", "both")),
         (json!({ "seen": "any" }), at("seen", "field")),
     ] {
         let params = with(params.clone(), changes);
@@ -179,46 +162,38 @@ async fn a_new_authority_with_the_stored_key_is_one_certificate_that_proves_the_
     }
     assert!(fake.seen().is_empty() && elsewhere.seen().is_empty());
 
-    let renewed = harness.call(Who::Admin, EDIT, params).await;
+    let rekeyed = with(
+        params.clone(),
+        json!({ "key": "new", "way": "account", "answer": fake.authority.pasted() }),
+    );
+    let renewed = harness.call(Who::Admin, EDIT, rekeyed).await;
     assert_eq!(told(data(&renewed)), None);
     assert_eq!(harness.database().rows(AUTHORITY).await, [own.trim()]);
     let event = audited(&fake.address).await;
-    assert_eq!(event.params["changed"], json!(["authority"]));
+    assert_eq!(event.params["changed"], json!(["authority", "key"]));
 
+    let same = with(
+        params,
+        json!({ "certificate": format!("office\n{own}"), "server": elsewhere.address }),
+    );
+    let moved = harness.call(Who::Admin, EDIT, same).await;
+    assert_eq!(told(data(&moved)), None);
+    assert_eq!(harness.database().rows(AUTHORITY).await, [own.trim()]);
+    let event = audited(&elsewhere.address).await;
+    assert_eq!(event.params["changed"], json!(["server"]));
+
+    let bundle = format!("{own}{}", former.trim());
     execute(
         &harness,
-        &format!(
-            "UPDATE kube_cluster SET authority = '{own}{}'",
-            foreign.trim()
-        ),
+        &format!("UPDATE kube_cluster SET authority = '{bundle}'"),
     )
     .await;
+    let asked = fake.seen().len();
     assert_eq!(
-        refused(&harness, EDIT, kept(&elsewhere.address)).await,
+        refused(&harness, EDIT, kept(&fake.address)).await,
         at("server", "bundle")
     );
-    assert!(elsewhere.seen().is_empty());
-
-    execute(
-        &harness,
-        &format!(
-            "UPDATE kube_cluster SET server = '{}', authority = '{}'",
-            nameless.address,
-            former.trim()
-        ),
-    )
-    .await;
-    let certificate = nameless.authority.pem();
-    let params = with(
-        kept(&nameless.address),
-        json!({ "authority": "new", "certificate": certificate }),
-    );
-    assert_eq!(
-        refused(&harness, EDIT, params).await,
-        at("server", "certificate.not_kubernetes")
-    );
-    assert!(nameless.seen().is_empty());
-
+    assert_eq!(fake.seen().len(), asked);
     let published = harness.database().rows(TOLD).await;
     for text in [
         format!("{published:?}"),
@@ -231,7 +206,58 @@ async fn a_new_authority_with_the_stored_key_is_one_certificate_that_proves_the_
 }
 
 #[tokio::test]
-async fn only_a_new_key_moves_the_address_and_the_authority_at_once() {
+async fn a_check_is_in_the_audit_before_the_stored_key_goes_to_another_address() {
+    let first = Fake::start(well);
+    let second = Fake::under(&first.authority, &API, well);
+    let foreign = Fake::start(well);
+    let public = Fake::under(&first.authority, &[HERE], well);
+    let asked = |fake: &Fake| without(kept(&fake.address), "name");
+
+    for harness in [planted(booted(None).await).await, seeded().await] {
+        point(&harness, &first).await;
+        let reply = harness.call(Who::Admin, CHECK, asked(&second)).await;
+        let error = reply.error().expect("a refusal");
+        assert_eq!(error.key, "kube.cluster.error.unrecorded");
+        harness.finish().await;
+    }
+    assert!(second.seen().is_empty());
+
+    let harness = planted(booted(Some(&keel_system::audit::MODULE)).await).await;
+    point(&harness, &first).await;
+    let before = stored(&harness).await;
+    let admin = harness.principal(Who::Admin).id;
+    for (fake, reason) in [
+        (&foreign, Some("certificate.unknown_issuer")),
+        (&public, Some("certificate.not_kubernetes")),
+        (&second, None),
+        (&first, None),
+    ] {
+        let checked = harness.call(Who::Admin, CHECK, asked(fake)).await;
+        let verdict = if reason.is_some() { "no" } else { "yes" };
+        let reason = reason.map(|reason| format!("kube.cluster.error.{reason}"));
+        assert_eq!(
+            rows_of(data(&checked))[0],
+            json!(["answers", null, verdict, reason])
+        );
+        assert_eq!(fake.seen().is_empty(), reason.is_some());
+        let trail = format!(
+            "SELECT concat_ws(' ', principal_id, subject, params_redacted->'from'->>'server')
+             FROM audit_call WHERE function = '{CHECK}' AND params_redacted->>'server' = '{}'",
+            fake.address
+        );
+        let expected = if fake.address == first.address {
+            Vec::new()
+        } else {
+            vec![format!("{admin} {PRODUCTION} {}", first.address)]
+        };
+        assert_eq!(harness.database().rows(&trail).await, expected);
+    }
+    assert_eq!(stored(&harness).await, before);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_new_key_moves_the_address_and_the_authority_at_once() {
     let (first, second) = (Fake::start(well), Fake::start(well));
     let harness = attached(&first).await;
     let key = sealed(&harness).await;
@@ -250,6 +276,14 @@ async fn only_a_new_key_moves_the_address_and_the_authority_at_once() {
             at("certificate", "another_authority")
         );
     }
+    let foreign = with(
+        params.clone(),
+        json!({ "authority": "new", "certificate": Authority::new().pem() }),
+    );
+    assert_eq!(
+        refused(&harness, EDIT, foreign).await,
+        at("certificate", "certificate.unknown_issuer")
+    );
     assert_eq!(
         refused(&harness, EDIT, without(params.clone(), "answer")).await,
         at("answer", "missing")
@@ -366,6 +400,7 @@ async fn a_connection_changed_between_the_check_and_the_save_is_not_overwritten(
 #[tokio::test]
 async fn the_form_reads_neither_the_key_nor_the_certificate_and_a_check_saves_nothing() {
     let fake = Fake::start(well);
+    let elsewhere = Fake::under(&fake.authority, &API, well);
     let harness = attached(&fake).await;
     let read = harness
         .call(Who::Admin, GET, json!({ "id": PRODUCTION }))
@@ -382,7 +417,7 @@ async fn the_form_reads_neither_the_key_nor_the_certificate_and_a_check_saves_no
 
     let before = stored(&harness).await;
     let params = without(kept(&fake.address), "name");
-    let checked = harness.call(Who::Admin, CHECK, params.clone()).await;
+    let checked = harness.call(Who::Admin, CHECK, params).await;
     let checked = data(&checked);
     assert_eq!(rows_of(checked)[0], json!(["answers", null, "yes", null]));
     assert_eq!(checked["server"], json!(fake.address));
@@ -391,15 +426,17 @@ async fn the_form_reads_neither_the_key_nor_the_certificate_and_a_check_saves_no
     let asked = fake.seen().len();
     let mut reader = harness.principal(Who::Admin).clone();
     reader.scope = Reach::ReadOnly;
+    let moved = kept(&elsewhere.address);
     for (function, params) in [
-        (CHECK, params),
+        (CHECK, without(moved.clone(), "name")),
         ("kube.cluster.recheck", json!({ "id": PRODUCTION })),
-        (EDIT, kept(&fake.address)),
+        (EDIT, moved),
     ] {
         let reply = harness.call_as_principal(&reader, function, params).await;
         let error = reply.error().expect("a refusal");
         assert_eq!(error.key, "keel.error.token_read_only", "{function}");
     }
     assert_eq!(fake.seen().len(), asked);
+    assert!(elsewhere.seen().is_empty());
     harness.finish().await;
 }

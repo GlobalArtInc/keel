@@ -46,12 +46,19 @@ pub(crate) fn journal() -> Vec<AuditEvent> {
 }
 
 pub(crate) async fn boot() -> Harness {
-    Harness::new()
+    booted(Some(&JOURNALIST)).await
+}
+
+pub(crate) async fn booted(audit: Option<&'static ModuleDef>) -> Harness {
+    let harness = Harness::new()
         .product(&keel_kube::MANIFEST)
-        .module(&keel_system::cron::MODULE)
-        .module(&JOURNALIST)
-        .boot()
-        .await
+        .module(&keel_system::cron::MODULE);
+    match audit {
+        Some(audit) => harness.module(audit),
+        None => harness,
+    }
+    .boot()
+    .await
 }
 
 pub(crate) fn sealed_token(harness: &Harness, token: &str) -> String {
@@ -77,7 +84,10 @@ pub(crate) async fn execute(harness: &Harness, sql: &str) {
 }
 
 pub(crate) async fn seeded() -> Harness {
-    let harness = boot().await;
+    planted(boot().await).await
+}
+
+pub(crate) async fn planted(harness: Harness) -> Harness {
     execute(
         &harness,
         &format!(

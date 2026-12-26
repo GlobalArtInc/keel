@@ -1,6 +1,6 @@
 {
   "keel": {
-    "version": "0.8.0-rc.10",
+    "version": "0.8.0-rc.12",
     "api": 1
   },
   "products": [
@@ -125,6 +125,7 @@
           "kind": "list",
           "icon": "network",
           "order": 45,
+          "own_menu": true,
           "children": [
             {
               "path": "dns/zones/list",
@@ -135,20 +136,36 @@
               "order": 10
             },
             {
-              "path": "dns/zones/report",
-              "label": "dns.report.zones.title",
-              "func": "dns.report.zones",
-              "kind": "report",
-              "icon": "chart-line",
-              "order": 20
-            },
-            {
               "path": "dns/zones/templates",
               "label": "dns.template.list.title",
               "func": "dns.template.list",
               "kind": "list",
               "icon": "layers",
+              "order": 20
+            },
+            {
+              "path": "dns/zones/secondary",
+              "label": "dns.secondary.list.title",
+              "func": "dns.secondary.list",
+              "kind": "list",
+              "icon": "server",
               "order": 30
+            },
+            {
+              "path": "dns/zones/report",
+              "label": "dns.report.zones.title",
+              "func": "dns.report.zones",
+              "kind": "report",
+              "icon": "chart-line",
+              "order": 40
+            },
+            {
+              "path": "dns/zones/nameservers",
+              "label": "dns.settings.nameservers",
+              "func": "dns.settings.edit",
+              "kind": "form",
+              "icon": "sliders-horizontal",
+              "order": 50
             }
           ]
         }
@@ -163,18 +180,37 @@
         {
           "path": "kube/resources",
           "label": "kube.menu.title",
-          "func": "kube.cluster.list",
-          "kind": "list",
+          "func": "kube.cluster.overview",
+          "kind": "get",
           "icon": "cloud",
           "order": 10,
+          "own_menu": true,
+          "switcher": {
+            "label": "kube.menu.cluster",
+            "func": "kube.cluster.options",
+            "param": "cluster",
+            "all": {
+              "func": "kube.cluster.list",
+              "label": "kube.menu.all_clusters"
+            },
+            "edit": {
+              "func": "kube.cluster.edit",
+              "label": "kube.menu.edit_cluster"
+            },
+            "create": {
+              "func": "kube.cluster.create",
+              "label": "kube.menu.connect_cluster"
+            }
+          },
           "children": [
             {
-              "path": "kube/resources/clusters",
-              "label": "kube.cluster.list.title",
-              "func": "kube.cluster.list",
-              "kind": "list",
-              "icon": "cloud",
-              "order": 10
+              "path": "kube/resources/overview",
+              "label": "kube.menu.overview",
+              "func": "kube.cluster.overview",
+              "kind": "get",
+              "icon": "layout-dashboard",
+              "order": 10,
+              "scoped": true
             },
             {
               "path": "kube/resources/workloads",
@@ -182,7 +218,8 @@
               "func": "kube.workload.list",
               "kind": "list",
               "icon": "boxes",
-              "order": 20
+              "order": 50,
+              "scoped": true
             },
             {
               "path": "kube/resources/releases",
@@ -190,7 +227,8 @@
               "func": "kube.release.list",
               "kind": "list",
               "icon": "package",
-              "order": 60
+              "order": 60,
+              "scoped": true
             }
           ]
         }
@@ -386,6 +424,7 @@
           "kind": "list",
           "icon": "boxes",
           "order": 46,
+          "own_menu": true,
           "children": [
             {
               "path": "containers/containers/containers",
@@ -433,7 +472,8 @@
               "func": "containers.registry.list",
               "kind": "list",
               "icon": "store",
-              "order": 60
+              "order": 60,
+              "divided": true
             },
             {
               "path": "containers/containers/servers",

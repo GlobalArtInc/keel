@@ -2,6 +2,7 @@ use std::sync::OnceLock;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use keel::sdk::serde_json::Map;
 use keel::sdk::system::SecretCipher;
 
 use crate::access::{self, Granted, Refused};
@@ -15,7 +16,20 @@ pub use crate::snapshot::{Snapshot, all as snapshots};
 pub use crate::snapshots::Sheets;
 pub use keel_kube_client::{Client, Scope};
 
+pub const CLUSTER_PARAM: &str = "cluster";
+pub const RELEASES_PATH: &str = "kube/resources/releases";
+
 const CONNECTED: &str = "connected";
+
+pub fn scoped_cluster(scope: &Map<String, Value>) -> Option<String> {
+    scope.get(CLUSTER_PARAM).map(|given| {
+        given
+            .as_str()
+            .and_then(|text| text.parse::<Id>().ok())
+            .map(|id| id.to_string())
+            .unwrap_or_default()
+    })
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Connected {

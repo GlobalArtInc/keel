@@ -3,6 +3,7 @@ use keel::sdk::escape_like;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use keel_kube_clusters::api::{CLUSTER_PARAM, scoped_cluster};
 
 use crate::{poll, release};
 
@@ -28,7 +29,11 @@ impl ListSource for Releases {
     type Row = release::Model;
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<release::Model>> {
-        let page = fetch_page(release::Entity::find(), call, spec).await?;
+        let mut select = release::Entity::find();
+        if let Some(cluster) = scoped_cluster(&call.params().scope) {
+            select = select.filter(release::Column::ClusterId.eq(cluster));
+        }
+        let page = fetch_page(select, call, spec).await?;
         Ok(page.notes(poll::notes(call).await?))
     }
 }
@@ -39,6 +44,7 @@ pub(crate) fn list() -> FunctionDef {
         .access(Level::Admin, READ)
         .unowned()
         .ui(List::new("kube.release.list.title")
+            .scope([CLUSTER_PARAM])
             .search(["name", "chart", "namespace"])
             .column(Column::new("name", ColumnType::Text).sortable().primary())
             .column(
@@ -77,6 +83,9 @@ pub(crate) fn namespaces() -> FunctionDef {
                 .select_only()
                 .column(release::Column::Namespace)
                 .distinct();
+            if let Some(cluster) = scoped_cluster(&query.scope) {
+                select = select.filter(release::Column::ClusterId.eq(cluster));
+            }
             let limit = if query.values.is_empty() {
                 if !query.search.is_empty() {
                     let pattern = format!("%{}%", escape_like(&query.search));

@@ -20,7 +20,7 @@ use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 
 use crate::access::{self, Granted, Refused};
 use crate::address::{self, Fault};
-use crate::lanes::Lanes;
+use crate::lanes::{Closed, Lanes, Stage};
 use crate::snapshots::Sheets;
 use crate::store::Changed;
 use crate::{cluster, probe, store};
@@ -148,11 +148,15 @@ impl Poller {
         db: Db,
         id: &str,
         herald: Herald,
-    ) -> Result<Option<oneshot::Receiver<Result<Visit>>>> {
+    ) -> Result<std::result::Result<oneshot::Receiver<Result<Visit>>, Closed>> {
         let attached = Arc::clone(self.attached()?);
         Ok(self
             .lanes
             .hand(id, attached.once(db, id.to_owned(), herald)))
+    }
+
+    pub(crate) fn stage(&self, id: &str) -> Option<Stage> {
+        self.lanes.stage(id)
     }
 
     async fn start(&self, run: JobRun) -> Result<()> {

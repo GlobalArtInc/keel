@@ -1646,13 +1646,13 @@ A sync that succeeds after one that failed clears `error` and `error_params`, so
 `failed_at` is the check's.
 
 The menu group `dns` reads as one section: the section `dns/zones` is the single sidebar item
-"DNS" (icon `network`, order 45) and holds the tabs `dns/zones/list`, which opens
-`dns.zone.browse`, `dns/zones/report` and `dns/zones/templates`, after the report. A level that
-sees one tab of a section gets a plain item without the tab strip. There is no section for servers:
-the Zones list carries the buttons Settings (`dns.settings.edit`), Secondary servers
-(`dns.secondary.list`) and Primary servers (`dns.primary.list`) above the table, each opening its
-screen as a child with a back arrow, and the projection drops the ones the caller cannot call, so a
-user and a reseller see none. `dns.replica.list` and `dns.replica.get` stay as API without a menu
+"DNS" (icon `network`, order 45) with a menu of its own, whose entries are `dns/zones/list`, which
+opens `dns.zone.browse`, `dns/zones/templates`, `dns/zones/secondary` (`dns.secondary.list`),
+`dns/zones/report` and `dns/zones/nameservers`, the form `dns.settings.edit` under the label
+"Name servers". A user and a reseller see Zones, Templates and Report. The Zones list carries the
+buttons Settings (`dns.settings.edit`), Secondary servers (`dns.secondary.list`) and Primary servers
+(`dns.primary.list`) above the table, each opening its screen as a child with a back arrow, and the
+projection drops the ones the caller cannot call, so a user and a reseller see none. `dns.replica.list` and `dns.replica.get` stay as API without a menu
 node; the received zones are rows of the Zones list.
 
 **The Zones and records screens.** The list is full width, without a detail panel. The name of an own

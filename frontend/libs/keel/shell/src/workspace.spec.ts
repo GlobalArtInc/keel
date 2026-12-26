@@ -58,6 +58,42 @@ const SECTIONED: BootMenuGroup[] = [
   },
 ];
 
+const PRODUCT: BootMenuGroup[] = SECTIONED.map((group) => ({
+  ...group,
+  items: group.items.map((item) => ({ ...item, own_menu: true })),
+}));
+
+const DEEP: BootMenuGroup[] = [
+  {
+    id: 'kube',
+    label: 'kube.group',
+    icon: 'cloud',
+    items: [
+      {
+        path: 'kube/resources',
+        label: 'kube.section',
+        func: 'kube.pod.list',
+        own_menu: true,
+        children: [
+          {
+            path: 'kube/resources/workloads',
+            label: 'kube.workloads',
+            func: 'kube.pod.list',
+            children: [
+              {
+                path: 'kube/resources/workloads/pods',
+                label: 'kube.pod.list.title',
+                func: 'kube.pod.list',
+                scoped: true,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+];
+
 const ROUTES: Routes = [
   { path: '', pathMatch: 'full', children: [] },
   { path: 'login', children: [] },
@@ -1122,6 +1158,76 @@ describe('the open pages workspace', () => {
     expect(keel.listState('/f/dns.zone.edit?id=z1', 'dns.zone.edit')).toEqual(LIST);
     expect(storedTabs(ADMIN).map((item) => item.id)).toEqual(ids());
     expect(JSON.parse(localStorage.getItem(KEY(ADMIN)) ?? '{}').v).toBe(2);
+  });
+
+  it('an entry deep in a branch shares the tab of its section and keeps the address only with its value', async () => {
+    payload.set(bootAs(ADMIN, [], DEEP));
+    const keel = workspace();
+    await go('/f/kube.pod.list?cluster=c1&page=2');
+    expect(ids()).toEqual(['/kube/resources']);
+    const [section] = menuEntries(
+      DEEP.flatMap((group) => group.items),
+      (key) => key,
+    );
+    if (section === undefined) {
+      throw new Error('no section entry');
+    }
+
+    await keel.openFunc({ ...section, url: '/f/kube.pod.list?cluster=c1' });
+    await settle();
+    expect(url()).toBe('/f/kube.pod.list?cluster=c1&page=2');
+
+    await keel.openFunc({ ...section, url: '/f/kube.pod.list?cluster=c2' });
+    await settle();
+    expect(url()).toBe('/f/kube.pod.list?cluster=c2');
+    expect(ids()).toEqual(['/kube/resources']);
+  });
+
+  it('a screen opened from another place lands in the tab of a section with its own menu', async () => {
+    payload.set(bootAs(ADMIN, WIDGETS, PRODUCT));
+    const keel = workspace();
+    await go('/f/dns.zone.list');
+    await go('/');
+    await open('dns.record.list');
+    expect(ids()).toEqual(['home', '/dns/zones']);
+    expect(tabs().activeId()).toBe('/dns/zones');
+    expect(url()).toBe('/f/dns.record.list');
+    expect(keel.canLeave()).toBe(false);
+  });
+
+  it('a section without its own menu replaces its screen in place', async () => {
+    payload.set(bootAs(ADMIN, [], SECTIONED));
+    const keel = workspace();
+    await go('/f/dns.zone.list');
+    await open('dns.zone.edit');
+    expect(ids()).toEqual(['/dns/zones']);
+    expect(url()).toBe('/f/dns.zone.edit');
+    expect(keel.canLeave()).toBe(false);
+  });
+
+  it('a screen of the product opened from inside it is a child, and the menu goes to the section tab', async () => {
+    payload.set(bootAs(ADMIN, [], PRODUCT));
+    const keel = workspace();
+    await go('/f/dns.zone.list');
+    await open('dns.zone.edit');
+    expect(ids()).toEqual(['/dns/zones', '/f/dns.zone.edit']);
+    expect(groupOf('/f/dns.zone.edit')).toBe('/dns/zones');
+    expect(keel.canLeave()).toBe(true);
+
+    const section = entryOf(SECTIONED, 'dns.zone.list');
+    await keel.openFunc({ ...section, func: 'dns.zone.edit', url: '/f/dns.zone.edit' });
+    await settle();
+    expect(tabs().activeId()).toBe('/dns/zones');
+    expect(url()).toBe('/f/dns.zone.edit');
+    expect(keel.canLeave()).toBe(false);
+
+    await keel.activate(tab('/f/dns.zone.edit'));
+    await settle();
+    expect(tabs().activeId()).toBe('/f/dns.zone.edit');
+    expect(keel.leaveChild()).toBe(true);
+    await settle();
+    expect(tabs().activeId()).toBe('/dns/zones');
+    expect(ids()).toEqual(['/dns/zones']);
   });
 
   it('a section screen and a pinned tab cannot be left', async () => {

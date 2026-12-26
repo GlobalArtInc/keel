@@ -164,6 +164,12 @@ pub(crate) fn authority(row: &cluster::Model) -> Result<Authority, Refused> {
     Authority::from_pem(&row.authority).map_err(|_| Refused::Stored)
 }
 
+pub(crate) fn same_authority(row: &cluster::Model, given: &Authority) -> Option<Authority> {
+    authority(row)
+        .ok()
+        .filter(|stored| stored.holds_the_same(given))
+}
+
 pub(crate) fn unseal(
     row: &cluster::Model,
     cipher: &dyn SecretCipher,

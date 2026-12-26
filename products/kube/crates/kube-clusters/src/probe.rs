@@ -13,11 +13,17 @@ use crate::access::{Granted, Rights};
 use crate::address::{self, Address, Fault};
 use crate::given::{Fields, Place, SERVER};
 
-const PROOF: Duration = Duration::from_secs(4);
+pub(crate) const PROOF: Duration = Duration::from_secs(4);
 const LIMIT: Duration = Duration::from_secs(20);
 const SUFFIX_MAX: usize = 32;
 const CHANGE: [&str; 2] = ["patch", "update"];
 const LOOK: [&str; 2] = ["get", "list"];
+const WORKLOADS: [(&str, &str); 1] = [("apps", "deployments")];
+const SETTINGS: [(&str, &str); 3] = [
+    ("", "configmaps"),
+    ("", "services"),
+    ("networking.k8s.io", "ingresses"),
+];
 const RIGHT: &str = "kube.cluster.error.right";
 const METRICS: &str = "kube.cluster.error.metrics";
 const ANSWER: &str = "kube.cluster.error.answer";
@@ -202,28 +208,34 @@ fn is_version(text: &str) -> bool {
         })
 }
 
-pub(crate) async fn prove(place: Place, panel: Option<&Address>, fields: Fields) -> Result<Proof> {
+pub(crate) async fn prove(
+    place: Place,
+    panel: Option<&Address>,
+    fields: Fields,
+) -> Result<(Proof, Client)> {
     let print = place.print();
     let asked = async {
         let server = address::verify(&place.address, panel).await?;
         let client = place
             .client(server)
             .map_err(|error| refusal(&error, fields))?;
-        version(&client)
+        let version = version(&client)
             .await
-            .map_err(|error| refusal(&error, fields))
+            .map_err(|error| refusal(&error, fields))?;
+        Ok::<_, KeelError>((version, client))
     };
-    let version = tokio::time::timeout(PROOF, asked)
+    let (version, client) = tokio::time::timeout(PROOF, asked)
         .await
         .unwrap_or_else(|_| {
             Err(KeelError::validation(SLOW)
                 .field(SERVER)
                 .param("seconds", PROOF.as_secs()))
         })?;
-    Ok(Proof {
+    let proof = Proof {
         place: print,
         version,
-    })
+    };
+    Ok((proof, client))
 }
 
 fn refusal(error: &Error, fields: Fields) -> KeelError {
@@ -333,25 +345,25 @@ fn places(scope: &Scope) -> Vec<Option<&Namespace>> {
 async fn allowed(
     client: &Client,
     verbs: [&str; 2],
-    (group, resource): (&str, &str),
+    resources: &[(&str, &str)],
     places: &[Option<&Namespace>],
     until: Instant,
 ) -> Result<Vec<bool>, Error> {
-    let questions: Vec<Question> = places
-        .iter()
-        .flat_map(|place| {
-            verbs.map(|verb| {
+    let mut questions = Vec::new();
+    for place in places {
+        for (group, resource) in resources {
+            for verb in verbs {
                 let question = Question::new(verb, group, resource);
-                match place {
+                questions.push(match place {
                     Some(namespace) => question.within(namespace),
                     None => question,
-                }
-            })
-        })
-        .collect();
+                });
+            }
+        }
+    }
     let answers = within(until, client.can_i(&questions)).await?;
     Ok(answers
-        .chunks(verbs.len())
+        .chunks(verbs.len() * resources.len())
         .map(|answers| answers.iter().all(|allowed| *allowed))
         .collect())
 }
@@ -364,16 +376,36 @@ async fn changes(client: &Client, granted: &Granted, until: Instant) -> Vec<Chec
             .map(|place| CheckRow::new(Subject::Change, Verdict::AsChosen).within(place))
             .collect();
     }
-    let answers = allowed(client, CHANGE, ("apps", "deployments"), &places, until).await;
-    places
+    let row = |place: Option<&Namespace>, answer: Result<bool, Error>| {
+        CheckRow::judged(Subject::Change, &answer, RIGHT).within(place)
+    };
+    let workloads = match allowed(client, CHANGE, &WORKLOADS, &places, until).await {
+        Ok(workloads) => workloads,
+        Err(error) => {
+            return places
+                .into_iter()
+                .map(|place| row(place, Err(error.clone())))
+                .collect();
+        }
+    };
+    let open: Vec<Option<&Namespace>> = places
         .iter()
-        .enumerate()
-        .map(|(index, place)| {
-            let answer = answers
-                .as_ref()
-                .map(|answers| answers.get(index).copied().unwrap_or(false))
-                .map_err(Clone::clone);
-            CheckRow::judged(Subject::Change, &answer, RIGHT).within(*place)
+        .zip(&workloads)
+        .filter_map(|(place, workloads)| workloads.then_some(*place))
+        .collect();
+    let mut settings = allowed(client, CHANGE, &SETTINGS, &open, until)
+        .await
+        .map(Vec::into_iter);
+    places
+        .into_iter()
+        .zip(workloads)
+        .map(|(place, workloads)| {
+            let answer = match &mut settings {
+                _ if !workloads => Ok(false),
+                Ok(settings) => Ok(settings.next().unwrap_or(false)),
+                Err(error) => Err(error.clone()),
+            };
+            row(place, answer)
         })
         .collect()
 }
@@ -383,7 +415,7 @@ async fn secrets(client: &Client, granted: &Granted, until: Instant) -> CheckRow
         return CheckRow::new(Subject::Secrets, Verdict::AsChosen);
     }
     let places = places(&granted.scope);
-    let answer = allowed(client, LOOK, ("", "secrets"), &places, until)
+    let answer = allowed(client, LOOK, &[("", "secrets")], &places, until)
         .await
         .map(|answers| answers.iter().all(|allowed| *allowed));
     CheckRow::judged(Subject::Secrets, &answer, RIGHT)

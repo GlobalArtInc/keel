@@ -173,6 +173,47 @@
         "icon": "plus"
       },
       {
+        "id": "open",
+        "role": "child",
+        "screen": "kube.cluster.overview",
+        "icon": "folder-open",
+        "default": true,
+        "params": {
+          "cluster": "$id"
+        },
+        "row_only": true
+      },
+      {
+        "id": "edit",
+        "role": "edit",
+        "screen": "kube.cluster.edit",
+        "icon": "pencil",
+        "params": {
+          "id": "$id"
+        },
+        "row_only": true
+      },
+      {
+        "id": "access",
+        "role": "child",
+        "screen": "kube.cluster.access",
+        "icon": "shield",
+        "params": {
+          "id": "$id"
+        },
+        "row_only": true
+      },
+      {
+        "id": "recheck",
+        "role": "button",
+        "function": "kube.cluster.recheck",
+        "icon": "refresh-cw",
+        "params": {
+          "id": "$id"
+        },
+        "row_only": true
+      },
+      {
         "id": "disconnect",
         "role": "button",
         "function": "kube.cluster.delete",
@@ -187,6 +228,10 @@
       }
     ],
     "row_actions": [
+      "open",
+      "edit",
+      "access",
+      "recheck",
       "disconnect"
     ],
     "empty": {

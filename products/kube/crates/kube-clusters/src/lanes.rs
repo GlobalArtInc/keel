@@ -1,4 +1,5 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::sync::{Mutex, PoisonError};
 
 use keel::prelude::*;
@@ -7,8 +8,21 @@ use keel::sdk::tokio::task::JoinSet;
 
 const AT_ONCE: usize = 8;
 
+type Busy = Arc<Mutex<BTreeMap<String, Stage>>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stage {
+    Waiting,
+    Working,
+}
+
+pub(crate) enum Closed {
+    Stopped,
+    Taken(Stage),
+}
+
 pub struct Lanes {
-    busy: Arc<Mutex<BTreeSet<String>>>,
+    busy: Busy,
     slots: Arc<Semaphore>,
     tasks: Mutex<Option<JoinSet<()>>>,
 }
@@ -28,41 +42,57 @@ impl Lanes {
     where
         F: Future<Output = ()> + Send + 'static,
     {
+        self.enter(cluster, work).is_ok()
+    }
+
+    fn enter<F>(&self, cluster: &str, work: F) -> std::result::Result<(), Closed>
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
         let mut tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(tasks) = tasks.as_mut() else {
-            return false;
-        };
+        let tasks = tasks.as_mut().ok_or(Closed::Stopped)?;
         while let Some(ended) = tasks.try_join_next() {
             if let Err(error) = ended {
                 tracing::error!(error = %error, "a poll of a cluster did not finish");
             }
         }
-        let Some(lane) = Lane::take(&self.busy, cluster) else {
-            return false;
-        };
+        let lane = Lane::take(&self.busy, cluster).map_err(Closed::Taken)?;
         let slots = Arc::clone(&self.slots);
         tasks.spawn(async move {
-            let _lane = lane;
+            let held = lane;
             let Ok(_slot) = slots.acquire_owned().await else {
                 return;
             };
+            held.works();
             work.await;
         });
-        true
+        Ok(())
     }
 
-    pub(crate) fn hand<F>(&self, cluster: &str, work: F) -> Option<oneshot::Receiver<F::Output>>
+    pub(crate) fn stage(&self, cluster: &str) -> Option<Stage> {
+        self.busy
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(cluster)
+            .copied()
+    }
+
+    pub(crate) fn hand<F>(
+        &self,
+        cluster: &str,
+        work: F,
+    ) -> std::result::Result<oneshot::Receiver<F::Output>, Closed>
     where
         F: Future + Send + 'static,
         F::Output: Send + 'static,
     {
         let (tell, told) = oneshot::channel();
-        self.start(cluster, async move {
+        self.enter(cluster, async move {
             if tell.send(work.await).is_err() {
                 tracing::debug!("nobody waits for the outcome of a poll any more");
             }
-        })
-        .then_some(told)
+        })?;
+        Ok(told)
     }
 
     pub async fn stop(&self) {
@@ -78,19 +108,30 @@ impl Lanes {
 }
 
 struct Lane {
-    busy: Arc<Mutex<BTreeSet<String>>>,
+    busy: Busy,
     cluster: String,
 }
 
 impl Lane {
-    fn take(busy: &Arc<Mutex<BTreeSet<String>>>, cluster: &str) -> Option<Self> {
-        busy.lock()
+    fn take(busy: &Busy, cluster: &str) -> std::result::Result<Self, Stage> {
+        let mut lanes = busy.lock().unwrap_or_else(PoisonError::into_inner);
+        match lanes.entry(cluster.to_owned()) {
+            Entry::Occupied(taken) => Err(*taken.get()),
+            Entry::Vacant(free) => {
+                free.insert(Stage::Waiting);
+                Ok(Self {
+                    busy: Arc::clone(busy),
+                    cluster: cluster.to_owned(),
+                })
+            }
+        }
+    }
+
+    fn works(&self) {
+        self.busy
+            .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(cluster.to_owned())
-            .then(|| Self {
-                busy: Arc::clone(busy),
-                cluster: cluster.to_owned(),
-            })
+            .insert(self.cluster.clone(), Stage::Working);
     }
 }
 

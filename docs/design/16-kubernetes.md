@@ -47,23 +47,29 @@ added later.
 A cluster behind NAT is reached through a VPN or by a Keel installation next to it.
 
 **Editing a connection.** `kube.cluster.edit` changes the name, the address, the authority, the key
-and the rights. An administrator of the panel must not be able to carry the stored key away to a
-server of their own, so the key never leaves before the server has proved itself in the TLS
-handshake. With the stored key a new address is taken only under the stored authority, for the name
-of the new address; a new authority only at the stored address; both at once only with a new key.
-Either needs a single certificate, the pasted one or the stored one: in a bundle a second authority,
-one that never proved the cluster, could let the address move to a foreign server. For either the
-certificate of the server must also name `kubernetes.default.svc` (or
-`kubernetes.default.svc.cluster.local`), a name no public authority signs, so a stored public
-authority does not open the way to any server with a public certificate; a new key needs no such name.
+and the rights. The stored key goes to another address only under the stored authority: in the TLS
+handshake, before the key is sent, the server shows a certificate of that authority for the name of
+the new address and for `kubernetes.default.svc` (or `kubernetes.default.svc.cluster.local`). No
+public authority signs the latter, so a stored public authority does not open the way to any server
+with a public certificate. The stored authority has to be a single certificate: in a bundle a second
+one, which never proved the cluster, could let the key go to a foreign server. Whoever can have the
+authority of the cluster sign such a certificate for a server of their own is not held back by this.
+Another authority is taken only together with a new key and only when it is pasted: one that merely
+comes inside the answer or the file is refused. Authorities are compared by their certificates, not
+by the text. A new key needs neither the name of the API nor a single certificate.
 The cluster is asked before the transaction. Under the lock of the row the fingerprint of the stored
 connection and of what was proved is compared again, and a difference is a conflict. A change of the
-name or the rights alone asks the cluster nothing. `kube.cluster.edit.check` makes the same check
-under the same rules and saves nothing. The audit and the event `kube.cluster.edited` name the
-changed fields and the former and the new name and address, never the key or the certificate.
+name alone asks the cluster nothing. A change of the rights of an account of Keel asks only for the
+custom kinds the new manifest names, and is saved without the answer too (section 3).
+`kube.cluster.edit.check` makes the same check under the same rules and does not change the
+connection. Before it sends the stored key to another address, it puts into the audit who asked, the
+cluster and the former and the new address; when the audit does not take the record, the key is not
+sent. The audit and the event `kube.cluster.edited` name the changed fields and the former and the
+new name and address, never the key or the certificate.
 
 `kube.cluster.recheck` polls one cluster at once on the way of the scheduled poll and through its
-lanes, so one cluster is never polled twice at the same time: a second asking is refused as busy.
+lanes, eight clusters at once, so one cluster is never polled twice at the same time. A second asking
+is refused, and the reason says whether the cluster is being polled or waits for a free lane.
 
 ## 3. Rights
 
@@ -100,7 +106,12 @@ read only in those namespaces.
 
 Workloads can be changed in the whole cluster or in the chosen namespaces; elsewhere Keel can only
 look. The cluster page shows what Keel may do, asked from the cluster itself
-(`SelfSubjectAccessReview`), and lets the access be changed.
+(`SelfSubjectAccessReview`), and lets the access be changed. The answer is yes only when
+Deployments, Config Maps, Services and Ingresses may all be patched and updated: an account made by
+an older manifest may change the first and not the rest. The last three are asked only where
+Deployments may be changed. Rights to read are not asked here: a section the account may not read
+says so itself. That answer changes nothing else: the state of the cluster and the actions on its
+workloads do not depend on it.
 
 **Secrets.** Without the separate switch "Let Keel show values of Secrets" Keel sees nothing of a
 `Secret`, not even its name: a `view` or `work` account has no right on Secrets at all, and with an
@@ -128,6 +139,22 @@ does not remove what the earlier one gave. At every change of the level, up or d
 gives the command that removes the roles and bindings of Keel by their label and then the new
 manifest. The account and its token stay. A newer manifest of the same level needs no removal: the
 names of the roles are the same, and applying it over the earlier one gives the new rights.
+
+**The rights of a connected cluster.** `kube.cluster.rights` gives the manifest of today for a
+cluster that is already connected, with the stored level, namespaces and switch, and the command
+that applies it: the account and the token stay. For an account that came from a kubeconfig file
+`own` is false, there is no manifest and the cluster is not asked. The custom kinds are asked from
+the cluster at that moment, for at most 4 seconds together with opening the connection.
+`customKnown` is false when the cluster does not answer or refuses, answers with the bare list of
+its groups, or has a silent group outside the catalog. The manifest then names no custom kinds at
+all and is given all the same, because it is needed most when a right is missing. Applying it takes
+away the rights on custom kinds given earlier, so the screen has to say so. With `full` in the whole
+cluster the manifest does not depend on the custom kinds, so the cluster is not asked and
+`customKnown` is true. `kube.cluster.edit` answers with the same manifest and the same `customKnown`
+when the rights of an account of Keel change.
+
+The version of a manifest is not stored: it would say what Keel showed and not what was applied, and
+a kubeconfig file has none. An older account is recognised by the refusal of the cluster.
 
 ## 4. The cluster client
 
@@ -181,10 +208,13 @@ part the account has no right to is named in `denied`, a part that was not read 
 in `unread`, and the rest is shown. When the cluster does not answer, `silent` holds the reason and
 the page shows what is stored. Running pods are counted in the whole cluster by the table of the
 pods, which names the node of each without its whole object, so an account that sees only some
-namespaces has no count, and it reads events only in those namespaces. A problem is a workload that
+namespaces has no count, and it reads events only in those namespaces: `denied` names the events
+when every namespace refuses them, `unread` when only a part was read. A problem is a workload that
 failed or has fewer ready pods than it should, a node that is not ready, a node whose CPU or memory
-is more than 85 % full, or an authority that ends within 30 days; at most 20 are shown. Every reason
-is a key of what happened, and the same key with `.advice` says what to do.
+is more than 85 % full, or an authority that ends within 30 days; at most 20 are shown. A `Job` or a
+`CronJob` is a problem only when it failed, not when its pods are not ready. Stopped workloads are
+left out of the counts. Every reason is a key of what happened, and the same key with `.advice` says
+what to do.
 
 Every poll adds its share of CPU and memory to the mean of its five minutes, in the transaction that
 stores the rest. The history is kept for 31 days. `kube.cluster.load` answers it for an hour, a day,
@@ -327,9 +357,17 @@ turned off: `kube` and `kube.release`.
 Reading the YAML of a workload takes `kube.workload.edit`, not `.read`: the text holds the values of
 `env`, which the workload page does not show.
 
-The menu has one item, Kubernetes. The tabs are Clusters, Workloads, Pods, Services, Config,
-Releases and Events; Clusters, Workloads and Releases come first, the other four as pieces of their
-own. Config Maps and Ingresses have their lists and no menu item yet.
+The general menu has one item, Kubernetes, which opens a menu of its own
+([05-modules.md](05-modules.md)). On top of it stands the choice of the cluster, with the links to all
+clusters, to editing the chosen one and to connecting one; the list of clusters has no entry of its
+own. The entries are Overview, Workloads and Releases; each takes the chosen cluster as `cluster`. A
+list keeps to it, and with an id that names no cluster it is empty, not an error. Config
+Maps and Ingresses have their lists and no entry yet; Pods, Services and Events come as pieces of
+their own.
+
+A choice says how its cluster is, from what the panel has stored: green with the number of nodes,
+yellow with the number of problems or when the cluster does not answer, red when it refuses or
+fails, grey while it is new. Without the right to read Secrets its menu has no Releases.
 
 | List | Columns, in order |
 |------|-------------------|

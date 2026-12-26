@@ -143,6 +143,10 @@
       "name",
       "value"
     ],
+    "scope": [
+      "zone_id",
+      "nameservers"
+    ],
     "columns": [
       {
         "key": "name",

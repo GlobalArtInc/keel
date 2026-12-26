@@ -124,6 +124,9 @@
       "chart",
       "namespace"
     ],
+    "scope": [
+      "cluster"
+    ],
     "columns": [
       {
         "key": "name",

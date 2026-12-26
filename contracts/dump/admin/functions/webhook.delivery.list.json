@@ -140,6 +140,9 @@
       "eventId",
       "type"
     ],
+    "scope": [
+      "subscription_id"
+    ],
     "columns": [
       {
         "key": "eventId",

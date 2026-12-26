@@ -99,6 +99,21 @@ async fn page(harness: &Harness) -> Value {
     data(&reply).clone()
 }
 
+async fn workloads(harness: &Harness, kind: &str, status: &str, ready: i32, count: i32) {
+    execute(
+        harness,
+        &format!(
+            "INSERT INTO kube_workload (id, cluster_id, namespace, kind, name, uid, ready, wanted, status,
+                                        image, system, seen_at)
+             SELECT lower('{kind}') || '-' || number, '{PRODUCTION}', 'shop', '{kind}',
+                    lower('{kind}') || '-' || number, 'u', {ready}, greatest({ready}, 1), '{status}', 'app:1',
+                    false, now()
+             FROM generate_series(1, {count}) AS number"
+        ),
+    )
+    .await;
+}
+
 fn asked(fake: &Fake, path: &str) -> bool {
     fake.seen().iter().any(|seen| seen.path == path)
 }
@@ -109,6 +124,7 @@ async fn the_page_of_a_cluster_shows_it_whole_with_every_kind_of_problem_and_wit
     let fake = Fake::under(&ending, &["127.0.0.1"], office);
     let harness = seeded().await;
     attach(&harness, &fake, "work", "[\"shop\"]").await;
+    workloads(&harness, "Job", "failed", 0, 1).await;
 
     let page = page(&harness).await;
     assert_eq!(page["silent"], Value::Null, "{page}");
@@ -134,7 +150,7 @@ async fn the_page_of_a_cluster_shows_it_whole_with_every_kind_of_problem_and_wit
     assert_eq!(page["pods"], json!({ "running": 3, "capacity": 330 }));
     assert_eq!(
         page["workloads"],
-        json!({ "ready": 1, "total": 2, "managed": [{ "by": "flux", "count": 1 }] })
+        json!({ "ready": 1, "total": 3, "managed": [{ "by": "flux", "count": 1 }] })
     );
 
     let problems = page["problems"].as_array().expect("the problems");
@@ -152,6 +168,7 @@ async fn the_page_of_a_cluster_shows_it_whole_with_every_kind_of_problem_and_wit
                 &reason("authority_ends")
             ),
             (&json!("node"), &json!("eu-2"), &reason("node_not_ready")),
+            (&json!("workload"), &json!("job-1"), &reason("job")),
             (&json!("node"), &json!("eu-3"), &reason("node_memory")),
             (
                 &json!("workload"),
@@ -161,10 +178,10 @@ async fn the_page_of_a_cluster_shows_it_whole_with_every_kind_of_problem_and_wit
         ]
     );
     assert_eq!(problems[1]["since"], json!(LOST));
-    assert_eq!(problems[2]["params"], json!({ "percent": 88 }));
-    assert_eq!(problems[3]["params"], json!({ "ready": 2, "wanted": 3 }));
-    assert_eq!(problems[3]["target"], json!(CHECKOUT));
-    assert_eq!(problems[3]["since"], json!(LOST));
+    assert_eq!(problems[3]["params"], json!({ "percent": 88 }));
+    assert_eq!(problems[4]["params"], json!({ "ready": 2, "wanted": 3 }));
+    assert_eq!(problems[4]["target"], json!(CHECKOUT));
+    assert_eq!(problems[4]["since"], json!(LOST));
 
     let events = page["events"].as_array().expect("the events");
     assert_eq!(events.len(), 10);
@@ -230,6 +247,7 @@ async fn a_silent_cluster_and_a_broken_grant_leave_only_what_is_stored() {
 async fn what_the_account_may_not_read_differs_from_what_was_not_read() {
     let fake = Fake::start(|seen| match seen.path.as_str() {
         "/api/v1/namespaces/shop/events" => Answer::Json(403, json!({ "message": "no" })),
+        "/api/v1/namespaces/blog/events" => Answer::Json(200, json!({ "items": [event(1)] })),
         "/api/v1/nodes" => Answer::Json(500, json!({ "message": "broken" })),
         "/apis/metrics.k8s.io/v1beta1/nodes" => Answer::Json(404, json!({})),
         _ => office(seen),
@@ -245,8 +263,29 @@ async fn what_the_account_may_not_read_differs_from_what_was_not_read() {
         (&page["nodes"], &page["pods"], &page["events"]),
         (&Value::Null, &Value::Null, &json!([]))
     );
+
+    attach(&harness, &fake, "view", "[\"blog\", \"shop\"]").await;
+    let partly = self::page(&harness).await;
+    assert_eq!(partly["denied"], json!(["pods"]), "{partly}");
+    assert_eq!(partly["unread"], json!(["nodes", "events"]));
+    assert_eq!(partly["events"][0]["object"]["name"], json!("checkout-1"));
     assert!(!asked(&fake, "/api/v1/pods"));
     assert!(!asked(&fake, "/api/v1/events"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_running_job_and_a_full_rollout_are_no_problems_and_twenty_problems_are_shown() {
+    let harness = seeded().await;
+    execute(&harness, "DELETE FROM kube_workload").await;
+    workloads(&harness, "Job", "progress", 0, 1).await;
+    workloads(&harness, "Deployment", "progress", 3, 1).await;
+    assert_eq!(page(&harness).await["problems"], json!([]));
+
+    workloads(&harness, "StatefulSet", "failed", 0, 21).await;
+    let page = page(&harness).await;
+    let problems = page["problems"].as_array().expect("the problems");
+    assert_eq!(problems.len(), 20, "{page}");
     harness.finish().await;
 }
 
