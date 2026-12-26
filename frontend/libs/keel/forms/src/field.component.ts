@@ -13,6 +13,8 @@ import {
   input,
   signal,
   untracked,
+  viewChild,
+  type TemplateRef,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
@@ -45,6 +47,7 @@ import {
   PhxTimeFieldComponent,
   PhxToggleComponent,
   PhxTransferListComponent,
+  type PhxCellContext,
   type PhxColumn,
   type PhxDateValue,
   type PhxLabels,
@@ -461,6 +464,7 @@ const UNLIMITED_KEY = 'phx.unlimited';
         </div>
       </phx-form-row>
     }
+    <ng-template #plainNumber let-value>{{ value }}</ng-template>
   `,
   styles: `
     :host {
@@ -762,6 +766,7 @@ export class KeelFieldComponent {
       this.listColumn(column),
     ),
   );
+  private readonly plainNumber = viewChild<TemplateRef<PhxCellContext<ListRow>>>('plainNumber');
   protected readonly rowKey = listRowKey;
   protected readonly maxRows = computed(
     () => member(this.mapping(), 'phx-list-field')?.maxRows ?? null,
@@ -983,6 +988,7 @@ export class KeelFieldComponent {
     } else if (numeric) {
       column.type = 'number';
       column.edit = { min, max };
+      column.template = this.plainNumber();
     }
     return column;
   }

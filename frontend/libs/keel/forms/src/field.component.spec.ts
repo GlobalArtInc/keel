@@ -569,6 +569,8 @@ describe('keel-field', () => {
     overlayOf<HTMLButtonElement>('phx-cell-edit-popup button[type="submit"]').click();
     await settle(fixture);
     expect(wire(field.control.value)).toEqual([LIST_ROWS[0], { ...LIST_ROWS[1], ttl: 7200 }]);
+    const ttl = listRows(fixture)[1].querySelector('[data-column="ttl"]');
+    expect(ttl?.textContent?.trim()).toBe('7200');
   });
 
   it('Remove drops one list row', async () => {
