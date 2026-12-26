@@ -883,8 +883,9 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   entry, and a value chosen there opens the first scoped entry.
   Under a line the list links `all`, `edit` for the present choice (`id=<value>`, `{name}` in its
   label) and `create`, each only when `/boot` names it.
-- The sidebar is compact (`density="compact"`, 200 px wide, the rail 56 px, rows of 32 px, item
-  text of 14 px). The header is one row of 56 px: the brand on the left, the search and
+- The sidebar is compact (`density="compact"`, 264 px wide, the rail 56 px, rows of 32 px, item
+  text of 14 px). At this width the list of a switcher is as wide as its button.
+  The header is one row of 56 px: the brand on the left, the search and
   the pin on the right as 32 px buttons. The brand is the 19 px sign, painted through a CSS mask
   in the accent colour, 5 px from the name in semibold 14 px; without a sign it is the logo picture,
   and without either the name alone. A long name is cut with an ellipsis and its full text is
