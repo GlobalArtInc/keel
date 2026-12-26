@@ -133,7 +133,7 @@ Between process start and the first served request the kernel runs these steps, 
    permission is registered and its menu node carries a label of its own and a declared group,
    that no bundle ships an asset id twice, and that no `ConfigTemplate` id is contributed twice
    across the loaded set. Menu groups are ordered by product in composition order, then by
-   `order` within a bundle, with the platform groups last, in the order `access`, `monitor`, `system`. A menu section is checked too: it is declared exactly once, its path is `group/section`, or `group/section/branch` for a branch, under an existing group, its icon is in the embedded set, its label exists at least for `en`, and a node of three segments `group/section/item` names a declared section, one of four, `group/section/branch/item`, a declared branch; a node path has no empty segment and no more than four segments, and no node takes the path of a section or a branch. The section above a branch has `own_menu()`, and a branch has neither `own_menu()` nor a switcher. A switcher stands on a section with `own_menu()`, its choices come from a registered `options` function, its `all`, `edit` and `create` are registered functions, at least one entry of the section takes its parameter, and its labels exist at least for `en`. Every problem is collected and reported
+   `order` within a bundle, with the platform groups last, in the order `access`, `monitor`, `system`. A menu section is checked too: it is declared exactly once, its path is `group/section`, or `group/section/branch` for a branch, under an existing group, its icon is in the embedded set, its label exists at least for `en`, and a node of three segments `group/section/item` names a declared section, one of four, `group/section/branch/item`, a declared branch; a node path has no empty segment and no more than four segments, and no node takes the path of a section or a branch. The section above a branch has `own_menu()`, and a branch has neither `own_menu()` nor a switcher. A switcher stands on a section with `own_menu()`, its choices come from a registered `options` function, its `all`, `edit` and `create` are registered functions, at least one entry of the section, in a branch or not, takes its parameter and, when it has `.narrow`, at least one takes the parameter of that, and its labels exist at least for `en`. Every problem is collected and reported
    in one error, which fails the boot when it comes from a compiled module.
 7. `attach(ctx)` and `start(ctx)`: in graph order each module's attach hook runs before its start
    hook. An attach hook only records what its module needs later (its configuration section, the
@@ -231,6 +231,10 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   when its `List::scope` names it ([02-functions.md](02-functions.md)). The node itself declares
   nothing. `.all`, `.edit` and `.create` take a function and a label and stand under the choices;
   `edit` is opened with `id` set to the value of the present choice, and its label may use `{name}`.
+  `.narrow(label, func, param)` puts a second choice under the first, of any number of the things
+  inside the chosen one: `func` is an `options` function that takes the parameter of the switcher in
+  its `scope`, and every entry whose function has the parameter `param` is marked `narrowed`. It
+  narrows what is shown and is not a right ([02-functions.md](02-functions.md)).
   A plugin declares plain nodes only
   ([10-contracts.md](10-contracts.md)). When a divided entry is left out for a caller, its line moves
   to the next shown entry or branch of the same menu, and is dropped when that one comes first or

@@ -69,5 +69,6 @@ fn choices(names: impl IntoIterator<Item = Namespace>, more: bool) -> Choices {
             .map(|name| Choice::new(name.as_str(), name.as_str()))
             .collect(),
         more,
+        total: None,
     }
 }

@@ -417,6 +417,11 @@ and Escape closes it with the focus back on the pill. At 640 px and below the pi
 their own under the search button. The pill stands for the chip of its filter, so there is none
 beside it. A column cut from the descriptor has no pill.
 
+A filter with `unless` gives way to a choice made elsewhere: while the `scope` the list was opened
+with has a value for the parameter it names, the header of the column offers no filter and the pill
+of `pinned` is not drawn. The column and its sorting stay, and a list opened without the parameter
+has its filter as any other.
+
 A filter whose options come from a function, in the pill and in the header of its column alike, has a
 search field and loads further pages; a chosen value that is not among the options shown stays in
 the popup, ticked, under its value when the popup has no name for it, so that it can be unticked,
@@ -918,18 +923,22 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   first entry. When "All sections" is activated from the keyboard the focus goes to the item of the
   product, and when the menu of a product is opened that way, to the highlighted entry, else to
   "All sections"; a pointer click moves no focus. The highlighted entry is that of the active function, else of the
-  nearest earlier tab of the block. A branch opens and closes on its own, the branch of the
-  highlighted entry is opened when the highlight moves into it, and what the person opened or closed
-  is kept per principal and section in `localStorage['keel.menu.v1.' + principal.id]`, read as
-  defensively as the workspace; it is read again right before a write, which changes the own section
-  only, so two browser tabs do not undo each other. An entry that is `divided` and hidden hands its
-  line to the next one shown. The search text of the sidebar is cleared whenever the shown menu
-  changes. A branch shows the problem count of its entries. In the collapsed
-  rail the arrow, the icon of the product, the dot of the switcher and the entries with icons stay;
-  the entries of a branch show once the sidebar is expanded by hover or focus, and the branch of the
-  highlighted entry looks active meanwhile. On a narrow screen the item of a product in the general
-  menu, "All sections", a branch and the switcher leave the sliding menu open and an entry of the
-  product closes it.
+  nearest earlier tab of the block. Branches are closed by default and at most one is open: opening
+  another closes it. Arriving at a screen opens the branch of its highlighted entry, and a screen
+  outside the branches closes them all. The branch of the current screen may be closed by hand, and
+  its header then stays marked as the current section. Which branch is open is not remembered, so
+  after a reload it is the one of the current screen. When a branch above the clicked header closes,
+  the menu is scrolled by the difference, as far as it can scroll, so that the header stays where it
+  was. `localStorage['keel.menu.v1.' + principal.id]` keeps per principal and section the choices of
+  the two switchers, read as defensively as the workspace; it is read again right before a write,
+  which changes the own section only, so two browser tabs do not undo each other, and drops what an
+  older version kept there about branches. An entry that is `divided` and hidden hands its line to
+  the next one shown. The search text of the sidebar is cleared whenever the shown menu changes. A
+  branch shows the problem count of its entries. In the collapsed rail the arrow, the icon of the
+  product, the dot of the switcher and the entries with icons stay; the entries of a branch show
+  once the sidebar is expanded by hover or focus, and the branch of the highlighted entry looks
+  active meanwhile. On a narrow screen the item of a product in the general menu, "All sections", a
+  branch and the switcher leave the sliding menu open and an entry of the product closes it.
 - The switcher names the thing the entries work on, a cluster or a server. Its choices are the
   `options` function `switcher.func`, every page of them up to ten, read when the menu is first
   shown, again when the list opens and on a `data.invalidate` of the entity of that function. A
@@ -951,6 +960,24 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   entry, and a value chosen there opens the first scoped entry.
   Under a line the list links `all`, `edit` for the present choice (`id=<value>`, `{name}` in its
   label) and `create`, each only when `/boot` names it.
+- `switcher.narrow` puts a second choice under the switcher, of any number of values, such as the
+  namespaces of the chosen cluster. Its choices are the `options` function `narrow.func`, called
+  with `scope.<switcher.param>` set to the present choice; `total` of the answer is the number the
+  chosen are counted against and `tag` of a choice the key of the word beside its label. The value
+  goes into the query parameter `narrow.param`, and only to the entries marked `narrowed`; on any
+  other entry the choice has no effect. It only narrows what is shown and is not a right: nothing
+  is hidden from a caller by it, and what the caller may read is decided by the function of the
+  screen on every call. The value is that of the address, else what the workspace tab had, else that
+  of an earlier tab of its block, else the one remembered for the present choice of the switcher,
+  which only an apply by the person changes. What a tab showed is kept until the page is reloaded,
+  the default included, so the remembered value reaches a tab only when the person goes there
+  through the menu or opens the section in a tab that has no value of its own: a change of the
+  memory, another window or a branch of the menu does not change the address, and after "back" or
+  "forward" the address is taken as it is. An address and the memory are untrusted input, so
+  anything but a DNS-1123 name is dropped. While the address of a narrowed screen holds names, a
+  line above the screen lists up to five of them and the number of the others, with a button that
+  drops the choice from the address and the memory and moves the focus to the second choice in the
+  menu, or to the active workspace tab when the menu is collapsed or hidden.
 - The sidebar is compact (`density="compact"`, 264 px wide, the rail 56 px, rows of 32 px, item
   text of 14 px). At this width the list of a switcher is as wide as its button.
   The header is one row of 56 px: the brand on the left, the search and

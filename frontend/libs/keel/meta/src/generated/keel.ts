@@ -68,9 +68,11 @@ export type Tone = 'success' | 'warning' | 'danger' | 'info' | 'neutral';
 export type ColumnFilter =
   | {
       options: string[];
+      unless?: string | null;
     }
   | {
       remote: string;
+      unless?: string | null;
     };
 export type Kind =
   | 'list'
@@ -356,6 +358,7 @@ export interface BootMenuItem {
   own_menu?: boolean;
   switcher?: BootSwitcher | null;
   scoped?: boolean;
+  narrowed?: boolean;
   divided?: boolean;
   children?: BootMenuItem[];
 }
@@ -366,10 +369,16 @@ export interface BootSwitcher {
   all?: BootSwitcherLink | null;
   edit?: BootSwitcherLink | null;
   create?: BootSwitcherLink | null;
+  narrow?: BootSwitcherNarrow | null;
 }
 export interface BootSwitcherLink {
   func: string;
   label: string;
+}
+export interface BootSwitcherNarrow {
+  label: string;
+  func: string;
+  param: string;
 }
 export interface BootWidget {
   kind: WidgetKind;
@@ -444,10 +453,12 @@ export interface Choice {
   locked?: string[];
   tone?: Tone | null;
   absent?: string[];
+  tag?: string | null;
 }
 export interface Choices {
   data: Choice[];
   more: boolean;
+  total?: number | null;
 }
 export interface ConfirmContent {
   banner?: string | null;

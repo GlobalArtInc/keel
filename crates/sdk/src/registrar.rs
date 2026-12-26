@@ -132,6 +132,27 @@ impl SwitcherLink {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuNarrow {
+    label: String,
+    func: String,
+    param: String,
+}
+
+impl MenuNarrow {
+    pub fn label_key(&self) -> &str {
+        &self.label
+    }
+
+    pub fn func(&self) -> &str {
+        &self.func
+    }
+
+    pub fn param(&self) -> &str {
+        &self.param
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuSwitcher {
     label: String,
     func: String,
@@ -139,6 +160,7 @@ pub struct MenuSwitcher {
     all: Option<SwitcherLink>,
     edit: Option<SwitcherLink>,
     create: Option<SwitcherLink>,
+    narrow: Option<MenuNarrow>,
 }
 
 impl MenuSwitcher {
@@ -150,6 +172,7 @@ impl MenuSwitcher {
             all: None,
             edit: None,
             create: None,
+            narrow: None,
         }
     }
 
@@ -165,6 +188,15 @@ impl MenuSwitcher {
 
     pub fn create(mut self, func: &str, label: &str) -> Self {
         self.create = Some(SwitcherLink::new(func, label));
+        self
+    }
+
+    pub fn narrow(mut self, label: &str, func: &str, param: &str) -> Self {
+        self.narrow = Some(MenuNarrow {
+            label: label.to_owned(),
+            func: func.to_owned(),
+            param: param.to_owned(),
+        });
         self
     }
 
@@ -190,6 +222,10 @@ impl MenuSwitcher {
 
     pub fn create_link(&self) -> Option<(&str, &str)> {
         self.create.as_ref().map(SwitcherLink::parts)
+    }
+
+    pub fn narrow_value(&self) -> Option<&MenuNarrow> {
+        self.narrow.as_ref()
     }
 
     pub fn links(&self) -> impl Iterator<Item = (&'static str, &str, &str)> {
@@ -674,6 +710,9 @@ impl Registrar {
             self.check_prefix("menu switcher label", switcher.label_key());
             for (_, _, label) in switcher.links() {
                 self.check_prefix("menu switcher label", label);
+            }
+            if let Some(narrow) = switcher.narrow_value() {
+                self.check_prefix("menu switcher label", narrow.label_key());
             }
         }
         self.sections.push(section);
@@ -1596,17 +1635,25 @@ mod tests {
                     .switcher(
                         MenuSwitcher::new("acme.menu.yard", "acme.yard.options", "yard")
                             .all("acme.yard.list", "acme.menu.yards")
-                            .create("acme.yard.create", "elsewhere.menu.create"),
+                            .create("acme.yard.create", "elsewhere.menu.create")
+                            .narrow("elsewhere.menu.piers", "acme.pier.options", "piers"),
                     ),
             )
             .menu(MenuNode::new("acme/fleet/all", "acme.fleet.list").divided());
         assert_eq!(
             registrar.errors(),
-            [RegistrationError::Prefix {
-                module: "acme".to_owned(),
-                kind: "menu switcher label",
-                name: "elsewhere.menu.create".to_owned(),
-            }]
+            [
+                RegistrationError::Prefix {
+                    module: "acme".to_owned(),
+                    kind: "menu switcher label",
+                    name: "elsewhere.menu.create".to_owned(),
+                },
+                RegistrationError::Prefix {
+                    module: "acme".to_owned(),
+                    kind: "menu switcher label",
+                    name: "elsewhere.menu.piers".to_owned(),
+                }
+            ]
         );
         let section = &registrar.sections[0];
         assert!(section.has_own_menu());
@@ -1620,6 +1667,10 @@ mod tests {
             Some(("acme.yard.list", "acme.menu.yards"))
         );
         assert_eq!(switcher.edit_link(), None);
+        let narrow = switcher.narrow_value().unwrap();
+        assert_eq!(narrow.label_key(), "elsewhere.menu.piers");
+        assert_eq!(narrow.func(), "acme.pier.options");
+        assert_eq!(narrow.param(), "piers");
         let links: Vec<_> = switcher.links().collect();
         assert_eq!(
             links,

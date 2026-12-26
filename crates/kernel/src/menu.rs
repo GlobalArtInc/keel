@@ -1,6 +1,7 @@
 use keel_sdk::{MenuGroup, MenuNode, MenuSection, MenuSwitcher};
 use keel_types::{
-    Badge, BootMenuGroup, BootMenuItem, BootSwitcher, BootSwitcherLink, Level, Principal,
+    Badge, BootMenuGroup, BootMenuItem, BootSwitcher, BootSwitcherLink, BootSwitcherNarrow, Level,
+    Principal,
 };
 
 use crate::http::Projection;
@@ -79,7 +80,7 @@ pub(crate) fn project(registry: &Registry, principal: &Principal) -> Vec<BootMen
         .groups()
         .iter()
         .filter_map(|group| {
-            let items = menu.items(None, |path| {
+            let items = menu.items(Params::default(), |path| {
                 group_of(path) == group.id && depth_of(path) <= SECTION_DEPTH
             });
             (!items.is_empty()).then(|| BootMenuGroup {
@@ -114,6 +115,21 @@ fn shown(slots: Vec<Slot<'_>>) -> Vec<BootMenuItem> {
     items
 }
 
+#[derive(Clone, Copy, Default)]
+struct Params<'a> {
+    chosen: Option<&'a str>,
+    narrow: Option<&'a str>,
+}
+
+impl<'a> Params<'a> {
+    fn of(switcher: &'a BootSwitcher) -> Self {
+        Self {
+            chosen: Some(&switcher.param),
+            narrow: switcher.narrow.as_ref().map(|narrow| narrow.param.as_str()),
+        }
+    }
+}
+
 struct Menu<'a> {
     registry: &'a Registry,
     projection: Projection<'a>,
@@ -121,7 +137,7 @@ struct Menu<'a> {
 }
 
 impl Menu<'_> {
-    fn items(&self, param: Option<&str>, placed: impl Fn(&str) -> bool) -> Vec<BootMenuItem> {
+    fn items(&self, params: Params<'_>, placed: impl Fn(&str) -> bool) -> Vec<BootMenuItem> {
         let entries = self
             .registry
             .menu()
@@ -130,7 +146,7 @@ impl Menu<'_> {
             .map(|node| Slot {
                 place: (node.order_value(), node.path()),
                 divided: node.is_divided(),
-                item: self.entry(node, param),
+                item: self.entry(node, params),
             });
         let sections = self
             .registry
@@ -140,22 +156,19 @@ impl Menu<'_> {
             .map(|section| Slot {
                 place: (section.order_value(), section.path()),
                 divided: false,
-                item: self.section(section, param),
+                item: self.section(section, params),
             });
         let mut slots: Vec<Slot<'_>> = entries.chain(sections).collect();
         slots.sort_by_key(|slot| slot.place);
         shown(slots)
     }
 
-    fn section(&self, section: &MenuSection, param: Option<&str>) -> Option<BootMenuItem> {
+    fn section(&self, section: &MenuSection, params: Params<'_>) -> Option<BootMenuItem> {
         let switcher = section
             .switcher_value()
             .and_then(|switcher| self.switcher(switcher));
-        let param = switcher
-            .as_ref()
-            .map(|switcher| switcher.param.as_str())
-            .or(param);
-        let children = self.items(param, |path| parent_of(path) == Some(section.path()));
+        let params = switcher.as_ref().map_or(params, Params::of);
+        let children = self.items(params, |path| parent_of(path) == Some(section.path()));
         let first = children.first()?;
         Some(BootMenuItem {
             path: section.path().to_owned(),
@@ -168,6 +181,7 @@ impl Menu<'_> {
             own_menu: section.has_own_menu(),
             switcher,
             scoped: false,
+            narrowed: false,
             divided: false,
             children,
         })
@@ -191,10 +205,18 @@ impl Menu<'_> {
             all: link(switcher.all_link()),
             edit: link(switcher.edit_link()),
             create: link(switcher.create_link()),
+            narrow: switcher
+                .narrow_value()
+                .filter(|narrow| self.projection.callable(narrow.func()))
+                .map(|narrow| BootSwitcherNarrow {
+                    label: narrow.label_key().to_owned(),
+                    func: narrow.func().to_owned(),
+                    param: narrow.param().to_owned(),
+                }),
         })
     }
 
-    fn entry(&self, node: &MenuNode, param: Option<&str>) -> Option<BootMenuItem> {
+    fn entry(&self, node: &MenuNode, params: Params<'_>) -> Option<BootMenuItem> {
         if node.min_level().is_some_and(|minimum| self.level < minimum) {
             return None;
         }
@@ -210,9 +232,11 @@ impl Menu<'_> {
                 node.label_key()?
             }
         };
-        let scoped = function
-            .zip(param)
-            .is_some_and(|(function, param)| self.projection.takes(function, param));
+        let takes = |param: Option<&str>| {
+            function
+                .zip(param)
+                .is_some_and(|(function, param)| self.projection.takes(function, param))
+        };
         Some(BootMenuItem {
             path: node.path().to_owned(),
             label: label.to_owned(),
@@ -225,7 +249,8 @@ impl Menu<'_> {
             order: node.order_value(),
             own_menu: false,
             switcher: None,
-            scoped,
+            scoped: takes(params.chosen),
+            narrowed: takes(params.narrow),
             divided: node.is_divided(),
             children: Vec::new(),
         })
@@ -392,6 +417,7 @@ mod tests {
     #[derive(Deserialize, Serialize, JsonSchema)]
     struct Docked {
         yard: Option<String>,
+        piers: Option<String>,
     }
 
     fn docked(name: &str) -> FunctionDef {
@@ -399,6 +425,14 @@ mod tests {
             .kind(Kind::Get)
             .level(Level::User)
             .handler(|_: Call<Docked>| async { Ok(Nothing {}) })
+    }
+
+    fn choices(name: &str, level: Level) -> FunctionDef {
+        function::<OptionsQuery, Choices>(name)
+            .kind(Kind::Options)
+            .level(level)
+            .unowned()
+            .handler(|_: Call<OptionsQuery>| async { Ok(Choices::default()) })
     }
 
     fn listed(name: &str, scope: &str) -> FunctionDef {
@@ -415,12 +449,8 @@ mod tests {
             .function(listed("fleet.crews", "yard"))
             .function(listed("fleet.map", "pier"))
             .function(reading("fleet.audit", Level::Admin))
-            .function(
-                function::<Nothing, Nothing>("fleet.options")
-                    .kind(Kind::Options)
-                    .level(Level::Reseller)
-                    .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
-            )
+            .function(choices("fleet.options", Level::Reseller))
+            .function(choices("fleet.piers", Level::Admin))
             .function(reading("fleet.yards", Level::Reseller))
             .function(reading("fleet.rename", Level::Admin))
             .section(
@@ -429,7 +459,8 @@ mod tests {
                     .switcher(
                         MenuSwitcher::new("fleet.menu.yard", "fleet.options", "yard")
                             .all("fleet.yards", "fleet.menu.yards")
-                            .edit("fleet.rename", "fleet.menu.rename"),
+                            .edit("fleet.rename", "fleet.menu.rename")
+                            .narrow("fleet.menu.piers", "fleet.piers", "piers"),
                     ),
             )
             .section(MenuSection::new("system/fleet/cargo", "fleet.menu.cargo", "boxes").order(10))
@@ -456,7 +487,8 @@ mod tests {
                 r#"{ "fleet": {
                     "boxes": "Boxes", "crews": "Crews", "map": "Map", "audit": "Audit",
                     "menu": { "fleet": "Fleet", "cargo": "Cargo", "office": "Office",
-                              "yard": "Yard", "yards": "All yards", "rename": "Rename" } } }"#,
+                              "yard": "Yard", "yards": "All yards", "rename": "Rename",
+                              "piers": "Piers" } } }"#,
             );
         Ok(())
     }
@@ -513,6 +545,21 @@ mod tests {
             ["system/fleet/cargo/boxes", "system/fleet/cargo/crews"]
         );
         assert!(scoped(Level::User).is_empty());
+    }
+
+    #[test]
+    fn an_entry_is_narrowed_when_its_function_takes_the_parameter_and_the_choice_is_served() {
+        let narrowed = |level: Level| -> Vec<String> {
+            fleet(level)
+                .children
+                .into_iter()
+                .flat_map(|item| std::iter::once(item.clone()).chain(item.children))
+                .filter(|item| item.narrowed)
+                .map(|item| item.path)
+                .collect()
+        };
+        assert_eq!(narrowed(Level::Admin), ["system/fleet/cargo/boxes"]);
+        assert!(narrowed(Level::Reseller).is_empty());
     }
 
     fn lined_init(r: &mut Registrar) -> Result<()> {
@@ -577,9 +624,15 @@ mod tests {
             all: link("fleet.yards", "fleet.menu.yards"),
             edit: None,
             create: None,
+            narrow: None,
         };
         let admin = BootSwitcher {
             edit: link("fleet.rename", "fleet.menu.rename"),
+            narrow: Some(BootSwitcherNarrow {
+                label: "fleet.menu.piers".into(),
+                func: "fleet.piers".into(),
+                param: "piers".into(),
+            }),
             ..reseller.clone()
         };
         assert_eq!(fleet(Level::Admin).switcher, Some(admin));

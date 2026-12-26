@@ -54,7 +54,7 @@ impl Server {
     ) -> Result<Done, Refused> {
         let look = self.look()?;
         gate::allowed_on_engine(EngineOperation::ImagePull, &look.taint)?;
-        let (client, info) = (&look.client, &look.info);
+        let client = &look.client;
         let reference = &request.reference;
         let registry = reference.registry();
         let addresses = self
@@ -70,11 +70,11 @@ impl Server {
                 .with("registry", &registry)
                 .with("message", "no address"));
         }
-        let Some(insecure) = &info.insecure_registries else {
+        let Some(insecure) = client.insecure_registries(READING)? else {
             return Err(Refused::new("containers.failed.registries_unknown"));
         };
         let refusal = images::refusal(reference, &self.policy, &addresses)
-            .or_else(|| images::without_tls(reference, insecure, &addresses));
+            .or_else(|| images::without_tls(reference, &insecure, &addresses));
         if let Some(refusal) = refusal {
             return Err(vec![refusal].into());
         }

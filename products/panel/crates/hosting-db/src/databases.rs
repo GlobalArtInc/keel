@@ -463,7 +463,11 @@ pub(crate) fn options() -> FunctionDef {
             rows.truncate(limit as usize);
             let narrowed = server.is_some() || login.is_some();
             let data = choices::database_choices(&call, rows, narrowed, login.as_ref()).await?;
-            Ok(Choices { data, more })
+            Ok(Choices {
+                data,
+                more,
+                total: None,
+            })
         })
 }
 

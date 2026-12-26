@@ -219,6 +219,7 @@ pub(crate) fn namespaces() -> FunctionDef {
                     .map(|name| Choice::new(name.clone(), name))
                     .collect(),
                 more,
+                total: None,
             })
         })
 }

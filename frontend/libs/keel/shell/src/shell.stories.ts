@@ -1,6 +1,6 @@
 import type { Routes } from '@angular/router';
 import type { TaskRow } from '@globalart/keel/client';
-import type { Boot, Choices, HomePayload } from '@globalart/keel/meta';
+import type { BootMenuGroup, Boot, Choices, HomePayload } from '@globalart/keel/meta';
 import { KeelScreenComponent, SCREEN_PATH } from '@globalart/keel/renderer';
 import {
   ACCOUNT_ID,
@@ -18,6 +18,7 @@ import {
 import { applicationConfig, moduleMetadata, type Meta, type StoryObj } from '@storybook/angular';
 import { of } from 'rxjs';
 import { expect, screen, userEvent, waitFor, within } from 'storybook/test';
+import en from '../../../../../crates/kernel/i18n/en.json';
 import { KeelHomeComponent } from './home/home.component';
 import { KeelLayoutComponent } from './layout/layout.component';
 import { KeelLoginComponent } from './login/login.component';
@@ -194,6 +195,64 @@ const FIXTURE_MESSAGES = {
   hosting: { site: { list: { title: 'Sites' } } },
 };
 
+const BRANCHED_MESSAGES = {
+  ...en,
+  story: {
+    menu: {
+      title: 'Platform',
+      notes: 'Notes',
+      access: 'Access',
+      accounts: 'Accounts',
+      people: 'People',
+      records: 'Records',
+      audit: 'Audit',
+    },
+  },
+};
+
+const BRANCHED_MENU: BootMenuGroup = {
+  id: 'story',
+  label: 'story.menu.title',
+  icon: 'cloud',
+  items: [
+    {
+      path: 'story/area',
+      label: 'story.menu.title',
+      func: 'note.list',
+      icon: 'cloud',
+      own_menu: true,
+      children: [
+        { path: 'story/area/notes', label: 'story.menu.notes', func: 'note.list' },
+        {
+          path: 'story/area/access',
+          label: 'story.menu.access',
+          func: 'keel.account.list',
+          children: [
+            {
+              path: 'story/area/access/accounts',
+              label: 'story.menu.accounts',
+              func: 'keel.account.list',
+            },
+            {
+              path: 'story/area/access/people',
+              label: 'story.menu.people',
+              func: 'keel.principal.list',
+            },
+          ],
+        },
+        {
+          path: 'story/area/records',
+          label: 'story.menu.records',
+          func: 'audit.list',
+          children: [
+            { path: 'story/area/records/audit', label: 'story.menu.audit', func: 'audit.list' },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
 function routesTo(home: string): Routes {
   return [
     { path: SCREEN_PATH, children: screenRoutes([]) },
@@ -292,6 +351,29 @@ export const OneProduct: Story = {
     await expect(captionsOf(canvasElement)).toBe(0);
     await expect(canvas.getByRole('link', { name: /Notes/ })).toBeInTheDocument();
     await expect(canvas.getByRole('heading', { name: 'Notes' })).toBeInTheDocument();
+  },
+};
+
+export const ProductMenuBranch: Story = {
+  decorators: [
+    withKeel({
+      boot: { ...speaking(KEEL_BOOT.two, 'en'), menu: [BRANCHED_MENU] },
+      calls: CALLS,
+      messages: BRANCHED_MESSAGES,
+      routes: routesTo('keel.principal.list'),
+    }),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const access = await canvas.findByRole('button', { name: 'Access' });
+    const records = canvas.getByRole('button', { name: 'Records' });
+    await waitFor(() => expect(access).toHaveAttribute('aria-expanded', 'true'));
+    await expect(records).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(records);
+    await expect(access).toHaveAttribute('aria-expanded', 'false');
+    await expect(records).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(access);
+    await expect(records).toHaveAttribute('aria-expanded', 'false');
   },
 };
 

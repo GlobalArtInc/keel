@@ -18,6 +18,7 @@ use crate::dir::descend;
 use crate::error::Error;
 use crate::folders::Remap;
 use crate::host::Storage;
+use crate::known::Reached;
 use crate::paths::real_path;
 use crate::refused::Refused;
 use crate::server::{READING, Server, name_of};
@@ -135,15 +136,16 @@ impl Look {
 
 impl Server {
     pub(crate) fn look(&self) -> Result<Look, Refused> {
-        self.look_through(self.connect()?)
+        self.look_through(self.reach()?)
     }
 
     pub(crate) fn look_and_wake(&self) -> Result<Look, Refused> {
-        self.look_through(self.connect_and_wake()?)
+        self.look_through(self.reach_and_wake()?)
     }
 
-    fn look_through(&self, client: Client) -> Result<Look, Refused> {
-        let info = client.info(READING)?;
+    fn look_through(&self, mut reached: Reached) -> Result<Look, Refused> {
+        let info = reached.info()?;
+        let client = reached.client;
         let mut inspected = Vec::new();
         for summary in client.containers(READING).list(true)? {
             match client.containers(READING).inspect(&summary.id) {
