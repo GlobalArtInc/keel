@@ -4,7 +4,7 @@ import { KeelNavigation, RETRY_KEY } from '@globalart/keel/renderer';
 import { PhxButtonComponent, PhxEmptyComponent } from '@globalart/phoenix-ui';
 import { CLUSTER_EDIT } from '../cluster/cluster';
 import { OBJECT_KEYS, type Refusal } from '../object/object';
-import { CLUSTER_RIGHTS } from '../rights/rights';
+import { CLUSTER_RIGHTS, RIGHTS_KEYS } from '../rights/rights';
 
 @Component({
   selector: 'keel-kube-refusal',
@@ -20,6 +20,11 @@ import { CLUSTER_RIGHTS } from '../rights/rights';
       @if (refusal().reason === 'outdated' && screens().has(rightsScreen)) {
         <button phxButton="primary" type="button" class="update-rights" (click)="rights()">
           {{ t(keys.updateRights) }}
+        </button>
+      }
+      @if (refusal().reason === 'foreign' && screens().has(rightsScreen)) {
+        <button phxButton="primary" type="button" class="open-rights" (click)="rights()">
+          {{ t(rightsKeys.title) }}
         </button>
       }
       @if (
@@ -58,6 +63,7 @@ export class KubeRefusalComponent {
   private readonly navigation = inject(KeelNavigation);
 
   protected readonly keys = OBJECT_KEYS;
+  protected readonly rightsKeys = RIGHTS_KEYS;
   protected readonly retry = RETRY_KEY;
   protected readonly rightsScreen = CLUSTER_RIGHTS;
   protected readonly editScreen = CLUSTER_EDIT;

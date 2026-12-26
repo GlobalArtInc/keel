@@ -118,7 +118,7 @@ async fn more_events_than_a_list_holds_are_told_of() {
     let harness = seeded().await;
     attach(&harness, &fake, "view", "null").await;
     let found = list(&harness, EVENTS, json!({})).await;
-    let said = words(&harness, "kube.object.cut", &json!({ "limit": 20_000 }));
+    let said = words(&harness, "kube.event.cut", &json!({ "limit": 20_000 }));
     assert_eq!(
         (&found["total"], &found["footer"]),
         (&json!(20_000), &json!(said))

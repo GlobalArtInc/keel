@@ -21,6 +21,7 @@ const LAST_AT: &str = "lastAt";
 const NORMAL: &str = "normal";
 const WARNING: &str = "warning";
 const OPEN: &str = "open";
+const CUT: &str = "kube.event.cut";
 
 pub(crate) const COLUMNS: &[OwnColumn] = &[
     told(STATUS, Shape::Text),
@@ -97,6 +98,10 @@ impl Own for Events {
     }
 
     fn dress(&self, _: &mut Cells, _: &dyn Texts, _: &str) {}
+
+    fn cut(&self) -> &'static str {
+        CUT
+    }
 
     fn function(&self, section: &'static Section, reader: Reader) -> FunctionDef {
         let mut screen = List::new("kube.event.list.title")

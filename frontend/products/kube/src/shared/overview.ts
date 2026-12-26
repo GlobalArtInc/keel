@@ -8,7 +8,7 @@ import {
   injectKeelViewContext,
   invalidations,
 } from '@globalart/keel/renderer';
-import { OBJECT_GET } from '../object/object';
+import { OBJECT_GET, type Refusal } from '../object/object';
 import { callErrorOf } from './call';
 import { Reader } from './reader';
 
@@ -24,15 +24,9 @@ export const OVERVIEW_KEYS = {
   unreadNamed: `${VIEW}.part.unreadNamed`,
 } as const;
 
-export interface OverviewRefusal {
-  reason: string;
-  title: string;
-  text: string;
-}
-
 export interface OverviewAnswer {
   cluster: { id: string; name: string };
-  refusal: OverviewRefusal | null;
+  refusal: Refusal | null;
   denied: string[];
   unread: string[];
 }
@@ -53,6 +47,7 @@ export class OverviewSource<T extends OverviewAnswer> {
   readonly reader = new Reader<T>(() => this.client.call<T>(this.func, { cluster: this.cluster }));
   readonly failed = signal<CallError | null>(null);
   private readonly functions = signal<ReadonlySet<string>>(new Set());
+  readonly screens = this.functions.asReadonly();
 
   readonly page = this.reader.data.asReadonly();
   readonly content = computed(() => {

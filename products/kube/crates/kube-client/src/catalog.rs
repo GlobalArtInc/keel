@@ -34,9 +34,10 @@ const V1: &[&str] = &["v1"];
 const DEVICES_V1: &[&str] = &["v1", "v1beta2", "v1beta1"];
 const FLUX_V1: &[&str] = &["v1", "v1beta2"];
 const GATEWAY_V1: &[&str] = &["v1", "v1beta1"];
+const IMAGE_V1: &[&str] = &["v1", "v1beta2", "v1beta1"];
 const KEDA_V1: &[&str] = &["v1alpha1"];
 const MUTATING_V1: &[&str] = &["v1", "v1beta1", "v1alpha1"];
-const NOTIFICATION_V1: &[&str] = &["v1", "v1beta3"];
+const NOTIFICATION_V1: &[&str] = &["v1", "v1beta3", "v1beta2"];
 
 pub static KINDS: &[Entry] = &[
     whole("node", "Node", CORE, V1, "nodes", Full),
@@ -398,7 +399,7 @@ pub static KINDS: &[Entry] = &[
         "image_repository",
         "ImageRepository",
         IMAGE,
-        V1,
+        IMAGE_V1,
         "imagerepositories",
         Never,
     ),
@@ -406,7 +407,7 @@ pub static KINDS: &[Entry] = &[
         "image_policy",
         "ImagePolicy",
         IMAGE,
-        V1,
+        IMAGE_V1,
         "imagepolicies",
         Never,
     ),
@@ -414,7 +415,7 @@ pub static KINDS: &[Entry] = &[
         "image_update_automation",
         "ImageUpdateAutomation",
         IMAGE,
-        V1,
+        IMAGE_V1,
         "imageupdateautomations",
         Never,
     ),

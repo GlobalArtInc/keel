@@ -1,13 +1,14 @@
 import { Clipboard } from '@angular/cdk/clipboard';
+import type { Provider } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { provideRouter, Router } from '@angular/router';
 import { KeelClient, KeelEvents } from '@globalart/keel/client';
 import type { Envelope, Event as KeelEvent } from '@globalart/keel/meta';
-import { KEEL_VIEW_CONTEXT, KeelNavigation } from '@globalart/keel/renderer';
+import { KEEL_VIEW_CONTEXT, KEEL_WORKSPACE, KeelNavigation } from '@globalart/keel/renderer';
 import { KeelMockClient, errorEnvelope, okEnvelope } from '@globalart/keel/testing';
 import { PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
-import { Subject } from 'rxjs';
+import { of, Subject } from 'rxjs';
 import { KubeSecretKeysComponent } from './secret/keys.component';
 import { KubeSecretPageComponent } from './secret/page.component';
 import { REVEAL_MS, SECRET_GET, SECRET_REVEAL, type SecretPage } from './secret/secret';
@@ -27,7 +28,14 @@ async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   }
 }
 
-async function render(page: SecretPage, answer: Envelope = okEnvelope(REVEALED)) {
+interface Stage {
+  providers: Provider[];
+  arrive: () => Promise<unknown>;
+}
+
+const PLAIN: Stage = { providers: [], arrive: () => Promise.resolve() };
+
+async function render(page: SecretPage, answer: Envelope = okEnvelope(REVEALED), stage = PLAIN) {
   const client = new KeelMockClient({
     answers: { [SECRET_GET]: okEnvelope(page), [SECRET_REVEAL]: answer },
     descriptors: SECRET_FUNCTIONS,
@@ -38,7 +46,7 @@ async function render(page: SecretPage, answer: Envelope = okEnvelope(REVEALED))
     imports: [KubeSecretPageComponent],
     providers: [
       providePhoenixIcons(),
-      provideRouter([]),
+      provideRouter([{ path: '**', children: [] }]),
       { provide: KeelClient, useValue: client },
       { provide: KeelEvents, useValue: { dataInvalidate$: events } },
       { provide: KeelNavigation, useValue: { leave: jest.fn(), screen: screens } },
@@ -46,8 +54,10 @@ async function render(page: SecretPage, answer: Envelope = okEnvelope(REVEALED))
         provide: KEEL_VIEW_CONTEXT,
         useValue: { params: { id: page.object, cluster: page.cluster.id } },
       },
+      ...stage.providers,
     ],
   });
+  await stage.arrive();
   const fixture = TestBed.createComponent(KubeSecretPageComponent);
   fixture.detectChanges();
   await settle(fixture);
@@ -81,6 +91,28 @@ describe('the page of a secret', () => {
     TestBed.resetTestingModule();
     jest.useRealTimers();
     jest.restoreAllMocks();
+  });
+
+  it('names its tab after the secret of the address and no other', async () => {
+    const retitle = jest.fn();
+    const address = (object: string) =>
+      TestBed.inject(Router).navigate(['f', SECRET_GET], {
+        queryParams: { id: object, cluster: SECRET.cluster.id },
+      });
+    const workspace = { retitle, refreshes: new Subject<void>() };
+    const { client, fixture } = await render(SECRET, undefined, {
+      providers: [{ provide: KEEL_WORKSPACE, useValue: workspace }],
+      arrive: () => address(SECRET.object),
+    });
+
+    expect(retitle).toHaveBeenLastCalledWith(SECRET_GET, 'checkout-env · Secret', false, true);
+    retitle.mockClear();
+    await address(`${SECRET.object}-other`);
+    jest.spyOn(client, 'call').mockReturnValue(of(okEnvelope({ ...SECRET })));
+    fixture.componentInstance.load();
+    await settle(fixture);
+
+    expect(retitle).not.toHaveBeenCalled();
   });
 
   it('lists the keys and the facts and asks for no value', async () => {
@@ -148,6 +180,64 @@ describe('the page of a secret', () => {
 
     expect(find('textarea')).toBeNull();
     expect(keys().shown()).toBeNull();
+  });
+
+  it('shows and hides with the one button of the row and leaves the focus on it', async () => {
+    const { client, fixture, element, find } = await render(SECRET);
+    const sent = new Subject<Envelope>();
+    jest.spyOn(client, 'call').mockImplementation(() => sent);
+    const button = find<HTMLButtonElement>('[data-row="DATABASE_URL"] button')!;
+
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    button.focus();
+    button.click();
+    button.blur();
+    fixture.detectChanges();
+    expect(document.activeElement).not.toBe(button);
+    sent.next(okEnvelope(REVEALED));
+    await settle(fixture);
+
+    expect(document.activeElement).toBe(button);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(button.textContent?.trim()).toBe('kube.secret.view.hide');
+    expect(element.querySelectorAll('button.hide')).toHaveLength(1);
+    expect(find('.revealed button.copy')).not.toBeNull();
+    button.click();
+    fixture.detectChanges();
+
+    expect(find('textarea')).toBeNull();
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('hides an opened value that turns out not to be text with the same button', async () => {
+    const answer = okEnvelope({ ...REVEALED, value: null, binary: true });
+    const { fixture, find, keys, show } = await render(SECRET, answer);
+
+    show('DATABASE_URL');
+    expect(find('.revealed .binary')).not.toBeNull();
+    expect(find('.revealed button')).toBeNull();
+    find<HTMLButtonElement>('[data-row="DATABASE_URL"] button.hide')?.click();
+    fixture.detectChanges();
+
+    expect(find('.revealed')).toBeNull();
+    expect(keys().shown()).toBeNull();
+  });
+
+  it('keeps the value over a plain reread and drops it when another secret took the name', async () => {
+    const { client, fixture, show, values } = await render(SECRET);
+    show('DATABASE_URL');
+    const reread = async (page: SecretPage) => {
+      jest.spyOn(client, 'call').mockReturnValue(of(okEnvelope(page)));
+      fixture.componentInstance.load();
+      await settle(fixture);
+    };
+
+    await reread({ ...SECRET, keys: SECRET.keys.map((key) => ({ ...key })) });
+    expect(values()).toEqual([REVEALED.value]);
+    await reread({ ...SECRET, id: `${SECRET.object}/uid-recreated` });
+
+    expect(values()).toEqual([]);
   });
 
   it('drops the value when the window is hidden, the tab is changed and the page is left', async () => {

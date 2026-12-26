@@ -133,16 +133,18 @@ async fn what_was_applied_last_comes_from_the_history_or_from_a_ready_object() {
             at: at(time),
         })
     };
-    let snapshot = |status: &str, revision: &str, time: &str| {
-        json!({ "lastReconciledStatus": status, "lastReconciled": time,
+    let snapshot = |status: &str, revision: &str, [first, last]: [&str; 2]| {
+        json!({ "lastReconciledStatus": status, "firstReconciled": first, "lastReconciled": last,
                 "metadata": { "revision": revision } })
     };
+    let [early, late] = ["2026-12-26T07:00:00Z", "2026-12-26T08:00:00Z"];
     let kept = json!({
         "conditions": [condition("Ready", "False")],
         "lastAppliedRevision": "one", "lastAttemptedRevision": "two",
         "history": [
-            snapshot("HealthCheckFailed", "two", "2026-12-26T09:00:00Z"),
-            snapshot("ReconciliationSucceeded", "one", "2026-12-26T08:00:00Z"),
+            snapshot("HealthCheckFailed", "two", [late, "2026-12-26T09:00:00Z"]),
+            snapshot("ReconciliationSucceeded", "older", ["2026-12-26T07:20:00Z", "2026-12-26T07:40:00Z"]),
+            snapshot("ReconciliationSucceeded", "one", [early, late]),
         ],
     });
     let bare = |status: &str| json!({ "conditions": [condition("Ready", status)], "lastAppliedRevision": "one" });
@@ -150,7 +152,7 @@ async fn what_was_applied_last_comes_from_the_history_or_from_a_ready_object() {
     let items = items.map(|status| object("apps", &json!({}), &status));
     let found = read(&KUSTOMIZATIONS, items.into()).await;
     assert_eq!(found[0].revision.as_deref(), Some("two"));
-    assert_eq!(found[0].applied, applied("one", "2026-12-26T08:00:00Z"));
+    assert_eq!(found[0].applied, applied("one", early));
     assert_eq!(found[1].applied, applied("one", "2026-12-26T10:00:00Z"));
     assert_eq!(found[2].applied, None);
 

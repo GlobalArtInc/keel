@@ -241,7 +241,7 @@ describe('the page of an object', () => {
 
   it.each([
     [OUTDATED, 'button.update-rights'],
-    [FOREIGN, null],
+    [FOREIGN, 'button.open-rights'],
     [OUTSIDE, 'button.edit-cluster'],
     [SECRETS_OFF, 'button.edit-cluster'],
     [ABSENT, null],
@@ -252,7 +252,12 @@ describe('the page of an object', () => {
     expect(find('.refusal')?.textContent).toContain(page.refusal?.title);
     expect(find('.refusal')?.textContent).toContain(page.refusal?.text);
     expect(find('[role="tab"]')).toBeNull();
-    for (const other of ['button.update-rights', 'button.edit-cluster', 'button.retry']) {
+    for (const other of [
+      'button.update-rights',
+      'button.open-rights',
+      'button.edit-cluster',
+      'button.retry',
+    ]) {
       expect(find(other) !== null).toBe(other === action);
     }
   });

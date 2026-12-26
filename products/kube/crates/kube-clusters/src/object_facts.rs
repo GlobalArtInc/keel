@@ -5,7 +5,9 @@ use keel::sdk::chrono::{DateTime, Utc};
 use keel_kube_client::catalog;
 use keel_kube_client::ownership::Owner;
 use keel_kube_client::status::{self, PodStatus, Trouble};
-use keel_kube_client::{Container, ContainerState, Namespace, Object, ObjectName, Pod};
+use keel_kube_client::{
+    Container, ContainerState, Namespace, Object, ObjectName, Pod, without_logins,
+};
 
 use crate::api::CLUSTER_PARAM;
 use crate::object_place::ObjectAddress;
@@ -375,7 +377,10 @@ pub(crate) fn conditions(object: &Object) -> Vec<ConditionView> {
                 r#type: word(condition, "/type")?,
                 status: word(condition, "/status").unwrap_or_default(),
                 reason: word(condition, "/reason"),
-                message: phrase(condition, "/message").filter(|_| !has_keys),
+                message: text(condition, "/message")
+                    .filter(|_| !has_keys)
+                    .map(|message| clean(&without_logins(message)))
+                    .filter(|message| !message.is_empty()),
                 changed_at: moment(condition, "/lastTransitionTime"),
             })
         })

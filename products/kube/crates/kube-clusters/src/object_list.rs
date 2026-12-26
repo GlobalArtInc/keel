@@ -12,7 +12,8 @@ use keel::sdk::tokio::time::{Instant, timeout, timeout_at};
 use keel::types::{Filter, FilterOp, FilterValue};
 use keel_kube_client::catalog::{self, Entry};
 use keel_kube_client::{
-    Cell, Client, Error, Namespace, ObjectKind, Row, Scope, Shape, Table, TableQuery, shown_address,
+    Cell, Client, Error, Namespace, ObjectKind, Row, Scope, Shape, Table, TableQuery, quantity,
+    shown_address, shown_host,
 };
 
 use crate::api::{CLUSTER_PARAM, Stored};
@@ -26,6 +27,7 @@ use crate::snapshots::{Key, Line, Missed, ROWS, Sheet, Sheets, unanswered};
 
 pub(crate) const READ: &str = "kube.object.read";
 const CUT: &str = "kube.object.cut";
+const SYSTEM: &str = "kube.object.system";
 const MISSED: &str = "kube.object.missed";
 const NAME: &str = "name";
 const NAMESPACE: &str = "namespace";
@@ -101,6 +103,10 @@ pub(crate) trait Own: Send + Sync {
 
     fn footer(&self, _: &[(usize, &Line)], _: &dyn Texts, _: &str) -> Option<String> {
         None
+    }
+
+    fn cut(&self) -> &'static str {
+        CUT
     }
 
     async fn tally(&self, _: Around<'_>) -> Result<Option<Tally>> {
@@ -294,16 +300,20 @@ async fn part(
         None => tabled(asked, reads.columns).await,
     };
     read.map_err(|error| {
-        tracing::warn!(cluster, section = reads.section, kind = entry.id, error = %error, "a kind of a section of a cluster was not read");
-        gate.refusal(&error)
+        let refusal = gate.refusal(&error);
+        if refusal != Refusal::Absent {
+            tracing::warn!(cluster, section = reads.section, kind = entry.id, error = %error, "a kind of a section of a cluster was not read");
+        }
+        refusal
     })
 }
 
 async fn tabled(asked: Asked<'_>, columns: &[OwnColumn]) -> Result<Lines, Error> {
     let table = table(asked).await?;
+    let place = |name: &str| table.columns.iter().position(|sent| sent.name == name);
     let places: Vec<Option<usize>> = columns
         .iter()
-        .map(|own| table.columns.iter().position(|sent| sent.name == own.from))
+        .map(|own| place(own.from).or_else(|| place(own.other?)))
         .collect();
     let lines = table
         .rows
@@ -354,11 +364,14 @@ pub(crate) fn fitting(shape: Shape, cell: &Cell) -> Option<Cell> {
             Some(Cell::Flag(flag))
         }
         (Shape::Words, Cell::Text(text)) => joined(text).map(Cell::Text),
-        (Shape::Address, Cell::Text(text)) => shown_address(text).map(Cell::Text),
-        (Shape::Text, Cell::Text(_)) => Some(cell.clone()),
-        (Shape::Text, Cell::Number(number)) => Some(Cell::Text(number.to_string())),
+        (Shape::Address, Cell::Text(text)) if text.contains("://") => {
+            shown_address(text).map(Cell::Text)
+        }
+        (Shape::Address, Cell::Text(text)) => shown_host(text).map(Cell::Text),
+        (Shape::Text | Shape::Size, Cell::Text(_)) => Some(cell.clone()),
+        (Shape::Text | Shape::Size, Cell::Number(number)) => Some(Cell::Text(number.to_string())),
         (Shape::Text, Cell::Flag(flag)) => Some(Cell::Text(flag.to_string())),
-        (Shape::Number | Shape::Flag | Shape::Words | Shape::Address, _) => None,
+        (_, _) => None,
     }
 }
 
@@ -370,7 +383,7 @@ fn joined(text: &str) -> Option<String> {
 
 fn holds_text(shape: Shape) -> bool {
     match shape {
-        Shape::Text | Shape::Words | Shape::Address => true,
+        Shape::Text | Shape::Words | Shape::Address | Shape::Size => true,
         Shape::Number | Shape::Flag => false,
     }
 }
@@ -457,7 +470,12 @@ impl Line {
         }
     }
 
-    fn rank(&self, field: Field) -> Option<Rank> {
+    fn rank(&self, field: Field, columns: &[OwnColumn]) -> Option<Rank> {
+        if let Field::Own(place) = field
+            && let Some(Shape::Size) = columns.get(place).map(|own| own.shape)
+        {
+            return quantity::parse(self.text(field)?).map(Rank::Number);
+        }
         if let Some(text) = self.text(field) {
             return Some(Rank::Text(text.to_lowercase()));
         }
@@ -546,12 +564,17 @@ fn asked(filters: &[Filter]) -> Result<BTreeSet<Namespace>> {
         .collect()
 }
 
+struct Chosen<'s> {
+    lines: Vec<(usize, &'s Line)>,
+    hidden: usize,
+}
+
 fn chosen<'s>(
     sheet: &'s Sheet,
     query: &ListQuery,
     search: &[String],
     columns: &[OwnColumn],
-) -> Result<Vec<(usize, &'s Line)>> {
+) -> Result<Chosen<'s>> {
     let sieves: Vec<Sieve<'_>> = query
         .filters
         .iter()
@@ -571,7 +594,7 @@ fn chosen<'s>(
                     .is_some_and(|text| text.to_lowercase().contains(&needle))
             })
     };
-    let hidden = |line: &Line| {
+    let is_hidden = |line: &Line| {
         !shows_system
             && line
                 .namespace
@@ -589,15 +612,18 @@ fn chosen<'s>(
             (field, sort.dir == SortDir::Desc)
         }
     };
-    let mut found: Vec<(Option<Rank>, usize, &Line)> = sheet
-        .lines
-        .iter()
-        .enumerate()
-        .filter(|(_, line)| {
-            !hidden(line) && matches(line) && sieves.iter().all(|sieve| sieve.passes(line))
-        })
-        .map(|(place, line)| (line.rank(field), place, line))
-        .collect();
+    let mut hidden = 0;
+    let mut found: Vec<(Option<Rank>, usize, &Line)> = Vec::new();
+    for (place, line) in sheet.lines.iter().enumerate() {
+        if !matches(line) || !sieves.iter().all(|sieve| sieve.passes(line)) {
+            continue;
+        }
+        if is_hidden(line) {
+            hidden += 1;
+        } else {
+            found.push((line.rank(field, columns), place, line));
+        }
+    }
     found.sort_by(|(one, _, line), (other, _, next)| {
         let ranked = match (one, other) {
             (Some(one), Some(other)) if down => other.order(one),
@@ -608,10 +634,11 @@ fn chosen<'s>(
         };
         ranked.then_with(|| line.place().cmp(&next.place()))
     });
-    Ok(found
-        .into_iter()
-        .map(|(_, place, line)| (place, line))
-        .collect())
+    let lines = found.into_iter().map(|(_, place, line)| (place, line));
+    Ok(Chosen {
+        lines: lines.collect(),
+        hidden,
+    })
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -697,7 +724,10 @@ impl ListSource for Objects {
             None => sheet,
         };
         let mut notes = unseen(&missed, texts.as_ref(), lang);
-        let found = chosen(&sheet, query, &spec.search, columns)?;
+        let Chosen {
+            lines: found,
+            hidden,
+        } = chosen(&sheet, query, &spec.search, columns)?;
         let size = query.page_size as usize;
         let passed = (query.page as usize).saturating_sub(1).saturating_mul(size);
         let data = found
@@ -720,15 +750,22 @@ impl ListSource for Objects {
             .and_then(|own| own.footer(&found, texts.as_ref(), lang))
             .into_iter()
             .collect();
-        if sheet.cut {
-            let cut = texts
-                .text(lang, CUT, &json!({ "limit": sheet.lines.len() }))
-                .unwrap_or_else(|| CUT.to_owned());
-            if found.is_empty() {
-                notes.push(cut);
-            } else {
-                said.push(cut);
-            }
+        let left_out = [
+            sheet.cut.then(|| {
+                let key = own.map_or(CUT, |own| own.cut());
+                (key, json!({ "limit": sheet.lines.len() }))
+            }),
+            (hidden > 0).then(|| (SYSTEM, json!({ "count": hidden }))),
+        ];
+        let left_out = left_out.into_iter().flatten().map(|(key, params)| {
+            texts
+                .text(lang, key, &params)
+                .unwrap_or_else(|| key.to_owned())
+        });
+        if found.is_empty() {
+            notes.extend(left_out);
+        } else {
+            said.extend(left_out);
         }
         let page = page.notes(notes);
         Ok(if said.is_empty() {
@@ -759,7 +796,7 @@ pub(crate) fn plain(own: &OwnColumn) -> Column {
     let kind = match own.shape {
         Shape::Number => ColumnType::Number,
         Shape::Flag => ColumnType::Boolean,
-        Shape::Text | Shape::Words | Shape::Address => ColumnType::Text,
+        Shape::Text | Shape::Words | Shape::Address | Shape::Size => ColumnType::Text,
     };
     Column::new(own.key, kind).sortable()
 }
@@ -871,11 +908,13 @@ mod tests {
         OwnColumn {
             key: "keys",
             from: "Data",
+            other: None,
             shape: Shape::Number,
         },
         OwnColumn {
             key: "class",
             from: "Class",
+            other: None,
             shape: Shape::Text,
         },
     ];
@@ -920,6 +959,7 @@ mod tests {
         let sheet = sheet();
         let found = chosen(&sheet, &query, &search, COLUMNS)?;
         Ok(found
+            .lines
             .into_iter()
             .map(|(_, line)| format!("{}/{}", line.place().1.expect("a namespace"), line.name))
             .collect())
@@ -950,6 +990,11 @@ mod tests {
                 some("https://git.example.com/apps"),
             ),
             (Shape::Address, "file:///etc/passwd", None),
+            (
+                Shape::Address,
+                "robot:hunter2@minio:9000",
+                some("minio:9000"),
+            ),
         ] {
             let cell = Cell::Text(printed.to_owned());
             assert_eq!(fitting(shape, &cell), expected, "{shape:?} {printed}");
@@ -978,6 +1023,36 @@ mod tests {
             sorted("class", "desc"),
             ["front/alpha", "shop/Zeta", "shop/alpha"]
         );
+    }
+
+    #[test]
+    fn sizes_are_ordered_by_their_bytes_and_one_that_is_not_read_comes_last() {
+        let columns = [OwnColumn {
+            key: "capacity",
+            from: "Capacity",
+            other: None,
+            shape: Shape::Size,
+        }];
+        let sized = |size: &str| Line {
+            cells: vec![fitting(Shape::Size, &Cell::Text(size.to_owned()))],
+            ..line("shop", size, [None, None])
+        };
+        let lines = ["9Gi", "big", "10Gi", "500M", "1Ti"].map(sized);
+        let sheet = Sheet::new(lines.into(), false, Vec::new());
+        for (dir, expected) in [
+            ("asc", ["500M", "9Gi", "10Gi", "1Ti", "big"]),
+            ("desc", ["1Ti", "10Gi", "9Gi", "500M", "big"]),
+        ] {
+            let query = json!({ "sort": { "key": "capacity", "dir": dir } });
+            let query: ListQuery = keel::sdk::serde_json::from_value(query).expect("a query");
+            let found = chosen(&sheet, &query, &[], &columns).expect("the rows");
+            let names: Vec<&str> = found
+                .lines
+                .iter()
+                .map(|(_, line)| line.name.as_str())
+                .collect();
+            assert_eq!(names, expected, "{dir}");
+        }
     }
 
     #[test]

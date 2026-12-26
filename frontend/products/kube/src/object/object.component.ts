@@ -46,6 +46,7 @@ import { KubePendingComponent } from '../shared/pending.component';
 import { Reader } from '../shared/reader';
 import { KubeRefusalComponent } from '../shared/refusal.component';
 import { replaceScreen } from '../shared/replace';
+import { injectTabName } from '../shared/tab-name';
 import { mainContainer } from '../workload/format';
 import { KubeLogsComponent } from '../workload/logs.component';
 import { KEYS, LOST_ERROR, type LogChoice, type LogPod } from '../workload/workload';
@@ -480,6 +481,12 @@ export class KubeObjectComponent {
       if (this.deleting() && this.confirms.confirms().length > 0) {
         this.asked.set(true);
       }
+    });
+    injectTabName(OBJECT_GET, () => {
+      const page = this.page();
+      return page === null
+        ? null
+        : { id: this.pick.id, cluster: page.cluster.id, name: page.name, kind: page.kind };
     });
     this.load();
     this.yaml.sent.pipe(takeUntilDestroyed()).subscribe(() => this.load());

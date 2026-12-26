@@ -157,6 +157,22 @@ describe('the overview of autoscaling', () => {
     expect(find('keel-kube-counts')).toBeNull();
   });
 
+  it.each([
+    ['outdated', 'button.update-rights'],
+    ['foreign', 'button.open-rights'],
+  ] as const)('leads from the refusal %s to the rights of the cluster', async (reason, button) => {
+    const refusal = { reason, title: 'Keel may not look here', text: 'A right is missing' };
+    const { find, press, screen } = await autoscaling(ok({ ...scaling.ABSENT, refusal }));
+
+    expect(find('.refusal')?.getAttribute('data-reason')).toBe(reason);
+    press(button);
+
+    expect(screen).toHaveBeenLastCalledWith({
+      screen: 'kube.cluster.rights',
+      params: { cluster: 'kc_1' },
+    });
+  });
+
   it('reads again on an event of the cluster and on the button', async () => {
     const { client, events, fixture, press } = await autoscaling(ok(scaling.FULL));
     const reads = () => client.callsOf(AUTOSCALING_OVERVIEW).length;
@@ -223,11 +239,23 @@ describe('the overview of Flux', () => {
   });
 
   it('names what was not read and claims no good news', async () => {
-    const { text, find } = await fluxOverview(ok(flux.PARTIAL));
+    const { text, find, press, screen } = await fluxOverview(ok(flux.PARTIAL));
 
     expect(text('.failures [data-why="denied"]')).toBe('No right to see: HelmChart');
     expect(text('.failures [data-why="unread"]')).toBe('Could not be read just now: Alert');
     expect(find('.good')).toBeNull();
+    press('.failures button.cluster-rights');
+    expect(screen).toHaveBeenLastCalledWith({
+      screen: 'kube.cluster.rights',
+      params: { cluster: 'kc_1' },
+    });
+  });
+
+  it('offers no way to the rights where the panel has none', async () => {
+    const { find } = await fluxOverview(ok(flux.PARTIAL), []);
+
+    expect(find('.failures [data-why="denied"]')).not.toBeNull();
+    expect(find('button.cluster-rights')).toBeNull();
   });
 
   it('says how many of the failures are shown', async () => {

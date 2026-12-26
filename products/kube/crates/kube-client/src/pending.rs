@@ -10,6 +10,7 @@ use crate::ownership::POD_TEMPLATE_HASH;
 use crate::pages::Objects;
 use crate::quantity;
 use crate::scalers::{RawCondition, found};
+use crate::source::without_logins;
 use crate::status::PodStatus;
 use crate::table::{Head, RawHead, Row};
 
@@ -187,7 +188,7 @@ impl RawPending {
             .into_iter()
             .collect();
         let reason = room.text(&reason.unwrap_or_default(), WORD_CAP);
-        let text = room.text(&text.unwrap_or_default(), TEXT_CAP);
+        let text = room.text(&without_logins(&text.unwrap_or_default()), TEXT_CAP);
         PendingPod {
             pod: Row {
                 uid,

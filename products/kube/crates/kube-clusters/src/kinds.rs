@@ -54,6 +54,7 @@ const ICONS: [(&str, &str); 3] = [
 pub struct OwnColumn {
     pub key: &'static str,
     pub from: &'static str,
+    pub other: Option<&'static str>,
     pub shape: Shape,
 }
 
@@ -446,7 +447,7 @@ pub static SECTIONS: &[Section] = &[
         columns: &[
             column("status", "Status", Shape::Text),
             column("volume", "Volume", Shape::Text),
-            column("capacity", "Capacity", Shape::Text),
+            column("capacity", "Capacity", Shape::Size),
             column("accessModes", "Access Modes", Shape::Text),
             column("class", "StorageClass", Shape::Text),
         ],
@@ -459,7 +460,7 @@ pub static SECTIONS: &[Section] = &[
         kinds: &["volume"],
         columns: &[
             column("status", "Status", Shape::Text),
-            column("capacity", "Capacity", Shape::Text),
+            column("capacity", "Capacity", Shape::Size),
             column("accessModes", "Access Modes", Shape::Text),
             column("reclaimPolicy", "Reclaim Policy", Shape::Text),
             column("claim", "Claim", Shape::Text),
@@ -543,7 +544,11 @@ pub static SECTIONS: &[Section] = &[
             "helm_chart",
             "bucket",
         ],
-        columns: &[column("url", "URL", Shape::Address), READY, MESSAGE],
+        columns: &[
+            either("url", ["URL", "Endpoint"], Shape::Address),
+            READY,
+            MESSAGE,
+        ],
         own: None,
     },
     Section {
@@ -609,7 +614,19 @@ pub static SECTIONS: &[Section] = &[
 ];
 
 const fn column(key: &'static str, from: &'static str, shape: Shape) -> OwnColumn {
-    OwnColumn { key, from, shape }
+    OwnColumn {
+        key,
+        from,
+        other: None,
+        shape,
+    }
+}
+
+const fn either(key: &'static str, [from, other]: [&'static str; 2], shape: Shape) -> OwnColumn {
+    OwnColumn {
+        other: Some(other),
+        ..column(key, from, shape)
+    }
 }
 
 pub(crate) const fn told(key: &'static str, shape: Shape) -> OwnColumn {

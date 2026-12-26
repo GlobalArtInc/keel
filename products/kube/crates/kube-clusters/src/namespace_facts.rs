@@ -6,8 +6,8 @@ use keel_kube_client::{Kind as WorkloadKind, Namespace, Object};
 use crate::namespace_list::state;
 use crate::object_facts::{FactView, status_of, text};
 use crate::object_place::{Gate, ObjectAddress};
-use crate::workload;
 use crate::workload_page::covers;
+use crate::{snapshot, workload};
 
 pub(crate) const NAMESPACE: &str = "namespace";
 const WORKLOADS: &str = "kube.namespace.fact.workloads";
@@ -31,10 +31,11 @@ pub(crate) async fn facts(
         .into_iter()
         .collect();
     let row = gate.row();
-    let reading = gate.reading()?;
-    let is_covered =
-        Namespace::parse(address.name.as_str()).is_ok_and(|own| covers(&reading, &own));
-    if !is_covered || row.seen_at.is_none() {
+    let counted = snapshot::counted(row, gate.reading()?);
+    let is_counted = counted
+        .zip(Namespace::parse(address.name.as_str()).ok())
+        .is_some_and(|(scope, own)| covers(&scope, &own));
+    if !is_counted {
         facts.push(FactView::new(WORKLOADS, UNKNOWN.to_owned()));
         return Ok(facts);
     }

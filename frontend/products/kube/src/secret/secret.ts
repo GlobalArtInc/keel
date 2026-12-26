@@ -33,6 +33,7 @@ export const SECRET_KEYS = {
   showKey: `${VIEW}.showKey`,
   valueOf: `${VIEW}.valueOf`,
   hide: `${VIEW}.hide`,
+  hideKey: `${VIEW}.hideKey`,
   copy: `${VIEW}.copy`,
   copied: `${VIEW}.copied`,
   copyFailed: `${VIEW}.copyFailed`,

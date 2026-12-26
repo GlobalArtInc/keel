@@ -16,7 +16,7 @@ const SUFFIXES: [(&str, f64); 15] = [
     ("E", 1e18),
 ];
 
-pub(crate) fn parse(text: &str) -> Option<f64> {
+pub fn parse(text: &str) -> Option<f64> {
     let (number, scale) = SUFFIXES
         .iter()
         .find_map(|(suffix, scale)| text.strip_suffix(suffix).map(|number| (number, *scale)))

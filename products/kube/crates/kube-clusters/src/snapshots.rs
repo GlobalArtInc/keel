@@ -388,25 +388,27 @@ impl Sheets {
             }
         }
         let slots = Arc::clone(&self.slots);
-        let until = Instant::now() + self.limit;
-        let gathering = until - self.limit / MARGIN;
+        let limit = self.limit;
+        let latest = Instant::now() + limit;
         tasks.spawn(async move {
-            let answer = timeout_at(until, async {
-                let _lane = lane.acquire_owned().await.ok()?;
-                let _slot = slots.acquire_owned().await.ok()?;
-                if !turn.is_awaited(&tell) {
-                    return None;
-                }
-                let started = Instant::now();
-                let loaded = load(gathering).await.map(Arc::new);
-                Some((loaded, started.elapsed()))
+            let seat = timeout_at(latest, async {
+                let lane = lane.acquire_owned().await.ok()?;
+                let slot = slots.acquire_owned().await.ok()?;
+                Some((lane, slot))
             })
             .await;
-            let loaded = match answer {
-                Ok(Some((loaded, took))) => {
+            let loaded = match seat {
+                Ok(Some(_seat)) => {
+                    if !turn.is_awaited(&tell) {
+                        return;
+                    }
+                    let started = Instant::now();
+                    let until = started + limit;
+                    let read = timeout_at(until, load(until - limit / MARGIN)).await;
+                    let loaded = read.unwrap_or_else(|_| Err(unanswered())).map(Arc::new);
                     if let Ok(sheet) = &loaded {
                         let now = Instant::now();
-                        locked(&turn.shelf).keep(&turn.key, turn.ticket, sheet, took, now);
+                        locked(&turn.shelf).keep(&turn.key, turn.ticket, sheet, now - started, now);
                     }
                     loaded
                 }
@@ -682,6 +684,29 @@ mod tests {
         assert_eq!(silent.err(), Some(unanswered()));
         assert_eq!(waiting.err(), Some(unanswered()));
         assert!(locked(&sheets.shelf).held.is_empty());
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio")]
+    async fn a_load_has_its_whole_time_after_the_wait_for_its_turn() {
+        let sheets = Sheets {
+            limit: SECOND * 2,
+            ..Sheets::default()
+        };
+        let lane = full(&sheets, "1");
+        let left = Arc::new(Mutex::new(Duration::ZERO));
+        let told = Arc::clone(&left);
+        let read = sheets.read(key("1", &["config_map"]), move |until| async move {
+            *locked(&told) = until - Instant::now();
+            Ok(sheet("web"))
+        });
+        let (read, ()) = tokio::join!(read, async {
+            sleep(SECOND).await;
+            lane.add_permits(1);
+        });
+        assert!(read.is_ok());
+        assert!(*locked(&left) > SECOND * 3 / 2, "{left:?}");
+        assert_eq!(sheets.slots.available_permits(), AT_ONCE);
+        assert_eq!(lane.available_permits(), 1);
     }
 
     #[tokio::test(crate = "keel::sdk::tokio")]

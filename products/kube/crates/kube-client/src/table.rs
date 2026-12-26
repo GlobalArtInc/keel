@@ -12,6 +12,7 @@ use crate::model::{PageMeta, Texts};
 use crate::objects::Object;
 use crate::ownership::{POD_TEMPLATE_HASH, Parent, RawParent};
 use crate::pages::{METADATA, METADATA_KIND, Piece, Reader, next, present};
+use crate::source::without_logins;
 use crate::text::{Room, clean};
 
 const TABLE: &str = "application/json;as=Table;g=meta.k8s.io;v=v1, application/json";
@@ -50,6 +51,7 @@ pub enum Shape {
     Text,
     Words,
     Address,
+    Size,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -383,7 +385,7 @@ impl Cell {
         match raw {
             Value::Number(number) => number.as_f64().map(Self::Number),
             Value::Bool(flag) => Some(Self::Flag(*flag)),
-            Value::String(text) => Some(room.text(text, CELL_CAP))
+            Value::String(text) => Some(room.text(&without_logins(text), CELL_CAP))
                 .filter(|text| !text.is_empty())
                 .map(Self::Text),
             Value::Null | Value::Array(_) | Value::Object(_) => None,

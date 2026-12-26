@@ -5,7 +5,6 @@ import { RETRY_KEY, describeError } from '@globalart/keel/renderer';
 import {
   PhxBannerComponent,
   PhxButtonComponent,
-  PhxEmptyComponent,
   PhxErrorComponent,
   PhxLoaderComponent,
   PhxNotFoundComponent,
@@ -13,13 +12,14 @@ import {
   PhxPanelComponent,
 } from '@globalart/phoenix-ui';
 import { OVERVIEW_KEYS, type OverviewAnswer, type OverviewSource } from './overview';
+import { KubeRefusalComponent } from './refusal.component';
 
 @Component({
   selector: 'keel-kube-overview-frame',
   imports: [
+    KubeRefusalComponent,
     PhxBannerComponent,
     PhxButtonComponent,
-    PhxEmptyComponent,
     PhxErrorComponent,
     PhxLoaderComponent,
     PhxNotFoundComponent,
@@ -63,12 +63,11 @@ import { OVERVIEW_KEYS, type OverviewAnswer, type OverviewSource } from './overv
         }
 
         @if (page.refusal; as refusal) {
-          <phx-empty
-            class="refusal"
-            [attr.data-reason]="refusal.reason"
-            [title]="refusal.title"
-            [text]="refusal.text"
-            [headingLevel]="2"
+          <keel-kube-refusal
+            [refusal]="refusal"
+            [cluster]="page.cluster.id"
+            [screens]="source().screens()"
+            (retried)="source().load()"
           />
         } @else {
           <ng-content />
@@ -90,12 +89,7 @@ import { OVERVIEW_KEYS, type OverviewAnswer, type OverviewSource } from './overv
       }
     }
   `,
-  styleUrl: './page.css',
-  styles: `
-    phx-empty {
-      overflow-wrap: anywhere;
-    }
-  `,
+  styleUrls: ['./page.css', './header.css'],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class KubeOverviewFrameComponent {

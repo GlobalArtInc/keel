@@ -31,7 +31,7 @@ async fn the_tables_go_down_and_come_up_again() {
         .await
         .expect("releases down");
     clusters
-        .revert(harness.db(), 3)
+        .revert(harness.db(), 4)
         .await
         .expect("clusters down");
     for table in TABLES {

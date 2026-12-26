@@ -602,6 +602,7 @@
         "reason": "Reason",
         "status": "Type"
       },
+      "cut": "Only {limit} events were read, and they may not be the newest ones. Choose a namespace to see the rest",
       "empty": "Nothing to show",
       "list": {
         "title": "Events"
@@ -1078,10 +1079,11 @@
           "title": "Secrets are closed"
         },
         "silent": {
-          "text": "{reason}. Refresh the list to try again",
-          "title": "The cluster gave no list"
+          "text": "{reason}. Try again in a moment",
+          "title": "The cluster could not be read"
         }
       },
+      "system": "In system namespaces (kube-*), not shown: {count}. Choose one in the Namespace filter to see them",
       "view": {
         "about": "Details",
         "age": {
@@ -1481,6 +1483,7 @@
       "empty": "Nothing to show",
       "error": {
         "key": "This Secret has no such key",
+        "own": "This Secret lies in the namespace of Keel itself, and its values are not shown to anyone",
         "replaced": "Another Secret has taken this name since the page was read. No value is shown; open the page again",
         "too_large": "The value is longer than {limit} KiB and is not shown here",
         "unrecorded": "The panel could not write this to the audit trail, so the value is not shown"
@@ -1493,6 +1496,7 @@
         "copy": "Copy",
         "copyFailed": "Could not copy the value",
         "hide": "Hide",
+        "hideKey": "Hide the value of {key}",
         "immutable": "Immutable",
         "no": "No",
         "noKeys": "This Secret has no keys",
@@ -1508,6 +1512,11 @@
       "action": {
         "delete": "Delete",
         "open": "Open"
+      },
+      "addresses": {
+        "many": "{total} addresses",
+        "one": "1 address",
+        "partial": "{ready} of {total} addresses ready"
       },
       "column": {
         "address": "Address",

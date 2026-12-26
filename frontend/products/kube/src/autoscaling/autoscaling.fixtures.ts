@@ -1,11 +1,15 @@
 import type { Descriptor } from '@globalart/keel/meta';
+import { CLUSTER_RIGHTS } from '../rights/rights';
 import { PENDING_POD_LIST, type AutoscalingPage } from './autoscaling';
 
 export const HPA_LIST = 'kube.horizontal_pod_autoscaler.list';
 
-export const FUNCTIONS: Descriptor[] = ['kube.object.get', PENDING_POD_LIST, HPA_LIST].map(
-  (name) => ({ name }) as Descriptor,
-);
+export const FUNCTIONS: Descriptor[] = [
+  'kube.object.get',
+  PENDING_POD_LIST,
+  HPA_LIST,
+  CLUSTER_RIGHTS,
+].map((name) => ({ name }) as Descriptor);
 
 const CLUSTER = { id: 'kc_1', name: 'production' };
 const GIB = 1024 ** 3;

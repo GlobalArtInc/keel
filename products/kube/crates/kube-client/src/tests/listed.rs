@@ -64,7 +64,7 @@ async fn an_event_is_one_bounded_line_about_an_object_of_the_catalogue_or_none()
     let events = json!([
         event(
             json!({ "apiVersion": "v1", "kind": "Pod", "name": "web" }),
-            "one\n\u{202e}two"
+            "one\n\u{202e}two https://robot:hunter2@example.com/a"
         ),
         event(
             json!({ "kind": "Node", "name": "one", "namespace": "shop" }),
@@ -100,7 +100,7 @@ async fn an_event_is_one_bounded_line_about_an_object_of_the_catalogue_or_none()
             (Some("secret"), home(), false, true),
         ]
     );
-    assert_eq!(found.events[0].text, "one two");
+    assert_eq!(found.events[0].text, "one two https://example.com/a");
     assert_eq!(found.events[1].text, format!("{}…", "x".repeat(511)));
 }
 

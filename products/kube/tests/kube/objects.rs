@@ -120,7 +120,15 @@ async fn a_thousand_rows_are_paged_searched_sorted_and_filtered_from_one_snapsho
     assert_eq!(paths(&fake), [PATH, PATH], "the full snapshot serves both");
 
     assert_eq!(first["total"], json!(750));
-    assert_eq!(first["footer"], Value::Null);
+    let hidden = |count: u64| words(&harness, "kube.object.system", &json!({ "count": count }));
+    assert_eq!(first["footer"], json!(hidden(250)));
+    assert_eq!(filtered["footer"], Value::Null);
+    let search = json!({ "search": "settings-0003" });
+    let found = list(&harness, CONFIG_MAPS, search).await;
+    assert_eq!(
+        (&found["total"], &found["notes"], &found["footer"]),
+        (&json!(0), &json!([hidden(1)]), &Value::Null)
+    );
     assert_eq!(rows(&first).len(), 25);
     let object = format!("{PRODUCTION}/config_map/shop/settings-0000");
     assert_eq!(
@@ -351,6 +359,11 @@ async fn a_section_of_several_kinds_names_the_kind_of_each_row_and_filters_by_it
             let cells = json!(["charts", address, "3d", "False", "no such host"]);
             table(&columns, &[row("shop", "charts", cells)], "")
         }
+        "/apis/source.toolkit.fluxcd.io/v1/buckets" => {
+            let columns = ["Name", "Endpoint", "Age", "Ready", "Status"];
+            let cells = json!(["files", "robot:hunter2@minio:9000", "3d", "True", "stored"]);
+            table(&columns, &[row("shop", "files", cells)], "")
+        }
         _ => Answer::Json(404, json!({ "message": "not found" })),
     });
     let harness = seeded().await;
@@ -381,6 +394,7 @@ async fn a_section_of_several_kinds_names_the_kind_of_each_row_and_filters_by_it
                 false,
                 "no such host"
             ],
+            ["files", "Bucket", "minio:9000", true, "stored"],
             ["infra", "GitRepository", null, null, null],
         ])
     );

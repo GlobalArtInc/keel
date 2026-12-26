@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/c
 import { KeelDates, KeelI18n } from '@globalart/keel/client';
 import { KubeUnavailableComponent } from '../cluster/unavailable.component';
 import type { Missing } from '../cluster/cluster';
+import { CLUSTER_RIGHTS } from '../rights/rights';
 import { KubeCardComponent } from '../shared/card.component';
 import { KubeCountsComponent, type CountNote, type CountTile } from '../shared/counts.component';
 import { KubeLackingComponent } from '../shared/lacking.component';
@@ -17,7 +18,7 @@ import {
   type AutoscalerState,
   type AutoscalingPage,
 } from './autoscaling';
-import { KubePendingComponent } from './pending.component';
+import { KubePendingPodsComponent } from './pending.component';
 
 const NOTES: readonly (readonly [AutoscalerState, CountNote['tone']])[] = [
   ['limited', 'warning'],
@@ -33,7 +34,7 @@ const NOTES: readonly (readonly [AutoscalerState, CountNote['tone']])[] = [
     KubeCountsComponent,
     KubeLackingComponent,
     KubeOverviewFrameComponent,
-    KubePendingComponent,
+    KubePendingPodsComponent,
     KubeUnavailableComponent,
   ],
   template: `
@@ -54,7 +55,12 @@ const NOTES: readonly (readonly [AutoscalerState, CountNote['tone']])[] = [
             }
           }
           @if (lacking().any) {
-            <keel-kube-lacking [denied]="lacking().denied" [unread]="lacking().unread" />
+            <keel-kube-lacking
+              [denied]="lacking().denied"
+              [unread]="lacking().unread"
+              [rights]="source.can(rightsScreen)"
+              (opened)="source.openScreen(rightsScreen)"
+            />
           }
         </keel-kube-card>
 
@@ -66,7 +72,7 @@ const NOTES: readonly (readonly [AutoscalerState, CountNote['tone']])[] = [
             <p class="summary">{{ summary() }}</p>
           }
           @if (page.pending.rows.length) {
-            <keel-kube-pending
+            <keel-kube-pending-pods
               [pods]="page.pending.rows"
               [linked]="source.linked()"
               (opened)="source.openObject($event)"
@@ -98,6 +104,7 @@ export class KubeAutoscalingComponent {
   protected readonly source = new OverviewSource<AutoscalingPage>(AUTOSCALING_OVERVIEW);
   protected readonly keys = AUTOSCALING_KEYS;
   protected readonly pendingList = PENDING_POD_LIST;
+  protected readonly rightsScreen = CLUSTER_RIGHTS;
 
   protected readonly tiles = computed<CountTile[]>(() =>
     (this.source.content()?.counts ?? []).map((count) => ({

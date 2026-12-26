@@ -46,6 +46,7 @@ import {
   readiness,
   versionText,
 } from './format';
+import { injectTabName } from '../shared/tab-name';
 import { KubeLogsComponent } from './logs.component';
 import { KubeOverviewComponent } from './overview.component';
 import { KubePodsComponent } from './pods.component';
@@ -502,6 +503,17 @@ export class KubeWorkloadComponent {
   });
 
   constructor() {
+    injectTabName(WORKLOAD_GET, () => {
+      const page = this.page();
+      return page === null
+        ? null
+        : {
+            id: this.id,
+            cluster: page.clusterId,
+            name: page.name,
+            kind: this.i18n.t(`kube.workload.kind.${page.kind}`),
+          };
+    });
     this.load();
     this.yaml.sent.pipe(takeUntilDestroyed()).subscribe(() => {
       const problem = this.yaml.problem();

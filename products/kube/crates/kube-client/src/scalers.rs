@@ -5,6 +5,7 @@ use crate::address::{Namespace, ObjectKind, ObjectName, Path, Scope};
 use crate::client::Client;
 use crate::error::Error;
 use crate::pages::Objects;
+use crate::source::without_logins;
 use crate::table::{Head, RawHead};
 
 const KEDA: &str = "keda.sh";
@@ -249,7 +250,7 @@ fn scaler(
     let text = told
         .flatten()
         .and_then(|told| told.message.as_deref())
-        .map(|text| room.text(text, TEXT_CAP))
+        .map(|text| room.text(&without_logins(text), TEXT_CAP))
         .filter(|text| !text.is_empty());
     Scaler {
         uid,

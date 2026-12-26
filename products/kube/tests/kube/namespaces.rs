@@ -59,6 +59,17 @@ async fn namespaces_show_their_state_and_workloads_and_the_system_ones_too() {
     );
 
     execute(&harness, "UPDATE kube_cluster SET seen_at = now()").await;
+    let unread = shown().await;
+    assert!(
+        unread
+            .as_array()
+            .expect("the rows")
+            .iter()
+            .all(|row| row[2].is_null()),
+        "{unread}"
+    );
+
+    execute(&harness, "UPDATE kube_cluster SET workloads_read = 'true'").await;
     assert_eq!(
         shown().await,
         json!([
@@ -88,7 +99,7 @@ async fn the_page_of_a_namespace_counts_what_is_in_it() {
     let fake = Fake::start(office);
     let harness = seeded().await;
     attach(&harness, &fake, "view", "[\"shop\"]").await;
-    execute(&harness, "UPDATE kube_cluster SET seen_at = now()").await;
+    execute(&harness, "UPDATE kube_cluster SET workloads_read = 'true'").await;
     let facts = async |name: &str| {
         let id = format!("{PRODUCTION}/namespace//{name}");
         let page = harness

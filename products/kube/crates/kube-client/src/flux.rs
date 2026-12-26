@@ -5,6 +5,7 @@ use crate::address::{Namespace, ObjectKind, ObjectName, Path, Scope};
 use crate::client::Client;
 use crate::error::Error;
 use crate::pages::Objects;
+use crate::source::without_logins;
 use crate::text::clean;
 
 const NOTIFICATION: &str = "notification.toolkit.fluxcd.io";
@@ -105,6 +106,7 @@ struct RawSnapshot {
     status: Option<String>,
     last_reconciled_status: Option<String>,
     last_deployed: Option<DateTime<Utc>>,
+    first_reconciled: Option<DateTime<Utc>>,
     last_reconciled: Option<DateTime<Utc>>,
     chart_version: Option<String>,
     metadata: Option<RawRevision>,
@@ -163,7 +165,10 @@ impl RawFlux {
             namespace,
             state,
             reason: failure.and_then(|ready| said(ready.reason.as_deref()?, REASON_CAP)),
-            message: failure.and_then(|ready| said(ready.message.as_deref()?, MESSAGE_CAP)),
+            message: failure.and_then(|ready| {
+                let message = without_logins(ready.message.as_deref()?);
+                said(&message, MESSAGE_CAP)
+            }),
             since: ready.and_then(|ready| ready.last_transition_time),
             revision: status.revision().and_then(short),
             applied: status.applied(),
@@ -216,7 +221,8 @@ impl RawStatus {
             .iter()
             .flatten()
             .filter_map(|snapshot| snapshot.applied(self.last_applied_revision.as_deref()))
-            .max_by_key(|applied| applied.at)
+            .max_by_key(|(seen, _)| *seen)
+            .map(|(_, applied)| applied)
             .or_else(|| {
                 let ready = self.condition(READY)?;
                 if ready.status.as_deref() != Some(YES) {
@@ -231,7 +237,7 @@ impl RawStatus {
 }
 
 impl RawSnapshot {
-    fn applied(&self, last: Option<&str>) -> Option<FluxApplied> {
+    fn applied(&self, last: Option<&str>) -> Option<(DateTime<Utc>, FluxApplied)> {
         let word = self
             .last_reconciled_status
             .as_ref()
@@ -241,10 +247,11 @@ impl RawSnapshot {
         }
         let noted = || self.metadata.as_ref()?.revision.as_deref();
         let revision = self.chart_version.as_deref().or_else(noted).or(last)?;
-        Some(FluxApplied {
+        let applied = FluxApplied {
             revision: short(revision)?,
-            at: self.last_deployed.or(self.last_reconciled)?,
-        })
+            at: self.last_deployed.or(self.first_reconciled)?,
+        };
+        Some((self.last_deployed.or(self.last_reconciled)?, applied))
     }
 }
 

@@ -40,6 +40,7 @@ import { KubePendingComponent } from '../shared/pending.component';
 import { Reader } from '../shared/reader';
 import { KubeRefusalComponent } from '../shared/refusal.component';
 import { replaceScreen } from '../shared/replace';
+import { injectTabName } from '../shared/tab-name';
 import { KEYS } from '../workload/workload';
 import { KubeSecretOverviewComponent } from './overview.component';
 import { SECRET_GET, SECRET_MASKS, changes, type SecretPage } from './secret';
@@ -207,6 +208,12 @@ export class KubeSecretPageComponent {
       replaceScreen(moved, this.navigation, this.router, this.workspace);
       return;
     }
+    injectTabName(SECRET_GET, () => {
+      const page = this.page();
+      return page === null
+        ? null
+        : { id: this.pick.id, cluster: page.cluster.id, name: page.name, kind: page.kind };
+    });
     this.load();
     const events = inject(KeelEvents).dataInvalidate$;
     invalidations(events, () => SECRET_MASKS)

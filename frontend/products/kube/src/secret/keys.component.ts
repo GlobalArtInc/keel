@@ -4,6 +4,9 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  Injector,
+  afterNextRender,
+  computed,
   effect,
   inject,
   input,
@@ -49,6 +52,7 @@ const CLOSED_ID = 'keel-kube-secret-closed';
         </thead>
         <tbody>
           @for (entry of entries(); track entry.name) {
+            @let held = shownFor(entry.name);
             <tr [attr.data-row]="entry.name">
               <td class="mono">{{ entry.name }}</td>
               <td class="number">{{ size(entry.bytes) }}</td>
@@ -59,19 +63,21 @@ const CLOSED_ID = 'keel-kube-secret-closed';
                   <button
                     phxButton
                     type="button"
-                    class="show"
-                    [attr.aria-label]="t(words.showKey, { key: entry.name })"
+                    [class.show]="!held"
+                    [class.hide]="!!held"
+                    [attr.aria-label]="t(held ? words.hideKey : words.showKey, { key: entry.name })"
+                    [attr.aria-expanded]="!!held"
                     [attr.aria-describedby]="!reveal().allowed && reveal().reason ? closedId : null"
                     [disabled]="!reveal().allowed"
                     [loading]="pending() === entry.name"
-                    (click)="show(entry.name)"
+                    (click)="toggle(entry.name, $event)"
                   >
-                    {{ t(words.show) }}
+                    {{ t(held ? words.hide : words.show) }}
                   </button>
                 }
               </td>
             </tr>
-            @if (shownFor(entry.name); as held) {
+            @if (held) {
               <tr class="revealed">
                 <td colspan="3">
                   @if (held.value !== null) {
@@ -86,16 +92,13 @@ const CLOSED_ID = 'keel-kube-secret-closed';
                   } @else {
                     <p class="none binary">{{ t(columns.binary) }}</p>
                   }
-                  <div class="actions">
-                    @if (held.value !== null) {
+                  @if (held.value !== null) {
+                    <div class="actions">
                       <button phxButton type="button" icon="copy" class="copy" (click)="copy()">
                         {{ t(words.copy) }}
                       </button>
-                    }
-                    <button phxButton type="button" class="hide" (click)="hide()">
-                      {{ t(words.hide) }}
-                    </button>
-                  </div>
+                    </div>
+                  }
                 </td>
               </tr>
             }
@@ -141,8 +144,6 @@ const CLOSED_ID = 'keel-kube-secret-closed';
     }
     .actions {
       display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
       margin-top: 8px;
     }
     phx-banner {
@@ -163,12 +164,21 @@ export class KubeSecretKeysComponent {
   private readonly clipboard = inject(Clipboard);
   private readonly toasts = inject(PhxToastService);
   private readonly document = inject(DOCUMENT);
+  private readonly injector = inject(Injector);
 
   readonly shown = signal<ShownValue | null>(null);
   readonly pending = signal<string | null>(null);
   private readonly failure = signal<RevealFailure | null>(null);
   private request: Subscription | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private focused: HTMLElement | null = null;
+  private readonly basis = computed(() =>
+    JSON.stringify([
+      this.secret(),
+      this.reveal().allowed,
+      this.entries().map(({ name, bytes, binary }) => [name, bytes, binary]),
+    ]),
+  );
 
   protected readonly words = SECRET_KEYS;
   protected readonly columns = OBJECT_KEYS;
@@ -189,16 +199,8 @@ export class KubeSecretKeysComponent {
       )
       .subscribe(() => this.hide());
     effect(() => {
-      const allowed = this.reveal().allowed;
-      const readable = this.entries()
-        .filter((entry) => !entry.binary)
-        .map((entry) => entry.name);
-      untracked(() => {
-        const held = this.shown()?.key ?? this.pending();
-        if (held !== null && (!allowed || !readable.includes(held))) {
-          this.hide();
-        }
-      });
+      this.basis();
+      untracked(() => this.hide());
     });
     inject(DestroyRef).onDestroy(() => this.hide());
   }
@@ -222,6 +224,16 @@ export class KubeSecretKeysComponent {
     this.pending.set(null);
     this.shown.set(null);
     this.failure.set(null);
+  }
+
+  protected toggle(key: string, event: Event): void {
+    if (this.shown()?.key === key) {
+      this.hide();
+      return;
+    }
+    const button = event.currentTarget as HTMLElement;
+    this.focused = this.document.activeElement === button ? button : null;
+    this.show(key);
   }
 
   protected copy(): void {
@@ -260,6 +272,7 @@ export class KubeSecretKeysComponent {
 
   private settle(key: string, envelope: Envelope<Revealed>): void {
     this.pending.set(null);
+    this.keepFocus();
     if (!envelope.ok) {
       this.failure.set({ key, error: envelope.error });
       return;
@@ -267,5 +280,21 @@ export class KubeSecretKeysComponent {
     const { value, binary } = envelope.data;
     this.shown.set({ key, value: binary ? null : value });
     this.timer = setTimeout(() => this.hide(), REVEAL_MS);
+  }
+
+  private keepFocus(): void {
+    const button = this.focused;
+    if (button === null) {
+      return;
+    }
+    this.focused = null;
+    afterNextRender(
+      () => {
+        if (this.document.activeElement === this.document.body) {
+          button.focus();
+        }
+      },
+      { injector: this.injector },
+    );
   }
 }

@@ -1,9 +1,10 @@
 import type { Descriptor } from '@globalart/keel/meta';
+import { CLUSTER_RIGHTS } from '../rights/rights';
 import type { FluxPage } from './flux';
 
 export const KUSTOMIZATION_LIST = 'kube.kustomization.list';
 
-export const FUNCTIONS: Descriptor[] = ['kube.object.get', KUSTOMIZATION_LIST].map(
+export const FUNCTIONS: Descriptor[] = ['kube.object.get', KUSTOMIZATION_LIST, CLUSTER_RIGHTS].map(
   (name) => ({ name }) as Descriptor,
 );
 

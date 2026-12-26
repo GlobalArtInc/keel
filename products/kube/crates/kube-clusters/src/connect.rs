@@ -442,6 +442,7 @@ pub(crate) fn access() -> FunctionDef {
                 row.error = Set(None);
                 row.version = Set(Some(proof.version.clone()));
                 row.kinds = Set(None);
+                row.workloads_read = Set(None);
                 row.seen_at = Set(Some(now));
             }
             let row = row.update(tx).await?;
@@ -644,6 +645,27 @@ pub(crate) async fn record_now<P>(
         Ok(())
     } else {
         Err(KeelError::unavailable(ERROR_UNRECORDED))
+    }
+}
+
+pub(crate) fn record_refused<P>(
+    call: &Call<P>,
+    function: &str,
+    id: &str,
+    params: Value,
+    refused: &KeelError,
+) {
+    let recorded = call.require::<dyn AuditSink>().and_then(|sink| {
+        sink.record(AuditEvent {
+            outcome: AuditOutcome::Failed {
+                error: refused.to_call_error(),
+            },
+            ..event(call, function, id, params)?
+        });
+        Ok(())
+    });
+    if let Err(error) = recorded {
+        tracing::warn!(function, subject = id, error = %error, "a refusal was not written to the audit");
     }
 }
 

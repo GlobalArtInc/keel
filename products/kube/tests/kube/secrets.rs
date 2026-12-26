@@ -4,6 +4,7 @@ use std::thread;
 use std::time::Duration;
 
 use keel::prelude::*;
+use keel::sdk::system::AuditOutcome;
 use keel::types::{ErrorCode, Scope};
 use keel_testkit::{Harness, Reply, Who, tokio};
 use tracing_subscriber::fmt::MakeWriter;
@@ -11,7 +12,9 @@ use tracing_subscriber::fmt::MakeWriter;
 use crate::fake::{Answer, Fake, Seen, packed};
 use crate::object_yaml::key;
 use crate::objects::{list, paths, row, rows, table, words};
-use crate::support::{PRODUCTION, STAGING, attach, booted, data, execute, planted, seeded};
+use crate::support::{
+    PRODUCTION, STAGING, attach, booted, data, execute, journal, planted, seeded,
+};
 
 const LIST: &str = "kube.secret.list";
 const GET: &str = "kube.secret.get";
@@ -338,6 +341,58 @@ async fn a_value_is_in_its_answer_and_nowhere_else() {
     for value in [VALUE.to_owned(), packed(VALUE)] {
         assert_eq!(tables_holding(&harness, &value).await, Vec::<String>::new());
     }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_values_of_the_namespace_of_keel_are_shown_to_nobody() {
+    let own = "secret/keel-access/keel-token";
+    let fake = Fake::start(|seen| {
+        if seen.path == "/api/v1/namespaces/keel-access/secrets/keel-token" {
+            let mut kept = secret();
+            kept["metadata"]["name"] = json!("keel-token");
+            kept["metadata"]["namespace"] = json!("keel-access");
+            return Answer::Json(200, kept);
+        }
+        Answer::Json(404, json!({ "message": "not found" }))
+    });
+    let harness = seeded().await;
+    let picked = json!({ "id": address(&format!("{own}/u-db")), "key": "password" });
+    for (access, secrets) in [("view", true), ("full", true), ("full", false)] {
+        attach(&harness, &fake, access, "null").await;
+        execute(
+            &harness,
+            &format!("UPDATE kube_cluster SET secrets = {secrets}"),
+        )
+        .await;
+        let reply = harness.call(Who::Admin, REVEAL, picked.clone()).await;
+        let error = reply.error().expect("a refusal");
+        assert_eq!(error.code, ErrorCode::Forbidden, "{access} {secrets}");
+        assert_eq!(key(&reply), "kube.secret.error.own", "{access} {secrets}");
+    }
+    assert_eq!(paths(&fake), Vec::<String>::new());
+
+    let subject = address(own);
+    let written: Vec<_> = journal()
+        .into_iter()
+        .filter(|event| {
+            event.function == REVEAL && event.subject.as_deref() == Some(subject.as_str())
+        })
+        .collect();
+    assert_eq!(written.len(), 3);
+    for event in &written {
+        assert!(matches!(event.outcome, AuditOutcome::Failed { .. }));
+        assert_eq!(event.params["key"], json!("password"));
+    }
+
+    execute(&harness, "UPDATE kube_cluster SET secrets = true").await;
+    let found = page(&harness, own).await;
+    assert_eq!(found["keys"].as_array().map(Vec::len), Some(3));
+    assert_eq!(
+        found["actions"]["reveal"],
+        json!({ "allowed": false, "reason": "kube.secret.error.own" })
+    );
+    assert!(!repeats(&found.to_string()), "{found}");
     harness.finish().await;
 }
 

@@ -30,6 +30,9 @@ pub struct Model {
     pub problems: i32,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub kinds: Option<Json>,
+    #[serde(skip)]
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub workloads_read: Option<Json>,
     pub seen_at: Option<DateTimeUtc>,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
@@ -64,6 +67,7 @@ pub(crate) fn sample(access: &str) -> Model {
         memory_used: None,
         problems: 0,
         kinds: None,
+        workloads_read: None,
         seen_at: None,
         created_at: now,
         updated_at: now,

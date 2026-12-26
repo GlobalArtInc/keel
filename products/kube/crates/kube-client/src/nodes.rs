@@ -125,14 +125,12 @@ impl NodeStatus {
 
 impl Capacity {
     pub fn of(node: &Object) -> Self {
-        let amount = |key: &str| {
-            node.status()
-                .and_then(|status| status["capacity"][key].as_str())
-        };
+        let amount =
+            |part: &str, key: &str| node.status().and_then(|status| status[part][key].as_str());
         Self {
-            cpu: amount("cpu").and_then(quantity::parse),
-            memory: amount("memory").and_then(quantity::whole),
-            pods: amount("pods").and_then(quantity::whole),
+            cpu: amount("allocatable", "cpu").and_then(quantity::parse),
+            memory: amount("allocatable", "memory").and_then(quantity::whole),
+            pods: amount("capacity", "pods").and_then(quantity::whole),
         }
     }
 }

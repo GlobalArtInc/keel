@@ -100,6 +100,11 @@ impl ObjectAddress {
         Self::read(text).ok_or_else(|| misplaced("id"))
     }
 
+    pub(crate) fn is_secret_of_keel(&self) -> bool {
+        let namespace = self.namespace.as_ref().map(Namespace::as_str);
+        self.kind.is_secret() && namespace == Some(account::NAMESPACE)
+    }
+
     fn read(text: &str) -> Option<Self> {
         let mut parts = text.splitn(4, '/');
         let (cluster, kind) = (parts.next()?, parts.next()?);

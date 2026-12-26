@@ -156,6 +156,7 @@ pub(crate) fn edit() -> FunctionDef {
                 row.error = Set(None);
                 row.version = Set(Some(proof.version.clone()));
                 row.kinds = Set(None);
+                row.workloads_read = Set(None);
                 row.seen_at = Set(Some(now));
             }
             let row = row

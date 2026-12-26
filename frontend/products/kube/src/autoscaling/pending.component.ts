@@ -9,7 +9,7 @@ const HOUR_MINUTES = 60;
 const DAY_MINUTES = 1440;
 
 @Component({
-  selector: 'keel-kube-pending',
+  selector: 'keel-kube-pending-pods',
   imports: [KubeObjectNameComponent],
   template: `
     <table>
@@ -58,7 +58,7 @@ const DAY_MINUTES = 1440;
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class KubePendingComponent {
+export class KubePendingPodsComponent {
   readonly pods = input.required<readonly PendingPod[]>();
   readonly linked = input(false);
 

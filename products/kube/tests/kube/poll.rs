@@ -34,6 +34,7 @@ const WORKLOADS: &str = "SELECT concat_ws('|', kind, name, status, ready, wanted
 const STATE: &str = "SELECT state FROM kube_cluster";
 const SEEN: &str = "SELECT coalesce(seen_at::text, '-') FROM kube_cluster";
 const RELEASED: &str = "SELECT concat_ws('|', namespace, name, status) FROM kube_release";
+const COUNTED: &str = "SELECT coalesce(workloads_read::text, '-') FROM kube_cluster";
 const NOTED: &str = "SELECT coalesce(error, '-') FROM kube_cluster";
 const LOAD: &str = "SELECT concat_ws('|', cpu_used, memory_used) FROM kube_cluster";
 const HISTORY: &str = "SELECT concat_ws('|', count(*), bool_and(cpu_samples > 1),
@@ -455,7 +456,9 @@ async fn filled(harness: &Harness) {
 async fn a_poll_fills_the_cluster_its_workloads_and_releases_and_announces_only_changes() {
     let (harness, _fake) = connected("new").await;
 
+    assert_eq!(rows(&harness, COUNTED).await, ["-"]);
     filled(&harness).await;
+    assert_eq!(rows(&harness, COUNTED).await, ["true"]);
     assert_eq!(
         rows(&harness, CLUSTER).await,
         ["connected|-|1.34.2|2|1|8|1|17179869184|4294967296|2"]
@@ -977,6 +980,7 @@ async fn a_refusal_in_one_namespace_leaves_its_rows_as_unknown_and_updates_the_o
             "StatefulSet|db|ready|1|1|db:1",
         ]
     );
+    assert_eq!(rows(&harness, COUNTED).await, [r#"["blog"]"#]);
     harness.finish().await;
 }
 
@@ -995,6 +999,7 @@ async fn a_kind_that_does_not_fit_into_one_poll_keeps_its_rows_as_unknown() {
             "StatefulSet|db|ready|1|1|db:1",
         ]
     );
+    assert_eq!(rows(&harness, COUNTED).await, ["-"]);
     harness.finish().await;
 }
 

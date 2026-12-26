@@ -8,7 +8,7 @@ use keel_kube_client::{Cell, Error, Shape};
 use crate::kinds::{OwnColumn, told};
 use crate::object_list::{Around, Asked, Cells, Lines, Own, Tally, plain, table};
 use crate::snapshots::Line;
-use crate::workload;
+use crate::{snapshot, workload};
 
 const STATUS: &str = "status";
 const PRINTED: &str = "Status";
@@ -68,12 +68,12 @@ impl Own for Namespaces {
 
     async fn tally(&self, around: Around<'_>) -> Result<Option<Tally>> {
         let row = around.gate.row();
-        let Ok(among) = around.gate.reading() else {
+        let Ok(reading) = around.gate.reading() else {
             return Ok(None);
         };
-        if row.seen_at.is_none() {
+        let Some(among) = snapshot::counted(row, reading) else {
             return Ok(None);
-        }
+        };
         let counted: Vec<(String, i64)> = workload::Entity::find()
             .select_only()
             .column(workload::Column::Namespace)

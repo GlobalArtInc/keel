@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -18,6 +19,10 @@ const ARGO_NAMESPACE: &str = "argocd";
 const HOST_CAP: usize = 253;
 const PORT_CAP: usize = 5;
 const SCHEMES: [&str; 5] = ["https", "http", "ssh", "git", "oci"];
+const MARK: &str = "://";
+const PLAIN: &str = "https://";
+const HIDDEN: char = '…';
+const AFTER_ADDRESS: [char; 11] = [',', '.', ';', ':', '!', ')', '}', '>', '"', '\'', '`'];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Source {
@@ -328,6 +333,89 @@ pub fn shown_address(text: &str) -> Option<String> {
     is_host(host).then(|| format!("{scheme}://{host}{path}"))
 }
 
+pub fn shown_host(text: &str) -> Option<String> {
+    let shown = shown_address(&format!("{PLAIN}{text}"))?;
+    shown.strip_prefix(PLAIN).map(str::to_owned)
+}
+
+pub fn without_logins(text: &str) -> Cow<'_, str> {
+    if !text.contains(MARK) {
+        return Cow::Borrowed(text);
+    }
+    let mut shown = String::with_capacity(text.len());
+    let mut unclosed = [false; 2];
+    let mut rest = text;
+    while let Some(place) = rest.find(MARK) {
+        let (before, after) = rest.split_at(place + MARK.len());
+        shown.push_str(before);
+        let quoted = opened(&before[..place]).map(|is_escaped| {
+            let unclosed = &mut unclosed[usize::from(is_escaped)];
+            let end = (!*unclosed).then(|| closed(after, is_escaped)).flatten();
+            *unclosed |= end.is_none();
+            end
+        });
+        let is_torn = quoted == Some(None);
+        let end = quoted
+            .flatten()
+            .or_else(|| after.find(char::is_whitespace))
+            .unwrap_or(after.len());
+        let (whole, next) = after.split_at(end);
+        let address = whole.trim_end_matches(AFTER_ADDRESS);
+        match bare(address).filter(|_| !is_torn) {
+            Some(bare) => shown.push_str(&bare),
+            None => shown.push(HIDDEN),
+        }
+        shown.push_str(&whole[address.len()..]);
+        rest = next;
+    }
+    shown.push_str(rest);
+    Cow::Owned(shown)
+}
+
+fn opened(before: &str) -> Option<bool> {
+    let is_of_scheme = |sign: char| sign.is_ascii_alphanumeric() || matches!(sign, '+' | '-' | '.');
+    let before = before.trim_end_matches(is_of_scheme).strip_suffix('"')?;
+    Some(before.ends_with('\\'))
+}
+
+fn closed(text: &str, is_escaped: bool) -> Option<usize> {
+    let mut is_after_slash = false;
+    for (place, sign) in text.char_indices() {
+        if sign == '"' && is_after_slash == is_escaped {
+            return Some(place - usize::from(is_escaped));
+        }
+        is_after_slash = sign == '\\' && !is_after_slash;
+    }
+    None
+}
+
+fn bare(address: &str) -> Option<String> {
+    if address.is_empty() {
+        return Some(String::new());
+    }
+    let path = address.find('/').map_or("", |start| &address[start..]);
+    let digest = path
+        .rfind('@')
+        .map(|start| &path[start..])
+        .filter(|digest| is_digest(&digest[1..]))
+        .unwrap_or_default();
+    let address = &address[..address.len() - digest.len()];
+    if address.starts_with('/') && !address.contains('@') {
+        let end = address.find(['?', '#']).unwrap_or(address.len());
+        return Some(address[..end].to_owned() + digest);
+    }
+    Some(shown_host(address)? + digest)
+}
+
+fn is_digest(text: &str) -> bool {
+    text.split_once(':').is_some_and(|(kind, sum)| {
+        kind.starts_with("sha")
+            && kind.bytes().all(|sign| sign.is_ascii_alphanumeric())
+            && !sum.is_empty()
+            && sum.bytes().all(|sign| sign.is_ascii_hexdigit())
+    })
+}
+
 fn is_host(text: &str) -> bool {
     let (host, port) = match text.rsplit_once(':') {
         Some((host, port)) if !text.ends_with(']') => (host, port),
@@ -335,7 +423,8 @@ fn is_host(text: &str) -> bool {
     };
     let is_literal = host.starts_with('[') && host.ends_with(']');
     let is_port = port.len() <= PORT_CAP && port.bytes().all(|sign| sign.is_ascii_digit());
-    !host.is_empty() && host.len() <= HOST_CAP && is_port && (is_literal || !host.contains(':'))
+    let is_named = !host.is_empty() && host.len() <= HOST_CAP && !host.contains(HIDDEN);
+    is_named && is_port && (is_literal || !host.contains(':'))
 }
 
 fn interval(text: &str) -> Option<Duration> {
@@ -412,6 +501,58 @@ mod tests {
             ("", None),
         ] {
             assert_eq!(shown_address(text).as_deref(), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_host_is_shown_without_a_login_and_without_a_scheme_of_its_own() {
+        for (text, expected) in [
+            ("minio.example.com:9000", Some("minio.example.com:9000")),
+            ("robot:hunter2@minio:9000", Some("minio:9000")),
+            ("robot:hunter2", None),
+        ] {
+            assert_eq!(shown_host(text).as_deref(), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_address_in_a_message_loses_its_login_and_the_words_around_it_stay() {
+        let sum = "0123456789abcdef".repeat(4);
+        let pinned = format!("pulled oci://ghcr.io/org/app@sha256:{sum}.");
+        for (text, expected) in [
+            ("no address: a@b", "no address: a@b"),
+            (r#"no "https://" in it"#, r#"no "https://" in it"#),
+            (
+                r#"Get "https://robot:hun@ter2@git.example.com/a?token=hunter2": denied"#,
+                r#"Get "https://git.example.com/a": denied"#,
+            ),
+            (
+                "tried https://hunter2@one.example.com, amqp://robot:hunter2@two:5672/x; failed",
+                "tried https://one.example.com, amqp://two:5672/x; failed",
+            ),
+            (
+                r#"error="Get \"https://robot:hunter2@a\": denied""#,
+                r#"error="Get \"https://a\": denied""#,
+            ),
+            (
+                r#"parse "https://robot:hun ter2@git.example.com": invalid"#,
+                r#"parse "https://…": invalid"#,
+            ),
+            ("at https://robot:hun/ter2@git.example.com", "at https://…"),
+            (r#"Get "https://hunter2"#, r#"Get "https://…"#),
+            (
+                "via https://a.example.com/https://robot:hunter2@b",
+                "via https://…",
+            ),
+            (
+                "dial unix:///run/keel.sock: refused",
+                "dial unix:///run/keel.sock: refused",
+            ),
+            (pinned.as_str(), pinned.as_str()),
+        ] {
+            let shown = without_logins(text);
+            assert_eq!(shown, expected, "{text}");
+            assert_eq!(without_logins(&shown), expected, "{text}");
         }
     }
 

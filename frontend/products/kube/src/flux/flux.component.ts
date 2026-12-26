@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { KeelDates, KeelI18n } from '@globalart/keel/client';
+import { CLUSTER_RIGHTS } from '../rights/rights';
 import { KubeCardComponent } from '../shared/card.component';
 import { KubeCountsComponent, type CountNote, type CountTile } from '../shared/counts.component';
 import { KubeLackingComponent } from '../shared/lacking.component';
@@ -48,7 +49,12 @@ const NOTES: readonly (readonly [FluxNote, CountNote['tone']])[] = [
             }
           }
           @if (lacking().any) {
-            <keel-kube-lacking [denied]="lacking().denied" [unread]="lacking().unread" />
+            <keel-kube-lacking
+              [denied]="lacking().denied"
+              [unread]="lacking().unread"
+              [rights]="source.can(rightsScreen)"
+              (opened)="source.openScreen(rightsScreen)"
+            />
           }
         </keel-kube-card>
 
@@ -67,7 +73,12 @@ const NOTES: readonly (readonly [FluxNote, CountNote['tone']])[] = [
                   }
                 } @else {
                   @if (lacking().any) {
-                    <keel-kube-lacking [denied]="lacking().denied" [unread]="lacking().unread" />
+                    <keel-kube-lacking
+                      [denied]="lacking().denied"
+                      [unread]="lacking().unread"
+                      [rights]="source.can(rightsScreen)"
+                      (opened)="source.openScreen(rightsScreen)"
+                    />
                   } @else {
                     <p class="good">{{ t(keys.noSuspended) }}</p>
                   }
@@ -84,7 +95,12 @@ const NOTES: readonly (readonly [FluxNote, CountNote['tone']])[] = [
                   />
                 } @else {
                   @if (lacking().any) {
-                    <keel-kube-lacking [denied]="lacking().denied" [unread]="lacking().unread" />
+                    <keel-kube-lacking
+                      [denied]="lacking().denied"
+                      [unread]="lacking().unread"
+                      [rights]="source.can(rightsScreen)"
+                      (opened)="source.openScreen(rightsScreen)"
+                    />
                   } @else {
                     <p class="good">{{ t(keys.noLatest) }}</p>
                   }
@@ -110,6 +126,7 @@ export class KubeFluxComponent {
 
   protected readonly source = new OverviewSource<FluxPage>(FLUX_OVERVIEW);
   protected readonly keys = FLUX_KEYS;
+  protected readonly rightsScreen = CLUSTER_RIGHTS;
 
   protected readonly tiles = computed<CountTile[]>(() =>
     (this.source.content()?.counts ?? []).map((count) => ({

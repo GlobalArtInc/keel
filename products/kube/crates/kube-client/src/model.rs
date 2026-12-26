@@ -11,6 +11,7 @@ use crate::history::NUMBER;
 use crate::objects::Object;
 use crate::ownership::{self, Owner};
 use crate::quantity;
+use crate::source::without_logins;
 use crate::status::Facts;
 
 pub(crate) const ROLE_LABEL: &str = "node-role.kubernetes.io/";
@@ -799,7 +800,7 @@ impl From<RawEvent> for Event {
                 .filter(|namespace| !namespace.is_empty()),
             warning: raw.r#type.as_deref() == Some("Warning"),
             reason: raw.reason.unwrap_or_default(),
-            text: text.unwrap_or_default(),
+            text: without_logins(&text.unwrap_or_default()).into_owned(),
             count: count(repeats.or(raw.count)).max(1),
             first_at: first,
             last_at: seen.or(raw.last_timestamp).or(first),

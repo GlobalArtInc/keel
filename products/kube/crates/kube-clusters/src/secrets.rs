@@ -2,10 +2,10 @@ use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::system::Texts;
 use keel::sdk::tokio::time::Instant;
-use keel_kube_client::{Client, Error, ObjectKind, Secret as Held, Shape};
+use keel_kube_client::{Client, Error, Namespace, ObjectKind, Secret as Held, Shape};
 
 use crate::api::Clusters;
-use crate::connect::{ERROR_CHANGED, record_now, refuse_reader};
+use crate::connect::{ERROR_CHANGED, record_now, record_refused, refuse_reader};
 use crate::kinds::{OwnColumn, Section};
 use crate::object_facts::{KEYS_CAP, KeyView, LabelView, ManagedView, PARTS_CAP};
 use crate::object_list::{self, Reader};
@@ -23,6 +23,7 @@ const REVEAL: &str = "kube.secret.reveal";
 const READ: &str = "kube.secret.read";
 const ERROR_GONE: &str = "kube.object.error.gone";
 const ERROR_KEY: &str = "kube.secret.error.key";
+const ERROR_OWN: &str = "kube.secret.error.own";
 const ERROR_LARGE: &str = "kube.secret.error.too_large";
 const ERROR_REPLACED: &str = "kube.secret.error.replaced";
 const ERROR_UNRECORDED: &str = "kube.secret.error.unrecorded";
@@ -40,11 +41,13 @@ pub(crate) static SECTION: Section = Section {
         OwnColumn {
             key: "type",
             from: "Type",
+            other: None,
             shape: Shape::Text,
         },
         OwnColumn {
             key: "keys",
             from: "Data",
+            other: None,
             shape: Shape::Number,
         },
     ],
@@ -173,6 +176,19 @@ async fn revealed(call: &Call<KeyPick>) -> Result<Revealed> {
     if !is_key(key) {
         return Err(KeelError::validation(ERROR_KEY).field("key"));
     }
+    if address.is_secret_of_keel() {
+        let gate = Gate::read(call.db(), address.cluster).await?;
+        let refused = KeelError::forbidden(ERROR_OWN);
+        let named = json!({
+            "cluster": gate.row().name,
+            "clusterId": gate.row().id,
+            "namespace": address.namespace.as_ref().map(Namespace::as_str),
+            "name": address.name.as_str(),
+            "key": key,
+        });
+        record_refused(call, REVEAL, &address.to_string(), named, &refused);
+        return Err(refused);
+    }
     let gate = Gate::secret(call.db(), &address, None).await??;
     let (_, secret) = held(call, &gate, &address, Instant::now() + LIMIT)
         .await?
@@ -286,7 +302,11 @@ impl Shown {
 
     fn read(address: &ObjectAddress, gate: &Gate, secret: &Held, viewer: &Viewer<'_>) -> Self {
         let row = ObjectRow::parse(&format!("{address}/{}", secret.uid)).ok();
-        let mut reveal = Offer::unless(viewer.stop_change(REVEAL, REVEAL));
+        let mut reveal = Offer::unless(if address.is_secret_of_keel() {
+            Some(ERROR_OWN)
+        } else {
+            viewer.stop_change(REVEAL, REVEAL)
+        });
         if row.is_none() {
             reveal.close(ERROR_ADDRESS);
         }
