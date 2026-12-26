@@ -45,6 +45,7 @@ import {
   type InlineEdit,
   type Link,
   type Notice,
+  type PageColumns,
 } from '@globalart/keel/meta';
 import {
   PHX_LABELS,
@@ -124,6 +125,7 @@ import {
   hiddenInMaster,
   hiddenToFit,
   needsOf,
+  pageColumnOf,
   remoteOf,
   statusOf,
   totalsOf,
@@ -188,6 +190,14 @@ import { KeelAgeComponent } from './age.component';
 import { RemoteLabels, answersOf, remoteColumnsOf, valuesOf, type LabelAnswers } from './labels';
 import { KeelListNoticeComponent } from './notice.component';
 import { type ColumnPref, KeelColumnOrders, reordered } from './order';
+import {
+  declaredPlacements,
+  hiddenWithPage,
+  movedPlacements,
+  withPageColumns,
+  woven,
+  type PageChoice,
+} from './page-columns';
 import { pillsOf, type PinnedPill } from './pinned';
 import { dateOf, isRelative, relativeClock, relativeText } from './relative';
 import { offeredFilter, scopeOf, searchOf } from './scope';
@@ -534,7 +544,7 @@ export interface BesideTag {
           [(filters)]="tableFilters"
           [hiddenColumns]="shownHidden()"
           (hiddenColumnsChange)="hideColumns($event)"
-          [columnOrder]="order()"
+          [columnOrder]="shownOrder()"
           (columnOrderChange)="reorder($event)"
           [selectable]="selectable()"
           [selection]="selection()"
@@ -824,6 +834,9 @@ export interface BesideTag {
     :host ::ng-deep .cards__body .card[role='row'][data-closed]:hover {
       box-shadow: none;
     }
+    :host ::ng-deep .card__label {
+      overflow-wrap: anywhere;
+    }
     :host ::ng-deep .status__dot_none {
       display: none;
     }
@@ -1111,6 +1124,31 @@ export class KeelListComponent {
     this.breakpoints.observe(MOBILE_QUERY).pipe(map((state) => state.matches)),
     { initialValue: false },
   );
+  private readonly pageColumns = computed(() =>
+    this.compact() === null ? this.fetch().columns() : null,
+  );
+  private readonly pageKeys = computed(
+    () => new Set((this.pageColumns()?.items ?? []).map(({ key }) => key)),
+  );
+  private readonly pageChoice = linkedSignal<PageColumns | null, PageChoice>({
+    source: () => this.pageColumns(),
+    computation: () => ({ hidden: null, placements: null }),
+  });
+  private readonly declaredKeys = computed(() =>
+    (this.descriptor().ui?.columns ?? []).map(({ key }) => key),
+  );
+  readonly shownOrder = computed(
+    () => {
+      const page = this.pageColumns();
+      const order = this.order();
+      const placements = this.pageChoice().placements;
+      if (page === null || (order === null && placements === null)) {
+        return order;
+      }
+      return woven(order ?? this.declaredKeys(), placements ?? declaredPlacements(page));
+    },
+    { equal: sameKeys },
+  );
   readonly blankColumns = computed<string[]>(
     () => {
       const rows =
@@ -1141,8 +1179,13 @@ export class KeelListComponent {
         (this.selectable() ? SELECT_WIDTH : 0) +
         (this.compactAction() === null ? ACTIONS_WIDTH : COMPACT_ACTION_WIDTH);
       const blank = this.blankColumns();
-      const taking = this.columns().filter((column) => !blank.includes(column.key));
-      return hiddenToFit(taking, this.order(), this.width(), service, kept);
+      const off = (this.pageColumns()?.items ?? [])
+        .filter((item) => item.hidden)
+        .map(({ key }) => key);
+      const taking = this.columns().filter(
+        (column) => !blank.includes(column.key) && !off.includes(column.key),
+      );
+      return hiddenToFit(taking, this.shownOrder(), this.width(), service, kept);
     },
     { equal: sameKeys },
   );
@@ -1151,9 +1194,15 @@ export class KeelListComponent {
       this.hiddenColumns() ?? (this.picking() ? hiddenInMaster(this.columns()) : this.fitHidden()),
     { equal: sameKeys },
   );
-  readonly shownHidden = computed(() => alsoHidden(this.chosenHidden(), this.blankColumns()), {
-    equal: sameKeys,
-  });
+  readonly shownHidden = computed(
+    () =>
+      hiddenWithPage(
+        alsoHidden(this.chosenHidden(), this.blankColumns()),
+        this.pageColumns(),
+        this.pageChoice().hidden,
+      ),
+    { equal: sameKeys },
+  );
   readonly exporting = signal(false);
   readonly fetch = computed<KeelListFetch<Row>>(() =>
     listFetch<Row>(this.descriptor().name, this.scope(), this.client),
@@ -1253,9 +1302,19 @@ export class KeelListComponent {
       ),
     { equal: sameNeeds },
   );
-  private readonly allColumns = computed<PhxColumn<Row>[]>(() =>
-    columnsOf(this.descriptor(), { ...this.columnScope(), needs: this.needs() }),
-  );
+  private readonly allColumns = computed<PhxColumn<Row>[]>(() => {
+    const descriptor = this.descriptor();
+    const scope = { ...this.columnScope(), needs: this.needs() };
+    const declared = columnsOf(descriptor, scope);
+    const page = this.pageColumns();
+    return page === null
+      ? declared
+      : withPageColumns(
+          declared,
+          page.items.map((item) => pageColumnOf(descriptor, item, scope)),
+          page.before,
+        );
+  });
   private readonly pickedColumns = computed<PhxColumn<Row>[]>(() => {
     const all = this.allColumns();
     const shown = this.compactShow();
@@ -1268,9 +1327,10 @@ export class KeelListComponent {
     source: () => {
       const columns = this.pickedColumns();
       const descriptor = this.descriptor();
+      const wire = [...(descriptor.ui?.columns ?? []), ...(this.pageColumns()?.items ?? [])];
       return {
         held: JSON.stringify([descriptor.name, columns.map(({ key, label }) => [key, label])]),
-        seen: textsOf(columns, descriptor.ui?.columns ?? [], this.shownRows(), {
+        seen: textsOf(columns, wire, this.shownRows(), {
           messages: this.i18n.messages(),
           locale: this.dates.locale(),
         }),
@@ -1282,7 +1342,7 @@ export class KeelListComponent {
   readonly columns = computed<PhxColumn<Row>[]>(() => {
     const picked = this.pickedColumns();
     if (this.compact() === null) {
-      return sizedColumns(picked, this.texts());
+      return sizedColumns(picked, this.texts(), this.pageKeys());
     }
     return this.compactShow().length > 0 && this.compactDot() ? withDot(picked) : picked;
   });
@@ -1868,8 +1928,11 @@ export class KeelListComponent {
 
   visibleColumns(): string[] {
     const declared = this.columns().map((column) => column.key);
-    const order = this.order();
-    return order === null ? declared : reordered(declared, order);
+    const order = this.shownOrder();
+    const keys = order === null ? declared : reordered(declared, order);
+    const fromPage = this.pageKeys();
+    const hidden = this.shownHidden() ?? [];
+    return keys.filter((key) => !fromPage.has(key) || !hidden.includes(key));
   }
 
   async export(action: Action, format: ExportFormat): Promise<void> {
@@ -1896,6 +1959,29 @@ export class KeelListComponent {
   }
 
   protected reorder(order: string[] | null): void {
+    const page = this.pageColumns();
+    if (page === null || order === null) {
+      this.pageChoice.update((choice) => ({ ...choice, placements: null }));
+      this.keepOrder(order);
+      return;
+    }
+    const fromPage = this.pageKeys();
+    const hidden = this.shownHidden() ?? [];
+    const declared = this.declaredKeys();
+    const held = (this.order() ?? declared).filter(
+      (key) => declared.includes(key) && !hidden.includes(key),
+    );
+    const own = order.filter((key) => !fromPage.has(key));
+    this.pageChoice.update((choice) => ({
+      ...choice,
+      placements: movedPlacements(order, choice.placements ?? declaredPlacements(page)),
+    }));
+    if (!sameKeys(own, held)) {
+      this.keepOrder(own);
+    }
+  }
+
+  private keepOrder(order: string[] | null): void {
     this.order.set(order);
     if (order !== null) {
       void this.orders.save(this.descriptor().name, { order, hidden: this.hiddenColumns() });
@@ -1903,6 +1989,23 @@ export class KeelListComponent {
   }
 
   protected hideColumns(shown: string[] | null): void {
+    const fromPage = this.pageKeys();
+    if (shown === null || fromPage.size === 0) {
+      this.keepHidden(shown);
+      return;
+    }
+    const own = shown.filter((key) => !fromPage.has(key));
+    const held = (this.shownHidden() ?? []).filter((key) => !fromPage.has(key));
+    this.pageChoice.update((choice) => ({
+      ...choice,
+      hidden: shown.filter((key) => fromPage.has(key)),
+    }));
+    if (!sameKeys(own, held)) {
+      this.keepHidden(own);
+    }
+  }
+
+  private keepHidden(shown: string[] | null): void {
     const hidden = this.ownChoice(shown);
     this.hiddenColumns.set(hidden);
     const pref: ColumnPref = { order: this.order(), hidden };

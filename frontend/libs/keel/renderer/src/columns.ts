@@ -10,6 +10,7 @@ import {
   type Descriptor,
   type ErrorCode,
   type Messages,
+  type PageColumn,
   type Tone,
 } from '@globalart/keel/meta';
 import type { RemoteOptions } from '@globalart/keel/forms';
@@ -65,6 +66,7 @@ export const ACTIONS_WIDTH = 56;
 export const MOBILE_QUERY = '(max-width: 640px)';
 export const TEXT_MIN_WIDTH = 120;
 export const TEXT_MAX_NEED = 480;
+export const PAGE_LABEL_MAX_WIDTH = 240;
 const LATIN_GLYPH_WIDTH = 7.2;
 const CYRILLIC_GLYPH_WIDTH = 9;
 const WIDE_CYRILLIC_GLYPH_WIDTH = 12;
@@ -246,6 +248,31 @@ export function toColumn(
     mapped.edit = edit;
   }
   return mapped;
+}
+
+export function pageColumnOf(
+  descriptor: Descriptor,
+  column: PageColumn,
+  scope: ColumnScope,
+): PhxColumn<Row> {
+  const mapped: PhxColumn<Row> = {
+    key: column.key,
+    label: column.label,
+    type: COLUMN_TYPES[column.type],
+  };
+  const label = Math.min(textWidthOf(column.label) + CELL_PADDING, PAGE_LABEL_MAX_WIDTH);
+  if (column.type === 'text') {
+    return {
+      ...mapped,
+      ...sharedOf(Math.ceil(Math.max(TEXT_MIN_WIDTH, label)), undefined),
+      value: (row) => compactOf(row[column.key]),
+    };
+  }
+  const width = Math.ceil(Math.max(contentWidthOf(descriptor, column, scope), label));
+  const sized = { ...mapped, width, minWidth: width };
+  return column.type === 'boolean'
+    ? { ...sized, value: (row) => flagOf(row[column.key], scope.messages) }
+    : sized;
 }
 
 export interface ColumnSizing {
