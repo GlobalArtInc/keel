@@ -192,7 +192,9 @@
     "search": [
       "name",
       "namespace",
-      "image"
+      "image",
+      "status",
+      "kind"
     ],
     "scope": [
       "cluster"
@@ -341,6 +343,12 @@
     "invalidate_on": [
       "kube.workload.*",
       "kube.cluster.*"
-    ]
+    ],
+    "detail": {
+      "screen": "kube.workload.get",
+      "params": {
+        "id": "$id"
+      }
+    }
   }
 }

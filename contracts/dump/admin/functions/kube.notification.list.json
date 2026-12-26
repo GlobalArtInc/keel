@@ -172,7 +172,9 @@
     "title": "kube.notification.list.title",
     "search": [
       "name",
-      "namespace"
+      "namespace",
+      "kind",
+      "ready"
     ],
     "scope": [
       "cluster"
@@ -269,6 +271,13 @@
       "kube.object.*",
       "kube.workload.*",
       "kube.cluster.*"
-    ]
+    ],
+    "detail": {
+      "screen": "kube.object.get",
+      "params": {
+        "id": "$object",
+        "cluster": "$screen.params.cluster"
+      }
+    }
   }
 }
