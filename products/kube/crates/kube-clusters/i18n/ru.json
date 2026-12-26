@@ -37,6 +37,52 @@
         "title": "Horizontal Pod Autoscalers"
       }
     },
+    "autoscaling": {
+      "view": {
+        "attention": {
+          "none": "Ничего не требует внимания",
+          "object": "Объект",
+          "of": "{current} из {max}",
+          "replicas": "Реплики",
+          "state": "Состояние",
+          "target": "Что масштабирует",
+          "title": "Требуют внимания"
+        },
+        "count": {
+          "broken": "Не работают: {count}",
+          "limited": "У предела: {count}",
+          "paused": "На паузе: {count}"
+        },
+        "kind": {
+          "horizontal": "Horizontal Pod Autoscalers",
+          "scaled_job": "Scaled Jobs",
+          "scaled_object": "Scaled Objects",
+          "vertical": "Vertical Pod Autoscalers"
+        },
+        "pending": {
+          "all": "Все ожидающие поды",
+          "cpu": "Просит CPU",
+          "memory": "Просит памяти",
+          "none": "Ни один под не ждёт",
+          "pod": "Под",
+          "reason": "Причина",
+          "summary": "Ждут: {total}. Без узла: {unscheduled}",
+          "title": "Ожидающие поды",
+          "waiting": "Ждёт"
+        },
+        "state": {
+          "broken": "Не работает",
+          "limited": "У предела",
+          "paused": "На паузе"
+        },
+        "title": "Автомасштабирование",
+        "waited": {
+          "days": "{count} дн.",
+          "hours": "{count} ч",
+          "minutes": "{count} мин"
+        }
+      }
+    },
     "backend_tls_policy": {
       "action": {
         "open": "Открыть"
@@ -547,6 +593,40 @@
       "absent": {
         "text": "В этом кластере нет объектов Flux: его виды не установлены",
         "title": "Flux здесь нет"
+      },
+      "view": {
+        "column": {
+          "applied": "Применено",
+          "object": "Объект",
+          "reason": "Причина",
+          "revision": "Ревизия",
+          "since": "С какого времени"
+        },
+        "count": {
+          "failed": "С ошибкой: {count}",
+          "progressing": "В работе: {count}",
+          "suspended": "На паузе: {count}"
+        },
+        "failures": {
+          "none": "Ошибок нет",
+          "title": "Ошибки"
+        },
+        "kind": {
+          "helm_release": "Helm Releases",
+          "image": "Image Automation",
+          "kustomization": "Kustomizations",
+          "notification": "Notifications",
+          "source": "Sources"
+        },
+        "latest": {
+          "none": "Пока ничего не применялось",
+          "title": "Последние изменения"
+        },
+        "suspended": {
+          "none": "На паузе ничего нет",
+          "title": "На паузе"
+        },
+        "title": "Flux"
       }
     },
     "flux_source": {
@@ -1052,9 +1132,11 @@
       "notAnswering": "Не отвечает",
       "part": {
         "denied": "У учётной записи Keel нет права это читать",
+        "deniedNamed": "Нет права видеть: {parts}",
         "deniedShort": "Нет права видеть",
         "silent": "Кластер не отвечает, данных нет",
-        "unread": "Сейчас не удалось прочитать"
+        "unread": "Сейчас не удалось прочитать",
+        "unreadNamed": "Сейчас не удалось прочитать: {parts}"
       },
       "problems": {
         "none": "Проблем нет",
@@ -1064,6 +1146,7 @@
       "problemsCount": "Проблем: {count}",
       "problemsOne": "Проблем: 1",
       "recheck": "Проверить снова",
+      "refresh": "Обновить",
       "title": "Обзор"
     },
     "pod": {
