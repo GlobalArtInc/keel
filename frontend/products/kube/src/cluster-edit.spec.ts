@@ -201,7 +201,7 @@ describe('the screen that edits a cluster', () => {
       await settle(fixture);
     };
     const keep = () => find<HTMLInputElement>('[data-field="key"] [data-choice="keep"] input');
-    const reason = 'kube.cluster.error.authority_needs_key';
+    const reason = 'kube.cluster.error.new_key';
 
     await pick('new');
     expect(screen.choice.value).toBe('token');

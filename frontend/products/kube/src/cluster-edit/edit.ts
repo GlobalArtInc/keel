@@ -24,7 +24,7 @@ export const EDIT_KEYS = {
   keyToken: `${WORDS}.edit.keyToken`,
   keyFile: `${WORDS}.edit.keyFile`,
   keyHint: `${WORDS}.help.key`,
-  keyNeeded: `${WORDS}.error.authority_needs_key`,
+  keyNeeded: `${WORDS}.error.new_key`,
   access: `${WORDS}.edit.access`,
   accessHint: `${WORDS}.edit.accessHint`,
   accessView: `${WORDS}.access.view`,
