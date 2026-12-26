@@ -1088,10 +1088,10 @@
     },
     "audit": {
       "column": {
-        "accountId": "Id аккаунта",
+        "accountId": "Идентификатор аккаунта",
         "actorLogin": "От имени",
-        "actorPrincipalId": "Id действующего",
-        "after": "Результат",
+        "actorPrincipalId": "Идентификатор действующего",
+        "after": "Ответ",
         "at": "Когда",
         "elapsedMs": "Длительность, мс",
         "errorCode": "Код ошибки",
@@ -1099,7 +1099,7 @@
         "function": "Функция",
         "ip": "Адрес",
         "module": "Модуль",
-        "paramsRedacted": "Ввод",
+        "paramsRedacted": "Параметры",
         "principalId": "Идентификатор пользователя",
         "principalLogin": "Пользователь",
         "requestId": "Запрос",
