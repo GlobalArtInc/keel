@@ -2445,7 +2445,7 @@ export class KeelListComponent {
       return;
     }
     const target = screenTargetOf(to);
-    if (this.detail()?.screen === to.screen) {
+    if (this.placed()) {
       void this.aside?.open(String(row[this.key()]), target);
       return;
     }

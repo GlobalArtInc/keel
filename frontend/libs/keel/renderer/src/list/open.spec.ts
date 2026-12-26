@@ -182,10 +182,9 @@ describe('the links of a list', () => {
 });
 
 describe('a list with a panel beside it', () => {
-  it('opens a row and a link to the detail screen beside and other links as before', async () => {
+  it('hands a row and every link of it to the panel', async () => {
     const aside = new StubAside();
     const fixture = await beside(aside);
-    const opened = jest.spyOn(TestBed.inject(KeelNavigation), 'object').mockResolvedValue(true);
     const scrolled = jest.fn();
     HTMLElement.prototype.scrollIntoView = scrolled;
 
@@ -201,7 +200,8 @@ describe('a list with a panel beside it', () => {
     expect(scrolled).toHaveBeenLastCalledWith({ block: 'nearest' });
 
     click(anchor(fixture, 0, 'node'));
-    expect(opened).toHaveBeenCalledWith({ screen: NODE, params: { id: 'n1' } }, 'n1');
+    await settle(fixture);
+    expect(aside.opened.at(-1)).toEqual(['p1', { screen: NODE, params: { id: 'n1' } }]);
 
     aside.attached().focus('p2');
     expect(document.activeElement).toBe(rowsOf(fixture)[1]);
