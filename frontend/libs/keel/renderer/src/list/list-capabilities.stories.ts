@@ -10,7 +10,7 @@ import {
   type KeelDecorator,
 } from '@globalart/keel/testing';
 import { moduleMetadata, type Meta, type StoryObj } from '@storybook/angular';
-import { expect, within } from 'storybook/test';
+import { expect, userEvent, within } from 'storybook/test';
 import { KeelScreenComponent } from '../screen';
 
 interface ListArgs {
@@ -25,6 +25,7 @@ const MESSAGES: Messages = {
     record: {
       list: { title: 'DNS records' },
       empty: 'No records yet',
+      anyType: 'any',
       column: { name: 'Name', type: 'Type', value: 'Value', ttl: 'TTL' },
       action: { delete: 'Delete' },
     },
@@ -70,6 +71,24 @@ const DESCRIPTOR: Descriptor = {
     row_actions: ['delete'],
     fixed_if: { eq: ['fixed', true] },
     empty: { title: 'story.record.empty' },
+  },
+};
+
+const PINNED: Descriptor = {
+  ...DESCRIPTOR,
+  ui: {
+    title: 'story.record.list.title',
+    columns: [
+      { key: 'name', type: 'text', primary: true },
+      {
+        key: 'type',
+        type: 'tag',
+        hues: HUES,
+        filter: { options: Object.keys(HUES) },
+        pinned: 'story.record.anyType',
+      },
+      { key: 'value', type: 'text' },
+    ],
   },
 };
 
@@ -302,5 +321,49 @@ export const NestedRows: Story = {
     await expect(canvasElement.querySelectorAll('.dressed_nested')).toHaveLength(3);
     await expect(canvasElement.querySelectorAll('.dressed_parent')).toHaveLength(3);
     await expect(canvasElement.querySelectorAll('keel-method-icon')).toHaveLength(3);
+  },
+};
+
+export const NoticeInThePlaceOfTheTable: Story = {
+  name: 'A notice in the place of the table',
+  decorators: [
+    withStoryList(
+      okEnvelope({
+        data: [],
+        total: 0,
+        totals: null,
+        notice: {
+          tone: 'warning',
+          title: 'The name server does not answer',
+          text: 'Start it on the server, then refresh the list.',
+          command: 'systemctl start named',
+          open: { label: 'Edit the server', screen: 'story.record.edit' },
+        },
+      }),
+    ),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByText('The name server does not answer')).toBeInTheDocument();
+    await expect(canvas.getByText('systemctl start named')).toBeInTheDocument();
+    await expect(canvas.getByRole('button', { name: 'Edit the server' })).toBeInTheDocument();
+    await expect(canvasElement.querySelector('phx-data-table')).not.toBeVisible();
+  },
+};
+
+export const PinnedFilter: Story = {
+  name: 'A filter that stays in sight',
+  decorators: [
+    withStoryList(okEnvelope({ data: RECORDS, total: RECORDS.length, totals: null }), PINNED),
+  ],
+  play: async ({ canvasElement }) => {
+    const pill = await within(canvasElement).findByRole('button', { name: /Type: any/ });
+    pill.focus();
+    await userEvent.keyboard('{Enter}');
+    await expect(
+      await within(document.body).findByRole('dialog', { name: 'Type' }),
+    ).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await expect(pill).toHaveFocus();
   },
 };

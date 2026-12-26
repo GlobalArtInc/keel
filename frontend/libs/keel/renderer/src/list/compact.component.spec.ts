@@ -228,7 +228,7 @@ describe('a compact list drawn as a table', () => {
     expect(clicks).toEqual(['t1']);
   });
 
-  it('tells a relative moment as an age with the full moment for the pointer, the tag right after it', async () => {
+  it('tells a relative moment as an age with the full moment for the pointer and the reader, the tag right after it', async () => {
     const tag = column('session', 'tag');
     const seen = column('seen', 'relative', [tag]);
     const fixture = await show(
@@ -253,12 +253,13 @@ describe('a compact list drawn as a table', () => {
       1000,
     );
     expect(heads(fixture)).toEqual(['User', 'Seen']);
-    expect(cells(fixture, 0)).toEqual(['root', 'nowthis session']);
-    expect(cells(fixture, 1)[1]).toMatch(/^4\s?h/);
     const span = (fixture.nativeElement as HTMLElement).querySelector(
       'td[data-column="seen"] .text',
     );
-    expect(span?.getAttribute('title')).toMatch(/2026/);
+    const full = span?.getAttribute('title');
+    expect(full).toMatch(/\d{4}/);
+    expect(cells(fixture, 0)).toEqual(['root', `now${full}this session`]);
+    expect(cells(fixture, 1)[1]).toMatch(/^4\s?h/);
     expect((fixture.nativeElement as HTMLElement).querySelectorAll('.tag')).toHaveLength(1);
   });
 });

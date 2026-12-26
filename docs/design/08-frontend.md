@@ -406,7 +406,26 @@ Active column filters show as chips under the actions (`chipsOf` in `list/chips.
 filters and the static options of a column onto chips; a removed option shows its stored value);
 removing a chip drops the column's filter, the reset chip clears all of them, and a round reset
 button with the count of active filters appears in front of the pill only while a filter is
-active. The table renders as one sheet (`appearance="sheet"`) with the column menu: a column the
+active.
+
+A column with `pinned` keeps its filter in sight: after the search and sort buttons stands a pill
+"<column>: <words>", the words of the `pinned` key while nothing is chosen, else the label of the
+chosen value, else the first label and the number of the others ("memo +2"). A press opens the same
+choice of values as the header of the column, `phx-column-filter` over the same filters of the table,
+so both show one state, which is kept with the tab as every filter is; its reset button clears it
+and Escape closes it with the focus back on the pill. At 640 px and below the pills take a line of
+their own under the search button. A column cut from the descriptor has no pill.
+
+A page with a `notice` draws it where the table stands: the title, search and actions of the header
+stay, and the table with its totals, footer and paginator is not shown. The panel is the one a
+note of a form with a command is drawn in (`KeelNoteBodyComponent`): icon and colour by `tone`,
+title, text, the command with its copy button and the button of `open`, which opens the screen as an
+action with a `screen` does. A notice wins over `empty`; the notes of such a page stay above it.
+When the answer has rows as well, they are drawn and the notice stands above them. The compact list
+of the home screen draws the notice in the place of its rows. A failed load drops the notice, so the
+table shows its failure.
+
+The table renders as one sheet (`appearance="sheet"`) with the column menu: a column the
 user hides is written to the preference of the function, the primary column and the last visible
 column cannot be hidden, and the export still carries every column.
 
@@ -463,13 +482,21 @@ drawn through its own cell template in B, KiB, MiB, GiB and TiB (the units are `
 summary of the server does), with the raw number in the title of the cell, the same text in the card
 of the home screen and in the sum, average, minimum and maximum of the column, a count staying a
 count, and the raw number in an export; `tags` onto `chips`, joined by a comma into plain text in
-the card of the home screen and on a narrow screen, with no sorting, editing, total or filter; a `datetime` column that is `relative` is told as an age (`now`, `4 h ago`, `3 d ago`, by `Intl.RelativeTimeFormat` in the language of the page) in the compact list of a home card, with the full moment for the pointer and the age renewed every 30 seconds while the page is open. A `status` value is mapped through `map` onto the tone and labelled through
+the card of the home screen and on a narrow screen, with no sorting, editing, total or filter; a `datetime` column that is `relative` is told as an age, as
+described below. A `status` value is mapped through `map` onto the tone and labelled through
 `<module>.<entity>.<column>.<value>`; on a narrow screen a `status` column with `beside` whose tone
 is not `success` also draws its value as a small tag beside the value of the primary `text` or
 `link` column, and stays among the unfolded details; a `status` column with `text_from` takes the
 word of a cell from that member of the row when it is a non-empty string, the tone still coming from
 `map` by the value and the tag keeping the word of the value; a `link` column opens its target as an object tab through
 `PhxTabsService`, and a column with a `total` shows the page's footer aggregate.
+
+A `datetime` column that is `relative` is told as an age (`now`, `4 h ago`, `3 d ago`, by
+`Intl.RelativeTimeFormat` in the language of the page) in the full list and in the card of the home
+screen alike, the full moment being the title of the cell and the text a screen reader reads.
+Sorting, filtering and the export keep the moment. The age is renewed every 30 seconds by one timer
+of the list, which asks the server for nothing and does not run while no such column is shown. A
+column with `links` keeps the cell of its links.
 
 A `message` column (`text` or `link`) holds keys of the catalogue, as the rows of the errors and
 the names of the task functions do. A key is a dotted word without spaces, resolved as every label

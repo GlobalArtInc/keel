@@ -5,7 +5,6 @@ import {
   DestroyRef,
   ElementRef,
   Injector,
-  NgZone,
   afterNextRender,
   afterRenderEffect,
   booleanAttribute,
@@ -22,9 +21,10 @@ import { PhxButtonComponent, type PhxRowAction, type PhxStatusValue } from '@glo
 import type { Row } from '../action/runner';
 import { NO_STATUS } from '../columns';
 import { KeelMethodIconComponent } from '../icon/method-icon.component';
+import { KeelAgeComponent } from './age.component';
 import { restOf, stagesOf, type CompactColumn, type CompactStage } from './compact';
 import { CELL_ICON_GAP, CELL_ICON_SIZE, isBlankCell } from './dressed';
-import { RELATIVE_TICK_MS, relativeText } from './relative';
+import { dateOf, relativeClock, relativeText } from './relative';
 import { tagTextOf } from './tag';
 
 export interface CompactAct {
@@ -34,7 +34,7 @@ export interface CompactAct {
 
 @Component({
   selector: 'keel-compact-table',
-  imports: [NgTemplateOutlet, PhxButtonComponent, KeelMethodIconComponent],
+  imports: [NgTemplateOutlet, PhxButtonComponent, KeelAgeComponent, KeelMethodIconComponent],
   template: `
     <div #wrap class="wrap">
       <table
@@ -144,6 +144,8 @@ export interface CompactAct {
     <ng-template #plain let-column="column" let-row="row">
       @if (column.empty && blank(column, row)) {
         <span class="text empty">{{ column.empty }}</span>
+      } @else if (column.kind === 'relative' && !blank(column, row)) {
+        <keel-age class="text" [age]="textOf(column, row)" [full]="titleOf(column, row)" />
       } @else {
         <span class="text" [attr.title]="titleOf(column, row)">{{ textOf(column, row) }}</span>
       }
@@ -304,12 +306,10 @@ export class KeelCompactTableComponent {
 
   private readonly wrap = viewChild.required<ElementRef<HTMLElement>>('wrap');
   private readonly table = viewChild.required<ElementRef<HTMLTableElement>>('table');
-  private readonly zone = inject(NgZone);
   private readonly injector = inject(Injector);
   private readonly destroyRef = inject(DestroyRef);
   private readonly width = signal(0);
   private readonly epoch = signal(0);
-  private readonly now = signal(Date.now());
 
   protected readonly none = NO_STATUS;
   protected readonly iconSize = CELL_ICON_SIZE;
@@ -333,6 +333,7 @@ export class KeelCompactTableComponent {
   private readonly hasMoments = computed(() =>
     this.columns().some((column) => column.kind === 'relative'),
   );
+  private readonly now = relativeClock(this.hasMoments);
 
   constructor() {
     afterNextRender(() => {
@@ -349,14 +350,6 @@ export class KeelCompactTableComponent {
       if (typeof document !== 'undefined' && document.fonts !== undefined) {
         void document.fonts.ready.then(() => this.epoch.update((value) => value + 1));
       }
-      const timer = this.zone.runOutsideAngular(() =>
-        setInterval(() => {
-          if (this.hasMoments()) {
-            this.zone.run(() => this.now.set(Date.now()));
-          }
-        }, RELATIVE_TICK_MS),
-      );
-      this.destroyRef.onDestroy(() => clearInterval(timer));
     });
     afterRenderEffect(() => {
       this.columns();
@@ -446,14 +439,6 @@ export class KeelCompactTableComponent {
     event.stopPropagation();
     this.act.emit({ action, row });
   }
-}
-
-function dateOf(value: unknown): Date | null {
-  if (typeof value !== 'string' && typeof value !== 'number' && !(value instanceof Date)) {
-    return null;
-  }
-  const date = value instanceof Date ? value : new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
 }
 
 function shortOf(column: CompactColumn, date: Date, now: number): string {

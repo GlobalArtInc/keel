@@ -11,13 +11,21 @@ import {
   KeelI18n,
 } from '@globalart/keel/client';
 import { OPTIONS_LIMIT } from '@globalart/keel/forms';
-import type { Boot, Choices, Descriptor, Envelope, Event as KeelEvent } from '@globalart/keel/meta';
+import type {
+  Boot,
+  Choices,
+  Descriptor,
+  Envelope,
+  Event as KeelEvent,
+  Notice,
+} from '@globalart/keel/meta';
 import {
   INVALIDATE_DEBOUNCE_MS,
   KEEL_SCREEN_DEPTH,
   KEEL_WORKSPACE,
   KeelActionRunner,
   KeelListComponent,
+  KeelNavigation,
   maskMatches,
   scopeOf,
   searchOf,
@@ -37,6 +45,7 @@ import {
 } from '@globalart/phoenix-ui';
 import { EMPTY, Subject } from 'rxjs';
 import { PREF_GET, PREF_SET, columnsKeyOf } from './list/order';
+import { RELATIVE_TICK_MS } from './list/relative';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
 
@@ -67,6 +76,7 @@ const MESSAGES = {
     zone: {
       list: { title: 'Zones' },
       empty: 'No zones yet',
+      anyStatus: 'any',
       column: {
         name: 'Name',
         records: 'Records',
@@ -1708,5 +1718,198 @@ describe('a list with a column of messages', () => {
     expect(cell?.textContent?.trim()).toBe('The zone is stale: serial 4');
     const named = card.nativeElement.querySelector('keel-compact-table td[data-column="function"]');
     expect(named?.textContent?.trim()).toBe('Send the zone');
+  });
+});
+
+describe('a list whose page carries a notice', () => {
+  const NOTICE: Notice = {
+    tone: 'danger',
+    title: 'No answer',
+    text: 'The host is silent.',
+    command: 'systemctl status dock',
+    open: { label: 'Edit host', screen: 'dns.zone.edit', params: { id: 'z1' } },
+  };
+  const noticed = (data: readonly Row[]): Envelope =>
+    ok({ data, total: data.length, totals: null, notice: NOTICE });
+
+  beforeEach(() => QuietEventSource.reset());
+
+  afterEach(() => {
+    TestBed.inject(KeelEvents).close();
+    TestBed.resetTestingModule();
+  });
+
+  it('draws the panel in the place of the table, keeps the header and opens the screen of its button', async () => {
+    const fixture = await render(client().answer('dns.zone.list', noticed([])));
+    const element: HTMLElement = fixture.nativeElement;
+    const opened = jest.spyOn(TestBed.inject(KeelNavigation), 'screen').mockResolvedValue(true);
+    expect(element.querySelector('phx-page-header [data-action="create"]')).not.toBeNull();
+    expect(element.querySelector('phx-data-table')?.classList).toContain('table_gone');
+    const panel = must(
+      element.querySelector('keel-list-notice[data-tone="danger"] phx-banner.status_danger'),
+      'notice',
+    );
+    expect(panel.textContent).toContain('No answer');
+    expect(panel.textContent).toContain('The host is silent.');
+    expect(panel.querySelector('.note__code')?.textContent).toBe('systemctl status dock');
+    expect(panel.querySelector('phx-clipboard')).not.toBeNull();
+    must(panel.querySelector<HTMLButtonElement>('button[data-notice-open]'), 'open').click();
+    expect(opened).toHaveBeenCalledWith({ screen: 'dns.zone.edit', params: { id: 'z1' } });
+  });
+
+  it('draws the rows under the notice, and the table alone once the notice is gone', async () => {
+    const mock = client().answer('dns.zone.list', [noticed(ZONES), page(ZONES)]);
+    const fixture = await render(mock);
+    const element: HTMLElement = fixture.nativeElement;
+    const panel = must(element.querySelector('keel-list-notice'), 'notice');
+    const table = must(element.querySelector('phx-data-table'), 'table');
+    expect(table.classList).not.toContain('table_gone');
+    expect(rows(element)).toHaveLength(2);
+    expect(panel.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fixture.componentInstance.refresh();
+    await settle(fixture);
+    expect(element.querySelector('keel-list-notice')).toBeNull();
+  });
+
+  it('draws the notice in the place of the rows of a home card', async () => {
+    const fixture = await render(client().answer('dns.zone.list', noticed([])));
+    fixture.componentRef.setInput('compact', 5);
+    fixture.detectChanges();
+    await settle(fixture);
+    const element: HTMLElement = fixture.nativeElement;
+    expect(element.querySelector('keel-list-notice')).not.toBeNull();
+    expect(element.querySelector('phx-list-table')).toBeNull();
+    expect(element.querySelector('keel-compact-table')).toBeNull();
+  });
+});
+
+describe('a filter that stays in sight', () => {
+  const PINNED: Descriptor = {
+    ...LIST,
+    ui: {
+      ...LIST.ui!,
+      columns: LIST.ui!.columns!.map((column) =>
+        column.key === 'status' ? { ...column, pinned: 'dns.zone.anyStatus' } : column,
+      ),
+    },
+  };
+
+  beforeEach(() => QuietEventSource.reset());
+
+  afterEach(() => {
+    TestBed.inject(KeelEvents).close();
+    TestBed.resetTestingModule();
+  });
+
+  async function shown() {
+    const mock = client({ descriptors: [PINNED] });
+    const fixture = await render(mock, PINNED);
+    const element: HTMLElement = fixture.nativeElement;
+    const chip = must(
+      element.querySelector<HTMLButtonElement>('button[data-pinned="status"]'),
+      'pill',
+    );
+    return { mock, fixture, element, chip };
+  }
+
+  it('says the words while nothing is chosen, then the choice made in the filter of the column, and clears', async () => {
+    const { mock, fixture, chip } = await shown();
+    expect(chip.textContent?.trim()).toBe('Status: any');
+    chip.click();
+    refresh(fixture);
+    expect(texts(overlay('phx-column-filter phx-checkbox'))).toEqual(['Active', 'Suspended']);
+    for (const box of overlay('phx-column-filter phx-checkbox input')) {
+      box.click();
+    }
+    refresh(fixture);
+    must(overlay('phx-column-filter button[type="submit"]')[0], 'apply button').click();
+    await settle(fixture);
+    expect(chip.textContent?.trim()).toBe('Status: Active +1');
+    expect(fixture.componentInstance.tableFilters()).toEqual([
+      { key: 'status', value: ['active', 'suspended'] },
+    ]);
+    expect(mock.callsOf('dns.zone.list').at(-1)?.params).toMatchObject({
+      filters: [{ key: 'status', value: ['active', 'suspended'] }],
+    });
+    chip.click();
+    refresh(fixture);
+    must(overlay('phx-column-filter .buttons button')[1], 'reset button').click();
+    await settle(fixture);
+    expect(chip.textContent?.trim()).toBe('Status: any');
+    expect(fixture.componentInstance.tableFilters()).toEqual([]);
+  });
+
+  it('closes on Escape giving the focus back, and goes with its column', async () => {
+    const { fixture, element, chip } = await shown();
+    chip.focus();
+    chip.click();
+    refresh(fixture);
+    await settle(fixture);
+    expect(chip.getAttribute('aria-expanded')).toBe('true');
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await settle(fixture);
+    expect(overlay('phx-column-filter')).toHaveLength(0);
+    expect(chip.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(chip);
+    fixture.componentRef.setInput('descriptor', {
+      ...PINNED,
+      ui: { ...PINNED.ui!, columns: PINNED.ui!.columns!.filter(({ key }) => key !== 'status') },
+    });
+    await settle(fixture);
+    expect(element.querySelector('button[data-pinned]')).toBeNull();
+  });
+});
+
+describe('the relative moments of a full list', () => {
+  const SEEN: Descriptor = {
+    ...LIST,
+    ui: {
+      ...LIST.ui!,
+      columns: [...LIST.ui!.columns!, { key: 'seen', type: 'datetime', relative: true }],
+    },
+  };
+
+  beforeEach(() => QuietEventSource.reset());
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    TestBed.inject(KeelEvents).close();
+    TestBed.resetTestingModule();
+  });
+
+  it('tells an age beside the full moment and renews it by one timer that stops with the column', async () => {
+    const started = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(started);
+    const timers = jest.spyOn(window, 'setInterval');
+    const cleared = jest.spyOn(window, 'clearInterval');
+    const ticking = (): number[] =>
+      timers.mock.calls.flatMap(([, delay], index) => (delay === RELATIVE_TICK_MS ? [index] : []));
+    const seen = new Date(started - 4 * 3_600_000).toISOString();
+    const mock = client({ descriptors: [SEEN] }).answer(
+      'dns.zone.list',
+      page(ZONES.map((zone) => ({ ...zone, seen }))),
+    );
+    const fixture = await render(mock, SEEN);
+    const element: HTMLElement = fixture.nativeElement;
+    const age = must(element.querySelector('.body [data-column="seen"] keel-age'), 'age');
+    const short = (): string => age.querySelector('[aria-hidden]')?.textContent ?? '';
+    expect(short()).toMatch(/^4\s?h/);
+    expect(age.getAttribute('title')).toMatch(/\d{4}/);
+    expect(age.querySelector('.sr')?.textContent).toBe(age.getAttribute('title'));
+    expect(ticking()).toHaveLength(1);
+    const [index] = ticking();
+    clock.mockReturnValue(started + 3_600_000);
+    (timers.mock.calls[index!]![0] as unknown as () => void)();
+    await settle(fixture);
+    expect(short()).toMatch(/^5\s?h/);
+    fixture.componentInstance.hiddenColumns.set(['seen']);
+    await settle(fixture);
+    expect(cleared).toHaveBeenCalledWith(timers.mock.results[index!]!.value);
+  });
+
+  it('starts no timer while no relative column is shown', async () => {
+    const timers = jest.spyOn(window, 'setInterval');
+    await render(client());
+    expect(timers.mock.calls.filter(([, delay]) => delay === RELATIVE_TICK_MS)).toEqual([]);
   });
 });
