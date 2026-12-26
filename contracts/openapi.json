@@ -36866,6 +36866,12 @@
                             "null"
                           ]
                         },
+                        "cleanupCommand": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "customKnown": {
                           "type": "boolean"
                         }
@@ -48912,12 +48918,16 @@
           },
           "secrets": {
             "type": "boolean"
+          },
+          "granted": {
+            "$ref": "#/components/schemas/ClusterOverviewGranted"
           }
         },
         "required": [
           "own",
           "access",
-          "secrets"
+          "secrets",
+          "granted"
         ]
       },
       "ClusterOverviewEvent": {
@@ -48952,6 +48962,29 @@
           "message",
           "count"
         ]
+      },
+      "ClusterOverviewGranted": {
+        "type": "object",
+        "properties": {
+          "see": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "change": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "secrets": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
       },
       "ClusterOverviewManaged": {
         "type": "object",
@@ -49073,7 +49106,8 @@
           "nodes",
           "metrics",
           "pods",
-          "events"
+          "events",
+          "rights"
         ]
       },
       "ClusterOverviewPods": {
@@ -52793,12 +52827,6 @@
           },
           "text": {
             "type": "string"
-          },
-          "command": {
-            "type": [
-              "string",
-              "null"
-            ]
           }
         },
         "required": [

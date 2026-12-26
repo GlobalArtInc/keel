@@ -46,6 +46,12 @@
           "null"
         ]
       },
+      "cleanupCommand": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "customKnown": {
         "type": "boolean"
       }

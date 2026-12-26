@@ -2941,10 +2941,12 @@
         },
         "rights": {
           "checked": "The cluster answers. Open the section again",
+          "cleanup": "Remove the former rights",
+          "cleanup_hint": "Only if you lowered the access. Run it before the file",
           "custom_unknown": "The cluster did not list its own kinds, so this command leaves them out. Run it again later to see them",
           "foreign": "Keel uses the account from your kubeconfig file. Its rights are given in the cluster, Keel cannot change them",
           "title": "Rights of Keel in the cluster",
-          "why": "New sections need rights that the account of Keel in this cluster may not have yet. Save the file below and apply it with the command"
+          "why": "Keel may lack rights in this cluster that you chose or that new sections need. Save the file below and apply it with the command"
         },
         "scope": "Where",
         "scope.all": "In the whole cluster",
@@ -3050,11 +3052,13 @@
       "object": {
         "action": {
           "delete": "Delete",
+          "foreign": "The account from the kubeconfig file has no right to this in the cluster",
           "kind": "Keel does not do this with objects of this kind here",
           "read_only": "This token may only read",
           "right": "Your account has no right to this",
           "source": "Keel cannot tell whether Flux or Argo CD manages this object",
-          "unread": "The object has not been read"
+          "unread": "The object has not been read",
+          "waiting": "You chose this right for Keel, but the cluster has not granted it yet. Apply the file on the rights page of the cluster"
         },
         "cut": "Only the first {limit} are read. Choose a namespace to see the rest",
         "delete": {
@@ -3232,15 +3236,21 @@
           "changeAccess": "Change access",
           "changeElsewhere": "Change workloads and their settings elsewhere",
           "changeIn": "Change workloads and their settings in {namespaces}",
+          "denied": "The cluster does not allow it",
+          "extra": "Not chosen, but the cluster still allows it",
           "foreign": "The account comes from the kubeconfig file.",
           "no": "No",
+          "outdated": "The rights in the cluster do not match what you chose.",
           "secrets": "See values of Secrets",
           "secretsIn": "See values of Secrets in {namespaces}",
           "see": "See everything except Secrets",
           "seeElsewhere": "See workloads elsewhere",
           "seeIn": "See workloads in {namespaces}",
           "title": "What Keel may do",
+          "unchecked": "Chosen, not checked",
           "unread": "The rights could not be read",
+          "update": "Update the rights",
+          "waiting": "Waiting to be applied in the cluster",
           "warning": "The right to change workloads also opens a way to the Secrets of the same namespaces.",
           "yes": "Yes"
         },
