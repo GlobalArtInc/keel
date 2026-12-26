@@ -215,14 +215,15 @@ impl Client {
     }
 
     pub async fn service_pods(&self, service: &Object) -> Result<Option<Vec<ServicePod>>, Error> {
-        let Some(scope) = home(service)? else {
+        let Some(namespace) = home(service)? else {
             return Ok(None);
         };
         let name = Name::parse(service.name().as_str())?;
+        let scope = Scope::Named([namespace.clone()].into());
         let (mut behind, _) = self
             .behind(&scope, &format!("{SERVICE_NAME}={name}"))
             .await?;
-        let place = (namespace.clone(), service.name().clone());
+        let place = (namespace, service.name().clone());
         let Ends { pods, .. } = behind.remove(&place).unwrap_or_default();
         Ok(Some(
             pods.into_iter()
@@ -235,9 +236,10 @@ impl Client {
         &self,
         service: &Object,
     ) -> Result<BTreeMap<String, DateTime<Utc>>, Error> {
-        let Some(scope) = home(service)? else {
+        let Some(namespace) = home(service)? else {
             return Ok(BTreeMap::new());
         };
+        let scope = Scope::Named([namespace].into());
         let selector = Texts::deserialize(&service.value()["spec"]["selector"])
             .ok()
             .and_then(chosen_by)
@@ -382,14 +384,14 @@ impl RawSpec {
     }
 }
 
-fn home(service: &Object) -> Result<Option<Scope>, Error> {
+fn home(service: &Object) -> Result<Option<Namespace>, Error> {
     let Some(namespace) = service.namespace().filter(|_| *service.kind() == SERVICE) else {
         return Err(Error::invalid("kind", "the object is not a service"));
     };
     let spec = Option::<RawSpec>::deserialize(&service.value()["spec"])
         .map_err(|_| Error::broken("the service cannot be read"))?;
     let selects = spec.is_some_and(|spec| spec.selects());
-    Ok(selects.then(|| Scope::Named([namespace.clone()].into())))
+    Ok(selects.then(|| namespace.clone()))
 }
 
 impl RawService {
