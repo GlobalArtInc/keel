@@ -406,6 +406,7 @@ fn list(source: Customs) -> FunctionDef {
             Column::new(NAMESPACE, ColumnType::Text)
                 .sortable()
                 .filter_remote(namespaces::OPTIONS)
+                .filter_unless(CLUSTER_PARAM)
                 .pinned(ANYWHERE),
         )
         .column(Column::new(CREATED_AT, ColumnType::Datetime).sortable())
