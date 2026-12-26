@@ -519,7 +519,7 @@ describe('the page of an object', () => {
 
     const done = screen.remove();
     await settle(fixture);
-    expect(button()?.classList).not.toContain('loading');
+    expect(button()?.getAttribute('aria-busy')).toBeNull();
 
     button()?.click();
     await settle(fixture);
@@ -527,13 +527,13 @@ describe('the page of an object', () => {
 
     agree();
     await settle(fixture);
-    expect(button()?.classList).toContain('loading');
+    expect(button()?.getAttribute('aria-busy')).toBe('true');
 
     sent.next(ended('refused', 'It was not done'));
     sent.complete();
     await done;
     await settle(fixture);
-    expect(button()?.classList).not.toContain('loading');
+    expect(button()?.getAttribute('aria-busy')).toBeNull();
   });
 
   it('deletes nothing when the question is refused', async () => {
