@@ -105,8 +105,8 @@ add-ons and stay custom. In a cluster connected for chosen namespaces at `view` 
 read only in those namespaces.
 
 Workloads can be changed in the whole cluster or in the chosen namespaces; elsewhere Keel can only
-look. The cluster page shows what Keel may do, asked from the cluster itself
-(`SelfSubjectAccessReview`), and lets the access be changed. The answer is yes only when
+look. The cluster page shows the access that was chosen and lets it be changed. Connecting and
+editing a cluster ask the cluster itself (`SelfSubjectAccessReview`); the answer is yes only when
 Deployments, Config Maps, Services and Ingresses may all be patched and updated: an account made by
 an older manifest may change the first and not the rest. The last three are asked only where
 Deployments may be changed. Rights to read are not asked here: a section the account may not read
