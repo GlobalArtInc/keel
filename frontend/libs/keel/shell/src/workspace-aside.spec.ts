@@ -20,6 +20,8 @@ import {
 import { KeelMockClient } from '@globalart/keel/testing';
 import { PhxConfirmService, PhxTabsService, providePhoenixIcons } from '@globalart/phoenix-ui';
 import { keelRouterFeatures, screenRoutes } from './routes';
+import { KeelProductChoices } from './layout/product-choices';
+import { KeelProductMenu } from './layout/product-menu.service';
 import { KeelRouteReuse } from './workspace/reuse';
 import { KeelWorkspace } from './workspace/workspace';
 
@@ -38,6 +40,37 @@ const MENU: BootMenuGroup[] = [
     items: [
       { path: 'zones', label: 'demo.zones', func: 'dns.zone.list' },
       { path: 'other', label: 'demo.other', func: 'demo.other.get' },
+    ],
+  },
+];
+
+const NARROWED: BootMenuGroup[] = [
+  {
+    id: 'demo',
+    label: 'demo.group',
+    icon: 'globe',
+    items: [
+      {
+        path: 'zones',
+        label: 'demo.zones',
+        func: 'dns.zone.list',
+        own_menu: true,
+        switcher: {
+          label: 'demo.cluster',
+          func: 'demo.cluster.options',
+          param: 'cluster',
+          narrow: { label: 'demo.spaces', func: 'demo.space.options', param: 'namespaces' },
+        },
+        children: [
+          {
+            path: 'zones/list',
+            label: 'demo.zones',
+            func: 'dns.zone.list',
+            scoped: true,
+            narrowed: true,
+          },
+        ],
+      },
     ],
   },
 ];
@@ -84,19 +117,20 @@ function answered(data: unknown): Envelope {
 let harness: RouterTestingHarness;
 let client: KeelMockClient;
 
-function configure(params: Record<string, string>): void {
+function configure(params: Record<string, string>, menu = MENU): void {
   const funcs = ['demo.object.get', 'demo.plain.get', 'demo.other.get'];
   const list = read<Descriptor>('dump/user/functions/dns.zone.list.json');
   const detail = { screen: 'demo.object.get', params };
   const boot = read<Boot>('fixtures/boot.json');
   client = new KeelMockClient({
-    boot: { ...boot, menu: MENU, views: funcs },
+    boot: { ...boot, menu, views: funcs },
     descriptors: [{ ...list, ui: { ...list.ui, detail } } as Descriptor],
     catalogue: {
       lang: 'en',
       messages: { keel: { shell: { unsaved: { text: 'one', text_many: '{count}' } } } },
     },
     answers: {
+      'demo.cluster.options': answered({ data: [{ value: 'c1', label: 'one' }], more: false }),
       'dns.zone.list': answered({
         data: [
           { id: ONE, name: 'one.example', state: 'active', serial: 1 },
@@ -121,6 +155,8 @@ function configure(params: Record<string, string>): void {
       ),
       { provide: KeelClient, useValue: client },
       { provide: KEEL_WORKSPACE, useExisting: KeelWorkspace },
+      KeelProductChoices,
+      KeelProductMenu,
     ],
   });
 }
@@ -132,8 +168,8 @@ async function load(): Promise<void> {
   harness = await RouterTestingHarness.create();
 }
 
-async function start(params: Record<string, string> = { id: '$id' }): Promise<void> {
-  configure(params);
+async function start(params: Record<string, string> = { id: '$id' }, menu = MENU): Promise<void> {
+  configure(params, menu);
   await load();
   TestBed.inject(Router).setUpLocationChangeListener();
 }
@@ -468,6 +504,28 @@ describe('a panel beside a list', () => {
     await expect(open('', object('x'))).resolves.toBe(true);
     await expect(open(ONE, object(''))).resolves.toBe(true);
     expect(url()).toBe(ZONES);
+  });
+
+  it('closes the panel on other namespaces, asking first when there is a draft', async () => {
+    await start({ id: '$id' }, NARROWED);
+    const menu = TestBed.inject(KeelProductMenu);
+    await go(`${ZONES}?cluster=c1`);
+    await open(ONE);
+    await type('draft');
+
+    menu.narrowTo('shop');
+    await settle();
+    await answer(false);
+    expect(questions()).toBe(0);
+    expect(url()).toBe(`${ZONES}?cluster=c1&selected=${ONE}`);
+    expect(element<HTMLInputElement>('.body input').value).toBe('draft');
+
+    menu.narrowTo('shop');
+    await settle();
+    await answer(true);
+    expect(questions()).toBe(0);
+    expect(url()).toBe(`${ZONES}?cluster=c1&namespaces=shop`);
+    expect(find('.layer')).toBeNull();
   });
 
   it('opens the old address of the object as a page', async () => {
