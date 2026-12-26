@@ -151,10 +151,11 @@ The HTTP and SSE client.
   a `401` a function answers on its own, such as `auth.error.credentials` for a wrong current
   password on the security page, is returned as its envelope and shown in place. Every request
   without a `Bearer` token, the cookie session and the guest login form alike, is checked by the
-  server against `Sec-Fetch-Site` and `Origin`; `Bearer` requests are not, so the same client
-  serves both the browser session and integration tokens. Writes may carry an `Idempotency-Key`;
-  a retry with the same body is replayed with `X-Keel-Idempotent-Replay`, a retry with a different
-  body gets `409 idempotency_mismatch`.
+  server against `Sec-Fetch-Site` and `Origin`, so a page calls the API of its own origin alone, and
+  one on a neighbouring name of the same domain is refused ([10-contracts.md](10-contracts.md));
+  `Bearer` requests are not checked, so the same client serves both the browser session and
+  integration tokens. Writes may carry an `Idempotency-Key`; a retry with the same body is replayed
+  with `X-Keel-Idempotent-Replay`, a retry with a different body gets `409 idempotency_mismatch`.
 - Response headers. `X-Keel-Request-Id` is kept for error display and support; `X-Keel-Meta-Version`
   is watched on every response, and a changed value tells the shell that its descriptor cache is
   stale.
