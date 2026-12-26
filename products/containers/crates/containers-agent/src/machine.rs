@@ -92,6 +92,14 @@ impl System for Machine {
         Ok(())
     }
 
+    fn refresh_engine(&self, engine: Kind) -> Result<(), String> {
+        let args = ["--no-block", "try-restart", unit_of(engine)];
+        self.programs
+            .run(Program::Systemctl, &args, None)?
+            .whole()?;
+        Ok(())
+    }
+
     fn has_guards(&self) -> Result<bool, String> {
         let args = ["list", "table", "inet", TABLE];
         let answer = self.programs.run(Program::Nft, &args, None)?;

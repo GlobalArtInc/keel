@@ -14,6 +14,7 @@ pub(crate) const STATE_MODE: u32 = 0o600;
 
 const STAGED: &str = ".new";
 const PRIVATE_MODE: u32 = 0o700;
+const PUBLIC_MODE: u32 = 0o755;
 const A_FILE: &str = "a file";
 const A_DIRECTORY: &str = "a directory";
 
@@ -173,19 +174,27 @@ impl Dir {
     }
 
     pub(crate) fn ensure_private(&self, name: &str) -> Result<Self, Error> {
+        self.ensure(name, PRIVATE_MODE)?.private()
+    }
+
+    pub(crate) fn ensure_public(&self, name: &str) -> Result<Self, Error> {
+        self.ensure(name, PUBLIC_MODE)
+    }
+
+    fn ensure(&self, name: &str, mode: u32) -> Result<Self, Error> {
         if let Some(found) = self.child(name)? {
-            return found.private();
+            return Ok(found);
         }
         match at::mkdirat(&self.file, name, Mode::RWXU) {
             Ok(()) => {
                 let dir = self.expect_child(name)?;
                 dir.file
-                    .set_permissions(Permissions::from_mode(PRIVATE_MODE))
+                    .set_permissions(Permissions::from_mode(mode))
                     .map_err(|error| Error::io(&dir.path, error))?;
                 self.sync()?;
-                dir.private()
+                Ok(dir)
             }
-            Err(Errno::EXIST) => self.expect_child(name)?.private(),
+            Err(Errno::EXIST) => self.expect_child(name),
             Err(error) => Err(Error::io(self.path.join(name), error)),
         }
     }
@@ -320,9 +329,18 @@ impl Dir {
         self.write_with(name, bytes, mode, rename_over)
     }
 
+    pub(crate) fn replace(&self, name: &str, bytes: &[u8], mode: u32) -> Result<(), Error> {
+        self.open_file(name, None)?;
+        self.put(name, bytes, mode, rename_over)
+    }
+
     fn write_with(&self, name: &str, bytes: &[u8], mode: u32, rename: Rename) -> Result<(), Error> {
-        let path = self.path_of(name)?;
         self.open_file(name, Some(mode))?;
+        self.put(name, bytes, mode, rename)
+    }
+
+    fn put(&self, name: &str, bytes: &[u8], mode: u32, rename: Rename) -> Result<(), Error> {
+        let path = self.path_of(name)?;
         self.clear_staged()?;
         let placed = self.stage_file(bytes, mode).and_then(|()| {
             rename(&self.file, STAGED, name).map_err(|error| Error::io(path, error))

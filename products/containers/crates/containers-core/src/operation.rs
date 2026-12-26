@@ -62,6 +62,7 @@ const NOT_RECORDED: &str = "containers.container.progress.unrecorded";
 const NOT_FOUND: &str = "containers.failed.not_found";
 const EXISTS: &str = "containers.failed.exists";
 const ENGINE_REFUSED: &str = "containers.failed.engine_refused";
+const NAME_SERVER: &str = "containers.failed.name_server";
 const FAILED: &str = "containers.failed.";
 const BEFORE_MADE: [&str; 7] = [
     EXISTS,
@@ -749,7 +750,9 @@ impl Courier<'_> {
                 params: Map::from_iter([("registry".to_owned(), json!(reference.registry()))]),
                 refusals: Vec::new(),
             }),
-            Ending::Refused(told) if [ENGINE_REFUSED, NOT_FOUND].contains(&told.key.as_str()) => {
+            Ending::Refused(told)
+                if [ENGINE_REFUSED, NAME_SERVER, NOT_FOUND].contains(&told.key.as_str()) =>
+            {
                 let doubt = access.get().and_then(|access| access.doubt);
                 Ending::Refused(doubt.map_or(told, Told::plain))
             }
