@@ -57,7 +57,9 @@ import {
   switchMap,
   type Observable,
 } from 'rxjs';
-import { KeelActionComponent } from './action/action.component';
+import { KeelActionComponent, routeAction } from './action/action.component';
+import { openedFromInside } from './action/arrival';
+import { labelKeyOf } from './action/runner';
 import { KEEL_SCREEN_DEPTH } from './depth';
 import { KEEL_WORKSPACE, TAB_PARAM } from './workspace';
 import { KeelFormScreenComponent } from './form/form-screen.component';
@@ -289,7 +291,9 @@ function nestedDepth(): number {
             <keel-action
               [descriptor]="descriptor()"
               [params]="typedParams()"
-              (done)="done.emit($event)"
+              [mayStart]="mayStart"
+              (done)="succeed($event)"
+              (skipped)="goAfter()"
               (closed)="closed.emit()"
             />
           }
@@ -562,6 +566,29 @@ export class KeelScreenComponent {
     }
   }
 
+  protected readonly mayStart = (): boolean =>
+    this.afterScreen() === null || openedFromInside(this.router);
+
+  protected succeed(envelope: Saved): void {
+    this.done.emit(envelope);
+    if (this.afterScreen() === null) {
+      return;
+    }
+    const descriptor = this.descriptor();
+    if (noticeOf(descriptor, envelope.data).length === 0) {
+      const action = this.i18n.t(labelKeyOf(descriptor, routeAction(descriptor, {})));
+      this.toasts.success(this.i18n.t(DONE_KEY, { action }));
+    }
+    this.goAfter();
+  }
+
+  protected goAfter(): void {
+    const screen = this.afterScreen();
+    if (screen !== null) {
+      void this.viewNavigation.replace({ screen, params: {} });
+    }
+  }
+
   protected readonly confirmDismiss = (): boolean | Promise<boolean> =>
     this.depth > 0 || !this.unsaved() || (this.workspace?.confirmDiscard?.() ?? true);
 
@@ -573,6 +600,10 @@ export class KeelScreenComponent {
     if (this.routed()) {
       this.viewNavigation.leave();
     }
+  }
+
+  private afterScreen(): string | null {
+    return this.routed() ? (this.descriptor().ui?.after?.function ?? null) : null;
   }
 
   private routed(): boolean {

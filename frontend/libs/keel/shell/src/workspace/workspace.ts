@@ -280,6 +280,16 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     return this.land(url, { tab: this.tabs.activeId(), replaceUrl: true });
   }
 
+  replace(url: string): Promise<boolean> {
+    const address = this.address(url);
+    const from = this.routedTab();
+    if (from !== null && !from.pinned && !this.isSectionTab(from)) {
+      this.drop([from]);
+    }
+    const held = this.tabs.tabs().find((tab) => urlOf(tab) === address);
+    return this.land(address, { tab: held?.id ?? this.homeOf(address), replaceUrl: true });
+  }
+
   openInNewTab(entry: MenuEntry): Promise<boolean> {
     const active = this.tabs.activeId();
     const block = active === null ? [] : blockOf(this.tabs.tabs(), active);

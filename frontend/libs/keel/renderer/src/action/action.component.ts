@@ -94,9 +94,11 @@ export function routeAction(descriptor: Descriptor, params: Record<string, unkno
 export class KeelActionComponent {
   readonly descriptor = input.required<Descriptor>();
   readonly params = input<Record<string, unknown>>({});
+  readonly mayStart = input<() => boolean>(() => true);
 
   readonly done = output<Saved>();
   readonly closed = output<void>();
+  readonly skipped = output<void>();
 
   private readonly runner = inject(KeelActionRunner);
   private readonly i18n = inject(KeelI18n);
@@ -125,7 +127,13 @@ export class KeelActionComponent {
   constructor() {
     effect(() => {
       this.request();
-      untracked(() => this.run());
+      untracked(() => {
+        if (this.mayStart()()) {
+          this.run();
+        } else {
+          this.skipped.emit();
+        }
+      });
     });
   }
 

@@ -677,10 +677,17 @@ it goes back in the history. A host that passes `params` receives the outputs on
 
 An action whose descriptor has `ui.after` names in `after.function` the screen the shell goes to once
 the action has succeeded, the task it started included; that screen takes the place of the address of
-the action, so a reload of the page does not ask to run the action again. `update.apply` and
-`update.rollback` name `update.check`. The projection drops the member for a caller who may not open
-the screen, a component turned off included, and without it, or in a shell that does not know it,
-the action ends as described above.
+the action, so a reload of the page does not ask to run the action again. The success is told by the
+toast `keel.action.done` with the label of the action, unless the result carries a notice. Such an
+action runs only when it was opened from inside the panel, by a navigation of the router from the
+home screen or from another screen: on a first load, a reload, a move through the history or the
+return from signing in it neither asks nor runs, and the address is replaced with that of
+`after.function` at once. With a workspace the tab of the action is closed, unless it is the tab of a
+menu section, and the screen is shown in the tab that already holds it or in its own, so no second
+tab appears. All of this holds on the screen a route opened; a host that passes `params` keeps the
+action as it is. `update.apply` and `update.rollback` name `update.check`. The projection drops the
+member for a caller who may not open the screen, a component turned off included, and without it, or
+in a shell that does not know it, the action ends as described above.
 
 The role `external`, named in the vocabulary since M2, is an action whose function answers `{ url
 }`, as `hosting.site.open_zone` answers the address the zone of a site opens at
