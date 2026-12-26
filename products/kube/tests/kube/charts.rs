@@ -479,8 +479,8 @@ async fn a_chart_in_a_registry_is_read_by_its_tags_and_its_newest_version_descri
         login: Some(("ci".to_owned(), PASSWORD.to_owned())),
     };
     let newest = format!("{url}:1.1.0_build.2");
-    assert_eq!(asked(url), [known.clone()]);
-    assert_eq!(asked(&newest), [known.clone()]);
+    assert_eq!(asked(url), std::slice::from_ref(&known));
+    assert_eq!(asked(&newest), std::slice::from_ref(&known));
 
     let shown = chart_of(&harness, "shop").await;
     let shown = harness
