@@ -75,6 +75,7 @@ async fn redeem(
         KeelError::forbidden(ERROR_TICKET)
     };
     let ticket = offered(upgrade.requested_protocols()).ok_or_else(|| refused("malformed"))?;
+    let ip = client.ip.map(tracing::field::display);
     let mut warrant =
         Warrant::of(state, live, headers, principal.clone(), client).ok_or_else(unauthenticated)?;
     let parked = state
@@ -82,9 +83,17 @@ async fn redeem(
         .claim(ticket)
         .ok_or_else(|| refused("unknown"))?;
     if parked.holder != holder {
+        tracing::warn!(
+            request_id,
+            principal = %principal.id,
+            ip,
+            opening = parked.journey.passage().request_id(),
+            function = parked.journey.passage().function(),
+            "a ticket of a byte stream was presented by another caller and is spent"
+        );
         parked.journey.ends(Reason::Refused);
         tokio::spawn(async move { parked.close() });
-        return Err(refused("another holder"));
+        return Err(KeelError::forbidden(ERROR_TICKET));
     }
     let mut drained = state.readiness.drained();
     let checked = tokio::select! {

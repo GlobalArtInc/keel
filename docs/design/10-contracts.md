@@ -489,16 +489,18 @@ an ordinary error envelope. The answer carries a ticket instead of the stream:
   its stream waiting for the 30 seconds of the ticket.
 - A principal holds at most 8 streams at once, and the installation 128, of which the last 16 are
   given to an admin and the owner alone, so that customers cannot take the consoles from those who
-  run the installation. A place is taken once the body of the call has been read, so a client that
-  never finishes its body holds none, and before the function runs; the opening, whether its client
-  waits or left, the waiting ticket and the open stream hold it alike, and a call that opened no
-  stream gives it back at once.
+  run the installation. Streams opened in the session of another user, or on behalf of a customer,
+  count for the one who acts and not for the one acted for, so entering one user after another
+  brings nobody more than 8. A place is taken once the body of the call has been read, so a client
+  that never finishes its body holds none, and before the function runs; the opening, whether its
+  client waits or left, the waiting ticket and the open stream hold it alike, and a call that opened
+  no stream gives it back at once.
 - A guest is answered `401 unauthenticated`, before a place is taken and without an audit event; a
   `GET` answers `keel.error.method_not_allowed` like any other write.
 
 | Key | Code | Raised when |
 |-----|------|-------------|
-| `keel.error.pipe_limit` | `limit_exceeded`, 409 | the principal holds `limit` streams |
+| `keel.error.pipe_limit` | `limit_exceeded`, 409 | the principal, or the actor behind it, holds `limit` streams |
 | `keel.error.pipe_full` | `unavailable`, 503 | the installation holds all the streams it may, or all but those kept for an admin |
 | `keel.error.pipe_draining` | `unavailable`, 503 | the process is stopping |
 | `keel.error.pipe_entropy` | `internal`, 500 | the operating system gave no random bytes; the stream is closed |
@@ -534,7 +536,9 @@ answered by the call.
 - A ticket opens one connection: of two that present it at once, one gets the stream.
 - It belongs to the caller that got it: the same cookie or token, the same `X-Keel-On-Behalf-Of`,
   principal and level. Presented by anyone else it is spent, the stream is closed as `refused`, and
-  the answer is that of a ticket that never was, so it tells nobody whether a ticket exists.
+  the answer is that of a ticket that never was, so it tells nobody whether a ticket exists. The log
+  has a warning with the principal and the address of who presented it, the function and the request
+  id of the opening, and never the ticket.
 - The access is checked again as at the opening, the credential first and then up to the
   parameters, for the caller and the address of the handshake, within 10 seconds. A right that is
   gone closes the stream as `refused`, one that could not be read as `failed`; so does a handshake
@@ -561,17 +565,18 @@ An open stream outlives neither the rights it was opened with nor the server:
   the function is turned on. A refusal, whatever its code, closes the stream as `expired`. External
   hooks of plugins are asked at the opening alone.
 - A check that read no answer, because the database failed or 10 seconds passed, is logged as a
-  warning, leaves the stream open and is repeated after 15 seconds. A stream whose last successful
-  check is 5 minutes old is closed as `failed`, so a short fault of the database tears no console
-  and nobody works unchecked for longer than that.
+  warning, leaves the stream open and is repeated after 15 seconds. Once a minute has passed since
+  the first of such checks in a row, the stream is closed as `failed` if the check made then reads
+  no answer either. So a restart of the database that takes less than a minute tears no console, and
+  nobody works on for longer than about two minutes after the last check that succeeded.
 - Some changes make every open stream check at once, at most once a second for each: an account is
   suspended, as soon as that is written and once more when the handlers of the modules have run; an
   account is resumed, after its handlers; an account is marked for deletion; and a call opened or
   closed a session, that is a sign-in, which revokes the session it replaces, or a sign-out, though
   its client may have left before the answer. So the streams of the suspended account and of the
   closed session end in a moment. A permission taken away, another level, an object given to another
-  account, a component turned off, a revoked token or a session closed from elsewhere is noticed at
-  the next check, within the minute.
+  account, a component turned off, a revoked token, a session closed from elsewhere or the session of
+  another user that was left is noticed at the next check, within the minute.
 - A check uses the session as any request does and moves its idle deadline, so an open stream keeps
   its session from ending for inactivity for as long as the stream itself lasts; the absolute
   lifetime of the session holds all the same.

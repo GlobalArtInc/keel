@@ -40,6 +40,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::{Data, OpCode};
 use tower::ServiceExt;
 use tracing::Dispatch;
 use tracing::instrument::WithSubscriber;
+use tracing::subscriber::DefaultGuard;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
@@ -93,6 +94,8 @@ mod card {
 struct Pick {
     id: Id,
     view: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    rank: Option<String>,
 }
 
 #[derive(Default)]
@@ -235,7 +238,7 @@ fn init(r: &mut Registrar) -> Result<()> {
             .owned::<card::Entity>()
     };
     r.pipe(pipe(OPEN), |call: Call<Pick>| async move {
-        let Pick { id, view } = call.params();
+        let Pick { id, view, .. } = call.params();
         if view.as_deref() == Some(TORN) {
             return Ok(ByteStream::new(tokio::io::join(Torn, tokio::io::sink())));
         }
@@ -302,6 +305,7 @@ fn verdict(stage: &str, request_id: &str) -> Result<Before> {
         None => Ok(Before::Proceed),
         Some(("to", card)) => Ok(Before::Enrich(json!({ "id": card }))),
         Some(("view", view)) => Ok(Before::Enrich(json!({ "view": view }))),
+        Some(("rank", rank)) => Ok(Before::Enrich(json!({ "rank": rank }))),
         Some(_) => Err(KeelError::conflict(format!("doorman.error.{stage}"))),
     }
 }
@@ -491,7 +495,7 @@ async fn a_pipe_is_refused_before_its_handler_runs() {
 }
 
 #[keel_testkit::tokio::test]
-async fn a_hook_may_veto_a_pipe_or_change_its_parameters_but_never_the_object_it_opens() {
+async fn a_hook_may_veto_a_pipe_or_change_its_parameters_as_far_as_its_caller_may() {
     let harness = Harness::new().module(&DESK).module(&DOORMAN).boot().await;
     let card = card_of(&harness, Who::A1).await;
     let other = card_of(&harness, Who::A1).await;
@@ -507,6 +511,10 @@ async fn a_hook_may_veto_a_pipe_or_change_its_parameters_but_never_the_object_it
             ),
             (format!("{stage}-to-{other}"), (ErrorCode::Internal, moved)),
             (format!("{stage}-to-{theirs}"), (ErrorCode::Internal, moved)),
+            (
+                format!("{stage}-rank-first"),
+                (ErrorCode::ForbiddenField, "keel.error.forbidden_field"),
+            ),
         ] {
             let reply = open(&harness, Who::A1, OPEN, card, &order).await;
             assert_eq!(refused(&reply), expected, "{order}");
@@ -1100,6 +1108,8 @@ async fn a_ticket_presented_by_another_caller_is_burnt_and_tells_nothing() {
     let (a1, a2) = (login(Who::A1), login(Who::A2));
     let own = vec![a1.clone()];
     let delegated = vec![a1.clone(), behalf("one")];
+    let (journal, logging) = journalled("warn");
+    let mut tickets = Vec::new();
     for (order, holder, thief) in [
         ("pipe-stolen-principal", &own, vec![a2]),
         ("pipe-stolen-session", &own, vec![session]),
@@ -1112,6 +1122,24 @@ async fn a_ticket_presented_by_another_caller_is_burnt_and_tells_nothing() {
             assert_eq!(declined(&refused.expect_err(order)), invalid(), "{order}");
         }
         ends_unused(card, order, "refused").await;
+        tickets.push(offered.rsplit(' ').next().expect("a ticket").to_owned());
+    }
+    drop(logging);
+    let journal = journal.text();
+    let warned: Vec<&str> = journal
+        .lines()
+        .filter(|line| line.contains("presented by another caller"))
+        .collect();
+    assert_eq!(warned.len(), 4, "{journal}");
+    let thief = harness.principal(Who::A2).id;
+    assert!(
+        warned[0].contains(&format!("principal={thief}")),
+        "{journal}"
+    );
+    assert!(warned[0].contains("ip=127.0.0.1"), "{journal}");
+    assert!(warned[0].contains("pipe-stolen-principal"), "{journal}");
+    for ticket in tickets {
+        assert!(!journal.contains(&ticket), "the ticket is logged");
     }
     harness.finish().await;
 }
@@ -1671,10 +1699,13 @@ impl io::Write for Journal {
     }
 }
 
-async fn logged(level: &str, order: &str) -> String {
-    let harness = Harness::new().module(&DESK).boot().await;
-    let card = card_of(&harness, Who::A1).await;
-    let http = harness.http().await;
+impl Journal {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&locked(&self.0)).into_owned()
+    }
+}
+
+fn journalled(level: &str) -> (Journal, DefaultGuard) {
     let journal = Journal::default();
     let writer = journal.clone();
     let log = Log {
@@ -1685,7 +1716,14 @@ async fn logged(level: &str, order: &str) -> String {
         .with_ansi(false)
         .with_writer(move || writer.clone());
     let filtered = logging::filtered(&log).expect("a filter");
-    let logging = filtered.with(lines).set_default();
+    (journal, filtered.with(lines).set_default())
+}
+
+async fn logged(level: &str, order: &str) -> String {
+    let harness = Harness::new().module(&DESK).boot().await;
+    let card = card_of(&harness, Who::A1).await;
+    let http = harness.http().await;
+    let (journal, logging) = journalled(level);
     let secret = async {
         let issued = ticket(&http, Who::A1, card, order).await;
         let mut pipe = http.pipe(Who::A1, &issued).await.expect("a stream");
@@ -1705,7 +1743,7 @@ async fn logged(level: &str, order: &str) -> String {
     drop(logging);
     harness.finish().await;
 
-    let journal = String::from_utf8_lossy(&locked(&journal.0)).into_owned();
+    let journal = journal.text();
     let hex = |text: &str| -> String { text.bytes().map(|byte| format!("{byte:02x}")).collect() };
     for content in ["typed-by-hand", "shown-on-screen", "pasted-as-text"] {
         assert!(!journal.contains(content), "{content}");

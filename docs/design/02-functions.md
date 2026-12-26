@@ -169,9 +169,10 @@ call that failed. Four things set it apart from other writes:
 
 The `before` hooks and the hooks of plugins speak at the opening alone; an open stream is not put
 to them again. They may change any parameter but the key: a hook that names another object fails
-the call with `keel.error.pipe_moved` before the handler runs. What a `before` hook adds is not
-validated at the opening, so a field above the caller's level or outside the schema is refused only
-when the access to the stream is checked again.
+the call with `keel.error.pipe_moved` before the handler runs. Unlike in other calls, what a
+`before` hook adds is admitted again as what a plugin adds is, the guards, the levels of the fields
+and the schema: a field above the caller's level or a value outside the schema fails the call before
+the handler runs, since every later check of the open stream would refuse it.
 
 The request and response shapes for `options`, `recompute`, group editing, wizard steps and
 download / upload / stream are tabulated in [10-contracts.md](10-contracts.md); how each kind is

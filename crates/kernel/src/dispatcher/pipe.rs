@@ -129,11 +129,12 @@ impl Inner {
         target.prepared.drop_undeclared(def.key(), &mut declared);
         let subject = subject(def, &declared);
         timed(Some(bound(def)), async {
-            let params = self.before(function, &pool, params).await?;
+            let enriched = self.before(function, &pool, params.clone()).await?;
+            unmoved(def, asked.as_ref(), &enriched)?;
+            let touched = enriched != params;
+            let (mut params, changed) = self.consult(function, &pool, enriched).await?;
             unmoved(def, asked.as_ref(), &params)?;
-            let (mut params, changed) = self.consult(function, &pool, params).await?;
-            unmoved(def, asked.as_ref(), &params)?;
-            if changed {
+            if touched || changed {
                 self.admit(target, &pool, &params, true).await?;
             }
             after.entered(def.name());

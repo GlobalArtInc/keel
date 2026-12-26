@@ -7,7 +7,7 @@ use keel_sdk::system::{Client, Credential};
 use keel_types::{ErrorCode, Principal};
 use sea_orm::DatabaseConnection;
 use tokio::sync::watch;
-use tokio::time::{Instant, sleep_until, timeout, timeout_at};
+use tokio::time::{Instant, sleep_until, timeout};
 
 use super::relay::End;
 use super::{ERROR_TICKET, Reason};
@@ -20,7 +20,7 @@ use crate::http::live::Live;
 const CHECK_LIMIT: Duration = Duration::from_secs(10);
 const CHANGE_REST: Duration = Duration::from_secs(1);
 const RETRY: Duration = Duration::from_secs(15);
-const TRUST: Duration = Duration::from_secs(5 * 60);
+const PATIENCE: Duration = Duration::from_secs(60);
 const ERROR_TIMEOUT: &str = "keel.error.timeout";
 
 pub(super) enum Lapse {
@@ -53,7 +53,7 @@ pub(super) struct Warrant {
 struct Pace {
     every: Duration,
     retry: Duration,
-    trust: Duration,
+    patience: Duration,
 }
 
 impl Warrant {
@@ -133,7 +133,7 @@ impl Warrant {
         let pace = Pace {
             every,
             retry: RETRY,
-            trust: TRUST,
+            patience: PATIENCE,
         };
         let changes = self.changes.clone();
         watch_over(changes, self.proven, pace, || self.check(passage)).await
@@ -142,7 +142,7 @@ impl Warrant {
 
 async fn watch_over<F>(
     mut changes: watch::Receiver<u64>,
-    mut proven: Instant,
+    proven: Instant,
     pace: Pace,
     check: impl Fn() -> F,
 ) -> End
@@ -151,29 +151,29 @@ where
 {
     let mut due = proven + pace.every;
     let mut rested = Instant::now();
-    let mut unread = KeelError::unavailable(ERROR_TIMEOUT);
+    let mut unread = None;
     loop {
-        let turn = async {
-            tokio::select! {
-                () = sleep_until(due) => {}
-                () = changed(&mut changes) => sleep_until(rested).await,
-            }
-            changes.mark_unchanged();
-            let begun = Instant::now();
-            rested = begun + CHANGE_REST;
-            (begun, check().await)
-        };
-        match timeout_at(proven + pace.trust, turn).await {
-            Ok((begun, Ok(()))) => {
-                proven = begun;
+        tokio::select! {
+            () = sleep_until(due) => {}
+            () = changed(&mut changes) => sleep_until(rested).await,
+        }
+        changes.mark_unchanged();
+        let begun = Instant::now();
+        rested = begun + CHANGE_REST;
+        match check().await {
+            Ok(()) => {
+                unread = None;
                 due = begun + pace.every;
             }
-            Ok((_, Err(Lapse::Lost(error)))) => return End::by(Reason::Expired, error),
-            Ok((_, Err(Lapse::Unread(error)))) => {
-                unread = error;
-                due = Instant::now() + pace.retry;
+            Err(Lapse::Lost(error)) => return End::by(Reason::Expired, error),
+            Err(Lapse::Unread(error)) => {
+                let now = Instant::now();
+                let last = *unread.get_or_insert(begun) + pace.patience;
+                if now >= last {
+                    return End::by(Reason::Failed, error);
+                }
+                due = last.min(now + pace.retry);
             }
-            Err(_) => return End::by(Reason::Failed, unread),
         }
     }
 }
@@ -193,7 +193,7 @@ fn refuses(error: &KeelError) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
 
     use tokio::sync::Notify;
@@ -211,16 +211,16 @@ mod tests {
         Err(Lapse::Lost(KeelError::not_found("keel.error.not_found")))
     }
 
-    fn pace(every: Duration, retry: Duration, trust: Duration) -> Pace {
+    fn pace(every: Duration, retry: Duration, patience: Duration) -> Pace {
         Pace {
             every,
             retry,
-            trust,
+            patience,
         }
     }
 
     #[tokio::test]
-    async fn a_check_that_reads_nothing_is_repeated_soon_and_ends_no_stream_however_often() {
+    async fn a_check_that_reads_nothing_is_repeated_soon_and_ends_no_stream_by_itself() {
         let changes = watch::Sender::new(0);
         let answers = (0..20).map(|_| unread()).chain([lost()]);
         let answers = RefCell::new(VecDeque::from_iter(answers));
@@ -235,29 +235,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_stream_fails_once_no_check_has_succeeded_for_the_whole_of_its_trust() {
+    async fn a_stream_fails_once_its_checks_read_nothing_for_the_whole_of_its_patience() {
         let changes = watch::Sender::new(0);
-        let trust = Duration::from_millis(50);
+        let patience = Duration::from_millis(50);
         let started = Instant::now();
-        let pace = pace(BRIEF, BRIEF, trust);
+        let read = Cell::new(None);
+        let pace = pace(BRIEF, NEVER, patience);
         let end = watch_over(changes.subscribe(), started, pace, || {
-            let answered = started.elapsed() < trust * 2;
-            async move { if answered { Ok(()) } else { unread() } }
+            let reads = started.elapsed() >= patience / 2 && read.get().is_none();
+            if reads {
+                read.set(Some(Instant::now()));
+            }
+            async move { if reads { Ok(()) } else { unread() } }
         });
-        assert_eq!(end.await.reason, Reason::Failed);
-        assert!(started.elapsed() >= trust * 2, "a success renews the trust");
-
-        let hung = watch_over(changes.subscribe(), Instant::now(), pace, || {
-            std::future::pending::<Result<(), Lapse>>()
-        });
-        assert_eq!(hung.await.reason, Reason::Failed);
+        let end = timeout(CHECK_LIMIT, end).await.expect("patience runs out");
+        assert_eq!(end.reason, Reason::Failed);
+        let read = read.get().expect("a check that read an answer");
+        assert!(read.elapsed() >= patience, "a success starts it over");
     }
 
     #[tokio::test]
     async fn the_next_check_is_due_from_the_last_success_and_not_from_the_start_of_the_bytes() {
         let changes = watch::Sender::new(0);
         let proven = Instant::now() - NEVER;
-        let pace = pace(NEVER, NEVER, NEVER * 2);
+        let pace = pace(NEVER, NEVER, NEVER);
         let end = watch_over(changes.subscribe(), proven, pace, || async { lost() });
         let end = timeout(CHECK_LIMIT, end).await.expect("it is due already");
         assert_eq!(end.reason, Reason::Expired);
