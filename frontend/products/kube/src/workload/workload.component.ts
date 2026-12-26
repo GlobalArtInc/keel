@@ -68,6 +68,7 @@ import {
   WORKLOAD_ROLLBACK,
   WORKLOAD_SCALE,
   callErrorOf,
+  workloadLog,
   type LogChoice,
   type ManagerView,
   type PodView,
@@ -338,7 +339,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
             }
             @case ('logs') {
               <keel-kube-logs
-                [workload]="page.id"
+                [source]="logSource()"
                 [pods]="page.pods"
                 [choice]="choice()"
                 [reason]="page.podsReason ?? page.reason"
@@ -348,7 +349,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
               />
             }
             @case ('yaml') {
-              <keel-kube-yaml [page]="page" />
+              <keel-kube-yaml [name]="page.name" [manager]="page.manager" />
             }
             @case ('versions') {
               <phx-panel>
@@ -428,6 +429,7 @@ export class KubeWorkloadComponent {
     equal: sameChoice,
   });
 
+  protected readonly logSource = computed(() => workloadLog(this.page()?.id ?? this.id));
   protected readonly editable = computed(() => this.page()?.actionsReason === null);
   protected readonly tabs = computed(() =>
     this.editable() || this.tab() === 'yaml' ? TABS : TABS.filter((entry) => entry.id !== 'yaml'),

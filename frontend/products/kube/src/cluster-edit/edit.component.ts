@@ -175,6 +175,11 @@ function watched<T>(control: FormControl<T>): Signal<T> {
                     [label]="t(connect.apply)"
                     [copyLabel]="t(connect.copyCommand)"
                   />
+                  @if (done.customKnown === false) {
+                    <phx-banner class="custom-unknown" status="warning">
+                      {{ t(keys.customUnknown) }}
+                    </phx-banner>
+                  }
                 </div>
               </phx-form-row>
             }

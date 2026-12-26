@@ -2,7 +2,6 @@ import type { KeelDates } from '@globalart/keel/client';
 import { DATE, TIME, moment, today } from '../shared/time';
 import {
   KEYS,
-  type ContainerView,
   type EventView,
   type ImageView,
   type LogChoice,
@@ -208,7 +207,9 @@ export function podState(pod: PodView, t: Translate): PodState {
   }
 }
 
-export function mainContainer(pod: PodView): ContainerView | undefined {
+export function mainContainer<T extends { init: boolean; ready: boolean }>(pod: {
+  containers: readonly T[];
+}): T | undefined {
   const main = pod.containers.filter((container) => !container.init);
   return main.find((container) => !container.ready) ?? main[0] ?? pod.containers[0];
 }

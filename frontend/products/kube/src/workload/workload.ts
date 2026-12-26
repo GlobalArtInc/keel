@@ -273,4 +273,32 @@ export interface LogChoice {
   previous: boolean;
 }
 
+export interface LogContainer {
+  name: string;
+  init: boolean;
+  ready: boolean;
+  restarts: number;
+}
+
+export interface LogPod {
+  name: string;
+  containers: readonly LogContainer[];
+}
+
+export interface LogSource {
+  func: string;
+  id: string;
+  since: 'server' | 'client';
+  params(choice: LogChoice, since: string | null): Record<string, unknown>;
+}
+
+export function workloadLog(id: string): LogSource {
+  return {
+    func: WORKLOAD_LOG,
+    id,
+    since: 'server',
+    params: (choice, since) => (since === null ? { id, ...choice } : { id, ...choice, since }),
+  };
+}
+
 export type Translate = (key: string, params?: Record<string, unknown>) => string;

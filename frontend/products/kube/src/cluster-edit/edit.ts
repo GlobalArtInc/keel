@@ -25,6 +25,7 @@ export const EDIT_KEYS = {
   keyFile: `${WORDS}.edit.keyFile`,
   keyHint: `${WORDS}.help.key`,
   keyNeeded: `${WORDS}.error.new_key`,
+  customUnknown: `${WORDS}.rights.custom_unknown`,
   access: `${WORDS}.edit.access`,
   accessHint: `${WORDS}.edit.accessHint`,
   accessView: `${WORDS}.access.view`,
@@ -67,6 +68,7 @@ export interface Edited extends Connection {
   cleanupCommand: string[];
   manifest: string | null;
   applyCommand: string | null;
+  customKnown: boolean | null;
 }
 
 export interface Draft {
