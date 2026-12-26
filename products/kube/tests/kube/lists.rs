@@ -472,6 +472,7 @@ async fn a_namespace_filter_and_the_type_filter_of_events_stay_in_sight() {
         "kube.workload.list",
         "kube.service.list",
         "kube.event.list",
+        "kube.custom.list",
     ] {
         let screen = http.get(Who::Admin, &ui(function)).await.json()["ui"].clone();
         let namespace = column(&screen, "namespace");
