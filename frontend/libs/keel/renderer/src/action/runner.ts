@@ -40,7 +40,7 @@ import {
 import { KeelDownloads } from '../tasks/download';
 import { KeelTasks } from '../tasks/follow';
 import { KEEL_WORKSPACE } from '../workspace';
-import { filledText, type Facts } from './facts';
+import { confirmKeyOf, filledText, type Facts } from './facts';
 
 export const ROW_PLACEHOLDER = '$id';
 export const SCREEN_PARAM_PREFIX = '$screen.params.';
@@ -104,10 +104,6 @@ export function keyOf(descriptor: Descriptor): string {
 
 export function labelKeyOf(descriptor: Descriptor, action: Action): string {
   return `${entityPrefix(descriptor.name)}.action.${action.id}`;
-}
-
-function confirmKeyOf(descriptor: Descriptor, action: Action): string {
-  return `${entityPrefix(descriptor.name)}.confirm.${action.id}`;
 }
 
 export function nameOf(request: ActionRequest): string {
@@ -452,7 +448,7 @@ export class KeelActionRunner {
   }
 
   private confirmText(request: ActionRequest, label: string, count: number): string {
-    const own = confirmKeyOf(request.descriptor, request.action);
+    const own = confirmKeyOf(request.descriptor.name, request.action.id);
     const id = idsOf(request.descriptor, request.rows ?? []).join(', ');
     const params = { action: label, count, id };
     const known = filledText(this.i18n, `${own}_known`, { ...request.facts, ...params });

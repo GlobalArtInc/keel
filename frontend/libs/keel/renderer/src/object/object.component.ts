@@ -162,7 +162,7 @@ export class KeelObjectComponent {
     const screen = action.screen ?? null;
     if (screen !== null) {
       const params = screenParamsOf(this.descriptor(), action, this.params());
-      void this.navigation.screen(withFacts({ screen, params }, this.data()));
+      void this.navigation.screen(withFacts(this.i18n, { screen, params }, this.data()));
       return;
     }
     if (action.function) {

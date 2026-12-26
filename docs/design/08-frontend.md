@@ -693,10 +693,12 @@ The message of success of an action is the text of `<prefix>.done.<action id>`, 
 of its confirmation key, filled with the string and number members of the result; without the key, or
 when the result lacks a member the text names, it is `keel.action.done` with the label of the action.
 
-A button of a `get` screen or a row action of a list that opens a screen hands it the string and
-number members of its data, or of its row, in the state of that router navigation, never in the
-address. An action screen gives them to its confirmation: when `<confirmation key>_known` exists and
-every placeholder it names is filled, that text is asked, otherwise the usual one. They word the
+A button of a `get` screen or a row action of a list that opens a screen looks up
+`<confirmation key>_known` of that screen, and hands it, in the state of that router navigation and
+never in the address, only the string and number members of its data, or of its row, that the text
+names; without the key, or without any such member, the state is left alone, since the browser keeps
+it in its history. The action screen gives them to its confirmation: when every placeholder of that
+text is filled it is asked, otherwise the usual one. They word the
 question and nothing else, and they are drawn as text. `update.confirm.apply_known` and
 `update.confirm.rollback_known` name the two versions this way.
 

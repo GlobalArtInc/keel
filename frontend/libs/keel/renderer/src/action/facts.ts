@@ -20,8 +20,27 @@ export function factsOf(data: unknown): Facts {
   return isObject(data) ? Object.fromEntries(Object.entries(data).filter(isFact)) : {};
 }
 
-export function withFacts(target: ScreenTarget, data: unknown): ScreenTarget {
-  const facts = factsOf(data);
+export function actionIdOf(func: string): string {
+  return func.slice(func.lastIndexOf('.') + 1);
+}
+
+export function confirmKeyOf(func: string, action: string): string {
+  return `${entityPrefix(func)}.confirm.${action}`;
+}
+
+function placeholdersOf(i18n: KeelI18n, key: string): string[] {
+  return (i18n.t(key).match(PLACEHOLDERS) ?? []).map((placeholder) => placeholder.slice(1, -1));
+}
+
+export function withFacts(i18n: KeelI18n, target: ScreenTarget, data: unknown): ScreenTarget {
+  const key = `${confirmKeyOf(target.screen, actionIdOf(target.screen))}_known`;
+  if (!i18n.has(key)) {
+    return target;
+  }
+  const named = placeholdersOf(i18n, key);
+  const facts = Object.fromEntries(
+    Object.entries(factsOf(data)).filter(([name]) => named.includes(name)),
+  );
   if (Object.keys(facts).length === 0) {
     return target;
   }
@@ -43,10 +62,9 @@ export function filledText(
   if (!i18n.has(key)) {
     return null;
   }
-  const filled = (i18n.t(key).match(PLACEHOLDERS) ?? []).every((placeholder) => {
-    const name = placeholder.slice(1, -1);
-    return Object.hasOwn(params, name) && params[name] !== '';
-  });
+  const filled = placeholdersOf(i18n, key).every(
+    (name) => Object.hasOwn(params, name) && params[name] !== '',
+  );
   return filled ? i18n.t(key, params) : null;
 }
 
