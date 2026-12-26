@@ -669,23 +669,19 @@ async fn managed(
             return (None, Some(SOURCE_PARTIAL.to_owned()));
         }
     };
-    let (source, reason) = match follows(granted, &owner) {
-        Ok(()) => match within(until, client.managed_by(&owner)).await {
-            Ok(source) => (source, None),
-            Err(error) => (None, Some(probe::reason(&error))),
-        },
-        Err(key) => (None, Some(key.to_owned())),
+    let reading = granted.reading();
+    let (source, reason) = match within(until, client.managed_by(&owner, &reading)).await {
+        Ok(source) => {
+            let outside = source.as_ref().and_then(|source| source.outside.as_ref());
+            let reason = outside.and_then(|home| {
+                let refused = seen(&granted.permitted(), &granted.reads, home).err();
+                refused.map(str::to_owned)
+            });
+            (source, reason)
+        }
+        Err(error) => (None, Some(probe::reason(&error))),
     };
     (Some(ManagerView::of(&owner, source.as_ref())), reason)
-}
-
-fn follows(granted: &Granted, owner: &Owner) -> Result<(), &'static str> {
-    let named = owner.namespace.as_deref();
-    match named.and_then(|namespace| Namespace::parse(namespace).ok()) {
-        Some(namespace) => seen(&granted.permitted(), &granted.reads, &namespace),
-        None if granted.reading() == Scope::All => Ok(()),
-        None => Err(ERROR_NAMESPACE),
-    }
 }
 
 impl TroubleView {

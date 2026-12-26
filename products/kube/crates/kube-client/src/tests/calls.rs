@@ -784,15 +784,16 @@ async fn the_source_of_a_managed_object_is_read_or_absent() {
         _ => missing(),
     });
     let client = cluster.client();
+    let within = async |reads: &Scope, tool, owner: &str, namespace: Option<&str>| {
+        let owner = Owner {
+            tool,
+            name: owner.to_owned(),
+            namespace: namespace.map(str::to_owned),
+        };
+        client.managed_by(&owner, reads).await.unwrap()
+    };
     let source = async |tool, owner: &str, namespace: Option<&str>| {
-        client
-            .managed_by(&Owner {
-                tool,
-                name: owner.to_owned(),
-                namespace: namespace.map(str::to_owned),
-            })
-            .await
-            .unwrap()
+        within(&Scope::All, tool, owner, namespace).await
     };
     let text = |text: &str| Some(text.to_owned());
     assert_eq!(
@@ -805,6 +806,7 @@ async fn the_source_of_a_managed_object_is_read_or_absent() {
             interval: Some(Duration::from_secs(600)),
             checked_at: Some("2026-12-25T17:34:00Z".parse().unwrap()),
             ready: Some(true),
+            outside: None,
         })
     );
     assert_eq!(
@@ -839,4 +841,24 @@ async fn the_source_of_a_managed_object_is_read_or_absent() {
         assert_eq!(source(tool, owner, namespace).await, None, "{owner}");
     }
     assert_eq!(cluster.seen().len(), asked + 2);
+
+    let hidden = Namespace::parse("flux-system").unwrap();
+    let reads = Scope::Except([hidden.clone()].into());
+    assert_eq!(
+        within(&reads, Tool::FluxRelease, "redis", Some("data")).await,
+        Some(Source {
+            revision: text("21.0.1"),
+            interval: Some(Duration::from_secs(3600)),
+            outside: Some(hidden.clone()),
+            ..Source::default()
+        })
+    );
+    assert_eq!(
+        within(&reads, Tool::FluxKustomization, "apps", Some("flux-system")).await,
+        Some(Source {
+            outside: Some(hidden),
+            ..Source::default()
+        })
+    );
+    assert_eq!(cluster.seen().len(), asked + 3);
 }

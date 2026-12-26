@@ -388,3 +388,72 @@ async fn a_form_is_offered_what_is_left_out_too_and_pods_are_counted_only_where_
     assert_eq!(error.fields[0].path, "scope.all");
     harness.finish().await;
 }
+
+#[tokio::test]
+async fn a_source_in_a_namespace_left_out_is_not_followed_from_the_page_of_a_workload() {
+    let fake = Fake::start(|seen| match seen.path.as_str() {
+        "/apis/apps/v1/namespaces/shop/deployments/checkout" => {
+            let labels = json!({
+                "helm.toolkit.fluxcd.io/name": "web",
+                "helm.toolkit.fluxcd.io/namespace": "shop",
+            });
+            Answer::Json(
+                200,
+                json!({
+                    "apiVersion": "apps/v1",
+                    "kind": "Deployment",
+                    "metadata": { "name": "checkout", "namespace": "shop", "uid": "u1",
+                                  "generation": 1, "labels": labels },
+                    "spec": {
+                        "replicas": 1,
+                        "selector": { "matchLabels": { "app": "checkout" } },
+                        "template": { "spec": { "containers": [{ "name": "app", "image": "web:1" }] } },
+                    },
+                    "status": { "observedGeneration": 1, "replicas": 1, "readyReplicas": 1,
+                                "updatedReplicas": 1 },
+                }),
+            )
+        }
+        "/apis/helm.toolkit.fluxcd.io/v2/namespaces/shop/helmreleases/web" => Answer::Json(
+            200,
+            json!({ "spec": { "chartRef": { "kind": "OCIRepository", "name": "charts",
+                                            "namespace": "flux-system" } } }),
+        ),
+        "/apis/source.toolkit.fluxcd.io/v1/namespaces/flux-system/ocirepositories/charts" => {
+            let spec = json!({ "url": "oci://registry.example.com/web", "ref": { "tag": "21" } });
+            Answer::Json(200, json!({ "spec": spec }))
+        }
+        _ => Answer::Json(404, json!({ "message": "not found" })),
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+    let hidden = |path: &String| path.contains("/flux-system/");
+
+    for (chosen, address, version, reason) in [
+        (
+            except(&["flux-system"]),
+            Value::Null,
+            Value::Null,
+            json!(format!("{LEFT_OUT}.text")),
+        ),
+        (
+            Value::Null,
+            json!("oci://registry.example.com/web"),
+            json!("21"),
+            Value::Null,
+        ),
+    ] {
+        reading(&harness, &chosen).await;
+        let params = json!({ "id": CHECKOUT });
+        let page = harness.call(Who::Admin, "kube.workload.get", params).await;
+        let page = data(&page);
+        let manager = &page["manager"];
+        assert_eq!(manager["name"], json!("web"), "{page}");
+        assert_eq!(manager["address"], address, "{chosen}");
+        assert_eq!(manager["reference"], version, "{chosen}");
+        assert_eq!(page["managerReason"], reason, "{chosen}");
+        let is_followed = paths(&fake).iter().any(hidden);
+        assert_eq!(is_followed, chosen.is_null(), "{chosen}");
+    }
+    harness.finish().await;
+}
