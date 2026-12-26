@@ -8,6 +8,7 @@ import {
   inject,
   input,
   output,
+  signal,
   untracked,
   viewChild,
 } from '@angular/core';
@@ -85,11 +86,12 @@ import {
   VIEW_MISSING_KEY,
   describeError,
 } from './messages';
-import { KeelNavigation } from './navigation';
+import { KeelNavigation, screenNavigation } from './navigation';
 import { holdingSelection, passedSelection } from './selected';
 import { titleKeyOf } from './title';
 import {
   injectKeelViews,
+  isKeelUnsaved,
   productOf,
   viewInjector,
   viewOf,
@@ -370,12 +372,20 @@ export class KeelScreenComponent {
     : computed(() => NO_PARAMS);
   private readonly formScreen = viewChild(KeelFormScreenComponent);
   private readonly wizard = viewChild(KeelWizardComponent);
+  private readonly outlet = viewChild(NgComponentOutlet);
   private readonly detail = viewChild<KeelScreenComponent>(KeelScreenComponent);
   private readonly tabNumber = this.route
     ? toSignal(this.route.queryParamMap.pipe(map((query) => query.get(TAB_PARAM))), {
         initialValue: null,
       })
     : computed(() => null);
+  private readonly parked = signal(false);
+  private finishedParked = false;
+  private readonly viewNavigation = screenNavigation(
+    this.navigation,
+    () => this.parked(),
+    () => (this.finishedParked = true),
+  );
 
   readonly screenParams = computed(() => {
     const given = this.params();
@@ -487,6 +497,9 @@ export class KeelScreenComponent {
 
   constructor() {
     effect(() => {
+      if (this.parked()) {
+        return;
+      }
       const state = this.state();
       const off = state.phase === 'off' ? String(state.error.params?.['name']) : null;
       const failed = this.failedHeading();
@@ -507,9 +520,23 @@ export class KeelScreenComponent {
   }
 
   unsaved(): boolean {
-    return [this.formScreen(), this.wizard(), this.detail()].some(
-      (part) => part?.unsaved() === true,
+    const view: unknown = this.outlet()?.componentInstance;
+    return (
+      (isKeelUnsaved(view) && view.unsaved()) ||
+      [this.formScreen(), this.wizard(), this.detail()].some((part) => part?.unsaved() === true)
     );
+  }
+
+  park(): void {
+    this.parked.set(true);
+  }
+
+  resume(): void {
+    this.parked.set(false);
+  }
+
+  spent(): boolean {
+    return this.finishedParked;
   }
 
   protected openComponents(): void {
@@ -527,7 +554,7 @@ export class KeelScreenComponent {
       this.toasts.success(this.i18n.t(DONE_KEY, { action }));
     }
     if (onceOf(descriptor, envelope.data).length === 0) {
-      this.navigation.leave();
+      this.viewNavigation.leave();
     }
   }
 
@@ -651,7 +678,13 @@ export class KeelScreenComponent {
     return {
       phase: 'view',
       view,
-      injector: viewInjector(context, this.injector),
+      injector: viewInjector(
+        context,
+        Injector.create({
+          parent: this.injector,
+          providers: [{ provide: KeelNavigation, useValue: this.viewNavigation }],
+        }),
+      ),
       descriptor: descriptor ?? null,
     };
   }

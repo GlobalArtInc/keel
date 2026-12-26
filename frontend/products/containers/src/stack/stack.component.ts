@@ -1257,7 +1257,7 @@ export class ContainersStackComponent {
     this.cancelTimer();
     this.form.wipe();
     if (this.workspace !== null && !this.workspace.canLeave()) {
-      void this.navigation.screen({ screen: STACK_LIST, params: {} });
+      void this.navigation.screen({ screen: STACK_LIST, params: {}, agreed: true });
       return;
     }
     this.navigation.leave();
