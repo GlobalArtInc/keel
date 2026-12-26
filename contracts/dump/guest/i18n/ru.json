@@ -3360,6 +3360,7 @@
         "ready": {
           "not_ready": "Не готов",
           "paused": "На паузе",
+          "progressing": "В работе",
           "ready": "Готов",
           "unknown": "Неизвестно"
         }
@@ -3431,6 +3432,7 @@
         "ready": {
           "not_ready": "Не готов",
           "paused": "На паузе",
+          "progressing": "В работе",
           "ready": "Готов",
           "unknown": "Неизвестно"
         }
@@ -3470,6 +3472,7 @@
         "ready": {
           "not_ready": "Не готов",
           "paused": "На паузе",
+          "progressing": "В работе",
           "ready": "Готов",
           "unknown": "Неизвестно"
         }
@@ -3543,6 +3546,7 @@
         "ready": {
           "not_ready": "Не готов",
           "paused": "На паузе",
+          "progressing": "В работе",
           "ready": "Готов",
           "unknown": "Неизвестно"
         }
@@ -3712,6 +3716,7 @@
         "ready": {
           "not_ready": "Не готов",
           "paused": "На паузе",
+          "progressing": "В работе",
           "ready": "Готов",
           "unknown": "Неизвестно"
         }

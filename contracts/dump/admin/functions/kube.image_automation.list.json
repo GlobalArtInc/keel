@@ -220,6 +220,7 @@
         "map": {
           "not_ready": "danger",
           "paused": "neutral",
+          "progressing": "warning",
           "ready": "success",
           "unknown": "neutral"
         },
@@ -227,6 +228,7 @@
           "options": [
             "ready",
             "not_ready",
+            "progressing",
             "unknown",
             "paused"
           ]
