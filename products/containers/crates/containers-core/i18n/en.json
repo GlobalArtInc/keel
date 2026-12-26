@@ -93,6 +93,42 @@
       "memory": "Memory, MiB",
       "name": "Name",
       "network": "Network",
+      "new": {
+        "add_secret": "Add a secret",
+        "add_variable": "Add a variable",
+        "add_volume": "Add a volume",
+        "appears": "On this server:",
+        "cancel": "Cancel",
+        "cores": "cores",
+        "cpu": "CPU",
+        "error": {
+          "nameless": "Give a name",
+          "volume": "Choose a volume or type a new name"
+        },
+        "item": {
+          "container": "the container {name}",
+          "network": "the network {name}",
+          "network_maybe": "the network {name}, if there is none yet",
+          "volume": "the volume {name}",
+          "volume_maybe": "the volume {name}, if there is none yet"
+        },
+        "leave": {
+          "confirm": "Leave",
+          "stay": "Stay",
+          "text": "Everything filled in here is lost.",
+          "title": "Leave without creating the container?"
+        },
+        "memory": "Memory",
+        "mib": "MiB",
+        "network_hint": "Containers in one network find each other by name. Left as it is, the container gets a network of its own, named after the container",
+        "networks_unlisted": "The list of networks could not be read: {reason}. The container can still get a network of its own",
+        "own_network": "A network of its own",
+        "port_local": "Only this server can open the published port, it is not reachable from outside",
+        "remove_row": "Remove the row",
+        "volume_choose": "Choose or type a new name",
+        "volume_new": "New volume",
+        "volumes_unlisted": "The list of volumes could not be read: {reason}. Type the name of a volume"
+      },
       "not_published": "Not published",
       "operation": {
         "close": {
