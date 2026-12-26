@@ -12,7 +12,7 @@ use keel::sdk::chrono::TimeDelta;
 use keel::sdk::serde_json::{self, Value};
 use keel_system::cron::ERROR_RUNNING;
 use keel_system::cron::api::Scheduler;
-use keel_testkit::{Builder, Harness, TestDatabase, Who, tokio};
+use keel_testkit::{Builder, Harness, Key, TestDatabase, Who, tokio};
 
 use crate::composed;
 
@@ -104,6 +104,7 @@ impl Agent {
     fn composed(&self) -> Builder {
         composed()
             .clock("2026-01-02T03:04:10Z".parse().expect("a moment"))
+            .key(Key::from_slice(&[7; 32]).expect("a key"))
             .section("host", json!({ "socket": self.path }))
     }
 }

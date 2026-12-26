@@ -1514,10 +1514,11 @@
           "cancelled": "Cancelled before the server was asked",
           "expired": "The action waited too long and was not performed. Start it again if it is still needed.",
           "id": "There is no such container",
-          "left": "Created for this container and still there: {left}. What happened: {cause}",
+          "left": "Left on the server: {left}. What happened: {cause}",
           "login_changed": "The login of the registry {registry} was changed while the image was being downloaded. Start this again",
           "lost": "{name}: the server did not say how it ended. Look at the list before trying again.",
           "name": "A name of up to 63 lowercase letters, digits, dots, dashes and underscores",
+          "name_reserved": "{name} is the name of a network of the engine. Give the container another name or choose a network",
           "network_foreign": "The network {name} was not created by Keel. Choose another network or give the container another name",
           "no_image_name": "The name of the image of {name} is not known, so there is nothing to look for a new version by",
           "no_values": "The panel no longer keeps the variables and secrets of this container. Create it again",
@@ -1536,6 +1537,7 @@
           "stuck": "{name}: the former version is not back yet. The reason: {cause}. The service keel-containers on the server keeps trying. To see how it goes, run on the server as root: {command}",
           "taken": "There is already a container named {name}, or it is being created",
           "target": "A full path inside the container, such as /var/lib/app, outside /proc, /sys and /dev",
+          "too_many": "There can be {most} variables and secrets together",
           "unrecorded": "{name}: the chosen version is in place, but the outcome could not be written down. The reason: {cause}. The service keel-containers on the server keeps trying. To see how it goes, run on the server as root: {command}",
           "value": "The value is longer than 32 KiB",
           "variable": "A name starts with a letter or an underscore and holds letters, digits, dots, dashes and underscores"
@@ -1543,17 +1545,18 @@
         "foreign": "Not created by Keel",
         "hint": {
           "cpu": "A part of a core is possible, such as 0.5",
-          "memory": "Above it the container is restarted",
+          "memory": "Above it the container is stopped",
           "name": "Lowercase letters, digits, dots, dashes and underscores",
           "network": "Containers in one network find each other by name. Empty: a network of its own",
           "port": "The port the app listens on inside the container",
           "secrets": "The panel keeps them encrypted until the container is created, then erases them",
-          "server_port": "Empty takes the same number from 1024 up, and 8000 more below it: 80 becomes 8080. The port is closed to other machines. A site that passes requests to this port opens the app on a domain",
+          "server_port": "Empty takes the same number, or 8000 more if the server keeps it closed: 80 becomes 8080, 5432 becomes 13432. The port is closed to other machines. A site that passes requests to this port opens the app on a domain",
           "variables": "Anyone who can open the container sees them",
           "volumes": "Stay when the container is updated or deleted. A volume that does not exist yet is created"
         },
         "image": "Image",
         "left": {
+          "container": "possibly the container {name} itself, stopped in the list, with its name taken",
           "network": "network {name}",
           "volume": "volume {name}"
         },
