@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { HttpErrorResponse } from '@angular/common/http';
 import { ApplicationRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import {
@@ -18,10 +19,12 @@ import {
   KeelActionRunner,
   KeelTasks,
   TASK_POLL_MS,
+  TASK_SILENCE_MS,
   type ActionRequest,
 } from '@globalart/keel/renderer';
 import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
 import { PhxModalService, PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
+import { throwError } from 'rxjs';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
 const TASK = '01J9Q3W6B1R8N5X2K4T7M0V9T1';
@@ -244,6 +247,35 @@ describe('KeelTasks', () => {
     expect(toasts[0].title).toBe('Export zones');
     expect(toasts[0].text).toBe('The zone a.org could not be exported (request req-9)');
     expect(modal()).toBeNull();
+  });
+
+  it('a patient follow waits out a silent server for a minute and no longer', async () => {
+    jest.useFakeTimers();
+    const mock = client();
+    mock.answer(TASK_GET, ok(detail({ state: 'done', result: { zones: 2 } })));
+    const answer = mock.call.bind(mock);
+    let silent = 3;
+    jest.spyOn(mock, 'call').mockImplementation((func, params, options) => {
+      if (func === TASK_GET && silent > 0) {
+        silent -= 1;
+        return throwError(() => new HttpErrorResponse({ status: 502 }));
+      }
+      return answer(func, params, options);
+    });
+    await boot(mock);
+    const tasks = TestBed.inject(KeelTasks);
+
+    const back = tasks.follow(ref(), { title: 'Export zones', patient: true });
+    await jest.advanceTimersByTimeAsync(TASK_POLL_MS * 4);
+    expect(await back).toEqual(ok({ zones: 2 }, 'req-job'));
+
+    silent = Number.POSITIVE_INFINITY;
+    const gone = tasks.follow(ref(), { title: 'Export zones', patient: true });
+    await jest.advanceTimersByTimeAsync(TASK_SILENCE_MS);
+    expect(TestBed.inject(PhxToastService).toasts()).toHaveLength(0);
+    await jest.advanceTimersByTimeAsync(TASK_POLL_MS);
+    expect((await gone)?.ok).toBe(false);
+    expect(TestBed.inject(PhxToastService).toasts()).toHaveLength(1);
   });
 
   it('a modal without frames polls task.get', async () => {

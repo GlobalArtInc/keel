@@ -137,6 +137,7 @@ export type Control =
   | 'checkbox';
 export type Mode = 'read' | 'write';
 export type Idempotency = 'optional' | 'required';
+export type Paging = 'scroll';
 export type ScreenResult = 'redirect' | 'task' | 'download';
 export type Layout = 'tree' | 'master-detail';
 export type Envelope =
@@ -242,6 +243,9 @@ export interface ConfirmDetails {
   items?: string | null;
   input?: ConfirmInput | null;
   from?: string | null;
+}
+export interface AfterAction {
+  function: string;
 }
 export interface Badge {
   problem: string;
@@ -523,6 +527,7 @@ export interface ScreenUi {
   row_actions?: string[];
   empty?: Empty | null;
   invalidate_on?: string[];
+  paging?: Paging | null;
   read?: string | null;
   pages?: ScreenPage[];
   fields?: {
@@ -530,6 +535,7 @@ export interface ScreenUi {
   };
   multi?: string[];
   result?: ScreenResult | null;
+  after?: AfterAction | null;
   bands?: Band[];
   charts?: Chart[];
   layout?: Layout | null;

@@ -177,6 +177,17 @@
         "peer"
       ]
     },
+    "AfterAction": {
+      "type": "object",
+      "properties": {
+        "function": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "function"
+      ]
+    },
     "Badge": {
       "type": "object",
       "properties": {
@@ -2942,6 +2953,12 @@
         "text"
       ]
     },
+    "Paging": {
+      "type": "string",
+      "enum": [
+        "scroll"
+      ]
+    },
     "PeerScope": {
       "type": "object",
       "properties": {
@@ -3251,6 +3268,16 @@
             "type": "string"
           }
         },
+        "paging": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Paging"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "read": {
           "type": [
             "string",
@@ -3279,6 +3306,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/ScreenResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AfterAction"
             },
             {
               "type": "null"

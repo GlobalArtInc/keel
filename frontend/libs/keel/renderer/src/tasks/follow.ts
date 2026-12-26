@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { Injectable, Injector, inject } from '@angular/core';
 import {
   KeelClient,
@@ -32,11 +33,13 @@ import { KeelDownloads } from './download';
 import { KEEL_FOLLOWED_TASK, KeelProgressComponent, type FollowedTask } from './progress.component';
 
 export const TASK_POLL_MS = 5000;
+export const TASK_SILENCE_MS = 60000;
 export const TASK_FAILED_KEY = 'keel.shell.tasks.failed';
 
 export interface TaskOpener {
   title: string;
   cancelable?: boolean;
+  patient?: boolean;
 }
 
 export type Frame = Pick<TaskProgress, 'state' | 'done' | 'total' | 'message'>;
@@ -58,6 +61,12 @@ export function failureOf(detail: TaskDetail): CallError {
       requestId: detail.requestId ?? null,
     }
   );
+}
+
+const SILENT_STATUSES: readonly number[] = [0, 502, 503, 504];
+
+function isSilence(error: unknown): boolean {
+  return error instanceof HttpErrorResponse && SILENT_STATUSES.includes(error.status);
 }
 
 @Injectable({ providedIn: 'root' })
@@ -115,7 +124,7 @@ export class KeelTasks {
       };
       const finish = async (state: TaskState): Promise<void> => {
         stop();
-        const detail = await this.detail(id);
+        const detail = await this.detail(id, opener.patient);
         if (!detail.ok) {
           this.fail(opener, detail.error);
           settle(detail);
@@ -164,7 +173,7 @@ export class KeelTasks {
         if (settled) {
           return;
         }
-        const detail = await this.detail(id);
+        const detail = await this.detail(id, opener.patient);
         if (settled) {
           return;
         }
@@ -218,10 +227,18 @@ export class KeelTasks {
     });
   }
 
-  private async detail(id: Id): Promise<Envelope<TaskDetail>> {
-    return firstValueFrom(this.client.call<TaskDetail>(TASK_GET, { id })).catch(
-      (error: unknown): Envelope<TaskDetail> => ({ ok: false, error: unreachable(error) }),
-    );
+  private async detail(id: Id, patient = false): Promise<Envelope<TaskDetail>> {
+    const since = Date.now();
+    for (;;) {
+      try {
+        return await firstValueFrom(this.client.call<TaskDetail>(TASK_GET, { id }));
+      } catch (error: unknown) {
+        if (!patient || !isSilence(error) || Date.now() - since >= TASK_SILENCE_MS) {
+          return { ok: false, error: unreachable(error) };
+        }
+        await new Promise((done) => setTimeout(done, TASK_POLL_MS));
+      }
+    }
   }
 
   private async cancel(id: Id, opener: TaskOpener): Promise<void> {

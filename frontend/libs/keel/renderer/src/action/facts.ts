@@ -1,0 +1,62 @@
+import type { Router } from '@angular/router';
+import type { KeelI18n } from '@globalart/keel/client';
+import { isObject } from '@globalart/keel/forms';
+import { entityPrefix, type Action, type Descriptor } from '@globalart/keel/meta';
+import { DONE_KEY } from '../messages';
+import type { ScreenTarget } from '../navigation';
+
+export type Facts = Record<string, string | number>;
+
+export const FACTS_STATE = 'keelFacts';
+
+const PLACEHOLDERS = /\{[A-Za-z_][A-Za-z0-9_]*\}/g;
+
+function isFact(entry: [string, unknown]): entry is [string, string | number] {
+  const value = entry[1];
+  return typeof value === 'number' || (typeof value === 'string' && value !== '');
+}
+
+export function factsOf(data: unknown): Facts {
+  return isObject(data) ? Object.fromEntries(Object.entries(data).filter(isFact)) : {};
+}
+
+export function withFacts(target: ScreenTarget, data: unknown): ScreenTarget {
+  const facts = factsOf(data);
+  if (Object.keys(facts).length === 0) {
+    return target;
+  }
+  const held = { screen: target.screen, facts };
+  return { ...target, state: { ...target.state, [FACTS_STATE]: held } };
+}
+
+export function passedFacts(router: Router, screen: string): Facts {
+  const navigation = router.getCurrentNavigation() ?? router.lastSuccessfulNavigation;
+  const held: unknown = navigation?.extras.state?.[FACTS_STATE];
+  return isObject(held) && held['screen'] === screen ? factsOf(held['facts']) : {};
+}
+
+export function filledText(
+  i18n: KeelI18n,
+  key: string,
+  params: Record<string, unknown>,
+): string | null {
+  if (!i18n.has(key)) {
+    return null;
+  }
+  const filled = (i18n.t(key).match(PLACEHOLDERS) ?? []).every((placeholder) => {
+    const name = placeholder.slice(1, -1);
+    return Object.hasOwn(params, name) && params[name] !== '';
+  });
+  return filled ? i18n.t(key, params) : null;
+}
+
+export function successText(
+  i18n: KeelI18n,
+  descriptor: Descriptor,
+  action: Action,
+  label: string,
+  data: unknown,
+): string {
+  const own = `${entityPrefix(descriptor.name)}.done.${action.id}`;
+  return filledText(i18n, own, factsOf(data)) ?? i18n.t(DONE_KEY, { action: label });
+}

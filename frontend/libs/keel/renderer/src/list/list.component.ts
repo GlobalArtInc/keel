@@ -100,6 +100,7 @@ import {
   tap,
   type Observable,
 } from 'rxjs';
+import { withFacts } from '../action/facts';
 import {
   KeelActionRunner,
   idsOf,
@@ -2024,7 +2025,8 @@ export class KeelListComponent {
       const params = screenParamsOf(this.descriptor(), action, this.params(), rows[0]);
       const fields = selectedFieldsOf(action);
       if (fields.length === 0) {
-        void this.navigation.screen({ screen, params });
+        const row = rows.length === 1 ? rows[0] : null;
+        void this.navigation.screen(withFacts({ screen, params }, row));
       } else if (rows.length > 0) {
         const keys = idsOf(this.descriptor(), rows);
         void this.navigation.screen(selectionTarget(screen, params, fields, keys));

@@ -429,6 +429,10 @@ while the pill and the chip keep its name when the function tells it. Options th
 when the popup opens and when the person reloads the list, never by a refresh that events set off.
 The filter stays such a choice while its options are missing and does not turn into a text field.
 
+A list with `ui.paging: "scroll"` asks to be read by scrolling: no page numbers and no choice of the
+page size, the next rows being asked for as the end of the shown ones comes near. The request and the
+answer are the pages of every list. A shell that does not know the member draws the paginator.
+
 A page with a `notice` draws it where the table stands: the title, search and actions of the header
 stay, and the table with its totals, footer and paginator is not shown. The panel is the one a
 note of a form with a command is drawn in (`KeelNoteBodyComponent`): icon and colour by `tone`,
@@ -684,6 +688,36 @@ while the Cancel button of the form leaves without asking. Leaving is `KeelNavig
 by id), or behaves as closing the tab when that one is gone, and does nothing on the tab of a menu
 section or a pinned tab, where `canLeave()` is false and the X is not shown; without a workspace
 it goes back in the history. A host that passes `params` receives the outputs only.
+
+An action whose descriptor has `ui.after` names in `after.function` the screen the shell goes to once
+the action has succeeded, the task it started included; that screen takes the place of the address of
+the action, so a reload of the page does not ask to run the action again. The success is told by the
+toast described below, unless the result carries a notice. Such an
+action runs only when it was opened from inside the panel, by a navigation of the router from the
+home screen or from another screen: on a first load, a reload, a move through the history or the
+return from signing in it neither asks nor runs, and the address is replaced with that of
+`after.function` at once. With a workspace the tab of the action is closed, unless it is the tab of a
+menu section, and the screen is shown in the tab that already holds it or in its own, so no second
+tab appears. All of this holds on the screen a route opened; a host that passes `params` keeps the
+action as it is. `update.apply` and `update.rollback` name `update.check`. The projection drops the
+member for a caller who may not open the screen, a component turned off included, and without it, or
+in a shell that does not know it, the action ends as described above.
+
+The message of success of an action is the text of `<prefix>.done.<action id>`, the prefix being that
+of its confirmation key, filled with the string and number members of the result; without the key, or
+when the result lacks a member the text names, it is `keel.action.done` with the label of the action.
+
+A button of a `get` screen or a row action of a list that opens a screen hands it the string and
+number members of its data, or of its row, in the state of that router navigation, never in the
+address. An action screen gives them to its confirmation: when `<confirmation key>_known` exists and
+every placeholder it names is filled, that text is asked, otherwise the usual one. They word the
+question and nothing else, and they are drawn as text. `update.confirm.apply_known` and
+`update.confirm.rollback_known` name the two versions this way.
+
+Once an action screen has its task, a poll of `task.get` that gets no answer, or a 502, 503 or 504
+that is not a call envelope, is not a failure: the progress stays and the poll is repeated at its
+usual step, and the error is shown after 60 seconds without an answer. An error the server answers is
+shown at once, and so is a connection lost while the action is being started.
 
 The role `external`, named in the vocabulary since M2, is an action whose function answers `{ url
 }`, as `hosting.site.open_zone` answers the address the zone of a site opens at
