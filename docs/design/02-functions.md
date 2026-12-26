@@ -779,7 +779,7 @@ Per function, declared on the definition:
 | Limit             | Effect                                                                                        |
 |-------------------|-----------------------------------------------------------------------------------------------|
 | `timeout`         | Upper bound on the call up to its commit: a handler over it is cut and its transaction rolled back, while a `COMMIT` that was sent is waited for, so the answer never says `keel.error.timeout` about a change of the call itself that stands; what the handler wrote through the `Caller` before the bound was committed on its own and stays. The queueing of a job by a `result: task` function is inside the bound. |
-| `max_page_size`   | Cap on `ListQuery.page_size` for lists.                                                        |
+| `max_page_size`   | Cap on `ListQuery.page_size` for lists: 200 when it is not declared, 1000 for a list whose screen is `continuous()`. |
 | `default_sort`    | Sort applied when the query carries none.                                                      |
 | `batch_threshold` | A group-edit or batch call with more ids than this is not executed inline: it becomes a task with progress and log, one call and one transaction per chunk, after the ownership guard admitted every id. The same member on `keel.export` is its row threshold: an export of more rows becomes a task whose result carries a `download` ([10-contracts.md](10-contracts.md)). Without a `TaskRunner` in the composition the threshold is inert and the batch runs inline. |
 

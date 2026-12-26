@@ -21,6 +21,7 @@ use crate::function::Limits;
 use crate::ui::{UiDef, UiError};
 
 pub const DEFAULT_MAX_PAGE_SIZE: u32 = 200;
+pub const CONTINUOUS_MAX_PAGE_SIZE: u32 = 1000;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ListSpec {
