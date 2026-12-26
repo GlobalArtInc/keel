@@ -268,7 +268,9 @@ mod privileged {
         let templates = 1
             + if cfg!(feature = "dns") { 5 } else { 0 }
             + if cfg!(feature = "panel") { 6 } else { 0 };
-        let operations = 1 + if cfg!(feature = "panel") { 2 } else { 0 };
+        let operations = 1
+            + if cfg!(feature = "panel") { 2 } else { 0 }
+            + if cfg!(feature = "containers") { 34 } else { 0 };
         assert!(
             text.contains(&format!("operations={operations} templates={templates}")),
             "{text}"
@@ -383,7 +385,13 @@ mod privileged {
     }
 }
 
-#[cfg(not(any(feature = "demo", feature = "dns", feature = "kube", feature = "panel")))]
+#[cfg(not(any(
+    feature = "containers",
+    feature = "demo",
+    feature = "dns",
+    feature = "kube",
+    feature = "panel"
+)))]
 #[test]
 fn the_binary_without_the_demo_feature_carries_no_product_bundle() {
     let output = std::process::Command::new(KEEL)
@@ -659,6 +667,7 @@ mod demo {
             cfg!(feature = "dns").then_some("dns"),
             cfg!(feature = "kube").then_some("kube"),
             cfg!(feature = "panel").then_some("panel"),
+            cfg!(feature = "containers").then_some("containers"),
         ]
         .into_iter()
         .flatten()
@@ -683,6 +692,12 @@ mod demo {
         }
         if cfg!(feature = "panel") {
             listed.push_str(&format!("\npanel\tdisabled\t{}", env!("CARGO_PKG_VERSION")));
+        }
+        if cfg!(feature = "containers") {
+            listed.push_str(&format!(
+                "\ncontainers\tdisabled\t{}",
+                env!("CARGO_PKG_VERSION")
+            ));
         }
         assert_eq!(site.ok(&["product", "list"]).trim(), listed);
         let migrated = site.ok(&["migrate"]);

@@ -1,0 +1,500 @@
+use std::sync::mpsc::channel;
+use std::time::{Duration, SystemTime};
+
+use keel_containers_agent::{
+    Adopt, Create, Outcome, Progress, Recreate, Refused, Server, Step, UpdateRevert, UpdateStart,
+    Want,
+};
+use keel_containers_rules::names::{ContainerId, OperationId};
+use serde_json::{Value, json};
+
+use super::fake::{Cut, DIGESTS, image_id, mounted, set_running};
+use super::{
+    Room, STACKS, alone, asked, create, id, key, op, own, plain, shop, shop_on_podman, spec,
+};
+
+const OLD: &str = "magazine-01jfz3qk5v8n2m4r6t7w9xy001";
+const NEW: &str = "magazine-01jfz3qk5v8n2m4r6t7w9xy002";
+
+fn finish(
+    server: &Server,
+    op: &OperationId,
+    begun: Result<Progress, Refused>,
+) -> Result<Outcome, Refused> {
+    let mut progress = begun?;
+    for minute in 2..32 {
+        if let Progress::Finished(outcome) = progress {
+            return Ok(outcome);
+        }
+        let now = SystemTime::now() + Duration::from_secs(minute * 60);
+        progress = server.advance(op, now)?;
+    }
+    panic!("the change never ends: {progress:?}");
+}
+
+fn update(server: &Server, number: usize, id: &ContainerId) -> Result<Outcome, Refused> {
+    let request: UpdateStart = asked(json!({ "op": op(number), "id": id, "digest": DIGESTS[1] }));
+    finish(server, &op(number), server.update_start(&request))
+}
+
+fn new_id(outcome: Outcome) -> ContainerId {
+    match outcome {
+        Outcome::Done(done) => done.id.unwrap(),
+        Outcome::Failed(failure) => panic!("{failure:?}"),
+    }
+}
+
+fn failed(outcome: Outcome) -> String {
+    match outcome {
+        Outcome::Done(done) => panic!("{done:?}"),
+        Outcome::Failed(failure) => failure.key().to_owned(),
+    }
+}
+
+fn only_running(room: &Room) -> String {
+    let running = room.fake.world().running();
+    assert_eq!(running.len(), 1, "{running:?}");
+    let listed = room.server().list().unwrap();
+    assert!(listed.missing.is_empty(), "{:?}", listed.missing);
+    for one in &listed.containers {
+        let record = one.record.as_ref().unwrap_or_else(|| panic!("{one:?}"));
+        assert_eq!(record.operation, None);
+    }
+    running[0].clone()
+}
+
+fn cut(room: &Room, after: usize, performed: bool) {
+    room.fake.world().cut = Some(Cut {
+        after,
+        performed,
+        has_come: false,
+    });
+}
+
+fn cut_has_come(room: &Room) -> bool {
+    room.fake.world().cut.take().unwrap().has_come
+}
+
+#[test]
+fn an_update_keeps_the_old_container_and_a_return_brings_it_back() {
+    let room = shop();
+    let old = own(&room);
+    let server = room.server();
+    let new = new_id(update(&server, 2, &old).unwrap());
+    assert_eq!(only_running(&room), NEW);
+    assert_eq!(room.fake.world().containers.len(), 2);
+    let request: UpdateRevert = asked(json!({ "op": op(3), "id": new }));
+    let begun = server.update_revert(&request);
+    assert_eq!(new_id(finish(&server, &op(3), begun).unwrap()), old);
+    assert!(room.fake.world().is_running(old.as_str()));
+    only_running(&room);
+    let third = new_id(update(&server, 4, &old).unwrap());
+    assert!(room.fake.world().is_running(third.as_str()));
+    assert_eq!(room.fake.world().containers.len(), 2);
+    only_running(&room);
+    let remove = json!({ "op": op(5), "container": { "id": old } });
+    assert_eq!(key(server.remove(&asked(remove))), "yes");
+    assert_eq!(room.fake.world().containers.len(), 1);
+    only_running(&room);
+}
+
+#[test]
+fn a_stop_that_waited_for_an_update_stops_neither_version_by_the_former_number() {
+    let room = shop();
+    let old = own(&room);
+    let server = room.server();
+    let new = new_id(update(&server, 2, &old).unwrap());
+    let stop = |number, id| server.stop(&asked(json!({ "op": op(number), "id": id })));
+    let wanted = || {
+        let listed = server.list().unwrap();
+        let mut records = listed.containers.into_iter().filter_map(|one| one.record);
+        records.next().unwrap().want
+    };
+    assert_eq!(key(stop(3, &old)), "failed.previous_container");
+    assert_eq!(only_running(&room), NEW);
+    assert_eq!(wanted(), Want::Running);
+    assert_eq!(key(stop(4, &new)), "yes");
+    assert!(room.fake.world().running().is_empty());
+    assert_eq!(wanted(), Want::Stopped);
+}
+
+#[test]
+fn an_update_cut_at_any_call_of_the_engine_is_ended_by_another_process() {
+    for performed in [false, true] {
+        for after in 0.. {
+            assert!(after < 400, "the update never ends");
+            let room = shop();
+            let first = own(&room);
+            let second = new_id(update(&room.server(), 2, &first).unwrap());
+            cut(&room, after, performed);
+            let answer = update(&room.server(), 3, &second);
+            if !cut_has_come(&room) {
+                new_id(answer.unwrap());
+                break;
+            }
+            let third = new_id(update(&room.server(), 3, &second).unwrap());
+            let place = format!("cut after {after}, performed: {performed}");
+            let world = room.fake.world();
+            assert!(world.is_running(third.as_str()), "{place}");
+            assert!(world.containers.contains_key(second.as_str()), "{place}");
+            assert_eq!(world.containers.len(), 2, "{place}");
+            drop(world);
+            only_running(&room);
+        }
+    }
+}
+
+#[test]
+fn an_update_that_does_not_come_up_leaves_the_old_container_as_it_was() {
+    let room = shop();
+    let old = own(&room);
+    room.fake.world().crashing = Some(image_id(1));
+    let server = room.server();
+    let refused = failed(update(&server, 2, &old).unwrap());
+    assert_eq!(refused, "containers.failed.exited");
+    assert_eq!(only_running(&room), OLD);
+    assert_eq!(room.fake.world().names(), [OLD]);
+    room.fake.world().crashing = None;
+    new_id(update(&server, 3, &old).unwrap());
+}
+
+#[test]
+fn the_old_container_stays_down_until_the_new_one_is_stopped_and_gone() {
+    let room = shop();
+    let old = own(&room);
+    let server = room.server();
+    let mut spec = spec();
+    spec["health"] = json!({ "test": ["CMD", "true"] });
+    let request: Recreate = asked(json!({ "op": op(2), "id": old, "spec": spec }));
+    let begun = server.recreate(&request).unwrap();
+    assert_eq!(begun, Progress::Going { step: Step::Check });
+    {
+        let mut world = room.fake.world();
+        let new = world.id_of(NEW);
+        let state = &mut world.containers.get_mut(&new).unwrap()["State"];
+        state["Health"] = json!({ "Status": "unhealthy" });
+        world.refusing = Some(("stop", NEW.to_owned()));
+    }
+    let advance = || server.advance(&op(2), SystemTime::now());
+    let stuck = || {
+        let why = server.update_state(&op(2)).unwrap().stuck;
+        why.map(|why| why.key().to_owned())
+    };
+    let refused = Some("containers.failed.engine_refused".to_owned());
+    let step = Step::UndoStop;
+    assert_eq!(advance().unwrap(), Progress::Going { step });
+    assert_eq!(stuck(), None);
+    for _ in 0..2 {
+        assert_eq!(key(advance()), "failed.engine_refused");
+        assert_eq!(stuck(), refused);
+        assert_eq!(room.fake.world().running(), [NEW]);
+    }
+    room.fake.world().refusing = Some(("remove", NEW.to_owned()));
+    let step = Step::UndoRemove;
+    assert_eq!(advance().unwrap(), Progress::Going { step });
+    assert_eq!(stuck(), None);
+    assert_eq!(key(advance()), "failed.engine_refused");
+    assert_eq!(stuck(), refused);
+    server.settle().unwrap();
+    assert!(room.fake.world().running().is_empty());
+    assert_eq!(server.unfinished_changes().unwrap(), [op(2)]);
+    room.fake.world().refusing = None;
+    let refused = failed(finish(&server, &op(2), advance()).unwrap());
+    assert_eq!(refused, "containers.failed.unhealthy");
+    assert_eq!(stuck(), None);
+    assert_eq!(only_running(&room), OLD);
+    assert_eq!(room.fake.world().names(), [OLD]);
+}
+
+#[test]
+fn a_new_container_somebody_paused_is_resumed_and_stopped_on_the_way_back() {
+    let room = shop_on_podman();
+    let old = own(&room);
+    let server = room.server();
+    let request: UpdateStart = asked(json!({ "op": op(2), "id": old, "digest": DIGESTS[1] }));
+    let begun = server.update_start(&request).unwrap();
+    assert_eq!(begun, Progress::Going { step: Step::Check });
+    {
+        let mut world = room.fake.world();
+        let new = world.id_of(NEW);
+        let state = &mut world.containers.get_mut(&new).unwrap()["State"];
+        state["Running"] = json!(false);
+        state["Paused"] = json!(true);
+        state["Status"] = json!("paused");
+    }
+    let refused = failed(finish(&server, &op(2), Ok(begun)).unwrap());
+    assert_eq!(refused, "containers.failed.exited");
+    assert_eq!(only_running(&room), OLD);
+    assert_eq!(room.fake.world().names(), [OLD]);
+}
+
+#[test]
+fn a_way_back_to_a_container_that_cannot_start_is_refused_before_anything_stops() {
+    let room = shop();
+    let at = |site: &str| -> Server {
+        room.server_with(json!({
+            "engine": "docker", "site_address": site, "panel_addresses": ["10.20.0.1"],
+        }))
+    };
+    let first = at("10.20.0.5").create(&create(1)).unwrap().id.unwrap();
+    let server = at("10.20.0.6");
+    let second = new_id(update(&server, 2, &first).unwrap());
+    let refused = |number: usize| {
+        room.fake.calls();
+        let request: UpdateRevert = asked(json!({ "op": op(number), "id": second }));
+        let refused = server.update_revert(&request).unwrap_err();
+        assert!(room.fake.calls().is_empty());
+        assert_eq!(only_running(&room), NEW);
+        refused.key().to_owned()
+    };
+    assert_eq!(refused(3), "containers.failed.address_changed");
+    room.fake.world().networks.remove("shop");
+    assert_eq!(refused(4), "containers.failed.network_gone");
+}
+
+#[test]
+fn a_container_podman_only_prepared_gives_its_ports_to_the_new_one() {
+    let room = shop_on_podman();
+    let server = room.server();
+    let request = Create {
+        start: false,
+        ..create(1)
+    };
+    let old = server.create(&request).unwrap().id.unwrap();
+    room.fake.world().refusing = Some(("start", NEW.to_owned()));
+    let Outcome::Failed(failure) = update(&server, 2, &old).unwrap() else {
+        panic!("a container that does not start is an update");
+    };
+    assert_eq!(failure.params()["message"], "start is not done");
+    assert!(room.fake.world().running().is_empty());
+    assert_eq!(room.fake.world().names(), [OLD]);
+
+    let again = Create {
+        start: false,
+        ..create(3)
+    };
+    room.server()
+        .remove(&asked(json!({ "op": op(4), "container": { "id": old } })))
+        .unwrap();
+    let old = server.create(&again).unwrap().id.unwrap();
+    let new = new_id(update(&server, 5, &old).unwrap());
+    assert!(room.fake.world().is_running(new.as_str()));
+    let revert: UpdateRevert = asked(json!({ "op": op(6), "id": new }));
+    let returned = finish(&server, &op(6), server.update_revert(&revert));
+    assert_eq!(new_id(returned.unwrap()), old);
+    only_running(&room);
+    assert!(room.fake.world().is_running(old.as_str()));
+}
+
+#[test]
+fn a_container_that_is_gone_once_it_stops_is_not_taken_over() {
+    let room = shop();
+    let foreign = room.fake.world().put("blog", |inspect| {
+        alone(inspect);
+        inspect["HostConfig"]["AutoRemove"] = json!(true);
+        set_running(inspect, true, 0);
+    });
+    let request = json!({ "op": op(1), "id": foreign, "spec": plain("blog") });
+    let refused = room.server().adopt(&asked(request)).unwrap_err();
+    assert_eq!(refused.key(), "containers.failed.auto_remove");
+    assert_eq!(refused.params()["container"], "blog");
+    assert!(room.fake.calls().is_empty());
+}
+
+#[test]
+fn an_operation_somebody_leads_goes_on_for_everybody_else() {
+    let room = shop();
+    let old = own(&room);
+    room.fake.calls();
+    let request: Recreate = asked(json!({ "op": op(2), "id": old, "spec": spec() }));
+    let (say, heard) = channel();
+    let (beside, again) = (room.server(), request.clone());
+    let act = move || {
+        let late = SystemTime::now() + Duration::from_secs(3600);
+        say.send([beside.advance(&op(2), late), beside.recreate(&again)])
+            .unwrap();
+    };
+    room.fake.world().on_call = Some(("/start", Box::new(act)));
+    let server = room.server();
+    new_id(finish(&server, &op(2), server.recreate(&request)).unwrap());
+    for answer in heard.recv().unwrap() {
+        assert_eq!(answer.unwrap(), Progress::Going { step: Step::Start });
+    }
+    let calls = room.fake.calls().into_iter();
+    let made = calls.filter(|call| call.ends_with("containers/create"));
+    assert_eq!(made.count(), 1);
+    assert_eq!(only_running(&room), NEW);
+}
+
+#[test]
+fn a_volume_that_is_not_a_plain_local_one_is_refused_before_anything_stops() {
+    let room = shop();
+    let old = own(&room);
+    let server = room.server();
+    let options = json!({ "type": "nfs", "o": "addr=192.0.2.1", "device": ":/x" });
+    for (place, field, value) in [(0, "Driver", json!("nfs")), (1, "Options", options)] {
+        {
+            let mut world = room.fake.world();
+            world.put_volume("pictures");
+            world.volumes.get_mut("pictures").unwrap()[field] = value;
+            world.calls.clear();
+        }
+        let mut spec = spec();
+        let volumes = spec["volumes"].as_array_mut().unwrap();
+        volumes.push(json!({ "name": "pictures", "target": "/pictures" }));
+        let request = json!({ "op": op(2 + place), "id": old, "spec": spec });
+        let refused = key(server.recreate(&asked(request)));
+        assert_eq!(refused, "failed.volume_not_local", "{field}");
+        let request = json!({ "op": op(4 + place), "spec": spec });
+        let refused = key(server.create(&asked(request)));
+        assert_eq!(refused, "failed.volume_not_local", "{field}");
+        assert!(room.fake.calls().is_empty(), "{field}");
+    }
+}
+
+#[test]
+fn a_replacement_that_lost_its_secrets_with_its_process_goes_back() {
+    let mut ends = [0, 0];
+    for after in 0.. {
+        assert!(after < 400, "the replacement never ends");
+        let room = shop();
+        let old = own(&room);
+        cut(&room, after, false);
+        let mut spec = spec();
+        spec["variables"][0]["value"] = json!("staging");
+        let request: Recreate = asked(json!({ "op": op(2), "id": old, "spec": spec }));
+        let server = room.server();
+        let answer = finish(&server, &op(2), server.recreate(&request));
+        if !cut_has_come(&room) {
+            new_id(answer.unwrap());
+            break;
+        }
+        let server = room.server();
+        server.recover(SystemTime::now()).unwrap();
+        server.settle().unwrap();
+        for op in server.unfinished_changes().unwrap() {
+            let begun = server.advance(&op, SystemTime::now());
+            match finish(&server, &op, begun).unwrap() {
+                Outcome::Done(_) => ends[0] += 1,
+                Outcome::Failed(failure) => {
+                    assert_eq!(failure.key(), "containers.failed.no_secret");
+                    assert_eq!(room.fake.world().names(), [OLD]);
+                    ends[1] += 1;
+                }
+            }
+        }
+        only_running(&room);
+    }
+    assert!(ends.iter().all(|count| *count > 0), "{ends:?}");
+}
+
+#[test]
+fn a_foreign_container_is_replaced_by_an_own_one_over_the_same_volume() {
+    let room = shop();
+    let foreign = {
+        let mut world = room.fake.world();
+        world.put_volume("data");
+        id(&world.put("blog", |inspect| {
+            let data = json!({ "Type": "volume", "Source": "data", "Target": "/data" });
+            inspect["Mounts"] = json!([mounted(&data)]);
+            set_running(inspect, true, 0);
+        }))
+    };
+    let mut spec = plain("blog");
+    spec["volumes"] = json!([
+        { "name": "data", "target": "/data" },
+        { "name": "content", "target": "/content" },
+    ]);
+    let request =
+        |number| -> Adopt { asked(json!({ "op": op(number), "id": foreign, "spec": spec })) };
+    let server = room.server();
+    room.fake.world().crashing = Some(image_id(0));
+    let begun = server.adopt(&request(1));
+    failed(finish(&server, &op(1), begun).unwrap());
+    assert_eq!(room.fake.world().running(), ["blog"]);
+    assert!(server.list().unwrap().missing.is_empty());
+
+    room.fake.world().crashing = None;
+    let begun = server.adopt(&request(2));
+    let remove = json!({ "op": op(3), "container": { "id": foreign } });
+    assert_eq!(key(server.remove(&asked(remove))), "failed.in_progress");
+    let new = new_id(finish(&server, &op(2), begun).unwrap());
+    assert_eq!(only_running(&room), "blog-01jfz3qk5v8n2m4r6t7w9xy002");
+    assert_eq!(
+        room.fake.world().id_of("blog-01jfz3qk5v8n2m4r6t7w9xy002"),
+        new.as_str()
+    );
+    assert_eq!(room.fake.world().containers.len(), 1);
+    let volumes = server.volume_list().unwrap().into_iter();
+    let ours = volumes.filter(|volume| volume.is_ours);
+    let ours: Vec<String> = ours.map(|volume| volume.name).collect();
+    assert_eq!(ours, ["data"]);
+}
+
+#[test]
+fn a_description_that_leaves_a_mount_of_a_foreign_container_behind_is_refused() {
+    let room = shop();
+    for path in ["blog", "blog/pictures"] {
+        room.make(&format!("{STACKS}/{path}"), 0o700);
+    }
+    let foreign = room.fake.world().put("blog", |inspect| {
+        alone(inspect);
+        set_running(inspect, true, 0);
+        let pictures = format!("{STACKS}/blog/pictures");
+        inspect["Mounts"] = json!([
+            mounted(&json!({ "Type": "volume", "Source": "content", "Target": "/data" })),
+            mounted(&json!({ "Type": "bind", "Source": pictures, "Target": "/pictures" })),
+        ]);
+    });
+    room.fake.calls();
+    let server = room.server();
+    let shown = server.get(&asked(json!({ "id": foreign }))).unwrap().mounts;
+    let folder = json!({ "stack": "blog", "folder": "pictures" });
+    assert_eq!((&*shown[0].source, &*shown[0].path), ("content", "/data"));
+    assert_eq!(json!(shown[1].folder), folder);
+
+    let volume = |target: &str| json!([{ "name": "content", "target": target }]);
+    let folders = json!([{ "source": folder, "target": "/pictures" }]);
+    let adopt = |number, volumes: Value, folders: Value| {
+        let mut spec = plain("blog");
+        (spec["volumes"], spec["folders"]) = (volumes, folders);
+        server.adopt(&asked(
+            json!({ "op": op(number), "id": foreign, "spec": spec }),
+        ))
+    };
+    for (number, volumes, folders, path) in [
+        (1, json!([]), folders.clone(), "/data"),
+        (2, volume("/elsewhere"), folders.clone(), "/data"),
+        (3, volume("/data"), json!([]), "/pictures"),
+    ] {
+        let refused = adopt(number, volumes, folders).unwrap_err();
+        assert_eq!(refused.key(), "containers.failed.mount_left");
+        assert_eq!(refused.params()["path"], path);
+    }
+    assert!(room.fake.calls().is_empty());
+    let begun = adopt(4, volume("/data"), folders);
+    new_id(finish(&server, &op(4), begun).unwrap());
+}
+
+#[test]
+fn a_container_that_ran_when_it_was_taken_over_has_to_go_on_running() {
+    let room = shop();
+    let foreign = room.fake.world().put("blog", |inspect| {
+        alone(inspect);
+        set_running(inspect, true, 0);
+    });
+    let mut spec = plain("blog");
+    spec["restart"] = json!("no");
+    let server = room.server();
+    let request = json!({ "op": op(1), "id": foreign, "spec": spec });
+    let begun = server.adopt(&asked(request)).unwrap();
+    assert_eq!(begun, Progress::Going { step: Step::Check });
+    {
+        let mut world = room.fake.world();
+        let new = world.id_of("blog-01jfz3qk5v8n2m4r6t7w9xy001");
+        set_running(world.containers.get_mut(&new).unwrap(), false, 0);
+    }
+    let refused = failed(finish(&server, &op(1), Ok(begun)).unwrap());
+    assert_eq!(refused, "containers.failed.exited");
+    assert_eq!(room.fake.world().running(), ["blog"]);
+}

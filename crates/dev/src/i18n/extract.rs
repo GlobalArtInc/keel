@@ -292,6 +292,7 @@ pub(super) mod tests {
         assert_eq!(
             names,
             [
+                "keel-containers",
                 "keel-core",
                 "keel-demo",
                 "keel-dns",
@@ -299,10 +300,12 @@ pub(super) mod tests {
                 "keel-panel"
             ]
         );
+        let containers = read(&out.join("keel-containers.en.json"));
         let core = read(&out.join("keel-core.en.json"));
         let demo = read(&out.join("keel-demo.en.json"));
-        assert_eq!(extracted.files[0].1, core.len());
-        assert_eq!(extracted.files[1].1, demo.len());
+        assert_eq!(extracted.files[0].1, containers.len());
+        assert_eq!(extracted.files[1].1, core.len());
+        assert_eq!(extracted.files[2].1, demo.len());
         assert_eq!(
             demo.get("note.list.title").map(String::as_str),
             Some("Notes")
@@ -328,7 +331,8 @@ pub(super) mod tests {
         );
         assert!(text.ends_with("\"\n}\n"), "{text}");
         assert!(extracted.to_string().starts_with(&format!(
-            "keel-core: {} keys\nkeel-demo: {} keys\n",
+            "keel-containers: {} keys\nkeel-core: {} keys\nkeel-demo: {} keys\n",
+            containers.len(),
             core.len(),
             demo.len()
         )));

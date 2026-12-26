@@ -158,6 +158,29 @@
         }
       }
     },
+    "containers": {
+      "projectType": "library",
+      "root": "products/containers",
+      "sourceRoot": "products/containers/src",
+      "prefix": "containers",
+      "architect": {
+        "build": {
+          "builder": "@angular-devkit/build-angular:ng-packagr",
+          "options": {
+            "project": "products/containers/ng-package.json"
+          },
+          "configurations": {
+            "production": {
+              "tsConfig": "products/containers/tsconfig.lib.prod.json"
+            },
+            "development": {
+              "tsConfig": "products/containers/tsconfig.lib.json"
+            }
+          },
+          "defaultConfiguration": "production"
+        }
+      }
+    },
     "shell": {
       "projectType": "application",
       "root": "apps/shell",

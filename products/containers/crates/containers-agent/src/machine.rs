@@ -1,0 +1,149 @@
+use std::fs::File;
+use std::io::{self, BufRead, BufReader};
+use std::net::{IpAddr, ToSocketAddrs};
+use std::path::PathBuf;
+
+use keel_containers_engine::Kind;
+use keel_containers_rules::policy::Policy;
+use keel_containers_rules::ports::{Protocol, Published, TABLE, Taken, table};
+
+use crate::programs::{Program, Programs};
+use crate::system::{BusyPorts, System};
+
+const LISTENERS: [(&str, Protocol, &str, bool); 4] = [
+    ("tcp", Protocol::Tcp, "0A", true),
+    ("tcp6", Protocol::Tcp, "0A", false),
+    ("udp", Protocol::Udp, "07", true),
+    ("udp6", Protocol::Udp, "07", false),
+];
+const NO_TABLE: &str = "No such file or directory";
+
+#[derive(Clone, Debug)]
+pub struct Machine {
+    policy: Policy,
+    programs: Programs,
+    base: PathBuf,
+}
+
+impl Machine {
+    pub fn new(policy: Policy, base: impl Into<PathBuf>) -> Self {
+        let base = base.into();
+        Self {
+            policy,
+            programs: Programs::under(base.clone()),
+            base,
+        }
+    }
+
+    fn listeners(&self) -> Result<Vec<Taken>, String> {
+        let mut every = Vec::new();
+        for (name, protocol, state, is_always_there) in LISTENERS {
+            let path = self.base.join("proc/net").join(name);
+            let broken = |error: io::Error| format!("{}: {error}", path.display());
+            let file = match File::open(&path) {
+                Ok(file) => file,
+                Err(error) if error.kind() == io::ErrorKind::NotFound && !is_always_there => {
+                    continue;
+                }
+                Err(error) => return Err(broken(error)),
+            };
+            for line in BufReader::new(file).lines().skip(1) {
+                let line = line.map_err(broken)?;
+                let (port, found) = listener(&line)
+                    .ok_or_else(|| format!("{}: a line of it is not understood", path.display()))?;
+                if found == state {
+                    every.push(Taken { port, protocol });
+                }
+            }
+        }
+        Ok(every)
+    }
+}
+
+impl System for Machine {
+    fn addresses_of(&self, host: &str) -> Result<Vec<IpAddr>, String> {
+        let found = (host, 0).to_socket_addrs();
+        let found = found.map_err(|error| error.to_string())?;
+        Ok(found.map(|address| address.ip()).collect())
+    }
+
+    fn busy_ports(&self) -> Result<BusyPorts, String> {
+        Ok(BusyPorts {
+            service: Vec::new(),
+            listening: self.listeners()?,
+        })
+    }
+
+    fn guard_ports(&self, published: &[Published]) -> Result<(), String> {
+        let table = table(published, &self.policy);
+        self.programs
+            .run(Program::Nft, &["-f", "-"], Some(&table))?
+            .whole()?;
+        Ok(())
+    }
+
+    fn restart_engine(&self, engine: Kind) -> Result<(), String> {
+        self.programs
+            .run(Program::Systemctl, &["restart", unit_of(engine)], None)?
+            .whole()?;
+        Ok(())
+    }
+
+    fn has_guards(&self) -> Result<bool, String> {
+        let args = ["list", "table", "inet", TABLE];
+        let answer = self.programs.run(Program::Nft, &args, None)?;
+        if !answer.is_success() && answer.err.contains(NO_TABLE) {
+            return Ok(false);
+        }
+        answer.whole()?;
+        Ok(true)
+    }
+
+    fn is_engine_on(&self, engine: Kind) -> Result<bool, String> {
+        let args = ["is-active", unit_of(engine)];
+        let answer = self.programs.run(Program::Systemctl, &args, None)?;
+        Ok(matches!(answer.out.trim(), "active" | "reloading"))
+    }
+
+    fn is_going_down(&self, engine: Kind) -> Result<bool, String> {
+        let state = |args: &[&str]| self.programs.run(Program::Systemctl, args, None);
+        if state(&["is-system-running"])?.out.trim() == "stopping" {
+            return Ok(true);
+        }
+        let engine = state(&["is-active", unit_of(engine)])?;
+        Ok(engine.out.trim() == "deactivating")
+    }
+}
+
+pub fn unit_of(engine: Kind) -> &'static str {
+    match engine {
+        Kind::Docker => "docker.service",
+        Kind::Podman => "keel-podman.service",
+    }
+}
+
+fn listener(line: &str) -> Option<(u16, &str)> {
+    let mut parts = line.split_ascii_whitespace().skip(1);
+    let (_, port) = parts.next()?.rsplit_once(':')?;
+    let state = parts.nth(1)?;
+    Some((u16::from_str_radix(port, 16).ok()?, state))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_of_the_kernel_names_a_port_and_a_state() {
+        let line = "   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000";
+        assert_eq!(listener(line), Some((8080, "0A")));
+        for broken in [
+            "",
+            "   0:",
+            "   0: 0100007F:1F90",
+            "   0: 0100007F:XX 0:0 0A",
+        ] {
+            assert_eq!(listener(broken), None, "{broken:?}");
+        }
+    }
+}

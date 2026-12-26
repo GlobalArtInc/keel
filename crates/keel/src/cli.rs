@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use keel_host_agent::exec::{self, Target};
 use keel_host_agent::{DEFAULT_TEMPLATES, DEFAULT_USER, Policy};
 use keel_host_agent::{home, journal, software};
@@ -30,6 +30,7 @@ const UPDATE_APPLY: &str = "update.apply";
 const UPDATE_ROLLBACK: &str = "update.rollback";
 const TASK_GET: &str = "task.get";
 const TASK_POLL: Duration = Duration::from_millis(500);
+const HELP: &str = "help";
 const EXIT_CANNOT_EXECUTE: u8 = 126;
 
 #[derive(Debug, Parser)]
@@ -437,12 +438,28 @@ impl Runtime {
         I: IntoIterator<Item = T>,
         T: Into<OsString> + Clone,
     {
-        let cli = match Cli::try_parse_from(args) {
-            Ok(cli) => cli,
+        let mut known = match self.known() {
+            Ok(known) => known,
             Err(error) => {
-                let _ = error.print();
-                return ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2));
+                eprintln!("error: {}", describe(&error));
+                return ExitCode::FAILURE;
             }
+        };
+        let wrong = |error: clap::Error| {
+            let _ = error.print();
+            ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2))
+        };
+        let matches = match known.try_get_matches_from_mut(args) {
+            Ok(matches) => matches,
+            Err(error) => return wrong(error),
+        };
+        let mut commands = self.commands.iter();
+        if let Some(code) = commands.find_map(|command| command.answer(&matches)) {
+            return code;
+        }
+        let cli = match Cli::from_arg_matches(&matches) {
+            Ok(cli) => cli,
+            Err(error) => return wrong(error.format(&mut known)),
         };
         match self.execute(cli) {
             Ok(code) => code,
@@ -451,6 +468,17 @@ impl Runtime {
                 ExitCode::FAILURE
             }
         }
+    }
+
+    fn known(&self) -> Result<clap::Command, Error> {
+        let mut known = Cli::command();
+        for command in &self.commands {
+            if command.name == HELP || known.find_subcommand(command.name).is_some() {
+                return Err(Error::TakenCommand(command.name));
+            }
+            known = known.subcommand(command.clap());
+        }
+        Ok(known)
     }
 
     fn execute(&self, cli: Cli) -> Result<ExitCode, Error> {
@@ -992,6 +1020,8 @@ async fn signals() {
 
 #[cfg(test)]
 mod tests {
+    use crate::command::Command as ProductCommand;
+
     use super::*;
 
     #[test]
@@ -1518,5 +1548,44 @@ mod tests {
         assert_eq!(code, ExitCode::from(2));
         let help = Runtime::new().run_from(["keel", "--version"]);
         assert_eq!(help, ExitCode::SUCCESS);
+    }
+
+    #[test]
+    fn a_command_of_a_product_gets_its_arguments_as_they_are() {
+        static ECHO: ProductCommand = ProductCommand {
+            name: "echo",
+            about: "Count the arguments",
+            run: |args| match args.iter().map(|arg| arg.to_str()).collect::<Vec<_>>()[..] {
+                [Some("setup"), Some("--check"), Some("--help")] => ExitCode::from(7),
+                _ => ExitCode::from(8),
+            },
+        };
+        let run = |args: &[&str]| Runtime::new().command(&ECHO).run_from(args.to_vec());
+        assert_eq!(
+            run(&["keel", "echo", "setup", "--check", "--help"]),
+            ExitCode::from(7)
+        );
+        assert_eq!(run(&["keel", "echo"]), ExitCode::from(8));
+        assert_eq!(run(&["keel", "nothing"]), ExitCode::from(2));
+    }
+
+    #[test]
+    fn a_command_of_a_product_with_a_name_that_is_taken_stops_every_call() {
+        const fn named(name: &'static str) -> ProductCommand {
+            ProductCommand {
+                name,
+                about: "Do nothing",
+                run: |_| ExitCode::SUCCESS,
+            }
+        }
+        static OWN: ProductCommand = named("own");
+        static SERVE: ProductCommand = named("serve");
+        static HELP: ProductCommand = named("help");
+        for taken in [&SERVE, &HELP, &OWN] {
+            let runtime = Runtime::new().command(&OWN).command(taken);
+            assert_eq!(runtime.run_from(["keel", "own"]), ExitCode::FAILURE);
+        }
+        let runtime = Runtime::new().command(&OWN);
+        assert_eq!(runtime.run_from(["keel", "own"]), ExitCode::SUCCESS);
     }
 }

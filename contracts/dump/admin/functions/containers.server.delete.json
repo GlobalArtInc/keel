@@ -1,0 +1,36 @@
+{
+  "keel": 1,
+  "name": "containers.server.delete",
+  "module": "containers_server",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "containers.server.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "ContainersServerDelete",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "ContainersServerDelete",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  }
+}

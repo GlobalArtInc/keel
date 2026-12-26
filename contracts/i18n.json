@@ -34,6 +34,29 @@
       }
     },
     {
+      "name": "keel-containers",
+      "distribution": "3aad439cd44a49fa8e19ae1ae08af82c6a38b617f5734d1087b9d2c973d69dde",
+      "directories": {
+        "products/containers/i18n": ["product.containers", "menu.containers"],
+        "products/containers/crates/containers-servers/i18n": ["containers.server"],
+        "products/containers/crates/containers-core/i18n": [
+          "containers.container",
+          "containers.denied",
+          "containers.failed",
+          "containers.image",
+          "containers.network",
+          "containers.refusal",
+          "containers.registry",
+          "containers.violation",
+          "containers.volume"
+        ],
+        "products/containers/crates/containers-stacks/i18n": [
+          "containers.compose",
+          "containers.stack"
+        ]
+      }
+    },
+    {
       "name": "keel-dns",
       "distribution": "468be6aa1d024e3499038306fd76f9ce5b8a03b4ecf547b7aafe80def0c8355d",
       "directories": {

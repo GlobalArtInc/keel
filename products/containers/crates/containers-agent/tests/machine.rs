@@ -1,0 +1,71 @@
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+
+use keel_containers_agent::{Machine, System};
+use keel_containers_engine::Kind;
+use keel_containers_rules::policy::Policy;
+use keel_containers_rules::ports::{Port, Protocol, Published, table};
+use serde_json::json;
+
+const HEAD: &str = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt\n";
+
+fn put(base: &Path, path: &str, text: &str) {
+    let path = base.join(path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, text).unwrap();
+    fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn the_machine_feeds_the_table_to_nft_and_reads_the_listeners_of_the_kernel() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path();
+    let nft = "#!/bin/sh\necho \"$*\" >>\"${0%/*}/asked\"\ncat >\"${0%/*}/given\"\n";
+    let failing = "#!/bin/sh\necho 'Error: syntax error' >&2\nexit 1\n";
+    let absent = "#!/bin/sh\necho 'Error: No such file or directory' >&2\nexit 1\n";
+    let ending = "#!/bin/sh\n[ \"$1\" = is-active ] && echo deactivating || echo running\nexit 1\n";
+    put(base, "usr/bin/systemctl", ending);
+    put(base, "whole/usr/bin/systemctl", "#!/bin/sh\necho active\n");
+    for (place, nft) in [("whole", nft), ("failing", failing), ("absent", absent)] {
+        put(base, &format!("{place}/usr/sbin/nft"), nft);
+    }
+    let policy = json!({
+        "site_address": "10.20.0.5", "panel_addresses": ["10.20.0.1"],
+        "site_users": { "from": 100_000, "to": 165_535 },
+    });
+    let policy = Policy::parse(&policy).unwrap();
+    let port = json!({ "server_port": 18080, "container_port": 80, "protocol": "tcp" });
+    let port: Port = serde_json::from_value(port).unwrap();
+    let ports: [Published; 1] = [port.published(&policy)];
+    let machine = |place: &str| Machine::new(policy.clone(), base.join(place));
+
+    let read = |name: &str| fs::read_to_string(base.join("whole/usr/sbin").join(name)).unwrap();
+    machine("whole").guard_ports(&ports).unwrap();
+    assert_eq!(read("given"), table(&ports, &policy));
+    assert!(machine("whole").has_guards().unwrap());
+    assert_eq!(read("asked"), "-f -\nlist table inet keel_containers\n");
+    let refused = machine("failing").guard_ports(&ports).unwrap_err();
+    assert!(refused.contains("syntax error"), "{refused}");
+    assert!(machine("failing").has_guards().is_err());
+    assert!(!machine("absent").has_guards().unwrap());
+    assert!(machine("nowhere").guard_ports(&ports).is_err());
+    assert!(machine("").is_going_down(Kind::Docker).unwrap());
+    assert!(!machine("").is_engine_on(Kind::Docker).unwrap());
+    assert!(machine("whole").is_engine_on(Kind::Docker).unwrap());
+    assert!(machine("nowhere").is_engine_on(Kind::Docker).is_err());
+
+    let line = |port: &str, state: &str| format!("   0: 0100007F:{port} 00000000:0000 {state} 0\n");
+    let six = "   0: 00000000000000000000000000000000:0050 0:0000 0A 0\n";
+    let tcp = [HEAD, &line("1F90", "0A"), &line("1F91", "01")].concat();
+    put(base, "proc/net/tcp", &tcp);
+    assert!(machine("").busy_ports().is_err());
+    put(base, "proc/net/udp", &[HEAD, &line("0035", "07")].concat());
+    put(base, "proc/net/tcp6", &[HEAD, six].concat());
+    let busy = machine("").busy_ports().unwrap().listening;
+    let busy: Vec<_> = busy.iter().map(|one| (one.port, one.protocol)).collect();
+    let (tcp, udp) = (Protocol::Tcp, Protocol::Udp);
+    assert_eq!(busy, [(8080, tcp), (80, tcp), (53, udp)]);
+    put(base, "proc/net/udp6", &[HEAD, "nonsense\n"].concat());
+    assert!(machine("").busy_ports().is_err());
+}

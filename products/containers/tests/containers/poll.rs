@@ -1,0 +1,286 @@
+use keel::prelude::*;
+use keel_testkit::{Harness, tokio};
+
+use crate::composed;
+use crate::support::{Agent, Answer, hex, id_of, listed, listing, own, polled, rows};
+
+const CONTAINERS: &str = "SELECT concat_ws('|', name, status, kind, image, coalesce(address, '-'), coalesce(project, '-'), coalesce(number::text, '-'), coalesce(memory_used::text, '-')) FROM containers_container ORDER BY name";
+const STATUSES: &str =
+    "SELECT concat_ws('|', name, status) FROM containers_container ORDER BY name";
+const IMAGES: &str = "SELECT concat_ws('|', repository, coalesce(tag, '-'), state) FROM containers_image ORDER BY engine_id";
+const VOLUMES: &str = "SELECT concat_ws('|', name, coalesce(size::text, '-'), used_by) FROM containers_volume ORDER BY name";
+const NETWORKS: &str = "SELECT concat_ws('|', name, driver) FROM containers_network";
+const SERVER: &str = "SELECT concat_ws('|', state, engine, engine_version, cores, disk_used, images_size, containers_total, containers_running) FROM containers_server";
+const STATE: &str = "SELECT state FROM containers_server";
+const EVENTS: &str = "SELECT type FROM keel_outbox WHERE type LIKE 'containers.%' ORDER BY type";
+
+async fn notes(harness: &Harness, function: &str) -> Vec<String> {
+    listed(harness, function).await["notes"]
+        .as_array()
+        .map(|notes| {
+            notes
+                .iter()
+                .map(|note| note.as_str().expect("a note").to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_poll_fills_the_lists_and_announces_only_what_changed() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+
+    polled(&harness).await;
+    assert_eq!(
+        rows(&harness, SERVER).await,
+        ["connected|docker|29.1.3|4|400|5000|4|3"]
+    );
+    assert_eq!(
+        rows(&harness, CONTAINERS).await,
+        [
+            "db|failed|own|nginx:1.29|-|-|2|-",
+            "gone|failed|own|nginx:1.29|-|-|3|-",
+            "proxy|running|foreign|nginx:1.29|-|-|-|-",
+            "root|violates|violator|nginx:1.29|-|-|-|-",
+            "web|running|own|nginx:1.29|0.0.0.0:8080|site|1|2097152",
+        ]
+    );
+    assert_eq!(
+        rows(&harness, IMAGES).await,
+        [
+            "nginx|1.29|used",
+            "nginx|-|kept",
+            "registry.example.com:5000/shop|3|unused"
+        ]
+    );
+    assert_eq!(
+        rows(&harness, VOLUMES).await,
+        ["data|2048|[]", "kept|-|[\"web\"]"]
+    );
+    assert_eq!(rows(&harness, NETWORKS).await, ["site|bridge"]);
+    assert_eq!(
+        rows(&harness, EVENTS).await,
+        [
+            "containers.container.polled",
+            "containers.image.polled",
+            "containers.network.polled",
+            "containers.server.polled",
+            "containers.volume.polled",
+        ]
+    );
+    assert!(
+        notes(&harness, "containers.container.list")
+            .await
+            .is_empty()
+    );
+
+    agent.answers(
+        "containers.samples",
+        Answer::Gives(json!({ hex('a'): {
+            "cpu_total": 9, "cpu_system": 20, "online_cpus": 2, "memory_usage": 9_000_001,
+            "memory_inactive_file": 0, "memory_limit": 0,
+        } })),
+    );
+    polled(&harness).await;
+    assert_eq!(rows(&harness, EVENTS).await.len(), 5);
+    assert_eq!(
+        rows(
+            &harness,
+            "SELECT memory_used::text FROM containers_container WHERE name = 'web'"
+        )
+        .await,
+        ["9000001"]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_problem_of_the_engine_is_told_beside_those_of_the_service_and_once() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    let no_room = json!({ "key": "containers.failed.no_room", "params": {}, "refusals": [] });
+    let rules = json!({ "key": "containers.failed.port_rules", "params": {} });
+    agent.answers(
+        "containers.engine.info",
+        Answer::Gives(json!({
+            "kind": "docker", "version": "29.1.3", "root_dir": "/var/lib/docker",
+            "shares_ids": true, "accepts_shared_ids": true, "problems": [no_room],
+        })),
+    );
+    agent.answers(
+        "containers.problems",
+        Answer::Gives(json!([
+            { "container": null, "failure": no_room },
+            { "container": null, "failure": rules },
+        ])),
+    );
+    polled(&harness).await;
+    let servers = listed(&harness, "containers.server.list").await;
+    assert_eq!(
+        servers["data"][0]["problem"],
+        json!(
+            "There is too little free space on the disk of the server; The ports of the container could not be guarded, so it was not started"
+        )
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_vanished_container_is_forgotten_and_what_was_not_read_stays() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    polled(&harness).await;
+    let images = rows(&harness, IMAGES).await;
+
+    agent.answers(
+        "containers.list",
+        Answer::Gives(listing(vec![own("web", 'a', true, 1)], Vec::new())),
+    );
+    agent.answers(
+        "containers.image.list",
+        Answer::Refuses("containers.failed.engine_broken", json!({})),
+    );
+    polled(&harness).await;
+    assert_eq!(rows(&harness, STATUSES).await, ["web|running"]);
+    assert_eq!(rows(&harness, IMAGES).await, images);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_own_container_keeps_its_row_while_the_engine_calls_it_otherwise() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    let called = |name: &str| {
+        let mut one = own("web", 'a', true, 1);
+        one["name"] = json!(name);
+        Answer::Gives(listing(vec![one], Vec::new()))
+    };
+    agent.answers("containers.list", called("web-01a"));
+    polled(&harness).await;
+    let before = id_of(&harness, "container", "web").await;
+    agent.answers("containers.list", called("web-previous-01b"));
+    polled(&harness).await;
+    assert_eq!(rows(&harness, STATUSES).await, ["web|running"]);
+    assert_eq!(id_of(&harness, "container", "web").await, before);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_problem_of_the_service_is_told_in_the_row_of_its_container_or_server() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    agent.answers(
+        "containers.problems",
+        Answer::Gives(json!([
+            { "container": 2, "failure": { "key": "containers.failed.falls", "params": { "code": "1" } } },
+            { "container": null, "failure": { "key": "containers.failed.port_rules", "params": {} } },
+        ])),
+    );
+    polled(&harness).await;
+
+    let page = listed(&harness, "containers.container.list").await;
+    let mut told: Vec<(&str, &str)> = page["data"]
+        .as_array()
+        .expect("the rows")
+        .iter()
+        .filter_map(|row| Some((row["name"].as_str()?, row["note"].as_str()?)))
+        .collect();
+    told.sort_unstable();
+    assert_eq!(
+        told,
+        [
+            (
+                "db",
+                "The container stops by itself again and again, the last time with the code 1"
+            ),
+            ("proxy", "Not created by Keel"),
+        ]
+    );
+    let reason = "The ports of the container could not be guarded, so it was not started";
+    let servers = listed(&harness, "containers.server.list").await;
+    assert_eq!(servers["data"][0]["problem"], json!(reason));
+    assert_eq!(
+        notes(&harness, "containers.container.list").await,
+        [format!("This server: {reason}")]
+    );
+
+    agent.answers("containers.problems", Answer::Gives(json!([])));
+    polled(&harness).await;
+    let servers = listed(&harness, "containers.server.list").await;
+    assert_eq!(servers["data"][0]["problem"], Value::Null);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_silent_agent_changes_the_state_only_the_second_time_and_keeps_the_rows() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    polled(&harness).await;
+    let before = rows(&harness, STATUSES).await;
+
+    agent.answers("containers.engine.info", Answer::Silent);
+    polled(&harness).await;
+    assert_eq!(rows(&harness, STATE).await, ["connected"]);
+    assert_eq!(rows(&harness, STATUSES).await, before);
+    assert_eq!(rows(&harness, EVENTS).await.len(), 5);
+
+    polled(&harness).await;
+    assert_eq!(rows(&harness, STATE).await, ["silent"]);
+    assert_eq!(
+        rows(&harness, STATUSES).await,
+        [
+            "db|unknown",
+            "gone|unknown",
+            "proxy|unknown",
+            "root|unknown",
+            "web|unknown"
+        ]
+    );
+    assert_eq!(rows(&harness, EVENTS).await.len(), 7);
+    assert_eq!(
+        notes(&harness, "containers.container.list").await,
+        ["This server has not answered since 03:04. What is shown may be out of date."]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_server_without_a_policy_or_an_engine_says_what_to_run_at_once() {
+    let agent = Agent::start();
+    let harness = agent.boot().await;
+    for (answer, state, note) in [
+        (
+            Answer::Fails("host.error.policy"),
+            "no_policy",
+            "Containers are not set up on This server. Run on it as root: keel containers setup",
+        ),
+        (
+            Answer::Refuses("containers.failed.no_engine", json!({})),
+            "no_engine",
+            "There is no container engine on This server. Run on it as root: keel containers setup",
+        ),
+        (
+            Answer::Refuses(
+                "containers.failed.other_engine",
+                json!({ "expected": "Podman", "found": "Docker" }),
+            ),
+            "error",
+            "This server: The policy expects Podman, and the server runs Docker",
+        ),
+    ] {
+        agent.answers("containers.engine.info", answer);
+        polled(&harness).await;
+        assert_eq!(rows(&harness, STATE).await, [state]);
+        assert_eq!(notes(&harness, "containers.server.list").await, [note]);
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_operations_reach_the_agent_which_refuses_them_without_a_section_of_its_policy() {
+    let harness = composed().agent("policy: {}\n").boot().await;
+    polled(&harness).await;
+    assert_eq!(rows(&harness, STATE).await, ["no_policy"]);
+    harness.finish().await;
+}

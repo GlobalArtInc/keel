@@ -1,0 +1,278 @@
+mod creation;
+mod fake;
+mod keeper;
+mod operations;
+mod podman;
+mod steps;
+
+use std::fs::{self, Permissions};
+use std::net::IpAddr;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use fake::{DIGESTS, Fake, REMAP, REPOSITORY};
+use keel_containers_agent::{BusyPorts, Create, Paths, Refused, Server, System};
+use keel_containers_engine::Kind;
+use keel_containers_rules::names::{ContainerId, OperationId};
+use keel_containers_rules::policy::{Policy, Span};
+use keel_containers_rules::ports::{Published, Taken};
+use nix::unistd::geteuid;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+const SECRET: &str = "hunter2-correct-horse";
+const STACKS: &str = "/srv/containers";
+
+#[derive(Clone, Default)]
+struct Ports {
+    busy: Arc<Mutex<Vec<Taken>>>,
+    guarded: Arc<Mutex<Vec<Published>>>,
+    is_broken: Arc<AtomicBool>,
+    is_ending: Arc<AtomicBool>,
+    is_off: Arc<AtomicBool>,
+    restarted: Arc<Mutex<Vec<Kind>>>,
+}
+
+impl System for Ports {
+    fn addresses_of(&self, _: &str) -> Result<Vec<IpAddr>, String> {
+        Ok(vec![IpAddr::from([192, 0, 2, 10])])
+    }
+
+    fn busy_ports(&self) -> Result<BusyPorts, String> {
+        Ok(BusyPorts {
+            service: Vec::new(),
+            listening: self.busy.lock().unwrap().clone(),
+        })
+    }
+
+    fn guard_ports(&self, published: &[Published]) -> Result<(), String> {
+        if self.is_broken.load(Ordering::SeqCst) {
+            return Err("nft is not run".to_owned());
+        }
+        *self.guarded.lock().unwrap() = published.to_vec();
+        Ok(())
+    }
+
+    fn restart_engine(&self, engine: Kind) -> Result<(), String> {
+        self.restarted.lock().unwrap().push(engine);
+        Ok(())
+    }
+
+    fn has_guards(&self) -> Result<bool, String> {
+        Ok(!self.guarded.lock().unwrap().is_empty())
+    }
+
+    fn is_engine_on(&self, _: Kind) -> Result<bool, String> {
+        Ok(!self.is_off.load(Ordering::SeqCst))
+    }
+
+    fn is_going_down(&self, _: Kind) -> Result<bool, String> {
+        Ok(self.is_ending.load(Ordering::SeqCst))
+    }
+}
+
+struct Room {
+    temporary: tempfile::TempDir,
+    fake: Fake,
+    ports: Ports,
+}
+
+impl Room {
+    fn new() -> Self {
+        let temporary = tempfile::tempdir().unwrap();
+        let top = temporary.path().canonicalize().unwrap();
+        let room = Self {
+            fake: Fake::serve(&top.join("engine.sock")),
+            ports: Ports::default(),
+            temporary,
+        };
+        room.fake.world().base = room.base();
+        room.make(STACKS, 0o700);
+        room.make("/etc", 0o755);
+        room.make(&format!("/var/lib/docker/{REMAP}.{REMAP}"), 0o700);
+        let lent = format!("dockremap:{REMAP}:65536\n");
+        for (file, text) in [
+            ("passwd", "root:x:0:0::/:/bin/sh\n"),
+            ("group", "root:x:0:\n"),
+            ("subuid", lent.as_str()),
+            ("subgid", lent.as_str()),
+        ] {
+            fs::write(room.base().join("etc").join(file), text).unwrap();
+        }
+        room
+    }
+
+    fn furnish(&self) {
+        let mut world = self.fake.world();
+        world.put_volume("content");
+        world.networks.insert("shop".to_owned(), "a".repeat(64));
+    }
+
+    fn top(&self) -> PathBuf {
+        self.temporary.path().canonicalize().unwrap()
+    }
+
+    fn base(&self) -> PathBuf {
+        self.top().join("base")
+    }
+
+    fn state(&self) -> PathBuf {
+        self.base().join("var/lib/keel-containers")
+    }
+
+    fn make(&self, path: &str, mode: u32) {
+        let mut whole = self.top();
+        for part in ["base"].into_iter().chain(path.split('/')) {
+            whole.push(part);
+            if !whole.exists() {
+                fs::create_dir(&whole).unwrap();
+                fs::set_permissions(&whole, Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        fs::set_permissions(whole, Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn server(&self) -> Server {
+        let engine = match self.fake.world().is_podman {
+            true => "podman",
+            false => "docker",
+        };
+        self.server_with(json!({ "engine": engine }))
+    }
+
+    fn server_with(&self, mut policy: Value) -> Server {
+        policy["site_users"] = json!({ "from": REMAP, "to": REMAP + 65_535 });
+        self.server_on(policy, Span::new(REMAP, REMAP + 65_535))
+    }
+
+    fn server_on(&self, policy: Value, uid_range: Option<Span>) -> Server {
+        let paths = Paths {
+            state: self.state(),
+            base: self.base(),
+            docker: self.top().join("engine.sock"),
+            podman: self.top().join("engine.sock"),
+            owner: geteuid().as_raw(),
+        };
+        let policy = Policy::parse(&policy).unwrap();
+        Server::open(policy, uid_range, paths, Box::new(self.ports.clone())).unwrap()
+    }
+
+    fn kept(&self) -> String {
+        let mut kept = String::new();
+        read_every_file(&self.state(), &mut kept);
+        kept
+    }
+}
+
+fn read_every_file(directory: &Path, kept: &mut String) {
+    for entry in fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            read_every_file(&path, kept);
+        } else {
+            kept.push_str(&String::from_utf8_lossy(&fs::read(path).unwrap()));
+        }
+    }
+}
+
+fn op(number: usize) -> OperationId {
+    OperationId::new(format!("01JFZ3QK5V8N2M4R6T7W9XY{number:03}")).unwrap()
+}
+
+fn asked<T: DeserializeOwned>(request: Value) -> T {
+    serde_json::from_value(request).unwrap()
+}
+
+fn key<T>(answer: Result<T, Refused>) -> String {
+    match answer {
+        Ok(_) => "yes".to_owned(),
+        Err(refused) => refused.key().trim_start_matches("containers.").to_owned(),
+    }
+}
+
+fn plain(name: &str) -> Value {
+    json!({
+        "name": name,
+        "image": { "reference": format!("{REPOSITORY}:6"), "digest": DIGESTS[0] },
+        "restart": "always",
+    })
+}
+
+fn spec() -> Value {
+    let mut spec = plain("magazine");
+    for (field, value) in [
+        (
+            "variables",
+            json!([
+                { "name": "NODE_ENV", "value": "production" },
+                { "name": "PASSWORD", "value": SECRET, "secret": true },
+            ]),
+        ),
+        (
+            "volumes",
+            json!([{ "name": "content", "target": "/var/lib/content" }]),
+        ),
+        ("networks", json!([{ "name": "shop", "aliases": ["blog"] }])),
+        (
+            "ports",
+            json!([{ "server_port": 18080, "container_port": 80, "protocol": "tcp" }]),
+        ),
+    ] {
+        spec[field] = value;
+    }
+    spec
+}
+
+fn create(number: usize) -> Create {
+    asked(json!({ "op": op(number), "stack": "shop", "spec": spec(), "start": true }))
+}
+
+fn shop() -> Room {
+    let room = Room::new();
+    room.furnish();
+    room
+}
+
+fn shop_on_podman() -> Room {
+    let room = Room::new();
+    room.make(podman::STORAGE, 0o700);
+    room.fake.world().is_podman = true;
+    room.furnish();
+    room
+}
+
+fn own(room: &Room) -> ContainerId {
+    room.server().create(&create(1)).unwrap().id.unwrap()
+}
+
+fn id(text: &str) -> ContainerId {
+    ContainerId::new(text).unwrap()
+}
+
+fn alone(inspect: &mut Value) {
+    inspect["HostConfig"]["NetworkMode"] = json!("none");
+    inspect["NetworkSettings"]["Networks"] = json!({ "none": { "NetworkID": "" } });
+}
+
+fn hold_the_socket(inspect: &mut Value) {
+    alone(inspect);
+    let socket = json!({
+        "Type": "bind", "Source": "/run/docker.sock", "Target": "/run/docker.sock",
+    });
+    inspect["Mounts"] = json!([fake::mounted(&socket)]);
+}
+
+fn hold_the_socket_and_the_volume(inspect: &mut Value) {
+    hold_the_socket(inspect);
+    let volume = json!({ "Type": "volume", "Source": "content", "Target": "/x" });
+    let mounts = inspect["Mounts"].as_array_mut().unwrap();
+    mounts.push(fake::mounted(&volume));
+}
+
+#[test]
+fn a_server_serves_many_calls_at_once() {
+    fn is_shared<T: Send + Sync>() {}
+    is_shared::<Server>();
+}

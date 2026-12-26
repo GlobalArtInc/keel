@@ -1,0 +1,140 @@
+{
+  "keel": 1,
+  "name": "containers.stack.get",
+  "module": "containers_stack",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "containers.stack.read"
+  },
+  "key": "id",
+  "params": {
+    "title": "ContainersStackPick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "ContainersStack",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "server": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      },
+      "error": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "revision": {
+        "type": "integer",
+        "format": "int64"
+      },
+      "applied": {
+        "type": "boolean"
+      },
+      "file": {
+        "type": "string"
+      },
+      "variables": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersStackVariable"
+        }
+      },
+      "files": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersStackFile"
+        }
+      }
+    },
+    "required": [
+      "id",
+      "server",
+      "name",
+      "state",
+      "revision",
+      "applied",
+      "file",
+      "variables",
+      "files"
+    ],
+    "$defs": {
+      "ContainersStackVariable": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "set": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "secret",
+          "set"
+        ]
+      },
+      "ContainersStackFile": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "set": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "size",
+          "secret",
+          "set"
+        ]
+      }
+    }
+  }
+}

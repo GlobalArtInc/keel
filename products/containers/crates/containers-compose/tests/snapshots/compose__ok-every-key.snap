@@ -1,0 +1,633 @@
+---
+source: products/containers/crates/containers-compose/tests/compose.rs
+expression: stack
+---
+{
+  "name": "every-key",
+  "name_at": {
+    "line": 1,
+    "column": 7
+  },
+  "services": [
+    {
+      "name": "one",
+      "container": "one",
+      "line": 5,
+      "lines": {
+        "cap_add": 31,
+        "cap_drop": 32,
+        "command": 11,
+        "configs": 79,
+        "container_name": 8,
+        "cpus": 20,
+        "deploy": 23,
+        "entrypoint": 10,
+        "env_file": 51,
+        "environment": 44,
+        "expose": 65,
+        "healthcheck": 90,
+        "hostname": 14,
+        "image": 7,
+        "init": 15,
+        "labels": 41,
+        "mem_limit": 21,
+        "networks": 86,
+        "pids_limit": 22,
+        "platform": 9,
+        "ports": 56,
+        "read_only": 16,
+        "restart": 30,
+        "scale": 17,
+        "secrets": 83,
+        "security_opt": 34,
+        "shm_size": 19,
+        "stop_grace_period": 18,
+        "tmpfs": 76,
+        "ulimits": 36,
+        "user": 12,
+        "volumes": 66,
+        "working_dir": 13
+      },
+      "image": {
+        "given": "ghcr.io/example/one@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "registry": "ghcr.io",
+        "repository": "example/one",
+        "tag": null,
+        "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      },
+      "command": [
+        {
+          "value": "serve",
+          "secret": false
+        }
+      ],
+      "entrypoint": [
+        {
+          "value": "/bin/sh",
+          "secret": false
+        },
+        {
+          "value": "-c",
+          "secret": false
+        },
+        {
+          "value": "exec \"$0\" \"$@\"",
+          "secret": false
+        },
+        {
+          "value": "run",
+          "secret": false
+        }
+      ],
+      "variables": [
+        {
+          "name": "QUOTED",
+          "value": {
+            "value": "1.10",
+            "secret": false
+          },
+          "file": null,
+          "line": 45
+        },
+        {
+          "name": "NUMBER",
+          "value": {
+            "value": "15",
+            "secret": false
+          },
+          "file": null,
+          "line": 46
+        },
+        {
+          "name": "EMPTY",
+          "value": {
+            "value": "",
+            "secret": false
+          },
+          "file": null,
+          "line": 47
+        },
+        {
+          "name": "PUBLIC_URL",
+          "value": {
+            "value": "https://shop.example.com",
+            "secret": false
+          },
+          "file": null,
+          "line": 48
+        },
+        {
+          "name": "PROJECT",
+          "value": {
+            "value": "every-key costs 5$",
+            "secret": false
+          },
+          "file": null,
+          "line": 49
+        },
+        {
+          "name": "MOTTO",
+          "value": {
+            "value": "a nested default",
+            "secret": false
+          },
+          "file": null,
+          "line": 50
+        },
+        {
+          "name": "MODE",
+          "value": {
+            "value": "fast",
+            "secret": false
+          },
+          "file": "app.env",
+          "line": 52
+        }
+      ],
+      "env_files": [
+        {
+          "name": "app.env",
+          "missing": false,
+          "line": 52
+        },
+        {
+          "name": "local.env",
+          "missing": true,
+          "line": 54
+        }
+      ],
+      "ports": [
+        {
+          "address": null,
+          "published": null,
+          "target": 9000,
+          "protocol": "tcp",
+          "line": 57
+        },
+        {
+          "address": "::1",
+          "published": 9001,
+          "target": 9001,
+          "protocol": "udp",
+          "line": 58
+        },
+        {
+          "address": "::1",
+          "published": 9002,
+          "target": 9002,
+          "protocol": "tcp",
+          "line": 59
+        },
+        {
+          "address": null,
+          "published": 9100,
+          "target": 9200,
+          "protocol": "tcp",
+          "line": 60
+        },
+        {
+          "address": null,
+          "published": 9101,
+          "target": 9201,
+          "protocol": "tcp",
+          "line": 60
+        },
+        {
+          "address": null,
+          "published": 9102,
+          "target": 9202,
+          "protocol": "tcp",
+          "line": 60
+        },
+        {
+          "address": "127.0.0.1",
+          "published": 9443,
+          "target": 443,
+          "protocol": "tcp",
+          "line": 61
+        }
+      ],
+      "expose": [
+        {
+          "port": 7000,
+          "protocol": "tcp"
+        },
+        {
+          "port": 7001,
+          "protocol": "udp"
+        },
+        {
+          "port": 7002,
+          "protocol": "udp"
+        }
+      ],
+      "mounts": [
+        {
+          "source": {
+            "volume": {
+              "key": "data",
+              "name": "every-key_data"
+            }
+          },
+          "target": "/data",
+          "read_only": false,
+          "line": 67
+        },
+        {
+          "source": {
+            "file": {
+              "name": "nginx.conf",
+              "secret": false,
+              "sha256": {
+                "value": "e3b0c442",
+                "secret": false
+              }
+            }
+          },
+          "target": "/etc/nginx/nginx.conf",
+          "read_only": true,
+          "line": 69
+        },
+        {
+          "source": {
+            "file": {
+              "name": ".env",
+              "secret": true,
+              "sha256": {
+                "value": null,
+                "secret": true
+              }
+            }
+          },
+          "target": "/app/.env",
+          "read_only": true,
+          "line": 72
+        },
+        {
+          "source": {
+            "content": {
+              "section": "configs",
+              "key": "motd"
+            }
+          },
+          "target": "/motd",
+          "read_only": true,
+          "line": 80
+        },
+        {
+          "source": {
+            "file": {
+              "name": "site.conf",
+              "secret": false,
+              "sha256": {
+                "value": "e3b0c442",
+                "secret": false
+              }
+            }
+          },
+          "target": "/etc/site.conf",
+          "read_only": true,
+          "line": 82
+        },
+        {
+          "source": {
+            "file": {
+              "name": "token",
+              "secret": true,
+              "sha256": {
+                "value": null,
+                "secret": true
+              }
+            }
+          },
+          "target": "/run/secrets/api_token",
+          "read_only": true,
+          "line": 85
+        }
+      ],
+      "tmpfs": [
+        {
+          "target": "/cache",
+          "size": 16777216,
+          "line": 73
+        },
+        {
+          "target": "/run",
+          "size": null,
+          "line": 77
+        },
+        {
+          "target": "/tmp",
+          "size": 33554432,
+          "line": 78
+        }
+      ],
+      "network_mode": null,
+      "networks": [
+        {
+          "network": "default",
+          "name": "every-key_default",
+          "aliases": [
+            "one"
+          ]
+        },
+        {
+          "network": "back",
+          "name": "shared-back",
+          "aliases": [
+            "one",
+            "first",
+            "main"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "restart": "on-failure",
+      "health": {
+        "test": [
+          {
+            "value": "NONE",
+            "secret": false
+          }
+        ],
+        "interval": null,
+        "timeout": null,
+        "start_period": null,
+        "start_interval": null,
+        "retries": null
+      },
+      "memory": 1610612736,
+      "cpu_millis": 500,
+      "processes": 200,
+      "shm_size": 67108864,
+      "user": "1000:1000",
+      "working_dir": "/app",
+      "hostname": "one.example.com",
+      "platform": "linux/arm64/v8",
+      "init": true,
+      "read_only": true,
+      "stop_grace_period": 90,
+      "labels": [
+        {
+          "name": "com.example.role",
+          "value": {
+            "value": "main",
+            "secret": false
+          },
+          "line": 42
+        },
+        {
+          "name": "com.example.empty",
+          "value": {
+            "value": "",
+            "secret": false
+          },
+          "line": 43
+        }
+      ],
+      "capabilities": [
+        "NET_RAW",
+        "SETFCAP"
+      ],
+      "cap_drop": [
+        "CHOWN",
+        "DAC_OVERRIDE",
+        "FOWNER",
+        "FSETID",
+        "KILL",
+        "NET_BIND_SERVICE",
+        "SETGID",
+        "SETPCAP",
+        "SETUID",
+        "SYS_CHROOT"
+      ],
+      "no_new_privileges": true,
+      "ulimits": [
+        {
+          "name": "nproc",
+          "soft": 512,
+          "hard": 512
+        },
+        {
+          "name": "nofile",
+          "soft": 1024,
+          "hard": 4096
+        }
+      ]
+    },
+    {
+      "name": "two",
+      "container": "every-key-two",
+      "line": 92,
+      "lines": {
+        "command": 95,
+        "depends_on": 101,
+        "healthcheck": 98,
+        "image": 93,
+        "labels": 97,
+        "network_mode": 94,
+        "tmpfs": 96
+      },
+      "image": {
+        "given": "localhost:5000/two",
+        "registry": "localhost:5000",
+        "repository": "two",
+        "tag": "latest",
+        "digest": null
+      },
+      "command": null,
+      "entrypoint": null,
+      "variables": [],
+      "env_files": [],
+      "ports": [],
+      "expose": [],
+      "mounts": [],
+      "tmpfs": [
+        {
+          "target": "/run",
+          "size": null,
+          "line": 96
+        }
+      ],
+      "network_mode": "none",
+      "networks": [],
+      "depends_on": [
+        {
+          "service": "one",
+          "condition": "service_completed_successfully",
+          "line": 102
+        }
+      ],
+      "restart": "no",
+      "health": {
+        "test": [
+          {
+            "value": "CMD-SHELL",
+            "secret": false
+          },
+          {
+            "value": "true",
+            "secret": false
+          }
+        ],
+        "interval": null,
+        "timeout": null,
+        "start_period": null,
+        "start_interval": 5,
+        "retries": null
+      },
+      "memory": null,
+      "cpu_millis": null,
+      "processes": null,
+      "shm_size": null,
+      "user": null,
+      "working_dir": null,
+      "hostname": null,
+      "platform": null,
+      "init": false,
+      "read_only": false,
+      "stop_grace_period": null,
+      "labels": [
+        {
+          "name": "com.example.role",
+          "value": {
+            "value": "second",
+            "secret": false
+          },
+          "line": 97
+        },
+        {
+          "name": "bare",
+          "value": {
+            "value": "",
+            "secret": false
+          },
+          "line": 97
+        }
+      ],
+      "capabilities": [],
+      "cap_drop": [],
+      "no_new_privileges": false,
+      "ulimits": []
+    },
+    {
+      "name": "three",
+      "container": "every-key-three",
+      "line": 106,
+      "lines": {
+        "command": 108,
+        "depends_on": 112,
+        "image": 107,
+        "network_mode": 111
+      },
+      "image": {
+        "given": "docker.io/library/three:3",
+        "registry": "docker.io",
+        "repository": "library/three",
+        "tag": "3",
+        "digest": null
+      },
+      "command": [
+        {
+          "value": "serve",
+          "secret": false
+        },
+        {
+          "value": "--listen",
+          "secret": false
+        },
+        {
+          "value": "0.0.0.0",
+          "secret": false
+        },
+        {
+          "value": "--url",
+          "secret": false
+        },
+        {
+          "value": "https://shop.example.com",
+          "secret": false
+        }
+      ],
+      "entrypoint": null,
+      "variables": [],
+      "env_files": [],
+      "ports": [],
+      "expose": [],
+      "mounts": [],
+      "tmpfs": [],
+      "network_mode": "bridge",
+      "networks": [],
+      "depends_on": [
+        {
+          "service": "two",
+          "condition": "service_started",
+          "line": 112
+        }
+      ],
+      "restart": "no",
+      "health": null,
+      "memory": null,
+      "cpu_millis": null,
+      "processes": null,
+      "shm_size": null,
+      "user": null,
+      "working_dir": null,
+      "hostname": null,
+      "platform": null,
+      "init": false,
+      "read_only": false,
+      "stop_grace_period": null,
+      "labels": [],
+      "capabilities": [],
+      "cap_drop": [],
+      "no_new_privileges": false,
+      "ulimits": []
+    }
+  ],
+  "order": [
+    "one",
+    "two",
+    "three"
+  ],
+  "volumes": [
+    {
+      "key": "data",
+      "name": "every-key_data",
+      "external": false,
+      "line": 114
+    }
+  ],
+  "networks": [
+    {
+      "key": "back",
+      "name": "shared-back",
+      "external": false,
+      "line": 117
+    },
+    {
+      "key": "default",
+      "name": "every-key_default",
+      "external": false,
+      "line": 4
+    }
+  ],
+  "contents": [
+    {
+      "section": "configs",
+      "key": "motd",
+      "value": {
+        "value": "Welcome to https://shop.example.com\n",
+        "secret": false
+      },
+      "line": 121
+    }
+  ],
+  "notes": [
+    {
+      "key": "containers.compose.restart_attempts_ignored",
+      "line": 30,
+      "column": 14
+    }
+  ]
+}

@@ -10,6 +10,11 @@ UNIT_DIR=/etc/systemd/system
 UNITS=(keel.service keel-privileged.service keel-update.path keel-update.service)
 UNIT_DROP_IN_DIR=$UNIT_DIR/keel.service.d
 UNIT_DROP_INS=(keel-panel.conf)
+CONTAINER_UNITS=(keel-containers.service keel-podman.service keel-containers.slice)
+CONTAINER_SLICE=keel-containers.slice
+CONTAINER_CGROUP=/sys/fs/cgroup/keel.slice/keel-containers.slice
+CONTAINER_TABLE=keel_containers
+CONTAINER_LIB=/var/lib/keel-containers
 SOCKETS=("$RUN/agent.sock" "$RUN/core.sock")
 LINK=/usr/local/bin/keel
 PG_SOCKET_DIR=/run/postgresql
@@ -18,6 +23,7 @@ purge=0
 keep_backups=0
 yes=0
 step="parsing the arguments"
+container_leftovers=()
 
 usage() {
   cat <<EOF
@@ -30,6 +36,12 @@ $RUN/agent.sock and $RUN/core.sock they left behind, $LINK and $OPT.
 The configuration in $ETC (config.yaml and the host agent policy agent.yaml),
 the data in $LIB, the records of the software jobs in $SOFTWARE,
 the unix user keel and the Postgres database keel stay in place.
+
+On a server prepared by keel containers setup it also stops the containers keel
+runs and removes ${CONTAINER_UNITS[*]}
+and, last, the nftables table $CONTAINER_TABLE. The containers, their images and
+volumes, $CONTAINER_LIB and the container engine stay with and
+without --purge; the commands that remove them are printed at the end.
 
 With --purge: also removes $ETC, $LIB, $SOFTWARE, $RUN,
 the unix user and group keel, and drops the database keel and the role keel
@@ -82,6 +94,24 @@ parse_args() {
   done
 }
 
+has_systemd() {
+  [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1
+}
+
+has_table() {
+  command -v nft >/dev/null 2>&1 && nft list table inet "$CONTAINER_TABLE" >/dev/null 2>&1
+}
+
+has_containers_setup() {
+  local unit
+  for unit in keel-podman.service keel-containers.service; do
+    if has_systemd && systemctl is-enabled --quiet "$unit" 2>/dev/null; then
+      return 0
+    fi
+  done
+  [ -f "$UNIT_DIR/$CONTAINER_SLICE" ] || has_table
+}
+
 confirm() {
   say ""
   if [ "$purge" -eq 1 ]; then
@@ -97,6 +127,9 @@ confirm() {
     say "This removes the keel units and binary from $(hostname):"
     say "  ${UNITS[*]}, $LINK, $OPT."
     say "  $ETC, $LIB, $SOFTWARE, the unix user keel and the database keel stay in place."
+  fi
+  if has_containers_setup; then
+    say "  The containers keel runs are stopped; they, their images and volumes stay."
   fi
   say ""
   if [ "$yes" -eq 1 ]; then
@@ -153,6 +186,129 @@ remove_service() {
       say "removed $socket"
     fi
   done
+}
+
+engine_answers() {
+  case $1 in
+    docker) command -v docker >/dev/null 2>&1 && has_systemd && systemctl is-active --quiet docker.service ;;
+    podman) command -v podman >/dev/null 2>&1 ;;
+  esac
+}
+
+containers_of() {
+  local engine=$1 ids id parent
+  shift
+  ids=$("$engine" ps --quiet --no-trunc "$@") || return 1
+  for id in $ids; do
+    parent=$("$engine" inspect --type container --format '{{.HostConfig.CgroupParent}}' "$id") || return 1
+    if [ "$parent" = "$CONTAINER_SLICE" ]; then
+      printf '%s\n' "$id"
+    fi
+  done
+}
+
+note_leftovers() {
+  local engine=$1 format found line
+  shift
+  format='container rm {{.Name}}{{println}}image rm {{.Image}}{{println}}{{range .Mounts}}{{if eq .Type "volume"}}volume rm {{.Name}}{{println}}{{end}}{{end}}'
+  if ! found=$("$engine" inspect --type container --format "$format" "$@"); then
+    container_leftovers+=("$engine ps --all")
+    return
+  fi
+  while read -r line; do
+    container_leftovers+=("$engine $line")
+  done < <(sed -E 's|^container rm /|container rm |; /^$/d' <<<"$found" | sort -u)
+}
+
+stop_containers_of() {
+  local engine=$1 listed
+  local -a ids=()
+  if ! engine_answers "$engine"; then
+    return
+  fi
+  if ! listed=$(containers_of "$engine" --all); then
+    say "$engine does not list its containers"
+    return
+  fi
+  if [ -z "$listed" ]; then
+    return
+  fi
+  mapfile -t ids <<<"$listed"
+  note_leftovers "$engine" "${ids[@]}"
+  say "stopping ${#ids[@]} containers of keel in $engine"
+  "$engine" stop "${ids[@]}" >/dev/null || say "$engine did not stop every container"
+}
+
+containers_still_run() {
+  local engine listed
+  if [ -e "$CONTAINER_CGROUP/cgroup.events" ] && ! grep -qx 'populated 0' "$CONTAINER_CGROUP/cgroup.events"; then
+    return 0
+  fi
+  for engine in docker podman; do
+    if engine_answers "$engine"; then
+      if ! listed=$(containers_of "$engine") || [ -n "$listed" ]; then
+        return 0
+      fi
+    fi
+  done
+  return 1
+}
+
+stop_unit() {
+  if has_systemd; then
+    systemctl stop "$1" 2>/dev/null || true
+    systemctl disable "$1" 2>/dev/null || true
+  fi
+}
+
+remove_container_units() {
+  local unit
+  for unit in "${CONTAINER_UNITS[@]}"; do
+    if [ -f "$UNIT_DIR/$unit" ]; then
+      rm -f "$UNIT_DIR/$unit"
+      say "removed $UNIT_DIR/$unit"
+    fi
+  done
+  if has_systemd; then
+    systemctl daemon-reload || true
+  fi
+}
+
+remove_containers_setup() {
+  local engine
+  begin "stopping the containers of keel"
+  stop_unit keel-containers.service
+  for engine in docker podman; do
+    stop_containers_of "$engine"
+  done
+  stop_unit keel-podman.service
+  stop_unit "$CONTAINER_SLICE"
+  remove_container_units
+  if ! has_table; then
+    return
+  fi
+  if containers_still_run; then
+    say "a container of keel may still run, so the nftables table $CONTAINER_TABLE, which closes its ports, stays"
+    container_leftovers+=("nft delete table inet $CONTAINER_TABLE")
+  elif nft delete table inet "$CONTAINER_TABLE"; then
+    say "removed the nftables table $CONTAINER_TABLE"
+  else
+    say "the nftables table $CONTAINER_TABLE is not removed"
+    container_leftovers+=("nft delete table inet $CONTAINER_TABLE")
+  fi
+}
+
+report_containers() {
+  say ""
+  say "The containers of keel, their images and volumes are kept, and so are"
+  say "$CONTAINER_LIB, which holds their settings and secrets, and the directories of the"
+  say "stacks, /srv/containers unless agent.yaml names another place."
+  say "A container whose engine did not answer is not listed. What removes them:"
+  local line
+  for line in "${container_leftovers[@]}"; do
+    say "  $line"
+  done
+  say "  rm -rf $CONTAINER_LIB"
 }
 
 remove_binary() {
@@ -267,7 +423,16 @@ main() {
     fail "run as root"
   fi
   confirm
+  local had_containers=0
+  if has_containers_setup; then
+    had_containers=1
+  fi
   remove_service
+  if [ "$had_containers" -eq 1 ]; then
+    remove_containers_setup
+  else
+    remove_container_units
+  fi
   remove_binary
   if [ "$purge" -eq 1 ]; then
     drop_database
@@ -275,6 +440,9 @@ main() {
     remove_user
   fi
   report
+  if [ "$had_containers" -eq 1 ]; then
+    report_containers
+  fi
 }
 
 pg_port=5432

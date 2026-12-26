@@ -39,6 +39,8 @@ pub enum Error {
     UnknownProduct { id: String, known: Vec<String> },
     #[error("the service is running on {socket}; stop it before changing the enabled products")]
     ServiceRunning { socket: PathBuf },
+    #[error("the command {0} of a product has the name of another command of this binary")]
+    TakenCommand(&'static str),
     #[error("the runtime could not start its executor: {0}")]
     Executor(#[source] std::io::Error),
 }

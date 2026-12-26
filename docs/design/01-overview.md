@@ -20,11 +20,16 @@ files it owns in shared include directories, the prefix of the operating-system 
 one update. Installing a product means enabling its bundle on that installation
 ([05-modules.md](05-modules.md), [09-operations.md](09-operations.md)).
 
-| Brand     | Product id | Module crates                               | Files in shared include directories |
-|-----------|------------|---------------------------------------------|-------------------------------------|
-| KeelDNS   | `dns`      | `dns-zones`, `dns-records`, `dns-templates` | `keel-dns-*`                        |
-| KeelPanel | `panel`    | `hosting-*`, `dns-local`, `dns-peer`        | `keel-panel-*`                      |
-| KeelBill  | `bill`     | later                                       | none: no host access                |
+| Brand          | Product id   | Module crates                                                | Files in shared include directories |
+|----------------|--------------|--------------------------------------------------------------|-------------------------------------|
+| KeelDNS        | `dns`        | `dns-zones`, `dns-records`, `dns-templates`                  | `keel-dns-*`                        |
+| KeelPanel      | `panel`      | `hosting-*`, `dns-local`, `dns-peer`                         | `keel-panel-*`                      |
+| KeelContainers | `containers` | `containers-servers`, `containers-core`, `containers-stacks` | `keel-containers-*`                 |
+| KeelKube       | `kube`       | `kube-clusters`, `kube-releases`                             | none: no host access                |
+| KeelBill       | `bill`       | later                                                        | none: no host access                |
+
+KeelContainers is specified in [15-containers.md](15-containers.md) and KeelKube in
+[16-kubernetes.md](16-kubernetes.md).
 
 What belongs to the installation is the same on every host, whatever products are enabled:
 

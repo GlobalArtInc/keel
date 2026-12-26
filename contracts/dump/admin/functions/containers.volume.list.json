@@ -1,0 +1,168 @@
+{
+  "keel": 1,
+  "name": "containers.volume.list",
+  "module": "containers",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "containers.volume.read"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_ContainersVolumeRow",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersVolumeRow"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "ContainersVolumeRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "serverId": {
+            "type": "string"
+          },
+          "containers": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "canRemove": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "serverId",
+          "canRemove"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "containers.volume.list.title",
+    "search": [
+      "name"
+    ],
+    "columns": [
+      {
+        "key": "name",
+        "type": "text",
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "serverId",
+        "type": "text",
+        "filter": {
+          "remote": "containers.server.options"
+        }
+      },
+      {
+        "key": "containers",
+        "type": "text"
+      },
+      {
+        "key": "size",
+        "type": "bytes",
+        "sortable": true
+      }
+    ],
+    "actions": [
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "containers.volume.create",
+        "icon": "plus"
+      },
+      {
+        "id": "remove",
+        "role": "button",
+        "function": "containers.volume.remove",
+        "icon": "trash",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": {
+          "destructive": true,
+          "items": "name",
+          "input": "name"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "canRemove"
+          }
+        }
+      }
+    ],
+    "row_actions": [
+      "remove"
+    ],
+    "empty": {
+      "title": "containers.volume.empty",
+      "action": "create"
+    },
+    "invalidate_on": [
+      "containers.volume.*"
+    ]
+  }
+}

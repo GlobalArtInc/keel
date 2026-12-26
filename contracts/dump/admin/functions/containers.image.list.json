@@ -1,0 +1,202 @@
+{
+  "keel": 1,
+  "name": "containers.image.list",
+  "module": "containers",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "containers.image.read"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_ContainersImageRow",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersImageRow"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "ContainersImageRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "serverId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "containers": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updateTag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "canRemove": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "repository",
+          "serverId",
+          "state",
+          "size",
+          "canRemove"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "containers.image.list.title",
+    "search": [
+      "repository",
+      "tag"
+    ],
+    "columns": [
+      {
+        "key": "repository",
+        "type": "text",
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "serverId",
+        "type": "text",
+        "filter": {
+          "remote": "containers.server.options"
+        }
+      },
+      {
+        "key": "state",
+        "type": "status",
+        "sortable": true,
+        "map": {
+          "kept": "info",
+          "ready": "info",
+          "unused": "neutral",
+          "used": "success"
+        },
+        "filter": {
+          "options": [
+            "used",
+            "unused",
+            "ready",
+            "kept"
+          ]
+        },
+        "beside": true
+      },
+      {
+        "key": "containers",
+        "type": "text"
+      },
+      {
+        "key": "size",
+        "type": "bytes",
+        "sortable": true,
+        "total": "sum"
+      },
+      {
+        "key": "updateTag",
+        "type": "tag",
+        "sortable": true
+      }
+    ],
+    "actions": [
+      {
+        "id": "pull",
+        "role": "button",
+        "screen": "containers.image.pull",
+        "icon": "download"
+      },
+      {
+        "id": "remove",
+        "role": "button",
+        "function": "containers.image.remove",
+        "icon": "trash",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": {
+          "destructive": true,
+          "items": "repository"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "canRemove"
+          }
+        }
+      }
+    ],
+    "row_actions": [
+      "remove"
+    ],
+    "empty": {
+      "title": "containers.image.empty",
+      "action": "pull"
+    },
+    "invalidate_on": [
+      "containers.image.*"
+    ]
+  }
+}

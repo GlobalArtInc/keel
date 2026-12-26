@@ -1,0 +1,54 @@
+{
+  "containers": {
+    "server": {
+      "action": {
+        "engine_restart": "Restart the engine"
+      },
+      "column": {
+        "address": "Address",
+        "containersTotal": "Containers",
+        "cpu": "CPU",
+        "diskUsed": "Disk for images",
+        "engine": "Engine",
+        "memoryUsed": "Memory",
+        "problem": "Problem",
+        "state": "Connection"
+      },
+      "confirm": {
+        "engine_restart": "Every container on the server stops, including the ones Keel did not create. Those with a restart policy start again."
+      },
+      "empty": "No servers yet",
+      "error": {
+        "answer": "The host agent gave an answer the panel does not understand",
+        "no_answer": "The host agent does not answer",
+        "not_connected": "The server is not connected, so nothing can be changed on it",
+        "only_local": "Only the server of the panel is managed for now: servers cannot be added or removed",
+        "other": "The reason has no description, look into the journal of the host agent",
+        "policy": "The containers section is not described in the policy of the host agent"
+      },
+      "list": {
+        "title": "Servers"
+      },
+      "local_name": "This server",
+      "menu": "Containers",
+      "note": {
+        "error": "{name}: {reason}",
+        "never": "{name} does not answer.",
+        "no_engine": "There is no container engine on {name}. Run on it as root: {command}",
+        "no_policy": "Containers are not set up on {name}. Run on it as root: {command}",
+        "silent": "{name} has not answered since {at}. What is shown may be out of date."
+      },
+      "percent": "{value} %",
+      "silent_since": "No answer since {at}",
+      "state": {
+        "connected": "Connected",
+        "error": "Error",
+        "new": "Not connected yet",
+        "no_engine": "No engine",
+        "no_policy": "Not set up",
+        "silent": "No answer"
+      },
+      "usage": "{used} of {total} GiB"
+    }
+  }
+}

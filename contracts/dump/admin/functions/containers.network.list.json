@@ -1,0 +1,176 @@
+{
+  "keel": 1,
+  "name": "containers.network.list",
+  "module": "containers",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "containers.network.read"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_ContainersNetworkRow",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersNetworkRow"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "ContainersNetworkRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "serverId": {
+            "type": "string"
+          },
+          "driver": {
+            "type": "string"
+          },
+          "subnet": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "containers": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "canRemove": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "serverId",
+          "driver",
+          "canRemove"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "containers.network.list.title",
+    "search": [
+      "name",
+      "subnet"
+    ],
+    "columns": [
+      {
+        "key": "name",
+        "type": "text",
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "serverId",
+        "type": "text",
+        "filter": {
+          "remote": "containers.server.options"
+        }
+      },
+      {
+        "key": "driver",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "subnet",
+        "type": "text",
+        "sortable": true
+      },
+      {
+        "key": "containers",
+        "type": "text"
+      }
+    ],
+    "actions": [
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "containers.network.create",
+        "icon": "plus"
+      },
+      {
+        "id": "remove",
+        "role": "button",
+        "function": "containers.network.remove",
+        "icon": "trash",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": {
+          "destructive": true,
+          "items": "name"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "canRemove"
+          }
+        }
+      }
+    ],
+    "row_actions": [
+      "remove"
+    ],
+    "empty": {
+      "title": "containers.network.empty",
+      "action": "create"
+    },
+    "invalidate_on": [
+      "containers.network.*"
+    ]
+  }
+}

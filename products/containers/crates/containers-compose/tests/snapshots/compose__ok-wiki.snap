@@ -1,0 +1,227 @@
+---
+source: products/containers/crates/containers-compose/tests/compose.rs
+expression: stack
+---
+{
+  "name": "wiki",
+  "name_at": null,
+  "services": [
+    {
+      "name": "app",
+      "container": "wiki-app",
+      "line": 2,
+      "lines": {
+        "depends_on": 13,
+        "environment": 8,
+        "image": 3,
+        "mem_limit": 5,
+        "ports": 6,
+        "restart": 4
+      },
+      "image": {
+        "given": "requarks/wiki:2.5",
+        "registry": "docker.io",
+        "repository": "requarks/wiki",
+        "tag": "2.5",
+        "digest": null
+      },
+      "command": null,
+      "entrypoint": null,
+      "variables": [
+        {
+          "name": "DB_TYPE",
+          "value": {
+            "value": "postgres",
+            "secret": false
+          },
+          "file": null,
+          "line": 9
+        },
+        {
+          "name": "DB_HOST",
+          "value": {
+            "value": "db",
+            "secret": false
+          },
+          "file": null,
+          "line": 10
+        },
+        {
+          "name": "DB_USER",
+          "value": {
+            "value": "wiki",
+            "secret": false
+          },
+          "file": null,
+          "line": 11
+        },
+        {
+          "name": "DB_PASS",
+          "value": {
+            "value": null,
+            "secret": true
+          },
+          "file": null,
+          "line": 12
+        }
+      ],
+      "env_files": [],
+      "ports": [
+        {
+          "address": "127.0.0.1",
+          "published": 3000,
+          "target": 3000,
+          "protocol": "tcp",
+          "line": 7
+        }
+      ],
+      "expose": [],
+      "mounts": [],
+      "tmpfs": [],
+      "network_mode": null,
+      "networks": [
+        {
+          "network": "default",
+          "name": "wiki_default",
+          "aliases": [
+            "app"
+          ]
+        }
+      ],
+      "depends_on": [
+        {
+          "service": "db",
+          "condition": "service_started",
+          "line": 13
+        }
+      ],
+      "restart": "always",
+      "health": null,
+      "memory": 536870912,
+      "cpu_millis": null,
+      "processes": null,
+      "shm_size": null,
+      "user": null,
+      "working_dir": null,
+      "hostname": null,
+      "platform": null,
+      "init": false,
+      "read_only": false,
+      "stop_grace_period": null,
+      "labels": [],
+      "capabilities": [],
+      "cap_drop": [],
+      "no_new_privileges": false,
+      "ulimits": []
+    },
+    {
+      "name": "db",
+      "container": "wiki-db",
+      "line": 14,
+      "lines": {
+        "environment": 18,
+        "image": 15,
+        "mem_limit": 17,
+        "restart": 16,
+        "volumes": 21
+      },
+      "image": {
+        "given": "postgres:17.6",
+        "registry": "docker.io",
+        "repository": "library/postgres",
+        "tag": "17.6",
+        "digest": null
+      },
+      "command": null,
+      "entrypoint": null,
+      "variables": [
+        {
+          "name": "POSTGRES_USER",
+          "value": {
+            "value": "wiki",
+            "secret": false
+          },
+          "file": null,
+          "line": 19
+        },
+        {
+          "name": "POSTGRES_PASSWORD",
+          "value": {
+            "value": null,
+            "secret": true
+          },
+          "file": null,
+          "line": 20
+        }
+      ],
+      "env_files": [],
+      "ports": [],
+      "expose": [],
+      "mounts": [
+        {
+          "source": {
+            "volume": {
+              "key": "db-data",
+              "name": "wiki_db-data"
+            }
+          },
+          "target": "/var/lib/postgresql/data",
+          "read_only": false,
+          "line": 22
+        }
+      ],
+      "tmpfs": [],
+      "network_mode": null,
+      "networks": [
+        {
+          "network": "default",
+          "name": "wiki_default",
+          "aliases": [
+            "db"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "restart": "always",
+      "health": null,
+      "memory": 536870912,
+      "cpu_millis": null,
+      "processes": null,
+      "shm_size": null,
+      "user": null,
+      "working_dir": null,
+      "hostname": null,
+      "platform": null,
+      "init": false,
+      "read_only": false,
+      "stop_grace_period": null,
+      "labels": [],
+      "capabilities": [],
+      "cap_drop": [],
+      "no_new_privileges": false,
+      "ulimits": []
+    }
+  ],
+  "order": [
+    "db",
+    "app"
+  ],
+  "volumes": [
+    {
+      "key": "db-data",
+      "name": "wiki_db-data",
+      "external": false,
+      "line": 24
+    }
+  ],
+  "networks": [
+    {
+      "key": "default",
+      "name": "wiki_default",
+      "external": false,
+      "line": 1
+    }
+  ],
+  "contents": [],
+  "notes": []
+}

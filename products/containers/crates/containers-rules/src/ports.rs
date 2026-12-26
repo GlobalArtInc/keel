@@ -1,0 +1,199 @@
+use std::collections::BTreeSet;
+use std::net::IpAddr;
+use std::num::NonZeroU16;
+
+use serde::{Deserialize, Serialize};
+
+use crate::policy::Policy;
+use crate::refusal::Refusal;
+
+pub const TABLE: &str = "keel_containers";
+
+const PORT_CLOSED: &str = "containers.refusal.port_closed";
+const LOWEST_PORT: u16 = 1024;
+const SERVICE_PORTS: [u16; 6] = [1500, 1501, 1502, 2375, 2376, 5432];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Protocol {
+    Tcp,
+    Udp,
+}
+
+impl Protocol {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tcp => "tcp",
+            Self::Udp => "udp",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Port {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<IpAddr>,
+    pub server_port: NonZeroU16,
+    pub container_port: NonZeroU16,
+    pub protocol: Protocol,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Published {
+    pub address: IpAddr,
+    pub server_port: NonZeroU16,
+    pub container_port: NonZeroU16,
+    pub protocol: Protocol,
+    pub panel_only: bool,
+    pub open: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Taken {
+    pub port: u16,
+    pub protocol: Protocol,
+}
+
+impl Port {
+    pub fn published(&self, policy: &Policy) -> Published {
+        let site = policy.site_address();
+        let address = self.address.unwrap_or(site);
+        let beyond = !address.is_loopback();
+        Published {
+            address,
+            server_port: self.server_port,
+            container_port: self.container_port,
+            protocol: self.protocol,
+            panel_only: beyond && address == site,
+            open: beyond && address != site,
+        }
+    }
+}
+
+pub fn taken(published: &[Published], service: &[u16], listening: &[Taken]) -> Vec<Refusal> {
+    let mut refusals = Vec::new();
+    for (place, port) in published.iter().enumerate() {
+        let number = port.server_port.get();
+        let field = field_of(place);
+        if is_closed(number) || service.contains(&number) {
+            refusals.push(Refusal::new(PORT_CLOSED, field).with("port", number));
+        } else if listening
+            .iter()
+            .any(|taken| taken.port == number && taken.protocol == port.protocol)
+        {
+            refusals.push(
+                Refusal::new("containers.refusal.port_taken", field)
+                    .with("port", number)
+                    .with("protocol", port.protocol.as_str()),
+            );
+        }
+    }
+    refusals
+}
+
+pub fn table(published: &[Published], policy: &Policy) -> String {
+    let guards = guards(published, policy);
+    format!(
+        r#"add table inet {TABLE}
+flush table inet {TABLE}
+table inet {TABLE} {{
+    chain prerouting {{
+        type filter hook prerouting priority -310; policy accept;
+        iifname != "lo" ip daddr 127.0.0.0/8 drop
+{guards}    }}
+    chain output {{
+        type filter hook output priority -310; policy accept;
+{guards}    }}
+}}
+"#
+    )
+}
+
+fn guards(published: &[Published], policy: &Policy) -> String {
+    let guarded: BTreeSet<_> = published
+        .iter()
+        .filter(|port| !port.address.is_loopback())
+        .filter(|port| port.panel_only || port.address == policy.site_address())
+        .map(|port| (port.address, port.protocol, port.server_port))
+        .collect();
+    guarded
+        .into_iter()
+        .map(|(address, protocol, port)| {
+            let family = if address.is_ipv4() { "ip" } else { "ip6" };
+            let protocol = protocol.as_str();
+            let panels = panels_of(address, policy)
+                .map(IpAddr::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let others = if panels.is_empty() {
+                String::new()
+            } else {
+                format!(" {family} saddr != {{ {panels} }}")
+            };
+            format!("        {family} daddr {address} {protocol} dport {port}{others} drop\n")
+        })
+        .collect()
+}
+
+pub(crate) fn refusals(ports: &[Port], policy: &Policy) -> Vec<Refusal> {
+    let mut refusals = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (place, port) in ports.iter().enumerate() {
+        let field = field_of(place);
+        let address_field = format!("ports[{place}].address");
+        let number = port.server_port.get();
+        let published = port.published(policy);
+        if is_closed(number) {
+            refusals.push(Refusal::new(PORT_CLOSED, field.clone()).with("port", number));
+        }
+        if !seen.insert((published.address, number, port.protocol)) {
+            refusals
+                .push(Refusal::new("containers.refusal.port_twice", field).with("port", number));
+        }
+        if !is_address_of_a_server(published.address) {
+            refusals.push(
+                Refusal::new("containers.refusal.port_address", address_field.clone())
+                    .with("address", published.address),
+            );
+        }
+        if published.panel_only && panels_of(published.address, policy).next().is_none() {
+            refusals.push(
+                Refusal::new("containers.refusal.port_without_panel", address_field)
+                    .with("address", published.address),
+            );
+        }
+    }
+    refusals
+}
+
+fn field_of(place: usize) -> String {
+    format!("ports[{place}].server_port")
+}
+
+fn is_closed(port: u16) -> bool {
+    port < LOWEST_PORT || SERVICE_PORTS.contains(&port)
+}
+
+fn is_address_of_a_server(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(address) => {
+            let first = address.octets()[0];
+            first != 0 && first < 224 && !address.is_link_local()
+        }
+        IpAddr::V6(address) => {
+            !address.is_unspecified()
+                && !address.is_multicast()
+                && !address.is_unicast_link_local()
+                && address.to_ipv4_mapped().is_none()
+        }
+    }
+}
+
+fn panels_of(address: IpAddr, policy: &Policy) -> impl Iterator<Item = &IpAddr> {
+    policy
+        .panel_addresses()
+        .iter()
+        .filter(move |panel| panel.is_ipv4() == address.is_ipv4())
+}

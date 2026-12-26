@@ -159,6 +159,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "arraydeque"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
+
+[[package]]
 name = "arrayvec"
 version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2271,6 +2277,7 @@ name = "keel-bin"
 version = "0.8.0-rc.6"
 dependencies = [
  "keel",
+ "keel-containers",
  "keel-demo",
  "keel-dns",
  "keel-kube",
@@ -2325,6 +2332,136 @@ dependencies = [
  "sha2 0.11.0",
  "thiserror",
  "tokio",
+]
+
+[[package]]
+name = "keel-containers"
+version = "0.8.0-rc.6"
+dependencies = [
+ "clap",
+ "keel",
+ "keel-containers-agent",
+ "keel-containers-core",
+ "keel-containers-engine",
+ "keel-containers-rules",
+ "keel-containers-servers",
+ "keel-containers-stacks",
+ "keel-host",
+ "keel-system",
+ "keel-testkit",
+ "rustix",
+ "saphyr-parser",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "keel-containers-agent"
+version = "0.8.0-rc.6"
+dependencies = [
+ "hmac 0.13.0",
+ "keel-containers-engine",
+ "keel-containers-rules",
+ "nix",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tempfile",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
+name = "keel-containers-compose"
+version = "0.8.0-rc.6"
+dependencies = [
+ "insta",
+ "proptest",
+ "saphyr-parser",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "keel-containers-core"
+version = "0.8.0-rc.6"
+dependencies = [
+ "keel",
+ "keel-containers-agent",
+ "keel-containers-engine",
+ "keel-containers-registry",
+ "keel-containers-rules",
+ "keel-containers-servers",
+ "keel-host",
+ "keel-system",
+ "tracing",
+]
+
+[[package]]
+name = "keel-containers-engine"
+version = "0.8.0-rc.6"
+dependencies = [
+ "base64 0.22.1",
+ "httparse",
+ "serde",
+ "serde_json",
+ "socket2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "keel-containers-registry"
+version = "0.8.0-rc.6"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "futures",
+ "rcgen",
+ "reqwest",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "thiserror",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
+name = "keel-containers-rules"
+version = "0.8.0-rc.6"
+dependencies = [
+ "insta",
+ "ipnet",
+ "proptest",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2 0.11.0",
+ "thiserror",
+]
+
+[[package]]
+name = "keel-containers-servers"
+version = "0.8.0-rc.6"
+dependencies = [
+ "keel",
+]
+
+[[package]]
+name = "keel-containers-stacks"
+version = "0.8.0-rc.6"
+dependencies = [
+ "keel",
+ "keel-containers-compose",
+ "keel-containers-core",
+ "keel-containers-rules",
+ "keel-containers-servers",
+ "tracing",
 ]
 
 [[package]]
@@ -4145,6 +4282,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "saphyr-parser"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8af5472a0fd13242ab1e30a2ae6290d5b875a095dd17b21c26d01d556cf766bd"
+dependencies = [
+ "arraydeque",
+ "thiserror",
 ]
 
 [[package]]

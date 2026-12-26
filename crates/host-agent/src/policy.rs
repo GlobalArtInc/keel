@@ -793,6 +793,14 @@ impl Policy {
         Ok(policy)
     }
 
+    pub fn uids(&self) -> Option<(u32, u32)> {
+        self.uid_range.map(|range| (range.from, range.to))
+    }
+
+    pub fn class(&self, product: &str, class: &str) -> Option<&Value> {
+        self.product(product)?.classes.get(class)
+    }
+
     pub(crate) fn uid_range(&self) -> Option<UidRange> {
         self.uid_range
     }

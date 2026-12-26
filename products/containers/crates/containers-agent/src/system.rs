@@ -1,0 +1,32 @@
+use std::net::IpAddr;
+
+use keel_containers_engine::Kind;
+use keel_containers_rules::ports::{Published, Taken};
+
+#[derive(Clone, Debug, Default)]
+pub struct BusyPorts {
+    pub service: Vec<u16>,
+    pub listening: Vec<Taken>,
+}
+
+pub trait System: Send + Sync {
+    fn addresses_of(&self, host: &str) -> Result<Vec<IpAddr>, String>;
+
+    fn busy_ports(&self) -> Result<BusyPorts, String>;
+
+    fn guard_ports(&self, published: &[Published]) -> Result<(), String>;
+
+    fn restart_engine(&self, engine: Kind) -> Result<(), String>;
+
+    fn has_guards(&self) -> Result<bool, String> {
+        Ok(false)
+    }
+
+    fn is_engine_on(&self, _engine: Kind) -> Result<bool, String> {
+        Err("nobody asks systemd about the engine".to_owned())
+    }
+
+    fn is_going_down(&self, _engine: Kind) -> Result<bool, String> {
+        Ok(false)
+    }
+}
