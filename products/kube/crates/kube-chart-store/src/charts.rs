@@ -8,7 +8,7 @@ use keel_kube_clusters::api::{CLUSTER_PARAM, InstalledRelease, Newest, Releases,
 
 use crate::change::CREATE;
 use crate::entity::listed;
-use crate::repositories::{CLUSTER_CONTEXT, OPTIONS, READ, Standing};
+use crate::repositories::{CLUSTER_CONTEXT, OPTIONS, READ, Standing, unread};
 use crate::verdict::{judged, offers};
 use crate::words::Words;
 
@@ -112,7 +112,11 @@ fn summary(used: &[Used], words: &Words) -> Option<(&'static str, String)> {
     Some((state, text))
 }
 
-fn said(call: &Call<ListQuery>, standing: &[Standing], words: &Words) -> Vec<String> {
+fn said<'a>(
+    call: &Call<ListQuery>,
+    standing: impl IntoIterator<Item = &'a Standing>,
+    words: &Words,
+) -> Vec<String> {
     let mut said = Vec::new();
     for one in standing {
         match (&one.reason, one.read_at) {
@@ -143,6 +147,27 @@ fn said(call: &Call<ListQuery>, standing: &[Standing], words: &Words) -> Vec<Str
     said
 }
 
+fn nothing(
+    call: &Call<ListQuery>,
+    standing: &[Standing],
+    words: &Words,
+) -> Option<(Notice, Vec<String>)> {
+    if standing.is_empty() || standing.iter().any(|one| one.charts > 0) {
+        return None;
+    }
+    if let Some((failed, notice)) = unread(standing, words) {
+        let others = standing.iter().filter(|one| one.id != failed.id);
+        return Some((notice, said(call, others, words)));
+    }
+    let waiting = said(call, standing, words);
+    let notice = if waiting.is_empty() {
+        Notice::new(words.say("kube.chart.notice.none", json!({})))
+    } else {
+        Notice::new(words.say("kube.chart.notice.waiting", json!({}))).text(waiting.join(" "))
+    };
+    Some((notice.tone(NoticeTone::Info), Vec::new()))
+}
+
 struct Listing;
 
 #[async_trait]
@@ -153,7 +178,7 @@ impl ListSource for Listing {
         let page = fetch_page(listed::Entity::find(), call, spec).await?;
         let words = Words::of(call)?;
         let used = used(call).await?;
-        let mut said = said(call, &Standing::all(call.db(), &words).await?, &words);
+        let standing = Standing::all(call.db(), &words).await?;
         let data = page
             .data
             .into_iter()
@@ -179,8 +204,12 @@ impl ListSource for Listing {
             .collect();
         let shown = Page::new(data, page.total);
         if page.total == 0 {
-            return Ok(shown.notes(said));
+            return Ok(match nothing(call, &standing, &words) {
+                Some((notice, notes)) => shown.notice(notice).notes(notes),
+                None => shown.notes(said(call, &standing, &words)),
+            });
         }
+        let mut said = said(call, &standing, &words);
         said.insert(
             0,
             words.say(

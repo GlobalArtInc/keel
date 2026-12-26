@@ -39,6 +39,10 @@
       "list": {
         "title": "Charts"
       },
+      "notice": {
+        "none": "The repositories hold no charts",
+        "waiting": "The charts are not read yet"
+      },
       "repository": {
         "action": {
           "create": "Add repository",

@@ -89,6 +89,26 @@ impl Standing {
     }
 }
 
+pub(crate) fn unread<'a>(
+    standing: &'a [Standing],
+    words: &Words,
+) -> Option<(&'a Standing, Notice)> {
+    let (one, reason) = standing
+        .iter()
+        .find_map(|one| one.reason.as_ref().map(|reason| (one, reason)))?;
+    let notice = Notice::new(words.say(
+        "kube.chart.repository.notice.title",
+        json!({ "name": one.name }),
+    ))
+    .text(reason.as_str())
+    .open(
+        words.say("kube.chart.repository.notice.open", json!({})),
+        EDIT,
+        [("id".to_owned(), json!(one.id))],
+    );
+    Some((one, notice))
+}
+
 fn told(words: &Words, code: &str) -> String {
     words.say(&format!("{}.{code}", reason::PREFIX), json!({}))
 }
@@ -148,22 +168,8 @@ impl ListSource for Listing {
         } else {
             shown.footer(footer(&standing, &words))
         };
-        let failed = standing
-            .iter()
-            .find_map(|one| one.reason.as_ref().map(|reason| (one, reason)));
-        Ok(match failed {
-            Some((one, reason)) => shown.notice(
-                Notice::new(words.say(
-                    "kube.chart.repository.notice.title",
-                    json!({ "name": one.name }),
-                ))
-                .text(reason.as_str())
-                .open(
-                    words.say("kube.chart.repository.notice.open", json!({})),
-                    EDIT,
-                    [("id".to_owned(), json!(one.id))],
-                ),
-            ),
+        Ok(match unread(&standing, &words) {
+            Some((_, notice)) => shown.notice(notice),
             None => shown,
         })
     }

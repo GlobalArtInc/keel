@@ -629,6 +629,9 @@ leaves the former charts, which the lists then say. What was read for a reposito
 been deleted, or whose address, login or ETag has changed, is thrown away. A process that stops in the
 middle leaves the repository in the queue, and the next start reads it.
 
+A list of charts without a chart says which case it is: no repository, with the button to add one; not
+read yet; not read, with the reason and the way to the form of the repository; or read and empty.
+
 The text of an index is foreign: names, descriptions and versions are cleaned and cut, a home page is
 kept only if it is https, and none of it reaches an error or the log.
 

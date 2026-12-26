@@ -495,6 +495,56 @@ async fn another_address_drops_the_former_charts_at_once_and_another_login_keeps
 }
 
 #[tokio::test]
+async fn a_list_without_charts_says_whether_a_repository_is_missing_unread_or_failed() {
+    let harness = shelved().await;
+    let said = async |params: Value| {
+        let page = data(&harness.call(Who::Admin, CHARTS, params).await).clone();
+        (page["notice"].clone(), page["notes"].clone())
+    };
+    assert_eq!(said(json!({})).await, (Value::Null, Value::Null));
+
+    execute(
+        &harness,
+        "INSERT INTO kube_chart_repository (id, name, kind, url, state, created_at, updated_at)
+         VALUES ('slow', 'slow', 'index', 'https://slow.example.com', 'new', now(), now())",
+    )
+    .await;
+    let waiting = "slow is waiting to be read.";
+    let unread = json!({ "tone": "info", "title": "The charts are not read yet", "text": waiting });
+    assert_eq!(said(json!({})).await, (unread, Value::Null));
+
+    let denied = "https://broken.example.com";
+    let id = added(
+        &harness,
+        "broken",
+        denied,
+        Kept::Fault(FileFault::LoginWrong),
+    )
+    .await;
+    let failed = json!({
+        "tone": "warning",
+        "title": "broken was not read",
+        "text": "Login not accepted",
+        "open": { "label": "Edit repository", "screen": EDIT, "params": { "id": id } },
+    });
+    assert_eq!(said(json!({})).await, (failed, json!([waiting])));
+
+    execute(
+        &harness,
+        "UPDATE kube_chart_repository SET state = 'ready', error = NULL, read_at = now()",
+    )
+    .await;
+    let bare = json!({ "tone": "info", "title": "The repositories hold no charts" });
+    assert_eq!(said(json!({})).await, (bare, Value::Null));
+
+    let full = "https://full.example.com";
+    added(&harness, "full", full, index(&[("shop", &["1.0.0"])])).await;
+    let sought = json!({ "search": "nowhere" });
+    assert_eq!(said(sought).await, (Value::Null, Value::Null));
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn every_hour_the_repositories_read_six_hours_ago_are_read_again() {
     let harness = shelved().await;
     let url = "https://hourly.example.com";
