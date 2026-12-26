@@ -2,23 +2,22 @@ use keel::prelude::*;
 use keel::sdk::serde_json::Map;
 use keel::sdk::tokio;
 use keel::sdk::tokio::time::Instant;
-use keel_kube_client::catalog::Entry;
-use keel_kube_client::{Client, Discovery, Error, Object, ObjectKind};
 
 use crate::object_actions::{ERROR_BUSY, MANAGED, Seat, Site, announce, own, unagreed};
-use crate::object_place::{AddressKind, ObjectAddress};
+use crate::object_facts::{CONFIG_MAP, INGRESS, SERVICE};
+use crate::object_page::ID_MAX;
+use crate::object_place::ObjectAddress;
 use crate::workload_actions::{self, Actor, Lane, Lanes, READ_ONLY, landed, manager};
 use crate::workload_page::{ERROR_GONE, LIMIT, within};
 use crate::workload_yaml::{
     self, Checked, Edit, Pen, Shown, TEXT_MAX, Target, VERSION_MAX, checked, shown,
 };
 
-const GET: &str = "kube.object.yaml";
+pub(crate) const GET: &str = "kube.object.yaml";
+pub(crate) const APPLY: &str = "kube.object.yaml.apply";
+pub(crate) const EDIT: &str = "kube.object.edit";
+pub(crate) const EDITED: [&str; 3] = [CONFIG_MAP, SERVICE, INGRESS];
 const CHECK: &str = "kube.object.yaml.check";
-const APPLY: &str = "kube.object.yaml.apply";
-const EDIT: &str = "kube.object.edit";
-const ID_MAX: usize = 512;
-const EDITED: [&str; 3] = ["config_map", "service", "ingress"];
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -62,68 +61,6 @@ struct Apply {
 struct Done {
     id: String,
     seen: bool,
-}
-
-pub(crate) async fn object(client: &Client, address: &ObjectAddress) -> Result<Object, Error> {
-    let kinds = match &address.kind {
-        AddressKind::Known(entry) => kinds(entry),
-        AddressKind::Custom { group, plural } => served(client, address, group, plural).await?,
-    };
-    let mut read = Err(Error::NotFound {
-        text: address.kind.to_string(),
-    });
-    for kind in &kinds {
-        read = client
-            .object(kind, address.namespace.as_ref(), &address.name)
-            .await;
-        if !matches!(read, Err(Error::NotFound { .. })) {
-            break;
-        }
-    }
-    read
-}
-
-fn kinds(entry: &Entry) -> Vec<ObjectKind> {
-    entry
-        .versions
-        .iter()
-        .map(|version| {
-            ObjectKind::new(
-                entry.group,
-                version,
-                entry.plural,
-                entry.kind,
-                entry.namespaced,
-            )
-        })
-        .collect()
-}
-
-async fn served(
-    client: &Client,
-    address: &ObjectAddress,
-    group: &str,
-    plural: &str,
-) -> Result<Vec<ObjectKind>, Error> {
-    let unknown = || Error::Broken {
-        status: None,
-        text: "the cluster did not name its own kinds".to_owned(),
-    };
-    let Discovery::Known(found) = client.discovery().await? else {
-        return Err(unknown());
-    };
-    let own = found.resources.iter().find(|own| {
-        own.group == group && own.plural == plural && own.namespaced == address.namespace.is_some()
-    });
-    match own {
-        Some(own) => own
-            .versions
-            .iter()
-            .map(|version| ObjectKind::parse(group, version, plural, &own.kind, own.namespaced))
-            .collect(),
-        None if found.silent.iter().any(|silent| silent == group) => Err(unknown()),
-        None => Ok(Vec::new()),
-    }
 }
 
 fn get() -> FunctionDef {

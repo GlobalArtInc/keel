@@ -10,7 +10,7 @@ use keel::sdk::serde_json::Map;
 use keel::sdk::tokio;
 use keel::sdk::tokio::time::{Instant, timeout_at};
 use keel::types::ErrorCode;
-use keel_kube_client::ownership::{self, Owner};
+use keel_kube_client::ownership::Owner;
 use keel_kube_client::status::{self, Trouble};
 use keel_kube_client::{
     Client, Container, ContainerState, Error, Event, Kind as WorkloadKind, Name, Namespace, Pod,
@@ -19,6 +19,7 @@ use keel_kube_client::{
 
 use crate::access::{Granted, Refused, Rights};
 use crate::api::Clusters;
+use crate::managers::{Doubt, owned};
 use crate::probe;
 use crate::snapshot::same;
 use crate::workload_actions::Offer;
@@ -119,14 +120,22 @@ impl Place {
     }
 
     pub(crate) fn operable(&self) -> Result<Scope, &'static str> {
-        let granted = self.granted.as_ref().map_err(|refused| refused.key())?;
-        match granted.rights {
-            Rights::View => Err(ERROR_VIEW_ONLY),
-            Rights::Work | Rights::Full if !covers(&granted.scope, &self.namespace) => {
-                Err(ERROR_NAMESPACE)
-            }
-            Rights::Work | Rights::Full => Ok(granted.reading()),
-        }
+        operable(&self.granted, Some(&self.namespace))
+    }
+}
+
+pub(crate) fn operable(
+    granted: &Result<Granted, Refused>,
+    namespace: Option<&Namespace>,
+) -> Result<Scope, &'static str> {
+    let granted = granted.as_ref().map_err(|refused| refused.key())?;
+    let is_covered = namespace.map_or(granted.scope == Scope::All, |namespace| {
+        covers(&granted.scope, namespace)
+    });
+    match granted.rights {
+        Rights::View => Err(ERROR_VIEW_ONLY),
+        Rights::Work | Rights::Full if !is_covered => Err(ERROR_NAMESPACE),
+        Rights::Work | Rights::Full => Ok(granted.reading()),
     }
 }
 
@@ -640,32 +649,6 @@ async fn pod_events(
         .buffer_unordered(ASKED_AT_ONCE)
         .collect()
         .await
-}
-
-pub(crate) enum Doubt {
-    Unread(Error),
-    Partial,
-}
-
-pub(crate) async fn owned(
-    client: &Client,
-    live: &Workload,
-    reading: &Scope,
-    until: Instant,
-) -> Result<Option<Owner>, Doubt> {
-    let marked = ownership::of(live, &[]);
-    let applications = match within(until, client.applications(reading)).await {
-        Ok(Some(applications)) => applications,
-        Ok(None) => return Ok(marked),
-        Err(_) if marked.is_some() => return Ok(marked),
-        Err(Error::Forbidden { .. }) => return Err(Doubt::Partial),
-        Err(error) => return Err(Doubt::Unread(error)),
-    };
-    match (ownership::of(live, &applications), reading) {
-        (Some(owner), _) => Ok(Some(owner)),
-        (None, Scope::All) => Ok(None),
-        (None, Scope::Named(_)) => Err(Doubt::Partial),
-    }
 }
 
 async fn managed(

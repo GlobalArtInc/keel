@@ -11,35 +11,31 @@ use keel_kube_client::{
     Scope, ServicePod,
 };
 
-use crate::access::{Granted, Rights};
+use crate::access::Granted;
 use crate::api::Clusters;
 use crate::connect::APPLY;
+use crate::managers::{Doubt, Managers};
+use crate::object_actions::{DELETE, DELETED};
 use crate::object_facts::{
     self, CONFIG_MAP, ConditionView, ContainerView, FactView, Facts, INGRESS, KeyView, LabelView,
     ManagedView, Opening, POD, PortView, RuleView, SERVICE, StatusView, TlsView,
 };
 use crate::object_list::READ;
-use crate::object_place::{AddressKind, Gate, ObjectAddress, ObjectRow, Refusal};
+use crate::object_place::{AddressKind, ERROR_ADDRESS, Gate, ObjectAddress, ObjectRow, Refusal};
+use crate::object_yaml::{self, EDIT, EDITED};
 use crate::pod_list::printed;
 use crate::pod_log::LOG;
 use crate::workload_log::LOGS;
-use crate::workload_page::{ERROR_NAMESPACE, LIMIT, clean, covers, label, opened, within};
+use crate::workload_page::{LIMIT, clean, covers, label, opened, operable, within};
 use crate::{cluster, probe, workload};
 
 pub(crate) const GET: &str = "kube.object.get";
 pub(crate) const ID_MAX: usize = 512;
-const YAML: &str = "kube.object.yaml";
-const APPLY_YAML: &str = "kube.object.yaml.apply";
-const DELETE: &str = "kube.object.delete";
-const EDIT_RIGHT: &str = "kube.object.edit";
-const DELETE_RIGHT: &str = "kube.object.delete";
-const EDITED: [&str; 3] = [CONFIG_MAP, SERVICE, INGRESS];
-const DELETED: [&str; 4] = [POD, CONFIG_MAP, SERVICE, INGRESS];
 const REASON_KIND: &str = "kube.object.action.kind";
 const REASON_READ_ONLY: &str = "kube.object.action.read_only";
 const REASON_RIGHT: &str = "kube.object.action.right";
+const REASON_SOURCE: &str = "kube.object.action.source";
 const REASON_UNREAD: &str = "kube.object.action.unread";
-const REASON_VIEW_ONLY: &str = "kube.workload.error.view_only";
 const EVENTS_HOME: &str = "default";
 const EVENTS_CAP: usize = 50;
 const PODS_CAP: usize = 500;
@@ -152,6 +148,7 @@ enum Part {
     Owner,
     Pods,
     Events,
+    Managed,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -338,7 +335,7 @@ async fn opening(db: &Db, address: &ObjectAddress, owner: &Parent) -> Result<Opt
     Ok(row.map(|row| Opening::workload(row.id)))
 }
 
-fn known(address: &ObjectAddress) -> &str {
+pub(crate) fn known(address: &ObjectAddress) -> &'static str {
     match &address.kind {
         AddressKind::Known(entry) => entry.id,
         AddressKind::Custom { .. } => "",
@@ -391,6 +388,12 @@ impl Offer {
             reason,
         }
     }
+
+    fn close(&mut self, reason: &'static str) {
+        if self.allowed {
+            *self = Self::unless(Some(reason));
+        }
+    }
 }
 
 impl Actions {
@@ -406,38 +409,25 @@ impl Actions {
 
     fn of(viewer: &Viewer<'_>, cluster: &cluster::Model, address: &ObjectAddress) -> Self {
         let kind = known(address);
+        let granted = Granted::stored(cluster);
         let changed = |kinds: &[&str], function: &str, permission: &str| {
             Offer::unless(
                 (!kinds.contains(&kind))
                     .then_some(REASON_KIND)
-                    .or_else(|| fixed(cluster, address.namespace.as_ref()))
+                    .or_else(|| operable(&granted, address.namespace.as_ref()).err())
                     .or_else(|| viewer.stop_change(function, permission)),
             )
         };
         Self {
-            yaml: Offer::unless(viewer.stop(YAML, EDIT_RIGHT)),
-            edit: changed(&EDITED, APPLY_YAML, EDIT_RIGHT),
-            delete: changed(&DELETED, DELETE, DELETE_RIGHT),
+            yaml: Offer::unless(viewer.stop(object_yaml::GET, EDIT)),
+            edit: changed(&EDITED, object_yaml::APPLY, EDIT),
+            delete: changed(&DELETED, DELETE, DELETE),
             logs: Offer::unless(if kind == POD {
                 viewer.stop(LOG, LOGS)
             } else {
                 Some(REASON_KIND)
             }),
         }
-    }
-}
-
-fn fixed(cluster: &cluster::Model, namespace: Option<&Namespace>) -> Option<&'static str> {
-    let granted = match Granted::stored(cluster) {
-        Ok(granted) => granted,
-        Err(refused) => return Some(refused.key()),
-    };
-    let covered = namespace.map_or(granted.scope == Scope::All, |namespace| {
-        covers(&granted.scope, namespace)
-    });
-    match granted.rights {
-        Rights::View => Some(REASON_VIEW_ONLY),
-        Rights::Work | Rights::Full => (!covered).then_some(ERROR_NAMESPACE),
     }
 }
 
@@ -502,11 +492,15 @@ impl Shown {
             _ => Facts::default(),
         };
         let row = format!("{address}/{}", object.uid().unwrap_or_default());
+        let row = ObjectRow::parse(&row).ok();
+        let mut actions = Actions::of(viewer, gate.row(), address);
+        if row.is_none() {
+            actions.delete.close(ERROR_ADDRESS);
+        }
         Self {
-            id: ObjectRow::parse(&row).map_or_else(|_| address.to_string(), |row| row.to_string()),
+            id: row.map_or_else(|| address.to_string(), |row| row.to_string()),
             kind: label(object.kind().kind()),
             created_at: object_facts::moment(object.value(), "/metadata/creationTimestamp"),
-            managed: object_facts::managed(object),
             facts,
             containers,
             ports,
@@ -515,7 +509,7 @@ impl Shown {
             tls,
             conditions: object_facts::conditions(object),
             labels: object_facts::labels(object),
-            ..Self::new(address, gate, Actions::of(viewer, gate.row(), address))
+            ..Self::new(address, gate, actions)
         }
     }
 
@@ -533,11 +527,13 @@ impl Shown {
             object,
             pod,
         } = read;
-        let (status, events, pods, (owner, unowned)) = tokio::join!(
+        let managers = Managers::new(reading.clone());
+        let (status, events, pods, (owner, unowned), managed) = tokio::join!(
             status(client, object, pod.as_ref(), now, until),
             events(client, &reading, object, until),
             pods(client, address, object, until),
             owner(client, object, pod.is_some(), until),
+            managers.owner(client, object, until),
         );
         match status {
             Ok(status) => self.status = status,
@@ -558,7 +554,20 @@ impl Shown {
         if let Some(error) = unowned {
             self.miss(Part::Owner, &error);
         }
+        match managed {
+            Ok(owner) => self.managed = owner.as_ref().map(ManagedView::of),
+            Err(doubt) => self.doubt(doubt),
+        }
         Ok(owner)
+    }
+
+    fn doubt(&mut self, doubt: Doubt) {
+        match doubt {
+            Doubt::Partial => self.denied.push(Part::Managed),
+            Doubt::Unread(error) => self.miss(Part::Managed, &error),
+        }
+        self.actions.edit.close(REASON_SOURCE);
+        self.actions.delete.close(REASON_SOURCE);
     }
 
     fn stand(&mut self, address: &ObjectAddress, mut pods: Vec<ServicePod>) {

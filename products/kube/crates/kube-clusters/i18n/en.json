@@ -312,6 +312,7 @@
     },
     "config_map": {
       "action": {
+        "delete": "Delete",
         "open": "Open"
       },
       "column": {
@@ -366,6 +367,7 @@
     },
     "ingress": {
       "action": {
+        "delete": "Delete",
         "open": "Open"
       },
       "column": {
@@ -395,9 +397,11 @@
     },
     "object": {
       "action": {
+        "delete": "Delete",
         "kind": "Keel does not do this with objects of this kind here",
         "read_only": "This token may only read",
         "right": "Your account has no right to this",
+        "source": "Keel cannot tell whether Flux or Argo CD manages this object",
         "unread": "The object has not been read"
       },
       "cut": "Only the first {limit} are read. Choose a namespace to see the rest",
@@ -459,7 +463,7 @@
           "title": "Nothing of this kind here"
         },
         "foreign": {
-          "text": "The account from the kubeconfig file has no right to {verb} {resource} in the API group {group}. Grant it in the cluster and open the section again",
+          "text": "The account from the kubeconfig file has no right to {verb} {resource} in the API group {group}. Grant it in the cluster and try again",
           "title": "Keel may not look here"
         },
         "outdated": {
@@ -623,6 +627,7 @@
     },
     "pod": {
       "action": {
+        "delete": "Delete",
         "open": "Open"
       },
       "column": {
@@ -654,6 +659,7 @@
     },
     "service": {
       "action": {
+        "delete": "Delete",
         "open": "Open"
       },
       "column": {

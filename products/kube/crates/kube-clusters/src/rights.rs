@@ -29,6 +29,7 @@ struct Pick {
     rename_all = "camelCase"
 )]
 struct Shown {
+    name: String,
     own: bool,
     manifest: Option<String>,
     apply_command: Option<String>,
@@ -130,6 +131,7 @@ fn rights() -> FunctionDef {
                 .ok_or_else(missing)?;
             if !row.own_account {
                 return Ok(Shown {
+                    name: row.name,
                     own: false,
                     manifest: None,
                     apply_command: None,
@@ -140,6 +142,7 @@ fn rights() -> FunctionDef {
             let clusters = call.require::<dyn Clusters>()?;
             let drawn = Drawn::read(clusters.as_ref(), call.db(), &row.id, &granted, until).await?;
             Ok(Shown {
+                name: row.name,
                 own: true,
                 manifest: Some(drawn.manifest),
                 apply_command: Some(APPLY.to_owned()),

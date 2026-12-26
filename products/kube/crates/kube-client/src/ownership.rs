@@ -2,9 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
-use crate::address::{ObjectName, group_of, is_group, is_kind, uid};
+use crate::address::{Namespace, ObjectName, group_of, is_group, is_kind, uid};
 use crate::error::Error;
 use crate::model::{Kind, Meta, Workload};
+use crate::objects::Object;
 use crate::table::Row;
 use crate::text::clean;
 
@@ -16,6 +17,7 @@ const ARGO_HOME_NAME: &str = "in-cluster";
 const IMAGE_UPDATER: &str = "keel.sh/";
 const APPS: &str = "apps";
 const BATCH: &str = "batch";
+const SECRET: &str = "Secret";
 pub const POD_TEMPLATE_HASH: &str = "pod-template-hash";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,7 +47,15 @@ pub struct Owner {
 pub struct Application {
     pub namespace: String,
     pub name: String,
-    resources: BTreeSet<(Kind, String, String)>,
+    resources: BTreeSet<Place>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Place {
+    group: String,
+    kind: String,
+    namespace: String,
+    name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -221,27 +231,55 @@ impl Destination {
 }
 
 impl Deployed {
-    fn place(self) -> Option<(Kind, String, String)> {
-        let kind = Kind::parse(&self.kind?)?;
-        (self.group? == kind.resource().group).then_some((kind, self.namespace?, self.name?))
+    fn place(self) -> Option<Place> {
+        let place = Place {
+            group: self.group.unwrap_or_default(),
+            kind: self.kind?,
+            namespace: self.namespace.unwrap_or_default(),
+            name: self.name?,
+        };
+        let is_placed = place.namespace.is_empty() || Namespace::parse(&place.namespace).is_ok();
+        let is_secret = place.group.is_empty() && place.kind == SECRET;
+        (is_group(&place.group)
+            && is_kind(&place.kind)
+            && is_placed
+            && ObjectName::parse(&place.name).is_ok()
+            && !is_secret)
+            .then_some(place)
     }
 }
 
 pub fn of(workload: &Workload, applications: &[Application]) -> Option<Owner> {
-    let place = (
-        workload.kind,
-        workload.namespace.clone(),
-        workload.name.clone(),
-    );
+    let place = Place {
+        group: workload.kind.resource().group.to_owned(),
+        kind: workload.kind.as_str().to_owned(),
+        namespace: workload.namespace.clone(),
+        name: workload.name.clone(),
+    };
+    deploying(&place, applications).or_else(|| workload.marked.clone())
+}
+
+pub fn of_object(object: &Object, applications: &[Application]) -> Option<Owner> {
+    let place = Place {
+        group: object.kind().group().to_owned(),
+        kind: object.kind().kind().to_owned(),
+        namespace: object
+            .namespace()
+            .map_or_else(String::new, ToString::to_string),
+        name: object.name().to_string(),
+    };
+    deploying(&place, applications).or_else(|| object.marked())
+}
+
+fn deploying(place: &Place, applications: &[Application]) -> Option<Owner> {
     applications
         .iter()
-        .find(|application| application.resources.contains(&place))
+        .find(|application| application.resources.contains(place))
         .map(|application| Owner {
             tool: Tool::ArgoApplication,
             name: application.name.clone(),
             namespace: Some(application.namespace.clone()),
         })
-        .or_else(|| workload.marked.clone())
 }
 
 pub(crate) fn marked(
@@ -289,6 +327,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::address::ObjectKind;
     use crate::model::RawWorkload;
 
     fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -394,5 +433,66 @@ mod tests {
         let listed = [application("web", home(), "apps", "Deployment")];
         assert_eq!(owned(tracked.clone(), &[]).as_deref(), Some("old"));
         assert_eq!(owned(tracked, &listed).as_deref(), Some("web"));
+    }
+
+    #[test]
+    fn any_object_belongs_to_the_application_that_lists_it_and_a_secret_is_not_remembered() {
+        let application = serde_json::from_value::<RawApplication>(json!({
+            "metadata": { "name": "web", "namespace": "argocd" },
+            "spec": { "destination": { "name": "in-cluster" } },
+            "status": { "resources": [
+                { "kind": "ConfigMap", "namespace": "shop", "name": "settings" },
+                { "group": "networking.k8s.io", "kind": "Ingress", "namespace": "shop", "name": "web" },
+                { "group": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "system:web" },
+                { "kind": "Secret", "namespace": "shop", "name": "key" },
+                { "kind": "Service", "namespace": "shop", "name": "a/b" },
+                { "kind": "Service", "namespace": "Not one", "name": "web" },
+                { "group": "a/b", "kind": "Service", "name": "web" },
+                { "namespace": "shop", "name": "web" },
+            ] },
+        }))
+        .unwrap()
+        .read();
+        let kept: Vec<&str> = application
+            .resources
+            .iter()
+            .map(|place| place.kind.as_str())
+            .collect();
+        assert_eq!(kept, ["ConfigMap", "Ingress", "ClusterRole"]);
+        let applications = [application];
+        let owner = |kind: ObjectKind, namespace: &str, name: &str, labels: Value| {
+            let object = Object::of(
+                &kind,
+                json!({
+                    "apiVersion": kind.api_version(), "kind": kind.kind(),
+                    "metadata": { "name": name, "namespace": namespace, "labels": labels },
+                }),
+            )
+            .unwrap();
+            of_object(&object, &applications).map(|owner| owner.name)
+        };
+        let map = || ObjectKind::new("", "v1", "configmaps", "ConfigMap", true);
+        let ingress = ObjectKind::new("networking.k8s.io", "v1", "ingresses", "Ingress", true);
+        let role = ObjectKind::new(
+            "rbac.authorization.k8s.io",
+            "v1",
+            "clusterroles",
+            "ClusterRole",
+            false,
+        );
+        let flux = json!({ "kustomize.toolkit.fluxcd.io/name": "apps" });
+        let instance = json!({ "app.kubernetes.io/instance": "web" });
+        for (kind, namespace, name, labels, expected) in [
+            (map(), "shop", "settings", json!({}), Some("web")),
+            (map(), "shop", "settings", flux.clone(), Some("web")),
+            (map(), "shop", "other", flux, Some("apps")),
+            (map(), "shop", "other", instance, None),
+            (map(), "blog", "settings", json!({}), None),
+            (ingress, "shop", "web", json!({}), Some("web")),
+            (role, "", "system:web", json!({}), Some("web")),
+        ] {
+            let found = owner(kind, namespace, name, labels);
+            assert_eq!(found.as_deref(), expected, "{namespace}/{name}");
+        }
     }
 }

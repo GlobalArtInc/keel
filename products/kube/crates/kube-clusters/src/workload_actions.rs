@@ -15,11 +15,10 @@ use keel_kube_client::status;
 use keel_kube_client::{Client, Error, Kind as WorkloadKind, Name, Outcome, Scope, Workload};
 
 use crate::api::Clusters;
+use crate::managers::owned;
 use crate::snapshots::Sheets;
 use crate::workload;
-use crate::workload_page::{
-    self, Doubt, ERROR_GONE, LIMIT, Place, clean, label, opened, owned, within,
-};
+use crate::workload_page::{self, ERROR_GONE, LIMIT, Place, clean, label, opened, within};
 use crate::workload_yaml::{self, Draft, Edit, Pen};
 
 pub(crate) const RESTART: &str = "kube.workload.restart";
@@ -648,11 +647,9 @@ impl Desk {
         reading: &Scope,
         until: Instant,
     ) -> Result<Option<Owner>> {
-        match owned(client, live, reading, until).await {
-            Ok(owner) => Ok(owner),
-            Err(Doubt::Unread(error)) => Err(self.actor.unread(&error)),
-            Err(Doubt::Partial) => Err(KeelError::conflict(ERROR_SOURCE)),
-        }
+        owned(client, live, reading, until)
+            .await
+            .map_err(|doubt| doubt.refusal(&self.actor, ERROR_SOURCE))
     }
 
     async fn aim(

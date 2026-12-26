@@ -55,23 +55,23 @@ impl Places {
 }
 
 pub(crate) fn printed(table: &Table) -> Option<(PodStatus, Option<&str>)> {
-    let pod = table.rows.first()?;
-    Some(state(pod, &Places::of(&table.columns)))
+    state(table.rows.first()?, &Places::of(&table.columns))
 }
 
-fn state<'r>(pod: &'r Row, places: &Places) -> (PodStatus, Option<&'r str>) {
-    let text = |place: Option<usize>| match pod.cells.get(place?)?.as_ref() {
+fn state<'r>(pod: &'r Row, places: &Places) -> Option<(PodStatus, Option<&'r str>)> {
+    let text = |place: usize| match pod.cells.get(place)?.as_ref() {
         Some(Cell::Text(text)) => Some(text.as_str()),
         _ => None,
     };
-    let reason = text(places.status).unwrap_or_default();
-    let status = PodStatus::of(reason, text(places.ready));
+    let place = places.status.filter(|place| *place < pod.cells.len())?;
+    let reason = text(place).unwrap_or_default();
+    let status = PodStatus::of(reason, places.ready.and_then(text));
     let is_told = match status {
         PodStatus::Failed => reason != FAILED,
         PodStatus::Unknown => reason == NODE_LOST,
         _ => false,
     };
-    (status, is_told.then_some(reason))
+    Some((status, is_told.then_some(reason)))
 }
 
 #[async_trait]
@@ -194,10 +194,10 @@ fn cells(
     used: Option<&PodUsage>,
 ) -> Vec<Option<Cell>> {
     let cell = |place: Option<usize>| pod.cells.get(place?)?.as_ref();
-    let (status, told) = state(pod, places);
+    let (status, told) = state(pod, places).unzip();
     vec![
-        Some(Cell::Text(status.key().to_owned())),
-        told.map(|reason| Cell::Text(reason.to_owned())),
+        status.map(|status| Cell::Text(status.key().to_owned())),
+        told.flatten().map(|reason| Cell::Text(reason.to_owned())),
         owner.map(|owner| Cell::Text(format!("{} {}", owner.kind, owner.name))),
         cell(places.node).and_then(|node| fitting(Shape::Text, node)),
         cell(places.restarts).and_then(restarts),

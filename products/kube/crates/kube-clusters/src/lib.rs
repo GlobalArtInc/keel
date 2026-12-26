@@ -13,6 +13,7 @@ mod kinds;
 mod lanes;
 mod load;
 mod log_tail;
+mod managers;
 mod namespaces;
 mod object_actions;
 mod object_facts;

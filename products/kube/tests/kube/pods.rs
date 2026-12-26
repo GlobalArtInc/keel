@@ -184,6 +184,39 @@ async fn pods_are_listed_without_the_load_and_the_owners_that_could_not_be_read(
 }
 
 #[tokio::test]
+async fn a_pod_whose_state_was_not_printed_has_none_and_is_not_counted() {
+    let fake = Fake::start(|seen| match seen.path.as_str() {
+        LISTED => {
+            let metadata = json!({ "name": "web", "namespace": "shop", "uid": "u-web" });
+            let items = json!([{ "metadata": metadata }]);
+            Answer::Json(200, json!({ "kind": "PodList", "items": items }))
+        }
+        _ => Answer::Json(404, json!({})),
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+
+    let page = list(&harness, PODS, json!({})).await;
+    let keys = ["name", "status", "statusText"];
+    assert_eq!(shown(&page, &keys), json!([["web", null, null]]));
+    assert_eq!(page["footer"], Value::Null);
+
+    let blank = Fake::start(|seen| match seen.path.as_str() {
+        LISTED => {
+            let pods = [row("shop", "web", json!(["web", "1/1", ""]))];
+            table(&["Name", "Ready", "Status"], &pods, "")
+        }
+        _ => Answer::Json(404, json!({})),
+    });
+    attach(&harness, &blank, "view", "null").await;
+    let page = list(&harness, PODS, json!({})).await;
+    assert_eq!(shown(&page, &keys), json!([["web", "unknown", null]]));
+    let unready = words(&harness, "kube.pod.not_ready", &json!({ "count": 1 }));
+    assert_eq!(page["footer"], json!(unready));
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn the_columns_of_the_pods_stand_in_their_order() {
     let harness = seeded().await;
     let http = harness.http().await;

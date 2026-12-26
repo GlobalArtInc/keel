@@ -16,6 +16,7 @@ use keel_kube_client::{
 use crate::api::{CLUSTER_PARAM, Stored};
 use crate::kinds::{OwnColumn, Section};
 use crate::namespaces;
+use crate::object_actions::{DELETE, DELETED, PREVIEW};
 use crate::object_page::GET;
 use crate::object_place::{Gate, ObjectAddress, Refusal};
 use crate::poll::is_system;
@@ -29,6 +30,7 @@ const NAMESPACE: &str = "namespace";
 const CREATED_AT: &str = "createdAt";
 const STATUS: &str = "status";
 const OPEN: &str = "open";
+const REMOVE: &str = "delete";
 const NOTHING: &str = "<none>";
 const WHOLE_NUMBERS: f64 = 9_007_199_254_740_992.0;
 const BESIDE: Duration = Duration::from_secs(1);
@@ -702,22 +704,40 @@ pub(crate) fn list(section: &'static Section, reader: Reader) -> FunctionDef {
     for column in others.into_iter().filter_map(drawn) {
         screen = screen.column(column);
     }
+    screen = screen
+        .column(Column::new(CREATED_AT, ColumnType::Datetime).sortable())
+        .action(
+            Action::new(OPEN, ActionRole::Child)
+                .screen(GET)
+                .params([("id", "$object"), (CLUSTER_PARAM, "$screen.params.cluster")])
+                .icon("folder-open")
+                .hidden_if("object == null")
+                .default()
+                .row_only(),
+        );
+    let is_deleted = section.kinds.iter().all(|kind| DELETED.contains(kind));
+    screen = if is_deleted {
+        screen
+            .fixed_if("object == null")
+            .action(
+                Action::new(REMOVE, ActionRole::Delete)
+                    .function(DELETE)
+                    .hidden_if("object == null")
+                    .confirm_with(ConfirmDetails {
+                        destructive: true,
+                        from: Some(PREVIEW.to_owned()),
+                        ..ConfirmDetails::default()
+                    }),
+            )
+            .row_actions([OPEN, REMOVE])
+    } else {
+        screen.row_actions([OPEN])
+    };
     function::<ListQuery, Page<Listed>>(section.function)
         .kind(Kind::List)
         .access(Level::Admin, READ)
         .unowned()
         .ui(screen
-            .column(Column::new(CREATED_AT, ColumnType::Datetime).sortable())
-            .action(
-                Action::new(OPEN, ActionRole::Child)
-                    .screen(GET)
-                    .params([("id", "$object"), (CLUSTER_PARAM, "$screen.params.cluster")])
-                    .icon("folder-open")
-                    .hidden_if("object == null")
-                    .default()
-                    .row_only(),
-            )
-            .row_actions([OPEN])
             .empty(&format!("{entity}.empty"), None)
             .invalidate_on(["kube.object.*", "kube.workload.*", "kube.cluster.*"]))
         .default_sort(NAME, SortDir::Asc)

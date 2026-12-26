@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel_kube_client::catalog;
+use keel_kube_client::ownership::Owner;
 use keel_kube_client::status::{self, PodStatus, Trouble};
 use keel_kube_client::{Container, ContainerState, Namespace, Object, ObjectName, Pod};
 
@@ -351,14 +352,18 @@ pub(crate) fn events_uid(object: &Object) -> Option<&str> {
     text(object.value(), CONFIG_MIRROR).or_else(|| object.uid())
 }
 
-pub(crate) fn managed(object: &Object) -> Option<ManagedView> {
-    let owner = object.marked()?;
-    let filled = |text: &str| Some(label(text)).filter(|text| !text.is_empty());
-    Some(ManagedView {
-        by: owner.tool.manager(),
-        name: filled(&owner.name)?,
-        namespace: owner.namespace.as_deref().and_then(filled),
-    })
+impl ManagedView {
+    pub(crate) fn of(owner: &Owner) -> Self {
+        Self {
+            by: owner.tool.manager(),
+            name: label(&owner.name),
+            namespace: owner
+                .namespace
+                .as_deref()
+                .map(label)
+                .filter(|namespace| !namespace.is_empty()),
+        }
+    }
 }
 
 pub(crate) fn conditions(object: &Object) -> Vec<ConditionView> {

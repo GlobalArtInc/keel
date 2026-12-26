@@ -6,18 +6,19 @@ use keel::sdk::futures::future::join_all;
 use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::serde_json::Map;
 use keel::sdk::tokio;
-use keel::sdk::tokio::sync::OnceCell;
 use keel::sdk::tokio::time::{Instant, timeout};
-use keel_kube_client::ownership::{Application, Owner, Tool};
+use keel_kube_client::ownership::Owner;
 use keel_kube_client::{Client, Error, Namespace, Object, ObjectKind, Outcome, Scope};
 
-use crate::access::{Granted, Rights};
+use crate::access::Granted;
 use crate::cluster;
+use crate::managers::Managers;
+use crate::object_facts::{CONFIG_MAP, INGRESS, POD, SERVICE};
+use crate::object_page::{known, object};
 use crate::object_place::{AddressKind, Gate, ObjectAddress, ObjectRow};
-use crate::object_yaml::object;
 use crate::snapshot::same;
 use crate::workload_actions::{self, ANSWER, Actor, ERROR_KIND, Lane, Lanes, barred, manager};
-use crate::workload_page::{self, Doubt, ERROR_NAMESPACE, LIMIT, covers, label, opened, within};
+use crate::workload_page::{self, LIMIT, label, opened, operable, within};
 use crate::workload_yaml::{self, Target};
 
 pub(crate) const DELETE: &str = "kube.object.delete";
@@ -28,16 +29,8 @@ const CHANGED: &str = "kube.object.changed";
 const IDS_MAX: usize = 50;
 const AT_ONCE: usize = 5;
 const WHOLE: Duration = Duration::from_secs(60);
-const POD: &str = "pod";
-const DELETED: [&str; 4] = [POD, "config_map", "service", "ingress"];
+pub(crate) const DELETED: [&str; 4] = [POD, CONFIG_MAP, SERVICE, INGRESS];
 const ANOTHER_UID: &str = "UID in precondition";
-const FLUX: [(&str, Tool); 2] = [
-    ("kustomize.toolkit.fluxcd.io", Tool::FluxKustomization),
-    ("helm.toolkit.fluxcd.io", Tool::FluxRelease),
-];
-const ARGO_TRACKING: &str = "argocd.argoproj.io/tracking-id";
-const ARGO_INSTANCE: &str = "app.kubernetes.io/instance";
-const ERROR_VIEW_ONLY: &str = "kube.workload.error.view_only";
 const ERROR_TIMEOUT: &str = "kube.cluster.error.timeout";
 const ERROR_GONE: &str = "kube.object.error.gone";
 const ERROR_MANAGED: &str = "kube.object.error.managed";
@@ -89,14 +82,11 @@ impl Seat {
             return Err(unfit(&self.address));
         };
         let row = self.gate.row();
-        let granted = Granted::stored(row)?;
-        match granted.rights {
-            Rights::View => Err(barred(&row.name, namespace.as_str(), ERROR_VIEW_ONLY)),
-            Rights::Work | Rights::Full if !covers(&granted.scope, namespace) => {
-                Err(barred(&row.name, namespace.as_str(), ERROR_NAMESPACE))
-            }
-            Rights::Work | Rights::Full => Ok(granted.reading()),
-        }
+        let granted = Granted::stored(row);
+        operable(&granted, Some(namespace)).map_err(|key| match granted {
+            Ok(_) => barred(&row.name, namespace.as_str(), key),
+            Err(refused) => refused.into(),
+        })
     }
 
     fn is(&self, kinds: &[&str]) -> bool {
@@ -140,8 +130,7 @@ impl Target for Seat {
 
 pub(crate) struct Site {
     pub client: Client,
-    reading: Scope,
-    applications: OnceCell<Result<Vec<Application>, Doubt>>,
+    managers: Managers,
 }
 
 impl Site {
@@ -156,8 +145,7 @@ impl Site {
             .map_err(|key| actor.unsent(&key))?;
         Ok(Self {
             client,
-            reading,
-            applications: OnceCell::new(),
+            managers: Managers::new(reading),
         })
     }
 
@@ -167,76 +155,11 @@ impl Site {
         live: &Object,
         until: Instant,
     ) -> Result<Option<Owner>> {
-        let marked = marked(live);
-        if marked.is_some() || is_made(live) {
-            return Ok(marked);
-        }
-        let applications = self.applications.get_or_init(|| self.deployed(until)).await;
-        match applications {
-            Ok(applications) => Ok(listed(live, applications)),
-            Err(Doubt::Unread(error)) => Err(actor.unread(error)),
-            Err(Doubt::Partial) => Err(KeelError::conflict(ERROR_SOURCE)),
-        }
+        self.managers
+            .owner(&self.client, live, until)
+            .await
+            .map_err(|doubt| doubt.refusal(actor, ERROR_SOURCE))
     }
-
-    async fn deployed(&self, until: Instant) -> Result<Vec<Application>, Doubt> {
-        match within(until, self.client.applications(&self.reading)).await {
-            Ok(None) => Ok(Vec::new()),
-            Ok(Some(applications)) if self.reading == Scope::All => Ok(applications),
-            Ok(Some(_)) | Err(Error::Forbidden { .. }) => Err(Doubt::Partial),
-            Err(error) => Err(Doubt::Unread(error)),
-        }
-    }
-}
-
-fn marked(live: &Object) -> Option<Owner> {
-    let metadata = &live.value()["metadata"];
-    let mark = |part: &str, key: &str| {
-        metadata[part][key]
-            .as_str()
-            .filter(|text| !text.is_empty())
-            .map(str::to_owned)
-    };
-    let flux = FLUX.into_iter().find_map(|(group, tool)| {
-        Some(Owner {
-            tool,
-            name: mark("labels", &format!("{group}/name"))?,
-            namespace: mark("labels", &format!("{group}/namespace")),
-        })
-    });
-    flux.or_else(|| {
-        let tracking = mark("annotations", ARGO_TRACKING)?;
-        let application = tracking.split(':').next()?;
-        let (namespace, name) = match application.split_once('_') {
-            Some((namespace, name)) => (Some(namespace.to_owned()), name),
-            None => (None, application),
-        };
-        (!name.is_empty()).then(|| Owner {
-            tool: Tool::ArgoApplication,
-            name: name.to_owned(),
-            namespace,
-        })
-    })
-}
-
-fn is_made(live: &Object) -> bool {
-    live.value()["metadata"]["ownerReferences"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|parent| parent["controller"] == true)
-}
-
-fn listed(live: &Object, applications: &[Application]) -> Option<Owner> {
-    let instance = live.value()["metadata"]["labels"][ARGO_INSTANCE].as_str()?;
-    applications
-        .iter()
-        .find(|application| application.name == instance)
-        .map(|application| Owner {
-            tool: Tool::ArgoApplication,
-            name: application.name.clone(),
-            namespace: Some(application.namespace.clone()),
-        })
 }
 
 pub(crate) fn unagreed(owner: &Owner) -> KeelError {
@@ -258,13 +181,6 @@ pub(crate) async fn announce(actor: &Actor, objects: &[&ObjectAddress]) {
         actor.lanes.sheets.forget(&cluster, kind);
         let params = json!({ "cluster": cluster, "kind": kind, "objects": objects });
         actor.announce(CHANGED, params).await;
-    }
-}
-
-fn known(address: &ObjectAddress) -> &'static str {
-    match &address.kind {
-        AddressKind::Known(entry) => entry.id,
-        AddressKind::Custom { .. } => "",
     }
 }
 

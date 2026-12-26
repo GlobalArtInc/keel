@@ -11,6 +11,8 @@ use crate::support::{PRODUCTION, STAGING, attach, data, execute, journal, seeded
 
 const GET: &str = "kube.object.get";
 const LOG: &str = "kube.pod.log";
+const DELETE: &str = "kube.object.delete";
+const APPLICATIONS: &str = "/apis/argoproj.io/v1alpha1/applications";
 const CHECKOUT: &str = "00000000000000000000000011";
 const VALUE: &str = "words-of-the-owner";
 const SOON: Duration = Duration::from_secs(10);
@@ -295,7 +297,7 @@ async fn a_row_of_a_list_opens_the_page_of_its_object() {
         let answer = http.get(Who::Admin, &path).await;
         assert_eq!(answer.status, 200, "{}", answer.body);
         let ui = answer.json()["ui"].clone();
-        assert_eq!(ui["row_actions"], json!(["open"]), "{entity}");
+        assert_eq!(ui["row_actions"], json!(["open", "delete"]), "{entity}");
         let open = &ui["actions"][0];
         assert_eq!(open["screen"], json!(GET), "{entity}");
         assert_eq!(open["default"], json!(true), "{entity}");
@@ -303,7 +305,18 @@ async fn a_row_of_a_list_opens_the_page_of_its_object() {
             open["params"],
             json!({ "id": "$object", "cluster": "$screen.params.cluster" })
         );
-        assert_eq!(open["hidden_if"], json!({ "eq": ["object", null] }));
+        let unaddressed = json!({ "eq": ["object", null] });
+        assert_eq!(open["hidden_if"], unaddressed);
+        let delete = &ui["actions"][1];
+        assert_eq!(delete["role"], json!("delete"), "{entity}");
+        assert_eq!(delete["function"], json!(DELETE), "{entity}");
+        assert_eq!(
+            delete["confirm"]["from"],
+            json!("kube.object.delete.preview")
+        );
+        assert_eq!(delete["confirm"]["destructive"], json!(true));
+        assert_eq!(delete["hidden_if"], unaddressed);
+        assert_eq!(ui["fixed_if"], unaddressed, "{entity}");
     }
     http.stop().await.expect("the server stops");
     harness.finish().await;
@@ -348,7 +361,7 @@ async fn a_service_a_config_map_and_an_ingress_show_their_own_parts() {
         json!("db.example.com")
     );
     assert_eq!((&away["pods"], &away["unread"]), (&json!([]), &json!([])));
-    assert_eq!(fake.seen().len(), asked + 2, "its pods are not asked for");
+    assert_eq!(fake.seen().len(), asked + 3, "its pods are not asked for");
 
     let map = page(&harness, "config_map/shop/settings").await;
     assert_eq!(
@@ -415,6 +428,90 @@ async fn an_action_that_is_closed_says_why() {
         json!(reasons(data(&reply))),
         json!([right, right, right, "kube.object.action.kind"])
     );
+
+    let nameless = Fake::start(|seen| match shop(seen) {
+        Answer::Json(status, mut object) => {
+            object["metadata"]["uid"] = Value::Null;
+            Answer::Json(status, object)
+        }
+        answer => answer,
+    });
+    attach(&harness, &nameless, "work", "null").await;
+    let map = page(&harness, "config_map/shop/settings").await;
+    let addressless = "kube.object.error.address";
+    assert_eq!(map["id"], json!(address("config_map/shop/settings")));
+    assert_eq!(
+        json!(reasons(&map)),
+        json!([null, null, addressless, "kube.object.action.kind"])
+    );
+    let ids = json!({ "ids": [map["id"]] });
+    let reply = harness.call(Who::Admin, DELETE, ids).await;
+    assert_eq!(
+        reply.error().map(|error| error.key.as_str()),
+        Some(addressless)
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_page_tells_the_manager_that_the_deletion_will_find() {
+    let application = json!({
+        "metadata": { "name": "web", "namespace": "argocd" },
+        "spec": { "destination": { "name": "in-cluster" } },
+        "status": { "resources": [{ "kind": "ConfigMap", "namespace": "shop", "name": "settings" }] },
+    });
+    let answer = json!({ "items": [application], "message": "not now" });
+    let argo = json!({ "by": "argo", "name": "web", "namespace": "argocd" });
+    let (none, part) = (json!([]), json!(["managed"]));
+    let source = json!("kube.object.action.source");
+    let harness = seeded().await;
+    for (status, managed, denied, unread, closed, error) in [
+        (
+            200,
+            &argo,
+            &none,
+            &none,
+            &Value::Null,
+            "kube.object.error.managed",
+        ),
+        (
+            403,
+            &Value::Null,
+            &part,
+            &none,
+            &source,
+            "kube.object.error.source",
+        ),
+        (
+            503,
+            &Value::Null,
+            &none,
+            &part,
+            &source,
+            "kube.workload.error.not_sent",
+        ),
+    ] {
+        let answer = answer.clone();
+        let fake = Fake::start(move |seen| match seen.path.as_str() {
+            APPLICATIONS => Answer::Json(status, answer.clone()),
+            _ => shop(seen),
+        });
+        attach(&harness, &fake, "work", "null").await;
+
+        let pod = page(&harness, "pod/shop/checkout-1").await;
+        assert_eq!(pod["actions"]["delete"]["allowed"], json!(true), "{status}");
+        assert!(!fake.seen().iter().any(|seen| seen.path == APPLICATIONS));
+
+        let map = page(&harness, "config_map/shop/settings").await;
+        assert_eq!(&map["managed"], managed, "{status}");
+        assert_eq!((&map["denied"], &map["unread"]), (denied, unread));
+        assert_eq!([reasons(&map)[1], reasons(&map)[2]], [closed, closed]);
+
+        let ids = json!({ "ids": [map["id"]] });
+        let reply = harness.call(Who::Admin, DELETE, ids).await;
+        assert_eq!(data(&reply)["results"][0]["error"], json!(error));
+        assert!(fake.seen().iter().all(|seen| seen.method == "GET"));
+    }
     harness.finish().await;
 }
 
@@ -499,11 +596,18 @@ async fn a_log_is_opened_only_for_a_container_of_a_pod_that_is_seen() {
             "kube.workload.error.container",
         ),
         ("pod/shop/gone", 404, "kube.object.error.gone"),
-        ("pod/blog/web-1", 503, "kube.object.refusal.outside.text"),
+        ("pod/blog/web-1", 403, "kube.object.refusal.outside.text"),
     ] {
         let answer = http.get(Who::Admin, &log_of(rest)).await;
         assert_eq!(answer.status, status, "{}", answer.body);
         assert!(answer.body.contains(key), "{}", answer.body);
+    }
+    let map = json!({ "id": address("config_map/blog/settings") });
+    let pod = json!({ "ids": [address("pod/blog/web-1/u-web-1")] });
+    for (function, params) in [("kube.object.yaml", map), (DELETE, pod)] {
+        let reply = harness.call(Who::Admin, function, params).await;
+        let code = reply.error().map(|error| error.code);
+        assert_eq!(code, Some(ErrorCode::Forbidden), "{function}");
     }
     let reseller = http
         .get(Who::Reseller, &log_of("pod/shop/checkout-1"))
@@ -573,14 +677,16 @@ async fn an_open_log_is_named_in_the_audit_and_ends_with_the_access_of_the_clust
     assert!(log.closes_within(SOON).await, "the access has changed");
 
     let path = format!(
-        "{}&container=migrate&previous=true",
+        "{}&container=migrate&previous=true&since=2026-12-25T09:00:00Z",
         log_of("pod/shop/checkout-1")
     );
     let mut log = http.stream(&path, &admin).await;
     assert_eq!(log.next_event().await.json()["text"], json!("ready"));
     let last = fake.seen().pop().expect("the last request");
     assert!(last.query.contains("container=migrate"), "{}", last.query);
-    assert!(last.query.contains("previous=true"), "{}", last.query);
+    for part in ["previous=true", "tailLines=5000", "sinceTime=2026-12-25T09"] {
+        assert!(last.query.contains(part), "{part}: {}", last.query);
+    }
     assert!(!last.query.contains("follow"), "{}", last.query);
     drop(log);
     http.stop().await.expect("the server stops");

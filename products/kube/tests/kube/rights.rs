@@ -145,6 +145,7 @@ async fn a_cluster_that_does_not_name_its_kinds_still_gives_the_command() {
     let harness = connected(&former).await;
     let bare = bare(&harness, json!({ "access": "view" })).await;
     let expected = json!({
+        "name": "production",
         "own": true,
         "manifest": bare,
         "applyCommand": APPLY,
@@ -174,7 +175,8 @@ async fn an_account_that_is_not_of_keel_gets_no_command_and_an_unknown_cluster_i
     execute(&harness, "UPDATE kube_cluster SET own_account = false").await;
     assert_eq!(
         rights(&harness).await,
-        json!({ "own": false, "manifest": null, "applyCommand": null, "customKnown": false })
+        json!({ "name": "production", "own": false, "manifest": null, "applyCommand": null,
+                "customKnown": false })
     );
     assert!(fake.seen().is_empty());
 

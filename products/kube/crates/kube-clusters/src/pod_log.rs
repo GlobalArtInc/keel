@@ -1,4 +1,5 @@
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::serde_json::Map;
 use keel::sdk::tokio::time::Instant;
@@ -32,6 +33,8 @@ struct PodLog {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = TAIL_MAX))]
     tail: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    since: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     follow: Option<bool>,
 }
@@ -116,7 +119,7 @@ async fn admitted(call: &Call<PodLog>) -> Result<Tail<cluster::Model>> {
         container,
         query: asked(
             params.tail,
-            None,
+            params.since,
             params.previous,
             params.follow.unwrap_or(true),
         ),

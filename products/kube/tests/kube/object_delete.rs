@@ -200,15 +200,19 @@ async fn an_object_made_anew_between_the_read_and_the_deletion_stays() {
 async fn an_object_of_flux_or_argo_cd_is_deleted_only_with_consent() {
     let tracked = json!({ "annotations": {
         "argocd.argoproj.io/tracking-id": "shop:/ConfigMap:shop/tracked" } });
-    let labelled = |name: &str| json!({ "labels": { "app.kubernetes.io/instance": name } });
+    let labelled = || json!({ "labels": { "app.kubernetes.io/instance": "shop" } });
     let objects = [
         made("config_map", "applied", flux()),
         made("config_map", "tracked", tracked),
-        made("config_map", "listed", labelled("shop")),
-        made("config_map", "free", labelled("other")),
+        made("config_map", "listed", json!({})),
+        made("config_map", "free", labelled()),
     ];
     let applications = |seen: &Seen| {
-        let item = json!({ "metadata": { "name": "shop", "namespace": "argocd" } });
+        let item = json!({
+            "metadata": { "name": "shop", "namespace": "argocd" },
+            "spec": { "destination": { "name": "in-cluster" } },
+            "status": { "resources": [{ "kind": "ConfigMap", "namespace": "shop", "name": "listed" }] },
+        });
         (seen.path == APPLICATIONS).then(|| Answer::Json(200, json!({ "items": [item] })))
     };
     let fake = cluster(&objects, applications);
@@ -246,11 +250,8 @@ async fn an_object_of_flux_or_argo_cd_is_deleted_only_with_consent() {
     let answer = swept(&harness, &ids[..3], true).await;
     assert_eq!(fates(&answer), [("deleted", ""); 3]);
 
-    let fake = Fake::start(move |seen| match seen.path.as_str() {
-        "/apis/argoproj.io/v1alpha1/namespaces/shop/applications" => {
-            Answer::Json(200, json!({ "items": [] }))
-        }
-        _ => Answer::Json(200, made("config_map", "free", json!({})).1),
+    let fake = cluster(&objects, |seen| {
+        (seen.path == APPLICATIONS).then(|| Answer::Json(403, json!({ "message": "not for you" })))
     });
     attach(&harness, &fake, "work", HERE).await;
     let answer = swept(&harness, &ids[3..], true).await;

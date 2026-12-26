@@ -8,6 +8,7 @@ use keel::types::Scope;
 use keel_testkit::{Harness, HttpOptions, PRINCIPAL_HEADER, TestHttp, Who, tokio};
 
 use crate::fake::{Answer, Fake, Seen};
+use crate::objects::{list, row, table};
 use crate::support::{PRODUCTION, attach, data, execute, journal, seeded};
 
 const GET: &str = "kube.workload.get";
@@ -20,6 +21,7 @@ const JOB: &str = "00000000000000000000000014";
 const PROXY: &str = "00000000000000000000000013";
 const DEPLOYMENT: &str = "/apis/apps/v1/namespaces/shop/deployments/checkout";
 const POD: &str = "/api/v1/namespaces/shop/pods/checkout-1";
+const PODS: &str = "/api/v1/pods";
 const HERE: &str = "[\"shop\", \"kube-system\"]";
 const PAUSE: Duration = Duration::from_millis(20);
 const SOON: Duration = Duration::from_secs(10);
@@ -446,6 +448,46 @@ async fn a_pod_that_is_gone_when_it_is_deleted_is_named_and_not_the_workload() {
     let asked = json!({ "id": CHECKOUT, "pod": "checkout-1", "uid": "p1" });
     let key = refused(&harness, DELETE_POD, asked).await;
     assert_eq!(key, "kube.workload.error.pod");
+    harness.finish().await;
+}
+
+async fn listings(harness: &Harness, fake: &Fake) -> usize {
+    list(harness, "kube.pod.list", json!({})).await;
+    let seen = fake.seen();
+    seen.iter().filter(|seen| seen.path == PODS).count()
+}
+
+#[tokio::test]
+async fn the_list_of_the_pods_is_read_anew_after_every_way_to_delete_a_pod() {
+    let shop = Shop::new(false);
+    let fake = Fake::start(
+        move |seen| match (seen.method.as_str(), seen.path.as_str()) {
+            ("GET", PODS) => {
+                let cells = json!(["checkout-1", "1/1", "Running"]);
+                let rows = [row("shop", "checkout-1", cells)];
+                table(&["Name", "Ready", "Status"], &rows, "")
+            }
+            ("GET", POD) => {
+                let mut pod = pod("checkout-1", "r3");
+                pod["apiVersion"] = json!("v1");
+                pod["kind"] = json!("Pod");
+                Answer::Json(200, pod)
+            }
+            _ => shop.answer(seen),
+        },
+    );
+    let harness = working(&fake).await;
+    assert_eq!(listings(&harness, &fake).await, 1);
+    assert_eq!(listings(&harness, &fake).await, 1, "one snapshot serves");
+
+    let asked = json!({ "id": CHECKOUT, "pod": "checkout-1", "uid": "p1" });
+    data(&harness.call(Who::Admin, DELETE_POD, asked).await);
+    assert_eq!(listings(&harness, &fake).await, 2);
+
+    let asked = json!({ "ids": [format!("{PRODUCTION}/pod/shop/checkout-1/p1")] });
+    let answer = harness.call(Who::Admin, "kube.object.delete", asked).await;
+    assert_eq!(data(&answer)["deleted"], json!(1));
+    assert_eq!(listings(&harness, &fake).await, 3);
     harness.finish().await;
 }
 

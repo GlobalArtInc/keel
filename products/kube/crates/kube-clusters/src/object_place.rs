@@ -14,7 +14,7 @@ use crate::api::scoped_cluster;
 use crate::workload_page::covers;
 use crate::{cluster, probe};
 
-const ERROR_ADDRESS: &str = "kube.object.error.address";
+pub(crate) const ERROR_ADDRESS: &str = "kube.object.error.address";
 const ERROR_CLUSTER: &str = "kube.object.error.cluster";
 const REFUSAL: &str = "kube.object.refusal";
 const ADDRESS_CAP: usize = 512;
@@ -234,10 +234,15 @@ impl From<Refusal> for KeelError {
         if let Refusal::Silent(reason) = refusal {
             return KeelError::unavailable(reason);
         }
-        refusal.missing_right().into_iter().fold(
-            KeelError::unavailable(format!("{REFUSAL}.{}.text", refusal.reason())),
-            |error, (name, value)| error.param(name, value),
-        )
+        let key = format!("{REFUSAL}.{}.text", refusal.reason());
+        let error = match refusal {
+            Refusal::Outside => KeelError::forbidden(key),
+            _ => KeelError::unavailable(key),
+        };
+        refusal
+            .missing_right()
+            .into_iter()
+            .fold(error, |error, (name, value)| error.param(name, value))
     }
 }
 
@@ -356,6 +361,8 @@ impl Gate {
 
 #[cfg(test)]
 mod tests {
+    use keel::types::ErrorCode;
+
     use super::*;
 
     const HOME: &str = "00000000000000000000000001";
@@ -586,5 +593,9 @@ mod tests {
         assert_eq!(error.params()["resource"], json!("configmaps"));
         let silent = KeelError::from(Refusal::Silent("kube.cluster.error.timeout".to_owned()));
         assert_eq!(silent.key(), "kube.cluster.error.timeout");
+        let outside = KeelError::from(Refusal::Outside);
+        let codes = [error, silent, outside].map(|error| error.code());
+        let (unavailable, forbidden) = (ErrorCode::Unavailable, ErrorCode::Forbidden);
+        assert_eq!(codes, [unavailable, unavailable, forbidden]);
     }
 }
