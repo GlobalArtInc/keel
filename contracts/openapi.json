@@ -36312,6 +36312,23 @@
                         "secrets": {
                           "type": "boolean"
                         },
+                        "reads": {
+                          "$ref": "#/components/schemas/ClusterReads"
+                        },
+                        "namespacesRead": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int32"
+                        },
+                        "namespacesTotal": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int32"
+                        },
                         "state": {
                           "type": "string"
                         },
@@ -36349,6 +36366,7 @@
                         "scope",
                         "namespaces",
                         "secrets",
+                        "reads",
                         "state",
                         "notices",
                         "cleanupCommand"
@@ -36671,6 +36689,16 @@
                       "control": "checkbox",
                       "help": "kube.cluster.help.secrets"
                     }
+                  },
+                  "reads": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/ClusterReads"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -36730,6 +36758,23 @@
                         "secrets": {
                           "type": "boolean"
                         },
+                        "reads": {
+                          "$ref": "#/components/schemas/ClusterReads"
+                        },
+                        "namespacesRead": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int32"
+                        },
+                        "namespacesTotal": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int32"
+                        },
                         "state": {
                           "type": "string"
                         },
@@ -36749,6 +36794,7 @@
                         "scope",
                         "namespaces",
                         "secrets",
+                        "reads",
                         "state"
                       ]
                     },
@@ -37034,6 +37080,16 @@
                       "control": "checkbox",
                       "help": "kube.cluster.help.secrets"
                     }
+                  },
+                  "reads": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/ClusterReads"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -37096,6 +37152,23 @@
                         "secrets": {
                           "type": "boolean"
                         },
+                        "reads": {
+                          "$ref": "#/components/schemas/ClusterReads"
+                        },
+                        "namespacesRead": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int32"
+                        },
+                        "namespacesTotal": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int32"
+                        },
                         "state": {
                           "type": "string"
                         },
@@ -37151,6 +37224,7 @@
                         "scope",
                         "namespaces",
                         "secrets",
+                        "reads",
                         "state",
                         "notices",
                         "cleanupCommand"
@@ -37326,6 +37400,16 @@
                       "control": "checkbox",
                       "help": "kube.cluster.help.secrets"
                     }
+                  },
+                  "reads": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/ClusterReads"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -37491,6 +37575,23 @@
                         "secrets": {
                           "type": "boolean"
                         },
+                        "reads": {
+                          "$ref": "#/components/schemas/ClusterReads"
+                        },
+                        "namespacesRead": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int32"
+                        },
+                        "namespacesTotal": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "int32"
+                        },
                         "state": {
                           "type": "string"
                         },
@@ -37510,6 +37611,7 @@
                         "scope",
                         "namespaces",
                         "secrets",
+                        "reads",
                         "state"
                       ]
                     },
@@ -38056,6 +38158,9 @@
                             }
                           ]
                         },
+                        "namespaces": {
+                          "$ref": "#/components/schemas/ClusterOverviewNamespaces"
+                        },
                         "workloads": {
                           "$ref": "#/components/schemas/ClusterOverviewWorkloads"
                         },
@@ -38108,6 +38213,7 @@
                         "name",
                         "server",
                         "state",
+                        "namespaces",
                         "workloads",
                         "problems",
                         "events",
@@ -56971,8 +57077,40 @@
             "items": {
               "$ref": "#/components/schemas/ClusterManaged"
             }
+          },
+          "namespaces": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ClusterFoundNamespace"
+            }
           }
         }
+      },
+      "ClusterFoundNamespace": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "system": {
+            "type": "boolean"
+          },
+          "pods": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "name",
+          "system"
+        ]
       },
       "ClusterKeeping": {
         "type": "string",
@@ -57143,6 +57281,25 @@
           "ok",
           "absent"
         ]
+      },
+      "ClusterOverviewNamespaces": {
+        "type": "object",
+        "properties": {
+          "read": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
       },
       "ClusterOverviewNode": {
         "type": "object",
@@ -57348,6 +57505,34 @@
         "enum": [
           "all",
           "named"
+        ]
+      },
+      "ClusterReads": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/ClusterReadsMode"
+          },
+          "namespaces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "mode"
+        ]
+      },
+      "ClusterReadsMode": {
+        "type": "string",
+        "enum": [
+          "all",
+          "only",
+          "except"
         ]
       },
       "ClusterRights": {

@@ -103,6 +103,16 @@
           "control": "checkbox",
           "help": "kube.cluster.help.secrets"
         }
+      },
+      "reads": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ClusterReads"
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "required": [
@@ -127,6 +137,34 @@
           "view",
           "work",
           "full"
+        ]
+      },
+      "ClusterReads": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "$ref": "#/$defs/ClusterReadsMode"
+          },
+          "namespaces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "mode"
+        ]
+      },
+      "ClusterReadsMode": {
+        "type": "string",
+        "enum": [
+          "all",
+          "only",
+          "except"
         ]
       }
     }
@@ -169,6 +207,23 @@
       "secrets": {
         "type": "boolean"
       },
+      "reads": {
+        "$ref": "#/$defs/ClusterReads"
+      },
+      "namespacesRead": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int32"
+      },
+      "namespacesTotal": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int32"
+      },
       "state": {
         "type": "string"
       },
@@ -188,6 +243,7 @@
       "scope",
       "namespaces",
       "secrets",
+      "reads",
       "state"
     ],
     "$defs": {
@@ -196,6 +252,34 @@
         "enum": [
           "all",
           "named"
+        ]
+      },
+      "ClusterReads": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "$ref": "#/$defs/ClusterReadsMode"
+          },
+          "namespaces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "mode"
+        ]
+      },
+      "ClusterReadsMode": {
+        "type": "string",
+        "enum": [
+          "all",
+          "only",
+          "except"
         ]
       }
     }

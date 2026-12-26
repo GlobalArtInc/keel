@@ -2960,6 +2960,7 @@
           "name": "The name is empty or holds foreign signs",
           "namespace": "This is not a name of a namespace: small letters, digits and hyphens, at most 63",
           "new_key": "Another certificate authority needs a new key",
+          "not_given": "With \"Only look\" the account of Keel is given only the chosen namespaces, and {name} is not one of them",
           "pasted": {
             "anchors": "The anchors of the answer unfold into too much",
             "authority": "The answer has no readable certificate of the cluster (ca.crt)",
@@ -2971,6 +2972,7 @@
             "unreadable": "The answer cannot be read. Paste the whole output of the command"
           },
           "polling": "The cluster is being checked right now. Look again in a minute",
+          "repeated": "This namespace is listed twice",
           "right": "The key has no such right. Apply the file again",
           "server": "The address looks like https://10.0.0.7:6443: https only, without a path, a login or parameters",
           "server_differs": "The file holds another address: {server}",
@@ -2979,6 +2981,7 @@
           "server_unresolved": "The name of the cluster is not found",
           "slow": "The cluster did not answer within {seconds} seconds. The check waits longer than saving does, so a slow cluster passes the one and not the other: try once more",
           "timeout": "The cluster did not answer in time",
+          "too_many": "At most {most} namespaces can be listed",
           "unauthorized": "The cluster does not accept the key",
           "unchecked": "The cluster was not checked before saving",
           "unchosen": "Something is pasted here, but the present one is chosen to stay",
@@ -3637,12 +3640,19 @@
           "status": "State",
           "workloads": "Workloads"
         },
+        "hint": {
+          "pods": "{count} pods",
+          "pods_one": "1 pod"
+        },
         "list": {
           "title": "Namespaces"
         },
         "status": {
           "active": "Active",
           "terminating": "Being deleted"
+        },
+        "tag": {
+          "system": "System"
         }
       },
       "network_policy": {
@@ -3733,6 +3743,7 @@
           "waiting": "You chose this right for Keel, but the cluster has not granted it yet. Apply the file on the rights page of the cluster"
         },
         "anywhere": "All but system",
+        "closed": "Not read: {names}. These namespaces are gone from the cluster, or the account has no rights there",
         "cut": "Only the first {limit} are read. Choose a namespace to see the rest",
         "delete": {
           "anyway": "Delete even what Flux or Argo CD will put back",
@@ -3768,6 +3779,7 @@
           "node": "Node",
           "outside_address": "Address outside",
           "pod_address": "Address of the pod",
+          "pods_left_out": "Pods in namespaces Keel does not read",
           "pods_ready": "Ready pods",
           "quality": "Quality of service",
           "restart_policy": "Restart",
@@ -3795,6 +3807,14 @@
           "foreign": {
             "text": "The account from the kubeconfig file has no right to {verb} {resource} in the API group {group}. Grant it in the cluster and try again",
             "title": "Keel may not look here"
+          },
+          "left_out": {
+            "text": "Keel is set not to read this namespace. The settings of the cluster say what it reads",
+            "title": "Keel does not read this namespace"
+          },
+          "nothing_read": {
+            "text": "Keel is set to read only namespaces its account is not given. Choose others in the settings of the cluster",
+            "title": "None of these namespaces can be read"
           },
           "outdated": {
             "text": "The account of Keel in this cluster was created before this section and lacks the right to read it. Its rights need an update",
