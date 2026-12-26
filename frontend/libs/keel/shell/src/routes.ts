@@ -4,6 +4,8 @@ import {
   RouteReuseStrategy,
   provideRouter,
   withComponentInputBinding,
+  withRouterConfig,
+  type RouterFeatures,
   type Routes,
 } from '@angular/router';
 import { injectKeelWidgets, provideKeelWidgets } from '@globalart/keel/forms';
@@ -93,9 +95,16 @@ export function keelRoutes(): Routes {
   ];
 }
 
+export function keelRouterFeatures(): RouterFeatures[] {
+  return [
+    withComponentInputBinding(),
+    withRouterConfig({ canceledNavigationResolution: 'computed' }),
+  ];
+}
+
 export function provideKeelRouter(): EnvironmentProviders {
   return makeEnvironmentProviders([
-    provideRouter([], withComponentInputBinding()),
+    provideRouter([], ...keelRouterFeatures()),
     { provide: ROUTES, multi: true, useFactory: keelRoutes },
     { provide: RouteReuseStrategy, useClass: KeelRouteReuse },
   ]);

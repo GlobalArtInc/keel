@@ -247,6 +247,7 @@ function nestedDepth(): number {
                   [params]="typedParams()"
                   [selected]="selected()"
                   [detail]="detailScreen"
+                  [canPick]="confirmPick"
                   (selectedChange)="select($event)"
                 />
               }
@@ -260,6 +261,7 @@ function nestedDepth(): number {
               [descriptor]="descriptor()"
               [params]="typedParams()"
               [closable]="closable()"
+              [canClose]="confirmDismiss"
               (saved)="finish($event)"
               (closed)="dismiss()"
             />
@@ -269,6 +271,7 @@ function nestedDepth(): number {
               [descriptor]="descriptor()"
               [params]="typedParams()"
               [closable]="closable()"
+              [canClose]="confirmDismiss"
               (saved)="finish($event)"
               (closed)="dismiss()"
             />
@@ -295,6 +298,7 @@ function nestedDepth(): number {
               [descriptor]="descriptor()"
               [params]="typedParams()"
               [closable]="closable()"
+              [canClose]="confirmDismiss"
               (done)="finish($event)"
               (closed)="dismiss()"
             />
@@ -558,10 +562,16 @@ export class KeelScreenComponent {
     }
   }
 
+  protected readonly confirmDismiss = (): boolean | Promise<boolean> =>
+    this.depth > 0 || !this.unsaved() || (this.workspace?.confirmDiscard?.() ?? true);
+
+  protected readonly confirmPick = (): boolean | Promise<boolean> =>
+    this.detail()?.unsaved() !== true || (this.workspace?.confirmDiscard?.() ?? true);
+
   protected dismiss(): void {
     this.closed.emit();
     if (this.routed()) {
-      this.navigation.leave();
+      this.viewNavigation.leave();
     }
   }
 
@@ -573,6 +583,7 @@ export class KeelScreenComponent {
     if (isObject(this.params()) || this.route === null) {
       return;
     }
+    this.workspace?.agree?.();
     void this.router.navigate([], {
       relativeTo: this.route,
       queryParams: { [SELECTED_PARAM]: id },

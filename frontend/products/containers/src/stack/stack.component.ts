@@ -1177,7 +1177,8 @@ export class ContainersStackComponent {
       this.toasts.success(this.t(KEYS.applyNothing));
       return;
     }
-    if (!silent && !(await this.confirmed(saved, checked, moved))) {
+    const shown = this.element.nativeElement.isConnected;
+    if (!silent && !(shown && (await this.confirmed(saved, checked, moved)))) {
       return;
     }
     const applied = await this.call<Accepted>(STACK_APPLY, { id: saved.id, revision, plan });

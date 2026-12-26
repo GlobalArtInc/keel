@@ -85,6 +85,13 @@ interface ShownScreen {
   url: string;
 }
 
+interface RouteQuestion {
+  navigation: number;
+  ref: PhxConfirmRef;
+}
+
+type AbandonedEvent = NavigationCancel | NavigationError | NavigationSkipped;
+
 function readState(key: string): WorkspaceState {
   try {
     return parseState(localStorage.getItem(key));
@@ -182,7 +189,8 @@ export class KeelWorkspace implements KeelWorkspaceHost {
   private stale: KeelScreenComponent | null = null;
   private agreed: string | null = null;
   private consented: KeelScreenComponent | null = null;
-  private question: PhxConfirmRef | null = null;
+  private closingQuestion: PhxConfirmRef | null = null;
+  private routeQuestion: RouteQuestion | null = null;
 
   readonly refreshes: Observable<void> = this.refreshed.asObservable();
 
@@ -219,6 +227,9 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       });
     this.router.events.pipe(filter(isAbandoned), takeUntilDestroyed()).subscribe((event) => {
       this.expected = null;
+      if (this.routeQuestion?.navigation === event.id) {
+        this.routeQuestion.ref.cancel();
+      }
       if (!isContinued(event)) {
         this.forgetConsent();
       }
@@ -396,6 +407,17 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     this.agreed = this.shown?.url ?? null;
   }
 
+  confirmDiscard(): Promise<boolean> {
+    return this.sessionHolds() ? this.askClosing(1) : Promise.resolve(true);
+  }
+
+  signOut(proceed: () => void): void {
+    this.unlessUnsaved(this.sessionHolds() ? this.tabs.tabs() : [], () => {
+      this.agree();
+      proceed();
+    });
+  }
+
   allowsLeaving(screen: KeelScreenComponent, next: string): boolean | Promise<boolean> {
     const shown = this.shown;
     if (
@@ -416,7 +438,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     if (next === shown.url || this.consented === screen) {
       return true;
     }
-    return this.ask(1).then((leave) => {
+    return this.askRoute(1).then((leave) => {
       if (leave) {
         this.consented = screen;
       }
@@ -432,15 +454,14 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     if (place === null || place.func === null) {
       return true;
     }
-    const asked = this.router.getCurrentNavigation()?.id;
     const enter = (): true => {
-      if (this.router.getCurrentNavigation()?.id === asked) {
-        this.kept.expect(place.id, url);
-      }
+      this.kept.expect(place.id, url);
       return true;
     };
     const lost = this.lostOnArrival(place.id, url).filter((tab) => this.holdsInput(tab.id));
-    return lost.length === 0 ? enter() : this.ask(lost.length).then((leave) => leave && enter());
+    return lost.length === 0
+      ? enter()
+      : this.askRoute(lost.length).then((leave) => leave && enter());
   }
 
   listState(tab: string, func: string): WorkspaceListState | null {
@@ -496,15 +517,29 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       action();
       return;
     }
-    void this.ask(unsaved).then((leave) => {
+    void this.askClosing(unsaved).then((leave) => {
       if (leave) {
         action();
       }
     });
   }
 
-  private ask(count: number): Promise<boolean> {
-    this.question = this.confirms.open({
+  private askClosing(count: number): Promise<boolean> {
+    this.closingQuestion = this.ask(count);
+    return this.closingQuestion.afterClosed.then((result) => result.confirmed);
+  }
+
+  private askRoute(count: number): Promise<boolean> {
+    const navigation = this.router.getCurrentNavigation()?.id;
+    const ref = this.ask(count);
+    this.routeQuestion = navigation === undefined ? null : { navigation, ref };
+    return ref.afterClosed.then(
+      (result) => result.confirmed && this.router.getCurrentNavigation()?.id === navigation,
+    );
+  }
+
+  private ask(count: number): PhxConfirmRef {
+    return this.confirms.open({
       title: this.i18n.t(UNSAVED_TITLE_KEY),
       text:
         count > 1 ? this.i18n.t(UNSAVED_TEXT_MANY_KEY, { count }) : this.i18n.t(UNSAVED_TEXT_KEY),
@@ -512,7 +547,6 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       cancelLabel: this.i18n.t(UNSAVED_STAY_KEY),
       destructive: true,
     });
-    return this.question.afterClosed.then((result) => result.confirmed);
   }
 
   private takeExpectation(): PendingTab | null {
@@ -886,7 +920,8 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     if (this.loaded !== null) {
       this.stale = this.kept.current();
       this.kept.clear();
-      this.question?.cancel();
+      this.closingQuestion?.cancel();
+      this.routeQuestion?.ref.cancel();
     }
     this.loaded = key;
     const state = key === null ? emptyState() : readState(key);
@@ -960,7 +995,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
   }
 }
 
-function isAbandoned(event: RouterEvent): boolean {
+function isAbandoned(event: RouterEvent): event is AbandonedEvent {
   return (
     event instanceof NavigationCancel ||
     event instanceof NavigationError ||

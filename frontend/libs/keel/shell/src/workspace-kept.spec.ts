@@ -1,17 +1,12 @@
+import { Location } from '@angular/common';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Component, DestroyRef, inject } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import {
-  RouteReuseStrategy,
-  Router,
-  provideRouter,
-  withComponentInputBinding,
-  type Routes,
-} from '@angular/router';
+import { RouteReuseStrategy, Router, provideRouter, type Routes } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
-import type { Boot, BootMenuGroup } from '@globalart/keel/meta';
+import type { Boot, BootMenuGroup, Descriptor, Envelope } from '@globalart/keel/meta';
 import {
   KEEL_WORKSPACE,
   KeelNavigation,
@@ -20,11 +15,20 @@ import {
 } from '@globalart/keel/renderer';
 import { KeelMockClient } from '@globalart/keel/testing';
 import { PhxConfirmService, PhxTabsService, providePhoenixIcons } from '@globalart/phoenix-ui';
-import { screenRoutes } from './routes';
+import { keelRouterFeatures, screenRoutes } from './routes';
 import { KeelRouteReuse } from './workspace/reuse';
 import { KeelWorkspace } from './workspace/workspace';
 
-const BOOT = resolve(__dirname, '../../../../../contracts/fixtures/boot.json');
+const CONTRACTS = resolve(__dirname, '../../../../../contracts');
+const BOOT = `${CONTRACTS}/fixtures/boot.json`;
+const ZONE_EDIT = `${CONTRACTS}/fixtures/descriptor-dns-zone-edit.json`;
+const ZONE_LIST = `${CONTRACTS}/dump/user/functions/dns.zone.list.json`;
+const ZONES = '/f/dns.zone.list';
+const FORM = '/f/dns.zone.edit';
+const ZONE = '01J8A0000000000000000000Z1';
+const OTHER_ZONE = '01J8A0000000000000000000Z2';
+const NAME = 'keel-field[data-field="name"] input';
+const ZONE_ROWS = 'keel-master-detail keel-list.master .body .row';
 const DRAFT = '/f/demo.draft.edit';
 const OTHER = '/f/demo.other.list';
 const NOTE = '/f/demo.note.edit';
@@ -53,6 +57,7 @@ const MENU: BootMenuGroup[] = [
 
 const ROUTES: Routes = [
   { path: '', pathMatch: 'full', children: [] },
+  { path: 'logout', children: [] },
   { path: 'f', children: screenRoutes([]) },
 ];
 
@@ -81,6 +86,20 @@ class DraftComponent implements KeelUnsaved {
   }
 }
 
+function read<T>(path: string): T {
+  return JSON.parse(readFileSync(path, 'utf8')) as T;
+}
+
+function split(): Descriptor {
+  const list = read<Descriptor>(ZONE_LIST);
+  const detail = { screen: 'dns.zone.edit', params: { parent: '$id' } };
+  return { ...list, ui: { ...list.ui, layout: 'master-detail', detail } } as Descriptor;
+}
+
+function answered(data: unknown): Envelope {
+  return { ok: true, data, meta: { requestId: 'req-kept' } };
+}
+
 let harness: RouterTestingHarness;
 
 async function settle(): Promise<void> {
@@ -97,17 +116,26 @@ async function go(url: string): Promise<void> {
   await settle();
 }
 
-function input(): HTMLInputElement {
-  const found = (harness.fixture.nativeElement as HTMLElement).querySelector('input');
-  if (found === null) {
-    throw new Error('no input');
+function element<T extends HTMLElement>(selector: string, at = 0): T {
+  const found = (harness.fixture.nativeElement as HTMLElement).querySelectorAll<T>(selector)[at];
+  if (found === undefined) {
+    throw new Error(`nothing at ${selector}`);
   }
   return found;
 }
 
-function type(text: string): void {
-  input().value = text;
-  input().dispatchEvent(new Event('input'));
+function input(selector = 'input'): HTMLInputElement {
+  return element<HTMLInputElement>(selector);
+}
+
+function type(text: string, selector = 'input'): void {
+  input(selector).value = text;
+  input(selector).dispatchEvent(new Event('input'));
+}
+
+async function press(selector: string, at = 0): Promise<void> {
+  element(selector, at).click();
+  await settle();
 }
 
 async function answer(leave: boolean): Promise<void> {
@@ -166,18 +194,33 @@ describe('input kept by the workspace', () => {
     made.length = 0;
     destroyed.length = 0;
     const funcs = ['demo.draft.edit', 'demo.other.list', 'demo.note.list', 'demo.note.edit'];
-    const boot = JSON.parse(readFileSync(BOOT, 'utf8')) as Boot;
+    const boot = read<Boot>(BOOT);
     TestBed.configureTestingModule({
       providers: [
         providePhoenixIcons(),
-        provideRouter(ROUTES, withComponentInputBinding()),
+        provideRouter(ROUTES, ...keelRouterFeatures()),
         { provide: RouteReuseStrategy, useClass: KeelRouteReuse },
         provideKeelViews(funcs.map((func) => ({ func, component: DraftComponent }))),
         {
           provide: KeelClient,
           useValue: new KeelMockClient({
             boot: { ...boot, menu: MENU, views: funcs },
-            catalogue: { lang: 'en', messages: {} },
+            descriptors: [split(), read<Descriptor>(ZONE_EDIT)],
+            catalogue: {
+              lang: 'en',
+              messages: { keel: { shell: { unsaved: { text: 'one', text_many: '{count}' } } } },
+            },
+            answers: {
+              'keel.account.options': answered({ data: [], more: false }),
+              'dns.zone.list': answered({
+                data: [
+                  { id: ZONE, name: 'chosen.example', state: 'active', serial: 1 },
+                  { id: OTHER_ZONE, name: 'other.example', state: 'active', serial: 1 },
+                ],
+                total: 2,
+                totals: null,
+              }),
+            },
           }),
         },
         { provide: KEEL_WORKSPACE, useExisting: KeelWorkspace },
@@ -276,6 +319,132 @@ describe('input kept by the workspace', () => {
     await activate(DRAFT);
     expect(destroyed).toContain(made[1]);
     expect(input().value).toBe('');
+  });
+
+  it('back, Stay, back, Leave ends on the previous address', async () => {
+    TestBed.inject(Router).setUpLocationChangeListener();
+    const location = TestBed.inject(Location);
+    await go(NOTES);
+    await go(NOTE);
+    type('kept');
+
+    location.back();
+    await settle();
+    await answer(false);
+    expect(location.path()).toBe(NOTE);
+    expect(input().value).toBe('kept');
+
+    location.back();
+    await settle();
+    await answer(true);
+    expect(location.path()).toBe(NOTES);
+    expect(TestBed.inject(Router).url).toBe(NOTES);
+  });
+
+  it('a second back while the question is open leaves the history whole', async () => {
+    TestBed.inject(Router).setUpLocationChangeListener();
+    const location = TestBed.inject(Location);
+    await go(`${NOTES}?selected=1`);
+    await go(NOTES);
+    await go(NOTE);
+    type('kept');
+
+    location.back();
+    await settle();
+    location.back();
+    await settle();
+    expect(questions()).toBe(0);
+    expect(location.path()).toBe(NOTE);
+    expect(input().value).toBe('kept');
+
+    location.back();
+    await settle();
+    await answer(true);
+    expect(location.path()).toBe(NOTES);
+  });
+
+  it('an agreed exit asks nothing and keeps nothing', async () => {
+    await go(NOTE);
+    type('given away');
+
+    await TestBed.inject(KeelNavigation).screen({
+      screen: 'demo.note.list',
+      params: {},
+      agreed: true,
+    });
+    await settle();
+    expect(questions()).toBe(0);
+    expect(destroyed).toContain(made[0]);
+    expect(unloadHeld()).toBe(false);
+  });
+
+  it('closing all tabs asks once and names how many hold input', async () => {
+    await go(DRAFT);
+    type('one');
+    await go(OTHER);
+    type('two');
+    await go(NOTE);
+    const open = jest.spyOn(TestBed.inject(PhxConfirmService), 'open');
+
+    TestBed.inject(KeelWorkspace).closeAll();
+    expect(open.mock.calls).toEqual([[expect.objectContaining({ text: '2' })]]);
+    await answer(true);
+    expect(questions()).toBe(0);
+    expect(ids()).not.toContain(DRAFT);
+    expect(ids()).not.toContain(OTHER);
+  });
+
+  it('signing out asks once about every tab, a sleeping one too', async () => {
+    await go(DRAFT);
+    type('asleep');
+    await go(OTHER);
+    type('shown');
+    const leave = jest.fn(() => void TestBed.inject(Router).navigateByUrl('/logout'));
+    const open = jest.spyOn(TestBed.inject(PhxConfirmService), 'open');
+
+    TestBed.inject(KeelWorkspace).signOut(leave);
+    await answer(false);
+    expect(leave).not.toHaveBeenCalled();
+
+    TestBed.inject(KeelWorkspace).signOut(leave);
+    await answer(true);
+    expect(leave).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls.map(([asked]) => asked)).toEqual([
+      expect.objectContaining({ text: '2' }),
+      expect.objectContaining({ text: '2' }),
+    ]);
+    expect(TestBed.inject(Router).url).toBe('/logout');
+  });
+
+  it('the cross of a form with input asks, its Cancel does not', async () => {
+    await go(OTHER);
+    await go(FORM);
+    await settle();
+    type('typed.example', NAME);
+
+    await press('keel-form .header__close');
+    await answer(false);
+    expect(input(NAME).value).toBe('typed.example');
+
+    await press('keel-form button.cancel');
+    expect(questions()).toBe(0);
+    expect(ids()).toEqual([OTHER]);
+  });
+
+  it('choosing another row asks before the detail is loaded anew', async () => {
+    await go(`${ZONES}?selected=${ZONE}`);
+    await settle();
+    type('typed.example', NAME);
+
+    await press(ZONE_ROWS, 1);
+    await answer(false);
+    expect(TestBed.inject(Router).url).toBe(`${ZONES}?selected=${ZONE}`);
+    expect(input(NAME).value).toBe('typed.example');
+
+    await press(ZONE_ROWS, 1);
+    await answer(true);
+    expect(questions()).toBe(0);
+    expect(TestBed.inject(Router).url).toBe(`${ZONES}?selected=${OTHER_ZONE}`);
   });
 
   it('dropping the boot destroys what was kept', async () => {

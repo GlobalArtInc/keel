@@ -659,7 +659,8 @@ given by a host) is handled by `keel-screen`: a saved envelope shows the success
 `keel.action.done` with the title of the screen, unless the result carries a notice, and then
 leaves, unless the result carries a
 `x-keel.once` value, which keeps the screen open so that the person can copy it; the X of the form
-or the wizard leaves without a toast. Leaving is `KeelNavigation.leave()`: with a workspace
+or the wizard leaves without a toast, after the question about unsaved input when there is some,
+while the Cancel button of the form leaves without asking. Leaving is `KeelNavigation.leave()`: with a workspace
 `leaveChild()` closes the tab and returns to the tab that opened it (`opener` of the tab data, kept
 by id), or behaves as closing the tab when that one is gone, and does nothing on the tab of a menu
 section or a pinned tab, where `canLeave()` is false and the X is not shown; without a workspace
@@ -872,13 +873,20 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
 - The shell asks before unsaved input is lost, with one `PhxConfirmService` question per action
   (`keel.shell.unsaved.*`, naming the number of tabs when it is more than one): leaving for another
   address within the same tab (a menu entry of the section, a link, the browser's back button, the
-  choice of the switcher, sign-out), "close", "close others", "close all", a child replaced by
-  another, a tab evicted by the limit, which takes a block without unsaved input while there is one,
-  and a kept tab sent to another address from elsewhere. "Stay" leaves both the address and the
-  active tab as they were. `KeelNavigation.leave()` is a leave the screen has agreed to and asks
-  nothing about that screen; a screen that has asked and goes elsewhere instead passes `agreed` to
-  `KeelNavigation.screen`. An expired session and a change of principal ask nothing. While any open
-  or kept screen holds unsaved input, `beforeunload` holds the browser tab.
+  choice of the switcher), "close", "close others", "close all", a child replaced by another, a tab
+  evicted by the limit, which takes a block without unsaved input while there is one, a kept tab
+  sent to another address from elsewhere, the X of a form or a wizard, choosing another row of a
+  master-detail while the detail holds input, before the detail is loaded anew, and sign-out from
+  the user menu, which asks once about every tab holding input, a kept one too. "Stay" leaves the
+  address, the active tab, the chosen row and the session as they were. `KeelNavigation.leave()` is
+  a leave the screen has agreed to and asks nothing about that screen; a screen that has asked and
+  goes elsewhere instead passes `agreed` to `KeelNavigation.screen`. An expired session and a change
+  of principal ask nothing. A question asked by a navigation that another one overtakes is closed
+  unanswered, so there is one question at a time. The router restores a refused step through the
+  history by moving in it (`canceledNavigationResolution: 'computed'`), so the entries and their
+  `history.state` survive "Stay". A custom view that would open a dialog after an awaited call opens
+  none while its screen is not shown, as Apply of a stack does; the person presses it again. While
+  any open or kept screen holds unsaved input, `beforeunload` holds the browser tab.
 - On a wide screen a page starts right where the strip ends, so every screen begins with a surface
   block and none carries a top margin of its own. The strip of a menu section with tabs is the top of that
   block: it has the surface colour and the rounded top corners, and its background reaches under the

@@ -35,6 +35,7 @@ import {
 import { firstValueFrom } from 'rxjs';
 import { KeelAboutComponent } from '../about/about.component';
 import { LOGOUT_PATH, screenUrl } from '../guard';
+import { KeelWorkspace } from '../workspace/workspace';
 import { levelLabel, type Translate } from '../layout/sidebar';
 import {
   KeelNotificationCentreComponent,
@@ -171,6 +172,7 @@ export class KeelRailComponent {
   private readonly modals = inject(PhxModalService);
   private readonly drawers = inject(PhxDrawerService);
   private readonly router = inject(Router);
+  private readonly workspace = inject(KeelWorkspace);
   private readonly mayNotify = signal(false);
   private readonly mayTask = signal(false);
   private readonly mayProblems = signal(false);
@@ -311,7 +313,7 @@ export class KeelRailComponent {
       return;
     }
     if (id === LOGOUT_ENTRY) {
-      void this.router.navigateByUrl(`/${LOGOUT_PATH}`);
+      this.workspace.signOut(() => void this.router.navigateByUrl(`/${LOGOUT_PATH}`));
       return;
     }
     const func = USER_SCREENS[id];
