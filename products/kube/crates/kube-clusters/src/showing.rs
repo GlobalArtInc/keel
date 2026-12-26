@@ -99,10 +99,10 @@ impl Showing {
         Some(names.iter().filter(|name| readable.covers(name)).count())
     }
 
-    pub(crate) fn told(
+    pub(crate) fn told<'k>(
         &self,
         gate: &Gate,
-        kind: impl Into<Sought<'_>>,
+        kind: impl Into<Sought<'k>>,
         is_empty: bool,
         texts: &dyn Texts,
         lang: &str,

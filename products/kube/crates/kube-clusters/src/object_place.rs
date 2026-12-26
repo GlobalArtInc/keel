@@ -469,9 +469,9 @@ impl Gate {
         some(self.reading()?)
     }
 
-    pub fn list(
+    pub fn list<'k>(
         &self,
-        kind: impl Into<Sought<'_>>,
+        kind: impl Into<Sought<'k>>,
         asked: &BTreeSet<Namespace>,
     ) -> Result<Scope, Refusal> {
         let kind: Sought<'_> = kind.into();
@@ -497,13 +497,13 @@ impl Gate {
         })
     }
 
-    pub(crate) fn within(&self, kind: impl Into<Sought<'_>>) -> Result<Scope, Refusal> {
+    pub(crate) fn within<'k>(&self, kind: impl Into<Sought<'k>>) -> Result<Scope, Refusal> {
         Ok(self.rights(kind)?.common(self.granted()?.reads.clone()))
     }
 
-    pub(crate) fn way(
+    pub(crate) fn way<'k>(
         &self,
-        kind: impl Into<Sought<'_>>,
+        kind: impl Into<Sought<'k>>,
         wanted: &Scope,
     ) -> Result<Scope, Refusal> {
         let kind: Sought<'_> = kind.into();
@@ -511,9 +511,9 @@ impl Gate {
         Ok(if is_whole { Scope::All } else { wanted.clone() })
     }
 
-    pub(crate) fn spread(
+    pub(crate) fn spread<'k>(
         &self,
-        kind: impl Into<Sought<'_>>,
+        kind: impl Into<Sought<'k>>,
         asked: &BTreeSet<Namespace>,
     ) -> Option<Scope> {
         let kind: Sought<'_> = kind.into();
@@ -527,7 +527,7 @@ impl Gate {
         (kind.is_namespaced() && is_wide(&rights, &chosen)).then_some(chosen)
     }
 
-    fn rights(&self, kind: impl Into<Sought<'_>>) -> Result<Scope, Refusal> {
+    fn rights<'k>(&self, kind: impl Into<Sought<'k>>) -> Result<Scope, Refusal> {
         let kind: Sought<'_> = kind.into();
         let granted = self.granted()?;
         if !kind.is(SECRET) {
