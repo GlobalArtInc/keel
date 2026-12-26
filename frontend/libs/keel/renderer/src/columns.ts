@@ -76,6 +76,7 @@ export const SORT_ALLOWANCE = 28;
 export const FILTER_ALLOWANCE = 28;
 export const EDIT_ALLOWANCE = 28;
 export const STATUS_MARK_WIDTH = 16;
+const STATUS_GLYPH_WIDTH = 8.4;
 const STATUS_DEFAULT_LENGTH = 12;
 const NUMBER_LENGTH = 8;
 const ICON_WIDTH = 16;
@@ -336,7 +337,7 @@ export function needsOf(
   for (const column of descriptor.ui?.columns ?? []) {
     if (column.type === 'status' && column.text_from) {
       const longest = rows.reduce(
-        (most, row) => Math.max(most, textWidthOf(ownWordOf(column, row) ?? '')),
+        (most, row) => Math.max(most, statusWordWidthOf(ownWordOf(column, row) ?? '')),
         0,
       );
       needs[column.key] = Math.ceil(longest + STATUS_MARK_WIDTH + CELL_PADDING);
@@ -469,6 +470,10 @@ export function textWidthOf(text: string): number {
   return width;
 }
 
+function statusWordWidthOf(word: string): number {
+  return Math.max(textWidthOf(word), word.length * STATUS_GLYPH_WIDTH);
+}
+
 function statusWidthOf(descriptor: Descriptor, column: Column, messages: Messages): number {
   const prefix = `${entityPrefix(descriptor.name)}.${column.key}`;
   const values = new Set(Object.keys(column.map ?? {}));
@@ -480,7 +485,7 @@ function statusWidthOf(descriptor: Descriptor, column: Column, messages: Message
   }
   let longest = values.size === 0 ? STATUS_DEFAULT_LENGTH * LATIN_GLYPH_WIDTH : 0;
   for (const value of values) {
-    longest = Math.max(longest, textWidthOf(lookup(messages, `${prefix}.${value}`) ?? value));
+    longest = Math.max(longest, statusWordWidthOf(lookup(messages, `${prefix}.${value}`) ?? value));
   }
   return STATUS_MARK_WIDTH + longest + CELL_PADDING;
 }

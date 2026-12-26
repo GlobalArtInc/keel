@@ -371,6 +371,17 @@ describe('a column of messages', () => {
   });
 });
 
+describe('a state column whose words come from the row', () => {
+  const columns: Column[] = [{ key: 'scope', type: 'status', text_from: 'scope_name' }];
+  const descriptor: Descriptor = { ...LIST, ui: { ...must(LIST.ui, 'ui'), columns } };
+  const scope = { messages: MESSAGES, zone: 'UTC', locale: 'en', choices: () => null };
+
+  it('gives the column room for its longest word, not for the font average', () => {
+    const rows: Row[] = [{ scope_name: 'Namespaced' }];
+    expect(needsOf(descriptor, scope, rows)).toEqual({ scope: 16 + 84 + 24 });
+  });
+});
+
 describe('the width of a column of ages', () => {
   it('is measured by an age and not by the full moment', () => {
     const scope = { messages: MESSAGES, zone: 'UTC', locale: 'en', choices: () => null };
