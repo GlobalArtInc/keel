@@ -1276,6 +1276,23 @@
         "title": "Scaled Objects"
       }
     },
+    "secret": {
+      "view": {
+        "copied": "Скопировано",
+        "copy": "Копировать",
+        "copyFailed": "Не удалось скопировать значение",
+        "hide": "Скрыть",
+        "immutable": "Неизменяемый",
+        "no": "Нет",
+        "noKeys": "В этом Secret нет ключей",
+        "show": "Показать",
+        "showKey": "Показать значение {key}",
+        "title": "Secret",
+        "type": "Тип",
+        "valueOf": "Значение {key}",
+        "yes": "Да"
+      }
+    },
     "service": {
       "action": {
         "delete": "Удалить",

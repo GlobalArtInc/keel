@@ -1276,6 +1276,23 @@
         "title": "Scaled Objects"
       }
     },
+    "secret": {
+      "view": {
+        "copied": "Copied",
+        "copy": "Copy",
+        "copyFailed": "Could not copy the value",
+        "hide": "Hide",
+        "immutable": "Immutable",
+        "no": "No",
+        "noKeys": "This Secret has no keys",
+        "show": "Show",
+        "showKey": "Show the value of {key}",
+        "title": "Secret",
+        "type": "Type",
+        "valueOf": "Value of {key}",
+        "yes": "Yes"
+      }
+    },
     "service": {
       "action": {
         "delete": "Delete",

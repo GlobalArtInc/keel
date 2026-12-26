@@ -217,7 +217,7 @@ export interface Deleted {
   notices: string[];
 }
 
-const LISTED_KINDS: readonly string[] = ['pod', 'config_map', 'service', 'ingress'];
+const LISTED_KINDS: readonly string[] = ['pod', 'config_map', 'service', 'ingress', 'secret'];
 
 export function listOf(address: string): string {
   return `kube.${address.split('/')[1]}.list`;
