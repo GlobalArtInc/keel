@@ -15,6 +15,7 @@ use crate::cluster_page::{OVERVIEW, key_alone};
 use crate::edit::EDIT;
 use crate::namespace_facts::NAMESPACE;
 use crate::rights::RIGHTS;
+use crate::showing::Showing;
 use crate::{cluster, probe};
 
 pub(crate) const ERROR_ADDRESS: &str = "kube.object.error.address";
@@ -412,14 +413,7 @@ impl Gate {
         if asked.is_empty() {
             return Ok(read);
         }
-        let asked = Scope::Named(asked.clone());
-        if rights.clone().common(asked.clone()).is_empty() {
-            return Err(Refusal::Outside);
-        }
-        let wanted = read.clone().common(asked);
-        if wanted.is_empty() {
-            return Err(Refusal::LeftOut);
-        }
+        let wanted = narrowed(&rights, read.clone(), asked)?;
         Ok(if is_wide(&rights, &wanted) {
             read
         } else {
@@ -503,6 +497,14 @@ impl Gate {
         some(self.granted()?.secrets().ok_or(Refusal::SecretsOff)?)
     }
 
+    pub fn secrets_shown(&self, showing: &Showing) -> Result<Scope, Refusal> {
+        let read = self.secrets()?;
+        match showing.names() {
+            None => Ok(read),
+            Some(asked) => narrowed(&self.granted()?.scope, read, asked),
+        }
+    }
+
     fn granted(&self) -> Result<&Granted, Refusal> {
         self.granted.as_ref().map_err(|refused| (*refused).into())
     }
@@ -513,6 +515,19 @@ fn some(scope: Scope) -> Result<Scope, Refusal> {
         Err(Refusal::NothingRead)
     } else {
         Ok(scope)
+    }
+}
+
+fn narrowed(rights: &Scope, read: Scope, asked: &BTreeSet<Namespace>) -> Result<Scope, Refusal> {
+    let asked = Scope::Named(asked.clone());
+    if rights.clone().common(asked.clone()).is_empty() {
+        return Err(Refusal::Outside);
+    }
+    let wanted = read.common(asked);
+    if wanted.is_empty() {
+        Err(Refusal::LeftOut)
+    } else {
+        Ok(wanted)
     }
 }
 

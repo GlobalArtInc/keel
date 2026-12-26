@@ -133,6 +133,7 @@
         "installed": "Installed in {cluster}",
         "notInstalled": "Not installed in this cluster",
         "notInstalledWhereRead": "Not installed in the namespaces Keel reads",
+        "notInstalledWhereChosen": "Not installed in the chosen namespaces that Keel reads",
         "unread": "{count} releases are not read yet",
         "unreadOne": "1 release is not read yet",
         "release": "Release",

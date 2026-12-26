@@ -4,7 +4,9 @@ use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::system::PermissionCatalogue;
-use keel_kube_clusters::api::{CLUSTER_PARAM, Newest, Releases, scoped_cluster};
+use keel_kube_clusters::api::{
+    CLUSTER_PARAM, NAMESPACES_PARAM, Newest, Releases, Showing, scoped_cluster, snapshot,
+};
 
 use crate::change::CREATE;
 use crate::entity::listed;
@@ -21,6 +23,11 @@ const NEWEST: &str = "newest";
 const OUTDATED: &str = "outdated";
 const UNKNOWN: &str = "unknown";
 const DAY: &str = "%Y-%m-%d %H:%M";
+const OPENED: [(&str, &str); 3] = [
+    ("id", "$id"),
+    (CLUSTER_PARAM, CLUSTER_CONTEXT),
+    (NAMESPACES_PARAM, "$screen.params.namespaces"),
+];
 
 #[derive(Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -76,13 +83,13 @@ pub(crate) fn readable<P>(call: &Call<P>) -> Result<Option<Arc<dyn Releases>>> {
     Ok(is_open.then_some(releases))
 }
 
-async fn uses(call: &Call<ListQuery>, words: &Words) -> Result<Uses> {
+async fn uses(call: &Call<ListQuery>, showing: &Showing, words: &Words) -> Result<Uses> {
     let Some(releases) = readable(call)? else {
         return Ok(Uses::default());
     };
     let cluster = scoped_cluster(&call.params().scope);
     let cluster = cluster.as_deref();
-    let installed = releases.installed(call.db(), cluster).await?;
+    let installed = releases.installed(call.db(), cluster, showing).await?;
     let names: BTreeSet<&str> = installed
         .known
         .iter()
@@ -104,8 +111,19 @@ async fn uses(call: &Call<ListQuery>, words: &Words) -> Result<Uses> {
                 });
         }
     }
-    let unseen = words.unseen(releases.as_ref(), call.db(), cluster).await?;
-    let mut notes: Vec<String> = unseen.iter().map(|note| format!("{note}.")).collect();
+    let chosen = match cluster.filter(|_| showing.names().is_some()) {
+        Some(cluster) => snapshot(call.db(), cluster).await?,
+        None => None,
+    };
+    let shown = chosen.and_then(|chosen| words.shown(&chosen, showing));
+    let unseen = words
+        .unseen(releases.as_ref(), call.db(), cluster, showing, &installed)
+        .await?;
+    let mut notes: Vec<String> = shown
+        .into_iter()
+        .chain(unseen)
+        .map(|note| format!("{note}."))
+        .collect();
     match installed.unread {
         0 => {}
         1 => notes.push(words.say("kube.chart.footer.releases_one", json!({}))),
@@ -206,9 +224,10 @@ impl ListSource for Listing {
     type Row = Listed;
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
+        let showing = Showing::of_scope(&call.params().scope)?;
         let page = fetch_page(listed::Entity::find(), call, spec).await?;
         let words = Words::of(call)?;
-        let uses = uses(call, &words).await?;
+        let uses = uses(call, &showing, &words).await?;
         let standing = Standing::all(call.db(), &words).await?;
         let data = page
             .data
@@ -258,11 +277,11 @@ pub(crate) fn list() -> FunctionDef {
         .access(Level::Admin, READ)
         .unowned()
         .ui(List::new("kube.chart.list.title")
-            .scope([CLUSTER_PARAM])
+            .scope([CLUSTER_PARAM, NAMESPACES_PARAM])
             .search(["name", "description"])
             .column(
                 Column::new("name", ColumnType::Link)
-                    .to(GET, [("id", "$id"), (CLUSTER_PARAM, CLUSTER_CONTEXT)])
+                    .to(GET, OPENED)
                     .sortable()
                     .primary(),
             )
@@ -291,6 +310,7 @@ pub(crate) fn list() -> FunctionDef {
                     .params([(CLUSTER_PARAM, CLUSTER_CONTEXT)])
                     .icon("plus"),
             )
+            .aside(GET, OPENED)
             .empty("kube.chart.empty", Some("repository"))
             .invalidate_on(["kube.chart.*", "kube.release.*", "kube.cluster.*"]))
         .default_sort("name", SortDir::Asc)

@@ -1,4 +1,11 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { KeelClient, KeelDescriptors, KeelEvents, KeelI18n } from '@globalart/keel/client';
 import type { CallError } from '@globalart/keel/meta';
@@ -11,12 +18,14 @@ import {
 import { PhxBadgeComponent, PhxPageHeaderComponent } from '@globalart/phoenix-ui';
 import { KEYS as CONNECT_KEYS } from '../cluster-connect/connect';
 import { KubeCommandComponent } from '../cluster-connect/command.component';
+import { injectAside, injectAsideAbout } from '../shared/aside';
 import { callErrorOf } from '../shared/call';
 import { KubeCardComponent } from '../shared/card.component';
 import { KubeNoticesComponent } from '../shared/notices.component';
 import { KubePendingComponent } from '../shared/pending.component';
 import { Reader } from '../shared/reader';
 import { KubeRefusalComponent } from '../shared/refusal.component';
+import { overviewParams, shownText } from '../shared/showing';
 import { injectTabName } from '../shared/tab-name';
 import { CHART_GET, CHART_KEYS, CHART_MASKS, type ChartPage } from './chart';
 import { KubeChartFactsComponent } from './facts.component';
@@ -41,7 +50,11 @@ import { KubeChartVersionsComponent } from './versions.component';
   template: `
     @if (page(); as page) {
       <div class="page">
-        <phx-page-header [title]="page.chart.name" leading="close" (leadingClick)="leave()">
+        <phx-page-header
+          [title]="page.chart.name"
+          [leading]="aside === null ? 'close' : null"
+          (leadingClick)="leave()"
+        >
           <span phxTitleSuffix class="place">
             {{ page.chart.version }} · {{ page.repository.name }}
           </span>
@@ -59,7 +72,7 @@ import { KubeChartVersionsComponent } from './versions.component';
           <div class="column">
             @if (page.cluster; as cluster) {
               @let heading = t(keys.installed, { cluster: cluster.name });
-              <keel-kube-card data-section="installed" [heading]="heading">
+              <keel-kube-card data-section="installed" [heading]="heading" [note]="narrowed()">
                 @if (page.refusal; as refusal) {
                   <div class="refused">
                     <keel-kube-refusal
@@ -74,6 +87,7 @@ import { KubeChartVersionsComponent } from './versions.component';
                     [releases]="page.installed"
                     [unread]="page.unread"
                     [everywhere]="page.everywhere"
+                    [chosen]="narrowed() !== null"
                     [label]="heading"
                   />
                 }
@@ -115,7 +129,12 @@ import { KubeChartVersionsComponent } from './versions.component';
       <keel-kube-pending [failure]="reader.failure()" (retried)="load()" />
     }
   `,
-  styleUrls: ['../shared/page.css', '../shared/header.css', '../shared/columns.css'],
+  styleUrls: [
+    '../shared/page.css',
+    '../shared/header.css',
+    '../shared/columns.css',
+    '../shared/aside.css',
+  ],
   styles: `
     .page {
       container: kube-chart / inline-size;
@@ -138,7 +157,7 @@ import { KubeChartVersionsComponent } from './versions.component';
       align-self: stretch;
     }
   `,
-  host: { 'data-view': 'kube.chart.get' },
+  host: { 'data-view': 'kube.chart.get', '[class.beside]': 'aside !== null' },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class KubeChartPageComponent {
@@ -149,17 +168,26 @@ export class KubeChartPageComponent {
   private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
   private readonly params = injectKeelViewContext().params;
   private readonly id = String(this.params['id'] ?? '');
-  private readonly cluster = String(this.params['cluster'] ?? '');
+  private readonly place = overviewParams(this.params);
+
+  protected readonly aside = injectAside();
 
   protected readonly reader = new Reader<ChartPage>(() =>
     this.client.call<ChartPage>(CHART_GET, {
       id: this.id,
-      ...(this.cluster !== '' && { cluster: this.cluster }),
+      ...(this.place.cluster !== '' && this.place),
     }),
   );
   readonly page = this.reader.data.asReadonly();
   readonly screens = signal<ReadonlySet<string>>(new Set());
   readonly failed = signal<CallError | null>(null);
+
+  protected readonly narrowed = computed(() => {
+    const page = this.page();
+    return page === null || page.refusal !== null || page.namespaces === null
+      ? null
+      : shownText(page.namespaces, (key, params) => this.t(key, params));
+  });
 
   protected readonly keys = CHART_KEYS;
   protected readonly connect = CONNECT_KEYS;
@@ -172,10 +200,16 @@ export class KubeChartPageComponent {
         ? null
         : {
             id: page.chart.id,
-            cluster: page.cluster?.id ?? this.cluster,
+            cluster: page.cluster?.id ?? this.place.cluster,
             name: page.chart.name,
             kind: this.i18n.t(CHART_KEYS.title),
           };
+    });
+    injectAsideAbout(() => {
+      const page = this.page();
+      return page === null
+        ? null
+        : { name: page.chart.name, kind: this.i18n.t(CHART_KEYS.title), namespace: null };
     });
     this.load();
     const events = inject(KeelEvents).dataInvalidate$;

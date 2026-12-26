@@ -133,6 +133,7 @@
         "installed": "Установлен в {cluster}",
         "notInstalled": "В этом кластере не установлен",
         "notInstalledWhereRead": "Не установлен в пространствах имён, которые читает Keel",
+        "notInstalledWhereChosen": "Не установлен в выбранных пространствах имён, которые читает Keel",
         "unread": "Ещё не прочитано релизов: {count}",
         "unreadOne": "Ещё не прочитан 1 релиз",
         "release": "Релиз",

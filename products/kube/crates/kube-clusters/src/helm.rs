@@ -1,7 +1,11 @@
+use std::collections::BTreeSet;
+
 use keel::prelude::*;
 use keel::sdk::system::Texts;
+use keel_kube_client::Scope;
 
 use crate::object_place::{Gate, Refusal};
+use crate::showing::Showing;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstalledRelease {
@@ -18,21 +22,29 @@ pub struct InstalledRelease {
 pub struct InstalledReleases {
     pub known: Vec<InstalledRelease>,
     pub unread: usize,
+    pub clusters: BTreeSet<String>,
 }
 
 #[async_trait]
 pub trait Releases: Send + Sync {
-    async fn installed(&self, db: &Db, cluster: Option<&str>) -> Result<InstalledReleases>;
+    async fn installed(
+        &self,
+        db: &Db,
+        cluster: Option<&str>,
+        showing: &Showing,
+    ) -> Result<InstalledReleases>;
 
     async fn unseen(
         &self,
         db: &Db,
         cluster: Option<&str>,
+        showing: &Showing,
+        found: &InstalledReleases,
         texts: &dyn Texts,
         lang: &str,
     ) -> Result<Vec<String>>;
 
-    fn refusal(&self, gate: &Gate) -> Option<Refusal>;
+    fn refusal(&self, gate: &Gate, wanted: &Scope) -> Option<Refusal>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

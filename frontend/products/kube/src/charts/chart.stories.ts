@@ -4,10 +4,12 @@ import { keelStoryClient, okEnvelope, withKeel } from '@globalart/keel/testing';
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
 import { of } from 'rxjs';
 import en from '../../../../../products/kube/crates/kube-clusters/i18n/en.json';
+import { BESIDE } from '../shared/beside-story.fixtures';
 import { CHART_GET, type ChartPage } from './chart';
 import {
   CHART,
   CHART_FUNCTIONS,
+  CHOSEN_CHART,
   DEPRECATED_CHART,
   LOCKED_CHART,
   LOCKED_REGISTRY_CHART,
@@ -53,6 +55,10 @@ function shown(page: ChartPage): Story {
 
 export const Full: Story = shown(CHART);
 
+export const BesideList: Story = {
+  decorators: [...[shown(CHART).decorators ?? []].flat(), ...BESIDE],
+};
+
 export const Deprecated: Story = shown(DEPRECATED_CHART);
 
 export const Namesakes: Story = shown(NAMESAKES_CHART);
@@ -60,6 +66,8 @@ export const Namesakes: Story = shown(NAMESAKES_CHART);
 export const NotInstalled: Story = shown(NOT_INSTALLED_CHART);
 
 export const PartlyRead: Story = shown(PARTLY_READ_CHART);
+
+export const ChosenNamespaces: Story = shown(CHOSEN_CHART);
 
 export const Unread: Story = shown(UNREAD_CHART);
 

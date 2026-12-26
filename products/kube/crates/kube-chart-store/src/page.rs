@@ -4,7 +4,9 @@ use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::serde_json;
-use keel_kube_clusters::api::{Gate, InstalledRelease, Newest, Refusal, Scope};
+use keel_kube_clusters::api::{
+    Gate, InstalledRelease, NAMESPACES_LONGEST, NamespacesView, Newest, Refusal, Scope, Showing,
+};
 
 use crate::change::{ID_MAX, missing};
 use crate::charts::{readable, state_of};
@@ -24,6 +26,9 @@ struct Pick {
     id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cluster: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = NAMESPACES_LONGEST))]
+    namespaces: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -39,6 +44,7 @@ struct Shown {
     versions: Vec<VersionView>,
     versions_cut: bool,
     cluster: Option<ClusterView>,
+    namespaces: Option<NamespacesView>,
     refusal: Option<RefusalView>,
     installed: Vec<InstalledView>,
     unread: usize,
@@ -129,6 +135,7 @@ struct Kept {
 #[derive(Default)]
 struct Place {
     cluster: Option<ClusterView>,
+    namespaces: Option<NamespacesView>,
     refusal: Option<Refusal>,
     installed: Vec<InstalledView>,
     unread: usize,
@@ -181,6 +188,7 @@ fn told_apart(mut installed: Vec<InstalledView>) -> Vec<InstalledView> {
 }
 
 async fn place(call: &Call<Pick>, chart: &chart::Model) -> Result<Place> {
+    let showing = Showing::of_param(call.params().namespaces.as_deref())?;
     let (Some(cluster), Some(releases)) = (call.params().cluster, readable(call)?) else {
         return Ok(Place::default());
     };
@@ -188,18 +196,22 @@ async fn place(call: &Call<Pick>, chart: &chart::Model) -> Result<Place> {
         return Ok(Place::default());
     };
     let cluster = Some(ClusterView::of(&gate));
-    let read = match gate.secrets() {
+    let namespaces = Some(NamespacesView::of_secrets(&gate, &showing));
+    let read = match gate.secrets_shown(&showing) {
         Ok(read) => read,
         Err(refusal) => {
             return Ok(Place {
                 cluster,
+                namespaces,
                 refusal: Some(refusal),
                 ..Place::default()
             });
         }
     };
     let offers = offers(call.db(), BTreeSet::from([chart.name.as_str()])).await?;
-    let found = releases.installed(call.db(), Some(gate.id())).await?;
+    let found = releases
+        .installed(call.db(), Some(gate.id()), &showing)
+        .await?;
     let installed: Vec<InstalledView> = found
         .known
         .into_iter()
@@ -212,7 +224,10 @@ async fn place(call: &Call<Pick>, chart: &chart::Model) -> Result<Place> {
         .collect();
     Ok(Place {
         cluster,
-        refusal: releases.refusal(&gate).filter(|_| installed.is_empty()),
+        namespaces,
+        refusal: releases
+            .refusal(&gate, &read)
+            .filter(|_| installed.is_empty()),
         installed: told_apart(installed),
         unread: found.unread,
         everywhere: read == Scope::All,
@@ -273,6 +288,7 @@ pub(crate) fn get() -> FunctionDef {
                 versions,
                 versions_cut: row.versions_cut,
                 cluster: place.cluster,
+                namespaces: place.namespaces,
                 refusal: place.refusal.map(|refusal| words.refused(&refusal)),
                 installed: place.installed,
                 unread: place.unread,

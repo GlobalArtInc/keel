@@ -49,6 +49,7 @@ export const CHART: ChartPage = {
   versions: VERSIONS,
   versionsCut: false,
   cluster: CLUSTER,
+  namespaces: { shown: null, read: 12, total: 12 },
   refusal: null,
   installed: [
     {
@@ -112,6 +113,11 @@ export const PARTLY_READ_CHART: ChartPage = {
   everywhere: false,
 };
 
+export const CHOSEN_CHART: ChartPage = {
+  ...PARTLY_READ_CHART,
+  namespaces: { shown: 2, read: 12, total: 12 },
+};
+
 export const UNREAD_CHART: ChartPage = {
   ...NOT_INSTALLED_CHART,
   unread: 12,
@@ -134,6 +140,7 @@ export const NAMESAKES_CHART: ChartPage = {
 export const NO_CLUSTER_CHART: ChartPage = {
   ...NOT_INSTALLED_CHART,
   cluster: null,
+  namespaces: null,
 };
 
 export const REFUSED_CHART: ChartPage = {

@@ -40,7 +40,12 @@ describe('@globalart/keel-kube', () => {
   it('lets only the pages of resources stand beside a list', () => {
     const beside = KUBE_VIEWS.filter((view) => view.aside).map((view) => view.func);
 
-    expect(beside).toEqual(['kube.workload.get', 'kube.object.get', 'kube.secret.get']);
+    expect(beside).toEqual([
+      'kube.workload.get',
+      'kube.object.get',
+      'kube.secret.get',
+      'kube.chart.get',
+    ]);
   });
 
   it('carries the brand and the group icon the server answers in /boot', () => {

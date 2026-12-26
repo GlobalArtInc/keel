@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import type { Provider } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { KeelClient, KeelEvents, KeelI18n } from '@globalart/keel/client';
 import type { Event as KeelEvent, Messages } from '@globalart/keel/meta';
-import { KEEL_VIEW_CONTEXT, KeelNavigation } from '@globalart/keel/renderer';
+import { KEEL_VIEW_CONTEXT, KeelAside, KeelNavigation } from '@globalart/keel/renderer';
 import { KeelMockClient, okEnvelope } from '@globalart/keel/testing';
 import { providePhoenixIcons } from '@globalart/phoenix-ui';
 import { Subject } from 'rxjs';
@@ -12,6 +13,7 @@ import { CHART_GET, FIRST_VERSIONS, homeLink, type ChartPage } from './charts/ch
 import {
   CHART,
   CHART_FUNCTIONS,
+  CHOSEN_CHART,
   DEPRECATED_CHART,
   LOCKED_CHART,
   LOCKED_REGISTRY_CHART,
@@ -23,6 +25,7 @@ import {
   UNREAD_CHART,
 } from './charts/chart.fixtures';
 import { KubeChartPageComponent } from './charts/page.component';
+import { FakeAside } from './shared/beside.fixtures';
 
 const EN = resolve(__dirname, '../../../../products/kube/crates/kube-clusters/i18n/en.json');
 
@@ -33,7 +36,11 @@ async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   }
 }
 
-async function render(page: ChartPage) {
+async function render(
+  page: ChartPage,
+  given: Record<string, unknown> = {},
+  beside: Provider[] = [],
+) {
   const client = new KeelMockClient({
     answers: { [CHART_GET]: okEnvelope(page) },
     catalogue: { lang: 'en', messages: JSON.parse(readFileSync(EN, 'utf8')) as Messages },
@@ -50,8 +57,9 @@ async function render(page: ChartPage) {
       { provide: KeelNavigation, useValue: { leave: jest.fn(), screen: screens } },
       {
         provide: KEEL_VIEW_CONTEXT,
-        useValue: { params: { id: page.chart.id, cluster: page.cluster?.id } },
+        useValue: { params: { id: page.chart.id, cluster: page.cluster?.id, ...given } },
       },
+      ...beside,
     ],
   });
   await TestBed.inject(KeelI18n).load('en');
@@ -106,6 +114,27 @@ describe('the page of a chart', () => {
     expect(find('[data-section="versions"] table')).not.toBeNull();
   });
 
+  it('asks for the namespaces chosen in the menu and says how many of them it counts', async () => {
+    const { client, find } = await render(CHOSEN_CHART, { namespaces: 'shop,reports' });
+
+    expect(client.callsOf(CHART_GET)[0].params).toEqual({
+      id: CHART.chart.id,
+      cluster: CHART.cluster?.id,
+      namespaces: 'shop,reports',
+    });
+    expect(find('[data-section="installed"] .narrowed')?.textContent).toBe('2 namespaces');
+  });
+
+  it('stands beside its list without a cross of its own and tells the panel its name', async () => {
+    const aside = new FakeAside();
+    const about = jest.spyOn(aside, 'about');
+    const { fixture, find } = await render(CHART, {}, [{ provide: KeelAside, useValue: aside }]);
+
+    expect((fixture.nativeElement as HTMLElement).classList.contains('beside')).toBe(true);
+    expect(find('button.leading')).toBeNull();
+    expect(about).toHaveBeenLastCalledWith('storefront', 'Chart');
+  });
+
   it('keeps a refusal to read the releases inside their card', async () => {
     const { find } = await render(REFUSED_CHART);
 
@@ -123,6 +152,12 @@ describe('the page of a chart', () => {
       'some namespaces are not read',
       PARTLY_READ_CHART,
       'Not installed in the namespaces Keel reads',
+      undefined,
+    ],
+    [
+      'some namespaces are chosen',
+      CHOSEN_CHART,
+      'Not installed in the chosen namespaces that Keel reads',
       undefined,
     ],
     ['some releases are not read', UNREAD_CHART, undefined, '12 releases are not read yet'],

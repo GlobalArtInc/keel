@@ -2,6 +2,7 @@ import type { KeelDates } from '@globalart/keel/client';
 import { EMPTY_VALUE } from '@globalart/keel/renderer';
 import { CERTIFICATE } from '../cluster/format';
 import type { Refusal } from '../object/object';
+import type { NamespacesShown } from '../shared/showing';
 import { DATE } from '../shared/time';
 import type { RepositoryKind } from './repository';
 
@@ -19,6 +20,7 @@ export const CHART_KEYS = {
   installed: `${VIEW}.installed`,
   notInstalled: `${VIEW}.notInstalled`,
   notInstalledWhereRead: `${VIEW}.notInstalledWhereRead`,
+  notInstalledWhereChosen: `${VIEW}.notInstalledWhereChosen`,
   unread: `${VIEW}.unread`,
   unreadOne: `${VIEW}.unreadOne`,
   release: `${VIEW}.release`,
@@ -94,6 +96,7 @@ export interface ChartPage {
   versions: ChartVersion[];
   versionsCut: boolean;
   cluster: ChartCluster | null;
+  namespaces: NamespacesShown | null;
   refusal: Refusal | null;
   installed: InstalledRelease[];
   unread: number;

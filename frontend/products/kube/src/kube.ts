@@ -43,7 +43,7 @@ export const KUBE_VIEWS: readonly KeelView[] = [
   },
   { func: FLUX_OVERVIEW, component: KubeFluxComponent, title: FLUX_KEYS.title },
   { func: SECRET_GET, component: KubeSecretPageComponent, title: SECRET_KEYS.title, aside: true },
-  { func: CHART_GET, component: KubeChartPageComponent, title: CHART_KEYS.title },
+  { func: CHART_GET, component: KubeChartPageComponent, title: CHART_KEYS.title, aside: true },
   {
     func: REPOSITORY_CREATE,
     component: KubeChartRepositoryComponent,

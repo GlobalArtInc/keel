@@ -410,7 +410,8 @@ table, with a button: to the rights of Keel for `outdated`, to the settings of t
 A click on a row opens that page beside the list: every section of the catalog, the lists of
 workloads and the list of Secrets have `ui.detail` with the screen and the parameters of the link of
 the name. In Events that is the object of the event, so a row without a `target` opens nothing.
-Clusters have no `detail`, because a cluster is a place of its own.
+Clusters have no `detail`, because a cluster is a place of its own. The list of charts opens the page
+of a chart the same way; the repositories have no `detail`, because a row leads to a form.
 
 A section of several kinds shows the kinds that were read and says of each other one why it is not
 shown, one line for all the kinds with the same reason; it is closed only when every kind is
@@ -851,8 +852,17 @@ the releases of the cluster are closed, denied or not read, `refusal` says so in
 installed"; releases that are known are shown even while the cluster is silent. `unread` counts the
 releases Keel sees whose chart it has not read: while there are any, the page says how many and does
 not call the chart absent. `everywhere` is false when Keel reads only some namespaces, by its rights or
-by the choice, and then the page speaks of those namespaces and not of the cluster. Releases of one
-name are told apart as `namespace/name`.
+by the choice, and then the page speaks of those namespaces and not of the cluster. Until the first
+poll of the releases that got an answer nobody knows whether a chart is installed, so the page says
+that the releases were not read. Releases of one name are told apart as `namespace/name`.
+
+The charts and their repositories do not depend on the choice of namespaces in the menu, and what is
+said of the releases does: the column Installed, the line under the list and the page of a chart
+count only the releases of the chosen namespaces. Without a choice the releases of `kube-*` count as
+well, for otherwise a chart installed there would be called absent. The line names the number of the
+chosen namespaces it could read, or says why it could read none of them, and the page says the same
+in `namespaces` and `refusal`. The page takes the choice in `namespaces`, by the rules of
+`scope.namespaces`.
 
 The line under the list of charts counts the installed charts, one in several repositories once. It
 also names the clusters whose Secrets are closed or not read, in the words of the list of releases, and

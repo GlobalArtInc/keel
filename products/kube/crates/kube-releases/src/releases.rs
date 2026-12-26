@@ -364,7 +364,11 @@ pub(crate) fn list() -> FunctionDef {
                     .to_if(
                         "chartId != null",
                         CHART,
-                        [("id", "$chartId"), (CLUSTER_PARAM, "$clusterId")],
+                        [
+                            ("id", "$chartId"),
+                            (CLUSTER_PARAM, "$clusterId"),
+                            (NAMESPACES_PARAM, "$screen.params.namespaces"),
+                        ],
                     )
                     .sortable(),
             )

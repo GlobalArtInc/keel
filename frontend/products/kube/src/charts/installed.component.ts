@@ -55,7 +55,7 @@ import { CHART_KEYS, type InstalledRelease } from './chart';
       }
     } @else if (unread() === 0) {
       <p class="none absent">
-        {{ t(everywhere() ? keys.notInstalled : keys.notInstalledWhereRead) }}
+        {{ t(absent()) }}
       </p>
     }
     @if (unread() > 0) {
@@ -80,6 +80,7 @@ export class KubeChartInstalledComponent {
   readonly releases = input.required<readonly InstalledRelease[]>();
   readonly unread = input.required<number>();
   readonly everywhere = input.required<boolean>();
+  readonly chosen = input.required<boolean>();
   readonly label = input.required<string>();
 
   private readonly i18n = inject(KeelI18n);
@@ -87,6 +88,13 @@ export class KubeChartInstalledComponent {
   protected readonly keys = CHART_KEYS;
   protected readonly empty = EMPTY_VALUE;
   protected readonly managerPrefix = MANAGER_PREFIX;
+
+  protected readonly absent = computed(() => {
+    if (this.chosen()) {
+      return CHART_KEYS.notInstalledWhereChosen;
+    }
+    return this.everywhere() ? CHART_KEYS.notInstalled : CHART_KEYS.notInstalledWhereRead;
+  });
 
   protected readonly underFlux = computed(() =>
     this.releases()
