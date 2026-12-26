@@ -23,7 +23,7 @@ use crate::object_facts::{
 };
 use crate::object_list::READ;
 use crate::object_place::{
-    AddressKind, ERROR_ADDRESS, Gate, ObjectAddress, ObjectRow, ROW_CAP, Refusal, placed,
+    AddressKind, ERROR_ADDRESS, Gate, ObjectAddress, ObjectRow, Refusal, placed,
 };
 use crate::object_yaml::{self, EDIT, EDITED};
 use crate::pod_list::printed;
@@ -50,7 +50,7 @@ const PODS_CAP: usize = 500;
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars", rename = "KubeObjectPick")]
 pub(crate) struct Pick {
-    #[schemars(length(min = 1, max = ROW_CAP))]
+    #[schemars(length(min = 1, max = ID_MAX))]
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cluster: Option<Id>,
@@ -206,7 +206,7 @@ fn get() -> FunctionDef {
         .unowned()
         .handler(|call: Call<Pick>| async move {
             let params = call.params();
-            let address = ObjectAddress::opened(&params.id)?;
+            let address = ObjectAddress::parse(&params.id)?;
             let texts = call.require::<dyn Texts>()?;
             let lang = call.principal().lang.as_str();
             let gate = match Gate::object(call.db(), &address, params.cluster).await? {
