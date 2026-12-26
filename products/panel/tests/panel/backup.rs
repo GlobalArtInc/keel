@@ -14,15 +14,17 @@ use keel_testkit::{Harness, Reply, Who, tokio};
 use tar::{Archive, EntryType};
 
 use crate::mail::{domain_of_a1, mail};
+use crate::remote::execute;
 use crate::stops::switch;
 use crate::support::{
     FIRST_UID, Site, composed, composed_bare, composed_data, create, data, eventually, rows,
-    seed_user, state_becomes,
+    run_job, seed_user, state_becomes,
 };
 
 const DOMAIN: &str = "shop.example.org";
 const ADDRESS: &str = "info@shop.example.org";
 const DATABASE: &str = "hp_shop_wp";
+const CLIENTS: &str = "INSERT INTO hosting_database_server (id, name, kind, via, host, port, login, password_enc, tls, state, cluster, socket, created_at, updated_at) VALUES ('01K5ZCM3RJ5X0V0H2Q9W8E7R6T', 'Clients', 'postgresql', 'network', '127.0.0.1', 1, 'keel', 'sealed', 'off', 'connected', '17/clients', '/run/keel-panel-pg', now(), now()) RETURNING id";
 const PASSWORD: &str = "correct horse battery";
 const CREATE: &str = "hosting.backup.create";
 const SCHEDULED_JOB: &str = "hosting.backup.scheduled";
@@ -486,6 +488,207 @@ async fn a_restore_brings_back_the_files_of_a_published_site_and_not_the_address
 }
 
 #[tokio::test]
+async fn a_backup_deleted_while_the_host_dumps_ends_without_an_archive() {
+    let site = Site::new();
+    let harness = panel(&site, None).await;
+    let (site_id, _) = hosted(&harness, &site).await;
+    let database = created(
+        &harness,
+        "hosting.database.create",
+        json!({ "name": DATABASE }),
+    )
+    .await;
+    state_is(&harness, "hosting_database", &database, "active").await;
+
+    site.hold("mariadb-dump");
+    let reply = harness
+        .call(Who::A1, "hosting.backup.create", json!({ "site": site_id }))
+        .await;
+    eventually("the host dumps the database", async || {
+        site.held("mariadb-dump")
+    })
+    .await;
+    let pending = "SELECT id FROM hosting_backup WHERE state = 'pending'";
+    let ids = rows(&harness, pending).await;
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    let (deleted, ()) = tokio::join!(
+        harness.call(Who::A1, "hosting.backup.delete", json!({ "ids": ids })),
+        async {
+            eventually("the row goes while the host works", async || {
+                rows(&harness, pending).await.is_empty()
+            })
+            .await;
+            site.release("mariadb-dump");
+        }
+    );
+    assert_eq!(data(&deleted)["deleted"], 1);
+
+    let task = data(&reply)["task"]["id"].as_str().expect("a task");
+    let ended = format!("SELECT coalesce(error_json::text, '') FROM task_job WHERE id = '{task}'");
+    eventually("the task says that its backup was deleted", async || {
+        rows(&harness, &ended)
+            .await
+            .iter()
+            .any(|error| error.contains("hosting.backup.error.dropped"))
+    })
+    .await;
+    for root in ["backups", "dumps"] {
+        assert!(leftovers(&site, root).is_empty(), "{root}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_restore_passes_over_a_database_deleted_while_the_host_imports_another() {
+    let site = Site::new();
+    let harness = panel(&site, None).await;
+    let (site_id, _) = hosted(&harness, &site).await;
+    let later = "hp_shop_zz";
+    for name in [DATABASE, later] {
+        let database = created(&harness, "hosting.database.create", json!({ "name": name })).await;
+        state_is(&harness, "hosting_database", &database, "active").await;
+    }
+    let backup = backed_up(&harness, &site_id).await;
+    assert_eq!(backup["databases"], json!([DATABASE, later]));
+
+    site.hold("mariadb");
+    let reply = harness
+        .call(
+            Who::A1,
+            "hosting.backup.restore",
+            json!({ "id": backup["id"] }),
+        )
+        .await;
+    eventually("the host imports the first database", async || {
+        site.held("mariadb")
+    })
+    .await;
+    execute(
+        &harness,
+        &format!("DELETE FROM hosting_database WHERE name = '{later}'"),
+    )
+    .await;
+    site.release("mariadb");
+    let restored = finished(&harness, &reply).await;
+    assert_eq!(restored["databases"], json!([DATABASE]), "{restored}");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_backup_cut_by_a_restart_becomes_an_error_that_can_be_deleted() {
+    let site = Site::new();
+    let harness = panel(&site, None).await;
+    let (site_id, _) = hosted(&harness, &site).await;
+    let cut = backed_up(&harness, &site_id).await;
+    let kept = backed_up(&harness, &site_id).await;
+    execute(
+        &harness,
+        &format!(
+            "UPDATE hosting_backup SET state = 'pending' WHERE id = '{}'",
+            cut["id"].as_str().expect("an id")
+        ),
+    )
+    .await;
+    let run = Id::generate();
+    let own = [
+        format!("keel-panel-{run}-0.sql"),
+        format!("keel-panel-{run}-pg1.dump"),
+    ];
+    let foreign = format!("keel-panel-{run}.sql");
+    for name in own.iter().chain([&foreign]) {
+        fs::write(site.path("dumps").join(name), "-- half").expect("a dump left behind");
+    }
+    let database = harness.stop().await;
+
+    let harness = composed(&site).database(database).boot().await;
+    eventually("only the dumps of cut backups are removed", async || {
+        leftovers(&site, "dumps") == [foreign.clone()]
+    })
+    .await;
+    let stored = "SELECT state || ' ' || coalesce(error, '-') FROM hosting_backup ORDER BY 1 DESC";
+    assert_eq!(
+        rows(&harness, stored).await,
+        ["error hosting.backup.error.interrupted", "active -"]
+    );
+    let deleted = harness
+        .call(
+            Who::A1,
+            "hosting.backup.delete",
+            json!({ "ids": [cut["id"]] }),
+        )
+        .await;
+    assert_eq!(data(&deleted)["deleted"], 1);
+    assert_eq!(
+        rows(&harness, "SELECT id FROM hosting_backup").await,
+        [kept["id"].as_str().expect("an id")]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_outcome_the_database_refused_once_is_written_by_a_second_attempt() {
+    let site = Site::new();
+    let harness = panel(&site, None).await;
+    let (site_id, _) = hosted(&harness, &site).await;
+    for sql in [
+        "CREATE SEQUENCE refused_once",
+        "CREATE FUNCTION refuse_once() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF nextval('refused_once') = 1 THEN RAISE EXCEPTION 'not now'; END IF; RETURN NEW; END $$",
+        "CREATE TRIGGER refuse_once BEFORE UPDATE ON hosting_backup FOR EACH ROW EXECUTE FUNCTION refuse_once()",
+    ] {
+        execute(&harness, sql).await;
+    }
+    let backup = backed_up(&harness, &site_id).await;
+    assert_eq!(backup["state"], "active", "{backup}");
+    let id = backup["id"].as_str().expect("an id");
+    assert!(archive(&site, id).exists());
+    assert_eq!(
+        rows(&harness, "SELECT last_value::text FROM refused_once").await,
+        ["2"]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_hourly_job_settles_a_backup_whose_task_is_over_and_not_one_being_made() {
+    let site = Site::new();
+    let harness = panel(&site, None).await;
+    let (site_id, _) = hosted(&harness, &site).await;
+    let database = created(
+        &harness,
+        "hosting.database.create",
+        json!({ "name": DATABASE }),
+    )
+    .await;
+    state_is(&harness, "hosting_database", &database, "active").await;
+    let left = backed_up(&harness, &site_id).await;
+    execute(
+        &harness,
+        &format!(
+            "UPDATE hosting_backup SET state = 'pending' WHERE id = '{}'",
+            left["id"].as_str().expect("an id")
+        ),
+    )
+    .await;
+
+    site.hold("mariadb-dump");
+    let reply = harness
+        .call(Who::A1, CREATE, json!({ "site": site_id }))
+        .await;
+    eventually("the host dumps the database", async || {
+        site.held("mariadb-dump")
+    })
+    .await;
+    run_job(&harness, SCHEDULED_JOB).await;
+    let cut = "error hosting.backup.error.interrupted";
+    let stored = "SELECT state || ' ' || coalesce(error, '-') FROM hosting_backup ORDER BY id";
+    assert_eq!(rows(&harness, stored).await, [cut, "pending -"]);
+    site.release("mariadb-dump");
+    finished(&harness, &reply).await;
+    assert_eq!(rows(&harness, stored).await, [cut, "active -"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn retention_keeps_the_newest_archives() {
     let site = Site::new();
     let harness = panel(&site, None).await;
@@ -768,6 +971,17 @@ async fn while_the_databases_are_off_only_sites_without_databases_here_are_backe
     let error = manual.error().expect("a backup without its databases");
     assert_eq!(error.key, off);
     assert_eq!(error.params["databases"], json!(DATABASE));
+    let clients = rows(&harness, CLIENTS).await.concat();
+    let shop = format!(
+        "INSERT INTO hosting_database (id, account_id, user_id, server_id, name, owner_role, state, created_at, updated_at) SELECT 'shop', account_id, id, '{clients}', 'shop', 'shop_owner', 'active', now(), now() FROM hosting_user WHERE id = '{user}' RETURNING id"
+    );
+    rows(&harness, &shop).await;
+    let manual = harness
+        .call(Who::A1, "hosting.backup.create", json!({ "site": free }))
+        .await;
+    let error = manual.error().expect("a backup without its PostgreSQL");
+    assert_eq!(error.key, off);
+    assert_eq!(error.params["databases"], "shop");
     let restore = harness
         .call(
             Who::A1,

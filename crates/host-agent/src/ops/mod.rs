@@ -8,6 +8,7 @@ mod home;
 mod homedir;
 mod mariadb;
 mod names;
+mod pgdump;
 mod pkg;
 pub(crate) mod plugin;
 mod quota;
@@ -16,6 +17,7 @@ mod seal;
 mod service;
 mod system;
 mod template;
+mod unfinished;
 mod user;
 
 use std::collections::BTreeMap;
@@ -30,10 +32,13 @@ use serde_json::{Value, json};
 use crate::accounts::{Accounts, User};
 use crate::agent::AgentError;
 use crate::policy::{Naming, Policy, Product, UidRange};
+use crate::postgres::{self, Cluster};
 use crate::protocol::{ERROR_UNKNOWN_OP, Failure, Request};
 use crate::software;
 
 pub use extension::{Operation, OperationCall, Template};
+pub(crate) use unfinished::clear as clear_unfinished;
+pub(crate) use user::silence;
 
 const OP_USER_CREATE: &str = "host.user.create";
 const OP_USER_DELETE: &str = "host.user.delete";
@@ -76,6 +81,8 @@ const OP_QUOTA_SET: &str = "host.quota.set";
 const OP_QUOTA_LIST: &str = "host.quota.list";
 const OP_EXEC: &str = "host.exec";
 const OP_MARIADB_EXEC: &str = "mariadb.exec";
+const OP_POSTGRES_CLUSTER: &str = "host.postgres.cluster";
+const OP_POSTGRES_LOGIN: &str = "host.postgres.login";
 const OP_SYSTEM_INFO: &str = "host.system.info";
 const CATALOGUE_PREFIX: &str = "host.";
 
@@ -91,6 +98,7 @@ pub(crate) struct Context {
     processes: Arc<plugin::Processes>,
     gauge: system::Gauge,
     software: software::Desk,
+    databases: pgdump::Turns,
 }
 
 struct Call<'a> {
@@ -150,6 +158,7 @@ impl Context {
             processes: Arc::default(),
             gauge: system::Gauge::default(),
             software: software::Desk::default(),
+            databases: pgdump::Turns::default(),
         }
     }
 
@@ -229,6 +238,13 @@ pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Fai
     if let Some(answer) = software::execute(&context.policy, &context.software, request) {
         return answer;
     }
+    if let Some(answer) = pgdump::execute(&call, &context.databases, request) {
+        return answer;
+    }
+    if request.op == OP_POSTGRES_CLUSTER {
+        parse::<Empty>(&request.args)?;
+        return postgres::info(&context.policy);
+    }
     let _serial = context
         .serial
         .lock()
@@ -286,6 +302,7 @@ pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Fai
         OP_QUOTA_LIST => quota::list(&call, parse(args)?),
         OP_EXEC => exec::exec(&call, parse(args)?),
         OP_MARIADB_EXEC => mariadb::exec(&call, parse(args)?),
+        OP_POSTGRES_LOGIN => postgres_login(&call, parse::<Empty>(args).map(drop)?),
         other => match context.operations.get(other) {
             Some(operation) => extension::run(&call, operation, args),
             None => Err(Failure::new(
@@ -294,6 +311,11 @@ pub(crate) fn execute(context: &Context, request: &Request) -> Result<Value, Fai
             )),
         },
     }
+}
+
+fn postgres_login(call: &Call<'_>, (): ()) -> Result<Value, Failure> {
+    software::permitted(call.policy, postgres::PROGRAM)?;
+    postgres::login(call.policy)
 }
 
 fn policy_get(call: &Call<'_>, (): ()) -> Result<Value, Failure> {
@@ -536,6 +558,15 @@ impl Call<'_> {
     }
 
     fn service(&self, name: &str) -> Result<(), Failure> {
+        if postgres::of_the_panel(name) {
+            return Err(Failure::policy(format!(
+                "{name} runs the database of the panel, which the panel never controls"
+            )));
+        }
+        if name == postgres::SERVICE {
+            software::permitted(self.policy, postgres::PROGRAM)?;
+            return Cluster::new(self.policy).ours();
+        }
         if self.policy.allows_service(name) {
             Ok(())
         } else {

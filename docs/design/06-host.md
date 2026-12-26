@@ -144,17 +144,24 @@ enabled bundle names `host` in its `modules`, and product modules that need the 
   to the bundle that loaded it. `Local` opens one connection per request, which survives a
   restart of the privileged unit without reconnect logic, reads one answer line of at most
   16 MiB and checks its id. The client timeout is `timeout_seconds` of the section, 60 by
-  default. An agent error surfaces in the call envelope as its key with the detail as the
-  parameter `detail`, and the code follows the key: `host.error.policy` is `forbidden`, `args`,
-  `render_failed`, `validate_failed`, `config_broken` (a job of `host.software.*` met a service whose
-  configuration does not pass its check) and `unsupported` are `validation`, `not_found` is
-  `not_found`, `busy` and `conflict` are `conflict`, `unavailable` and `no_space` are `unavailable`,
-  and any other key, a product operation's own included, is `internal`. The client adds
-  `host.error.unreachable` (the socket is missing, refuses, or closes without an answer, which is
-  how the agent turns away a peer it does not admit) and
+  default. The copies of databases, `host.postgres.dump`, `host.postgres.import` and the statements
+  `dump` and `import` of `mariadb.exec`, are waited for 25 hours instead, longer than any limit
+  `agent.yaml` accepts: the agent ends them at its own limit and answers, and a client that gave up
+  earlier would report a failure of a copy that still runs. A product operation that takes as long
+  as its data is large, the packing and unpacking of a site among them, is asked for with
+  `Host::long_op`, which waits the same, and bounds itself on the agent by
+  `AgentScope::timeout(<tool>)`, the limit of that tool in `agent.yaml`. An agent that stops closes the connection,
+  which ends the wait at once. An agent error surfaces in the call envelope as its key with the
+  detail as the parameter `detail`, and the code follows the key: `host.error.policy` is `forbidden`,
+  `args`, `render_failed`, `validate_failed`, `config_broken` (a job of `host.software.*` met a service
+  whose configuration does not pass its check) and `unsupported` are `validation`, `not_found` is
+  `not_found`, `busy`, `conflict`, `port`, `held`, `foreign` and `stopped` are `conflict`,
+  `unavailable` and `no_space` are `unavailable`, and any other key, a product operation's own
+  included, is `internal`. The client adds `host.error.unreachable` (the socket is missing, refuses,
+  or closes without an answer, which is how the agent turns away a peer it does not admit) and
   `host.error.timeout`, both `unavailable`; the agent answers `host.error.timeout` itself when a
-  process it runs outlasts its limit of the `timeouts` section, so a limit above the client
-  timeout is never reached by a caller that waits for the answer.
+  process it runs outlasts its limit of the `timeouts` section, so outside these long operations a
+  limit above the client timeout is never reached by a caller that waits for the answer.
 - the `host` module, `keel_host::MODULE` — an ordinary `ModuleDef` with id `host`. It registers `dyn
   HostExecutor` as a service and reads its own section of `config.yaml` through `ConfigSection`:
   `socket` (absolute, default `/run/keel/agent.sock`) and `timeout_seconds` (1 to 3600, default 60).
@@ -217,9 +224,10 @@ and a policy that constrains it. There is no "run this command" operation with f
 | `host.group.*` | groups | as for users |
 | `host.fs.*` | files and directories | path policy from `file_roots`; writes go through a temporary file and rename |
 | `host.template.apply` | render a configuration file from a `ConfigTemplate` | render → swap → validate → reload → rollback, the check running with the file in place; see "Configuration templates" |
-| `host.service.*` | reload, restart, list, and since M5 start, stop and status | only units named in `services`, an entry carrying at most one `*` that stands for a version of digits and dots (`php*-fpm`), expanded over `systemctl list-unit-files`; `systemctl` is executed as a process, without D-Bus, so the binary stays a musl static build; start and reload take an optional check; a reload of a unit that is `inactive` and `disabled` or masked is left out and answers `reload: false`, and any other unit that does not reload is an error; stop and start take an optional `boot`, false by default, which makes them `systemctl disable --now` and `enable --now`, so the service also stays away from or comes back at the next start of the host, and a unit that such a stop leaves `failed` is cleared with `systemctl reset-failed`, so that a unit stopped on purpose never reads as one that broke; `keel-host` sends `boot` only when it is asked for, since an agent before 0.8 refuses it with `host.error.args`; status runs one `systemctl show --timestamp=unix` for `LoadState`, `ActiveState`, `MemoryCurrent`, `ActiveEnterTimestamp` and `UnitFileState` and answers `name`, `state`, `installed`, `memory` in bytes (`null` without accounting), `since`, the start in unix seconds (`null` unless active), and `enabled`, whether the unit starts with the host (`null` when it is neither enabled nor disabled, as a static one, or from an older agent) |
-| `host.pkg.*` | packages: install, remove, get, refresh | `apt-get` with a fixed argument vector and `APT::Cmd::Pattern-Only=true`, each name taken as that package and never as a pattern or a trailing `+` or `-` action, and only a package of `packages.allow`; `changes` lists every requested package whose installed version moved, read from `dpkg-query` before and after; install, remove and refresh answer `host.error.busy` while a software job is not finished |
-| `host.software.*` | programs of a catalogue built into the agent: `list`, `install`, `remove` and `progress`, the work done by a job in a unit of its own | the request carries ids of the catalogue only, never a package, a path or a command; `software.allow` names the programs; see "The software catalogue" |
+| `host.service.*` | reload, restart, list, and since M5 start, stop and status | only units named in `services`, an entry carrying at most one `*` that stands for a version of digits and dots (`php*-fpm`), expanded over `systemctl list-unit-files`; `systemctl` is executed as a process, without D-Bus, so the binary stays a musl static build; start and reload take an optional check; a reload of a unit that is `inactive` and `disabled` or masked is left out and answers `reload: false`, and any other unit that does not reload is an error; stop and start take an optional `boot`, false by default, which makes them `systemctl disable --now` and `enable --now`, so the service also stays away from or comes back at the next start of the host, and a unit that such a stop leaves `failed` is cleared with `systemctl reset-failed`, so that a unit stopped on purpose never reads as one that broke; `keel-host` sends `boot` only when it is asked for, since an agent before 0.8 refuses it with `host.error.args`; status runs one `systemctl show --timestamp=unix` for `LoadState`, `ActiveState`, `MemoryCurrent`, `ActiveEnterTimestamp` and `UnitFileState` and answers `name`, `state`, `installed`, `memory` in bytes (`null` without accounting), `since`, the start in unix seconds (`null` unless active), and `enabled`, whether the unit starts with the host (`null` when it is neither enabled nor disabled, as a static one, or from an older agent). Whatever `services` lists, no unit of PostgreSQL is ever accepted or listed but `postgresql@17-clients`, the server for clients, which follows the program `postgresql` instead of `services`; see "PostgreSQL for clients" |
+| `host.pkg.*` | packages: install, remove, get, refresh | `apt-get` with a fixed argument vector and `APT::Cmd::Pattern-Only=true`, each name taken as that package and never as a pattern or a trailing `+` or `-` action, and only a package of `packages.allow`; `changes` lists every requested package whose installed version moved, read from `dpkg-query` before and after; a removal is simulated first and refused with `host.error.policy` when it would take a package `postgresql*` along, since the database of the panel may run on it; install, remove and refresh answer `host.error.busy` while a software job is not finished |
+| `host.software.*` | programs of a catalogue built into the agent: `list`, `install`, `remove` and `progress`, the work done by a job in a unit of its own | the request carries ids of the catalogue only, never a package, a path or a command; `software.allow` names the programs; `install` takes the optional `port`, 1024 to 65535, for `postgresql` alone; see "The software catalogue" |
+| `host.postgres.*` | the server for clients: `cluster` and `login`, both without arguments | `cluster` answers `{ cluster }`, `null` when there is none, else `version`, `name`, `port`, `running`, `enabled`, `service` and `data_bytes`; `login` needs the program `postgresql` in the policy, sets a new random password for the role `keel` of that server and answers `host`, `port`, `socket` (the directory of the socket), `user` and `password`; see "PostgreSQL for clients" |
 | `host.cron.*` | scheduled jobs on the host | drop-ins in `/etc/cron.d` under the product's `drop_in_prefix`, mode `0644`, written through a temporary file and a rename; a job runs an entry of `exec_allow`, never a command, as `keel` or as one of the product's own users, never as root; five fields or a nickname |
 | `host.quota.*` | disk quotas | `setquota` and `repquota`; `host.error.unavailable` on a host without them |
 | `host.system.info` | what the host is and how loaded it is, without arguments: `cpu` (`model` from `model name` of `/proc/cpuinfo`, `null` on arm64, which names none, and `cores`, the `processor` entries), `memory` and `swap` in bytes (`{ total, used }`, `used` being `MemTotal − MemAvailable` and `SwapTotal − SwapFree`), `disks`, one `{ mount, total, used }` per device (`st_dev`) among `/` and the `file_roots`, the first met kept, sized by `statvfs` as `df` sizes it (`used` is blocks less free blocks, `total`
@@ -232,6 +240,7 @@ the first, `load` (`{ one, five, fifteen }`), `uptime` in whole seconds, `proces
 | `host.home.*` | list, mkdir, rename, remove, chmod, read and write in the home of a product's account | the account under `user_prefix`, or by the rules of `names: bare`, with its uid and gid inside `uid_range`; the path joined under the home and canonicalised, a parent, an absolute path or a link leaving the home answering `host.error.policy` before anything runs; the work runs as that uid through `agent-exec --uid`, which starts the hidden worker `keel agent-home` from the policy's tool `keel` (`/proc/self/exe`), and the worker checks every path again, never follows a link at the last component and writes through a temporary; a transfer is staged in the root `transfer`, an upload only from a file the kernel's uid owns and a download owned by that uid with mode `0600`; a mode is three octal digits |
 | `host.plugin.*` | the process of a plugin: `account`, `spawn` and `stop`, built-in operations under the `plugins` section of the policy, sent by the kernel with the product `plugin` and the installation as actor | `account` creates `kp_<id>` (the `user_prefix` of `plugins` and the plugin id) through the code of `host.user.create`, uid and gid inside `uid_range`, home `/nonexistent`, shell `nologin`, and answers the existing account when it is there; `spawn` takes the plugin id and the run command, at most 64 arguments of at most 4096 bytes without a NUL, resolves its first word as a relative path canonicalised inside `<root>/<id>` to a regular file (an absolute path, a parent or a link leaving the directory answering `host.error.policy`), and starts `keel agent-exec --uid <uid> --policy <file> -- <program> <arguments>` from the tool `keel`, with a cleared environment, `/` as its working directory and a process group of its own; one end of a socket pair is the process's stdin and stdout, the other travels back with the answer `{ pid }` as `SCM_RIGHTS`, and when that answer cannot be sent the agent stops the process at once; its stderr is read by the agent (see "Audit"); at most 16 running and 16 ended processes are kept per plugin; `stop` sends `SIGKILL` to the process group of one pid or of every process of the plugin and answers how many were running and, for one pid, the exit code; a stop without a pid also runs `kill -s KILL -- -1` from the tool `kill` as the account through `agent-exec`, so a process that left its group ends too, and answers `host.error.exec_failed` with the output when that run exits non-zero for any reason other than `No such process` (nothing was left to kill); when the leader of a group ends, the agent kills what is left of the group while the ended leader still holds the pid (`waitid` with `WNOWAIT` and `WNOHANG` on Linux, checked again on every `SIGCHLD` and once a second, so a running process holds no thread) and reaps it afterwards, so the signal never reaches a group that reuses the pid; stopping the agent kills every plugin process |
 | `mariadb.exec` | MariaDB statements from a fixed set: `database.create`, `database.drop`, `database.list`, `user.create`, `user.password`, `user.drop`, `user.lock`, `user.unlock`, `user.list`, `grant`, `revoke`, `privileges.set`, `dump` and `import` | the statement rendered by the agent, never taken from a request; names under the product's `user_prefix`, or by the rules of "MariaDB names and the journal" under `names: bare`, at most 64 bytes of `[a-z0-9_-]`, quoted as identifiers and as `'name'@'host'`; underscores escaped in grants, where `_` and `%` are patterns; passwords escaped as literals after the script sets the session `sql_mode` to `STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION`, whatever the server's global mode, sent on stdin and redacted from a failure, which also drops the statement the client echoes: a password of 4 characters or more is masked in the client's text, and for a shorter one the client's text is withheld whole; the client always runs with `--sandbox` and `--default-character-set=utf8mb4`, the dump with `--skip-comments`; a dump is sealed with its digest, and `import` loads only a dump of the root `dumps` the agent itself wrote and sealed; the agent keeps the journal `keel_agent.owned` of what it made in both modes and, under `names: bare`, acts only on what the journal names |
+| `host.postgres.dump`, `host.postgres.import` | `{ database, dest }` and `{ database, source, size, access }`: one database of the PostgreSQL cluster of the accounts, `17/clients`, into a sealed dump of the root `dumps`, and back out of one; the dump answers `{ bytes, size }`, the bytes of the file and of the database, and the import takes that `size` to ask for room; `access` lists `{ login, write }`, the logins that get their rights back | only where the policy allows the program `postgresql` of the software catalogue; a name of at most 57 bytes, a lowercase letter and then `[a-z0-9_-]`, not `pg_…` and not a reserved one, whose database belongs to `<name>_owner`, a role that neither logs in nor holds a privilege; no statement, role or file of the cluster comes from the request (see "PostgreSQL dumps") |
 
 ### The software catalogue
 
@@ -243,23 +252,26 @@ its progress.
 The catalogue is code (`crates/host-agent/src/software/catalogue.rs`), not configuration: `nginx`,
 `php`, `vsftpd`, `mariadb`, `postgresql`, `bind`, `postfix` and `dovecot`, each with the release of
 Debian 13, its packages, its services, the modules it has and whether the agent installs and removes
-it. This revision installs and removes modules of PHP only: `bcmath`, `curl`, `gd`, `imagick`,
-`intl`, `mbstring`, `mysql`, `pgsql`, `redis`, `soap`, `xml` and `zip`, each through its default
-package `php-<id>`, which brings `php<version>-<id>`. `opcache` is `php<version>-opcache`, which
-PHP-FPM depends on, so it is never removed. The version is that of the installed `php-fpm`, and
-without that package the newest `php<version>-fpm`.
+it. This revision installs and removes the server for clients of `postgresql` (see "PostgreSQL for
+clients") and modules of PHP: `bcmath`, `curl`, `gd`, `imagick`, `intl`, `mbstring`, `mysql`,
+`pgsql`, `redis`, `soap`, `xml` and `zip`, each through its default package `php-<id>`, which brings
+`php<version>-<id>`. `opcache` is `php<version>-opcache`, which PHP-FPM depends on, so it is never
+removed. The version is that of the installed `php-fpm`, and without that package the newest
+`php<version>-fpm`.
 
 | Operation | Arguments | Answer |
 |---|---|---|
-| `host.software.list` | none | `{ job, programs }`: the id of the job that is not finished or `null`, and per program `id`, `title`, `release`, `state` (`installed`, `partial`, `absent`), `version`, `packages` (`{ name, version }`), `services`, `installable`, `removable`, `allowed`, `missing` and `modules`, each module with `id`, `installed`, `version`, `installable`, `removable`, `allowed` and `missing`; all of it from one `dpkg-query` |
-| `host.software.install`, `remove` | `{ program, modules }` | `{ job }` at once |
+| `host.software.list` | none | `{ job, programs }`: the id of the job that is not finished or `null`, and per program `id`, `title`, `release`, `state` (`installed`, `partial`, `foreign`, `absent`), `reason`, `version`, `packages` (`{ name, version }`), `services`, `installable`, `removable`, `allowed`, `missing` and `modules`, each module with `id`, `installed`, `version`, `installable`, `removable`, `allowed` and `missing`; all of it from one `dpkg-query` |
+| `host.software.install`, `remove` | `{ program, modules }`, and `port` for the installation of `postgresql` | `{ job }` at once |
 | `host.software.progress` | `{ job, from }` | `action`, `program`, `modules`, `state` (`running`, `done`, `failed`, `interrupted`), `started`, `elapsed`, `steps` (`check`, `packages`, `configure`, `start`, each `pending`, `running`, `done` or `failed`), `waiting` (`{ pid, name }` of the program that holds the package system), `space` (`{ needed, free }` in bytes), `error` (`{ key, detail }`) and `log`, whole lines from the byte `from` on, at most 64 KiB, with `next`, the offset to ask from, and `more` |
 
 `missing` is `{ key, add }`: the key of `agent.yaml` and what it lacks. A package that dpkg left
-half-installed or not configured makes its program `partial`. `postgresql` is always `absent` in this
-revision, whatever its packages, which `packages` shows: the server of the panel keeps its own
-database in a cluster of that package, so only a cluster for clients (`17/clients`, the service
-`postgresql@17-clients`) will make the program `installed`.
+half-installed or not configured makes its program `partial`. The packages of `postgresql` alone,
+which `packages` shows, leave it `absent`: the panel keeps its own database in a cluster of that
+package, so only the cluster for clients (`17/clients`, the service `postgresql@17-clients`) makes
+the program `installed`. A cluster in its place that the agent did not make or that was changed by
+hand is `foreign`, and `reason`, `null` in every other state, says what is wrong with it: files are
+there, so the panel must not take the program for a removed one.
 
 These operations need the section of the product as every other one does, but take no part in the
 lock of the agent; a lock of their own keeps two requests from starting two jobs. A request that
@@ -442,9 +454,9 @@ over `uid_range`.
 | `services` | units the service operations may act on, an entry carrying at most one `*` for a version |
 | `checks` | named validation commands with a fixed argument vector; `validate` in a request refers to a check by name |
 | `exec_allow` | entries `host.exec` and cron jobs may run: a binary name, or `name: [binary, arguments…]`; a name appearing twice fails the policy |
-| `tools` | the paths of the tools the agent runs, each with a default: `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, the `shells` file, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `cron_dir`, `cron_spool`, the directory of the per-user crontabs `host.user.delete` clears, `/var/spool/cron/crontabs` by default, `kill`, which `host.plugin.stop` runs under a plugin's account to end every process of it, `dpkg`, `systemd_run`, `software_dir`, the directory of the software jobs, `/var/lib/keel-software` by default, and `keel`, the binary `host.home.*` re-executes, `/proc/self/exe` by default; the tests point them at stubs |
+| `tools` | the paths of the tools the agent runs, each with a default: `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, the `shells` file, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `cron_dir`, `cron_spool`, the directory of the per-user crontabs `host.user.delete` and the server for clients clear, `/var/spool/cron/crontabs` by default, `kill`, which `host.plugin.stop` runs under a plugin's account to end every process of it, `dpkg`, `systemd_run`, `software_dir`, the directory of the software jobs, `/var/lib/keel-software` by default, `keel`, the binary `host.home.*` re-executes, `/proc/self/exe` by default, `runuser`, `pg_createcluster`, `pg_lsclusters` and `systemd_tmpfiles` for the server for clients, `system_root`, the directory its configuration and data are under, `/` by default and always absolute, `setpriv`, `postgresql_bin`, the directory of `psql`, `pg_dump` and `pg_restore`, `/usr/lib/postgresql/17/bin` by default, and `postgresql_socket`, the directory of the socket and the PID file of that server, `/run/keel-panel-pg` by default and always absolute, which its creation and its dumps share; the tests point them at stubs |
 | `products` | a section per product id: `user_prefix`, the prefix of the operating-system user names the agent creates and manages for that product; `drop_in_prefix`, the prefix of that product's own files in include directories; `account_roots`, the file roots whose file names are account names under `user_prefix` instead of names under `drop_in_prefix` (the per-login files of vsftpd), each of them a file root of a product with a `user_prefix`; `classes`, the policy classes of its `AgentOp` contributions; `names`, `strict` when the key is missing or `bare`, which only one product may name and only with a `uid_range` (see "Account names and homes"); `home_roots`, the file roots that hold the homes of its accounts, each a file root that is not one of its `account_roots`, admitted only with `names: bare`; `home_group`, the group the web server runs in, which gets search on every home the agent makes in a home root, admitted only with `home_roots`. The agent applies the section named by the `product` field of the request and refuses a request whose product has no section; the `host.plugin.*` operations alone take the `plugins` section in its place, under the product `plugin`, which has no section. |
-| `timeouts` | `{ default_seconds, tools }`: the seconds every process an operation runs may take, `default_seconds` for all but the tools named in `tools`, 120 when the section is missing. A tool is named as the policy names it: a check, an entry of `exec_allow`, or one of the tools the agent runs (`systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill`, `keel`, `systemd_run`; `dpkg` runs under the limit of `apt_get`); a name the policy does not know, zero and more than 86400 fail the policy. When the time passes the process and its process group are killed, the lock is released, and the operation answers `host.error.timeout`, which its journal line carries as the outcome. A tool whose stdout and stderr together exceed 16 MiB, the frame limit of the client, is killed and answers `host.error.io`; a tool that exits while a descendant still holds its pipes returns what it wrote after a grace of 2 seconds, the agent logs a warning, and the descendant is left running |
+| `timeouts` | `{ default_seconds, tools }`: the seconds every process an operation runs may take, `default_seconds` for all but the tools named in `tools`, 120 when the section is missing. A tool is named as the policy names it: a check, an entry of `exec_allow`, or one of the tools the agent runs (`systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill`, `keel`, `systemd_run`, `runuser`, `pg_createcluster`, `pg_lsclusters`, `systemd_tmpfiles`; `dpkg` runs under the limit of `apt_get`); a name the policy does not know, zero and more than 86400 fail the policy. When the time passes the process and its process group are killed, the lock is released, and the operation answers `host.error.timeout`, which its journal line carries as the outcome. A tool whose stdout and stderr together exceed 16 MiB, the frame limit of the client, is killed and answers `host.error.io`; a tool that exits while a descendant still holds its pipes returns what it wrote after a grace of 2 seconds, the agent logs a warning, and the descendant is left running |
 | `reserved` | user and group names a new account under `names: bare` may not take, on top of the list the agent carries (see "Account names and homes"); each a valid user or group name |
 | `packages` | `{ allow }`: the package names `host.pkg.install`, `remove` and `get` accept, each a valid package name; a request naming another package is refused with `host.error.policy` before any tool runs, and without the section no package is allowed |
 | `software` | `{ allow }`: the ids of the catalogue `host.software.install` and `remove` accept, a program with all its modules; an id the catalogue does not carry fails the policy. An update does not edit this file, so the key is missing on hosts installed before it. Without it the whole catalogue is allowed when `packages.allow` equals, as a set, one of the lists a release shipped, which the agent carries; a list an operator changed allows only the programs and modules whose packages it names |
@@ -458,11 +470,19 @@ owner are read from one no-follow handle. A mode is octal up to `1777` for a fil
 a directory; nothing carries the setuid bit, a file carries no setgid bit and never the
 other-write bit, and a directory carries the other-write bit only with the sticky bit. A file the
 agent reads for `host.fs.read`, `host.fs.write` or `host.template.apply` is read up to 8 MiB and
-refused beyond. Operations run one at a time behind one lock, every tool runs with a cleared
-environment, a fixed `PATH` and a process group of its own, which a timeout kills whole, and
-account lookups go through `getent` as a process, so the static build is not tied to the C
+refused beyond. Operations run one at a time behind one lock, except `host.system.info`, the
+operations on software, and `host.postgres.dump` and `host.postgres.import`, which take a lock per
+database (see "PostgreSQL dumps"). Every tool runs with a cleared environment, a fixed `PATH` and a
+process group of its own, which a timeout kills whole, and account lookups go through `getent` as a process, so the static build is not tied to the C
 library's name service. A service name starting with `-` never
 reaches `systemctl`.
+
+An agent killed in the middle of a dump leaves the temporary, as large as the database, which no
+operation lists or removes. So a starting agent looks through the root `dumps`, once it holds its
+socket and before it takes a request, when no agent writes there. It removes the regular files named
+`.<name>.tmp` with `<name>` under the `drop_in_prefix` of a product, of its own uid or the kernel's
+and of the mode `0600` it makes them with, follows no link, names each in its journal and touches no
+other root. What it cannot remove it reports and starts all the same.
 
 Everything outside the policy is refused. The agent does not hold a copy of the kernel's principal
 or account model: the policy is about the host, and who may call a function is decided by the
@@ -733,7 +753,7 @@ anything changes, even under `--force`, and
 the answer carries the reason without the script the client echoes on a failure. A statement over
 every address of a login reads the addresses first, and its block checks that the journal still
 holds exactly those before it acts. `dump` and `import` check in one run and start `mariadb-dump`
-or the client in the next. Between two runs the agent's lock, which serialises every operation, and
+or the client in the next. Between two runs the agent's lock, which serialises every statement, and
 a journal only the agent writes leave nothing that can change the answer. Inside a block an object
 is made before its row and dropped before its row is deleted, so a stop of the server in between
 leaves at worst an object without a row or a row without an object, never a row for something the
@@ -790,6 +810,79 @@ product with `INSERT INTO keel_agent.owned (kind, name, host, product) VALUES ('
 address. A row whose object is gone shows as `present: false` and gives way to the next create of
 that name.
 
+### PostgreSQL dumps
+
+`host.postgres.dump` runs `pg_dump` as the system user of the cluster, `keel-panel-pg`, over its
+socket; the port is the one the socket carries, and a cluster without a socket answers
+`host.error.unavailable`. The first question is the version: a cluster that is not PostgreSQL 17
+answers `host.error.unsupported` before anything is changed. The format is `custom`: `pg_restore`
+sends its statements to the server itself, so the meta-commands of `psql`, `\!` among them, mean
+nothing to it, while a plain dump would have to go through `psql`. It is not compressed, since the
+archive of a site is. A table locked for more than 30 seconds fails the dump. The dump takes no
+privileges: the import gives the logins what the panel gives, and what a client granted or revoked
+with SQL inside the database is not kept.
+
+A dump is a program of the client, whatever its seal says: the client wrote the functions, triggers
+and defaults in it. `host.postgres.import` therefore never runs it with the rights of the cluster:
+
+1. The superuser makes a role `keel.restore.<key>.<mark>` with a random password for this one import
+   and an empty database of the same name, with the encoding and the locale of the present one, owned
+   by `<name>_owner`. `<key>` is the start of the SHA-256 of the name of the database, `<mark>` is
+   random. The role holds nothing except `SET ROLE` to that owner, and its password is valid until an
+   hour after the time the import gets, by the clock of the server, so a role a stop of the agent
+   leaves behind signs in to nothing after that. The database is created closed to
+   every connection and opened in the transaction that takes `CONNECT` from `PUBLIC` and gives it to
+   the role, so no other client of the cluster gets in at any moment.
+2. `pg_restore` runs as the system user `nobody` and signs in over `127.0.0.1` as that role with
+   `--role=<name>_owner --no-owner --exit-on-error`, so every object belongs to the owner. A dump
+   that says `RESET ROLE` is back at the empty role, never at the superuser, and `COPY ... FROM
+   PROGRAM`, server files, untrusted languages and extensions that need a superuser are refused.
+3. The same role gives the logins of `access` what the panel gives at that level, on the present
+   objects and by default on later ones. A login that may no longer connect to the present database
+   gets nothing.
+4. The superuser, connected to `postgres` and never to the restored database, disarms the role in
+   one transaction with the exchange: it takes the owner, the sign-in and the password from it, copies
+   the grants, the settings per login and the connection limit of the present database, ends the
+   sessions of both and renames the two. The exchange is refused when the name belongs to another
+   database than at the start.
+
+A role is visible to every client of the cluster while it exists, and a client can grant it a right
+on an object of its own, after which `DROP ROLE` fails; the dump itself can give the role a password.
+So nothing rests on the removal of the role: it is disarmed first and dropped apart from that. A role
+that cannot be dropped stays without a sign-in, a password and a membership, its name is never used
+again, and the agent logs a warning.
+
+The replaced database and the role are removed after the exchange, one statement at a time: an error
+in one is logged and stops neither the rest nor the operation. What a stop of the agent leaves,
+databases `keel.restore.*` and `keel.replaced.*` and roles `keel.restore.*`, the next dump or import
+of the same database removes the same way; no name the panel gives carries a dot.
+
+The two operations stand outside the lock of the agent, since the code of a client runs in them: a
+constraint or a materialized view that sleeps would hold every other operation. Each takes a lock of
+its own database instead, so different databases do not wait for each other, and what is removed is
+only what carries the `<key>` of that database. The limit `mariadb-dump`, which the dumps of both
+engines share, so that an `agent.yaml` that names no other needs no change, bounds the whole
+operation, the wait for the lock of the database included.
+
+One database gets less than that where it is small: 15 minutes and a second for every 2 MiB, at most
+the limit. The size is the present one for a dump and the larger of the present one and `size` for an
+import, and the time runs from the moment the size is known. The backups and restores of all sites
+share one queue, so without this a small database whose index or view sleeps would hold every other
+site back for the whole limit. `host.error.timeout` says how long the database got and why. An
+exchange that has begun before the end gets up to 10 minutes and a removal up to 5, so an answer says
+what the database holds.
+
+A lock another session keeps on the database is waited for up to 60 seconds. After that the import
+answers `host.error.busy` and the database stays as it was.
+
+Until the exchange the present database serves its sites unchanged, so a dump that fails, a limit
+that passes or a stop of the agent costs it nothing. A full disk does: the copy lies on the volume of
+the cluster, and a volume without room stops the writes of every database on it. The import is
+therefore refused with `host.error.no_space` before it starts unless that volume has one and a half
+times the size the database had when it was dumped, and 1 GiB more; the size comes from
+`manifest.json` of the archive. A dump asks the volume of `dumps` for the present size and 1 GiB more.
+Imports of several databases at once ask separately, and none of them counts the others.
+
 ### What `panel` places on the host
 
 The `panel` bundle of M5 is the first product whose modules render into many roots; its section of
@@ -806,7 +899,7 @@ typed:
 | `hosting-db` | `dumps` | `mariadb.exec`; the `exec_allow` entries `mariadb` and `mariadb-dump` |
 | `hosting-mail` | `mail` (the maps `keel-panel-domains`, `keel-panel-mailboxes`, `keel-panel-aliases`), `dovecot` (`keel-panel-passwd`, owned by `dovecot`, `0640`), `maildirs` (`keel-panel-<mailbox id>`, owned by `vmail`) | `panel/postfix-map.j2` checked by `postfix.check`, then the `exec_allow` entry `postmap` and a reload of `postfix` while a rebuild is pending; `panel/dovecot-passwd.j2` checked by `dovecot.check`; passwords as `{ARGON2ID}` hashes with `m=19456,t=2,p=1`, which the libsodium build of dovecot verifies; the backup of the maildirs through the `exec_allow` entry `mail.archive` with a `dest` |
 | `hosting-ftp` | `ftp` (`keel-panel-passwd`, one `login:hash` line per active account, SHA-512 crypt with 5000 rounds, as `pam_pwdfile` reads through crypt(3)), `ftp-users` (an account root: one file per login, whose `guest_username` maps the session onto the site's hosting user and `local_root` sets the chroot) | `panel/vsftpd-passwd.j2` and `panel/vsftpd-user.conf.j2`, both root's with mode `0600` and checked by `vsftpd.check`, which parses the configuration and exits at the version flag before binding; vsftpd reads both at each login, so nothing is reloaded |
-| `hosting-backup` | `backups` (`keel-panel-<backup id>.tar.zst` with `manifest.json`, `files/`, `databases/<name>.sql` and `mail/<address>/`), `dumps` | the contributed operations `hosting.backup.pack` and `hosting.backup.unpack` of the class `backup`, which the section grants with the roots it may reach (`archives`, `homes`, `maildirs`, `dumps`) |
+| `hosting-backup` | `backups` (`keel-panel-<backup id>.tar.zst` with `manifest.json`, `files/`, `databases/<name>.sql`, `postgresql/<name>.dump` and `mail/<address>/`), `dumps` | the contributed operations `hosting.backup.pack` and `hosting.backup.unpack` of the class `backup`, which the section grants with the roots it may reach (`archives`, `homes`, `maildirs`, `dumps`) |
 | `hosting-services` | none | `host.service.*` over the policy's one `services` list, shared by every product |
 
 The rules the review of M5 settled for these files: the archive walk goes by descriptor, `openat`
@@ -821,12 +914,101 @@ dump whose bytes differ from its digest, `unpack` refuses an archive without its
 other bytes before anything of the home changes and extracts from a root-only copy made while
 hashing, so keel cannot rewrite the archive between the check and the extraction. The archive
 belongs to the calling uid with mode `0600` inside a root that stays root's with `0711`, for
-which `AgentScope` carries `caller_uid`. A server block override is a list of lines of a grammar
+which `AgentScope` carries `caller_uid`. Packing and unpacking end at the limit `mariadb-dump` like
+the dump of a database, and an archive given up at it leaves no file. A server block override is a list of lines of a grammar
 checked on save and again at every render: listed directives that name no file, socket or host
 name, `location` and `if` blocks two deep, comments, quotes only at the start of a word, no escape
 nginx would read as a terminator and no `..`; a pool override takes process-manager settings and
 `php_value`, `php_flag`, `php_admin_value` and `php_admin_flag` without extension loading.
 Refused lines answer `hosting.site.config.error.directive`, `.setting` or `.block` with the line.
+
+### PostgreSQL for clients
+
+The databases of clients never live in the server that holds the database of the panel. Installing
+the program `postgresql` makes a second server, the Debian cluster `17/clients`, with its own
+operating-system user, data directory, port, socket and unit; the program counts as installed when
+that cluster is there, and the packages alone do not make it so. The agent holds the names; no
+request can name another cluster, user or path.
+
+| What | Where |
+|---|---|
+| owner and only superuser | the system user `keel-panel-pg`, no shell, no home |
+| data | `/var/lib/postgresql/17/clients`, of `keel-panel-pg` |
+| configuration | `/etc/postgresql/17/clients`, of `root:keel-panel-pg`, directories `0755` and files `0640` |
+| settings of the panel, the mark that the cluster is its own | `conf.d/keel-panel.conf` there, written by root |
+| socket and PID file | `/run/keel-panel-pg`, made by `/etc/tmpfiles.d/keel-panel-pg.conf` |
+| unit | `postgresql@17-clients`, with the drop-in `postgresql@17-clients.service.d/keel-panel.conf` for the PID file |
+| access | `pg_hba.conf` with six lines in this order: `peer` on the socket for `keel-panel-pg`, `scram-sha-256` on the socket for `keel`, `reject` for `keel` from every address, `scram-sha-256` from `127.0.0.1` and from `::1`, `scram-sha-256` on the socket for everyone else; the server listens on `127.0.0.1` and `::1` only |
+
+- **Port.** Without `port` it is the first free one from 5433. A port of any other cluster, a stopped
+  one included, of any program that listens on it at `127.0.0.1` or `::1`, and 5432 are refused with `host.error.port` before a job
+  starts, and checked again before the cluster is made. A repeat on an existing cluster keeps its
+  port and refuses another one. The agent reads the port of the cluster from its `postgresql.conf`
+  alone, so a port an administrator sets in another file of `conf.d` is not seen, and asks
+  `pg_lsclusters` about every other cluster one by one, never about this one.
+- **Socket.** The panel signs in through the socket alone, because any local process may listen on the
+  port while the server is down. Before the agent sets a password, and again after `systemd-tmpfiles`
+  has made the directory, it checks `/run/keel-panel-pg` without following a link: a directory, of
+  `keel-panel-pg`, writable by nobody else, open for reading and passing to others, so that the unit
+  of the panel, which runs as `keel`, reaches the socket. Anything else is `host.error.foreign`, and
+  no password is made. `/run` belongs to root, so nobody else can put another directory in its place.
+  The clients sign in through the socket for the same reason: a customer with a shell may listen on a
+  loopback port the server does not hold and ask whoever connects for a clear-text password, while
+  nobody but `keel-panel-pg` can put a socket into the directory.
+- **Loopback.** The server takes both addresses of the loopback, so that `localhost` leads to it
+  whichever of them a client tries first. PostgreSQL only warns in its log about an address it cannot
+  bind and starts as long as one of them is left, so a host without IPv6 starts it as well, and so
+  does one where another program holds one of the two. An application that uses TCP is therefore
+  told to set `require_auth=scram-sha-256`: SCRAM shows the password to nobody.
+- **Release.** The server needs the package `postgresql-17`. When it is neither installed nor among the
+  packages `apt-get --simulate` would install, as on Debian 12, the first step of the job answers
+  `host.error.unsupported`, before any package or account changes.
+- **Repeats.** The mark `postgresql-17-clients.unfinished` in `software_dir` is written before the
+  first change and removed after the server has started and answered; until then `start.conf` says
+  `manual`, so a reboot does not start it. While the mark is there the program is `partial`, the
+  service and `host.postgres.login` answer `host.error.interrupted`, and the next install clears what
+  is left and starts over; without the mark an install never clears anything. On a ready cluster it
+  writes `pg_hba.conf` and `conf.d/keel-panel.conf` anew, since a later version of the agent may write
+  them differently, and reloads the service when it runs; open sessions stay, and a change of
+  `listen_addresses` or of the PID file waits for the next restart of the service. A cluster whose data
+  belongs to another user or whose `postgresql.conf` names another data directory is
+  `host.error.foreign` for every operation, with the mark or without it, and so is a finished one
+  without the settings of the panel; the program is then `foreign` in `host.software.list`.
+- **Remove** takes a running, empty cluster only. The agent asks the server itself for databases and
+  roles besides its own, stops it, looks through the files once more, and starts it again with
+  `host.error.held` when something appeared meanwhile; a stopped one is `host.error.stopped`, since it
+  cannot be asked. `start.conf` says `disabled` before anything is deleted, so a removal cut short by a
+  reboot does not bring the server back. The user and all packages stay.
+- **The owner is not trusted by root.** Whoever controls `keel-panel-pg` controls the data, and the
+  scripts of `postgresql-common` that systemd runs as root follow the configuration: a
+  `data_directory` or a link `pgdata` in it makes them stop another server, `environment` and
+  `pg_ctl.conf` reach the command line. So the whole configuration is handed to root before the first
+  start, through directory descriptors and without following links, and the server only reads it
+  through its group. A configuration with one entry that is not of root, or that others may write to,
+  is `partial` and used by no operation; an install stops the server without the scripts, writes the
+  configuration anew, keeps the data and the port, also when the request names another one, and
+  starts it; a removal is refused with `host.error.interrupted` until then; every other setting is then the
+  built-in one of PostgreSQL.
+- **Nothing of the owner runs while root works on its files.** Before a cluster is made, repaired or
+  deleted, the agent stops the service, deletes the crontab of `keel-panel-pg`, ends every process of
+  its uid and refuses to go on while one is left. Jobs of `at` are not looked for. `pg_dropcluster`
+  is not used, because it deletes what the configuration and the links in the data name: the
+  directories and the log are deleted from the descriptor of their parent, a link as a link.
+- **Errors.** `pg_lsclusters` prints the line of a configuration it does not understand, and
+  `postgresql.auto.conf`, which the owner of a cluster writes, may include any file. So the agent does
+  not run it over the files of `keel-panel-pg`, and when it fails on another cluster the answer
+  carries a fixed sentence and the text goes to the journal of the agent only. The scripts systemd
+  runs to start, stop and reload the server still read that file as root; what they print stays in
+  the journal of the unit.
+- **Service.** `systemctl` cannot enable an instance of a cluster, so `boot` writes `start.conf`
+  instead: `disabled` before the stop, `auto` before the start, and `enabled` of `host.service.status`
+  comes from there. A plain start of a disabled cluster is `host.error.stopped`.
+- **Login.** `host.postgres.login` creates or updates the role `keel`: `CREATEDB`, `CREATEROLE`, no
+  superuser, member of `pg_read_all_stats` and `pg_signal_backend`. The password is 32 bytes of
+  `/dev/urandom`; the server gets only its SCRAM verifier, on the standard input of `psql` run as
+  `keel-panel-pg`, and the password itself is in the answer and nowhere else. `CONNECT` on `postgres`
+  and `template1` is taken from `PUBLIC`; the databases of clients are closed by the panel as it makes
+  them.
 
 ## Audit
 
@@ -865,6 +1047,10 @@ account whose primary group lies in that range too; a lookup that answers anothe
 one asked is refused. The re-exec clears the environment, gives the program the fixed `PATH`,
 `LC_ALL=C` and the account's `HOME`, `USER` and `LOGNAME`, and starts it in `/`, and it changes
 credentials before the multi-threaded runtime is built.
+
+The clients of the PostgreSQL cluster run as `keel-panel-pg` and `nobody`, system users outside the
+range that `agent-exec` refuses. The agent starts them through `setpriv` with `--no-new-privs`, in a
+fresh process as well; both names are constants of the agent, and no request chooses between them.
 
 nginx does not check the part of a path named in `from`, so `from` has to end where the customer can
 no longer replace anything. That is the home: it lies in a directory that belongs to root and that
@@ -1050,7 +1236,8 @@ record of every operation.
 
 What a compromised panel gains from `host.software.*` is a choice among the modules the catalogue
 lists and the policy allows: it can install and remove those modules of PHP, each time restarting
-PHP-FPM, and so slow down or break sites that need them. It cannot name a package, a version, a source
+PHP-FPM, and so slow down or break sites that need them, and it can install the server for clients
+and remove it while it is empty. It cannot name a package, a version, a source
 or an option, reach a program the catalogue does not install, remove a package that depends on a
 module, start a service an administrator stopped, or write what the worker reads, since the jobs are
 the agent's and the worker checks them against the catalogue and the policy again. What it can fill

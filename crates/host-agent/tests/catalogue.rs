@@ -901,6 +901,31 @@ fn mariadb_exec_runs_the_client_sandboxed_so_a_shell_escape_in_a_dump_runs_nothi
 }
 
 #[test]
+fn postgres_dumps_and_imports_are_closed_where_the_policy_does_not_allow_the_program() {
+    let mut site = Site::start("postgres");
+    let dump = json!({ "root": "dumps", "name": "keel-demo-1.dump" });
+    for (op, args) in [
+        (
+            "host.postgres.dump",
+            json!({ "database": "shop", "dest": dump }),
+        ),
+        (
+            "host.postgres.import",
+            json!({ "database": "shop", "source": dump, "size": 1, "access": [] }),
+        ),
+    ] {
+        let detail = refused(&site.call(op, "demo", args), "host.error.policy");
+        assert!(
+            detail.contains("packages.allow lacks postgresql"),
+            "{detail}"
+        );
+        let line = site.audit_line(site.last_id());
+        assert!(line.contains("outcome=host.error.policy"), "{line}");
+    }
+    assert!(site.calls().is_empty(), "{:?}", site.calls());
+}
+
+#[test]
 fn pkg_install_calls_the_package_manager_and_reports_what_changed() {
     let mut site = Site::start("pkg");
     let answer = site.call(

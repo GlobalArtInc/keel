@@ -5,14 +5,15 @@ use std::time::Duration;
 
 use keel_sdk::futures::future::BoxFuture;
 use keel_sdk::prelude::*;
+use keel_sdk::system::Texts;
 use keel_sdk::{ComponentServices, ServiceNow, ServiceOutcome, ServiceTarget};
 use tokio::sync::OnceCell;
 use tokio::task::yield_now;
 use tokio::time::{sleep, timeout};
 
 use super::{
-    Host, HostExecutor, Origin, ServiceStatus, SoftwareList, SoftwarePresence, SoftwareProgram,
-    upstream_version,
+    Host, HostExecutor, Origin, ServiceStatus, SoftwareAction, SoftwareList, SoftwarePhase,
+    SoftwarePresence, SoftwareProgram, SoftwareProgress, upstream_version,
 };
 use crate::frame::{ERROR_POLICY, failure};
 
@@ -223,6 +224,7 @@ pub fn component_programs(
 
 struct Survey {
     software: Option<SoftwareList>,
+    change: Option<SoftwareProgress>,
     services: Option<BTreeMap<String, ServiceStatus>>,
 }
 
@@ -266,15 +268,34 @@ async fn within<T>(asked: &'static str, answer: impl Future<Output = Result<T>>)
     }
 }
 
-async fn surveyed(host: &Host<'_>) -> Survey {
+async fn listed_with_the_change(
+    host: &Host<'_>,
+) -> Result<(SoftwareList, Option<SoftwareProgress>)> {
     let software = host.software();
+    let list = software.list().await?;
+    let Some(job) = &list.job else {
+        return Ok((list, None));
+    };
+    let change = match software.progress(job, 0).await {
+        Ok(change) => Some(change).filter(|change| change.state == SoftwarePhase::Running),
+        Err(error) => {
+            tracing::warn!(job, error = %error, "the running change of the software is not known");
+            None
+        }
+    };
+    Ok((list, change))
+}
+
+async fn surveyed(host: &Host<'_>) -> Survey {
     let services = host.services();
     let (software, services) = tokio::join!(
-        within("software", software.list()),
+        within("software", listed_with_the_change(host)),
         within("services", services.status()),
     );
+    let (software, change) = software.map_or((None, None), |(list, change)| (Some(list), change));
     Survey {
         software,
+        change,
         services: services.map(|statuses| {
             statuses
                 .into_iter()
@@ -291,6 +312,7 @@ fn state_of(
     match program.state {
         SoftwarePresence::Absent => ProgramState::Absent,
         SoftwarePresence::Partial => ProgramState::Partial,
+        SoftwarePresence::Foreign => ProgramState::Unknown,
         SoftwarePresence::Installed => {
             let Some(known) = services else {
                 return ProgramState::Unknown;
@@ -309,6 +331,34 @@ fn state_of(
                 ProgramState::Stopped
             }
         }
+    }
+}
+
+pub fn software_change_note<P>(call: &Call<P>, action: SoftwareAction) -> Result<String> {
+    let key = match action {
+        SoftwareAction::Install => "host.software.installing",
+        SoftwareAction::Remove => "host.software.removing",
+    };
+    said(call, key, &json!({}))
+}
+
+fn said<P>(call: &Call<P>, key: &str, params: &Value) -> Result<String> {
+    let texts = call.require::<dyn Texts>()?;
+    let text = texts.text(&call.principal().lang, key, params);
+    Ok(text.unwrap_or_else(|| key.to_owned()))
+}
+
+fn note_of(
+    call: &Call<()>,
+    found: Option<&SoftwareProgram>,
+    change: Option<SoftwareAction>,
+) -> Result<Option<String>> {
+    if let Some(action) = change {
+        return software_change_note(call, action).map(Some);
+    }
+    match found.and_then(SoftwareProgram::foreign) {
+        Some(refused) => said(call, refused.key(), &json!(refused.params())).map(Some),
+        None => Ok(None),
     }
 }
 
@@ -390,7 +440,7 @@ impl HostPrograms {
         })
     }
 
-    fn now(&self, id: &str, survey: &Survey) -> ProgramNow {
+    fn now(&self, call: &Call<()>, id: &str, survey: &Survey) -> Result<ProgramNow> {
         let found = survey
             .software
             .as_ref()
@@ -398,9 +448,15 @@ impl HostPrograms {
         let version = found
             .and_then(|program| program.version.as_deref())
             .map(upstream_version);
-        let state = found.map_or(ProgramState::Unknown, |program| {
-            state_of(program, survey.services.as_ref())
-        });
+        let change = survey
+            .change
+            .as_ref()
+            .filter(|change| change.program == id && change.modules.is_empty())
+            .map(|change| change.action);
+        let state = match found {
+            Some(program) if change.is_none() => state_of(program, survey.services.as_ref()),
+            _ => ProgramState::Unknown,
+        };
         let open = self
             .opens
             .iter()
@@ -410,16 +466,16 @@ impl HostPrograms {
             let installed = program.modules.iter().filter(|module| module.installed);
             installed.count() as u64
         });
-        ProgramNow {
+        Ok(ProgramNow {
             id: id.to_owned(),
             title: title_of(id, found, version.as_deref()),
             state,
             version,
-            note: None,
+            note: note_of(call, found, change)?,
             open,
             count,
             removal: None,
-        }
+        })
     }
 }
 
@@ -452,7 +508,7 @@ impl ComponentPrograms for HostPrograms {
         let survey = shared.get_or_init(|| surveyed(&host)).await;
         let mut listed = Vec::with_capacity(self.programs.len());
         for id in &self.programs {
-            let mut now = self.now(id, survey);
+            let mut now = self.now(call, id, survey)?;
             now.removal = self.removal(&now, call.db()).await;
             listed.push(now);
         }
@@ -468,6 +524,14 @@ mod tests {
 
     use super::super::testing::Recorder;
     use super::*;
+
+    struct Words;
+
+    impl Texts for Words {
+        fn text(&self, _: &str, key: &str, params: &Value) -> Option<String> {
+            Some(format!("{key} {params}"))
+        }
+    }
 
     fn asking(recorder: &Arc<Recorder>) -> Call<()> {
         let admin = Principal {
@@ -486,6 +550,7 @@ mod tests {
         };
         let mut services = Services::new();
         services.provide::<dyn HostExecutor>(recorder.clone());
+        services.provide::<dyn Texts>(Arc::new(Words));
         CallBuilder::new(admin, "req-1")
             .services(Arc::new(services))
             .read(DatabaseConnection::Disconnected)
@@ -670,6 +735,53 @@ mod tests {
             assert_eq!(listed[0].removal, None);
             let target = listed[1].removal.clone();
             assert_eq!(target.map(|target| target.id), expected, "{state}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_program_in_change_or_not_made_by_the_panel_says_so_and_offers_nothing() {
+        let mut foreign = program("postgresql", "foreign", Value::Null, &[]);
+        foreign["reason"] = json!("no data");
+        let partial = program("postgresql", "partial", Value::Null, &[]);
+        let change = json!({
+            "job": "00676c0f2a1b2c3d", "action": "install", "program": "postgresql",
+            "modules": [], "state": "running", "started": 0, "elapsed": 1, "steps": [],
+            "waiting": null, "space": null, "error": null,
+            "log": { "lines": [], "next": 0, "more": false },
+        });
+        for (answers, note) in [
+            (
+                vec![json!({ "job": null, "programs": [foreign] })],
+                "host.error.foreign {\"detail\":\"no data\"}",
+            ),
+            (
+                vec![
+                    json!({ "job": "00676c0f2a1b2c3d", "programs": [partial] }),
+                    change,
+                ],
+                "host.software.installing {}",
+            ),
+        ] {
+            let services = json!({ "services": [] });
+            let recorder = Arc::new(Recorder::answering(
+                answers.into_iter().chain([services]).collect(),
+            ));
+            let listed = component_programs("demo", ["postgresql"])
+                .open(
+                    "postgresql",
+                    ProgramState::Partial,
+                    "demo.install",
+                    "demo.x",
+                )
+                .remove("postgresql", "demo.drop", "demo.confirm", |_| async {
+                    Ok(Some(Id::ROOT_ACCOUNT))
+                })
+                .list(&asking(&recorder))
+                .await
+                .unwrap();
+            assert_eq!(listed[0].state, ProgramState::Unknown);
+            assert_eq!(listed[0].note.as_deref(), Some(note));
+            assert_eq!((&listed[0].open, &listed[0].removal), (&None, &None));
         }
     }
 

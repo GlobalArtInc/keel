@@ -149,7 +149,9 @@ One installation per host; nothing is namespaced by product:
 | `/run/keel/core.sock`       | control socket of the kernel (`ctl`)                              |
 | `/run/keel/agent.sock`      | host agent socket                                                 |
 | `/run/keel-update/`         | `result.json`, how the last update request ended; owned by root   |
+| `/var/lib/keel-software/`   | jobs and logs of the software installer; owned by root            |
 | database `keel`             | all tables of every enabled product, in the host's Postgres       |
+| cluster `17/clients`        | databases of clients, only after PostgreSQL is installed in the panel |
 
 Products on one host share the unix user, the sockets, the listen port, the session cookie
 `__Host-keel_session` and the database. What remains per product is the drop-in prefix
@@ -169,7 +171,11 @@ installed on the customer's own server, Postgres becomes part of what is deliver
   — a managed service or a shared server — is the same `database` parameter with a TCP URL and
   the password taken from `${KEEL_DB_PASS}`. The pool holds 20 connections, connect and acquire
   timeouts are 10 s, and `search_path` is set to the installation's schema `keel`.
-- Keel never manages a server it does not own: it touches only its own role and database.
+- Keel never manages a server it does not own: it touches only its own role and database. The one
+  server it does own is the cluster `17/clients`, which an administrator installs from the panel for
+  the databases of clients. It runs beside the server above under its own user, port and unit, and
+  the agent refuses to stop, restart or remove any other PostgreSQL of the host
+  ([06-host.md](06-host.md), "PostgreSQL for clients"). `keel backup` does not hold it.
 - An update does not touch Postgres at all.
 - Leadership for cron and the single task worker are taken with `pg_advisory_lock`; migrations
   run under a session lock before the port opens.
@@ -179,7 +185,7 @@ installed on the customer's own server, Postgres becomes part of what is deliver
 This is a recognised risk: one more service on the customer's server, with a version chosen by the
 distribution, its own memory footprint, possibly a pre-existing server configured by someone else,
 and a major Postgres upgrade arriving together with an operating-system upgrade. The measures are
-the minimum version check in `doctor`, the rule that Keel manages only its own role and database,
+the minimum version check in `doctor`, the rule that Keel manages only its own role and database there,
 the logical dump before every update, and the dashboard problem when the database is unavailable.
 Whether to keep installing from distribution packages or to ship a private Postgres under
 `/opt/keel/pg` is an open question (see the end of this document).
@@ -753,11 +759,12 @@ without starting any module.
 While `mariadb` is `inactive` or still stopping (`deactivating`), and it does not start with the
 server or its component is turned off, `hosting_database.dumps` leaves the databases of this server
 out, logs a warning and writes `databases.json`,
-`{"reason":"turned_off","databases":[{"id","name"}]}`, into the directory of the source `hosting_database.undumped`, which is empty otherwise. The state of the service is asked of
-the agent, because `keel backup` does not load the state of the components. A MariaDB in the state
-`failed`, or one that does not answer for another reason, fails the backup even while its component is
-off. When MariaDB is turned off in the middle, the dumps already made stay in the archive and the list
-names the rest. The list is a source of its own because dumps have no
+`{"reason":"turned_off","databases":[{"id","name"}]}`, into the directory of the source
+`hosting_database.undumped`, which is empty otherwise. The state of the service is asked of the
+agent, because `keel backup` does not load the state of the components. A MariaDB in the state
+`failed`, or one that does not answer for another reason, fails the backup even while its component
+is off. When MariaDB is turned off in the middle, the dumps already made stay in the archive and the
+list names the rest. The list is a source of its own because dumps have no
 restore hook, and `keel restore` goes on to say that they are left in the archive. The restore of the
 list marks the rows (`undumped`, a column the restore forgets first) and touches no database. When the
 component is turned on, and in the hourly job, the marked names are compared with the databases of the
@@ -765,15 +772,34 @@ server: one that is there loses the mark, one that is not becomes `error` with
 `hosting.database.error.no_dump`. Nothing is created or dropped; Retry creates an empty database.
 
 A site backup is taken by `hosting.backup.create` and by the cron job
-`hosting.backup.scheduled` as read-mode tasks, a restore by the write-mode task
-`hosting.backup.restore`: a write-mode task commits or rolls back with its outcome, which would
-hide the pending row while the host packs, erase the error row of a failed run and leave the
-archive of a rolled-back run without its row. A site backup is therefore not recorded in
-`audit_call`, though the task row and the agent's journal record it; a restore is audited and takes
-an idempotency key. The dispatcher refuses a read-only token only on a write, so
-`hosting.backup.create` refuses one itself (`403 keel.error.token_read_only`) before a task is
-made. API tokens and sessions are stored as
-SHA-256 hashes, so an archive contains no usable keys. `secret.key` is included only with
+`hosting.backup.scheduled` as read-mode tasks: a write-mode task commits or rolls back with its
+outcome, which would hide the pending row while the host packs, erase the error row of a failed run
+and leave the archive of a rolled-back run without its row. A site backup is therefore not recorded
+in `audit_call`, though the task row and the agent's journal record it. The dispatcher refuses a
+read-only token only on a write, so `hosting.backup.create` refuses one itself
+(`403 keel.error.token_read_only`) before a task is made. A restore is asked for in a write,
+`hosting.backup.restore`, which is audited and takes an idempotency key; it checks the backup and its
+site and enqueues `hosting.backup.apply`, an internal read-mode function, whose task the answer
+names. So no transaction of the panel is open while the host works, for hours at worst, and the
+outcome of a restore is in its task, not in `audit_call`.
+
+What the panel holds may therefore change under a running task, and the task looks again before each
+step. A backup writes its outcome only over its own row while that is still `pending`; when the row
+was deleted, with the site, the account or by hand, the archive is removed and the task fails. When
+the database refuses that write, the task makes it once more after a second. When the database stays
+away for longer, the row is left `pending`: the hourly job of the schedules, which runs with the
+part turned off as well, turns every `pending` row this process is not making a backup for into the
+error a restart gives it, `hosting.backup.error.interrupted`. A
+database deleted meanwhile is left out with a line in the log. A restore stops once the site is gone,
+and after each PostgreSQL database it sends the rights that changed since it read them again, so
+neither a right given nor one taken in between is lost to the exchange. A start turns every backup
+still `pending` into an error, since its task ended with the process, and then removes from the root
+`dumps` the files `keel-panel-<run>-<n>.sql` and `keel-panel-<run>-pg<n>.dump` whose run is older than
+the start; the dumps of `keel backup` and of the mail have other names and stay. A dump the agent is
+still writing when the panel comes back may appear after that and stays until the next start. The
+half of a dump an agent left when it was killed carries a hidden name and is removed by the agent
+itself when it starts ([06-host.md](06-host.md)). API tokens and sessions are
+stored as SHA-256 hashes, so an archive contains no usable keys. `secret.key` is included only with
 `--with-secret-key`, protected by a passphrase; values of type `Secret` in the dump are readable on
 another host only with that key. The M4 acceptance test is a backup taken on one VM and restored on
 another with two-factor authentication still working.

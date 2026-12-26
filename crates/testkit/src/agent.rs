@@ -1,6 +1,7 @@
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use keel_host_agent::{Agent, Failure, Operation, OperationCall, Policy, Template};
 use keel_sdk::registrar::Contributions;
@@ -108,6 +109,10 @@ impl AgentScope for Scope<'_, '_> {
 
     fn caller_uid(&self) -> u32 {
         self.0.caller_uid()
+    }
+
+    fn timeout(&self, tool: &str) -> Duration {
+        self.0.timeout(tool)
     }
 }
 

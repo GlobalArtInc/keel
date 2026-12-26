@@ -51,8 +51,13 @@ keelTest.describe('components', { tag: TAG }, () => {
       ).toHaveAttribute('aria-selected', 'true');
       await expect(state(page, WEB_NAME)).toHaveText('On');
       await expect(row(page, 'nginx')).toHaveAttribute('data-bare', '');
-      await expect(row(page, 'nginx')).toHaveAttribute('data-fixed', '');
-      await expect(row(page, 'nginx').locator('.cell_check > *')).toHaveAttribute('inert', '');
+      await row(page, 'nginx').locator('.cell_check label').click();
+      for (const action of ['on', 'off', 'install']) {
+        await expect(
+          list(page).locator(`phx-toolbar button[data-action="${action}"]`),
+        ).toBeDisabled();
+      }
+      await row(page, 'nginx').locator('.cell_check label').click();
       await expect(menu(page, 'Sites')).toBeVisible();
       await page.locator('body').evaluate((body) => body.setAttribute('data-kept', 'yes'));
 

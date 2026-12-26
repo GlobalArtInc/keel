@@ -579,6 +579,7 @@ async fn adopted(call: &Call<Adopt>) -> Result<Adopted> {
     if row.via == VIA_AGENT {
         return Err(KeelError::forbidden(ERROR_LOCAL).field("server"));
     }
+    server::refuse_leaving(&row).map_err(|refused| refused.field("server"))?;
     if row.updated_at != found.seen {
         return Err(KeelError::conflict(ERROR_CHANGED).param("name", row.name.as_str()));
     }
@@ -1196,6 +1197,8 @@ mod tests {
             detail: None,
             checked_at: None,
             unassigned_count: None,
+            cluster: None,
+            socket: None,
             created_at: now,
             updated_at: now,
         })

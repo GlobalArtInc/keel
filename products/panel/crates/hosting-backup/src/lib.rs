@@ -12,6 +12,7 @@ mod seal;
 mod tree;
 
 use keel::prelude::*;
+use keel::sdk::system::Texts;
 use keel_host::api::HostExecutor;
 use keel_hosting_db::api::Databases;
 use keel_hosting_mail::api::Mailboxes;
@@ -57,9 +58,13 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn Sites>()
         .require::<dyn Databases>()
         .require::<dyn Mailboxes>()
+        .require::<dyn Texts>()
+        .provide::<run::Taking>(Arc::new(run::Taking::default()))
         .function(functions::list())
         .function(functions::create())
         .function(functions::restore())
+        .function(functions::apply())
+        .function(functions::preview())
         .function(functions::delete())
         .function(functions::download())
         .function(functions::sites())
@@ -90,6 +95,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         )
         .before(functions::CREATE, run::refuse_early)
         .within(SITE_DELETE, lifecycle::forget_sites)
+        .start(|ctx| async move { lifecycle::interrupted(&ctx).await })
         .contribute(component::definition())
         .contribute(lifecycle::contribution())
         .contribute(ConfigSection::new::<BackupConfig>(SECTION))

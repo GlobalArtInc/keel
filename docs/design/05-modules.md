@@ -401,8 +401,8 @@ r.contribute(
   label and an optional `ProgramTarget`, the function that removes the program and the `id` it is
   called with. `opens` and `removals` answer every link and every removal it may give, so that
   the kernel knows them when the registry is frozen. The implementation for the software
-  catalogue of the host agent is `keel_host::api::component_programs`. No program of the bundles has an
-  installation or a removal yet; a part that could install PostgreSQL would say:
+  catalogue of the host agent is `keel_host::api::component_programs`. Databases, the one part of the
+  bundles with an installation and a removal, says:
 
   ```rust
   .programs(
@@ -410,6 +410,12 @@ r.contribute(
           .open(
               "postgresql",
               ProgramState::Absent,
+              "hosting.database.component.install",
+              "hosting.database.postgresql.install",
+          )
+          .open(
+              "postgresql",
+              ProgramState::Partial,
               "hosting.database.component.install",
               "hosting.database.postgresql.install",
           )
@@ -430,15 +436,25 @@ r.contribute(
 
   At the freeze the kernel adds to the list the actions Install (the screen of a link for `Absent`),
   Modules (the screen of any other link) and Remove (the function). There is one of each, so a second
-  screen or function for the same action fails the freeze. A row gives its link and its removal only
-  while its component is on.
+  screen or function for the same action fails the freeze. A screen that opens for `Absent` is Install
+  for `Partial` as well when a link names it for that state, so an installation that broke off is
+  carried on where it was begun. A row gives its link and its removal only while its component is on.
 
-  One list of components asks the agent once for all the parts, `host.software.list` and
-  `host.service.status`, and waits 3 s. A program whose package is there takes `Running` or
-  `Stopped` from its services and is `Installed` without one. An agent that does not answer or does
-  not know the operation leaves `Unknown`: the row stays, without a state. A link to a screen, or a
-  removal by a function, that no loaded module registers is left out, with a warning at start. The words under "Covers" are the
-  module's, under `<component id>.component.program.<program id>`.
+  Databases wraps that source for PostgreSQL. A server the panel has no row of, or whose row is
+  leaving, is shown as `Partial` whatever the agent says, and every `Partial` one gets both Install and
+  Remove. The `id` of the removal is the row, or `postgresql` when there is none. While a task of the
+  panel installs the server, up to its registration, or removes it, the row is `Unknown` with the note
+  "being installed" or "being removed" and offers neither: between two steps of the agent a server that
+  is only half registered would look like a broken one.
+
+  One list of components asks the agent once for all the parts, `host.software.list` with
+  `host.software.progress` for a job that is not finished, and `host.service.status`, and waits 3 s. A
+  program the running job installs or removes as a whole is `Unknown` with the same notes. A program
+  whose package is there takes `Running` or `Stopped` from its services and is `Installed` without
+  one. One the agent calls `foreign` is `Unknown`, so neither its link nor its removal is offered, and its note says why the panel leaves it
+  alone. An agent that does not answer or does not know the operation leaves `Unknown`: the row stays,
+  without a state. A link to a screen, or a removal by a function, that no loaded module registers is
+  left out, with a warning at start. The words under "Covers" are the module's, under `<component id>.component.program.<program id>`.
 - Off has two modes. `stopped` hides the sections, stops the services and keeps them from starting
   with the server; `hidden` only hides the sections. `keel.component.off` stops a component that has a
   `switch` or a `pause` and hides one that has neither or that is called with `hide: true`, which the
@@ -496,17 +512,18 @@ that:
 
 - `hosting.database` stops `mariadb` and a cluster `postgresql@*-clients` when the server has one. The
   PostgreSQL of the panel is not in the list and never stops. While the component is paused the hourly
-  job asks no remote server, except one that still owes a lock or an unlock, and does one thing on the
-  local one: it sends the locks to the logins that are `behind` or in `error` and ends at the first
-  call MariaDB does not answer. The record alone does not prove that MariaDB rests: it may not have
-  stopped yet or not at all, or root started it. So a suspension tries the lock at once as well; a failure of any kind leaves the
-  login owed, not in `error`, and is written to the log only. An unlock is not sent and stays owed. When
-  the component is turned on, `bring` sends what is owed, locks first, as soon as MariaDB runs, and also
-  when the state of the services could not be read after the start; what fails there goes with the
-  hourly job. Sizes are measured by that job. Deleting an account that has databases or logins on this
-  server, taken over ones too, is refused with `hosting.database.error.account_turned_off` before any
-  module starts to erase it; only rows the server never made (`on_host = false`) do not count. The
-  backup of the panel is taken without the dumps of this server and names what it left out
+  job asks no remote server, except one that still owes a lock or an unlock, and does one thing on each
+  of the local ones: it sends the locks to the logins that are `behind` or in `error` and ends at the
+  first call that server does not answer. The record alone does not prove that a server rests: it may
+  not have stopped yet or not at all, or root started it. So a suspension tries the lock at once as
+  well; a failure of any kind leaves the login owed, not in `error`, and is written to the log only. An
+  unlock is not sent and stays owed. When the component is turned on, `bring` sends what is owed,
+  locks first, to each server whose own unit runs, and to both when the state of the services could
+  not be read after the start; what fails there goes with the hourly job. Sizes are measured by that
+  job. Deleting an account that has databases or logins on this server, taken over ones too, is
+  refused with `hosting.database.error.account_turned_off` before any module starts to erase it; only
+  rows the server never made (`on_host = false`) do not count. The backup of the panel is taken
+  without the dumps of this server and names what it left out
   ([09-operations.md](09-operations.md#backup-and-restore)).
 - `hosting.backup` asks `paused("hosting.database")`: a schedule that came due moves on and takes no
   backup when the user of the site has databases on this server, since an archive without them would
@@ -1509,6 +1526,10 @@ A `Server` holds the kind, the host, the port, the login, a `Password` that neve
   IPv6 address judged as its IPv4 one; the client connects to the checked addresses, never to a
   fresh resolution of the name.
 
+`socket`, the directory of a Unix socket, takes the place of the address for PostgreSQL: nothing is
+resolved and nothing is dialled over TCP, and the port only names the file in the directory. A MariaDB
+server with a socket is refused. The one caller that sets it is the server for clients of this host.
+
 In both modes the name is resolved first, and a host with a link-local, unspecified, multicast or
 broadcast address is refused; loopback stays allowed. `Verify` hands the name to the driver, which
 checks the certificate against it and resolves it once more, so a name that changes its answer
@@ -1694,7 +1715,7 @@ the user" of its list calls `auth.su`, and a composition without `auth` does not
 | `hosting-db` | `hosting_database` | databases, users and grants per account on the local MariaDB and on the database servers, owned by the hosting user of the field `owner`, named freely under bare names and `<hosting user>_<suffix>` on a strict host; the database servers of `hosting_database_server`, the local one reached through the agent and the remote ones through `DbClient`, which makes it require `dbclient` and `notify`; the limits `hosting.database.max` and `hosting.database.user.max`; the backup source `hosting_database.dumps`; the problem `hosting.database.server.down`; taking over databases already on a server and releasing them; the hourly job `hosting_database.sizes`, which makes it require `cron` |
 | `hosting-mail` | `hosting_mail` | mail domains and mailboxes of one system user `vmail`, rendered into the postfix maps and the dovecot passwd-file; MX and SPF through `DnsProvider::add_records`; the backup source `hosting_mail.maildirs` |
 | `hosting-ftp` | `hosting_ftp` | FTP accounts per site, chrooted under the site's document root through vsftpd and PAM, the login as typed under bare names and `hp_<name>` on a strict host; the limit `hosting.ftp.max` |
-| `hosting-backup` | `hosting_backup` | per-site archives of the document root, the databases of the site's user and the mailboxes of the site's mail domain, with a schedule per site and retention |
+| `hosting-backup` | `hosting_backup` | per-site archives of the document root, the databases of the site's user on the local MariaDB and on the PostgreSQL cluster the panel installed, and the mailboxes of the site's mail domain, with a schedule per site and retention |
 | `hosting-services` | `hosting_service` | the services of the agent's policy with their state, memory and start; start, stop, restart and reload; the problem `hosting.service.down`; the home cards "Server software" (`hosting.service.software`: kernel and package versions through `host.pkg.get`, kept for an hour, the last answer kept while the agent is silent) and "Server resources" (the chart over `host.cpu.busy`, `host.memory.used`, `host.disk.used`), both admin only |
 | `dns-local`, `dns-peer` | `dns_local`, `dns_peer` | the two sides of the bridge to `dns` ([07-ecosystem.md](07-ecosystem.md)); `dns-peer` reaches `keel-client` through `keel::client`, depends on the `api` of `hosting-users` and on the `notify` api, requires `hosting_site`, `hosting`, `task` and `notify`, and contributes the task `dns_peer.zone.create`, the pre-check hook on `hosting.site.create` and the problem source `dns_peer.zone.failed` |
 
@@ -1853,6 +1874,69 @@ the stored one is refused while databases or users of the panel are on the serve
 new server is added, its databases taken over there and released here; with no rows the edit goes
 through and stores the new identity. On the panel's own PostgreSQL (the same identity) the role of
 the panel itself is refused as the login.
+
+**PostgreSQL on this host.** `hosting.database.postgresql.install { port, php }`, for administrators,
+puts a PostgreSQL cluster of its own for the clients on the host; the cluster of the panel is never
+touched. The form reads `hosting.database.postgresql.defaults`: a free port from 5433 on, the port of
+the cluster when there is one, and whether PHP is installed without its `pgsql` module, which the
+form then offers to add. A program the policy of the host agent does not allow is refused by both
+with `hosting.database.postgresql.error.not_allowed`, which names the setting and what root has to
+add, so the form shows the reason and no button. The submission only queues the internal
+`hosting.database.postgresql.setup`. It and the removal share one task class, so two submissions run
+one after the other, and it goes by what it finds: it follows a change of the software that is still
+running, has the agent install the cluster, which on a ready one only writes the files of the panel
+anew, registers the server, and adds the module last, when asked and missing. So a module that fails, or a task cancelled before it, leaves a server the panel
+uses and can remove; the task ends as failed or cancelled and its log says that only the module is
+missing. Repeating the installation after a failure, a cancellation or a restart of the panel finishes
+it, whichever step was the last. A cluster that is already there keeps its port, and the log names
+both ports when the form asked for another one.
+
+The registration writes an ordinary network row with `cluster` set to `17/clients`; a unique index
+allows one such row, and `api::local_postgres` gives its id. `host.postgres().login()` sets a new
+random password with every call and names the directory of the socket. The panel signs in through that
+socket only, never at the port on the loopback: while the server is down any local process may listen
+there, and the driver answers a request for a clear-text password. The directory is in the column
+`socket`, which is set exactly when `cluster` is, comes from the agent alone and is no parameter of
+any function. Wherever the panel names the address of this server, in the list of servers, in the
+answers of `hosting.database.server.get` and in the log of the installation, it names that directory
+as the host together with the port, `host=/run/keel-panel-pg port=5433`, since the clients are safe
+on the same road only. The screens of the clients name the server and no address. The panel takes the password only for a loopback address, seals it into the
+row and puts it nowhere else: not into the parameters or the log of the task, the audit or an error.
+One lock around the call and the write, in a task of its own that a cancelled request does not
+cancel, keeps the stored password the last one set. When the server refuses the sign-in, a check and
+the hourly job ask for a new password once and look again.
+
+The row works like any other server, for databases, logins, rights, sizes, taking over, suspension
+and deletion of an account. It cannot be edited, deleted or forgotten
+(`hosting.database.server.error.cluster`). `hosting.database.postgresql.remove { id }` refuses while
+a database or a database user of the panel is on it, marks the row with
+`hosting.database.postgresql.error.leaving`, so nothing new is put there, and queues
+`hosting.database.postgresql.dismantle`. The `id` is that of the row, or `postgresql` for what an
+installation left behind before it had one; that id is refused with
+`hosting.database.postgresql.error.changed` once there is a row. A `before` hook takes down the
+state of the program the removal is asked for in, and the task, which may have waited for an
+installation, compares it before it touches anything: another state than that one or `absent`, a row
+that has appeared, or one whose mark an installation has taken off ends it with the same error, so a
+removal never deletes a server that was made after it was asked for. A removal that goes on after a
+restart of the panel takes the `partial` state it has made itself as well. The task goes by the
+state of the program in the software list: unless that is `absent` it asks the agent to remove it,
+and the row goes only when the list says `absent`. A `null` from `host.postgres.cluster` is not
+taken for that, since an unfinished cluster answers it too. A cluster that is `foreign`, one that
+was spoiled by hand, refuses the removal with `host.error.foreign` and the reason of the agent,
+asked in a `before` hook and again in the task, so the row and a mark an earlier removal has left
+stay as they are. A removal that fails while the program is still `installed` takes the mark off and
+checks the server. One that leaves it `partial` keeps the mark, and removing again finishes the
+removal, or installing again undoes it; but when the job of the agent has not got past its step
+`check`, or never started, nothing was changed, and the removal takes back the mark if it has set it
+itself. So a configuration that is not of root, which the agent does not remove, does not close the
+server to new databases. The mark also stays when the answer of the agent leaves open whether the
+job began, and when a restart of the panel came in between. While Databases is turned off both the
+installation and the removal are refused. A removal already queued when the part is turned off asks
+the agent for nothing, takes the mark off without a look at the server and raises no problem. While
+the part is stopped the server counts as one of this host, as the local MariaDB does: the hourly job
+sends it nothing but the locks it owes, a lock it does not take waits and so does every unlock, both
+are sent when the part is on again, an account with rows on it cannot be deleted, and a site whose
+user has databases there is neither backed up nor restored.
 
 **Databases already on a server.** `hosting.database.unassigned.list`, for administrators, asks
 every server, the network ones through `DbClient` and `local` through the agent's `database.list`,
@@ -2078,10 +2162,23 @@ place of the hooks; when the pauses of a login are spent the server turns `error
 there. When the database of the panel
 refuses that mark, the repeats log it and go on, and a server whose repeats end in any way, a panic
 included, is free for the next lock. A lock refuses new sessions,
-while those already open stay. Dumps, imports and the
-backups of sites cover the local server only; a backup names the databases of other servers it
-left out and why in its task. The `detail` of a client error is kept in a column apart and shown
-to administrators only; no password reaches an answer, an error, a task, the audit or a log line.
+while those already open stay. The backups of sites cover the databases of this host: the local
+MariaDB and the PostgreSQL cluster the panel installed, which `local_postgres` of the `api` names. A
+backup names the databases of other servers it left out and why in its task, and so it does with a
+database of that cluster that does not belong to `<name>_owner`, taken over from another role, or
+whose name the panel would not give. A restore names the same way each PostgreSQL database of the
+backup it leaves alone. A database that cannot be dumped, of either engine, fails the backup, whose
+row turns `error`; the older archives of the site are removed only after a backup that succeeded. The
+databases of that cluster are kept apart from those of MariaDB in the row (`postgres`), in
+`manifest.json`, which also states the size of each, and in the archive (`postgresql/`), which a
+version without them skips. A restore puts a PostgreSQL database back as a whole, what was made in it
+after the backup included, and gives its logins the rights they have in the panel at that moment,
+those changed while the host worked among them, through `catch_up_postgres` of the `api`; rights
+granted or revoked with SQL inside the database are lost, and the confirmation, read from
+`hosting.backup.preview`, says so when the backup holds such a database. The backup source
+`hosting_database.dumps` covers the local MariaDB only. The `detail` of a client error is kept in a
+column apart and shown to administrators only; no password reaches an answer, an error, a task, the
+audit or a log line.
 
 `hosting.user.provision` is a reseller-level form under `keel.account.manage` that also requires
 `hosting.user.manage` before it calls anything. In the caller's transaction it calls, each through

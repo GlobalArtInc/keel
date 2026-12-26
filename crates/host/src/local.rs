@@ -3,6 +3,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use keel_sdk::prelude::*;
 use keel_sdk::system::{PluginLauncher, PluginProcess};
@@ -22,6 +23,11 @@ const PLUGINS: &str = "plugin";
 const OP_PLUGIN_ACCOUNT: &str = "host.plugin.account";
 const OP_PLUGIN_SPAWN: &str = "host.plugin.spawn";
 const OP_PLUGIN_STOP: &str = "host.plugin.stop";
+const OP_POSTGRES_DUMP: &str = "host.postgres.dump";
+const OP_POSTGRES_IMPORT: &str = "host.postgres.import";
+const OP_MARIADB: &str = "mariadb.exec";
+const DATABASE_COPIES: [&str; 2] = ["dump", "import"];
+const LONG_WAIT: Duration = Duration::from_secs(25 * 60 * 60);
 
 #[derive(Default)]
 pub(crate) struct Local {
@@ -46,20 +52,37 @@ impl Local {
     fn next_id(&self) -> u64 {
         self.next.fetch_add(1, Ordering::Relaxed) + 1
     }
+
+    async fn ask(
+        &self,
+        target: &Target,
+        wait: Duration,
+        origin: &Origin,
+        op: &str,
+        args: Value,
+    ) -> Result<Value> {
+        let id = self.next_id();
+        let line = frame::request(id, origin, op, args)?;
+        let answer = settled(
+            target,
+            op,
+            wait,
+            tokio::time::timeout(wait, exchange(&target.socket, &line)).await,
+        )?;
+        frame::answer(id, &answer)
+    }
 }
 
 #[async_trait]
 impl HostExecutor for Local {
     async fn execute(&self, origin: &Origin, op: &str, args: Value) -> Result<Value> {
         let target = self.target()?;
-        let id = self.next_id();
-        let line = frame::request(id, origin, op, args)?;
-        let answer = settled(
-            target,
-            op,
-            tokio::time::timeout(target.timeout, exchange(&target.socket, &line)).await,
-        )?;
-        frame::answer(id, &answer)
+        let wait = wait_of(target, op, &args);
+        self.ask(target, wait, origin, op, args).await
+    }
+
+    async fn execute_long(&self, origin: &Origin, op: &str, args: Value) -> Result<Value> {
+        self.ask(self.target()?, LONG_WAIT, origin, op, args).await
     }
 }
 
@@ -87,6 +110,7 @@ impl PluginLauncher for Local {
         let (answer, handed) = settled(
             target,
             OP_PLUGIN_SPAWN,
+            target.timeout,
             tokio::time::timeout(target.timeout, handing(&target.socket, &line)).await,
         )?;
         let data = frame::answer(id, &answer)?;
@@ -122,9 +146,22 @@ impl PluginLauncher for Local {
     }
 }
 
+fn wait_of(target: &Target, op: &str, args: &Value) -> Duration {
+    let copies = match op {
+        OP_POSTGRES_DUMP | OP_POSTGRES_IMPORT => true,
+        OP_MARIADB => args
+            .get("statement")
+            .and_then(Value::as_str)
+            .is_some_and(|statement| DATABASE_COPIES.contains(&statement)),
+        _ => false,
+    };
+    if copies { LONG_WAIT } else { target.timeout }
+}
+
 fn settled<T>(
     target: &Target,
     op: &str,
+    wait: Duration,
     outcome: std::result::Result<io::Result<T>, Elapsed>,
 ) -> Result<T> {
     match outcome {
@@ -138,7 +175,7 @@ fn settled<T>(
             format!(
                 "{op} got no answer from {} within {}s",
                 target.socket.display(),
-                target.timeout.as_secs()
+                wait.as_secs()
             ),
         )),
     }
@@ -278,7 +315,6 @@ mod tests {
     use std::io::{BufRead, IoSlice, Write};
     use std::os::unix::net::{UnixListener as StdListener, UnixStream as StdStream};
     use std::thread::JoinHandle;
-    use std::time::Duration;
 
     use keel_sdk::serde_json;
     use keel_sdk::types::ErrorCode;
@@ -322,6 +358,27 @@ mod tests {
         Target {
             socket: socket.to_owned(),
             timeout: Duration::from_secs(seconds),
+        }
+    }
+
+    #[test]
+    fn a_copy_of_a_database_outwaits_every_limit_of_the_agent_and_the_rest_waits_as_configured() {
+        let target = target(Path::new("/nonexistent"), 60);
+        let wait = |op: &str, args: Value| wait_of(&target, op, &args).as_secs();
+        for (op, args) in [
+            ("host.postgres.dump", json!({ "database": "shop" })),
+            ("host.postgres.import", json!({ "database": "shop" })),
+            ("mariadb.exec", json!({ "statement": "dump" })),
+            ("mariadb.exec", json!({ "statement": "import" })),
+        ] {
+            assert!(wait(op, args) > 24 * 60 * 60, "{op}");
+        }
+        for (op, args) in [
+            ("mariadb.exec", json!({ "statement": "grant" })),
+            ("mariadb.exec", Value::Null),
+            ("host.fs.remove", json!({ "statement": "dump" })),
+        ] {
+            assert_eq!(wait(op, args), 60, "{op}");
         }
     }
 
@@ -384,6 +441,31 @@ mod tests {
             closed.params()
         );
         held.abort();
+    }
+
+    #[tokio::test]
+    async fn a_long_operation_outwaits_the_configured_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("agent.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let slow = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 1024];
+            assert!(stream.read(&mut request).await.unwrap() > 0);
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            stream
+                .write_all(b"{\"id\":1,\"ok\":true,\"data\":{\"files\":5}}\n")
+                .await
+                .unwrap();
+        });
+        let local = Local::default();
+        local.attach(target(&socket, 1));
+        let answer = local
+            .execute_long(&origin(), "demo.archive.pack", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(answer, json!({ "files": 5 }));
+        slow.await.unwrap();
     }
 
     #[tokio::test]

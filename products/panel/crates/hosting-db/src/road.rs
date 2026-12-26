@@ -115,6 +115,7 @@ enum Way {
 pub(crate) struct Road {
     pub(crate) server: String,
     pub(crate) engine: Engine,
+    pub(crate) on_this_host: bool,
     way: Way,
 }
 
@@ -165,6 +166,7 @@ impl Ways {
         Ok(Road {
             server: row.id.clone(),
             engine,
+            on_this_host: server::on_this_host(row),
             way,
         })
     }

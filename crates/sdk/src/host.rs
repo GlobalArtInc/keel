@@ -1,6 +1,7 @@
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use keel_types::without_value;
 use schemars::{JsonSchema, Schema, schema_for};
@@ -13,6 +14,7 @@ use serde_json::Value;
 
 const ERROR_ARGS: &str = "host.error.args";
 const ERROR_RESULT: &str = "host.error.io";
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub trait AgentScope {
     fn product(&self) -> &str;
@@ -22,6 +24,10 @@ pub trait AgentScope {
     fn resolve(&self, root: &str, name: &str) -> Result<PathBuf, AgentOpError>;
 
     fn caller_uid(&self) -> u32;
+
+    fn timeout(&self, _tool: &str) -> Duration {
+        DEFAULT_TIMEOUT
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

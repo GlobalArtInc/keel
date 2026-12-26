@@ -1,29 +1,39 @@
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter,
-    QueryOrder, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set,
 };
-use keel::sdk::serde_json;
-use keel::sdk::system::Texts;
-use keel::types::ErrorCode;
+use keel::sdk::system::{TaskRunner, TaskSpec, Texts};
+use keel::sdk::{serde_json, tokio};
+use keel::types::{ErrorCode, Scope};
 use keel_host::api::{Dest, Host, HostExecutor, Origin};
-use keel_hosting_db::api::Databases;
+use keel_hosting_db::api::{Databases, PostgresBar, PostgresDatabase};
 use keel_hosting_mail::api::{Mailbox, Mailboxes};
 use keel_hosting_web::api::Sites;
 
 use crate::backup::{self, Names};
 use crate::functions::CREATE;
-use crate::ops::{Contents, DatabaseDump, MailboxDir, PACK, SiteArchive, UNPACK};
-use crate::{KEEP_DEFAULT, PRODUCT, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, names, schedule};
+use crate::ops::{Contents, DatabaseDump, MailboxDir, PACK, PostgresDump, SiteArchive, UNPACK};
+use crate::{
+    CLASS, KEEP_DEFAULT, PRODUCT, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, names, schedule,
+};
 
 pub(crate) const MISSING: &str = "hosting.backup.error.id";
 pub(crate) const NOT_READY: &str = "hosting.backup.error.not_ready";
+pub(crate) const APPLY: &str = "hosting.backup.apply";
 
+const SETTLE_PAUSE: Duration = Duration::from_secs(1);
 const SITE_GET: &str = "hosting.site.get";
 const MARIADB: &str = "mariadb.exec";
+const POSTGRES_DUMP: &str = "host.postgres.dump";
+const POSTGRES_IMPORT: &str = "host.postgres.import";
 const DUMPS_ROOT: &str = "dumps";
 const ARCHIVES_ROOT: &str = "backups";
 const SITE: &str = "hosting.backup.error.site";
@@ -33,6 +43,43 @@ const DATABASES: &str = "hosting.database";
 const DATABASES_TITLE: &str = "hosting.database.component.title";
 const DATABASES_OFF: &str = "hosting.backup.error.databases_off";
 const TOKEN_READ_ONLY: &str = "keel.error.token_read_only";
+const NAME_BARRED: &str = "the host copies only a name of at most 57 characters, a lowercase letter and then lowercase letters, digits, _ or -, that the server does not use itself";
+const OWNER_BARRED: &str =
+    "it does not belong to an owner role of its own, so a restore could not put it back";
+const DATABASE_GONE: &str = "the user of the site has no database of that name now";
+const DUMP_MISSING: &str = "the archive holds no dump of it";
+const MARIADB_KIND: &str = "database";
+const POSTGRES_KIND: &str = "PostgreSQL database";
+const DROPPED: &str = "hosting.backup.error.dropped";
+const INTERRUPTED: &str = "hosting.backup.error.interrupted";
+
+#[derive(Default)]
+pub(crate) struct Taking(Mutex<BTreeSet<String>>);
+
+struct Turn {
+    taking: Arc<Taking>,
+    id: String,
+}
+
+impl Taking {
+    fn ids(&self) -> MutexGuard<'_, BTreeSet<String>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn begin(self: Arc<Self>, id: &str) -> Turn {
+        self.ids().insert(id.to_owned());
+        Turn {
+            taking: self,
+            id: id.to_owned(),
+        }
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.taking.ids().remove(&self.id);
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -50,7 +97,14 @@ pub(crate) struct Restored {
     pub(crate) id: String,
     pub(crate) files: u64,
     pub(crate) databases: Vec<String>,
+    pub(crate) postgres: Vec<String>,
     pub(crate) mailboxes: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct Dumped {
+    size: u64,
 }
 
 struct Target {
@@ -66,7 +120,12 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
     let db = call.db();
     let lookup = call.require::<dyn Databases>()?;
     let databases = lookup.of_user(db, &target.account, &target.user).await?;
-    refuse_paused(call, &databases)?;
+    let mut postgres = lookup
+        .postgres_of_user(db, &target.account, &target.user)
+        .await?;
+    let passed = passed_over(&named(&postgres), &postgres);
+    postgres.retain(|database| database.barred.is_none());
+    refuse_paused(call, &on_this_host(&databases, &postgres))?;
     let elsewhere = lookup.elsewhere(db, &target.account, &target.user).await?;
     let mailboxes = call
         .require::<dyn Mailboxes>()?
@@ -75,6 +134,7 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
     let clock = call.require::<dyn Clock>()?;
     let now = clock.now();
     let id = Id::generate().to_string();
+    let _turn = call.require::<Taking>()?.begin(&id);
     let row = backup::ActiveModel {
         id: Set(id.clone()),
         account_id: Set(view.account_id.clone()),
@@ -83,6 +143,7 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
         file: Set(names::archive_of(&id)),
         bytes: Set(None),
         databases: Set(Names(databases.clone())),
+        postgres: Set(Names(named(&postgres))),
         mailboxes: Set(Names(
             mailboxes
                 .iter()
@@ -97,75 +158,164 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
     }
     .insert(db)
     .await?;
-    note(
-        call,
-        &format!("backing up {} into {}", row.domain, row.file),
-    )
-    .await?;
-    if !elsewhere.is_empty() {
-        note(
-            call,
-            &format!(
-                "skipped {} database(s) on other database servers, since a backup copies only the databases of the local server: {}",
-                elsewhere.len(),
-                elsewhere.join(", ")
-            ),
-        )
-        .await?;
-    }
     let executor = call.require::<dyn HostExecutor>()?;
     let host = executor.on(origin(call));
-    let dumps = dumps_of(&id, &databases);
     let request = SiteArchive {
         archive: row.file.clone(),
         domain: row.domain.clone(),
         home: target.home,
         root: target.root,
-        databases: dumps.clone(),
+        databases: dumps_of(&id, databases),
+        postgres: postgres_dumps_of(&id, &postgres),
         mailboxes: maildirs(mailboxes),
     };
-    let outcome = pack(call, &host, &request).await;
-    remove_dumps(call, &host, &dumps).await?;
-    let mut active = row.into_active_model();
-    active.updated_at = Set(clock.now());
-    let contents = match outcome {
-        Ok(contents) => contents,
-        Err(error) => {
-            active.state = Set(STATE_ERROR.to_owned());
-            active.error = Set(Some(detail(&error)));
-            active.update(db).await?;
-            return Err(error);
-        }
-    };
-    active.state = Set(STATE_ACTIVE.to_owned());
-    active.bytes = Set(Some(i64::try_from(contents.bytes).unwrap_or(i64::MAX)));
-    active.mailboxes = Set(Names(contents.mailboxes.clone()));
-    let row = active.update(db).await?;
-    note(
+    let work = Work {
         call,
-        &format!(
-            "the archive holds {} file(s), {} database(s) and {} mailbox(es) in {} bytes",
-            contents.files,
-            contents.databases.len(),
-            contents.mailboxes.len(),
-            contents.bytes
-        ),
-    )
+        host: &host,
+        lookup: lookup.as_ref(),
+        account: target.account,
+        user: target.user,
+    };
+    let made = work.make(&row, &request, &elsewhere, &passed).await;
+    let Some(settled) = settle_twice(db, &row.id, clock.as_ref(), &made).await? else {
+        remove_archives(&host, std::slice::from_ref(&row.file)).await?;
+        return Err(made
+            .err()
+            .unwrap_or_else(|| KeelError::conflict(DROPPED).param("id", row.id.as_str())));
+    };
+    let contents = made?;
+    work.note(&format!(
+        "the archive holds {} file(s), {} database(s) and {} mailbox(es) in {} bytes",
+        contents.files,
+        contents.databases.len() + contents.postgres.len(),
+        contents.mailboxes.len(),
+        contents.bytes
+    ))
     .await?;
-    let dropped = retain(db, &host, &row.site_id).await?;
+    let dropped = retain(db, &host, &settled.site_id).await?;
     if dropped > 0 {
-        note(
-            call,
-            &format!("removed {dropped} older archive(s) of the site"),
-        )
-        .await?;
+        work.note(&format!("removed {dropped} older archive(s) of the site"))
+            .await?;
     }
-    Ok(row)
+    Ok(settled)
 }
 
-pub(crate) async fn restore<P>(call: &Call<P>, id: &Id) -> Result<Restored> {
-    let db = call.db();
-    let row = load(db, id).await?;
+async fn settle_twice(
+    db: &Db,
+    id: &str,
+    clock: &dyn Clock,
+    made: &Result<Contents>,
+) -> Result<Option<backup::Model>> {
+    let refused = match settle(db, id, clock.now(), made).await {
+        Ok(settled) => return Ok(settled),
+        Err(refused) => refused,
+    };
+    tracing::warn!(
+        backup = id,
+        error = %refused,
+        "the outcome of a site backup could not be written; it is written once more"
+    );
+    tokio::time::sleep(SETTLE_PAUSE).await;
+    if let Some(settled) = settle(db, id, clock.now(), made).await? {
+        return Ok(Some(settled));
+    }
+    let written = if made.is_ok() {
+        STATE_ACTIVE
+    } else {
+        STATE_ERROR
+    };
+    Ok(backup::Entity::find_by_id(id)
+        .one(db)
+        .await?
+        .filter(|row| row.state == written))
+}
+
+async fn settle(
+    db: &Db,
+    id: &str,
+    now: DateTime<Utc>,
+    made: &Result<Contents>,
+) -> Result<Option<backup::Model>> {
+    let outcome = match made {
+        Ok(contents) => backup::ActiveModel {
+            state: Set(STATE_ACTIVE.to_owned()),
+            bytes: Set(Some(i64::try_from(contents.bytes).unwrap_or(i64::MAX))),
+            databases: Set(Names(contents.databases.clone())),
+            postgres: Set(Names(
+                contents
+                    .postgres
+                    .iter()
+                    .map(|copy| copy.database.clone())
+                    .collect(),
+            )),
+            mailboxes: Set(Names(contents.mailboxes.clone())),
+            updated_at: Set(now),
+            ..Default::default()
+        },
+        Err(error) => backup::ActiveModel {
+            state: Set(STATE_ERROR.to_owned()),
+            error: Set(Some(detail(error))),
+            updated_at: Set(now),
+            ..Default::default()
+        },
+    };
+    Ok(backup::Entity::update_many()
+        .set(outcome)
+        .filter(backup::Column::Id.eq(id))
+        .filter(backup::Column::State.eq(STATE_PENDING))
+        .exec_with_returning(db)
+        .await?
+        .pop())
+}
+
+pub(crate) async fn interrupt(db: &Db, now: DateTime<Utc>, taking: &Taking) -> Result<u64> {
+    let mut left: Vec<String> = backup::Entity::find()
+        .select_only()
+        .column(backup::Column::Id)
+        .filter(backup::Column::State.eq(STATE_PENDING))
+        .into_tuple()
+        .all(db)
+        .await?;
+    left.retain(|id| !taking.ids().contains(id));
+    if left.is_empty() {
+        return Ok(0);
+    }
+    Ok(backup::Entity::update_many()
+        .set(backup::ActiveModel {
+            state: Set(STATE_ERROR.to_owned()),
+            error: Set(Some(INTERRUPTED.to_owned())),
+            updated_at: Set(now),
+            ..Default::default()
+        })
+        .filter(backup::Column::Id.is_in(left))
+        .filter(backup::Column::State.eq(STATE_PENDING))
+        .exec(db)
+        .await?
+        .rows_affected)
+}
+
+pub(crate) async fn sweep_dumps(host: &Host<'_>, started: &Id) -> Result<usize> {
+    let mut removed = 0;
+    for entry in host.fs().list(DUMPS_ROOT).await? {
+        if names::run_of_dump(&entry.name).is_none_or(|run| run >= *started) {
+            continue;
+        }
+        host.fs()
+            .remove(&Dest::new(DUMPS_ROOT, &entry.name), false)
+            .await?;
+        removed += 1;
+    }
+    Ok(removed)
+}
+
+struct Source {
+    row: backup::Model,
+    view: SiteView,
+    site: Id,
+}
+
+async fn source<P>(call: &Call<P>, id: &Id) -> Result<Source> {
+    let row = load(call.db(), id).await?;
     if row.state != STATE_ACTIVE {
         return Err(KeelError::conflict(NOT_READY).param("id", id.to_string()));
     }
@@ -174,15 +324,49 @@ pub(crate) async fn restore<P>(call: &Call<P>, id: &Id) -> Result<Restored> {
         .parse()
         .map_err(|_| KeelError::internal(SITE_ROW).param("site", row.site_id.as_str()))?;
     let view = site_of(call, &site).await?;
+    Ok(Source { row, view, site })
+}
+
+pub(crate) async fn queue_restore<P>(call: &Call<P>, id: &Id) -> Result<TaskRef> {
+    source(call, id).await?;
+    let runner = call.require::<dyn TaskRunner>()?;
+    let mut principal = call.principal().clone();
+    principal.scope = Scope::Functions(vec![APPLY.to_owned()]);
+    let task = runner
+        .enqueue(
+            call.tx()?,
+            TaskSpec {
+                function: APPLY.to_owned(),
+                params: json!({ "id": id }),
+                principal,
+                class: CLASS.to_owned(),
+                resumable: false,
+                request_id: Some(call.request_id().to_owned()),
+            },
+        )
+        .await?;
+    call.after_commit(move |_| async move { runner.wake(task).await });
+    Ok(TaskRef::new(task))
+}
+
+pub(crate) async fn restore<P>(call: &Call<P>, id: &Id) -> Result<Restored> {
+    let db = call.db();
+    let Source { row, view, site } = source(call, id).await?;
     let target = target(call, &view).await?;
-    let databases: Vec<String> = call
-        .require::<dyn Databases>()?
+    let lookup = call.require::<dyn Databases>()?;
+    let databases: Vec<String> = lookup
         .of_user(db, &target.account, &target.user)
         .await?
         .into_iter()
         .filter(|name| row.databases.0.contains(name))
         .collect();
-    refuse_paused(call, &databases)?;
+    let mut postgres = lookup
+        .postgres_of_user(db, &target.account, &target.user)
+        .await?;
+    let passed = passed_over(&row.postgres.0, &postgres);
+    postgres
+        .retain(|database| database.barred.is_none() && row.postgres.0.contains(&database.name));
+    refuse_paused(call, &on_this_host(&databases, &postgres))?;
     let mailboxes: Vec<Mailbox> = call
         .require::<dyn Mailboxes>()?
         .of_domain(db, &target.account, &view.domain)
@@ -190,37 +374,328 @@ pub(crate) async fn restore<P>(call: &Call<P>, id: &Id) -> Result<Restored> {
         .into_iter()
         .filter(|mailbox| row.mailboxes.0.contains(&mailbox.address))
         .collect();
-    let dumps = dumps_of(&Id::generate().to_string(), &databases);
+    let run = Id::generate().to_string();
     let request = SiteArchive {
         archive: row.file.clone(),
         domain: row.domain.clone(),
         home: target.home,
         root: target.root,
-        databases: dumps.clone(),
+        databases: dumps_of(&run, databases),
+        postgres: postgres_dumps_of(&run, &postgres),
         mailboxes: maildirs(mailboxes),
     };
     let executor = call.require::<dyn HostExecutor>()?;
     let host = executor.on(origin(call));
-    note(call, &format!("restoring {} from {}", row.domain, row.file)).await?;
-    let outcome = unpack(call, &host, &request).await;
-    remove_dumps(call, &host, &dumps).await?;
-    let contents = outcome?;
-    note(
+    let work = Work {
         call,
-        &format!(
-            "restored {} file(s), {} database(s) and {} mailbox(es)",
-            contents.files,
-            contents.databases.len(),
-            contents.mailboxes.len()
-        ),
-    )
+        host: &host,
+        lookup: lookup.as_ref(),
+        account: target.account,
+        user: target.user,
+    };
+    work.note(&format!("restoring {} from {}", row.domain, row.file))
+        .await?;
+    for line in &passed {
+        work.note(line).await?;
+    }
+    let restored = work.unpack(&site, &row.id, &request).await;
+    work.remove_dumps(&request).await?;
+    let restored = restored?;
+    work.note(&format!(
+        "restored {} file(s), {} database(s) and {} mailbox(es)",
+        restored.files,
+        restored.databases.len() + restored.postgres.len(),
+        restored.mailboxes.len()
+    ))
     .await?;
-    Ok(Restored {
-        id: row.id,
-        files: contents.files,
-        databases: contents.databases,
-        mailboxes: contents.mailboxes,
-    })
+    Ok(restored)
+}
+
+struct Work<'a, P> {
+    call: &'a Call<P>,
+    host: &'a Host<'a>,
+    lookup: &'a dyn Databases,
+    account: Id,
+    user: Id,
+}
+
+impl<P> Work<'_, P> {
+    async fn note(&self, line: &str) -> Result<()> {
+        match self.call.task() {
+            Some(task) => task.log(line).await,
+            None => Ok(()),
+        }
+    }
+
+    async fn holds(&self, database: &str) -> Result<bool> {
+        Ok(self
+            .lookup
+            .of_user(self.call.db(), &self.account, &self.user)
+            .await?
+            .iter()
+            .any(|name| name == database))
+    }
+
+    async fn postgres(&self, database: &str) -> Result<Option<PostgresDatabase>> {
+        Ok(self
+            .lookup
+            .postgres_of_user(self.call.db(), &self.account, &self.user)
+            .await?
+            .into_iter()
+            .find(|found| found.name == database && found.barred.is_none()))
+    }
+
+    async fn make(
+        &self,
+        row: &backup::Model,
+        request: &SiteArchive,
+        elsewhere: &[String],
+        passed: &[String],
+    ) -> Result<Contents> {
+        self.note(&format!("backing up {} into {}", row.domain, row.file))
+            .await?;
+        if !elsewhere.is_empty() {
+            self.note(&format!(
+                "skipped {} database(s) on other database servers, since a backup copies only the databases of the local server: {}",
+                elsewhere.len(),
+                elsewhere.join(", ")
+            ))
+            .await?;
+        }
+        for line in passed {
+            self.note(line).await?;
+        }
+        let made = self.pack(&row.id, request).await;
+        self.remove_dumps(request).await?;
+        made
+    }
+
+    async fn wanted(&self, id: &str) -> Result<()> {
+        let pending = backup::Entity::find_by_id(id)
+            .one(self.call.db())
+            .await?
+            .is_some_and(|row| row.state == STATE_PENDING);
+        if pending {
+            Ok(())
+        } else {
+            Err(KeelError::conflict(DROPPED).param("id", id))
+        }
+    }
+
+    async fn pack(&self, id: &str, request: &SiteArchive) -> Result<Contents> {
+        let mut archive = SiteArchive {
+            databases: Vec::with_capacity(request.databases.len()),
+            postgres: Vec::with_capacity(request.postgres.len()),
+            ..request.clone()
+        };
+        for dump in &request.databases {
+            self.wanted(id).await?;
+            if !self.holds(&dump.database).await? {
+                self.note(&skipped(MARIADB_KIND, &dump.database, DATABASE_GONE))
+                    .await?;
+                continue;
+            }
+            self.note(&format!("dumping the database {}", dump.database))
+                .await?;
+            let dumped = self
+                .host
+                .op::<_, Value>(
+                    MARIADB,
+                    &json!({
+                        "statement": "dump",
+                        "database": dump.database,
+                        "dest": { "root": DUMPS_ROOT, "name": dump.dump },
+                    }),
+                )
+                .await;
+            if let Err(error) = dumped {
+                if self.holds(&dump.database).await? {
+                    return Err(error);
+                }
+                self.note(&skipped(MARIADB_KIND, &dump.database, DATABASE_GONE))
+                    .await?;
+                continue;
+            }
+            archive.databases.push(dump.clone());
+        }
+        for dump in &request.postgres {
+            self.wanted(id).await?;
+            if self.postgres(&dump.database).await?.is_none() {
+                self.note(&skipped(POSTGRES_KIND, &dump.database, DATABASE_GONE))
+                    .await?;
+                continue;
+            }
+            self.note(&format!(
+                "dumping the PostgreSQL database {}",
+                dump.database
+            ))
+            .await?;
+            let dumped = self
+                .host
+                .op::<_, Dumped>(
+                    POSTGRES_DUMP,
+                    &json!({
+                        "database": dump.database,
+                        "dest": { "root": DUMPS_ROOT, "name": dump.dump },
+                    }),
+                )
+                .await;
+            match dumped {
+                Ok(Dumped { size }) => archive.postgres.push(PostgresDump {
+                    size: Some(size),
+                    ..dump.clone()
+                }),
+                Err(error) => {
+                    if self.postgres(&dump.database).await?.is_some() {
+                        return Err(error);
+                    }
+                    self.note(&skipped(POSTGRES_KIND, &dump.database, DATABASE_GONE))
+                        .await?;
+                }
+            }
+        }
+        self.wanted(id).await?;
+        self.host.long_op(PACK, &archive).await
+    }
+
+    async fn stands(&self, site: &Id) -> Result<()> {
+        self.call
+            .require::<dyn Sites>()?
+            .document_root(self.call.db(), site)
+            .await?
+            .map(drop)
+            .ok_or_else(|| KeelError::not_found(SITE_GONE).param("site", site.to_string()))
+    }
+
+    async fn unpack(&self, site: &Id, id: &str, request: &SiteArchive) -> Result<Restored> {
+        let contents: Contents = self.host.long_op(UNPACK, request).await?;
+        self.stands(site).await?;
+        let mut restored = Restored {
+            id: id.to_owned(),
+            files: contents.files,
+            databases: Vec::with_capacity(contents.databases.len()),
+            postgres: Vec::with_capacity(contents.postgres.len()),
+            mailboxes: contents.mailboxes,
+        };
+        for dump in &request.databases {
+            if !contents.databases.contains(&dump.database) {
+                continue;
+            }
+            self.stands(site).await?;
+            if !self.holds(&dump.database).await? {
+                self.note(&skipped(MARIADB_KIND, &dump.database, DATABASE_GONE))
+                    .await?;
+                continue;
+            }
+            self.note(&format!("importing the database {}", dump.database))
+                .await?;
+            let imported = self
+                .host
+                .op::<_, Value>(
+                    MARIADB,
+                    &json!({
+                        "statement": "import",
+                        "database": dump.database,
+                        "source": { "root": DUMPS_ROOT, "name": dump.dump },
+                    }),
+                )
+                .await;
+            if let Err(error) = imported {
+                if self.holds(&dump.database).await? {
+                    return Err(error);
+                }
+                self.note(&skipped(MARIADB_KIND, &dump.database, DATABASE_GONE))
+                    .await?;
+                continue;
+            }
+            restored.databases.push(dump.database.clone());
+        }
+        for dump in &request.postgres {
+            let Some(copy) = contents
+                .postgres
+                .iter()
+                .find(|copy| copy.database == dump.database)
+            else {
+                self.note(&skipped(POSTGRES_KIND, &dump.database, DUMP_MISSING))
+                    .await?;
+                continue;
+            };
+            self.stands(site).await?;
+            let Some(database) = self.postgres(&dump.database).await? else {
+                self.note(&skipped(POSTGRES_KIND, &dump.database, DATABASE_GONE))
+                    .await?;
+                continue;
+            };
+            self.note(&format!(
+                "importing the PostgreSQL database {}",
+                dump.database
+            ))
+            .await?;
+            let imported = self
+                .host
+                .op::<_, Value>(
+                    POSTGRES_IMPORT,
+                    &json!({
+                        "database": dump.database,
+                        "source": { "root": DUMPS_ROOT, "name": dump.dump },
+                        "size": copy.size,
+                        "access": database.access,
+                    }),
+                )
+                .await;
+            if let Err(error) = imported {
+                if self.postgres(&dump.database).await?.is_some() {
+                    return Err(error);
+                }
+                self.note(&skipped(POSTGRES_KIND, &dump.database, DATABASE_GONE))
+                    .await?;
+                continue;
+            }
+            restored.postgres.push(dump.database.clone());
+            self.catch_up(&database).await?;
+        }
+        Ok(restored)
+    }
+
+    async fn catch_up(&self, database: &PostgresDatabase) -> Result<()> {
+        let sent = self
+            .lookup
+            .catch_up_postgres(
+                self.call.db(),
+                &origin(self.call),
+                &self.account,
+                &self.user,
+                database,
+            )
+            .await;
+        if let Err(error) = sent {
+            self.note(&format!(
+                "the rights on the PostgreSQL database {} that changed during its restore were not all sent; the database users with an error are sent again from their screen: {}",
+                database.name,
+                detail(&error)
+            ))
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn remove_dumps(&self, request: &SiteArchive) -> Result<()> {
+        let mut files: Vec<&str> = Vec::new();
+        files.extend(request.databases.iter().map(|dump| dump.dump.as_str()));
+        files.extend(request.postgres.iter().map(|dump| dump.dump.as_str()));
+        for file in files {
+            if let Err(error) = self
+                .host
+                .fs()
+                .remove(&Dest::new(DUMPS_ROOT, file), false)
+                .await
+            {
+                self.note(&format!("the dump {file} stays behind: {}", detail(&error)))
+                    .await?;
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn databases_paused<P>(call: &Call<P>) -> Result<bool> {
@@ -254,9 +729,17 @@ pub(crate) async fn refuse_early(call: Call<Value>) -> Result<Before> {
 pub(crate) async fn databases_of<P>(call: &Call<P>, site: &Id) -> Result<Vec<String>> {
     let view = site_of(call, site).await?;
     let (_, account, user) = owner_of(&view)?;
-    call.require::<dyn Databases>()?
-        .of_user(call.db(), &account, &user)
-        .await
+    let lookup = call.require::<dyn Databases>()?;
+    let databases = lookup.of_user(call.db(), &account, &user).await?;
+    let mut postgres = lookup.postgres_of_user(call.db(), &account, &user).await?;
+    postgres.retain(|database| database.barred.is_none());
+    Ok(on_this_host(&databases, &postgres))
+}
+
+fn on_this_host(databases: &[String], postgres: &[PostgresDatabase]) -> Vec<String> {
+    let mut held = databases.to_vec();
+    held.extend(named(postgres));
+    held
 }
 
 fn owner_of(view: &SiteView) -> Result<(Id, Id, Id)> {
@@ -329,42 +812,6 @@ pub(crate) fn forget_after_commit<P>(call: &Call<P>, files: Vec<String>) -> Resu
     Ok(())
 }
 
-async fn pack<P>(call: &Call<P>, host: &Host<'_>, request: &SiteArchive) -> Result<Contents> {
-    for dump in &request.databases {
-        note(call, &format!("dumping the database {}", dump.database)).await?;
-        host.op::<_, Value>(
-            MARIADB,
-            &json!({
-                "statement": "dump",
-                "database": dump.database,
-                "dest": { "root": DUMPS_ROOT, "name": dump.dump },
-            }),
-        )
-        .await?;
-    }
-    host.op(PACK, request).await
-}
-
-async fn unpack<P>(call: &Call<P>, host: &Host<'_>, request: &SiteArchive) -> Result<Contents> {
-    let contents: Contents = host.op(UNPACK, request).await?;
-    for dump in &request.databases {
-        if !contents.databases.contains(&dump.database) {
-            continue;
-        }
-        note(call, &format!("importing the database {}", dump.database)).await?;
-        host.op::<_, Value>(
-            MARIADB,
-            &json!({
-                "statement": "import",
-                "database": dump.database,
-                "source": { "root": DUMPS_ROOT, "name": dump.dump },
-            }),
-        )
-        .await?;
-    }
-    Ok(contents)
-}
-
 async fn target<P>(call: &Call<P>, view: &SiteView) -> Result<Target> {
     let (site, account, user) = owner_of(view)?;
     let root = call
@@ -426,30 +873,52 @@ async fn remove_archives(host: &Host<'_>, files: &[String]) -> Result<()> {
     outcome
 }
 
-async fn remove_dumps<P>(call: &Call<P>, host: &Host<'_>, dumps: &[DatabaseDump]) -> Result<()> {
-    for dump in dumps {
-        if let Err(error) = host
-            .fs()
-            .remove(&Dest::new(DUMPS_ROOT, &dump.dump), false)
-            .await
-        {
-            note(
-                call,
-                &format!("the dump {} stays behind: {}", dump.dump, detail(&error)),
-            )
-            .await?;
-        }
-    }
-    Ok(())
+fn named(databases: &[PostgresDatabase]) -> Vec<String> {
+    databases
+        .iter()
+        .map(|database| database.name.clone())
+        .collect()
 }
 
-fn dumps_of(run: &str, databases: &[String]) -> Vec<DatabaseDump> {
+fn skipped(kind: &str, database: &str, why: &str) -> String {
+    format!("skipped the {kind} {database}: {why}")
+}
+
+fn passed_over(wanted: &[String], found: &[PostgresDatabase]) -> Vec<String> {
+    wanted
+        .iter()
+        .filter_map(|name| {
+            let why = match found.iter().find(|database| database.name == *name) {
+                None => DATABASE_GONE,
+                Some(database) => match database.barred? {
+                    PostgresBar::Name => NAME_BARRED,
+                    PostgresBar::Owner => OWNER_BARRED,
+                },
+            };
+            Some(skipped(POSTGRES_KIND, name, why))
+        })
+        .collect()
+}
+
+fn dumps_of(run: &str, databases: Vec<String>) -> Vec<DatabaseDump> {
+    databases
+        .into_iter()
+        .enumerate()
+        .map(|(index, database)| DatabaseDump {
+            database,
+            dump: names::dump_of(run, index),
+        })
+        .collect()
+}
+
+fn postgres_dumps_of(run: &str, databases: &[PostgresDatabase]) -> Vec<PostgresDump> {
     databases
         .iter()
         .enumerate()
-        .map(|(index, database)| DatabaseDump {
-            database: database.clone(),
-            dump: names::dump_of(run, index),
+        .map(|(index, database)| PostgresDump {
+            database: database.name.clone(),
+            dump: names::postgres_dump_of(run, index),
+            size: None,
         })
         .collect()
 }
@@ -468,17 +937,39 @@ fn origin<P>(call: &Call<P>) -> Origin {
     Origin::new(PRODUCT, call.principal(), call.request_id())
 }
 
-async fn note<P>(call: &Call<P>, line: &str) -> Result<()> {
-    match call.task() {
-        Some(task) => task.log(line).await,
-        None => Ok(()),
-    }
-}
-
 fn detail(error: &KeelError) -> String {
     error
         .params()
         .get("detail")
         .and_then(Value::as_str)
         .map_or_else(|| error.key().to_owned(), str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_postgres_database_left_out_is_named_with_its_own_reason() {
+        let database = |name: &str, barred| PostgresDatabase {
+            name: name.to_owned(),
+            barred,
+            access: Vec::new(),
+        };
+        let found = [
+            database("shop", None),
+            database("pg_shop", Some(PostgresBar::Name)),
+            database("taken", Some(PostgresBar::Owner)),
+            database("unasked", Some(PostgresBar::Owner)),
+        ];
+        let wanted = ["shop", "pg_shop", "taken", "gone"].map(str::to_owned);
+        assert_eq!(
+            passed_over(&wanted, &found),
+            [
+                skipped(POSTGRES_KIND, "pg_shop", NAME_BARRED),
+                skipped(POSTGRES_KIND, "taken", OWNER_BARRED),
+                skipped(POSTGRES_KIND, "gone", DATABASE_GONE),
+            ]
+        );
+    }
 }

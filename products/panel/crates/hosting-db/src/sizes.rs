@@ -9,6 +9,7 @@ use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 
 use crate::host::{Effects, Errand, begin, commit};
 use crate::server::{self, STATE_CONNECTED, VIA_AGENT};
+use crate::servers::Keeper;
 use crate::survey::{self, bounded};
 use crate::{PRODUCT, database, lifecycle, login, servers, unassigned, undumped};
 
@@ -24,13 +25,16 @@ pub(crate) struct Sizes {
 
 struct Attached {
     effects: Effects,
+    keeper: Keeper,
     clock: Arc<dyn Clock>,
 }
 
 impl Sizes {
     pub(crate) fn attach(&self, ctx: &Context) -> Result<()> {
+        let effects = Effects::at_start(ctx)?;
         let _ = self.attached.set(Attached {
-            effects: Effects::at_start(ctx)?,
+            keeper: Keeper::at_start(ctx, Arc::clone(&effects.ways))?,
+            effects,
             clock: ctx.require::<dyn Clock>()?,
         });
         Ok(())
@@ -80,8 +84,8 @@ impl Attached {
         };
         let paused = self.effects.paused();
         let errand = Errand::installation(run.db(), &run.request_id());
-        if paused && row.via == VIA_AGENT {
-            return self.effects.lock_owed(&errand).await;
+        if paused && server::on_this_host(&row) {
+            return self.effects.lock_owed(&errand, id).await;
         }
         if paused && !login::owed(&db, id).await? {
             return Ok(());
@@ -90,8 +94,12 @@ impl Attached {
             self.send_again(&errand, id).await;
             return self.measure_local(run, &row).await;
         }
+        if server::leaving(&row) {
+            return Ok(());
+        }
         let ways = &self.effects.ways;
-        let probed = servers::probed(ways.client.as_ref(), ways.cipher.as_ref(), &row).await?;
+        let origin = Origin::installation(PRODUCT, &run.request_id());
+        let (row, probed) = self.keeper.probe(&db, origin, row).await?;
         if servers::answers_as_itself(&db, &row, &probed).await? {
             self.send_again(&errand, id).await;
         }

@@ -304,6 +304,7 @@ async fn the_components_screen_says_what_the_web_server_runs_on_and_holds() {
             "hosting.site:php running 8.4.29, no modules",
             "hosting.ftp:vsftpd absent -",
             "hosting.database:mariadb installed 11.8.3",
+            "hosting.database:postgresql absent Install",
             "hosting.mail:postfix running 3.10.5",
             "hosting.mail:dovecot running 2.4.1",
         ]
