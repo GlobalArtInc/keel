@@ -38,13 +38,15 @@ fn pod(name: &str, metadata: Value) -> Value {
     json!({
         "apiVersion": "v1", "kind": "Pod", "metadata": head(name, metadata),
         "spec": {
-            "nodeName": "one",
+            "nodeName": "one", "serviceAccountName": "orders",
             "initContainers": [{ "name": "migrate", "image": "shop/migrate:1" }],
             "containers": [{ "name": "app", "image": "shop/checkout:3.8.1",
-                             "env": [{ "name": "PASSWORD", "value": VALUE }] }],
+                             "env": [{ "name": "PASSWORD", "value": VALUE }],
+                             "resources": { "requests": { "cpu": "100m", "memory": "256Mi" },
+                                            "limits": { "memory": "512Mi" } } }],
         },
         "status": {
-            "phase": "Running", "podIP": "10.42.0.7",
+            "phase": "Running", "podIP": "10.42.0.7", "qosClass": "Burstable",
             "conditions": [{ "type": "Ready", "status": "False", "reason": "ContainersNotReady",
                              "message": "app is\u{202e} not ready\n", "lastTransitionTime": "2026-12-25T15:21:00Z" }],
             "containerStatuses": [{
@@ -73,7 +75,9 @@ fn shop(seen: &Seen) -> Answer {
     let found = |value: Value| Answer::Json(200, value);
     if seen.query.contains("includeObject") {
         let name = seen.path.rsplit('/').next().unwrap_or_default();
-        return printed(&[(name, "0/1", "CrashLoopBackOff")]);
+        let cells = json!([name, "0/1", "CrashLoopBackOff", "4 (2m ago)"]);
+        let columns = ["Name", "Ready", "Status", "Restarts"];
+        return table(&columns, &[row("shop", name, cells)], "");
     }
     match seen.path.as_str() {
         "/api/v1/namespaces/shop/pods/checkout-1" => found(pod(
@@ -130,6 +134,17 @@ fn shop(seen: &Seen) -> Answer {
                 "type": "Warning", "reason": "Odd", "message": "look here", "count": 3,
                 "lastTimestamp": "2026-12-25T16:00:00Z",
             }] }))
+        }
+        "/api/v1/namespaces/shop/events" if seen.query.contains("kind%3DService%2C") => {
+            let told = |second: usize| {
+                json!({
+                    "metadata": { "name": format!("e{second}"), "namespace": "shop" },
+                    "involvedObject": { "apiVersion": "v1", "kind": "Service", "name": "web", "uid": "u-web" },
+                    "reason": "Synced", "message": format!("turn {second}"),
+                    "lastTimestamp": format!("2026-12-25T16:00:{second:02}Z"),
+                })
+            };
+            found(json!({ "items": (0..60).map(told).collect::<Vec<_>>() }))
         }
         "/api/v1/namespaces/shop/events" | "/apis/batch/v1/namespaces/shop/jobs" => {
             Answer::Json(403, json!({ "message": "not for you" }))
@@ -191,8 +206,17 @@ async fn the_page_of_a_pod_shows_what_answered_and_names_what_is_closed() {
     );
     assert_eq!(
         shown["status"],
-        json!({ "key": "crashing", "tone": "danger", "text": null })
+        json!({ "key": "crashing", "tone": "danger", "text": null, "code": "CrashLoopBackOff" })
     );
+    assert_eq!(shown["restarts"], json!(4), "as the list prints it");
+    assert_eq!(shown["readiness"], json!({ "ready": 0, "total": 1 }));
+    let account = fact(&shown, "service_account");
+    assert_eq!(account["value"], json!("orders"));
+    assert_eq!(
+        account["open"]["params"]["id"],
+        json!(address("service_account/shop/orders"))
+    );
+    assert_eq!(fact(&shown, "quality")["value"], json!("Burstable"));
     assert_eq!(
         shown["owner"],
         json!({ "kind": "Deployment", "name": "checkout",
@@ -206,7 +230,10 @@ async fn the_page_of_a_pod_shows_what_answered_and_names_what_is_closed() {
         shown["containers"][1],
         json!({ "name": "app", "image": "shop/checkout:3.8.1", "ready": false, "restarts": 6,
                 "status": "waiting", "reason": "CrashLoopBackOff", "init": false,
-                "lastEnd": { "reason": "Error", "code": 1, "at": "2026-12-25T15:22:00Z" } })
+                "state": { "word": "kube.object.view.container.startsAgain", "tone": "danger" },
+                "cpuRequest": 0.1, "memoryRequest": 256 << 20, "memoryLimit": 512 << 20,
+                "lastEnd": { "reason": "Error", "word": "kube.pod.status.failed", "code": 1,
+                             "at": "2026-12-25T15:22:00Z" } })
     );
     assert_eq!(shown["conditions"][0]["message"], json!("app is not ready"));
     assert_eq!(
@@ -285,6 +312,8 @@ async fn a_pod_has_one_state_in_the_list_and_on_its_page() {
             _ => row["statusText"].clone(),
         };
         assert_eq!(status["text"], text, "{name}");
+        let own = PODS.iter().find(|(own, ..)| *own == name);
+        assert_eq!(status["code"], json!(own.expect("a pod").2), "{name}");
     }
     harness.finish().await;
 }
@@ -342,6 +371,10 @@ async fn a_service_a_config_map_and_an_ingress_show_their_own_parts() {
         ])
     );
     assert_eq!(fact(&service, "pods_ready")["value"], json!("1 / 2"));
+    assert_eq!(service["readiness"], json!({ "ready": 1, "total": 2 }));
+    let events = service["events"].as_array().expect("the events");
+    assert_eq!((events.len(), &service["eventsTotal"]), (50, &json!(60)));
+    assert_eq!(events[0]["message"], json!("turn 59"));
     let mut slices = fake.seen();
     slices.retain(|seen| seen.path.ends_with("/endpointslices"));
     assert_eq!(slices.len(), 1);
@@ -362,6 +395,7 @@ async fn a_service_a_config_map_and_an_ingress_show_their_own_parts() {
         json!("db.example.com")
     );
     assert_eq!((&away["pods"], &away["unread"]), (&json!([]), &json!([])));
+    assert_eq!([&away["readiness"], &away["restarts"]], [&Value::Null; 2]);
     assert_eq!(fake.seen().len(), asked + 5, "its pods are not asked for");
 
     let map = page(&harness, "config_map/shop/settings").await;
