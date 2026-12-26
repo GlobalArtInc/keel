@@ -633,17 +633,21 @@ pub(crate) async fn record_now<P>(
     let sink = call.require::<dyn AuditSink>().map_err(unrecorded)?;
     let trail = call.require::<Flush>().map_err(unrecorded)?;
     let event = event(call, function, id, params)?;
-    let dropped = trail.dropped();
+    let before = losses(&trail);
     sink.record(event);
     timeout(RECORDING, trail.flush())
         .await
         .map_err(|late| KeelError::unavailable(ERROR_UNRECORDED).source(late))?
         .map_err(unrecorded)?;
-    if trail.dropped() == dropped {
+    if losses(&trail) == before {
         Ok(())
     } else {
         Err(KeelError::unavailable(ERROR_UNRECORDED))
     }
+}
+
+fn losses(trail: &Flush) -> (u64, u64) {
+    (trail.dropped(), trail.stripped())
 }
 
 fn event<P>(call: &Call<P>, function: &str, id: &str, params: Value) -> Result<AuditEvent> {

@@ -713,7 +713,7 @@ async fn a_caller_cannot_hide_what_it_granted_behind_a_member_nobody_declares() 
 }
 
 #[tokio::test]
-async fn a_row_the_database_refuses_costs_no_other_row_of_its_batch() {
+async fn a_row_the_database_refuses_is_counted_and_costs_no_other_row_of_its_batch() {
     let harness = Harness::new().module(&MODULE).boot().await;
     harness
         .database()
@@ -742,6 +742,12 @@ async fn a_row_the_database_refuses_costs_no_other_row_of_its_batch() {
         .await,
         ["req-flood-0 user", "req-flood-2 nul\u{fffd}"]
     );
+    let flush = harness
+        .registry()
+        .services()
+        .get::<Flush>()
+        .expect("the audit module provides Flush");
+    assert_eq!(flush.dropped(), 1);
     harness.finish().await;
 }
 

@@ -79,31 +79,43 @@ impl Drop for Held {
 
 pub struct Sink {
     tx: mpsc::Sender<Message>,
-    dropped: AtomicU64,
+    dropped: Arc<AtomicU64>,
+    stripped: AtomicU64,
     budget: Arc<Budget>,
 }
 
 pub struct Worker {
     rx: mpsc::Receiver<Message>,
+    dropped: Arc<AtomicU64>,
     budget: Arc<Budget>,
 }
 
 pub fn channel() -> (Arc<Sink>, Worker) {
     let (tx, rx) = mpsc::channel(CHANNEL_CAPACITY);
+    let dropped = Arc::<AtomicU64>::default();
     let budget = Arc::<Budget>::default();
     (
         Arc::new(Sink {
             tx,
-            dropped: AtomicU64::new(0),
+            dropped: dropped.clone(),
+            stripped: AtomicU64::new(0),
             budget: budget.clone(),
         }),
-        Worker { rx, budget },
+        Worker {
+            rx,
+            dropped,
+            budget,
+        },
     )
 }
 
 impl Sink {
     pub fn dropped(&self) -> u64 {
         self.dropped.load(Ordering::Relaxed)
+    }
+
+    pub fn stripped(&self) -> u64 {
+        self.stripped.load(Ordering::Relaxed)
     }
 
     pub async fn flush(&self) -> Result<()> {
@@ -130,7 +142,7 @@ impl AuditSink for Sink {
     fn record(&self, event: AuditEvent) {
         let function = event.function.clone();
         let request_id = event.request_id.clone();
-        let entry = Measured::of(event).within(&self.budget);
+        let entry = Measured::of(event).within(&self.budget, &self.stripped);
         let refused = match self.tx.try_send(Message::Event(Box::new(entry))) {
             Ok(()) => return,
             Err(TrySendError::Full(_)) => "full",
@@ -178,7 +190,7 @@ impl Worker {
     pub async fn run(mut self, db: Db) {
         while let Some(first) = self.rx.recv().await {
             let batch = self.gather(first).await;
-            write(&db, batch.rows).await;
+            write(&db, batch.rows, &self.dropped).await;
             for done in batch.waiters {
                 let _ = done.send(());
             }
@@ -216,7 +228,7 @@ impl Worker {
     }
 }
 
-async fn write(db: &Db, rows: Vec<Entry>) {
+async fn write(db: &Db, rows: Vec<Entry>, dropped: &AtomicU64) {
     let mut rows = rows.into_iter().peekable();
     while rows.peek().is_some() {
         let (chunk, _held): (Vec<call::ActiveModel>, Vec<Held>) = rows
@@ -228,7 +240,7 @@ async fn write(db: &Db, rows: Vec<Entry>) {
             continue;
         };
         if is_away(&error) {
-            lost(chunk.len(), &error);
+            lost(chunk.len(), &error, dropped);
             continue;
         }
         tracing::warn!(
@@ -236,11 +248,11 @@ async fn write(db: &Db, rows: Vec<Entry>) {
             error = %error,
             "an audit batch could not be written; its rows are written one by one"
         );
-        write_one_by_one(db, chunk).await;
+        write_one_by_one(db, chunk, dropped).await;
     }
 }
 
-async fn write_one_by_one(db: &Db, rows: Vec<call::ActiveModel>) {
+async fn write_one_by_one(db: &Db, rows: Vec<call::ActiveModel>, dropped: &AtomicU64) {
     let mut rows = rows.into_iter();
     while let Some(row) = rows.next() {
         let function = row.function.try_as_ref().cloned();
@@ -249,20 +261,24 @@ async fn write_one_by_one(db: &Db, rows: Vec<call::ActiveModel>) {
             continue;
         };
         if is_away(&error) {
-            return lost(rows.len() + 1, &error);
+            return lost(rows.len() + 1, &error, dropped);
         }
+        let dropped = dropped.fetch_add(1, Ordering::Relaxed) + 1;
         tracing::error!(
             function,
             request_id,
+            dropped,
             error = %error,
             "an audit row could not be written; it is dropped"
         );
     }
 }
 
-fn lost(count: usize, error: &DbErr) {
+fn lost(count: usize, error: &DbErr, dropped: &AtomicU64) {
+    let dropped = dropped.fetch_add(count as u64, Ordering::Relaxed) + count as u64;
     tracing::error!(
         count,
+        dropped,
         error = %error,
         "the database is away; the audit rows of this batch are dropped"
     );
@@ -361,8 +377,15 @@ impl Measured {
             + subject.map(String::len).unwrap_or_default()
     }
 
-    fn within(mut self, budget: &Arc<Budget>) -> Entry {
+    fn within(mut self, budget: &Arc<Budget>, stripped: &AtomicU64) -> Entry {
         let held = budget.hold(self.weight()).unwrap_or_else(|| {
+            let stripped = stripped.fetch_add(1, Ordering::Relaxed) + 1;
+            tracing::warn!(
+                function = self.row.function.try_as_ref(),
+                request_id = self.row.request_id.try_as_ref(),
+                stripped,
+                "the audit channel is out of bytes; the event is recorded without its details"
+            );
             self.row.params_redacted = Set(truncated(self.params_bytes));
             self.row.after = Set(self.result_bytes.map(truncated));
             self.row.subject = Set(self
@@ -676,11 +699,16 @@ mod tests {
         assert_eq!(bodies.len(), fitting + 5);
         assert_eq!(bodies[0], heavy.params);
         assert_eq!(bodies[fitting + 4], json!({ "truncated": bytes }));
+        assert_eq!(sink.stripped(), 5);
         assert_eq!(sink.budget.held.load(Ordering::Acquire), 0);
+        heavy.params = json!({ "ids": vec![0; EVENT_BYTES] });
+        sink.record(heavy);
+        sink.record(event(principal(Level::User, "a1"), AuditOutcome::Committed));
+        assert_eq!(sink.stripped(), 5);
     }
 
     #[tokio::test]
-    async fn a_batch_waits_for_an_absent_database_once() {
+    async fn a_batch_waits_for_an_absent_database_once_and_counts_each_of_its_rows() {
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .and_then(|listener| listener.local_addr())
             .expect("a port is free")
@@ -699,6 +727,8 @@ mod tests {
         }
         let running = tokio::spawn(worker.run(Db::from_connection(connection)));
         let started = Instant::now();
+        sink.flush().await.expect("the worker answers the flush");
+        assert_eq!(sink.dropped(), 3);
         sink.stop().await.expect("the worker stops");
         assert!(started.elapsed() >= patience, "{:?}", started.elapsed());
         assert!(started.elapsed() < patience * 2, "{:?}", started.elapsed());
