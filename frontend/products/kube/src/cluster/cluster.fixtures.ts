@@ -84,6 +84,7 @@ export const FULL: ClusterPage = {
   seenAt: '2026-12-25T17:40:00Z',
   authorityUntil: '2027-08-04T10:00:00Z',
   account: ACCOUNT,
+  namespaces: { read: 24, total: 24 },
   nodes: {
     rows: [
       node('eu-1', { roles: ['control-plane'], cpu: 0.22, memory: 0.51, pods: 11 }),
@@ -141,6 +142,16 @@ export const HEALTHY: ClusterPage = {
   ...FULL,
   workloads: { ready: 7, total: 7, managed: [] },
   problems: [],
+};
+
+export const LEFT_OUT_NAMESPACES: ClusterPage = {
+  ...FULL,
+  namespaces: { read: 20, total: 24 },
+};
+
+export const UNCOUNTED_NAMESPACES: ClusterPage = {
+  ...FULL,
+  namespaces: { read: 20, total: null },
 };
 
 export const SILENT: ClusterPage = {

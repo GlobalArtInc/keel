@@ -21,7 +21,7 @@ use crate::address::{Namespace, ObjectName, Path, Pinned, Resource, Scope, Serve
 use crate::credential::{Bearer, Credential};
 use crate::error::{Error, clip, refused};
 use crate::model::Page;
-use crate::pages::{GONE, HEAVY_PAGE, MARK_CAP, METADATA, METADATA_KIND, PAGE};
+use crate::pages::{HEAVY_PAGE, MARK_CAP, METADATA, METADATA_KIND, PAGE, Placed, Tries};
 use crate::tls::{self, Authority, Certificate, Names};
 
 pub(crate) const JSON: &str = "application/json";
@@ -318,20 +318,29 @@ struct Budget {
 struct Listing {
     accept: &'static str,
     page: usize,
+    is_open: bool,
 }
 
 const WHOLE: Listing = Listing {
     accept: JSON,
     page: PAGE,
+    is_open: false,
 };
 const HEAVY: Listing = Listing {
     accept: JSON,
     page: HEAVY_PAGE,
+    is_open: false,
 };
 const NAMES: Listing = Listing {
     accept: METADATA,
     page: PAGE,
+    is_open: false,
 };
+
+pub(crate) struct Opened<T> {
+    pub items: Vec<T>,
+    pub closed: Vec<(Namespace, Error)>,
+}
 
 impl Wire {
     pub(crate) async fn read<T: DeserializeOwned>(&self, path: Path) -> Result<T, Error> {
@@ -440,56 +449,97 @@ impl Wire {
         Ok(body)
     }
 
-    pub(crate) async fn list<T: DeserializeOwned>(
+    pub(crate) async fn list<T: DeserializeOwned + Placed>(
         &self,
         scope: &Scope,
         path: impl Fn(Option<&Namespace>) -> Path,
     ) -> Result<Vec<T>, Error> {
-        self.pages(scope, path, WHOLE).await
+        let found = self.pages(scope, path, WHOLE).await?;
+        Ok(found.items)
     }
 
-    pub(crate) async fn list_heavy<T: DeserializeOwned>(
+    pub(crate) async fn list_heavy<T: DeserializeOwned + Placed>(
         &self,
         scope: &Scope,
         path: impl Fn(Option<&Namespace>) -> Path,
     ) -> Result<Vec<T>, Error> {
-        self.pages(scope, path, HEAVY).await
+        let found = self.pages(scope, path, HEAVY).await?;
+        Ok(found.items)
     }
 
-    pub(crate) async fn list_metadata<T: DeserializeOwned>(
+    pub(crate) async fn list_metadata<T: DeserializeOwned + Placed>(
         &self,
         scope: &Scope,
         path: impl Fn(Option<&Namespace>) -> Path,
     ) -> Result<Vec<T>, Error> {
-        self.pages(scope, path, NAMES).await
+        let found = self.pages(scope, path, NAMES).await?;
+        Ok(found.items)
     }
 
-    async fn pages<T: DeserializeOwned>(
+    pub(crate) async fn list_open<T: DeserializeOwned + Placed>(
+        &self,
+        scope: &Scope,
+        path: impl Fn(Option<&Namespace>) -> Path,
+    ) -> Result<Opened<T>, Error> {
+        let listing = Listing {
+            is_open: true,
+            ..WHOLE
+        };
+        self.pages(scope, path, listing).await
+    }
+
+    pub(crate) async fn list_open_metadata<T: DeserializeOwned + Placed>(
+        &self,
+        scope: &Scope,
+        path: impl Fn(Option<&Namespace>) -> Path,
+    ) -> Result<Opened<T>, Error> {
+        let listing = Listing {
+            is_open: true,
+            ..NAMES
+        };
+        self.pages(scope, path, listing).await
+    }
+
+    async fn pages<T: DeserializeOwned + Placed>(
         &self,
         scope: &Scope,
         path: impl Fn(Option<&Namespace>) -> Path,
         listing: Listing,
-    ) -> Result<Vec<T>, Error> {
+    ) -> Result<Opened<T>, Error> {
         let mut budget = Budget {
             until: Instant::now() + self.limits.list,
             bytes: self.limits.list_bytes,
             items: self.limits.list_items,
         };
-        let mut found = Vec::new();
-        for namespace in scope.places() {
+        let hiding = scope.hiding();
+        let places = scope.places();
+        let mut found = Opened {
+            items: Vec::new(),
+            closed: Vec::new(),
+        };
+        for namespace in &places {
             let before = budget;
-            let mut walked = self.walk(|| path(namespace), listing, &mut budget).await;
-            if matches!(
-                walked,
-                Err(Error::Broken {
-                    status: Some(GONE),
-                    ..
-                })
-            ) {
-                budget = before;
-                walked = self.walk(|| path(namespace), listing, &mut budget).await;
+            let mut tries = Tries::of(hiding.as_deref());
+            let walked: Result<Vec<T>, Error> = loop {
+                let path = || tries.choose(path(*namespace));
+                let walked = self.walk(path, listing, &mut budget).await;
+                match &walked {
+                    Err(error) if tries.again(error) => budget = before,
+                    _ => break walked,
+                }
+            };
+            match (walked, namespace) {
+                (Err(error @ Error::Forbidden { .. }), Some(namespace)) if listing.is_open => {
+                    found.closed.push(((*namespace).clone(), error));
+                }
+                (walked, _) => {
+                    let walked = walked?.into_iter();
+                    found.items.extend(walked.filter(|item| scope.admits(item)));
+                }
             }
-            found.extend(walked?);
+        }
+        if !places.is_empty() && found.closed.len() == places.len() {
+            return Err(found.closed.swap_remove(0).1);
         }
         Ok(found)
     }

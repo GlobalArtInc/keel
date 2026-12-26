@@ -184,7 +184,13 @@ async fn chosen_namespaces_are_read_alone_and_never_outside_the_given_ones() {
     let offered = list(&harness, NAMESPACES, json!({})).await;
     assert_eq!(offered["data"][0]["value"], json!("shop"));
     assert_eq!(offered["data"].as_array().map(Vec::len), Some(1));
-    assert_eq!(paths(&narrow), read[1..]);
+    let asked = paths(&narrow);
+    let maps = asked.iter().filter(|path| path.ends_with("/configmaps"));
+    assert_eq!(maps.collect::<Vec<_>>(), [&read[1]]);
+    assert!(
+        asked.iter().all(|path| path.contains("/namespaces/shop/")),
+        "{asked:?}"
+    );
     harness.finish().await;
 }
 

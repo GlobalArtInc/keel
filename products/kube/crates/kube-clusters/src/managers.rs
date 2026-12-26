@@ -33,11 +33,11 @@ struct Deployed {
 }
 
 impl Deployed {
-    async fn read(client: &Client, reading: &Scope, until: Instant) -> Self {
-        let read = within(until, client.applications(reading)).await;
+    async fn read(client: &Client, permitted: &Scope, until: Instant) -> Self {
+        let read = within(until, client.applications(permitted)).await;
         let doubt = match &read {
             Ok(None) => None,
-            Ok(Some(_)) => (*reading != Scope::All).then_some(Doubt::Partial),
+            Ok(Some(_)) => (*permitted != Scope::All).then_some(Doubt::Partial),
             Err(Error::Forbidden { .. }) => {
                 may_serve(client, until).await.then_some(Doubt::Partial)
             }
@@ -60,23 +60,23 @@ impl Deployed {
 pub(crate) async fn owned(
     client: &Client,
     live: &Workload,
-    reading: &Scope,
+    permitted: &Scope,
     until: Instant,
 ) -> Result<Option<Owner>, Doubt> {
-    Deployed::read(client, reading, until)
+    Deployed::read(client, permitted, until)
         .await
         .owner(|applications| ownership::of(live, applications))
 }
 
 pub(crate) struct Managers {
-    reading: Scope,
+    permitted: Scope,
     deployed: OnceCell<Deployed>,
 }
 
 impl Managers {
-    pub(crate) fn new(reading: Scope) -> Self {
+    pub(crate) fn new(permitted: Scope) -> Self {
         Self {
-            reading,
+            permitted,
             deployed: OnceCell::new(),
         }
     }
@@ -93,7 +93,7 @@ impl Managers {
         self.deployed
             .get_or_init(|| {
                 let until = last.min(Instant::now() + LIMIT);
-                Deployed::read(client, &self.reading, until)
+                Deployed::read(client, &self.permitted, until)
             })
             .await
             .owner(|applications| ownership::of_object(object, applications))

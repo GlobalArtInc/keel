@@ -36,6 +36,7 @@ pub(crate) struct Line {
     pub namespace: Option<Namespace>,
     pub created_at: Option<DateTime<Utc>>,
     pub cells: Vec<Option<Cell>>,
+    pub pause_unread: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +49,7 @@ pub(crate) struct Sheet {
     pub lines: Vec<Line>,
     pub cut: bool,
     pub missed: Vec<Missed>,
+    pub closed: BTreeSet<Namespace>,
     weight: usize,
 }
 
@@ -93,8 +95,14 @@ impl Sheet {
             lines,
             cut: cut || over.is_some(),
             missed,
+            closed: BTreeSet::new(),
             weight,
         }
+    }
+
+    pub(crate) fn without(mut self, closed: impl IntoIterator<Item = Namespace>) -> Self {
+        self.closed.extend(closed);
+        self
     }
 
     pub(crate) fn filled(&self, place: usize, cell: impl Fn(&Line) -> Option<Cell>) -> Self {
@@ -110,12 +118,19 @@ impl Sheet {
             lines: self.lines.iter().map(filled).collect(),
             cut: self.cut,
             missed: self.missed.clone(),
+            closed: self.closed.clone(),
             weight: self.weight,
         }
     }
 
     pub(crate) fn is_whole(&self) -> bool {
-        !self.cut && self.missed.is_empty()
+        !self.cut && self.is_complete()
+    }
+
+    fn is_complete(&self) -> bool {
+        self.missed.is_empty()
+            && self.closed.is_empty()
+            && !self.lines.iter().any(|line| line.pause_unread)
     }
 }
 
@@ -124,7 +139,7 @@ pub(crate) struct Key {
     cluster: String,
     print: [u8; 32],
     section: &'static str,
-    reads: Vec<(&'static str, Option<BTreeSet<Namespace>>)>,
+    reads: Vec<(&'static str, Scope)>,
 }
 
 impl Key {
@@ -137,12 +152,7 @@ impl Key {
             cluster: row.id.clone(),
             print: snapshot::print(row),
             section,
-            reads: reads
-                .map(|(kind, scope)| match scope {
-                    Scope::All => (kind, None),
-                    Scope::Named(names) => (kind, Some(names.clone())),
-                })
-                .collect(),
+            reads: reads.map(|(kind, scope)| (kind, scope.clone())).collect(),
         }
     }
 }
@@ -220,7 +230,7 @@ impl Shelf {
             return;
         }
         self.sweep(now);
-        let lives = if sheet.missed.is_empty() {
+        let lives = if sheet.is_complete() {
             (took * 4).clamp(SHORTEST, LONGEST)
         } else {
             SHORTEST
@@ -470,6 +480,7 @@ mod tests {
 
     fn line(name: &str) -> Line {
         Line {
+            pause_unread: false,
             kind: catalog::by_id("config_map").expect("a kind"),
             uid: String::new(),
             name: name.to_owned(),
@@ -498,15 +509,18 @@ mod tests {
     #[test]
     fn a_change_of_the_connection_or_of_the_rights_takes_another_key() {
         let row = cluster::sample("view");
-        let named = Scope::Named([Namespace::parse("shop").expect("a namespace")].into());
+        let shop = BTreeSet::from([Namespace::parse("shop").expect("a namespace")]);
+        let (named, except) = (Scope::Named(shop.clone()), Scope::Except(shop));
         let of = |row: &cluster::Model, scope: &Scope| {
             Key::new(row, "s", [("config_map", scope)].into_iter())
         };
         let own = of(&row, &Scope::All);
         assert!(own == of(&row.clone(), &Scope::All));
         assert!(own != of(&row, &named));
+        assert!(own != of(&row, &except));
+        assert!(of(&row, &named) != of(&row, &except));
         assert!(own != Key::new(&row, "s", [("ingress", &Scope::All)].into_iter()));
-        let changes: [fn(&mut cluster::Model); 7] = [
+        let changes: [fn(&mut cluster::Model); 8] = [
             |row| row.id = "2".to_owned(),
             |row| row.server = "https://10.0.0.8:6443".to_owned(),
             |row| row.authority = "PEM".to_owned(),
@@ -514,6 +528,7 @@ mod tests {
             |row| row.access = "work".to_owned(),
             |row| row.namespaces = Some(json!(["shop"])),
             |row| row.secrets = true,
+            |row| row.reads = Some(json!({ "mode": "except", "namespaces": ["shop"] })),
         ];
         for (place, change) in changes.into_iter().enumerate() {
             let mut changed = row.clone();
@@ -529,13 +544,20 @@ mod tests {
             kind: "Ingress",
             refusal: Refusal::Outdated,
         }];
-        for (took, lives, missed) in [
-            (0, 5, Vec::new()),
-            (2, 8, Vec::new()),
-            (14, 30, Vec::new()),
-            (14, 5, missed),
+        let gone = Namespace::parse("gone").expect("a namespace");
+        for (took, lives, missed, closed, pause_unread) in [
+            (0, 5, Vec::new(), None, false),
+            (2, 8, Vec::new(), None, false),
+            (14, 30, Vec::new(), None, false),
+            (14, 5, missed, None, false),
+            (14, 5, Vec::new(), Some(gone), false),
+            (14, 5, Vec::new(), None, true),
         ] {
-            let sheet = Arc::new(Sheet::new(Vec::new(), false, missed));
+            let line = Line {
+                pause_unread,
+                ..line("apps")
+            };
+            let sheet = Arc::new(Sheet::new(vec![line], false, missed).without(closed));
             let mut shelf = Shelf::default();
             let now = Instant::now();
             let ticket = started(&mut shelf, &own, now);

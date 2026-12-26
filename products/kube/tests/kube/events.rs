@@ -3,6 +3,7 @@ use keel_testkit::tokio;
 
 use crate::fake::{Answer, Fake, Seen};
 use crate::objects::{list, paths, rows, words};
+use crate::reads::{except, reading};
 use crate::support::{PRODUCTION, attach, execute, seeded};
 
 const EVENTS: &str = "kube.event.list";
@@ -119,13 +120,16 @@ async fn an_event_leads_to_an_object_without_a_namespace_only_where_keel_sees_it
     let harness = seeded().await;
     let node = json!(format!("{PRODUCTION}/node//worker-1"));
     let volume = json!(format!("{PRODUCTION}/volume//disk"));
-    for (namespaces, volume) in [("[\"shop\"]", Value::Null), ("null", volume)] {
+    for (namespaces, volume) in [("[\"shop\"]", Value::Null), ("null", volume.clone())] {
         attach(&harness, &fake, "view", namespaces).await;
         let found = list(&harness, EVENTS, json!({})).await;
         assert_eq!(rows(&found)[0]["object"], json!("PersistentVolume disk"));
         let targets = [0, 1].map(|place| &rows(&found)[place]["target"]);
         assert_eq!(targets, [&volume, &node], "{namespaces}");
     }
+    reading(&harness, &except(&["bank"])).await;
+    let found = list(&harness, EVENTS, json!({})).await;
+    assert_eq!(rows(&found)[0]["target"], volume);
     harness.finish().await;
 }
 

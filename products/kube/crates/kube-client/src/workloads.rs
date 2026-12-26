@@ -3,7 +3,7 @@ use reqwest::Method;
 use serde_json::json;
 
 use crate::address::{Name, Namespace, ObjectKind, ObjectName, Path, Resource, Scope};
-use crate::client::{Call, Client, FIELD_MANAGER, MERGE_PATCH, STRATEGIC_PATCH};
+use crate::client::{Call, Client, FIELD_MANAGER, MERGE_PATCH, Opened, STRATEGIC_PATCH};
 use crate::error::Error;
 use crate::history::{NUMBER, REPLICA_SETS};
 use crate::model::{
@@ -237,7 +237,7 @@ impl Client {
         let raw: Vec<RawEvent> = self
             .wire
             .list(&scope, |namespace| {
-                Path::of(EVENTS, namespace).query("fieldSelector", fields.as_str())
+                Path::of(EVENTS, namespace).fields(&fields)
             })
             .await?;
         Ok(newest_first(raw))
@@ -263,7 +263,7 @@ impl Client {
         let mut raw: Vec<RawEvent> = self
             .wire
             .list(&Scope::Named([place].into()), |namespace| {
-                Path::of(EVENTS, namespace).query("fieldSelector", fields.as_str())
+                Path::of(EVENTS, namespace).fields(&fields)
             })
             .await?;
         raw.retain(|event| event.is_about(kind, name, uid));
@@ -279,7 +279,18 @@ impl Client {
             .any(Parent::is_run)
         {
             match self.run_owners(scope).await {
-                Ok(found) => runs = found,
+                Ok((found, closed)) => {
+                    runs = found;
+                    let lost = |namespace: &Namespace| {
+                        pods.iter()
+                            .filter(|pod| pod.owner.as_ref().is_some_and(Parent::is_run))
+                            .any(|pod| pod.namespace.as_ref() == Some(namespace))
+                    };
+                    unread = closed
+                        .into_iter()
+                        .find(|(namespace, _)| lost(namespace))
+                        .map(|(_, error)| error);
+                }
                 Err(error) => unread = Some(error),
             }
         }
@@ -295,7 +306,7 @@ impl Client {
         };
         let runs = if direct.is_run() {
             let scope = Scope::Named([namespace.clone()].into());
-            self.run_owners(&scope).await?
+            self.run_owners(&scope).await?.0
         } else {
             RunOwners::default()
         };
@@ -303,12 +314,17 @@ impl Client {
         Ok(Some(runs.above(&direct, hash)))
     }
 
-    async fn run_owners(&self, scope: &Scope) -> Result<RunOwners, Error> {
-        let raw = self
+    async fn run_owners(
+        &self,
+        scope: &Scope,
+    ) -> Result<(RunOwners, Vec<(Namespace, Error)>), Error> {
+        let Opened { items, closed } = self
             .wire
-            .list_metadata::<RawRun>(scope, |namespace| Path::of(Kind::Job.resource(), namespace))
+            .list_open_metadata::<RawRun>(scope, |namespace| {
+                Path::of(Kind::Job.resource(), namespace)
+            })
             .await?;
-        Ok(RunOwners::read(raw))
+        Ok((RunOwners::read(items), closed))
     }
 
     pub fn pod(&self, object: &Object) -> Result<Pod, Error> {
@@ -319,11 +335,12 @@ impl Client {
         Ok(raw.read(true, |text| self.wire.say(text)))
     }
 
-    pub async fn recent_events(&self, scope: &Scope) -> Result<Vec<Event>, Error> {
-        let raw: Vec<RawEvent> = self
+    pub async fn recent_events(&self, scope: &Scope, kept: &Scope) -> Result<Vec<Event>, Error> {
+        let mut raw: Vec<RawEvent> = self
             .wire
             .list(scope, |namespace| Path::of(EVENTS, namespace))
             .await?;
+        raw.retain(|event| kept.holds(event));
         Ok(newest_first(raw))
     }
 

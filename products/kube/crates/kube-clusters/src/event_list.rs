@@ -11,7 +11,6 @@ use crate::namespaces;
 use crate::object_list::{ANYWHERE, Asked, Cells, Lines, Listed, Objects, Own, READ, Reader};
 use crate::object_page::GET;
 use crate::snapshots::Line;
-use crate::workload_page::covers;
 
 const STATUS: &str = "status";
 const REASON: &str = "reason";
@@ -25,6 +24,7 @@ const WARNING: &str = "warning";
 const OPEN: &str = "open";
 const OPENED: [(&str, &str); 2] = [("id", "$target"), (CLUSTER_PARAM, "$screen.params.cluster")];
 const CUT: &str = "kube.event.cut";
+const CUT_WIDE: &str = "kube.event.cut_wide";
 const ANY_TYPE: &str = "kube.event.any_type";
 
 pub(crate) const COLUMNS: &[OwnColumn] = &[
@@ -66,13 +66,23 @@ impl Own for Events {
         let lines = found
             .events
             .into_iter()
+            .filter(|event| asked.wanted.keeps(event.home.as_ref()))
             .filter(|event| {
                 let is_secret = event.is_about_a_secret();
                 is_open(is_secret, event.namespace.as_ref(), asked.secrets)
             })
             .map(|event| line(asked, event))
             .collect();
-        Ok((lines, found.cut))
+        Ok(Lines {
+            lines,
+            cut: found.cut,
+            closed: found.closed,
+        })
+    }
+
+    fn keeps(&self, asked: Asked<'_>, line: &Line) -> bool {
+        let namespace = line.namespace.as_ref();
+        namespace.is_none_or(|namespace| asked.wanted.covers(namespace))
     }
 
     fn column(&self, own: &OwnColumn) -> Option<Column> {
@@ -105,8 +115,8 @@ impl Own for Events {
 
     fn dress(&self, _: &mut Cells, _: &dyn Texts, _: &str) {}
 
-    fn cut(&self) -> &'static str {
-        CUT
+    fn cut(&self, is_wide: bool) -> &'static str {
+        if is_wide { CUT_WIDE } else { CUT }
     }
 
     fn function(&self, section: &'static Section, reader: Reader) -> FunctionDef {
@@ -197,7 +207,7 @@ pub(crate) fn is_open(
     !is_about_a_secret
         || secrets
             .zip(namespace)
-            .is_some_and(|(scope, namespace)| covers(scope, namespace))
+            .is_some_and(|(scope, namespace)| scope.covers(namespace))
 }
 
 fn line(asked: Asked<'_>, event: ListedEvent) -> Line {
@@ -205,12 +215,13 @@ fn line(asked: Asked<'_>, event: ListedEvent) -> Line {
     let status = if event.warning { WARNING } else { NORMAL };
     let about = format!("{} {}", event.kind, event.name);
     let is_seen = |entry: &Entry| {
-        entry.namespaced || *asked.scope == Scope::All || is_seen_from_namespaces(entry)
+        entry.namespaced || *asked.permitted == Scope::All || is_seen_from_namespaces(entry)
     };
     let leads = event
         .entry
         .filter(|entry| !event.is_about_a_secret() && is_seen(entry));
     Line {
+        pause_unread: false,
         kind: leads.unwrap_or(asked.entry),
         object: event.object.filter(|_| leads.is_some()),
         cells: vec![

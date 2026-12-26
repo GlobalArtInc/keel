@@ -18,6 +18,7 @@ import {
 import { Subject, type Observable } from 'rxjs';
 import {
   CLUSTER_DELETE,
+  CLUSTER_EDIT,
   CLUSTER_LOAD,
   CLUSTER_OVERVIEW,
   CLUSTER_RECHECK,
@@ -149,6 +150,37 @@ describe('the page of a cluster', () => {
     expect(text('.events tbody tr')).toContain('checkout: a pod was stopped, out of memory');
     find<HTMLButtonElement>('.problems button.name')?.click();
     expect(screen).toHaveBeenCalledWith({ screen: 'kube.workload.get', params: { id: 'wl_1' } });
+  });
+
+  it.each([
+    [{ read: 20, total: 24 }, 'Reads 20 of 24 namespaces'],
+    [{ read: 20, total: null }, 'Reads 20 namespaces'],
+    [{ read: 1, total: null }, 'Reads 1 namespace'],
+    [{ read: 0, total: 24 }, 'Reads 0 of 24 namespaces'],
+    [{ read: 24, total: 24 }, undefined],
+    [{ read: null, total: 24 }, undefined],
+    [{ read: null, total: null }, undefined],
+  ])('says how many namespaces Keel reads: %j', async (namespaces, line) => {
+    const { text } = await render({ ...FULL, namespaces });
+
+    expect(text('.reads span')).toBe(line);
+  });
+
+  it('leads from the namespaces that are read to the settings of who may change them', async () => {
+    const page = { ...FULL, namespaces: { read: 20, total: 24 } };
+    const owner = await render(page);
+    owner.find<HTMLButtonElement>('button.change-reads')?.click();
+    expect(owner.screen).toHaveBeenCalledWith({
+      screen: 'kube.cluster.edit',
+      params: { id: page.id },
+    });
+    TestBed.resetTestingModule();
+
+    const reader = await render(page, {
+      descriptors: FUNCTIONS.filter((entry) => entry.name !== CLUSTER_EDIT),
+    });
+    expect(reader.text('.reads')).toBe('Reads 20 of 24 namespaces');
+    expect(reader.find('button.change-reads')).toBeNull();
   });
 
   it('shows the first ten nodes', async () => {

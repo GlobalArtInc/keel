@@ -6,6 +6,7 @@ use crate::address::{Namespace, ObjectName, group_of, is_group, is_kind, uid};
 use crate::error::Error;
 use crate::model::{Kind, Meta, Workload};
 use crate::objects::Object;
+use crate::pages::Placed;
 use crate::table::Row;
 use crate::text::clean;
 
@@ -91,11 +92,24 @@ pub(crate) struct RawRun {
 #[serde(rename_all = "camelCase")]
 struct RunMeta {
     uid: Option<String>,
+    namespace: Option<String>,
     owner_references: Option<Vec<RawParent>>,
 }
 
 #[derive(Default)]
 pub(crate) struct RunOwners(BTreeMap<String, Parent>);
+
+impl Placed for RawRun {
+    fn home(&self) -> Option<&str> {
+        self.metadata.namespace.as_deref()
+    }
+}
+
+impl Placed for RawApplication {
+    fn home(&self) -> Option<&str> {
+        self.metadata.home()
+    }
+}
 
 impl Parent {
     pub(crate) fn read(raw: Option<Vec<RawParent>>) -> Option<Self> {

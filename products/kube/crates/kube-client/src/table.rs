@@ -11,7 +11,7 @@ use crate::error::Error;
 use crate::model::{PageMeta, Texts};
 use crate::objects::Object;
 use crate::ownership::{POD_TEMPLATE_HASH, Parent, RawParent};
-use crate::pages::{METADATA, METADATA_KIND, Piece, Reader, next, present};
+use crate::pages::{METADATA, METADATA_KIND, Piece, Placed, Reader, next, present};
 use crate::source::without_logins;
 use crate::text::{Room, clean};
 
@@ -35,6 +35,7 @@ pub struct Table {
     pub columns: Vec<Column>,
     pub rows: Vec<Row>,
     pub cut: bool,
+    pub closed: Vec<Namespace>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -156,7 +157,7 @@ impl Client {
             .query("includeObject", "Metadata");
         let call = Call::new(Method::GET, "get", path).accept(ONLY_TABLE);
         let body = self.wire.answer(call).await?;
-        let mut rows = reader.read(&self.wire, &body)?.items;
+        let mut rows = reader.read(&self.wire, &body, &Scope::All)?.items;
         rows.retain(|row| {
             row.object.as_ref() == Some(object.name())
                 && row.namespace.as_ref() == object.namespace()
@@ -169,6 +170,7 @@ impl Client {
             columns: reader.columns,
             rows,
             cut: false,
+            closed: Vec::new(),
         })
     }
 
@@ -179,10 +181,10 @@ impl Client {
         query: TableQuery<'_>,
         fields: Option<&str>,
     ) -> Result<Table, Error> {
-        let places = if kind.is_namespaced() {
-            scope.places()
+        let scope = if kind.is_namespaced() {
+            scope
         } else {
-            vec![None]
+            &Scope::All
         };
         let mut labels = query.labels.to_vec();
         let pods = kind.group().is_empty() && kind.plural() == "pods";
@@ -193,11 +195,11 @@ impl Client {
         let found = self
             .wire
             .capped(
-                &places,
+                scope,
                 |namespace| {
                     let path = Path::of(kind, namespace).query("includeObject", "Metadata");
                     match fields {
-                        Some(fields) => path.query("fieldSelector", fields),
+                        Some(fields) => path.fields(fields),
                         None => path,
                     }
                 },
@@ -216,6 +218,7 @@ impl Client {
             columns: reader.columns,
             rows: found.items,
             cut: found.cut,
+            closed: found.closed,
         })
     }
 }
@@ -231,7 +234,7 @@ impl Reader for TableReader<'_> {
         }
     }
 
-    fn read(&mut self, wire: &Wire, body: &[u8]) -> Result<Piece<Row>, Error> {
+    fn read(&mut self, wire: &Wire, body: &[u8], scope: &Scope) -> Result<Piece<Row>, Error> {
         let page: RawTable = wire.decode(body)?;
         let kind = page.kind.as_deref();
         let items = if !self.only_names && kind == Some(TABLE_KIND) {
@@ -241,8 +244,10 @@ impl Reader for TableReader<'_> {
                 .into_iter()
                 .map(|raw| {
                     let head = raw.object.and_then(|object| object.metadata);
-                    self.row(head, &raw.cells.unwrap_or_default(), &places)
+                    (head, raw.cells.unwrap_or_default())
                 })
+                .filter(|(head, _)| scope.admits(head))
+                .map(|(head, cells)| self.row(head, &cells, &places))
                 .collect()
         } else {
             if (self.only_names || self.secret) && kind != Some(METADATA_KIND) {
@@ -253,6 +258,7 @@ impl Reader for TableReader<'_> {
             page.items
                 .ok_or_else(|| Error::broken("the answer is neither a table nor a list"))?
                 .into_iter()
+                .filter(|item| scope.admits(&item.metadata))
                 .map(|item| self.row(item.metadata, &[], &[]))
                 .collect()
         };
@@ -335,6 +341,18 @@ impl<'q> TableReader<'q> {
             owner,
             created_at,
         }
+    }
+}
+
+impl Placed for RawHead {
+    fn home(&self) -> Option<&str> {
+        self.namespace.as_deref()
+    }
+}
+
+impl Placed for Option<RawHead> {
+    fn home(&self) -> Option<&str> {
+        self.as_ref()?.home()
     }
 }
 

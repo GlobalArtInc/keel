@@ -11,6 +11,7 @@ import {
   type Signal,
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { NgTemplateOutlet } from '@angular/common';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { KeelI18n } from '@globalart/keel/client';
 import { KeelFindingsComponent, newIdempotencyKey } from '@globalart/keel/forms';
@@ -25,6 +26,7 @@ import {
   PhxBannerComponent,
   PhxButtonComponent,
   PhxCheckboxComponent,
+  PhxConfirmService,
   PhxFieldErrorComponent,
   PhxFormRowComponent,
   PhxFormSectionComponent,
@@ -32,12 +34,22 @@ import {
   PhxInputComponent,
   PhxPanelComponent,
   PhxSwitcherComponent,
-  PhxTagsFieldComponent,
   PhxTextButtonComponent,
   PhxToastService,
   type PhxSwitcherOption,
 } from '@globalart/phoenix-ui';
 import { merge } from 'rxjs';
+import { EDIT_KEYS } from '../cluster-edit/edit';
+import {
+  READS_KEYS,
+  choicesOfFound,
+  completeReads,
+  readsOf,
+  type FoundNamespace,
+  type ReadMode,
+} from '../shared/namespaces';
+import { KubeNamespacesComponent } from '../shared/namespaces.component';
+import { KubeReadsComponent } from '../shared/reads.component';
 import { KubeChecksComponent } from './checks.component';
 import { KubeCommandComponent } from './command.component';
 import { KubeContextsComponent } from './contexts.component';
@@ -74,7 +86,7 @@ import {
   type Way,
 } from './connect';
 
-type Section = 'cluster' | 'may' | 'apply' | 'token' | 'check' | 'found';
+type Section = 'cluster' | 'may' | 'apply' | 'token' | 'check' | 'found' | 'reads';
 
 function textControl(): FormControl<string> {
   return new FormControl('', { nonNullable: true });
@@ -87,12 +99,15 @@ function watched<T>(control: FormControl<T>): Signal<T> {
 @Component({
   selector: 'keel-kube-cluster-connect',
   imports: [
+    NgTemplateOutlet,
     ReactiveFormsModule,
     KeelFindingsComponent,
     KubeChecksComponent,
     KubeCommandComponent,
     KubeContextsComponent,
     KubeManifestComponent,
+    KubeNamespacesComponent,
+    KubeReadsComponent,
     KubeSecretComponent,
     PhxBannerComponent,
     PhxButtonComponent,
@@ -104,14 +119,15 @@ function watched<T>(control: FormControl<T>): Signal<T> {
     PhxInputComponent,
     PhxPanelComponent,
     PhxSwitcherComponent,
-    PhxTagsFieldComponent,
     PhxTextButtonComponent,
   ],
   template: `
     <phx-form-sheet
+      #sheet
       [title]="t(keys.title)"
       [closable]="true"
       [loading]="connecting()"
+      [canClose]="canClose"
       (closed)="leave()"
       (submitted)="connect()"
     >
@@ -175,10 +191,11 @@ function watched<T>(control: FormControl<T>): Signal<T> {
           </phx-form-row>
           <phx-form-row [label]="t(keys.namespaces)" data-field="namespaces">
             <div class="cell">
-              <phx-tags-field
+              <keel-kube-namespaces
                 [formControl]="namespaces"
+                [label]="t(keys.namespaces)"
+                [choices]="choices()"
                 [error]="errors().namespaces ?? null"
-                width="full"
               />
               <p class="help">{{ t(keys.namespacesHint) }}</p>
             </div>
@@ -329,38 +346,72 @@ function watched<T>(control: FormControl<T>): Signal<T> {
           <dl class="facts">
             <dt>{{ t(keys.nodes) }}</dt>
             <dd data-fact="nodes">{{ facts().nodes }}</dd>
+            @if (facts().namespaces; as listed) {
+              <dt>{{ t(keys.foundNamespaces) }}</dt>
+              <dd data-fact="namespaces">{{ listed }}</dd>
+            }
             <dt>{{ t(keys.workloads) }}</dt>
             <dd data-fact="workloads">{{ facts().workloads }}</dd>
             <dt>{{ t(keys.managed) }}</dt>
             <dd data-fact="managed">{{ facts().managed }}</dd>
           </dl>
         </phx-form-section>
-        <div class="buttons actions">
-          <button
-            phxButton="primary"
-            type="button"
-            class="connect"
-            [loading]="connecting()"
-            [disabled]="!connectable()"
-            (click)="connect()"
-          >
-            {{ t(keys.connect) }}
-          </button>
-          <button
-            phxButton
-            type="button"
-            class="cancel"
-            [disabled]="connecting()"
-            (click)="leave()"
-          >
-            {{ t(keys.cancel) }}
-          </button>
-        </div>
-        @if (missingRight()) {
-          <p class="help later">{{ t(keys.later) }}</p>
+        @if (!readsShown()) {
+          <ng-container *ngTemplateOutlet="actions" />
         }
       </phx-panel>
     </div>
+
+    @if (readsShown()) {
+      <phx-panel class="reads">
+        <phx-form-section
+          [title]="t(reading.title)"
+          [open]="isOpen('reads')"
+          (openChange)="setOpen('reads', $event)"
+        >
+          <div class="reading">
+            <keel-kube-reads
+              [modeControl]="readMode"
+              [namesControl]="readNames"
+              [mode]="readModeValue()"
+              [chosen]="readNamesValue()"
+              [choices]="choices()"
+              [limit]="readLimit()"
+              [reason]="listReason()"
+              [error]="errors().reads ?? null"
+            />
+          </div>
+        </phx-form-section>
+        <ng-container *ngTemplateOutlet="actions" />
+      </phx-panel>
+    }
+
+    <ng-template #actions>
+      <div class="buttons actions">
+        <button
+          phxButton="primary"
+          type="button"
+          class="connect"
+          [loading]="connecting()"
+          [disabled]="!connectable()"
+          (click)="connect()"
+        >
+          {{ t(keys.connect) }}
+        </button>
+        <button
+          phxButton
+          type="button"
+          class="cancel"
+          [disabled]="connecting()"
+          (click)="sheet.requestClose()"
+        >
+          {{ t(keys.cancel) }}
+        </button>
+      </div>
+      @if (missingRight()) {
+        <p class="help later">{{ t(keys.later) }}</p>
+      }
+    </ng-template>
   `,
   styleUrls: ['../shared/form.css'],
   styles: `
@@ -391,6 +442,12 @@ function watched<T>(control: FormControl<T>): Signal<T> {
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 16px;
       align-items: start;
+    }
+    .reads {
+      flex: 0 0 auto;
+    }
+    .reading {
+      container: kube-form / inline-size;
     }
     .run {
       color: var(--phx-accent-text);
@@ -430,6 +487,7 @@ function watched<T>(control: FormControl<T>): Signal<T> {
   `,
   host: {
     'data-view': 'kube.cluster.create',
+    '(window:beforeunload)': 'holdUnload($event)',
   },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -448,12 +506,18 @@ export class KubeClusterConnectComponent {
   readonly kubeconfig = textControl();
   readonly context = textControl();
   readonly manifest = textControl();
+  readonly readMode = new FormControl<ReadMode>('all', { nonNullable: true });
+  readonly readNames = new FormControl<string[]>([], { nonNullable: true });
+  readonly reading = READS_KEYS;
 
   readonly way = watched(this.wayControl);
+  readonly readModeValue = watched(this.readMode);
+  readonly readNamesValue = watched(this.readNames);
 
   private readonly viewContext = injectKeelViewContext();
   private readonly i18n = inject(KeelI18n);
   private readonly toasts = inject(PhxToastService);
+  private readonly confirms = inject(PhxConfirmService);
   private readonly navigation = inject(KeelNavigation);
   private readonly injector = inject(Injector);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -477,6 +541,7 @@ export class KubeClusterConnectComponent {
   private readonly heldAsked = signal(false);
   private readonly heldConnecting = signal(false);
   private readonly folded = signal<Partial<Record<Section, boolean>>>({});
+  private readonly known = signal<FoundNamespace[] | null>(null);
 
   private readonly files = new KubeFileIntake(
     (text) => {
@@ -491,6 +556,7 @@ export class KubeClusterConnectComponent {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private idempotencyKey: string | null = null;
   private gone = false;
+  private done = false;
 
   readonly commands = this.heldCommands.asReadonly();
   readonly manifestFresh = this.heldFresh.asReadonly();
@@ -504,6 +570,30 @@ export class KubeClusterConnectComponent {
     namespaces: this.heldNamespaces(),
     secrets: this.heldSecrets(),
   }));
+  readonly choices = computed(() => {
+    const known = this.known();
+    return known === null
+      ? null
+      : choicesOfFound(known, (count) => this.t(READS_KEYS.pods, { count }));
+  });
+  readonly readLimit = computed(() => {
+    const namespaces = this.heldNamespaces();
+    return this.heldAccess() === 'view' && namespaces.length > 0 ? namespaces : null;
+  });
+  readonly readsShown = computed(() => {
+    const state = this.checkState();
+    return (
+      (state.phase === 'done' && state.found !== null) ||
+      this.known() !== null ||
+      this.readModeValue() !== 'all'
+    );
+  });
+  readonly listReason = computed(() => {
+    const state = this.checkState();
+    return this.known() === null && state.phase === 'done' && state.found !== null
+      ? this.t(READS_KEYS.unread)
+      : null;
+  });
   readonly running = computed(() => this.checkState().phase === 'running');
   readonly lines = computed(() => checkLines(this.grant(), this.checkState()));
   readonly listed = computed(() => {
@@ -545,7 +635,17 @@ export class KubeClusterConnectComponent {
               )
               .join('; ');
     }
+    const listed = found?.namespaces ?? null;
+    let namespaces: string | null = null;
+    if (listed !== null) {
+      const system = listed.filter((entry) => entry.system).length;
+      namespaces =
+        system === 0
+          ? String(listed.length)
+          : this.t(KEYS.foundSystem, { total: listed.length, system });
+    }
     return {
+      namespaces,
       nodes: found?.nodes ?? EMPTY_VALUE,
       workloads: total ?? EMPTY_VALUE,
       managed,
@@ -553,7 +653,13 @@ export class KubeClusterConnectComponent {
   });
   readonly connectable = computed(() => {
     const key = this.way() === 'kubeconfig' ? this.heldKubeconfig() : this.heldAnswer();
-    return this.heldName().trim() !== '' && key.trim() !== '' && !this.connecting();
+    const reads = readsOf(this.readModeValue(), this.readNamesValue());
+    return (
+      this.heldName().trim() !== '' &&
+      key.trim() !== '' &&
+      completeReads(reads) &&
+      !this.connecting()
+    );
   });
   readonly errors = computed<Partial<Record<Place, string>>>(() => {
     const placed = { ...this.manifestError().placed, ...this.refusal().placed };
@@ -569,6 +675,16 @@ export class KubeClusterConnectComponent {
     { value: 'full', label: this.t(KEYS.rightsFull) },
   ]);
 
+  readonly canClose = (): boolean | Promise<boolean> =>
+    !this.unsaved() ||
+    this.confirms.confirm({
+      title: this.t(EDIT_KEYS.leaveTitle),
+      text: this.t(EDIT_KEYS.leaveText),
+      confirmLabel: this.t(EDIT_KEYS.leaveConfirm),
+      cancelLabel: this.t(EDIT_KEYS.leaveStay),
+      destructive: true,
+    });
+
   constructor() {
     merge(this.access.valueChanges, this.namespaces.valueChanges, this.secrets.valueChanges)
       .pipe(takeUntilDestroyed())
@@ -583,8 +699,15 @@ export class KubeClusterConnectComponent {
       this.context.valueChanges,
     )
       .pipe(takeUntilDestroyed())
-      .subscribe(() => this.dropCheck());
+      .subscribe(() => {
+        this.known.set(null);
+        this.dropCheck();
+      });
+    merge(this.readMode.valueChanges, this.readNames.valueChanges)
+      .pipe(takeUntilDestroyed())
+      .subscribe(() => this.heldRefusal.set(NO_REFUSAL));
     this.kubeconfig.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
+      this.known.set(null);
       this.files.forget();
       this.contexts.set(null);
       this.context.setValue('');
@@ -612,6 +735,27 @@ export class KubeClusterConnectComponent {
 
   setOpen(section: Section, open: boolean): void {
     this.folded.update((held) => ({ ...held, [section]: open }));
+  }
+
+  unsaved(): boolean {
+    const typed = [
+      this.name.value,
+      this.server.value,
+      this.answer.value,
+      this.kubeconfig.value,
+    ].some((value) => value.trim() !== '');
+    const chosen =
+      this.access.value !== 'view' ||
+      this.namespaces.value.length > 0 ||
+      this.secrets.value ||
+      this.readMode.value !== 'all';
+    return !this.done && (typed || chosen);
+  }
+
+  holdUnload(event: Event): void {
+    if (this.unsaved()) {
+      event.preventDefault();
+    }
   }
 
   loadManifest(): void {
@@ -661,6 +805,9 @@ export class KubeClusterConnectComponent {
         this.contexts.set(checked.contexts);
       }
       const { server, checks, found } = checked;
+      if (found?.namespaces) {
+        this.known.set(found.namespaces);
+      }
       this.checkState.set(
         checks.length > 0 ? { phase: 'done', server, checks, found } : { phase: 'idle' },
       );
@@ -681,7 +828,10 @@ export class KubeClusterConnectComponent {
     this.heldConnecting.set(true);
     this.heldRefusal.set(NO_REFUSAL);
     try {
-      const params = { name: this.name.value, ...this.keyParams() };
+      const params: Record<string, unknown> = { name: this.name.value, ...this.keyParams() };
+      if (this.readMode.value !== 'all') {
+        params['reads'] = readsOf(this.readMode.value, this.readNames.value);
+      }
       this.idempotencyKey ??= newIdempotencyKey();
       await ask(this.viewContext.client, CLUSTER_CREATE, params, {
         idempotencyKey: this.idempotencyKey,
@@ -736,6 +886,9 @@ export class KubeClusterConnectComponent {
   private shownPlaces(): Place[] {
     const hidden: Place[] =
       this.wayControl.value === 'account' ? ['kubeconfig', 'context'] : ['server', 'answer'];
+    if (this.readMode.value === 'all') {
+      hidden.push('reads');
+    }
     return PLACES.filter((place) => !hidden.includes(place));
   }
 
@@ -771,6 +924,7 @@ export class KubeClusterConnectComponent {
   }
 
   private connected(): void {
+    this.done = true;
     this.wipe();
     const title = this.viewContext.descriptor?.ui?.title ?? KEYS.title;
     this.toasts.success(this.t(DONE_KEY, { action: this.t(title) }));

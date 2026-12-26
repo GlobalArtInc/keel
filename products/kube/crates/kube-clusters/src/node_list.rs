@@ -9,7 +9,7 @@ use keel_kube_client::status::PodStatus;
 use keel_kube_client::{Cell, Error, NodeEntry, NodeStatus, NodeUsage, Scope, Shape};
 
 use crate::kinds::{OwnColumn, SECTIONS, told};
-use crate::object_list::{Around, Asked, Cells, Lines, Own, Tally, plain};
+use crate::object_list::{Around, Asked, Cells, Lines, Own, Reads, Tally, plain, table};
 use crate::pod_list;
 use crate::snapshots::{Line, Sheet};
 use crate::workload_page::within;
@@ -38,7 +38,16 @@ pub(crate) const COLUMNS: &[OwnColumn] = &[
     told("pods", Shape::Number),
 ];
 
+const CROWD: Reads = Reads {
+    section: "kube.node.pods",
+    kinds: &["pod"],
+    columns: &[],
+    own: Some(&Crowd),
+};
+
 pub(crate) struct Nodes;
+
+struct Crowd;
 
 #[async_trait]
 impl Own for Nodes {
@@ -54,6 +63,7 @@ impl Own for Nodes {
             .nodes
             .into_iter()
             .map(|node| Line {
+                pause_unread: false,
                 kind: asked.entry,
                 cells: cells(&node, used.get(node.name.as_str()).copied()),
                 uid: node.uid,
@@ -63,7 +73,11 @@ impl Own for Nodes {
                 created_at: node.created_at,
             })
             .collect();
-        Ok((lines, found.cut))
+        Ok(Lines {
+            lines,
+            cut: found.cut,
+            closed: Vec::new(),
+        })
     }
 
     fn column(&self, own: &OwnColumn) -> Option<Column> {
@@ -115,7 +129,8 @@ impl Own for Nodes {
     }
 
     async fn tally(&self, around: Around<'_>) -> Result<Option<Tally>> {
-        if !matches!(around.gate.reading(), Ok(Scope::All)) {
+        let Around { db, gate, reader } = around;
+        if !matches!(gate.permitted(), Ok(Scope::All)) {
             return Ok(None);
         }
         let Some(pods) = SECTIONS
@@ -124,11 +139,16 @@ impl Own for Nodes {
         else {
             return Ok(None);
         };
-        let everywhere = BTreeSet::new();
-        let read = around
-            .reader
-            .sheet(around.db, around.gate, pods.reads(), &everywhere);
-        let cluster = around.gate.row().id.as_str();
+        let is_whole = matches!(gate.reading(), Ok(Scope::All));
+        let read = async {
+            if is_whole {
+                let everywhere = BTreeSet::new();
+                reader.sheet(db, gate, pods.reads(), &everywhere).await
+            } else {
+                reader.whole(db, gate, CROWD).await
+            }
+        };
+        let cluster = gate.row().id.as_str();
         let found = match timeout(WAIT, read).await {
             Ok(read) => read?,
             Err(_) => {
@@ -137,11 +157,19 @@ impl Own for Nodes {
             }
         };
         Ok(match found {
-            Ok(found) => counted(&found.sheet).map(|counts| Tally {
-                place: PODS_PLACE,
-                counts,
-                among: Scope::All,
-            }),
+            Ok(found) => {
+                let sheet = &found.sheet;
+                let counts = if is_whole {
+                    counted(sheet)
+                } else {
+                    recounted(sheet)
+                };
+                counts.map(|counts| Tally {
+                    place: PODS_PLACE,
+                    counts,
+                    among: Scope::All,
+                })
+            }
             Err(refusal) => {
                 tracing::warn!(
                     cluster,
@@ -154,22 +182,78 @@ impl Own for Nodes {
     }
 }
 
+#[async_trait]
+impl Own for Crowd {
+    async fn lines(&self, asked: Asked<'_>) -> Result<Lines, Error> {
+        let table = table(asked).await?;
+        let pods = pod_list::nodes(&table).into_iter();
+        let counts = crowd(pods.map(|(node, status)| (node, status == Some(PodStatus::Finished))));
+        Ok(Lines {
+            cut: table.cut || counts.is_none(),
+            lines: counts
+                .into_iter()
+                .flatten()
+                .map(|(node, count)| Line {
+                    pause_unread: false,
+                    kind: asked.entry,
+                    uid: String::new(),
+                    name: node,
+                    object: None,
+                    namespace: None,
+                    created_at: None,
+                    cells: vec![Some(Cell::Number(count as f64))],
+                })
+                .collect(),
+            closed: table.closed,
+        })
+    }
+
+    fn column(&self, _: &OwnColumn) -> Option<Column> {
+        None
+    }
+
+    fn search(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    fn dress(&self, _: &mut Cells, _: &dyn Texts, _: &str) {}
+}
+
 fn counted(pods: &Sheet) -> Option<BTreeMap<String, usize>> {
     if !pods.is_whole() {
         return None;
     }
-    let mut counts = BTreeMap::new();
-    for pod in &pods.lines {
-        let Some(Cell::Text(node)) = pod.cell(pod_list::NODE_PLACE) else {
-            continue;
+    crowd(pods.lines.iter().map(|pod| {
+        let text = |place: usize| match pod.cell(place) {
+            Some(Cell::Text(text)) => Some(text.as_str()),
+            _ => None,
         };
-        let is_finished = matches!(
-            pod.cell(pod_list::STATUS_PLACE),
-            Some(Cell::Text(status)) if status == PodStatus::Finished.key()
-        );
-        *counts.entry(node.clone()).or_default() += usize::from(!is_finished);
+        let is_finished = text(pod_list::STATUS_PLACE) == Some(PodStatus::Finished.key());
+        (text(pod_list::NODE_PLACE).map(str::to_owned), is_finished)
+    }))
+}
+
+fn recounted(crowd: &Sheet) -> Option<BTreeMap<String, usize>> {
+    crowd.is_whole().then(|| {
+        let count = |line: &Line| match line.cell(0) {
+            Some(Cell::Number(count)) => *count as usize,
+            _ => 0,
+        };
+        let lines = crowd.lines.iter();
+        lines.map(|line| (line.name.clone(), count(line))).collect()
+    })
+}
+
+fn crowd(pods: impl Iterator<Item = (Option<String>, bool)>) -> Option<BTreeMap<String, usize>> {
+    let mut counts = BTreeMap::new();
+    let mut is_empty = true;
+    for (node, is_finished) in pods {
+        is_empty = false;
+        if let Some(node) = node {
+            *counts.entry(node).or_default() += usize::from(!is_finished);
+        }
     }
-    (pods.lines.is_empty() || !counts.is_empty()).then_some(counts)
+    (is_empty || !counts.is_empty()).then_some(counts)
 }
 
 async fn usage(asked: Asked<'_>) -> Vec<NodeUsage> {
@@ -236,6 +320,7 @@ mod tests {
         cells[pod_list::STATUS_PLACE] = status.map(text);
         cells[pod_list::NODE_PLACE] = node.map(text);
         Line {
+            pause_unread: false,
             kind: catalog::by_id("pod").expect("a kind"),
             uid: String::new(),
             name: String::new(),

@@ -7,6 +7,8 @@ import { CLUSTER_MANIFEST } from '../cluster-connect/connect';
 import { CLUSTER_EDIT } from '../cluster/cluster';
 import { CLUSTER_EDIT_CHECK, CLUSTER_GET } from './edit';
 import { KubeClusterEditComponent } from './edit.component';
+import { NAMESPACE_OPTIONS, type ReadMode } from '../shared/namespaces';
+import { namespaceOptions } from '../shared/namespaces.fixtures';
 import { ANSWER, CONTEXTS, EXAMINED, KUBECONFIG, NARROWED, PEM, STORED } from './edit.fixtures';
 
 const meta: Meta<KubeClusterEditComponent> = {
@@ -74,7 +76,23 @@ function story(
   return shown;
 }
 
+function reading(mode: ReadMode, listed: Envelope): Story {
+  return story({
+    [CLUSTER_GET]: okEnvelope({ ...STORED, reads: { mode, namespaces: ['logging', 'shop-dev'] } }),
+    [NAMESPACE_OPTIONS]: listed,
+  });
+}
+
 export const Stored: Story = story();
+
+export const ReadsOnlyChosen: Story = reading('only', okEnvelope(namespaceOptions(24)));
+
+export const ReadsAllButChosen: Story = reading('except', okEnvelope(namespaceOptions(24)));
+
+export const ReadsUnlisted: Story = reading(
+  'except',
+  errorEnvelope({ code: 'forbidden', key: 'keel.error.forbidden' }),
+);
 
 export const NewAuthorityAndToken: Story = story({}, async (root) => {
   await pick(root, 'authority', 'new');

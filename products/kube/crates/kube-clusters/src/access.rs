@@ -18,6 +18,11 @@ const CERTIFICATE: &str = "certificate";
 const ERROR_CREDENTIAL: &str = "kube.cluster.error.credential";
 const WAITING: &str = "kube.object.action.waiting";
 const FOREIGN: &str = "kube.object.action.foreign";
+const MODE: &str = "mode";
+const NAMESPACES: &str = "namespaces";
+const ONLY: &str = "only";
+const EXCEPT: &str = "except";
+pub(crate) const READS_CAP: usize = 100;
 const OF_ADMISSION: [&str; 2] = ["denied the request", "denied request"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -213,6 +218,7 @@ pub(crate) struct Granted {
     pub rights: Rights,
     pub scope: Scope,
     pub secrets: bool,
+    pub reads: Scope,
 }
 
 impl Granted {
@@ -226,23 +232,40 @@ impl Granted {
             rights,
             scope,
             secrets: row.secrets,
+            reads: chosen(row)?,
         })
     }
 
-    pub(crate) fn reading(&self) -> Scope {
+    pub(crate) fn permitted(&self) -> Scope {
         match self.rights {
             Rights::View => self.scope.clone(),
             Rights::Work | Rights::Full => Scope::All,
         }
     }
 
+    pub(crate) fn reading(&self) -> Scope {
+        self.permitted().common(self.reads.clone())
+    }
+
+    pub(crate) fn placed(&self) -> Scope {
+        self.scope.clone().common(self.reads.clone())
+    }
+
     pub(crate) fn secrets(&self) -> Option<Scope> {
-        self.secrets.then(|| self.scope.clone())
+        self.secrets.then(|| self.placed())
+    }
+
+    pub(crate) fn reads_as(&self, row: &cluster::Model) -> bool {
+        Self::stored(row).is_ok_and(|stored| stored.reading() == self.reading())
+    }
+
+    pub(crate) fn holds_the_rights_of(&self, other: &Self) -> bool {
+        self.rights == other.rights && self.scope == other.scope && self.secrets == other.secrets
     }
 
     pub(crate) fn namespaces(&self) -> Vec<String> {
         match &self.scope {
-            Scope::All => Vec::new(),
+            Scope::All | Scope::Except(_) => Vec::new(),
             Scope::Named(names) => names.iter().map(ToString::to_string).collect(),
         }
     }
@@ -269,6 +292,33 @@ fn named(listed: &Value) -> Option<BTreeSet<Namespace>> {
         .map(|name| Namespace::parse(name.as_str()?).ok())
         .collect();
     names.filter(|names| !names.is_empty())
+}
+
+pub(crate) fn chosen(row: &cluster::Model) -> Result<Scope, Refused> {
+    match row.reads.as_ref().filter(|chosen| !chosen.is_null()) {
+        None => Ok(Scope::All),
+        Some(chosen) => reads(chosen).ok_or(Refused::Stored),
+    }
+}
+
+pub(crate) fn kept(reads: &Scope) -> Option<Value> {
+    let (mode, names) = match reads {
+        Scope::All => return None,
+        Scope::Named(names) => (ONLY, names),
+        Scope::Except(names) => (EXCEPT, names),
+    };
+    let names: Vec<&str> = names.iter().map(Namespace::as_str).collect();
+    Some(json!({ MODE: mode, NAMESPACES: names }))
+}
+
+pub(crate) fn reads(chosen: &Value) -> Option<Scope> {
+    let parts = chosen.as_object().filter(|parts| parts.len() == 2)?;
+    let names = named(parts.get(NAMESPACES)?).filter(|names| names.len() <= READS_CAP)?;
+    match parts.get(MODE)?.as_str()? {
+        ONLY => Some(Scope::Named(names)),
+        EXCEPT => Some(Scope::Except(names)),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -403,5 +453,98 @@ mod tests {
             };
             assert_eq!(Granted::stored(&row), Err(Refused::Stored));
         }
+    }
+
+    fn scope(names: &[&str]) -> BTreeSet<Namespace> {
+        let named = |name: &&str| Namespace::parse(name).expect("a namespace");
+        names.iter().map(named).collect()
+    }
+
+    fn reading(access: &str, namespaces: Value, reads: Value) -> Granted {
+        let row = cluster::Model {
+            access: access.to_owned(),
+            secrets: true,
+            namespaces: Some(namespaces),
+            reads: Some(reads),
+            ..row(None)
+        };
+        Granted::stored(&row).expect("the rights")
+    }
+
+    #[test]
+    fn a_choice_of_reading_that_is_not_understood_never_widens_to_the_whole_cluster() {
+        let names = |count: usize| {
+            (0..count)
+                .map(|place| format!("n{place}"))
+                .collect::<Vec<_>>()
+        };
+        for chosen in [
+            json!([]),
+            json!("shop"),
+            json!({}),
+            json!({ "mode": "only" }),
+            json!({ "namespaces": ["shop"] }),
+            json!({ "mode": "all", "namespaces": ["shop"] }),
+            json!({ "mode": "only", "namespaces": [] }),
+            json!({ "mode": "except", "namespaces": ["Shop"] }),
+            json!({ "mode": "except", "namespaces": ["shop"], "until": 1 }),
+            json!({ "mode": "except", "namespaces": names(READS_CAP + 1) }),
+        ] {
+            let row = cluster::Model {
+                reads: Some(chosen.clone()),
+                ..row(None)
+            };
+            assert_eq!(Granted::stored(&row), Err(Refused::Stored), "{chosen}");
+        }
+        let most = json!({ "mode": "only", "namespaces": names(READS_CAP) });
+        assert!(reads(&most).is_some());
+    }
+
+    #[test]
+    fn a_choice_of_reading_is_kept_as_it_is_read_back() {
+        let both = scope(&["bank", "shop"]);
+        for chosen in [Scope::All, Scope::Named(both.clone()), Scope::Except(both)] {
+            let row = cluster::Model {
+                reads: kept(&chosen),
+                ..cluster::sample("view")
+            };
+            let granted = Granted::stored(&row).expect("the rights");
+            assert_eq!(granted.reads, chosen);
+        }
+    }
+
+    #[test]
+    fn reading_never_leaves_the_rights_and_the_rights_do_not_follow_the_reading() {
+        let both = json!(["bank", "shop"]);
+        let only = json!({ "mode": "only", "namespaces": ["blog", "shop"] });
+        let except = json!({ "mode": "except", "namespaces": ["bank"] });
+        let shop = Scope::Named(scope(&["shop"]));
+        let chosen = Scope::Named(scope(&["blog", "shop"]));
+        let hidden = Scope::Except(scope(&["bank"]));
+        for (access, namespaces, reads, read, secrets) in [
+            (
+                "view",
+                both.clone(),
+                Value::Null,
+                &Scope::Named(scope(&["bank", "shop"])),
+                None,
+            ),
+            ("view", both.clone(), only.clone(), &shop, None),
+            ("view", both.clone(), except.clone(), &shop, None),
+            ("view", Value::Null, only.clone(), &chosen, None),
+            ("view", Value::Null, except.clone(), &hidden, None),
+            ("work", both.clone(), only.clone(), &chosen, Some(&shop)),
+            ("full", both.clone(), except.clone(), &hidden, Some(&shop)),
+        ] {
+            let granted = reading(access, namespaces.clone(), reads.clone());
+            assert_eq!(granted.reading(), *read, "{access} {namespaces} {reads}");
+            assert_eq!(granted.secrets().as_ref(), Some(secrets.unwrap_or(read)));
+            let whole = reading(access, namespaces, Value::Null);
+            assert_eq!(granted.scope, whole.scope);
+            assert_eq!(granted.permitted(), whole.permitted());
+            assert!(granted.holds_the_rights_of(&whole));
+        }
+        let apart = reading("view", json!(["bank"]), except);
+        assert!(apart.reading().is_empty());
     }
 }

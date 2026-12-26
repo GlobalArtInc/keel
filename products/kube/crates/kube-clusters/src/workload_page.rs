@@ -20,14 +20,16 @@ use keel_kube_client::{
 use crate::access::{Granted, Refused, Rights};
 use crate::api::Clusters;
 use crate::managers::{Doubt, owned};
+use crate::object_place::{Refusal, placed};
 use crate::probe;
 use crate::snapshot::same;
-use crate::workload_actions::Offer;
+use crate::workload_actions::{Offer, closed};
 use crate::{cluster, workload};
 
 pub(crate) const GET: &str = "kube.workload.get";
 pub(crate) const ERROR_GONE: &str = "kube.workload.error.gone";
 pub(crate) const ERROR_NAMESPACE: &str = "kube.workload.error.namespace";
+pub(crate) const ERROR_LEFT_OUT: &str = "kube.object.refusal.left_out.text";
 pub(crate) const LIMIT: Duration = Duration::from_secs(15);
 const READ: &str = "kube.workload.read";
 const ERROR_VIEW_ONLY: &str = "kube.workload.error.view_only";
@@ -106,17 +108,10 @@ impl Place {
         .collect()
     }
 
-    pub(crate) fn readable(&self) -> Result<Scope, &'static str> {
-        let reading = self
-            .granted
-            .as_ref()
-            .map_err(|refused| refused.key())?
-            .reading();
-        if covers(&reading, &self.namespace) {
-            Ok(reading)
-        } else {
-            Err(ERROR_NAMESPACE)
-        }
+    pub(crate) fn readable(&self) -> Result<&Granted, &'static str> {
+        let granted = self.granted.as_ref().map_err(|refused| refused.key())?;
+        seen(&granted.permitted(), &granted.reads, &self.namespace)?;
+        Ok(granted)
     }
 
     pub(crate) fn operable(&self) -> Result<Scope, &'static str> {
@@ -129,21 +124,27 @@ pub(crate) fn operable(
     namespace: Option<&Namespace>,
 ) -> Result<Scope, &'static str> {
     let granted = granted.as_ref().map_err(|refused| refused.key())?;
-    let is_covered = namespace.map_or(granted.scope == Scope::All, |namespace| {
-        covers(&granted.scope, namespace)
-    });
-    match granted.rights {
-        Rights::View => Err(ERROR_VIEW_ONLY),
-        Rights::Work | Rights::Full if !is_covered => Err(ERROR_NAMESPACE),
-        Rights::Work | Rights::Full => Ok(granted.reading()),
+    match (granted.rights, namespace) {
+        (Rights::View, _) => return Err(ERROR_VIEW_ONLY),
+        (Rights::Work | Rights::Full, Some(namespace)) => {
+            seen(&granted.scope, &granted.reads, namespace)?;
+        }
+        (Rights::Work | Rights::Full, None) if granted.scope != Scope::All => {
+            return Err(ERROR_NAMESPACE);
+        }
+        (Rights::Work | Rights::Full, None) => {}
     }
+    Ok(granted.permitted())
 }
 
-pub(crate) fn covers(scope: &Scope, namespace: &Namespace) -> bool {
-    match scope {
-        Scope::All => true,
-        Scope::Named(names) => names.contains(namespace),
-    }
+fn seen(rights: &Scope, reads: &Scope, namespace: &Namespace) -> Result<(), &'static str> {
+    placed(rights, reads, namespace).map_err(|refusal| {
+        if refusal == Refusal::LeftOut {
+            ERROR_LEFT_OUT
+        } else {
+            ERROR_NAMESPACE
+        }
+    })
 }
 
 pub(crate) async fn within<T>(
@@ -379,8 +380,9 @@ pub(crate) fn get() -> FunctionDef {
         .handler(|call: Call<Pick>| async move {
             let place = Place::read(call.db(), &call.params().id).await?;
             let mut shown = Shown::stored(&place);
-            let reading = match place.readable() {
-                Ok(reading) => reading,
+            let granted = match place.readable() {
+                Ok(granted) => granted,
+                Err(ERROR_LEFT_OUT) => return Err(closed(&place, ERROR_LEFT_OUT)),
                 Err(key) => return Ok(shown.silent(key)),
             };
             let until = Instant::now() + LIMIT;
@@ -397,7 +399,7 @@ pub(crate) fn get() -> FunctionDef {
             };
             let now = call.require::<dyn Clock>()?.now();
             shown
-                .look(&client, &place, &live, &reading, until, now)
+                .look(&client, &place, &live, granted, until, now)
                 .await;
             Ok(shown)
         })
@@ -488,7 +490,7 @@ impl Shown {
         client: &Client,
         place: &Place,
         live: &Workload,
-        reading: &Scope,
+        granted: &Granted,
         until: Instant,
         now: DateTime<Utc>,
     ) {
@@ -516,7 +518,7 @@ impl Shown {
             versions,
             within(until, client.get(kind, namespace, name)),
             within(until, client.pod_usage(&around)),
-            managed(client, live, reading, until),
+            managed(client, live, granted, until),
         );
         self.live = true;
         self.seen_at = now;
@@ -531,7 +533,7 @@ impl Shown {
             .key()
             .to_owned();
         let usage = match usage {
-            Ok(Some(usage)) => usage,
+            Ok(Some(usage)) => usage.pods,
             Ok(None) => {
                 self.usage_reason = Some(ERROR_METRICS.to_owned());
                 Vec::new()
@@ -654,10 +656,10 @@ async fn pod_events(
 async fn managed(
     client: &Client,
     live: &Workload,
-    reading: &Scope,
+    granted: &Granted,
     until: Instant,
 ) -> (Option<ManagerView>, Option<String>) {
-    let owner = match owned(client, live, reading, until).await {
+    let owner = match owned(client, live, &granted.permitted(), until).await {
         Ok(Some(owner)) => owner,
         Ok(None) => return (None, None),
         Err(doubt) => {
@@ -667,26 +669,19 @@ async fn managed(
             return (None, Some(SOURCE_PARTIAL.to_owned()));
         }
     };
-    let (source, reason) = if follows(reading, &owner) {
-        match within(until, client.managed_by(&owner)).await {
-            Ok(source) => (source, None),
-            Err(error) => (None, Some(probe::reason(&error))),
+    let reading = granted.reading();
+    let (source, reason) = match within(until, client.managed_by(&owner, &reading)).await {
+        Ok(source) => {
+            let outside = source.as_ref().and_then(|source| source.outside.as_ref());
+            let reason = outside.and_then(|home| {
+                let refused = seen(&granted.permitted(), &granted.reads, home).err();
+                refused.map(str::to_owned)
+            });
+            (source, reason)
         }
-    } else {
-        (None, Some(ERROR_NAMESPACE.to_owned()))
+        Err(error) => (None, Some(probe::reason(&error))),
     };
     (Some(ManagerView::of(&owner, source.as_ref())), reason)
-}
-
-fn follows(reading: &Scope, owner: &Owner) -> bool {
-    match reading {
-        Scope::All => true,
-        Scope::Named(_) => owner
-            .namespace
-            .as_deref()
-            .and_then(|namespace| Namespace::parse(namespace).ok())
-            .is_some_and(|namespace| covers(reading, &namespace)),
-    }
 }
 
 impl TroubleView {

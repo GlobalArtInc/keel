@@ -16,6 +16,7 @@ import {
   MANIFEST_DEBOUNCE_MS,
 } from './cluster-connect/connect';
 import { KubeClusterConnectComponent } from './cluster-connect/connect.component';
+import { foundNamespaces } from './shared/namespaces.fixtures';
 
 const ANSWER = 'kind: Secret\ndata:\n  token: c2VjcmV0LXRva2Vu\n';
 const FILE = 'kind: Config\ncontexts: []\nusers: []\n';
@@ -337,6 +338,46 @@ describe('the screen that connects a cluster', () => {
       secrets: false,
     });
     expect(leave).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers what to read after a check and sends it with the cluster alone', async () => {
+    const found = { nodes: 2, workloads: 9, managers: [], namespaces: foundNamespaces(9) };
+    const { fixture, element, client, screen } = await render({ [CLUSTER_CREATE]: ok({}) });
+    screen.name.setValue('office-k8s');
+    screen.answer.setValue(ANSWER);
+    await settle(fixture);
+    expect(element.querySelector('keel-kube-reads')).toBeNull();
+    expect(screen.unsaved()).toBe(true);
+
+    client.holding = CLUSTER_CHECK;
+    const checking = screen.check();
+    client.respond(
+      0,
+      ok({
+        server: SERVER,
+        contexts: [],
+        checks: [
+          { check: 'answers', namespace: null, result: 'yes', reason: null, version: '1.33.6' },
+        ],
+        found,
+      }),
+    );
+    await checking;
+    await settle(fixture);
+    expect(element.querySelector('keel-kube-reads')).not.toBeNull();
+
+    screen.readMode.setValue('only');
+    await settle(fixture);
+    expect(screen.connectable()).toBe(false);
+    screen.readNames.setValue(['data']);
+    await settle(fixture);
+    await screen.connect();
+
+    expect(client.callsOf(CLUSTER_CHECK)[0].params).not.toHaveProperty('reads');
+    expect(client.callsOf(CLUSTER_CREATE)[0].params).toMatchObject({
+      reads: { mode: 'only', namespaces: ['data'] },
+    });
+    expect(screen.unsaved()).toBe(false);
   });
 
   it('reads a chosen file and refuses one that is too large', async () => {

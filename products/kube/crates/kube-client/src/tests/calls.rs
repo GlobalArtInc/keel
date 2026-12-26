@@ -105,7 +105,7 @@ async fn missing_metrics_are_none_and_forbidden_ones_an_error() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!((usage[0].cpu, usage[0].memory), (0.75, 128 << 20));
+    assert_eq!((usage.pods[0].cpu, usage.pods[0].memory), (0.75, 128 << 20));
 }
 
 #[tokio::test]
@@ -170,7 +170,11 @@ async fn recent_events_come_newest_first_and_name_the_namespace_of_their_object(
     ]);
     let cluster = Cluster::start(move |_| list(&events));
     let scope = Scope::Named([shop()].into());
-    let found = cluster.client().recent_events(&scope).await.unwrap();
+    let found = cluster
+        .client()
+        .recent_events(&scope, &Scope::All)
+        .await
+        .unwrap();
     let shown: Vec<_> = found
         .iter()
         .map(|event| (event.name.as_str(), event.namespace.as_deref()))
@@ -201,7 +205,11 @@ async fn the_words_of_an_event_that_may_hold_a_key_are_left_out() {
     ] {
         let events = json!([event(kind, version.clone())]);
         let cluster = Cluster::start(move |_| list(&events));
-        let found = cluster.client().recent_events(&Scope::All).await.unwrap();
+        let found = cluster
+            .client()
+            .recent_events(&Scope::All, &Scope::All)
+            .await
+            .unwrap();
         assert_eq!(found[0].reason, "Succeeded");
         assert_eq!(found[0].text, expected, "{kind} {version}");
     }
@@ -776,15 +784,16 @@ async fn the_source_of_a_managed_object_is_read_or_absent() {
         _ => missing(),
     });
     let client = cluster.client();
+    let within = async |reads: &Scope, tool, owner: &str, namespace: Option<&str>| {
+        let owner = Owner {
+            tool,
+            name: owner.to_owned(),
+            namespace: namespace.map(str::to_owned),
+        };
+        client.managed_by(&owner, reads).await.unwrap()
+    };
     let source = async |tool, owner: &str, namespace: Option<&str>| {
-        client
-            .managed_by(&Owner {
-                tool,
-                name: owner.to_owned(),
-                namespace: namespace.map(str::to_owned),
-            })
-            .await
-            .unwrap()
+        within(&Scope::All, tool, owner, namespace).await
     };
     let text = |text: &str| Some(text.to_owned());
     assert_eq!(
@@ -797,6 +806,7 @@ async fn the_source_of_a_managed_object_is_read_or_absent() {
             interval: Some(Duration::from_secs(600)),
             checked_at: Some("2026-12-25T17:34:00Z".parse().unwrap()),
             ready: Some(true),
+            outside: None,
         })
     );
     assert_eq!(
@@ -831,4 +841,24 @@ async fn the_source_of_a_managed_object_is_read_or_absent() {
         assert_eq!(source(tool, owner, namespace).await, None, "{owner}");
     }
     assert_eq!(cluster.seen().len(), asked + 2);
+
+    let hidden = Namespace::parse("flux-system").unwrap();
+    let reads = Scope::Except([hidden.clone()].into());
+    assert_eq!(
+        within(&reads, Tool::FluxRelease, "redis", Some("data")).await,
+        Some(Source {
+            revision: text("21.0.1"),
+            interval: Some(Duration::from_secs(3600)),
+            outside: Some(hidden.clone()),
+            ..Source::default()
+        })
+    );
+    assert_eq!(
+        within(&reads, Tool::FluxKustomization, "apps", Some("flux-system")).await,
+        Some(Source {
+            outside: Some(hidden),
+            ..Source::default()
+        })
+    );
+    assert_eq!(cluster.seen().len(), asked + 3);
 }

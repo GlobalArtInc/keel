@@ -80,6 +80,7 @@ impl Own for PendingPods {
             .zip(waits)
             .zip(owners)
             .map(|((pod, wait), owner)| Line {
+                pause_unread: false,
                 kind: asked.entry,
                 uid: pod.uid,
                 name: pod.name,
@@ -89,7 +90,11 @@ impl Own for PendingPods {
                 cells: cells(wait, owner.as_ref()),
             })
             .collect();
-        Ok((lines, found.cut))
+        Ok(Lines {
+            lines,
+            cut: found.cut,
+            closed: found.closed,
+        })
     }
 
     fn column(&self, own: &OwnColumn) -> Option<Column> {

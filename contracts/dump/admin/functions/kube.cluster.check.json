@@ -270,6 +270,15 @@
             "items": {
               "$ref": "#/$defs/ClusterManaged"
             }
+          },
+          "namespaces": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/$defs/ClusterFoundNamespace"
+            }
           }
         }
       },
@@ -288,6 +297,29 @@
         "required": [
           "manager",
           "workloads"
+        ]
+      },
+      "ClusterFoundNamespace": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "system": {
+            "type": "boolean"
+          },
+          "pods": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "name",
+          "system"
         ]
       }
     }

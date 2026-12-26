@@ -8,6 +8,7 @@ use keel::sdk::sea_orm::{
     QueryFilter, Set, TransactionTrait,
 };
 
+use crate::access::Granted;
 use crate::load::{self, Shares};
 use crate::poll::{Failure, Reading};
 use crate::{cluster, snapshot, workload};
@@ -15,7 +16,6 @@ use crate::{cluster, snapshot, workload};
 const UNKNOWN: &str = "unknown";
 const FAILED: &str = "failed";
 const CONNECTED: &str = "connected";
-const VIEW: &str = "view";
 const BATCH: usize = 500;
 const MISSING: &str = "keel.error.service_missing";
 
@@ -66,6 +66,10 @@ pub(crate) async fn write(
             after.memory_total = nodes.and_then(|nodes| nodes.memory);
             after.cpu_used = usage.map(|usage| usage.cpu);
             after.memory_used = usage.map(|usage| usage.memory);
+            if let Some(counted) = &reading.namespaces {
+                after.namespaces_total = counted.total;
+                after.namespaces_read = counted.read;
+            }
             if let Some(kinds) = &reading.kinds {
                 after.kinds = Some(json!(kinds));
             }
@@ -107,6 +111,8 @@ pub(crate) async fn write(
         row.problems = Set(after.problems);
         row.kinds = Set(after.kinds);
         row.workloads_read = Set(after.workloads_read);
+        row.namespaces_total = Set(after.namespaces_total);
+        row.namespaces_read = Set(after.namespaces_read);
         row.seen_at = Set(after.seen_at);
         row.update(&tx).await?;
     }
@@ -114,16 +120,29 @@ pub(crate) async fn write(
     Ok(Some(changed))
 }
 
+pub(crate) async fn narrowed<C: ConnectionTrait>(
+    tx: &C,
+    row: cluster::Model,
+) -> Result<cluster::Model> {
+    if !forget_outside(tx, &row).await? {
+        return Ok(row);
+    }
+    let left = problems(tx, &row).await?;
+    let mut row = row.into_active_model();
+    row.problems = Set(left);
+    Ok(row.update(tx).await?)
+}
+
 async fn forget_outside<C: ConnectionTrait>(tx: &C, row: &cluster::Model) -> Result<bool> {
-    let Some(names) = (row.access == VIEW)
-        .then(|| snapshot::listed(row))
-        .flatten()
-    else {
+    let Ok(granted) = Granted::stored(row) else {
+        return Ok(false);
+    };
+    let Some(outside) = snapshot::outside(&granted.reading(), workload::Column::Namespace) else {
         return Ok(false);
     };
     let deleted = workload::Entity::delete_many()
         .filter(workload::Column::ClusterId.eq(row.id.as_str()))
-        .filter(workload::Column::Namespace.is_not_in(names.iter().map(|name| name.as_str())))
+        .filter(outside)
         .exec(tx)
         .await?;
     Ok(deleted.rows_affected > 0)
@@ -138,6 +157,8 @@ struct Shown<'a> {
     problems: i32,
     kinds: Option<&'a Value>,
     workloads_read: Option<&'a Value>,
+    namespaces_total: Option<i32>,
+    namespaces_read: Option<i32>,
 }
 
 fn shown(row: &cluster::Model) -> Shown<'_> {
@@ -149,6 +170,8 @@ fn shown(row: &cluster::Model) -> Shown<'_> {
         problems: row.problems,
         kinds: row.kinds.as_ref(),
         workloads_read: row.workloads_read.as_ref(),
+        namespaces_total: row.namespaces_total,
+        namespaces_read: row.namespaces_read,
     }
 }
 
