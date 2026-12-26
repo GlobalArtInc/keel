@@ -51,8 +51,9 @@ rule for `PROTOCOL` are stated in [01-overview.md](01-overview.md); `PROTOCOL` i
 The routes this design names. Anything else the installation serves is a raw route under
 `/api/v1/x/<module>/…`: today the kernel's projection of every `download` and `upload` function
 and the `Endpoint` routes a module contributes, which authenticate on their own and may answer a
-guest ([05-modules.md](05-modules.md)); later a route a module registers with a mandatory guard and
-an audit event ([02-functions.md](02-functions.md)).
+guest ([05-modules.md](05-modules.md)). A module registers no route for a two-way stream of bytes:
+every stream a function opened is carried by the one route `GET /api/v1/pipe` ("Byte streams"
+below).
 
 | Route | Purpose |
 |-------|---------|
@@ -63,8 +64,9 @@ an audit event ([02-functions.md](02-functions.md)).
 | `POST /api/v1/call/{func}` | the call; `GET` is accepted for `kind: list \| get` |
 | `GET /api/v1/i18n?lang=` | the message catalogue of one language, `en` filling every gap |
 | `GET /api/v1/instance` | instance identity for peers, `InstanceInfo`: `instanceId`, `keel`, `protocol`, `products`, the instance public key, `features` and service kinds; served outside authentication, `503 unavailable` without an instance identity; `?challenge=` of 32 to 128 letters, digits, `-` and `_` answers `ProvenInstance`, the same with `proof`, a signature of the instance key over the challenge and the handshake, and a malformed or repeated challenge `422 validation` with `keel.error.challenge` on `challenge` ([07-ecosystem.md](07-ecosystem.md)) |
-| `/api/v1/x/<module>/<name>` | raw routes: `GET` or `POST` for a `download` function and `POST` multipart for an `upload`, `<name>` being the function name without its module prefix, behind authentication, the cross-site check and the whole pipeline; `GET` for a `stream` function, answering `text/event-stream`; `GET` or `POST` for an `Endpoint` a module contributes, which receives the body, the query and the headers without the credential and runs neither the guards nor the audit of the pipeline, so it authenticates on its own and may answer a guest: the peers hook `POST /api/v1/x/peer/hook`, authenticated by the HMAC signature of the delivery, and the pull feed `GET /api/v1/x/peer/feed?after=seq`, behind the peer token of a link; later the WebSocket terminal and VNC |
+| `/api/v1/x/<module>/<name>` | raw routes: `GET` or `POST` for a `download` function and `POST` multipart for an `upload`, `<name>` being the function name without its module prefix, behind authentication, the cross-site check and the whole pipeline; `GET` for a `stream` function, answering `text/event-stream`; `GET` or `POST` for an `Endpoint` a module contributes, which receives the body, the query and the headers without the credential and runs neither the guards nor the audit of the pipeline, so it authenticates on its own and may answer a guest: the peers hook `POST /api/v1/x/peer/hook`, authenticated by the HMAC signature of the delivery, and the pull feed `GET /api/v1/x/peer/feed?after=seq`, behind the peer token of a link; a terminal and the screen of a machine have no raw route, a function registered with `r.pipe` opens them and `GET /api/v1/pipe` carries them |
 | `GET /api/v1/events` | the server-sent event stream, `text/event-stream` with `Cache-Control: no-store`, resumed by `Last-Event-ID` or the query member `after` |
+| `GET /api/v1/pipe` | the WebSocket of a byte stream a function opened: the handshake presents the ticket of the call as a subprotocol, the frames carry the bytes; anything but a WebSocket handshake answers `422 keel.error.pipe_upgrade` ("Byte streams" below) |
 | `GET /brand/logo.svg`, `GET /brand/<id>/logo.svg` | the effective brand's logo and each compiled-in bundle's, served from the bundle's `assets` or the kernel's own logo, `no-store` ([08-frontend.md](08-frontend.md)) |
 | `GET /brand/mark.svg`, `GET /brand/<id>/mark.svg` | the sign, under the same headers: a logo uploaded for the host, otherwise the leading enabled product's mark (`/boot` rule, [08-frontend.md](08-frontend.md)) or the kernel's own for the platform brand, `404` for a product without one; by id, the bundle's own mark |
 | `/login?key=…` | the page that redeems a one-time login key same-origin ([07-ecosystem.md](07-ecosystem.md)) |
@@ -375,7 +377,7 @@ The request side follows these rules:
 | `not_found` | 404 | the row does not exist, or belongs to an account outside the caller's scope (`OwnedGuard` does not reveal existence) |
 | `conflict` | 409 | a uniqueness or state conflict raised by the handler |
 | `idempotency_mismatch` | 409 | the same `Idempotency-Key` with a different body |
-| `limit_exceeded` | 409 | `call.check_limit(key, current)` found the account's limit reached ([03-access.md](03-access.md)) |
+| `limit_exceeded` | 409 | `call.check_limit(key, current)` found the account's limit reached ([03-access.md](03-access.md)), or the principal already holds all the byte streams it may ("Byte streams" below) |
 | `license` | 402 | nothing of this version answers it; it comes only from a neighbour older than 0.7.0-rc.5, for a feature its lease leaves out or a write under an expired lease |
 | `rate_limited` | 429 | a rate limit was hit (the `auth` module's login limits or request limits, the refused signatures of an address at the peers hook, the full inbox of a link) |
 | `unavailable` | 503 | the call cannot be executed now — for example, the cluster node that owns the function is unreachable, a sign-in service does not answer or has no free place for another exchange (`auth.error.provider_unreachable`, `auth.error.busy`) |
@@ -420,6 +422,15 @@ Where each code originates in the pipeline is tabulated in [02-functions.md](02-
   has one is taken by `POST` alone ([12-import.md](12-import.md)). Every value of a repeated or
   listed `Sec-Fetch-Site` counts; a value other than `cross-site` and `same-site` refuses nothing
   and leaves the answer to `Origin`.
+- A WebSocket handshake with `__Host-keel_session` must name its `Origin`: `GET /api/v1/pipe`
+  answers one without it, or with one that is not text, `403 keel.error.cross_site`, although any
+  other request is admitted without it. The cookie is `SameSite=Lax`, so a browser keeps it back
+  from a WebSocket that a page of another site opens, but not from one that a page of another
+  origin of the same site does, a neighbouring subdomain or another port of this host, and it lets
+  that page read what comes back. The checks above refuse such a page by its `Origin` and by
+  `Sec-Fetch-Site: same-site`, but a browser may leave the second out of a WebSocket handshake,
+  while it always names the origin in one. So a handshake that names none comes from no browser and
+  is refused. A Bearer handshake needs no `Origin`: no page can make a browser send that header.
 - The `__Host-` prefix requires TLS, so the installation listens only on TLS from the first start
   ([09-operations.md](09-operations.md)).
 - A peer token granted `onBehalf` may carry `X-Keel-On-Behalf-Of: origin=<name>:<instance>;
@@ -454,6 +465,161 @@ validated, except a call through the hidden `Caller`, and the freeze refuses the
 read function and on a guest-level function. `svc.<kind>.open` and `close` require the key. Keys
 are stored in `keel_idempotency` ([04-storage.md](04-storage.md)); `keel-client` retries only
 calls that carry a key.
+
+### Byte streams
+
+A function registered with `r.pipe` ([02-functions.md](02-functions.md)) opens a two-way stream of
+bytes: a terminal, the screen of a machine. It is called like any other, `POST
+/api/v1/call/{func}`, and the stream is open before the answer leaves, so a machine that is off is
+an ordinary error envelope. The answer carries a ticket instead of the stream:
+
+```http
+200  Cache-Control: no-store
+{ "ok": true, "data": { "ticket": "<64 hex digits>", "path": "/api/v1/pipe",
+                        "expiresAt": "2026-12-25T10:00:30Z" }, "meta": { … } }
+```
+
+- A ticket is 32 random bytes and lives 30 seconds, until `expiresAt`. The process keeps the open
+  stream in its memory under the SHA-256 of the ticket and keeps the ticket itself nowhere: it is
+  in no log, no audit event and no table, and an `Idempotency-Key` has no effect, so a repeated
+  call opens another stream.
+- A client that goes away while the function still opens its stream does not stop it: the opening
+  ends, at the time limit of the function or after 30 seconds where it names none, is audited, and
+  the stream is closed at once as `unclaimed`. One that went away after the answer had left keeps
+  its stream waiting for the 30 seconds of the ticket.
+- A principal holds at most 8 streams at once, and the installation 128, of which the last 16 are
+  given to an admin and the owner alone, so that customers cannot take the consoles from those who
+  run the installation. Streams opened in the session of another user count for the one who entered
+  it, so entering one user after another brings nobody more than 8; those a neighbouring
+  installation opens on behalf of its customers count for each customer, who has 8 of their own. A
+  place is taken once the body of the call has been read, so a client that never finishes its body
+  holds none, and before the function runs; the opening, whether its client waits or left, the
+  waiting ticket and the open stream hold it alike, and a call that opened no stream gives it back
+  at once.
+- A guest is answered `401 unauthenticated`, before a place is taken and without an audit event; a
+  `GET` answers `keel.error.method_not_allowed` like any other write.
+
+| Key | Code | Raised when |
+|-----|------|-------------|
+| `keel.error.pipe_limit` | `limit_exceeded`, 409 | the principal, or the user who entered its session, holds `limit` streams |
+| `keel.error.pipe_full` | `unavailable`, 503 | the installation holds all the streams it may, or all but those kept for an admin |
+| `keel.error.pipe_draining` | `unavailable`, 503 | the process is stopping |
+| `keel.error.pipe_entropy` | `internal`, 500 | the operating system gave no random bytes; the stream is closed |
+
+The function has not run when `pipe_limit`, `pipe_full` or `pipe_draining` is answered, so none of
+the three is audited. `pipe_full` is logged as a warning with the id of the principal, at most once
+a minute.
+
+The client presents the ticket in the handshake of a WebSocket, in a header and not in the address,
+so that no proxy logs it:
+
+```http
+GET /api/v1/pipe
+Sec-WebSocket-Protocol: keel.pipe.1, <64 hex digits>
+
+101  Sec-WebSocket-Protocol: keel.pipe.1
+```
+
+What is wrong is told by an ordinary envelope before the connection turns into a WebSocket, checked
+in this order, a credential that is not valid and a foreign `Origin` before all of it, as on any
+route. A browser shows the page none of it, which is why everything a person should read is
+answered by the call.
+
+| Key | Code | Raised when | The ticket |
+|-----|------|-------------|------------|
+| `keel.error.pipe_upgrade` | `validation`, 422 | the request is no WebSocket handshake | still works |
+| `keel.error.unauthenticated` | `unauthenticated`, 401 | the caller is a guest | still works |
+| `keel.error.pipe_draining` | `unavailable`, 503 | the process is stopping | is gone |
+| `keel.error.cross_site` | `forbidden`, 403 | the session cookie comes without an `Origin`; a foreign one, `cross-site` and `same-site` are refused before all of this | still works |
+| `keel.error.pipe_ticket` | `forbidden`, 403 | the protocols are not `keel.pipe.1` and one ticket, or the ticket is unknown, spent, out of time or another's | is spent if it was another's |
+| the refusal of the function | as the call | the caller may no longer open this object, or its session ended while the handshake was let in | is spent |
+
+- A ticket opens one connection: of two that present it at once, one gets the stream.
+- It belongs to the caller that got it: the same cookie or token, the same `X-Keel-On-Behalf-Of`,
+  principal and level. Presented by anyone else it is spent, the stream is closed as `refused`, and
+  the answer is that of a ticket that never was, so it tells nobody whether a ticket exists. The log
+  has a warning with the principal and the address of who presented it, the function and the request
+  id of the opening, and never the ticket.
+- The access is checked again as at the opening, the credential first and then up to the
+  parameters, for the caller and the address of the handshake, within 10 seconds. A right that is
+  gone closes the stream as `refused`, one that could not be read as `failed`; so does a handshake
+  the client breaks off or leaves unfinished for another 30 seconds. A process that stops in the
+  meantime waits for neither and closes the stream as `draining`.
+- A frame of bytes is binary and holds at most 64 KiB, a message in several fragments no more than
+  one frame. A text frame, a longer message or a frame that breaks the protocol of WebSocket ends
+  the stream as `misused`, and nothing of it reaches the module. Frames keep no boundaries: bytes
+  may arrive cut otherwise than they were sent.
+- Nothing is queued in either direction: the next piece is read once the last one is written, so a
+  slow client slows the machine down and a slow machine slows the input down, neither the other.
+- A stream that takes no more input is still read for up to 2 seconds, so the last output of a
+  machine that is going off reaches the client and the stream ends as `done`; one that does not end
+  by then ends as `failed`.
+- When the stream ends the server sends a close frame with the code and the reason of the table
+  below and waits up to 2 seconds for the answer of the client.
+
+An open stream outlives neither the rights it was opened with nor the server:
+
+- The whole of the access is checked again while the bytes go on, 60 seconds after the last check
+  that succeeded, the one of the handshake being the first: the cookie or the token still stands for
+  the same principal at the same level, and that principal may still open this object, by its grants
+  of the moment, the scope of its token, the module guards and the ownership, while the component of
+  the function is turned on. A refusal, whatever its code, closes the stream as `expired`. External
+  hooks of plugins are asked at the opening alone.
+- A check that read no answer, because the database failed or 10 seconds passed, is logged as a
+  warning, leaves the stream open and is repeated after 15 seconds. Once a minute has passed since
+  the first of such checks in a row, the stream is closed as `failed` if the check made then reads
+  no answer either. So a restart of the database that takes less than a minute tears no console, and
+  nobody works on for longer than about two minutes after the last check that succeeded.
+- Some changes make every open stream check at once, at most once a second for each: an account is
+  suspended, as soon as that is written and once more when the handlers of the modules have run; an
+  account is resumed, after its handlers; an account is marked for deletion; and a call opened or
+  closed a session, that is a sign-in, which revokes the session it replaces, or a sign-out, though
+  its client may have left before the answer. So the streams of the suspended account and of the
+  closed session end in a moment. A permission taken away, another level, an object given to another
+  account, a component turned off, a revoked token, a session closed from elsewhere or the session of
+  another user that was left is noticed at the next check, within the minute.
+- A check uses the session as any request does and moves its idle deadline, so an open stream keeps
+  its session from ending for inactivity for as long as the stream itself lasts; the absolute
+  lifetime of the session holds all the same.
+- The server sends a ping every 30 seconds, also while the machine is quiet, and any browser
+  answers it without the page. A client that sends neither a frame nor an answer for 90 seconds is
+  gone, `silent`. A ping queues behind the output already sent, so a client too slow to take that
+  output within the time may be closed as `silent` under a machine that never stops writing, though
+  it is still there. The time is counted only while the server waits for the client, so a machine
+  that does not read its input costs nobody the screen. A connection that breaks meanwhile is found
+  by a ping that cannot be sent and ends as `left`: within a ping or two when the system of the
+  client answers that it is closed, and when the network is simply gone, once the operating system
+  gives up repeating what it sent, about a quarter of an hour on Linux.
+- A stream is closed as `limit` after 8 hours, whatever goes on in it.
+- A process that stops closes every stream as `draining`, and those that wait for their ticket as
+  `unclaimed`, and waits up to 5 seconds for the clients to be told and for the ends to be
+  audited ([09-operations.md](09-operations.md)).
+- To connect again is to call the function again: it answers a new ticket and checks the access
+  anew, and the machine has been running all the while. The page does it by itself where the table
+  says so and never after `expired`, `limit` or `misused`.
+
+The kernel does not know input from the frames a screen client sends by itself, so it closes no
+stream for a lack of input. A product that closes an idle console does it on its screen; the close
+is audited as `left`.
+
+The opening is audited as the call it is. The end of every stream that was opened is a second event,
+`keel.pipe.close` of the module `keel`, with the request id, the subject, the principal and the
+client of the opening and the parameters `{ function, reason, sent, received }`, the last two in
+bytes to and from the browser; what the bytes were is written nowhere. The reason, and the code the
+WebSocket closes with where it has one, are:
+
+| `reason` | Code | When | The browser |
+|----------|------|------|-------------|
+| `done` | 1000 | the stream ended by itself | offers to connect again |
+| `left` | — | the client closed the stream or disappeared | — |
+| `silent` | 1011 | the client said nothing for 90 seconds | connects again |
+| `failed` | 1011 | reading or writing the stream failed, or the rights could not be checked | connects again |
+| `draining` | 1012 | the process is stopping | connects again |
+| `misused` | 1003 | a text frame, a message above 64 KiB, or a frame that breaks the protocol | does not connect again |
+| `expired` | 4001 | the session, the right or the ownership is gone | does not connect again |
+| `limit` | 4002 | the stream has been open for 8 hours | does not connect again |
+| `unclaimed` | — | the client left before its stream was open, nobody presented the ticket in time, or the process stopped before that | — |
+| `refused` | — | another session presented the ticket, or the right was gone by then | — |
 
 ### The Rust client
 

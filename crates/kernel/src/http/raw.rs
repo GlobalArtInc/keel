@@ -215,7 +215,7 @@ fn method_not_allowed(function: &Function, allowed: &'static str, request_id: &s
     response
 }
 
-fn refuse_guest(caller: &Caller) -> Option<Response> {
+pub(super) fn refuse_guest(caller: &Caller) -> Option<Response> {
     (caller.principal.level == Level::Guest).then(|| {
         reply::error(
             KeelError::unauthenticated("keel.error.unauthenticated"),

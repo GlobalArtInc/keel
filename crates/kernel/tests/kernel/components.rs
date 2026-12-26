@@ -6,14 +6,15 @@ use std::time::Duration;
 use futures::stream;
 use keel_kernel::components::{ComponentState, Switches};
 use keel_kernel::dispatcher::{CallOptions, MULTI_FIELD_KEY};
-use keel_kernel::http::{END_EVENT, HttpOptions};
+use keel_kernel::http::{END_EVENT, HttpOptions, PipeOptions};
 use keel_sdk::prelude::*;
 use keel_sdk::system::{Caller, CallerOptions, TaskSink};
 use keel_sdk::ui::{Band, Report};
 use keel_sdk::{Registrar, TaskHandle};
-use keel_testkit::{Harness, PRINCIPAL_HEADER, Who, tokio};
+use keel_testkit::{Harness, PRINCIPAL_HEADER, PipeFrame, Who, tokio};
 use keel_types::{Boot, CallError, ErrorCode, PeerScope, Scope, Via};
 use serde_json::json;
+use tokio::io::AsyncReadExt;
 
 const EN: &str = r#"{
     "yard": {
@@ -165,6 +166,16 @@ fn yard_init(r: &mut Registrar) -> Result<()> {
             .level(Level::User)
             .unowned(),
         |_: Call<Nothing>| async { Ok(Lines::new(stream::pending())) },
+    )
+    .pipe(
+        function::<Nothing, PipeTicket>("yard.site.enter")
+            .level(Level::User)
+            .unowned(),
+        |_: Call<Nothing>| async {
+            let (near, mut far) = tokio::io::duplex(1);
+            tokio::spawn(async move { drop(far.read_u8().await) });
+            Ok(ByteStream::new(near))
+        },
     )
     .function(
         function::<Nothing, ConfirmPreview>("yard.site.preview")
@@ -844,6 +855,35 @@ async fn an_open_stream_ends_at_the_next_keep_alive_after_its_component_is_turne
     let end = tail.next_event().await;
     assert_eq!(end.event.as_deref(), Some(END_EVENT));
     assert_eq!(end.json(), json!({ "reason": "expired" }));
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_open_byte_stream_ends_at_the_next_check_after_its_component_is_turned_off() {
+    let harness = boot().await;
+    let http = harness
+        .http_with(HttpOptions {
+            pipes: PipeOptions {
+                recheck: KEEP_ALIVE,
+                ..PipeOptions::default()
+            },
+            ..HttpOptions::default()
+        })
+        .await;
+    let opened = http
+        .post(Who::A1, "/api/v1/call/yard.site.enter", &json!({}))
+        .await;
+    assert_eq!(opened.status, 200, "{}", opened.body);
+    let pipe = http.pipe(Who::A1, &opened.json()["data"]).await;
+    let mut pipe = pipe.expect("a stream");
+    turn(&harness, site(true)).await.expect("turned off");
+    let expired = PipeFrame::Closed {
+        code: 4001,
+        reason: "expired".to_owned(),
+    };
+    assert_eq!(pipe.next().await, expired);
+    drop(pipe);
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }

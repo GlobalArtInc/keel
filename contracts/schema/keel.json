@@ -3048,6 +3048,26 @@
         "level"
       ]
     },
+    "PipeTicket": {
+      "type": "object",
+      "properties": {
+        "ticket": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ticket",
+        "path",
+        "expiresAt"
+      ]
+    },
     "Platform": {
       "type": "object",
       "properties": {

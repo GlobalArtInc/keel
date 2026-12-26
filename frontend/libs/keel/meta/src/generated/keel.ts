@@ -751,6 +751,11 @@ export interface PeerScope {
   level: Level;
   onBehalf?: boolean;
 }
+export interface PipeTicket {
+  ticket: string;
+  path: string;
+  expiresAt: string;
+}
 export interface Principal {
   id: Id;
   login: string;

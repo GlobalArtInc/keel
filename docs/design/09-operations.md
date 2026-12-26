@@ -251,7 +251,10 @@ large installation time before the first `READY=1`.
 A stop goes from the outside in, within the 30 seconds of the unit's `TimeoutStopSec`:
 
 1. The control socket and the listener take no new connection and give the open ones 5 seconds, both at
-   once.
+   once. No byte stream is opened any more, and every open one is closed with the code 1012, which
+   tells the browser to connect again; within the same 5 seconds the clients are told and the ends
+   are audited, and a stream that has not closed by then is counted in a warning in the log
+   ([10-contracts.md](10-contracts.md), "Byte streams").
 2. The calls that run apart from their request, whether their client waits or left
    ([02-functions.md](02-functions.md)), and the `after_commit` callbacks have what remains of these 5
    seconds. A write over it is cut and rolled back, with a warning that names its function and request
@@ -710,6 +713,10 @@ An update runs in two halves separated by the privilege boundary:
 5. The new binary starts, runs its migrations before opening the port, marks tasks that were
    running as `interrupted` and restarts only those declared resumable.
 
+The service stops in the same order for an update, a restart and a shutdown, the one given above:
+`/readyz` answers `draining`, and the byte streams end before the modules stop, the audit among
+them, so the end of every stream is in the trail. What a stream was connected to runs on.
+
 There is one release train: the channel manifest carries one `version`, and an update moves every
 enabled product at once; rollback moves all of them back; the pre-update dump covers every loaded
 module's tables.
@@ -844,7 +851,9 @@ its port, so the restore runs at the next restart.
 
 ## Observability
 
-- Logs go through `tracing` in JSON or text, selected by `log.format`. Log levels can be changed
+- Logs go through `tracing` in JSON or text, selected by `log.format`. `log.level` is a filter of
+  levels by target, such as `info,keel_kernel=debug`, and no value of it lets out what the library
+  of WebSocket connections writes, since that is the content of consoles. Log levels can be changed
   per module at runtime. A ring buffer of 10 000 entries backs the `keel.logs.tail` function and
   the support bundle.
 - Every response carries `X-Keel-Request-Id`; the host agent writes every operation to journald
