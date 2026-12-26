@@ -66,7 +66,7 @@ impl Own for Namespaces {
     }
 
     fn search(&self) -> &'static [&'static str] {
-        &[]
+        &[STATUS]
     }
 
     fn dress(&self, _: &mut Cells, _: &dyn Texts, _: &str) {}

@@ -173,7 +173,9 @@
     "search": [
       "name",
       "namespace",
-      "target"
+      "target",
+      "ready",
+      "active"
     ],
     "scope": [
       "cluster"
@@ -288,6 +290,13 @@
       "kube.object.*",
       "kube.workload.*",
       "kube.cluster.*"
-    ]
+    ],
+    "detail": {
+      "screen": "kube.object.get",
+      "params": {
+        "id": "$object",
+        "cluster": "$screen.params.cluster"
+      }
+    }
   }
 }

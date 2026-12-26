@@ -90,6 +90,22 @@ pub(crate) async fn list(harness: &Harness, function: &str, params: Value) -> Va
     data(&asked(harness, function, params).await).clone()
 }
 
+pub(crate) async fn searched(
+    harness: &Harness,
+    lang: &str,
+    function: &str,
+    search: &str,
+) -> Vec<String> {
+    let mut viewer = harness.principal(Who::Admin).clone();
+    lang.clone_into(&mut viewer.lang);
+    let params = json!({ "search": search, "scope": { "cluster": PRODUCTION } });
+    let reply = harness.call_as_principal(&viewer, function, params).await;
+    names(rows(data(&reply)))
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
 pub(crate) fn rows(page: &Value) -> &[Value] {
     page["data"].as_array().expect("the rows")
 }
@@ -451,8 +467,19 @@ async fn a_section_of_several_kinds_names_the_kind_of_each_row_and_filters_by_it
     let sort = json!({ "sort": { "key": "ready", "dir": "asc" } });
     let sorted = list(&harness, SOURCES, sort).await;
     assert_eq!(names(&rows(&sorted)[..1]), ["charts"]);
-    let word = list(&harness, SOURCES, json!({ "search": "ready" })).await;
-    assert_eq!(word["total"], json!(0), "the state is not searched");
+    let read = paths(&fake);
+    for (lang, search, expected) in [
+        ("en", "ready", vec!["apps", "charts", "files"]),
+        ("en", "Not Ready", vec!["charts"]),
+        ("ru", "не готов", vec!["charts"]),
+        ("en", "не готов", vec![]),
+        ("ru", "неизвестно", vec!["infra"]),
+        ("en", "gitrepo", vec!["apps", "infra"]),
+    ] {
+        let found = searched(&harness, lang, SOURCES, search).await;
+        assert_eq!(found, expected, "{lang} {search}");
+    }
+    assert_eq!(paths(&fake), read, "one snapshot serves both languages");
     harness.finish().await;
 }
 

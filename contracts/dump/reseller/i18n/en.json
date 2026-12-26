@@ -3891,6 +3891,7 @@
             "hours": "Age: {count} h",
             "minutes": "Age: {count} min"
           },
+          "allEvents": "All {count}",
           "anyHost": "Any",
           "binary": "Not text",
           "column": {
@@ -3922,6 +3923,7 @@
           "empty": "There is nothing more to show about this object",
           "init": "Runs before the others",
           "keys": "Keys",
+          "kindIn": "{kind} in {namespace}",
           "labels": "Labels",
           "leftOut": {
             "events": "Events of this object are kept in the namespace default, and Keel does not read it",

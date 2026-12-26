@@ -50,6 +50,7 @@ export class KubeYamlStore {
     const opened = this.opened();
     return opened !== null && this.text() !== opened.text;
   });
+  readonly unsaved = computed(() => this.dirty() || this.applying());
   readonly checkable = computed(() => this.dirty() && !this.checking() && !this.applying());
 
   constructor() {
@@ -189,7 +190,7 @@ export class KubeYamlStore {
   }
 
   async mayLeave(): Promise<boolean> {
-    if (!this.dirty()) {
+    if (!this.unsaved()) {
       return true;
     }
     const sent = this.applying();

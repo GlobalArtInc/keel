@@ -29,8 +29,8 @@ export const KUBE_VIEWS: readonly KeelView[] = [
   { func: CLUSTER_CREATE, component: KubeClusterConnectComponent },
   { func: CLUSTER_EDIT, component: KubeClusterEditComponent, title: EDIT_TITLE },
   { func: CLUSTER_OVERVIEW, component: KubeClusterComponent, title: CLUSTER_KEYS.title },
-  { func: WORKLOAD_GET, component: KubeWorkloadComponent, title: KEYS.title },
-  { func: OBJECT_GET, component: KubeObjectComponent, title: OBJECT_KEYS.title },
+  { func: WORKLOAD_GET, component: KubeWorkloadComponent, title: KEYS.title, aside: true },
+  { func: OBJECT_GET, component: KubeObjectComponent, title: OBJECT_KEYS.title, aside: true },
   { func: CLUSTER_RIGHTS, component: KubeRightsComponent, title: RIGHTS_KEYS.title },
   {
     func: AUTOSCALING_OVERVIEW,
@@ -38,7 +38,7 @@ export const KUBE_VIEWS: readonly KeelView[] = [
     title: AUTOSCALING_KEYS.title,
   },
   { func: FLUX_OVERVIEW, component: KubeFluxComponent, title: FLUX_KEYS.title },
-  { func: SECRET_GET, component: KubeSecretPageComponent, title: SECRET_KEYS.title },
+  { func: SECRET_GET, component: KubeSecretPageComponent, title: SECRET_KEYS.title, aside: true },
 ];
 
 export function provideKeelKube(): EnvironmentProviders {

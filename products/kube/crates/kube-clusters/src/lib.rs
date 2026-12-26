@@ -36,6 +36,7 @@ mod poll;
 mod probe;
 mod recheck;
 mod rights;
+mod search;
 mod secrets;
 mod served;
 mod service_list;
