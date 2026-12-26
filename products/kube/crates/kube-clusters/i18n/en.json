@@ -222,7 +222,15 @@
         "way": "A service account has only the rights you choose here"
       },
       "hint": {
-        "key": "Only for a new key; leave it empty to keep the stored one"
+        "error": "error",
+        "key": "Only for a new key; leave it empty to keep the stored one",
+        "new": "new",
+        "nodes": "{count} nodes",
+        "nodes_one": "1 node",
+        "problems": "{count} problems",
+        "problems_one": "1 problem",
+        "refused": "refused",
+        "silent": "not answering"
       },
       "key": "Key",
       "key.keep": "Keep the present one",
@@ -306,6 +314,11 @@
       "scopeNamed": "In chosen namespaces"
     },
     "menu": {
+      "all_clusters": "All clusters",
+      "cluster": "Cluster",
+      "connect_cluster": "Connect a cluster",
+      "edit_cluster": "Edit {name}",
+      "overview": "Overview",
       "title": "Kubernetes"
     },
     "overview": {

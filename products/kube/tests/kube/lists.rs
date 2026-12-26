@@ -83,7 +83,11 @@ async fn a_row_of_a_cluster_opens_and_offers_its_actions() {
             .iter()
             .find(|action| action["id"] == json!(id))
             .unwrap_or_else(|| panic!("no action {id}"));
-        assert_eq!(action["params"], json!({ "id": "$id" }), "{id}");
+        let params = match id {
+            "open" => json!({ "cluster": "$id" }),
+            _ => json!({ "id": "$id" }),
+        };
+        assert_eq!(action["params"], params, "{id}");
         assert_eq!(action["default"] == json!(true), id == "open", "{id}");
         [&action["screen"], &action["function"]]
             .into_iter()
@@ -94,7 +98,7 @@ async fn a_row_of_a_cluster_opens_and_offers_its_actions() {
     assert_eq!(
         targets,
         [
-            "kube.cluster.edit",
+            "kube.cluster.overview",
             "kube.cluster.edit",
             "kube.cluster.access",
             "kube.cluster.recheck",
