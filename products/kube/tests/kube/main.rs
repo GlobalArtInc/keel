@@ -1,5 +1,6 @@
 mod components;
 mod connect;
+mod edit;
 mod fake;
 mod lists;
 mod migrations;

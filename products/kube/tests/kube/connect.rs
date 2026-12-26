@@ -13,13 +13,13 @@ use crate::support::{PRODUCTION, STAGING, boot, data, execute, journal, sealed_t
 
 const CREATE: &str = "kube.cluster.create";
 const CHECK: &str = "kube.cluster.check";
-const GET: &str = "kube.cluster.get";
+pub(crate) const GET: &str = "kube.cluster.get";
 const ACCESS: &str = "kube.cluster.access";
 const DELETE: &str = "kube.cluster.delete";
 const EXPORT: &str = "/api/v1/x/keel/export";
-const PAUSE: Duration = Duration::from_millis(100);
-const CLEANUP: &str = "kubectl delete clusterrolebindings.rbac.authorization.k8s.io";
-const CLEANUP_ACCOUNT: &str = "kubectl delete namespace keel-access";
+pub(crate) const PAUSE: Duration = Duration::from_millis(100);
+pub(crate) const CLEANUP: &str = "kubectl delete clusterrolebindings.rbac.authorization.k8s.io";
+pub(crate) const CLEANUP_ACCOUNT: &str = "kubectl delete namespace keel-access";
 
 static SHELL_URL: OnceLock<String> = OnceLock::new();
 
@@ -68,19 +68,19 @@ fn filed(name: &str, file: &str) -> Value {
     })
 }
 
-fn with(mut params: Value, changes: Value) -> Value {
+pub(crate) fn with(mut params: Value, changes: Value) -> Value {
     for (name, value) in changes.as_object().expect("an object") {
         params[name] = value.clone();
     }
     params
 }
 
-fn without(mut params: Value, name: &str) -> Value {
+pub(crate) fn without(mut params: Value, name: &str) -> Value {
     params.as_object_mut().expect("an object").remove(name);
     params
 }
 
-async fn refused(harness: &Harness, function: &str, params: Value) -> (String, String) {
+pub(crate) async fn refused(harness: &Harness, function: &str, params: Value) -> (String, String) {
     let reply = harness.call(Who::Admin, function, params).await;
     let error = reply
         .error()
@@ -95,11 +95,11 @@ async fn refused(harness: &Harness, function: &str, params: Value) -> (String, S
     }
 }
 
-fn at(field: &str, key: &str) -> (String, String) {
+pub(crate) fn at(field: &str, key: &str) -> (String, String) {
     (field.to_owned(), format!("kube.cluster.error.{key}"))
 }
 
-fn rows_of(checked: &Value) -> Vec<Value> {
+pub(crate) fn rows_of(checked: &Value) -> Vec<Value> {
     checked["checks"]
         .as_array()
         .expect("the rows")
@@ -108,7 +108,7 @@ fn rows_of(checked: &Value) -> Vec<Value> {
         .collect()
 }
 
-fn told(answer: &Value) -> Option<(&str, &str)> {
+pub(crate) fn told(answer: &Value) -> Option<(&str, &str)> {
     let lines = |name: &str| answer[name].as_array().expect("the lines");
     match (
         lines("notices").as_slice(),
@@ -123,7 +123,7 @@ fn told(answer: &Value) -> Option<(&str, &str)> {
     }
 }
 
-async fn stored(harness: &Harness) -> Vec<String> {
+pub(crate) async fn stored(harness: &Harness) -> Vec<String> {
     harness
         .database()
         .rows(
@@ -133,7 +133,7 @@ async fn stored(harness: &Harness) -> Vec<String> {
         .await
 }
 
-async fn sealed(harness: &Harness) -> Vec<String> {
+pub(crate) async fn sealed(harness: &Harness) -> Vec<String> {
     harness
         .database()
         .rows("SELECT credential_sealed FROM kube_cluster ORDER BY name")
@@ -230,7 +230,7 @@ async fn a_cluster_is_connected_by_a_pasted_answer_and_its_key_leaves_nowhere() 
 async fn a_kubeconfig_connects_by_the_chosen_context_to_the_address_of_the_file() {
     let fake = Fake::start(well);
     let harness = boot().await;
-    let pair = fake.authority.issue("admin");
+    let pair = fake.authority.issue(&["admin"]);
     let certificate = json!({
         "client-certificate-data": packed(&pair.cert),
         "client-key-data": packed(&pair.key),
@@ -375,9 +375,33 @@ async fn the_address_of_the_panel_is_read_from_its_setting_and_refused() {
         .module(&HOUSE)
         .boot()
         .await;
+    execute(
+        &harness,
+        &format!(
+            "INSERT INTO kube_cluster (id, name, server, authority, credential_sealed, access, state,
+                                       created_at, updated_at)
+             VALUES ('{PRODUCTION}', 'production', 'https://198.51.100.50:6443', '{}', '{}', 'view',
+                     'connected', now(), now())",
+            fake.authority.pem().trim(),
+            sealed_token(&harness, TOKEN)
+        ),
+    )
+    .await;
+    let edited = json!({
+        "id": PRODUCTION,
+        "name": "production",
+        "server": fake.address,
+        "access": "view",
+        "scope": "all",
+        "secrets": false,
+    });
     let params = pasted("office", &fake.address, &fake.authority.pasted());
     let checked = without(params.clone(), "name");
-    for (function, params) in [(CREATE, params), (CHECK, checked)] {
+    for (function, params) in [
+        (CREATE, params),
+        (CHECK, checked),
+        ("kube.cluster.edit", edited),
+    ] {
         assert_eq!(
             refused(&harness, function, params).await,
             at("server", "server_panel")
@@ -501,7 +525,7 @@ async fn the_check_answers_row_by_row_and_a_missing_right_does_not_hinder() {
     harness.finish().await;
 }
 
-async fn connected(fake: &Fake) -> Harness {
+pub(crate) async fn connected(fake: &Fake) -> Harness {
     let harness = seeded().await;
     execute(
         &harness,
@@ -565,6 +589,8 @@ async fn a_changed_access_names_its_scope_and_the_address_moves_only_with_a_key(
             "id": PRODUCTION,
             "name": "production",
             "server": first.address,
+            "authorityUntil": null,
+            "ownAccount": true,
             "access": "work",
             "scope": "named",
             "namespaces": ["shop"],

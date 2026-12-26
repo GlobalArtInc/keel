@@ -33,9 +33,10 @@ impl Authority {
         Self(CertifiedIssuer::self_signed(params, key).expect("an authority"))
     }
 
-    pub(crate) fn issue(&self, name: &str) -> Pair {
+    pub(crate) fn issue(&self, names: &[&str]) -> Pair {
         let key = KeyPair::generate().expect("a key");
-        let certificate = CertificateParams::new(vec![name.to_owned()])
+        let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+        let certificate = CertificateParams::new(names)
             .expect("parameters")
             .signed_by(&key, &self.0)
             .expect("a certificate");
@@ -86,14 +87,21 @@ type Handler = dyn Fn(&Seen) -> Answer + Send + Sync;
 
 pub(crate) struct Fake {
     pub address: String,
-    pub authority: Authority,
+    pub authority: Arc<Authority>,
     seen: Arc<Mutex<Vec<Seen>>>,
 }
 
 impl Fake {
     pub(crate) fn start(handler: impl Fn(&Seen) -> Answer + Send + Sync + 'static) -> Self {
-        let authority = Authority::new();
-        let pair = authority.issue("127.0.0.1");
+        Self::under(&Arc::new(Authority::new()), &["127.0.0.1"], handler)
+    }
+
+    pub(crate) fn under(
+        authority: &Arc<Authority>,
+        names: &[&str],
+        handler: impl Fn(&Seen) -> Answer + Send + Sync + 'static,
+    ) -> Self {
+        let pair = authority.issue(names);
         let provider = Arc::new(default_provider());
         let mut roots = RootCertStore::empty();
         roots.add(authority.0.der().clone()).expect("a root");
@@ -129,7 +137,7 @@ impl Fake {
         });
         Self {
             address,
-            authority,
+            authority: Arc::clone(authority),
             seen,
         }
     }

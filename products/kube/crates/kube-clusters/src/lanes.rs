@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
 use keel::prelude::*;
-use keel::sdk::tokio::sync::Semaphore;
+use keel::sdk::tokio::sync::{Semaphore, oneshot};
 use keel::sdk::tokio::task::JoinSet;
 
 const AT_ONCE: usize = 8;
@@ -24,13 +24,13 @@ impl Default for Lanes {
 }
 
 impl Lanes {
-    pub fn start<F>(&self, cluster: &str, work: F)
+    pub fn start<F>(&self, cluster: &str, work: F) -> bool
     where
         F: Future<Output = ()> + Send + 'static,
     {
         let mut tasks = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(tasks) = tasks.as_mut() else {
-            return;
+            return false;
         };
         while let Some(ended) = tasks.try_join_next() {
             if let Err(error) = ended {
@@ -38,7 +38,7 @@ impl Lanes {
             }
         }
         let Some(lane) = Lane::take(&self.busy, cluster) else {
-            return;
+            return false;
         };
         let slots = Arc::clone(&self.slots);
         tasks.spawn(async move {
@@ -48,6 +48,21 @@ impl Lanes {
             };
             work.await;
         });
+        true
+    }
+
+    pub(crate) fn hand<F>(&self, cluster: &str, work: F) -> Option<oneshot::Receiver<F::Output>>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        let (tell, told) = oneshot::channel();
+        self.start(cluster, async move {
+            if tell.send(work.await).is_err() {
+                tracing::debug!("nobody waits for the outcome of a poll any more");
+            }
+        })
+        .then_some(told)
     }
 
     pub async fn stop(&self) {

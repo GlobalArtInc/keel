@@ -6,7 +6,9 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Quer
 use keel::sdk::system::Texts;
 
 use crate::cluster;
-use crate::connect::{CREATE, DELETE};
+use crate::connect::{ACCESS, CREATE, DELETE};
+use crate::edit::EDIT;
+use crate::recheck::RECHECK;
 
 const READ: &str = "kube.cluster.read";
 const NODES: &str = "kube.cluster.nodes";
@@ -111,6 +113,35 @@ pub(crate) fn list() -> FunctionDef {
                     .icon("plus"),
             )
             .action(
+                Action::new("open", ActionRole::Child)
+                    .screen(EDIT)
+                    .params([("id", "$id")])
+                    .icon("folder-open")
+                    .default()
+                    .row_only(),
+            )
+            .action(
+                Action::new("edit", ActionRole::Edit)
+                    .screen(EDIT)
+                    .params([("id", "$id")])
+                    .icon("pencil")
+                    .row_only(),
+            )
+            .action(
+                Action::new("access", ActionRole::Child)
+                    .screen(ACCESS)
+                    .params([("id", "$id")])
+                    .icon("shield")
+                    .row_only(),
+            )
+            .action(
+                Action::new("recheck", ActionRole::Button)
+                    .function(RECHECK)
+                    .params([("id", "$id")])
+                    .icon("refresh-cw")
+                    .row_only(),
+            )
+            .action(
                 Action::new("disconnect", ActionRole::Button)
                     .function(DELETE)
                     .params([("id", "$id")])
@@ -121,7 +152,7 @@ pub(crate) fn list() -> FunctionDef {
                         ..ConfirmDetails::default()
                     }),
             )
-            .row_actions(["disconnect"])
+            .row_actions(["open", "edit", "access", "recheck", "disconnect"])
             .empty("kube.cluster.empty", Some("connect"))
             .invalidate_on(["kube.cluster.*"]))
         .default_sort("name", SortDir::Asc)

@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, ModelTrait, QueryFilter,
     QuerySelect, Set, SqlErr,
@@ -14,7 +15,7 @@ use keel_kube_client::account;
 use crate::access::{self, Granted};
 use crate::address::{self, Address};
 use crate::cluster;
-use crate::given::{ContextRow, Key, Place, Reach, Read, Rewanted, Wanted};
+use crate::given::{ContextRow, Fields, Key, Place, Reach, Read, Rewanted, Wanted};
 use crate::probe::{self, CheckRow, Found, Proof};
 
 pub(crate) const MANIFEST: &str = "kube.cluster.manifest";
@@ -22,21 +23,21 @@ pub(crate) const CHECK: &str = "kube.cluster.check";
 pub(crate) const CREATE: &str = "kube.cluster.create";
 pub(crate) const ACCESS: &str = "kube.cluster.access";
 pub(crate) const DELETE: &str = "kube.cluster.delete";
-const GET: &str = "kube.cluster.get";
+pub(crate) const GET: &str = "kube.cluster.get";
 const READ: &str = "kube.cluster.read";
-const MANAGE: &str = "kube.cluster.manage";
-const APPLY: &str = "kubectl apply -f keel-access.yaml";
-const CONNECTED: &str = "connected";
-const NAME_MAX: usize = 64;
-const ID_MAX: usize = 64;
-const NOTE_PODS: &str = "kube.cluster.note.pods";
+pub(crate) const MANAGE: &str = "kube.cluster.manage";
+pub(crate) const APPLY: &str = "kubectl apply -f keel-access.yaml";
+pub(crate) const CONNECTED: &str = "connected";
+pub(crate) const NAME_MAX: usize = 64;
+pub(crate) const ID_MAX: usize = 64;
+pub(crate) const NOTE_PODS: &str = "kube.cluster.note.pods";
 const NOTE_RIGHTS: &str = "kube.cluster.note.rights";
 const NOTE_ACCOUNT: &str = "kube.cluster.note.account";
 const ERROR_NAME: &str = "kube.cluster.error.name";
 const ERROR_EXISTS: &str = "kube.cluster.error.exists";
 const ERROR_KEY: &str = "kube.cluster.error.key";
-const ERROR_CHANGED: &str = "kube.cluster.error.changed";
-const ERROR_UNCHECKED: &str = "kube.cluster.error.unchecked";
+pub(crate) const ERROR_CHANGED: &str = "kube.cluster.error.changed";
+pub(crate) const ERROR_UNCHECKED: &str = "kube.cluster.error.unchecked";
 
 #[derive(Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -68,7 +69,7 @@ pub(crate) struct ClusterCheck {
     rename = "ClusterChecked",
     rename_all = "camelCase"
 )]
-struct Checked {
+pub(crate) struct Checked {
     server: Option<String>,
     contexts: Vec<ContextRow>,
     checks: Vec<CheckRow>,
@@ -108,9 +109,9 @@ pub(crate) struct ClusterAccess {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
 #[schemars(crate = "keel::sdk::schemars")]
-struct ClusterPicked {
+pub(crate) struct ClusterPicked {
     #[schemars(length(min = 1, max = ID_MAX))]
-    id: String,
+    pub id: String,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -120,10 +121,12 @@ struct ClusterPicked {
     rename = "ClusterConnection",
     rename_all = "camelCase"
 )]
-struct Connection {
+pub(crate) struct Connection {
     id: String,
     name: String,
     server: String,
+    authority_until: Option<DateTime<Utc>>,
+    own_account: bool,
     access: String,
     scope: Reach,
     namespaces: Vec<String>,
@@ -163,25 +166,31 @@ struct Deleted {
 #[derive(Default, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
 #[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
-struct Cleanup {
+pub(crate) struct Cleanup {
     #[schemars(extend("x-ui" = json!({ "notice": true })))]
     notices: Vec<String>,
     #[schemars(extend("x-ui" = json!({ "notice": true })))]
     cleanup_command: Vec<String>,
 }
 
-#[derive(Clone, Copy)]
-enum Left {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Left {
     Nothing,
     Rights,
     Account,
 }
 
 impl Left {
-    fn after_change(before: &cluster::Model, after: &cluster::Model, granted: &Granted) -> Self {
+    pub(crate) fn after_change(
+        before: &cluster::Model,
+        after: &cluster::Model,
+        granted: &Granted,
+    ) -> Self {
+        let elsewhere = after.credential_sealed != before.credential_sealed
+            && after.authority != before.authority;
         if !before.own_account {
             Self::Nothing
-        } else if !after.own_account || after.authority != before.authority {
+        } else if !after.own_account || elsewhere {
             Self::Account
         } else if Granted::stored(before).is_ok_and(|former| former == *granted) {
             Self::Nothing
@@ -198,7 +207,7 @@ impl Left {
         }
     }
 
-    fn cleanup<P>(self, call: &Call<P>, server: &str) -> Result<Cleanup> {
+    pub(crate) fn cleanup<P>(self, call: &Call<P>, server: &str) -> Result<Cleanup> {
         let (note, command) = match self {
             Self::Nothing => return Ok(Cleanup::default()),
             Self::Rights => (NOTE_RIGHTS, account::cleanup()),
@@ -224,8 +233,12 @@ impl Left {
 }
 
 impl Connection {
-    fn of(row: cluster::Model, granted: &Granted) -> Self {
+    pub(crate) fn of(row: cluster::Model, granted: &Granted) -> Self {
         Self {
+            authority_until: access::authority(&row)
+                .ok()
+                .and_then(|authority| authority.until()),
+            own_account: row.own_account,
             id: row.id,
             name: row.name,
             server: row.server,
@@ -281,33 +294,44 @@ pub(crate) fn check() -> FunctionDef {
         .access(Level::Admin, MANAGE)
         .unowned()
         .handler(|call: Call<ClusterCheck>| async move {
-            if !call.principal().scope.admits_write() {
-                return Err(
-                    KeelError::forbidden("keel.error.token_read_only").param("function", CHECK)
-                );
-            }
+            refuse_reader(&call, CHECK)?;
             let given = call.params();
             let granted = given.wanted.granted()?;
-            let Read { contexts, place } = given.key.read()?;
-            let Some(place) = place else {
-                return Ok(Checked {
-                    server: None,
-                    contexts,
-                    checks: Vec::new(),
-                    found: None,
-                });
-            };
-            let server = place.address.as_str().to_owned();
-            let panel = panel(&call).await?;
-            let (checks, found) =
-                probe::examine(place, panel.as_ref(), &granted, given.key.field()).await?;
-            Ok(Checked {
-                server: Some(server),
-                contexts,
-                checks,
-                found,
-            })
+            examined(&call, given.key.read()?, &granted, given.key.fields()).await
         })
+}
+
+pub(crate) fn refuse_reader<P>(call: &Call<P>, function: &str) -> Result<()> {
+    if call.principal().scope.admits_write() {
+        Ok(())
+    } else {
+        Err(KeelError::forbidden("keel.error.token_read_only").param("function", function))
+    }
+}
+
+pub(crate) async fn examined<P>(
+    call: &Call<P>,
+    Read { contexts, place }: Read,
+    granted: &Granted,
+    fields: Fields,
+) -> Result<Checked> {
+    let Some(place) = place else {
+        return Ok(Checked {
+            server: None,
+            contexts,
+            checks: Vec::new(),
+            found: None,
+        });
+    };
+    let server = place.address.as_str().to_owned();
+    let panel = panel(call).await?;
+    let (checks, found) = probe::examine(place, panel.as_ref(), granted, fields).await?;
+    Ok(Checked {
+        server: Some(server),
+        contexts,
+        checks,
+        found,
+    })
 }
 
 pub(crate) fn create() -> FunctionDef {
@@ -334,7 +358,7 @@ pub(crate) fn create() -> FunctionDef {
             let proof = proven(params.checked.as_ref(), &place)?;
             let sealed = seal(&call, &place)?;
             let tx = call.tx()?;
-            refuse_name(tx, &name).await?;
+            refuse_name(tx, &name, None).await?;
             let now = call.require::<dyn Clock>()?.now();
             let row = cluster::ActiveModel {
                 id: Set(Id::generate().to_string()),
@@ -450,8 +474,8 @@ pub(crate) async fn probe_create(call: Call<Value>) -> Result<Before> {
     let given: ClusterCreate = parsed(&call)?;
     let name = named(&given.name)?;
     given.wanted.granted()?;
-    refuse_name(call.db(), &name).await?;
-    prove(&call, &given.key).await
+    refuse_name(call.db(), &name, None).await?;
+    checked(&call, &given.key).await
 }
 
 pub(crate) async fn probe_access(call: Call<Value>) -> Result<Before> {
@@ -465,17 +489,20 @@ pub(crate) async fn probe_access(call: Call<Value>) -> Result<Before> {
         refuse_move(&given.key, &current)?;
         return Ok(Before::Proceed);
     }
-    prove(&call, &given.key).await
+    checked(&call, &given.key).await
 }
 
-async fn prove(call: &Call<Value>, key: &Key) -> Result<Before> {
-    let place = key.place()?;
-    let panel = panel(call).await?;
-    let proof = probe::prove(place, panel.as_ref(), key.field()).await?;
+async fn checked(call: &Call<Value>, key: &Key) -> Result<Before> {
+    let proof = prove(call, key.place()?, key.fields()).await?;
     Ok(Before::Enrich(json!({ "checked": proof })))
 }
 
-fn parsed<P: DeserializeOwned>(call: &Call<Value>) -> Result<P> {
+pub(crate) async fn prove<P>(call: &Call<P>, place: Place, fields: Fields) -> Result<Proof> {
+    let panel = panel(call).await?;
+    probe::prove(place, panel.as_ref(), fields).await
+}
+
+pub(crate) fn parsed<P: DeserializeOwned>(call: &Call<Value>) -> Result<P> {
     serde_json::from_value(call.params().clone())
         .map_err(|_| KeelError::validation("keel.error.validation"))
 }
@@ -484,7 +511,7 @@ async fn panel<P>(call: &Call<P>) -> Result<Option<Address>> {
     address::panel(call.require::<dyn SettingsSource>()?.as_ref(), call.db()).await
 }
 
-fn proven<'a>(proof: Option<&'a Proof>, place: &Place) -> Result<&'a Proof> {
+pub(crate) fn proven<'a>(proof: Option<&'a Proof>, place: &Place) -> Result<&'a Proof> {
     let proof = proof.ok_or_else(|| KeelError::internal(ERROR_UNCHECKED))?;
     if proof.place == place.print() {
         Ok(proof)
@@ -493,7 +520,7 @@ fn proven<'a>(proof: Option<&'a Proof>, place: &Place) -> Result<&'a Proof> {
     }
 }
 
-fn seal<P>(call: &Call<P>, place: &Place) -> Result<String> {
+pub(crate) fn seal<P>(call: &Call<P>, place: &Place) -> Result<String> {
     access::seal(
         &place.credential,
         call.require::<dyn SecretCipher>()?.as_ref(),
@@ -509,12 +536,12 @@ fn refuse_move(key: &Key, current: &cluster::Model) -> Result<()> {
     }
 }
 
-fn listed(granted: &Granted) -> Option<Value> {
+pub(crate) fn listed(granted: &Granted) -> Option<Value> {
     let names = granted.namespaces();
     (!names.is_empty()).then(|| json!(names))
 }
 
-fn named(name: &str) -> Result<String> {
+pub(crate) fn named(name: &str) -> Result<String> {
     let name = name.trim();
     if name.is_empty() || name.chars().any(char::is_control) {
         return Err(KeelError::validation(ERROR_NAME).field("name"));
@@ -522,18 +549,22 @@ fn named(name: &str) -> Result<String> {
     Ok(name.to_owned())
 }
 
-async fn refuse_name<C: ConnectionTrait>(db: &C, name: &str) -> Result<()> {
+pub(crate) async fn refuse_name<C: ConnectionTrait>(
+    db: &C,
+    name: &str,
+    but: Option<&str>,
+) -> Result<()> {
     let taken = cluster::Entity::find()
         .filter(cluster::Column::Name.eq(name))
         .one(db)
         .await?;
     match taken {
-        Some(_) => Err(exists(name)),
-        None => Ok(()),
+        Some(row) if but != Some(row.id.as_str()) => Err(exists(name)),
+        _ => Ok(()),
     }
 }
 
-fn taken_or(error: DbErr, name: &str) -> KeelError {
+pub(crate) fn taken_or(error: DbErr, name: &str) -> KeelError {
     match error.sql_err() {
         Some(SqlErr::UniqueConstraintViolation(_)) => exists(name),
         _ => error.into(),
@@ -546,7 +577,7 @@ fn exists(name: &str) -> KeelError {
         .param("name", name)
 }
 
-fn missing() -> KeelError {
+pub(crate) fn missing() -> KeelError {
     KeelError::not_found("keel.error.not_found")
 }
 
@@ -557,6 +588,10 @@ fn tell<P>(call: &Call<P>, function: &str, row: &cluster::Model) -> Result<()> {
         "access": row.access,
         "namespaces": row.namespaces,
     });
+    record(call, function, &row.id, params)
+}
+
+pub(crate) fn record<P>(call: &Call<P>, function: &str, id: &str, params: Value) -> Result<()> {
     let sink = match call.require::<dyn AuditSink>() {
         Ok(sink) => sink,
         Err(absent) => {
@@ -576,7 +611,7 @@ fn tell<P>(call: &Call<P>, function: &str, row: &cluster::Model) -> Result<()> {
         mode: call.mode(),
         principal: call.principal().clone(),
         client: call.client().cloned(),
-        subject: Some(row.id.clone()),
+        subject: Some(id.to_owned()),
         params,
         result: None,
         outcome: AuditOutcome::Committed,
@@ -591,16 +626,19 @@ fn tell<P>(call: &Call<P>, function: &str, row: &cluster::Model) -> Result<()> {
 }
 
 fn form(title: &str, submit: &str) -> Form {
-    Form::new(title)
-        .submit(submit)
-        .submit_icon("plug")
-        .field("server")
-        .show_if("way == 'account'")
-        .required_if("way == 'account'")
+    let form = Form::new(title).submit(submit).submit_icon("plug");
+    let (account, file) = ("way == 'account'", "way == 'kubeconfig'");
+    keyed(form, account, account, file)
+}
+
+pub(crate) fn keyed(form: Form, server: &str, account: &str, file: &str) -> Form {
+    form.field("server")
+        .show_if(server)
+        .required_if(server)
         .field("answer")
-        .show_if("way == 'account'")
+        .show_if(account)
         .field("kubeconfig")
-        .show_if("way == 'kubeconfig'")
+        .show_if(file)
         .field("context")
-        .show_if("way == 'kubeconfig'")
+        .show_if(file)
 }
