@@ -13,7 +13,7 @@ import {
   PhxPanelComponent,
 } from '@globalart/phoenix-ui';
 import { PhxCodeEditorComponent } from '@globalart/phoenix-ui/code';
-import { KubeCardComponent } from './card.component';
+import { KubeCardComponent } from '../shared/card.component';
 import { moment } from './format';
 import { KEYS, LOST_ERROR, type WorkloadPage } from './workload';
 import { YAML_CHANGED_ERROR, YAML_KEYS, gitLines, podsText, unseen } from './yaml';

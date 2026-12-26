@@ -70,7 +70,7 @@ import { KEYS, type PodView } from './workload';
       <p class="none">{{ t(keys.noPods) }}</p>
     }
   `,
-  styleUrl: './table.css',
+  styleUrl: '../shared/table.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class KubePodsComponent {

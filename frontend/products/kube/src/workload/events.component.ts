@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { KeelDates, KeelI18n } from '@globalart/keel/client';
+import { KubeEventTableComponent } from '../shared/event-table.component';
 import { eventText, moment } from './format';
 import { KEYS, type EventView } from './workload';
 
@@ -7,24 +8,10 @@ const SHOWN = 4;
 
 @Component({
   selector: 'keel-kube-events',
+  imports: [KubeEventTableComponent],
   template: `
     @if (rows().length) {
-      <table>
-        <thead>
-          <tr>
-            <th scope="col">{{ t(keys.when) }}</th>
-            <th scope="col">{{ t(keys.what) }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          @for (row of rows(); track $index) {
-            <tr>
-              <td class="when">{{ row.when }}</td>
-              <td>{{ row.what }}</td>
-            </tr>
-          }
-        </tbody>
-      </table>
+      <keel-kube-event-table [rows]="rows()" />
       @if (!all() && events().length > shown) {
         <p>
           <button type="button" class="link more" (click)="all.set(true)">
@@ -36,7 +23,7 @@ const SHOWN = 4;
       <p class="none">{{ t(keys.noEvents) }}</p>
     }
   `,
-  styleUrl: './table.css',
+  styleUrl: '../shared/table.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class KubeEventsComponent {

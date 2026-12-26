@@ -230,6 +230,98 @@
     "menu": {
       "title": "Kubernetes"
     },
+    "overview": {
+      "cluster": {
+        "certificate": "Сертификат кластера",
+        "managed": "Кто управляет",
+        "managedBy": "{manager}, нагрузок: {count} из {total}",
+        "nodes": "Узлы",
+        "pods": "Поды",
+        "podsOf": "{running} из {capacity}, вместе с системными",
+        "podsRunning": "{running}, вместе с системными",
+        "ready": "Готовы {ready} из {total}",
+        "title": "В кластере",
+        "unmanaged": "Ни Flux, ни Argo CD",
+        "validUntil": "Действует до {date}",
+        "workloads": "Нагрузки"
+      },
+      "edit": "Изменить",
+      "events": {
+        "title": "Последние события"
+      },
+      "load": {
+        "absent": "В кластере нет metrics-server, поэтому показать загрузку нечем",
+        "cpu": "CPU",
+        "day": "Сегодня",
+        "empty": "Замеров пока нет",
+        "gaps": "За часть этого времени замеров нет",
+        "hour": "Час",
+        "legend": "Линии графика",
+        "memory": "Память",
+        "month": "30 дней",
+        "now": "{name}, {value}",
+        "period": "Период",
+        "since": "Замеры с {from}",
+        "summary": "{name}: сейчас {value}, от {min} до {max}",
+        "title": "Загрузка",
+        "week": "Неделя"
+      },
+      "may": {
+        "access": "Доступ",
+        "account": "Учётная запись keel в пространстве имён keel-access.",
+        "all": "Менять всё",
+        "allIn": "Менять всё в {namespaces}",
+        "allowed": "Разрешено",
+        "change": "Менять нагрузки",
+        "changeAccess": "Изменить права",
+        "changeElsewhere": "Менять нагрузки в остальных местах",
+        "changeIn": "Менять нагрузки в {namespaces}",
+        "foreign": "Учётная запись взята из файла kubeconfig.",
+        "no": "Нет",
+        "secrets": "Видеть значения Secrets",
+        "secretsIn": "Видеть значения Secrets в {namespaces}",
+        "see": "Видеть всё, кроме Secrets",
+        "seeElsewhere": "Видеть нагрузки в остальных местах",
+        "seeIn": "Видеть нагрузки в {namespaces}",
+        "title": "Что может Keel",
+        "unread": "Права прочитать не удалось",
+        "warning": "Право менять нагрузки открывает и путь к Secrets тех же пространств имён.",
+        "yes": "Да"
+      },
+      "more": "Другие действия",
+      "neverSeen": "{reason}. Кластер ещё ни разу не отвечал",
+      "nodes": {
+        "control": "Управляющий",
+        "cpu": "CPU",
+        "memory": "Память",
+        "noMetrics": "Нет долей CPU и памяти: в кластере нет metrics-server",
+        "node": "Узел",
+        "none": "Узлов нет",
+        "notReady": "Не готов",
+        "open": "Открыть узлы",
+        "pods": "Поды",
+        "role": "Роль",
+        "shown": "Показано: {shown} из {total}",
+        "title": "Узлы",
+        "worker": "Рабочий"
+      },
+      "notAnswering": "Не отвечает",
+      "part": {
+        "denied": "У учётной записи Keel нет права это читать",
+        "deniedShort": "Нет права видеть",
+        "silent": "Кластер не отвечает, данных нет",
+        "unread": "Сейчас не удалось прочитать"
+      },
+      "problems": {
+        "none": "Проблем нет",
+        "noneSeen": "В последних данных проблем нет",
+        "title": "Проблемы"
+      },
+      "problemsCount": "Проблем: {count}",
+      "problemsOne": "Проблем: 1",
+      "recheck": "Проверить снова",
+      "title": "Обзор"
+    },
     "workload": {
       "action": {
         "restart": "Перезапустить",

@@ -1,5 +1,7 @@
 import type { EnvironmentProviders } from '@angular/core';
 import { provideKeelViews, type KeelView } from '@globalart/keel/renderer';
+import { CLUSTER_OVERVIEW, KEYS as CLUSTER_KEYS } from './cluster/cluster';
+import { KubeClusterComponent } from './cluster/cluster.component';
 import { KubeClusterConnectComponent } from './cluster-connect/connect.component';
 import { CLUSTER_CREATE } from './cluster-connect/connect';
 import { KEYS, WORKLOAD_GET } from './workload/workload';
@@ -13,6 +15,7 @@ export const KUBE_ICON = 'cloud';
 
 export const KUBE_VIEWS: readonly KeelView[] = [
   { func: CLUSTER_CREATE, component: KubeClusterConnectComponent },
+  { func: CLUSTER_OVERVIEW, component: KubeClusterComponent, title: CLUSTER_KEYS.title },
   { func: WORKLOAD_GET, component: KubeWorkloadComponent, title: KEYS.title },
 ];
 
