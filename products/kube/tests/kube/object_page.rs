@@ -613,9 +613,15 @@ async fn an_action_that_is_closed_says_why() {
 
 #[tokio::test]
 async fn a_terminal_is_offered_only_for_a_pod_and_only_where_the_owner_allowed_it() {
-    let fake = Fake::start(shop);
+    let fake = Fake::start(|seen| match seen.path.as_str() {
+        "/api/v1/namespaces/keel-access/pods/reader" if !seen.query.contains("includeObject") => {
+            Answer::Json(200, pod("reader", json!({ "namespace": "keel-access" })))
+        }
+        _ => shop(seen),
+    });
     let harness = seeded().await;
     let pod = "pod/shop/checkout-1";
+    let own = json!("kube.object.refusal.terminal_own.text");
     let kind = json!("kube.object.action.kind");
     let off = json!("kube.object.refusal.terminal_off.text");
     let outside = json!("kube.object.refusal.outside.text");
@@ -625,6 +631,7 @@ async fn a_terminal_is_offered_only_for_a_pod_and_only_where_the_owner_allowed_i
         (true, "view", "[\"shop\"]", pod, &Value::Null),
         (true, "work", "[\"blog\"]", pod, &outside),
         (true, "full", "null", "config_map/shop/settings", &kind),
+        (true, "full", "null", "pod/keel-access/reader", &own),
     ] {
         attach(&harness, &fake, access, namespaces).await;
         let switch = format!("UPDATE kube_cluster SET terminal = {is_on}");

@@ -320,7 +320,7 @@
         "namespaces": "With \"Only look\" Keel sees only these namespaces. With the other levels it changes things only in them but reads the whole cluster, Config Maps included. Empty means the whole cluster",
         "secrets": "Off: Keel sees nothing of them, and Helm releases stay hidden",
         "server": "The panel must be able to reach it",
-        "terminal": "Opens a shell inside a container. Whoever may use it can read the Secrets, the variables and the token of the account that the pod sees, even when reading Secrets is off and the level is \"Only look\". Choose the namespaces where it is needed rather than the whole cluster",
+        "terminal": "Runs commands inside pods: they read the Secrets, the variables and the token of the pod, change its data and act in the cluster with the rights of the pod itself, even when Secrets are not shown and the level is \"Only look\". A privileged pod gives access to the node itself. Choose only the namespaces where the terminal is needed",
         "way": "A service account has only the rights you choose here"
       },
       "hint": {
@@ -1206,6 +1206,9 @@
           "text": "The account from the kubeconfig file has no right to {verb} {resource} in the API group {group}. Grant it in the cluster and try again",
           "title": "Keel may not look here"
         },
+        "kind": {
+          "title": "Not for objects of this kind"
+        },
         "left_out": {
           "text": "Keel is set not to read this namespace. The settings of the cluster say what it reads",
           "title": "Keel does not read this namespace"
@@ -1232,6 +1235,10 @@
         },
         "terminal_off": {
           "text": "Opening a terminal in pods is not allowed for this cluster. Allow it in the settings of the cluster",
+          "title": "The terminal is closed"
+        },
+        "terminal_own": {
+          "text": "This pod lies in the namespace of Keel itself, and a terminal is not opened there for anyone",
           "title": "The terminal is closed"
         }
       },

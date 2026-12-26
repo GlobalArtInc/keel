@@ -162,12 +162,19 @@ without it does not. An `Everything` account could open one at any time, so ther
 refuses (`terminal_off`), and so it does outside the chosen namespaces (`outside`) and in those
 chosen not to be read (`left_out`).
 
-A shell sees what the pod sees: its Secrets, its variables and the token of its service account,
-even when the switch of Secrets is off and the level is `view`. In the whole cluster, with
-`kube-system` in it, the terminal is therefore close to `full`; the form says what a shell reads and
-advises to choose the namespaces that need it. A change of the switch, either way, changes the
-manifest of a `view` or `work` account, and an edit answers with the new one. Until it is applied,
-an account whose switch was turned off keeps the right in the cluster, and only Keel refuses.
+In `keel-access` no terminal is opened at any level and with any switches (`terminal_own`): a pod
+there can mount the Secret with the key of Keel, which does not expire. Only Keel keeps this closed.
+The rules of Kubernetes add rights and cannot except a namespace, so an account given the terminal
+in the whole cluster has the right there too.
+
+A shell runs commands as the pod: it reads its Secrets, its variables and the token of its service
+account, changes its data and acts in the cluster with the rights of that account, even when the
+switch of Secrets is off and the level is `view`; in a privileged pod it reaches the node itself. In
+the whole cluster, with `kube-system` in it, the terminal is therefore close to `full`; the form
+says what such commands can do and advises to choose the namespaces that need it. A change of the
+switch, either way, changes the manifest of a `view` or `work` account, and an edit answers with the
+new one. Until it is applied, an account whose switch was turned off keeps the right in the cluster,
+and only Keel refuses.
 
 **Whoever can change workloads can also reach the Secrets of the same namespaces through a pod.**
 A pod can also run under any service account of its namespace and, where the namespace has no Pod
@@ -191,11 +198,14 @@ is never wider than the rights: with `view` in chosen namespaces a name of `only
 refused when it is saved. When the rights are narrowed later, only what both allow is read, and when
 nothing is left the lists say so (`nothing_read`).
 
-**Another level.** Kubernetes does not let the role of an existing binding change, and a new manifest
-does not remove what the earlier one gave. At every change of the level, up or down, the screen first
-gives the command that removes the roles and bindings of Keel by their label and then the new
-manifest. The account and its token stay. A newer manifest of the same level needs no removal: the
-names of the roles are the same, and applying it over the earlier one gives the new rights.
+**Another level.** Kubernetes does not let the role of an existing binding change, and a new
+manifest does not remove what the earlier one gave. At every change of the level, up or down, the
+screen first gives the command that removes the roles and bindings of Keel by their label and then
+the new manifest. The account and its token stay. A newer manifest of the same level needs no
+removal: the names of the roles are the same, and applying it over the earlier one gives the new
+rights. When the scope is narrowed, the earlier binding keeps the former scope until the removal
+command is run, and since it binds the role of the same name, what the switches of Secrets and of
+the terminal give reaches that far as well.
 
 **The rights of a connected cluster.** `kube.cluster.rights` gives the name of a cluster that is
 already connected, the manifest of today for it, with the stored level, namespaces and switches, and
@@ -454,19 +464,21 @@ and one that hangs takes only its share of the time. A kind without a namespace 
 the Namespace filter names one.
 
 One gate, `object_place.rs`, stands before every list and object of a cluster. It reads the stored
-rights on every call, asks the cluster nothing and refuses for ten reasons, each with its own words:
-`outdated` (the account of Keel lacks a newer right), `foreign` (the same with an account from a
-kubeconfig, naming the verb, the resource and the group), `outside` (beyond the chosen namespaces),
-`left_out` (a namespace that was chosen not to be read), `nothing_read` (none is left to read),
-`secrets_off`, `terminal_off` (the switches of section 3), `closed` (the cluster calls a kind of its
-own `Secret`), `absent` (the cluster does not serve the kind) and `silent` (no answer, with the
-reason). A function that has no page to show the refusal on, such as the log or the YAML, answers it
-as an error: `outside`, `left_out`, `nothing_read` and `closed` are `forbidden`, a right the account
-lacks and silence are `unavailable`. The address of an object is `<cluster>/<kind>/<namespace or
-nothing>/<name>`, at most 512 bytes, where the kind is an id of the catalog or `<plural>.<group>` of
-a custom resource; groups of the catalog and of Kubernetes are refused there, and Secrets have no
-address in `kube.object.*`. A row carries the address as `object`, and as `id` the address with the
-`uid` of the object, which is what a deletion takes.
+rights on every call, asks the cluster nothing and refuses for twelve reasons, each with its own
+words: `outdated` (the account of Keel lacks a newer right), `foreign` (the same with an account
+from a kubeconfig, naming the verb, the resource and the group), `outside` (beyond the chosen
+namespaces), `left_out` (a namespace that was chosen not to be read), `nothing_read` (none is left
+to read), `secrets_off`, `terminal_off` (the switches of section 3), `terminal_own` (a terminal in
+the namespace of Keel itself), `kind` (a terminal in something that is not a pod), `closed` (the
+cluster calls a kind of its own `Secret`), `absent` (the cluster does not serve the kind) and
+`silent` (no answer, with the reason). A function that has no page to show the refusal on, such as
+the log or the YAML, answers it as an error: `outside`, `left_out`, `nothing_read`, `terminal_off`,
+`terminal_own` and `closed` are `forbidden`, `kind` is `validation`, and `secrets_off`, a right the
+account lacks and silence are `unavailable`. The address of an object is
+`<cluster>/<kind>/<namespace or nothing>/<name>`, at most 512 bytes, where the kind is an id of the
+catalog or `<plural>.<group>` of a custom resource; groups of the catalog and of Kubernetes are
+refused there, and Secrets have no address in `kube.object.*`. A row carries the address as
+`object`, and as `id` the address with the `uid` of the object, which is what a deletion takes.
 
 The state of a pod is one of ten words (`PodStatus` in `status.rs`), made from the columns Status
 and Ready of the cluster's table. A reason outside them is `failed` and is shown as the cluster

@@ -29,7 +29,7 @@ use crate::object_facts::{
 };
 use crate::object_list::READ;
 use crate::object_place::{
-    AddressKind, ERROR_ADDRESS, Gate, ObjectAddress, ObjectRow, Refusal, placed,
+    AddressKind, ERROR_ADDRESS, Gate, ObjectAddress, ObjectRow, REASON_KIND, Refusal, placed,
 };
 use crate::object_yaml::{self, EDIT, EDITED};
 use crate::pod_list::printed;
@@ -41,11 +41,11 @@ use crate::{cluster, probe, workload};
 
 pub(crate) const GET: &str = "kube.object.get";
 pub(crate) const ID_MAX: usize = 512;
-const REASON_KIND: &str = "kube.object.action.kind";
 const REASON_READ_ONLY: &str = "kube.object.action.read_only";
 const REASON_RIGHT: &str = "kube.object.action.right";
 const REASON_SOURCE: &str = "kube.object.action.source";
 const REASON_TERMINAL_OFF: &str = "kube.object.refusal.terminal_off.text";
+const REASON_TERMINAL_OWN: &str = "kube.object.refusal.terminal_own.text";
 const REASON_OUTSIDE: &str = "kube.object.refusal.outside.text";
 const REASON_LEFT_OUT: &str = "kube.object.refusal.left_out.text";
 pub(crate) const REASON_UNREAD: &str = "kube.object.action.unread";
@@ -455,7 +455,9 @@ impl Offer {
 
 fn terminal_reason(refusal: &Refusal) -> &'static str {
     match refusal {
+        Refusal::Kind => REASON_KIND,
         Refusal::TerminalOff => REASON_TERMINAL_OFF,
+        Refusal::TerminalOwn => REASON_TERMINAL_OWN,
         Refusal::Outside => REASON_OUTSIDE,
         Refusal::LeftOut => REASON_LEFT_OUT,
         _ => REASON_UNREAD,
@@ -494,13 +496,11 @@ impl Actions {
             } else {
                 Some(REASON_KIND)
             }),
-            terminal: Offer::unless(if kind == POD {
+            terminal: Offer::unless(
                 gate.terminal(address)
                     .err()
-                    .map(|refusal| terminal_reason(&refusal))
-            } else {
-                Some(REASON_KIND)
-            }),
+                    .map(|refusal| terminal_reason(&refusal)),
+            ),
         }
     }
 }
