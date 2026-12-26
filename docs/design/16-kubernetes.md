@@ -195,7 +195,8 @@ description of the whole API, and the binary is limited in size.
   not known (`Discovery::Unknown`), which is not the same as having none: a manifest made then would
   take rights away. A group the cluster itself marks as stale is named in `silent`, and what is
   missing from it is not taken for gone. An empty list, or more than 1000 groups, 2000 versions or
-  10 000 resources, is an error and not a shorter list.
+  10 000 resources, is an error and not a shorter list. The built-in kinds without a group, such as
+  Pods, are not in `/apis` but in the same kind of answer from `/api`; `whole_discovery` reads both.
 - Errors are unreachable, timeout, certificate, unauthorized, forbidden (what and where), not found,
   conflict (with the other field managers), invalid (with fields), too large and broken. Cluster
   text is cut to 500 characters.
@@ -477,7 +478,7 @@ All clusters are in one list, and one that does not answer does not hinder the o
 
 | Table | Columns that matter |
 |-------|---------------------|
-| `kube_cluster` | unique `name`, `server` (`https://…`), `authority` (PEM), `credential_sealed` (never returned), `access` (`view`, `work`, `full`), `namespaces` (null: all), `state`, `error`, `version`, `nodes`, `nodes_ready`, CPU and memory totals and use, `problems`, `seen_at` |
+| `kube_cluster` | unique `name`, `server` (`https://…`), `authority` (PEM), `credential_sealed` (never returned), `access` (`view`, `work`, `full`), `namespaces` (null: all), `state`, `error`, `version`, `nodes`, `nodes_ready`, CPU and memory totals and use, `problems`, `kinds` (ids of the catalog the cluster serves, null: not known), `seen_at` |
 | `kube_cluster_load` | `cluster_id`, `at` (the start of five minutes; unique together), `cpu`, `memory` (0 to 1, null: not known), `cpu_samples`, `memory_samples` |
 | `kube_workload` | `cluster_id`, `namespace`, `kind`, `name` (unique together), `uid`, `ready`, `wanted`, `status`, `image`, `images`, `manager` (`flux`, `argo`), `manager_name`, `image_updater`, `system` (namespaces such as `kube-*`), `changed_at`, `seen_at` |
 | `kube_release` | `cluster_id`, `namespace`, `name` (unique together), `chart`, `chart_version`, `app_version`, `revision`, `status`, `changed_at`, `seen_at` |
@@ -528,6 +529,17 @@ Helm.
 | Helm | Releases |
 | Flux | Kustomizations, Helm Releases, Sources, Image Automation, Notifications |
 | Access | Service Accounts, Roles, Cluster Roles, Role Bindings, Cluster Role Bindings |
+
+What a cluster does not serve is not in its menu either: an entry is left out when the cluster has
+none of its kinds, and a branch when all its entries are. The poll asks which kinds of the catalog
+the cluster serves at its first turn after the cluster is connected or its connection or rights
+change, and then every ten minutes, within 10 seconds of its own, so a slow answer does not fail the
+poll. The answer is stored in `kinds` with the rest of the poll under the same check that the
+connection is still the one that was asked, and a new set is announced as `kube.cluster.polled`. As
+long as the kinds are not known, nothing is left out: before the first answer, and after a new
+address or key, which clears `kinds`. An error, a cluster that does not name its kinds in one answer
+and an answer without Pods change nothing that is stored, and a kind of a group the cluster marks as
+stale counts as served.
 
 | List | Columns, in order |
 |------|-------------------|
