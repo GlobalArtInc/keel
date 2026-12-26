@@ -235,24 +235,15 @@ async fn a_terminal_that_cannot_open_says_why() {
         let told = ask(&http, rest, container).await;
         assert_eq!(told["error"]["key"], json!(key), "{rest}: {told}");
     }
-    for (rest, container, path, key) in [
-        (
-            "deployment/shop/web",
-            "app",
-            "id",
-            "kube.object.action.kind",
-        ),
-        (
-            "pod/shop/web",
-            "other",
-            "container",
-            "kube.workload.error.container",
-        ),
+    for (rest, container, key) in [
+        ("deployment/shop/web", "app", "kube.object.action.kind"),
+        ("pod/shop/web", "other", "kube.workload.error.container"),
     ] {
         let told = ask(&http, rest, container).await;
-        let field = &told["error"]["fields"][0];
-        assert_eq!(field["path"], json!(path), "{rest}: {told}");
-        assert_eq!(field["key"], json!(key), "{rest}: {told}");
+        let error = &told["error"];
+        assert_eq!(error["key"], json!(key), "{rest}: {told}");
+        assert_eq!(error["code"], json!("validation"), "{rest}: {told}");
+        assert_eq!(error["fields"][0], Value::Null, "{rest}: {told}");
     }
     let id = address("pod/shop/web");
     for (params, path) in [

@@ -84,7 +84,7 @@ async fn shell(call: &Call<PodTerminal>) -> Result<ByteStream> {
     let gate = Gate::object(call.db(), &address, None).await??;
     let namespace = match (&address.kind, &address.namespace) {
         (AddressKind::Known(entry), Some(namespace)) if entry.id == POD => namespace,
-        _ => return Err(KeelError::validation(ERROR_KIND).field("id")),
+        _ => return Err(KeelError::validation(ERROR_KIND)),
     };
     gate.terminal(&address)?;
     let pod = Name::parse(address.name.as_str()).map_err(|_| gone())?;
@@ -107,7 +107,7 @@ async fn shell(call: &Call<PodTerminal>) -> Result<ByteStream> {
         .filter_map(|own| object_facts::text(own, "/name"))
         .find(|name| *name == params.container)
         .and_then(|name| Name::parse(name).ok())
-        .ok_or_else(|| KeelError::validation(ERROR_CONTAINER).field(CONTAINER))?;
+        .ok_or_else(|| KeelError::validation(ERROR_CONTAINER))?;
     let state = client
         .pod(&live)
         .map_err(|error| unopened(&voice, &probe::reason(&error)))?;
