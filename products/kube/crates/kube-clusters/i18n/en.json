@@ -1202,6 +1202,7 @@
         "anyHost": "Any",
         "binary": "Not text",
         "column": {
+          "age": "Age",
           "changed": "Changed",
           "condition": "Condition",
           "host": "Host name",
