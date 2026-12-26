@@ -159,8 +159,8 @@ async fn nothing_is_asked_of_the_cluster_until_secrets_are_allowed() {
         words(&harness, &key, &json!({}))
     });
     let listed = list(&harness, LIST, json!({})).await;
-    let shown = ["title", "text"].map(|part| &listed["notice"][part]);
-    assert_eq!((rows(&listed).len(), json!(shown)), (0, json!(told)));
+    let notice = ["title", "text"].map(|part| &listed["notice"][part]);
+    assert_eq!((rows(&listed).len(), json!(notice)), (0, json!(told)));
     assert_eq!(
         listed["notice"]["open"]["screen"],
         json!("kube.cluster.edit")

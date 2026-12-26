@@ -181,7 +181,14 @@
     "columns": [
       {
         "key": "name",
-        "type": "text",
+        "type": "link",
+        "to": {
+          "screen": "kube.object.get",
+          "params": {
+            "id": "$object",
+            "cluster": "$screen.params.cluster"
+          }
+        },
         "sortable": true,
         "primary": true
       },
@@ -191,7 +198,8 @@
         "sortable": true,
         "filter": {
           "remote": "kube.namespace.options"
-        }
+        },
+        "pinned": "kube.object.anywhere"
       },
       {
         "key": "kind",
@@ -207,8 +215,22 @@
       },
       {
         "key": "ready",
-        "type": "boolean",
-        "sortable": true
+        "type": "status",
+        "sortable": true,
+        "map": {
+          "not_ready": "danger",
+          "paused": "neutral",
+          "ready": "success",
+          "unknown": "neutral"
+        },
+        "filter": {
+          "options": [
+            "ready",
+            "not_ready",
+            "unknown",
+            "paused"
+          ]
+        }
       },
       {
         "key": "message",
