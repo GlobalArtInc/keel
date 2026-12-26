@@ -1,5 +1,5 @@
 import { inject, signal, type Signal } from '@angular/core';
-import type { ListQuery, Notice, Page } from '@globalart/keel/meta';
+import type { ListQuery, Notice, Page, PageColumns } from '@globalart/keel/meta';
 import type { PhxDataTableFetch, PhxDataTableQuery } from '@globalart/phoenix-ui';
 import { map, tap } from 'rxjs';
 import { KeelCallError, KeelClient } from './client';
@@ -15,6 +15,7 @@ export interface KeelListSignals {
   footer: Signal<string | null>;
   total: Signal<number | null>;
   notice: Signal<Notice | null>;
+  columns: Signal<PageColumns | null>;
 }
 
 export type KeelListFetch<Row> = PhxDataTableFetch<Row> & KeelListSignals;
@@ -36,6 +37,10 @@ export function toListQuery(query: PhxDataTableQuery, scope?: Scope): ListQuery 
   return body;
 }
 
+function sameColumns(left: PageColumns | null, right: PageColumns | null): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
 export function listFetch<Row>(
   func: string,
   scope?: Scope,
@@ -47,6 +52,8 @@ export function listFetch<Row>(
   const footer = signal<string | null>(null);
   const total = signal<number | null>(null);
   const notice = signal<Notice | null>(null);
+  const columns = signal<PageColumns | null>(null, { equal: sameColumns });
+  let columnsQuery: string | null = null;
   const fetch: PhxDataTableFetch<Row> = (query) =>
     client.call<Page<Row>>(func, toListQuery(query, scope)).pipe(
       map((envelope) => {
@@ -59,6 +66,12 @@ export function listFetch<Row>(
         footer.set(envelope.data.footer ?? null);
         total.set(envelope.data.total);
         notice.set(envelope.data.notice ?? null);
+        const asked = JSON.stringify([query.search, query.sort, query.filters]);
+        if (query.page === 1 || asked !== columnsQuery) {
+          columnsQuery = asked;
+          const brought = envelope.data.columns ?? null;
+          columns.set(brought !== null && brought.items.length > 0 ? brought : null);
+        }
         return { data: envelope.data.data, total: envelope.data.total };
       }),
       tap({ error: () => notice.set(null) }),
@@ -70,5 +83,6 @@ export function listFetch<Row>(
     footer: footer.asReadonly(),
     total: total.asReadonly(),
     notice: notice.asReadonly(),
+    columns: columns.asReadonly(),
   });
 }

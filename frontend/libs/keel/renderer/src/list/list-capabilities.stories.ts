@@ -35,6 +35,10 @@ const MESSAGES: Messages = {
       column: { name: 'Method', state: 'State', linked: 'Linked', lastSignIn: 'Last sign-in' },
       action: { enable: 'Turn on' },
     },
+    custom: {
+      list: { title: 'Certificates' },
+      column: { name: 'Name', namespace: 'Namespace', createdAt: 'Age' },
+    },
     program: {
       list: { title: 'Components' },
       column: { name: 'Component', state: 'State', covers: 'Covers' },
@@ -273,6 +277,57 @@ function withStoryList(answer: unknown, descriptor: Descriptor = DESCRIPTOR): Ke
       },
     };
   };
+}
+
+const CUSTOM_FUNC = 'story.custom.list';
+
+const CUSTOM: Descriptor = {
+  ...DESCRIPTOR,
+  name: CUSTOM_FUNC,
+  ui: {
+    title: 'story.custom.list.title',
+    columns: [
+      { key: 'name', type: 'text', primary: true },
+      { key: 'namespace', type: 'text' },
+      { key: 'createdAt', type: 'datetime', relative: true },
+    ],
+  },
+};
+
+function certificate(id: string, name: string, ready: boolean, issuer: string) {
+  return {
+    id,
+    name,
+    namespace: 'shop',
+    createdAt: '2026-12-01T10:00:00Z',
+    c0: ready,
+    c1: issuer,
+    c2: 3,
+  };
+}
+
+const CERTIFICATE_ROWS = [
+  certificate('c1', 'checkout-tls', true, 'letsencrypt-production'),
+  certificate('c2', 'docs-tls', false, ''),
+];
+
+function broughtColumns(): KeelDecorator {
+  return withStoryList(
+    okEnvelope({
+      data: CERTIFICATE_ROWS,
+      total: CERTIFICATE_ROWS.length,
+      totals: null,
+      columns: {
+        before: 'createdAt',
+        items: [
+          { key: 'c0', label: 'Ready', type: 'boolean', hidden: false },
+          { key: 'c1', label: 'Issuer', type: 'text', hidden: false },
+          { key: 'c2', label: 'Renewals', type: 'number', hidden: true },
+        ],
+      },
+    }),
+    CUSTOM,
+  );
 }
 
 const meta: Meta<ListArgs> = {
@@ -524,4 +579,41 @@ export const ReadByScrollingOnAPhone: Story = {
   },
   decorators: [scrolledRows()],
   play: async ({ canvasElement }) => readByScrolling(canvasElement),
+};
+
+export const ColumnsBroughtByThePage: Story = {
+  name: 'Columns brought by the page at 1440',
+  args: { func: CUSTOM_FUNC },
+  globals: { viewport: { value: 'desktop' } },
+  parameters: {
+    viewport: {
+      options: { desktop: { name: 'Desktop', styles: { width: '1440px', height: '900px' } } },
+    },
+  },
+  decorators: [broughtColumns()],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByText('letsencrypt-production')).toBeInTheDocument();
+    const headers = [
+      ...canvasElement.querySelectorAll<HTMLElement>('[role="columnheader"][data-column]'),
+    ].map((header) => header.dataset['column']);
+    await expect(headers).toEqual(['name', 'namespace', 'c0', 'c1', 'createdAt']);
+  },
+};
+
+export const ColumnsBroughtByThePageOnAPhone: Story = {
+  name: 'Columns brought by the page at 390',
+  args: { func: CUSTOM_FUNC },
+  globals: { viewport: { value: 'phone' } },
+  parameters: {
+    viewport: {
+      options: { phone: { name: 'Phone', styles: { width: '390px', height: '844px' } } },
+    },
+  },
+  decorators: [broughtColumns()],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByText('checkout-tls')).toBeInTheDocument();
+    await expect(canvas.queryByText('Renewals')).toBeNull();
+  },
 };

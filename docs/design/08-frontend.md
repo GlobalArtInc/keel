@@ -463,7 +463,8 @@ table shows its failure.
 
 The table renders as one sheet (`appearance="sheet"`) with the column menu: a column the
 user hides is written to the preference of the function, the primary column and the last visible
-column cannot be hidden, and the export still carries every column.
+column cannot be hidden, and the export still carries every column. It names the columns of the
+descriptor alone, the only ones the server knows: a column a page brings is never exported.
 
 A column with `icon_from` draws before its value the icon whose name the row holds in that field,
 and a column with `empty_text` shows the word of that key, muted, where a row has no value.
@@ -621,6 +622,20 @@ the page has no row, the notes go under the title of the empty state instead, on
 wraps on a narrow screen; it is drawn without totals too and not on an empty list. The `stat`
 widget of the home screen prints the `note` of a `StatValue` under its number when it is not
 empty.
+
+A page may bring columns of its own, for a list whose columns only the answer knows:
+`columns: { before, items: [{ key, label, type, hidden }] }`, with the values of a row under
+`key` (`c0` to `c31`) and `type` one of `text`, `number` and `boolean`. They stand before the
+column of the descriptor that `before` names, or at the end when there is none. A `label` is drawn
+as the text it is, never looked up in the dictionaries, and does not widen its column past 240 px.
+A value is drawn as in any column of its type, and these columns have no sorting and no filter.
+`hidden` switches a column off and leaves it in the column menu. What the user does to them with
+the menu or a drag lives no longer than the set itself, a resized width no longer than the open
+table, and none of it is written to the preference, since under the same key another view has
+another column; the preference keeps the choice about the columns of the descriptor alone. `listFetch` takes the set from the first page of
+a query (search, sort, filters and scope) and keeps it over its further pages, and it changes
+together with the rows, so columns of one query never stand over rows of another. The compact list
+of the home screen draws none of them.
 
 A root list whose workspace tab can be left (not the tab of a menu section, not pinned) shows the back
 arrow (`leading="back"` of `phx-page-header`) before its title, and the arrow leaves the tab the way

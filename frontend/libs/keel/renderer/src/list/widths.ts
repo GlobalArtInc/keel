@@ -4,6 +4,7 @@ import type { Row } from '../action/runner';
 import {
   EDIT_ALLOWANCE,
   FILTER_ALLOWANCE,
+  PAGE_LABEL_MAX_WIDTH,
   SORT_ALLOWANCE,
   STATUS_MARK_WIDTH,
   chipsWidthOf,
@@ -90,6 +91,7 @@ export function grownTexts(held: CellTexts, seen: CellTexts): CellTexts {
 export function sizedColumns(
   columns: readonly PhxColumn<Row>[],
   texts: CellTexts,
+  fromPage: ReadonlySet<string> = new Set(),
 ): PhxColumn<Row>[] {
   return columns.map((column) => {
     const text = texts[column.key];
@@ -100,8 +102,9 @@ export function sizedColumns(
     const share = long
       ? Math.min(LONG_TEXT_MAX_SHARE, Math.ceil(text.length / SHORT_TEXT_LENGTH))
       : 1;
+    const header = headerWidthOf(column);
     const width = Math.max(
-      headerWidthOf(column),
+      fromPage.has(column.key) ? Math.min(header, PAGE_LABEL_MAX_WIDTH) : header,
       long ? LONG_TEXT_MIN_WIDTH : text.length * GLYPH_WIDTH + CELL_FIELDS + text.beside,
     );
     return { ...column, width: `minmax(${width}px, ${share}fr)`, minWidth: width };
