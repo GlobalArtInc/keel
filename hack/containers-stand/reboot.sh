@@ -12,11 +12,12 @@ ships; run.sh puts them there.
 
 before: with podman on an empty server and with docker beside Docker of Debian,
 keel containers setup prepares the server, its second run changes nothing, and
-the test binary makes five containers: a wanted one with a port on the site address
-and one on 127.0.0.1, one a person stopped, one that falls at once, one that ends and
-one that asks the wanted one by its name. podman-bind is podman on a server where BIND
-of Debian took the port 53 of every address before the setup. With podman the name is
-asked before and after the reboot, and the name server of Podman listens on 1003.
+the test binary makes six containers: a wanted one with a port on the site address
+and one on 127.0.0.1, an older one that was given no name in its network, one a person
+stopped, one that falls at once, one that ends and one that asks the wanted one by its
+name. Then it updates the wanted and the older one, and both answer by their names after
+that and after the reboot. podman-bind is podman on a server where BIND of Debian took
+the port 53 of every address before the setup. With podman the name server listens on 1003.
 Before the containers are made the file with that port is taken away: while a real name
 server runs on another port neither the setup nor the service writes it, and once it is
 gone the service writes it and restarts Podman, as after an update of keel. In between,
@@ -120,17 +121,20 @@ podman_is_new() {
 }
 finds_by_name() {
   local asking
-  asking=$(podman ps --format '{{.Names}}' | grep '^asking-') || return 1
-  [ "$(timeout 20 podman exec "$asking" nc -w 5 wanted 8080)" = answers ]
+  asking=$("$engine" ps --format '{{.Names}}' | grep '^asking-') || return 1
+  [ "$(timeout 20 "$engine" exec "$asking" nc -w 5 "$1" 8080)" = answers ]
 }
 moment() { systemctl show --value --property "$2" "$1"; }
 
 names() {
+  local name
+  for name in "$@"; do
+    verdict N1 "a container asks $name by its name" "it answers" "it does not" \
+      eventually 60 finds_by_name "$name"
+  done
   if [ "$engine" != podman ]; then
     return
   fi
-  verdict N1 "a container asks another one by its name" "it answers" "it does not" \
-    eventually 60 finds_by_name
   verdict N1 "the name server of Podman" "it listens on 1003" "it does not listen on 1003" \
     listens aardvark-dns 1003
   if [ "$variant" = podman-bind ]; then
@@ -263,14 +267,17 @@ before() {
   verdict S1 "the storage of the engine with containers" "closed" "open" storage_is_closed
   verdict C5 "before the reboot" "the wanted container runs" "it does not run" \
     eventually 30 runs wanted
-  names
+  names wanted
+  run_fact env "KEEL_TEST_ENGINE=$engine" "KEEL_TEST_POLICY=$policy" \
+    bin/reboot --ignored --nocapture --exact the_neighbours_are_updated
+  names wanted older
   started_at >out/once
 }
 
 after() {
   verdict C5 "the wanted container after the reboot" "it runs" "it does not run" \
     eventually 120 runs wanted
-  names
+  names wanted older
   verdict S1 "the storage of the engine after the reboot" "closed" "open" storage_is_closed
   local ready started
   ready=$(moment keel-containers.service ActiveEnterTimestampMonotonic)

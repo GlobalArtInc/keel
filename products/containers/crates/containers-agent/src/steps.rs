@@ -962,7 +962,7 @@ impl Server {
         let look = &held.look;
         let replaced = underway.replaced()?;
         let old = look.expect(&replaced.id)?;
-        let spec = match spec {
+        let mut spec = match spec {
             Some(spec) => spec.clone(),
             None => {
                 let values = match underway.change {
@@ -978,6 +978,10 @@ impl Server {
                 }
             }
         };
+        if underway.record.stack.is_none() && underway.change != Change::Adopt {
+            give_its_name(look, &mut spec, &underway.record);
+        }
+        made.spec.networks.clone_from(&spec.networks);
         let secrets = Secrets::of(&spec);
         let bound = self
             .image(look, &spec.image)
@@ -1163,6 +1167,25 @@ impl Server {
             .clone()
             .unwrap_or_else(|| Refused::new("containers.failed.interrupted").failure());
         self.end(&held.guard, operation, Outcome::Failed(failure), now)
+    }
+}
+
+fn give_its_name(look: &Look, spec: &mut Spec, record: &ContainerRecord) {
+    let own: Vec<&ContainerId> = record.engine_ids().collect();
+    let name = &spec.name;
+    for network in &mut spec.networks {
+        if network.aliases.contains(name) || !look.keeps_names(&network.name) {
+            continue;
+        }
+        if look.has_name(&network.name, name, &own) {
+            tracing::warn!(
+                container = %name,
+                network = %network.name,
+                "another container has this name in the network, so the updated one is not found by it"
+            );
+            continue;
+        }
+        network.aliases.push(name.clone());
     }
 }
 

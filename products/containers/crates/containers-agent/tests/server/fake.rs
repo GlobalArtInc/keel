@@ -36,6 +36,7 @@ pub struct World {
     pub silent: Option<String>,
     pub shares_ids: bool,
     pub is_podman: bool,
+    pub without_names: bool,
     pub log: String,
     pub started_early: bool,
     pub registries: Option<Value>,
@@ -245,7 +246,10 @@ impl World {
             ("GET", ["libpod", "networks", "json"]) => {
                 let networks = self.networks.iter().map(|(name, id)| {
                     let labels = self.network_labels.get(id);
-                    json!({ "id": id, "name": name, "driver": "bridge", "labels": labels })
+                    json!({
+                        "id": id, "name": name, "driver": "bridge", "labels": labels,
+                        "dns_enabled": !self.without_names,
+                    })
                 });
                 (200, networks.collect())
             }

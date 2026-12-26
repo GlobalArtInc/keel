@@ -1,11 +1,15 @@
 use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
-use keel_containers_agent::{Create, Machine, Paths, Server, Stop};
-use keel_containers_rules::names::OperationId;
+use keel_containers_agent::{Create, Machine, Outcome, Paths, Progress, Server, Stop, UpdateStart};
+use keel_containers_rules::names::{Name, OperationId};
 use keel_containers_rules::policy::Policy;
+use keel_containers_rules::spec::Network;
 use serde_json::{Value, json};
 
 const IMAGE: &str = "mirror.gcr.io/library/alpine:3.20";
+const PATIENCE: Duration = Duration::from_secs(180);
 
 fn given(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"))
@@ -84,8 +88,11 @@ fn the_containers_the_reboot_finds() {
             "protocol": "tcp",
         },
     ]);
+    let name = |text: &str| Name::new(text).unwrap();
+    let joined = |container: &str| json!([Network::joined_by(&name(container), name("stand"))]);
     for (place, (name, restart, script, ports)) in [
         ("wanted", "always", answering, reached),
+        ("older", "always", answering, json!([])),
         ("stopped", "always", "exec sleep 9000", json!([])),
         ("falling", "always", "exit 1", json!([])),
         ("once", "no", "exit 0", json!([])),
@@ -100,11 +107,14 @@ fn the_containers_the_reboot_finds() {
             "command": ["sh", "-c", script],
             "init": true,
             "stop_grace_period": 1,
-            "networks": [{ "name": "stand", "aliases": [name] }],
+            "networks": match name {
+                "older" => json!([{ "name": "stand" }]),
+                name => joined(name),
+            },
             "ports": ports,
             "restart": restart,
         });
-        let request = json!({ "op": op(place), "stack": "stand", "spec": spec, "start": true });
+        let request = json!({ "op": op(place), "stack": null, "spec": spec, "start": true });
         let request: Create = serde_json::from_value(request).unwrap();
         let made = server.create(&request).unwrap();
         if name == "stopped" {
@@ -112,5 +122,43 @@ fn the_containers_the_reboot_finds() {
             let request: Stop = serde_json::from_value(request).unwrap();
             server.stop(&request).unwrap();
         }
+    }
+}
+
+#[test]
+#[ignore = "needs the containers of the test above, see hack/containers-stand/reboot.sh"]
+fn the_neighbours_are_updated() {
+    let digest = digest();
+    let server = server();
+    let listed = server.list().unwrap().containers;
+    let mut changes: Vec<(OperationId, Progress)> = ["wanted", "older"]
+        .into_iter()
+        .enumerate()
+        .map(|(place, name)| {
+            let found = listed.iter().find(|one| {
+                let record = one.record.as_ref();
+                !one.is_previous && record.is_some_and(|record| record.name == name)
+            });
+            let request =
+                json!({ "op": op(70 + place), "id": found.unwrap().id, "digest": digest });
+            let request: UpdateStart = serde_json::from_value(request).unwrap();
+            (op(70 + place), server.update_start(&request).unwrap())
+        })
+        .collect();
+    let started = Instant::now();
+    while !changes.is_empty() {
+        assert!(started.elapsed() < PATIENCE, "{changes:?}");
+        thread::sleep(Duration::from_secs(1));
+        for (op, progress) in &mut changes {
+            match server.advance(op, SystemTime::now()) {
+                Ok(next) => *progress = next,
+                Err(refused) => assert!(refused.is_passing(), "{refused}"),
+            }
+        }
+        changes.retain(|(_, progress)| match progress {
+            Progress::Finished(Outcome::Done(_)) => false,
+            Progress::Finished(Outcome::Failed(failure)) => panic!("{failure:?}"),
+            Progress::Going { .. } | Progress::Waiting { .. } => true,
+        });
     }
 }

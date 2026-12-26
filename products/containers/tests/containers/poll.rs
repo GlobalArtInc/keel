@@ -66,9 +66,9 @@ async fn a_poll_fills_the_lists_and_announces_only_what_changed() {
         [
             "db|failed|own|nginx:1.29|-|-|2|-",
             "gone|failed|own|nginx:1.29|-|-|3|-",
-            "proxy|running|foreign|nginx:1.29|-|-|-|-",
+            "proxy|running|foreign|nginx:1.29|-|site|-|-",
             "root|violates|violator|nginx:1.29|-|-|-|-",
-            "web|running|own|nginx:1.29|0.0.0.0:8080|site|1|2097152",
+            "web|running|own|nginx:1.29|0.0.0.0:8080|-|1|2097152",
         ]
     );
     assert_eq!(

@@ -305,12 +305,14 @@ fn running_row(
         server_id: server.to_owned(),
         engine_id: Some(one.id.clone()),
         name: one.name.clone(),
-        project: record
-            .and_then(|record| record.stack.clone())
-            .or_else(|| label(PROJECT)),
-        service: record
-            .and_then(|record| record.service.clone())
-            .or_else(|| label(SERVICE)),
+        project: match record {
+            Some(record) => record.stack.clone(),
+            None => label(PROJECT),
+        },
+        service: match record {
+            Some(record) => record.service.clone(),
+            None => label(SERVICE),
+        },
         image: short(record.map_or(one.image.as_str(), |record| record.reference.as_str()))
             .to_owned(),
         digest: record.map(|record| record.image.clone()),

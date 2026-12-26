@@ -11,6 +11,7 @@ use keel_containers_rules::names::{
 };
 use keel_containers_rules::policy::ContainerIds;
 use keel_containers_rules::ports::Published;
+use keel_containers_rules::refusal::Refusal;
 use keel_containers_rules::spec::{RecordedSpec, Spec, VolumeMount};
 use keel_containers_rules::taint::{HostPath, Seen, Uses};
 use serde::{Deserialize, Serialize};
@@ -168,6 +169,9 @@ impl Server {
         let refusals = request.spec.check_before_resolving(&self.policy);
         if !refusals.is_empty() {
             return Err(refusals.into());
+        }
+        if request.stack.is_none() {
+            name_is_free_in_networks(look, &request.spec)?;
         }
         let published = self.published(&request.spec.ports);
         if request.start {
@@ -484,6 +488,23 @@ pub(crate) fn name_is_free(look: &Look, name: &str) -> Result<(), Refused> {
     match look.containers.iter().any(|one| one.seen.name == name) {
         true => Err(exists(name)),
         false => Ok(()),
+    }
+}
+
+fn name_is_free_in_networks(look: &Look, spec: &Spec) -> Result<(), Refused> {
+    let name = &spec.name;
+    let taken = spec
+        .networks
+        .iter()
+        .find(|network| network.aliases.contains(name) && look.has_name(&network.name, name, &[]));
+    match taken {
+        Some(network) => {
+            let refusal = Refusal::new("containers.refusal.name_taken", "name")
+                .with("name", name)
+                .with("network", &network.name);
+            Err(vec![refusal].into())
+        }
+        None => Ok(()),
     }
 }
 

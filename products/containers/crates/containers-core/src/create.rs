@@ -35,6 +35,7 @@ const ERROR_PORT_INSIDE: &str = "containers.container.error.port_inside";
 const ERROR_NETWORK_FOREIGN: &str = "containers.container.error.network_foreign";
 const ERROR_NAME_RESERVED: &str = "containers.container.error.name_reserved";
 const ERROR_TOO_MANY: &str = "containers.container.error.too_many";
+const NAME_TAKEN: &str = "containers.refusal.name_taken";
 const PORT_CLOSED: &str = "containers.refusal.port_closed";
 const TARGET_TWICE: &str = "containers.refusal.target_twice";
 const SECRETS: &str = "secrets";
@@ -197,10 +198,7 @@ pub(crate) fn create() -> FunctionDef {
             let volumes = missing(tx, &server.id, &busy, &spec.volumes).await?;
             let chosen = call.params().network.as_deref();
             let (joined, network) = joined(tx, &server.id, &busy, chosen, &spec.name).await?;
-            spec.networks = vec![Network {
-                name: joined,
-                aliases: Vec::new(),
-            }];
+            spec.networks = vec![Network::joined_by(&spec.name, joined)];
             let sealed = call
                 .require::<dyn SecretCipher>()?
                 .seal(&serde_json::to_vec(&values)?)?;
@@ -320,11 +318,34 @@ async fn joined(
         let error = KeelError::conflict(ERROR_NETWORK_FOREIGN);
         return Err(on_field(error).param("name", name.as_str()));
     }
+    if is_service_in(tx, server, &known, container).await? {
+        return Err(KeelError::conflict(NAME_TAKEN)
+            .field("name")
+            .param("name", container.as_str())
+            .param("network", name.as_str()));
+    }
     let fresh = known.is_empty().then(|| Fresh {
         op: Id::generate().to_string(),
         name: name.clone(),
     });
     Ok((name, fresh))
+}
+
+async fn is_service_in(
+    tx: &Db,
+    server: &str,
+    networks: &[network::Model],
+    name: &Name,
+) -> Result<bool> {
+    let members = networks.iter().flat_map(|row| &row.used_by.0);
+    let row = container::Entity::find()
+        .filter(container::Column::ServerId.eq(server))
+        .filter(container::Column::Service.eq(name.as_str()))
+        .filter(container::Column::Number.is_not_null())
+        .filter(container::Column::Name.is_in(members.map(String::as_str)))
+        .one(tx)
+        .await?;
+    Ok(row.is_some())
 }
 
 fn described(asked: &NewContainer) -> Result<Spec> {

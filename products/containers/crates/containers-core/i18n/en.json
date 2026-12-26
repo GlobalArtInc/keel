@@ -480,6 +480,7 @@
       "image_digest": "The digest of the image does not match its name",
       "label_closed": "The label {label} is kept for Keel and engines",
       "name": "The name is not allowed",
+      "name_taken": "The network {network} already has a container that answers to {name}. Give this one another name or choose another network",
       "network_missing": "The network {network} does not exist",
       "network_reserved": "The network {network} belongs to the engine",
       "out_of_range": "The value is from {min} to {max}",

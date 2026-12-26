@@ -9,7 +9,9 @@ use keel_system::audit::api::Flush;
 use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, TestDatabase, Who, tokio};
 
-use crate::support::{Agent, Answer, done, eventually, failed, hex, id_of, polled, rows, running};
+use crate::support::{
+    Agent, Answer, done, eventually, failed, hex, id_of, listing, own, polled, rows, running,
+};
 
 const CREATE: &str = "containers.container.create";
 const PULL: &str = "containers.image.pull";
@@ -349,7 +351,7 @@ async fn a_container_is_made_step_by_step_and_its_values_are_forgotten() {
                     "address": "127.0.0.1", "server_port": 8080, "container_port": 80,
                     "protocol": "tcp",
                 }],
-                "networks": [{ "name": "magazine" }],
+                "networks": [{ "name": "magazine", "aliases": ["magazine"] }],
                 "memory": 536_870_912, "cpu_millis": 500,
                 "init": false, "read_only": false, "restart": "always",
             },
@@ -383,9 +385,54 @@ async fn a_network_of_keel_is_joined_and_not_made_again() {
     assert!(agent.asked(NETWORK).is_empty());
     let made = agent.asked(MAKE);
     assert_eq!(made.len(), 2);
-    for made in made {
-        assert_eq!(made["spec"]["networks"], json!([{ "name": "site" }]));
+    for (made, name) in made.iter().zip(["shop", "site"]) {
+        assert_eq!(
+            made["spec"]["networks"],
+            json!([{ "name": "site", "aliases": [name] }])
+        );
     }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_name_a_service_of_a_stack_has_in_the_network_is_refused_on_its_field() {
+    let agent = Agent::start();
+    let mut labelled = own("gateway", 'a', true, 1);
+    labelled["labels"] = json!({ "com.docker.compose.service": "api" });
+    let mut service = own("blog-db", 'b', true, 2);
+    service["name"] = json!("blog-db-01a");
+    service["record"]["stack"] = json!("blog");
+    service["record"]["service"] = json!("db");
+    agent.answers(
+        "containers.list",
+        Answer::Gives(listing(vec![labelled, service], Vec::new())),
+    );
+    let network = |digit: char, name: &str, used_by: Value| {
+        json!({
+            "id": hex(digit), "name": name, "driver": "bridge", "is_ours": true,
+            "used_by": used_by,
+        })
+    };
+    let networks = json!([
+        network('e', "blog", json!(["blog-db-01a", "gateway"])),
+        network('f', "site", json!([])),
+    ]);
+    agent.answers(NETWORKS, Answer::Gives(networks));
+    let harness = booted(&agent).await;
+    ready(&agent);
+
+    let chosen = |name: &str, id: &str| json!({ "image": "nginx", "name": name, "network": id });
+    let blog = id_of(&harness, "network", "blog").await;
+    let site = id_of(&harness, "network", "site").await;
+    let taken = chosen("db", &blog);
+    let reply = harness.call(Who::Admin, CREATE, taken).await;
+    let error = reply.error().expect("a refusal");
+    assert_eq!(on_field(error, "name"), "containers.refusal.name_taken");
+    for free in [chosen("db", &site), chosen("api", &blog)] {
+        crate::data(&harness, CREATE, free).await;
+        ended(&harness, CREATE, "done").await;
+    }
+    assert_eq!(agent.asked(MAKE).len(), 2);
     harness.finish().await;
 }
 

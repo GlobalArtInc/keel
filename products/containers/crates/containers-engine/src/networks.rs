@@ -29,6 +29,8 @@ pub struct Network {
     pub driver: String,
     #[serde(skip)]
     pub interface: Option<String>,
+    #[serde(skip)]
+    pub without_names: bool,
     #[serde(default, deserialize_with = "or_default")]
     pub created: String,
     #[serde(default, deserialize_with = "or_default")]
@@ -57,6 +59,7 @@ struct PodmanNetwork {
     name: String,
     driver: String,
     network_interface: Option<String>,
+    dns_enabled: Option<bool>,
     #[serde(default, deserialize_with = "or_default")]
     created: String,
     #[serde(default, deserialize_with = "or_default")]
@@ -95,6 +98,7 @@ impl From<PodmanNetwork> for Network {
             name: said.name,
             driver: said.driver,
             interface: said.network_interface.filter(|name| is_interface(name)),
+            without_names: said.dns_enabled == Some(false),
             created: said.created,
             scope: String::new(),
             internal: said.internal,

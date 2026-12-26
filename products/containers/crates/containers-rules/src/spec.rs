@@ -313,6 +313,15 @@ fn without_values(error: &str) -> String {
     }
 }
 
+impl Network {
+    pub fn joined_by(container: &Name, name: Name) -> Self {
+        Self {
+            name,
+            aliases: vec![container.clone()],
+        }
+    }
+}
+
 impl Health {
     pub fn is_off(&self) -> bool {
         matches!(self.test.as_slice(), [only] if only.as_str() == "NONE")
