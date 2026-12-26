@@ -151,16 +151,24 @@ The HTTP and SSE client.
   a `401` a function answers on its own, such as `auth.error.credentials` for a wrong current
   password on the security page, is returned as its envelope and shown in place. Every request
   without a `Bearer` token, the cookie session and the guest login form alike, is checked by the
-  server against `Sec-Fetch-Site` and `Origin`; `Bearer` requests are not, so the same client
-  serves both the browser session and integration tokens. Writes may carry an `Idempotency-Key`;
-  a retry with the same body is replayed with `X-Keel-Idempotent-Replay`, a retry with a different
-  body gets `409 idempotency_mismatch`.
+  server against `Sec-Fetch-Site` and `Origin`, so a call from another
+  site, or from a neighbouring name of the same domain, is refused unless that name only opens the
+  address as a page ([10-contracts.md](10-contracts.md));
+  `Bearer` requests are not checked, so the same client serves both the browser session and
+  integration tokens. Writes may carry an `Idempotency-Key`; a retry with the same body is replayed
+  with `X-Keel-Idempotent-Replay`, a retry with a different body gets `409 idempotency_mismatch`.
 - Response headers. `X-Keel-Request-Id` is kept for error display and support; `X-Keel-Meta-Version`
   is watched on every response, and a changed value tells the shell that its descriptor cache is
   stale.
 - Dates. The wire carries RFC3339 UTC; the client converts to `Date` using the principal's `tz` from
   `/boot`. Date filters are computed by the server with the day boundary taken in the principal's
-  time zone.
+  time zone. While the principal has no `tz`, `KeelDates.zone()` is the zone the browser names, and
+  UTC when it names none or one `Intl` cannot format in. The shell then writes that zone once per
+  page and principal with `settings.pref.set { key: "tz" }`, so that the server takes the same day
+  boundary, and puts it into the held `/boot` payload when the server accepts it; calls answered
+  before that are computed in UTC. Nothing is written for a guest, for the owner, who keeps no
+  preferences, or in a session entered with `su`, and a chosen zone is never overwritten. A refused
+  or failed write is not reported and not repeated until the page is reloaded.
 - In-flight calls are counted into the global progress indicator of phoenix-ui
   (`PhxGlobalProgressService`).
 

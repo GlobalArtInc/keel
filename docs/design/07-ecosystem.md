@@ -421,7 +421,7 @@ The browser navigates to `/login?key=…`. That request is a `GET` and does not 
 returns a page which, from the installation's own origin, performs `POST auth.key.redeem`. The
 detour is required by the CSRF policy: every request without a Bearer token is checked by
 `Sec-Fetch-Site` and `Origin` ([10-contracts.md](10-contracts.md)), and a navigation arriving
-from the peer's site would fail that check if the navigation itself created the session. The key
+from a peer of another domain would fail that check if the navigation itself created the session. The key
 is consumed at first use, with one conditional update so that two concurrent redeems end with
 one session, and is bound to the `redirect` given at issue time; the redeem answers `{ redirect,
 principal, issuedBy }`. The session that results is an ordinary `ks_` session; the audit record
