@@ -10,6 +10,7 @@ export interface ScreenTarget {
   screen: string;
   params: Record<string, unknown>;
   state?: Record<string, unknown>;
+  agreed?: boolean;
 }
 
 export function objectTab(url: string, target: ScreenTarget, label: string): PhxTab {
@@ -31,6 +32,9 @@ export class KeelNavigation {
   }
 
   screen(target: ScreenTarget): Promise<boolean> {
+    if (target.agreed === true) {
+      this.workspace?.agree?.();
+    }
     return this.child(this.url(target), undefined, target.state);
   }
 
@@ -64,4 +68,26 @@ export class KeelNavigation {
       ? this.router.navigateByUrl(address)
       : this.router.navigateByUrl(address, { state });
   }
+}
+
+export function screenNavigation(
+  navigation: KeelNavigation,
+  parked: () => boolean,
+  refused: () => void,
+): KeelNavigation {
+  const whileShown = <T>(run: () => T, otherwise: T): T => {
+    if (!parked()) {
+      return run();
+    }
+    refused();
+    return otherwise;
+  };
+  return Object.assign(Object.create(navigation) as KeelNavigation, {
+    screen: (target: ScreenTarget) =>
+      whileShown(() => navigation.screen(target), Promise.resolve(false)),
+    object: (target: ScreenTarget, label: string) =>
+      whileShown(() => navigation.object(target, label), Promise.resolve(false)),
+    back: () => whileShown(() => navigation.back(), undefined),
+    leave: () => whileShown(() => navigation.leave(), undefined),
+  });
 }
