@@ -1088,12 +1088,18 @@
     },
     "audit": {
       "column": {
+        "accountId": "Account id",
         "actorLogin": "Actor",
+        "actorPrincipalId": "Actor id",
+        "after": "Result",
         "at": "When",
         "elapsedMs": "Duration, ms",
+        "errorCode": "Error code",
         "errorKey": "Error",
         "function": "Function",
         "ip": "Address",
+        "module": "Module",
+        "paramsRedacted": "Input",
         "principalId": "User id",
         "principalLogin": "User",
         "requestId": "Request",
