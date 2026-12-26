@@ -6405,6 +6405,9 @@
           "caption": {
             "php": "Добавить в PHP модуль pgsql"
           },
+          "dismantle": {
+            "title": "Удаление PostgreSQL"
+          },
           "error": {
             "absent": "На этом сервере нет PostgreSQL для клиентов; сначала установите его",
             "address": "Агент хоста назвал адресом PostgreSQL {host}:{port}, а это не адрес этой машины",
@@ -6448,6 +6451,9 @@
           },
           "php": "PHP",
           "port": "Порт",
+          "setup": {
+            "title": "Установка PostgreSQL"
+          },
           "submit": "Установить"
         },
         "read": "Доступ",
