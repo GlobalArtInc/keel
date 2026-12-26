@@ -1177,7 +1177,8 @@ export class ContainersStackComponent {
       this.toasts.success(this.t(KEYS.applyNothing));
       return;
     }
-    if (!silent && !(await this.confirmed(saved, checked, moved))) {
+    const shown = this.element.nativeElement.isConnected;
+    if (!silent && !(shown && (await this.confirmed(saved, checked, moved)))) {
       return;
     }
     const applied = await this.call<Accepted>(STACK_APPLY, { id: saved.id, revision, plan });
@@ -1257,7 +1258,7 @@ export class ContainersStackComponent {
     this.cancelTimer();
     this.form.wipe();
     if (this.workspace !== null && !this.workspace.canLeave()) {
-      void this.navigation.screen({ screen: STACK_LIST, params: {} });
+      void this.navigation.screen({ screen: STACK_LIST, params: {}, agreed: true });
       return;
     }
     this.navigation.leave();

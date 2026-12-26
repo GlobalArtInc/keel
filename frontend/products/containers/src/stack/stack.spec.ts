@@ -307,6 +307,14 @@ describe('the screen of a stack', () => {
     expect(paramsOf(STACK_APPLY).at(-1)).toEqual({ id: SHOP.id, revision: 3, plan: 'plan-two' });
   });
 
+  it('asks nothing and applies nothing once the screen is no longer shown', async () => {
+    const { element, open, paramsOf, press } = await render();
+    element.remove();
+    await press('.apply');
+    expect(open).not.toHaveBeenCalled();
+    expect(paramsOf(STACK_APPLY)).toEqual([]);
+  });
+
   it('applies what is only unrecorded without asking', async () => {
     const checked = { ...CLEAN, changes: [], unrecorded: true };
     const { open, paramsOf, find, press, follow } = await render({

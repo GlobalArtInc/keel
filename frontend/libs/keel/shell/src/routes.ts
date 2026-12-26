@@ -1,5 +1,13 @@
 import { inject, makeEnvironmentProviders, type EnvironmentProviders } from '@angular/core';
-import { ROUTES, provideRouter, withComponentInputBinding, type Routes } from '@angular/router';
+import {
+  ROUTES,
+  RouteReuseStrategy,
+  provideRouter,
+  withComponentInputBinding,
+  withRouterConfig,
+  type RouterFeatures,
+  type Routes,
+} from '@angular/router';
 import { injectKeelWidgets, provideKeelWidgets } from '@globalart/keel/forms';
 import { KeelScreenComponent, SCREEN_PATH } from '@globalart/keel/renderer';
 import {
@@ -26,11 +34,22 @@ import { KeelNotFoundComponent } from './not-found';
 import { KeelProducts } from './products';
 import { KeelLayoutComponent } from './layout/layout.component';
 import { provideKeelShellViews } from './views';
+import { keelEnterScreen, keelLeaveScreen } from './workspace/guards';
+import { KeelRouteReuse } from './workspace/reuse';
 
 export const FUNC_PARAM = 'func';
 
 export function screenRoutes(providers: readonly EnvironmentProviders[]): Routes {
-  return [{ path: `:${FUNC_PARAM}`, component: KeelScreenComponent, providers: [...providers] }];
+  return [
+    {
+      path: `:${FUNC_PARAM}`,
+      component: KeelScreenComponent,
+      providers: [...providers],
+      canActivate: [keelEnterScreen],
+      canDeactivate: [keelLeaveScreen],
+      runGuardsAndResolvers: 'always',
+    },
+  ];
 }
 
 export function keelRoutes(): Routes {
@@ -76,9 +95,17 @@ export function keelRoutes(): Routes {
   ];
 }
 
+export function keelRouterFeatures(): RouterFeatures[] {
+  return [
+    withComponentInputBinding(),
+    withRouterConfig({ canceledNavigationResolution: 'computed' }),
+  ];
+}
+
 export function provideKeelRouter(): EnvironmentProviders {
   return makeEnvironmentProviders([
-    provideRouter([], withComponentInputBinding()),
+    provideRouter([], ...keelRouterFeatures()),
     { provide: ROUTES, multi: true, useFactory: keelRoutes },
+    { provide: RouteReuseStrategy, useClass: KeelRouteReuse },
   ]);
 }

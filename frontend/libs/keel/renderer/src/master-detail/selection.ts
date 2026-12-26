@@ -1,5 +1,5 @@
 import type { Descriptor } from '@globalart/keel/meta';
-import { substitute } from '../action/runner';
+import { completeParams, keyOf } from '../action/runner';
 import type { ScreenTarget } from '../navigation';
 
 export const SELECTED_PARAM = 'selected';
@@ -23,11 +23,17 @@ export function sameParams(a: Record<string, unknown>, b: Record<string, unknown
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-export function detailOf(descriptor: Descriptor, selected: string | null): ScreenTarget | null {
+export function detailOf(
+  descriptor: Descriptor,
+  selected: string | null,
+  screen: Record<string, unknown>,
+): ScreenTarget | null {
   const ui = descriptor.ui;
   const detail = ui?.layout === 'master-detail' ? (ui.detail ?? null) : null;
   if (detail === null || selected === null) {
     return null;
   }
-  return { screen: detail.screen, params: substitute(detail.params ?? {}, selected) };
+  const key = keyOf(descriptor);
+  const params = completeParams(detail.params ?? {}, { row: { [key]: selected }, key, screen });
+  return params === null ? null : { screen: detail.screen, params };
 }

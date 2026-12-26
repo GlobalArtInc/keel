@@ -659,7 +659,8 @@ given by a host) is handled by `keel-screen`: a saved envelope shows the success
 `keel.action.done` with the title of the screen, unless the result carries a notice, and then
 leaves, unless the result carries a
 `x-keel.once` value, which keeps the screen open so that the person can copy it; the X of the form
-or the wizard leaves without a toast. Leaving is `KeelNavigation.leave()`: with a workspace
+or the wizard leaves without a toast, after the question about unsaved input when there is some,
+while the Cancel button of the form leaves without asking. Leaving is `KeelNavigation.leave()`: with a workspace
 `leaveChild()` closes the tab and returns to the tab that opened it (`opener` of the tab data, kept
 by id), or behaves as closing the tab when that one is gone, and does nothing on the tab of a menu
 section or a pinned tab, where `canLeave()` is false and the X is not shown; without a workspace
@@ -858,6 +859,34 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   there joins the block of the opener (the one used last, when several share an opener), and the
   others stand alone. On restore the tab of the current URL becomes the active one. Nothing is
   synchronised between browser tabs and nothing is sent to the server.
+- A screen says it holds unsaved input through `unsaved(): boolean`: the form, the wizard and the
+  master-detail of the renderer, and the component of a custom view when it has that method
+  (`KeelUnsaved`). Switching the workspace tab with such a screen asks nothing: its route is detached
+  (`KeelRouteReuse`, the `RouteReuseStrategy` of the shell) and kept in memory under the tab and its
+  address, and going back to the tab attaches it as it was, scroll positions excepted. A screen
+  without unsaved input is destroyed and loaded again, as before. Nothing of the input is serialised
+  or written to storage or the address, since forms hold passwords. A kept screen does not rename
+  tabs and its `KeelNavigation` calls do nothing; one that tried to leave, having saved meanwhile,
+  is loaded anew when its tab is opened again. It is destroyed when its tab is closed or goes to
+  another address, when the principal changes, when the boot is dropped (sign-out, expired session,
+  a shell that starts again) and when `/boot.meta` changes.
+- The shell asks before unsaved input is lost, with one `PhxConfirmService` question per action
+  (`keel.shell.unsaved.*`, naming the number of tabs when it is more than one): leaving for another
+  address within the same tab (a menu entry of the section, a link, the browser's back button, the
+  choice of the switcher), "close", "close others", "close all", a child replaced by another, a tab
+  evicted by the limit, which takes a block without unsaved input while there is one, a kept tab
+  sent to another address from elsewhere, the X of a form or a wizard, choosing another row of a
+  master-detail while the detail holds input, before the detail is loaded anew, and sign-out from
+  the user menu, which asks once about every tab holding input, a kept one too. "Stay" leaves the
+  address, the active tab, the chosen row and the session as they were. `KeelNavigation.leave()` is
+  a leave the screen has agreed to and asks nothing about that screen; a screen that has asked and
+  goes elsewhere instead passes `agreed` to `KeelNavigation.screen`. An expired session and a change
+  of principal ask nothing. A question asked by a navigation that another one overtakes is closed
+  unanswered, so there is one question at a time. The router restores a refused step through the
+  history by moving in it (`canceledNavigationResolution: 'computed'`), so the entries and their
+  `history.state` survive "Stay". A custom view that would open a dialog after an awaited call opens
+  none while its screen is not shown, as Apply of a stack does; the person presses it again. While
+  any open or kept screen holds unsaved input, `beforeunload` holds the browser tab.
 - On a wide screen a page starts right where the strip ends, so every screen begins with a surface
   block and none carries a top margin of its own. The strip of a menu section with tabs is the top of that
   block: it has the surface colour and the rounded top corners, and its background reaches under the
@@ -1218,6 +1247,9 @@ name through `provideKeelViews([{ func, component }])`, and the component receiv
 ```
 KeelViewContext { descriptor?, params, client, principal, tabs }
 ```
+
+A view that takes input implements `unsaved(): boolean`; the shell then keeps it alive across the
+workspace tabs and asks before the input is lost.
 
 `descriptor` is optional: a view registered through `r.view` has no screen descriptor, while a
 component that replaces the generic screen of a function through `provideKeelViews` (the M2
