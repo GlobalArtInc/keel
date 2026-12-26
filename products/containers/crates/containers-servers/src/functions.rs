@@ -254,7 +254,11 @@ pub(crate) fn options() -> FunctionDef {
                 .collect();
             let more = data.len() > limit;
             data.truncate(limit);
-            Ok(Choices { data, more })
+            Ok(Choices {
+                data,
+                more,
+                total: None,
+            })
         })
 }
 

@@ -12,11 +12,30 @@ import { NEVER, Subject, filter, of, type Observable } from 'rxjs';
 
 const BOOT = resolve(__dirname, '../../../../../../contracts/fixtures/boot.json');
 const OPTIONS = 'kube.cluster.options';
+const NAMESPACES = 'kube.namespace.options';
 
 const MESSAGES = {
-  keel: { shell: { menu: { all: 'All sections', none: 'Nothing to choose' } } },
+  keel: {
+    shell: {
+      menu: {
+        all: 'All sections',
+        none: 'Nothing to choose',
+        narrow_default: 'All but system',
+        narrow_gone: 'not found',
+        narrow_only: 'Shown only: {names}',
+        narrow_only_more: 'Shown only: {names} and {count} more',
+        narrow_show_all: 'Show all',
+      },
+    },
+  },
   kube: {
-    menu: { title: 'Kubernetes', cluster: 'Cluster', workloads: 'Workloads', flux: 'Flux' },
+    menu: {
+      title: 'Kubernetes',
+      cluster: 'Cluster',
+      namespaces: 'Namespaces',
+      workloads: 'Workloads',
+      flux: 'Flux',
+    },
     node: { list: { title: 'Nodes' } },
     pod: { list: { title: 'Pods' } },
     flux: { list: { title: 'Sources' } },
@@ -33,10 +52,23 @@ const SWITCHER: BootSwitcher = {
   create: { func: 'kube.cluster.create', label: 'kube.cluster.create' },
 };
 
+const NARROWED: BootSwitcher = {
+  ...SWITCHER,
+  narrow: { label: 'kube.menu.namespaces', func: NAMESPACES, param: 'namespaces' },
+};
+
+const NAMES: Choice[] = [
+  { value: 'data', label: 'data', hint: '22 pods' },
+  { value: 'shop', label: 'shop', hint: '38 pods' },
+];
+
 const CLUSTERS: Choice[] = [
   { value: 'c1', label: 'production', tone: 'success' },
   { value: 'c2', label: 'staging', tone: 'warning', absent: ['kube/resources/flux'] },
 ];
+
+const WORKLOADS = 'kube/resources/workloads';
+const FLUX = 'kube/resources/flux';
 
 function node(path: string, func: string, extra: Partial<BootMenuItem> = {}): BootMenuItem {
   return { path, func, label: `${func}.title`, ...extra };
@@ -52,7 +84,9 @@ function section(switcher: BootSwitcher): BootMenuItem {
       node('kube/resources/nodes', 'kube.node.list', { scoped: true }),
       node('kube/resources/workloads', 'kube.pod.list', {
         label: 'kube.menu.workloads',
-        children: [node('kube/resources/workloads/pods', 'kube.pod.list', { scoped: true })],
+        children: [
+          node('kube/resources/workloads/pods', 'kube.pod.list', { scoped: true, narrowed: true }),
+        ],
       }),
       node('kube/resources/flux', 'kube.flux.list', {
         label: 'kube.menu.flux',
@@ -81,7 +115,7 @@ function storageKey(boot: Boot): string {
 }
 
 function remember(boot: Boot, value: string): void {
-  const sections = { 'kube/resources': { value, branches: {} } };
+  const sections = { 'kube/resources': { value } };
   localStorage.setItem(storageKey(boot), JSON.stringify({ v: 1, sections }));
 }
 
@@ -123,7 +157,10 @@ async function render(
   const client = new KeelMockClient({
     boot,
     catalogue: { lang: 'en', messages: MESSAGES },
-    answers: { [OPTIONS]: okEnvelope({ data: choices, more: false }) },
+    answers: {
+      [OPTIONS]: okEnvelope({ data: choices, more: false }),
+      [NAMESPACES]: okEnvelope({ data: NAMES, more: false, total: NAMES.length }),
+    },
   });
   TestBed.configureTestingModule({
     providers: [...keelProviders(), { provide: KeelClient, useValue: client }],
@@ -162,6 +199,17 @@ function branch(fixture: Fixture): HTMLElement | null {
   return find(fixture, 'phx-sidebar-item.branch > .row > button.item');
 }
 
+function branchNamed(fixture: Fixture, path: string): HTMLElement | null {
+  return find(fixture, `phx-sidebar-item[data-branch="${path}"] > .row > button.item`);
+}
+
+function openBranches(fixture: Fixture): string[] {
+  const sidebar = (fixture.nativeElement as HTMLElement).querySelector('phx-sidebar');
+  return [...(sidebar?.querySelectorAll<HTMLElement>('phx-sidebar-item.branch') ?? [])]
+    .filter((item) => item.querySelector('button.item')?.getAttribute('aria-expanded') === 'true')
+    .map((item) => item.dataset['branch'] ?? '');
+}
+
 function tabIds(): string[] {
   return TestBed.inject(PhxTabsService)
     .tabs()
@@ -170,6 +218,33 @@ function tabIds(): string[] {
 
 function popupItem(selector: string): HTMLElement | null {
   return document.body.querySelector<HTMLElement>(`phx-dropdown-item${selector}`);
+}
+
+function narrowButton(fixture: Fixture): HTMLElement | null {
+  return find(fixture, 'keel-product-narrow .narrow');
+}
+
+function popup<T extends HTMLElement>(selector: string): T | null {
+  return document.body.querySelector<T>(`.cdk-overlay-container ${selector}`);
+}
+
+function remembersNarrow(boot: Boot): unknown {
+  const raw = localStorage.getItem(storageKey(boot));
+  return raw === null ? undefined : JSON.parse(raw).sections['kube/resources']?.narrowed;
+}
+
+function shownLine(fixture: Fixture): string | undefined {
+  const element = fixture.nativeElement as HTMLElement;
+  return element.querySelector('keel-product-shown [role="status"]')?.textContent?.trim();
+}
+
+function showAll(fixture: Fixture): HTMLElement | null {
+  const element = fixture.nativeElement as HTMLElement;
+  return element.querySelector<HTMLElement>('keel-product-shown [data-action="show-all"]');
+}
+
+function url(): string {
+  return TestBed.inject(Router).url;
 }
 
 describe('the menu of a product', () => {
@@ -309,16 +384,64 @@ describe('the menu of a product', () => {
     expect(find(fixture, 'keel-product-head')).not.toBeNull();
   });
 
-  it('keeps a branch as the person left it, in a fresh layout over the same storage', async () => {
+  it('keeps every branch closed outside them, and one open at most', async () => {
+    const { fixture } = await render();
+    await go(fixture, '/f/kube.node.list');
+    expect(openBranches(fixture)).toEqual([]);
+
+    await click(fixture, branchNamed(fixture, WORKLOADS));
+    expect(openBranches(fixture)).toEqual([WORKLOADS]);
+    await click(fixture, branchNamed(fixture, FLUX));
+    expect(openBranches(fixture)).toEqual([FLUX]);
+  });
+
+  it('opens the branch of the screen arrived at, and none outside them', async () => {
+    const { fixture } = await render();
+    await go(fixture, '/f/kube.pod.list');
+    expect(openBranches(fixture)).toEqual([WORKLOADS]);
+    await go(fixture, '/f/kube.flux.list');
+    expect(openBranches(fixture)).toEqual([FLUX]);
+    await go(fixture, '/f/kube.node.list');
+    expect(openBranches(fixture)).toEqual([]);
+  });
+
+  it('lets the branch of the screen be closed, and keeps its header marked', async () => {
+    const { fixture } = await render();
+    await go(fixture, '/f/kube.pod.list');
+    expect(branchNamed(fixture, WORKLOADS)?.getAttribute('aria-current')).toBeNull();
+    await click(fixture, branchNamed(fixture, WORKLOADS));
+    expect(openBranches(fixture)).toEqual([]);
+    expect(branchNamed(fixture, WORKLOADS)?.getAttribute('aria-current')).toBe('page');
+  });
+
+  it('forgets what was open when the layout starts again', async () => {
     const before = await render();
     await go(before.fixture, '/f/kube.node.list');
-    expect(branch(before.fixture)?.getAttribute('aria-expanded')).toBe('false');
-    await click(before.fixture, branch(before.fixture));
+    await click(before.fixture, branchNamed(before.fixture, WORKLOADS));
     TestBed.resetTestingModule();
 
     const { fixture } = await render();
     await go(fixture, '/f/kube.node.list');
-    expect(branch(fixture)?.getAttribute('aria-expanded')).toBe('true');
+    expect(openBranches(fixture)).toEqual([]);
+  });
+
+  it('keeps the header that was clicked in place when a branch above it closes', async () => {
+    const { fixture } = await render();
+    await go(fixture, '/f/kube.pod.list');
+    const header = branchNamed(fixture, FLUX);
+    const menu = header?.closest('.menu');
+    if (!header || !menu) {
+      throw new Error('no branch in a menu');
+    }
+    Object.defineProperty(menu, 'scrollTop', { value: 100, writable: true });
+    const above = (): boolean => openBranches(fixture).includes(WORKLOADS);
+    jest
+      .spyOn(header, 'getBoundingClientRect')
+      .mockImplementation(() => ({ top: above() ? 200 : 120 }) as DOMRect);
+
+    await click(fixture, header);
+    expect(openBranches(fixture)).toEqual([FLUX]);
+    expect(menu.scrollTop).toBe(20);
   });
 
   it('lets a second tab of the product keep its own value on a screen without it', async () => {
@@ -390,5 +513,137 @@ describe('the menu of a product', () => {
     await click(fixture, link(fixture, 'kube.node.list'));
     expect(find(fixture, 'keel-product-head')).not.toBeNull();
     expect(sidebar.query()).toBe('');
+  });
+
+  it('has no second choice without a value of the first', async () => {
+    const { fixture } = await render([], NARROWED);
+    await go(fixture, '/f/hosting.site.list');
+    await click(fixture, link(fixture, 'kube.node.list'));
+    expect(find(fixture, 'keel-product-head')).not.toBeNull();
+    expect(narrowButton(fixture)).toBeNull();
+  });
+
+  it('takes the names of the address alone, without remembering, for narrowed entries only', async () => {
+    const { fixture, boot } = await render(CLUSTERS, NARROWED);
+    await go(fixture, '/f/kube.pod.list?cluster=c1&namespaces=data,BAD_1,data,shop');
+    expect(url()).toBe('/f/kube.pod.list?cluster=c1&namespaces=data,shop');
+    expect(narrowButton(fixture)?.textContent?.trim()).toBe('data +1');
+    expect(link(fixture, 'kube.pod.list')?.getAttribute('href')).toBe(
+      '/f/kube.pod.list?cluster=c1&namespaces=data,shop',
+    );
+    expect(link(fixture, 'kube.node.list')?.getAttribute('href')).toBe(
+      '/f/kube.node.list?cluster=c1',
+    );
+    expect(remembersNarrow(boot)).toBeUndefined();
+  });
+
+  it('applies on Show alone and keeps a choice for each value above it', async () => {
+    const { fixture, boot, client } = await render(CLUSTERS, NARROWED);
+    await go(fixture, '/f/kube.pod.list');
+    await click(fixture, narrowButton(fixture));
+    expect(client.callsOf(NAMESPACES).at(-1)?.params).toMatchObject({ scope: { cluster: 'c1' } });
+    await click(fixture, popup('[data-value="shop"]'));
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await settle(fixture);
+    expect(url()).toBe('/f/kube.pod.list?cluster=c1');
+    expect(remembersNarrow(boot)).toBeUndefined();
+
+    await click(fixture, narrowButton(fixture));
+    expect(popup('[data-value="shop"]')?.getAttribute('aria-selected')).toBe('false');
+    await click(fixture, popup('[data-value="shop"]'));
+    await click(fixture, popup('[data-action="show"]'));
+    expect(url()).toBe('/f/kube.pod.list?cluster=c1&namespaces=shop');
+    expect(remembersNarrow(boot)).toEqual({ c1: 'shop' });
+
+    await click(fixture, find(fixture, 'keel-product-head .pick'));
+    await click(fixture, popupItem('[data-choice="c2"]'));
+    expect(url()).toBe('/f/kube.pod.list?cluster=c2');
+    expect(narrowButton(fixture)?.textContent?.trim()).toBe('All but system');
+
+    await click(fixture, find(fixture, 'keel-product-head .pick'));
+    await click(fixture, popupItem('[data-choice="c1"]'));
+    expect(url()).toBe('/f/kube.pod.list?cluster=c1&namespaces=shop');
+  });
+
+  it('keeps a chosen name that is not there, marked, and adds all that a search found', async () => {
+    const { fixture } = await render(CLUSTERS, NARROWED);
+    await go(fixture, '/f/kube.pod.list?cluster=c1&namespaces=gone');
+    await click(fixture, narrowButton(fixture));
+    expect(popup('[data-value="gone"]')?.getAttribute('aria-selected')).toBe('true');
+    expect(popup('[data-value="gone"]')?.textContent).toContain('not found');
+    const search = popup<HTMLInputElement>('input');
+    if (search === null) {
+      throw new Error('no search field');
+    }
+    search.value = 'sh';
+    search.dispatchEvent(new Event('input'));
+    await settle(fixture);
+    await click(fixture, popup('.found'));
+    await click(fixture, popup('[data-action="show"]'));
+    expect(url()).toBe('/f/kube.pod.list?cluster=c1&namespaces=gone,shop');
+  });
+
+  it('keeps a tab on what it showed when another window changes the choice', async () => {
+    const { fixture, boot } = await render(CLUSTERS, NARROWED);
+    await go(fixture, '/f/kube.pod.list');
+    const sections = { 'kube/resources': { value: 'c1', narrowed: { c1: 'shop' } } };
+    localStorage.setItem(storageKey(boot), JSON.stringify({ v: 1, sections }));
+
+    await click(fixture, branch(fixture));
+    expect(url()).toBe('/f/kube.pod.list?cluster=c1');
+
+    await go(fixture, '/f/kube.node.list?cluster=c2');
+    await go(fixture, '/f/kube.pod.list?cluster=c1');
+    expect(url()).toBe('/f/kube.pod.list?cluster=c1');
+  });
+
+  it('dims the choice on a screen without it and does not bring back what was left behind', async () => {
+    const { fixture, boot } = await render(CLUSTERS, NARROWED);
+    await go(fixture, '/f/kube.pod.list?cluster=c1&namespaces=data');
+    await click(fixture, find(fixture, 'keel-product-head .pick'));
+    await click(fixture, popupItem('[data-link="edit"]'));
+    expect(narrowButton(fixture)?.classList).toContain('dimmed');
+    expect(narrowButton(fixture)?.textContent?.trim()).toBe('data');
+
+    await click(fixture, narrowButton(fixture));
+    await click(fixture, popup('[data-value=""]'));
+    await click(fixture, popup('[data-action="show"]'));
+    expect(url()).toBe('/f/kube.cluster.edit?id=c1');
+    expect(remembersNarrow(boot)).toEqual({});
+
+    await click(fixture, link(fixture, 'kube.pod.list'));
+    expect(url()).toBe('/f/kube.pod.list?cluster=c1');
+  });
+
+  it('names above the screen what is shown alone, and drops the choice on "Show all"', async () => {
+    const boot = clusterBoot(NARROWED);
+    const sections = {
+      'kube/resources': { value: 'c1', narrowed: { c1: 'a,b,c,d,e,f,g' } },
+    };
+    localStorage.setItem(storageKey(boot), JSON.stringify({ v: 1, sections }));
+    const { fixture } = await render(CLUSTERS, NARROWED);
+    await go(fixture, '/f/kube.pod.list');
+    expect(url()).toBe('/f/kube.pod.list?cluster=c1&namespaces=a,b,c,d,e,f,g');
+    expect(shownLine(fixture)).toBe('Shown only: a, b, c, d, e and 2 more');
+
+    await click(fixture, showAll(fixture));
+    expect(url()).toBe('/f/kube.pod.list?cluster=c1');
+    expect(remembersNarrow(boot)).toEqual({});
+    expect(shownLine(fixture)).toBe('');
+    expect(showAll(fixture)).toBeNull();
+    expect(document.activeElement).toBe(narrowButton(fixture));
+  });
+
+  it('has no such line for all namespaces or on a screen without the choice', async () => {
+    const { fixture } = await render(CLUSTERS, NARROWED);
+    for (const address of [
+      '/f/kube.pod.list?cluster=c1',
+      '/f/kube.pod.list?cluster=c1&namespaces=*',
+      '/f/kube.node.list?cluster=c1&namespaces=data',
+    ]) {
+      await go(fixture, address);
+      expect(shownLine(fixture)).toBe('');
+      expect(showAll(fixture)).toBeNull();
+    }
   });
 });

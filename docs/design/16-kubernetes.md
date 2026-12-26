@@ -265,11 +265,12 @@ of the change, and the problems are counted again. The releases outside it leave
 until then every list and count passes them over. A poll begun before the change writes nothing.
 When a namespace is read again, its workloads and releases come back with new ids.
 
-**How much is read.** Each poll counts the namespaces of the cluster in `namespaces_total`, null
-when the account may not list them. `kube.cluster.get` has `reads`, `namespacesRead` and
-`namespacesTotal`, and the cluster page has `namespaces.read` and `namespaces.total`. The number read
-is worked out from the choice and that total, so a chosen name the cluster does not have is counted
-too, up to the total.
+**How much is read.** Each poll counts the namespaces of the cluster in `namespaces_total` and
+those of them that are read in `namespaces_read`, so a chosen name the cluster does not have is not
+counted. When the account may not list them, the total is null, and the number read is that of the
+names that were given, or null when none were. A change of what is read clears the number until the
+next poll. `kube.cluster.get` has `reads`, `namespacesRead` and `namespacesTotal`, and the cluster
+page has `namespaces.read` and `namespaces.total`.
 
 Every poll adds its share of CPU and memory to the mean of its five minutes, in the transaction that
 stores the rest. The history is kept for 31 days. `kube.cluster.load` answers it for an hour, a day,
@@ -306,11 +307,30 @@ bytes ends a list, what was read is shown and the answer says that there is more
 A column says what it holds, and a cell that does not fit is empty. A number may come as text, as
 the least number of pods of an autoscaler does. Yes and no come as such or as the words of a
 condition, `True` and `False`; `Unknown` is empty, because it is neither. `<none>`, `<unset>` and
-`N/A` are empty too. The host names of a route come as an array written in text and are shown one
+`N/A` are empty too. A condition that tells the state of an object is a word with a colour and not a
+yes or no (`standing.rs`): `ready` is green, `not_ready` red, `unknown`, also when the column came
+without a value, and `paused` grey. An object of Flux may also be `progressing`, in the colour of a
+warning. Programmed of a gateway and Accepted of its class are only `ready`, `not_ready` or
+`unknown`. Active of KEDA is `active`, `not_active` or `unknown` and never red, because a scaler at
+rest is in order. The word can be sorted and filtered by and is not searched; a table without the
+column leaves it empty. The host names of a route come as an array written in text and are shown one
 after another. The address of a source of Flux, `Endpoint` for a `Bucket`, is shown without a login
-and a password. A capacity is sorted by its bytes, and one that cannot be read comes last. Older
-versions of the image controllers of Flux are read too, but their tables have no `Ready` and
-`Status`, so these two are empty.
+and a password. A capacity is sorted by its bytes, and one that cannot be read comes last. The image
+API of Flux is read in `v1beta1` too, but there the cluster prints no `Ready` and `Status`, so these
+two columns are empty, but for `paused`.
+
+`paused` comes before what the condition says. KEDA prints it in a column of its own, which
+the list does not repeat. The tables of Flux do not have it, so the objects of a kind of Flux are
+read beside its table for `spec.suspend`, as the overview of Flux reads them, for two seconds at
+most. An object whose pause was not read, because the objects did not come or their list was cut, is
+`unknown` when its condition is `False` and `ready` when it is `True`, and one line above the list
+names the kinds this concerns.
+
+`progressing` is what the overview of Flux calls so, and is told from the same objects: the
+controller has not yet seen the newest `generation`, or is still at work on it. It takes the place
+of `ready` and `not_ready`; an object that was not read has the word of the table. For Gateway,
+GatewayClass and the kinds of KEDA the state comes from the table of the cluster alone, so an
+`observedGeneration` that lags behind is not seen there.
 
 The address of a `Provider` of Flux and the path of a `Receiver` are as good as a key: whoever knows
 them may post in its name. No list and no page has them, nor `caBundle` of a webhook; they are seen
@@ -333,16 +353,29 @@ more, the list says so and asks for a namespace. The wait for the turn ends afte
 own. All snapshots together hold at most 48 MiB, and the oldest leaves first. An own action that
 reached the cluster, or may have, drops the snapshots of its kind, and of Pods after an action on a
 workload, together with the loads begun before it, so the next list is read anew. Refusals are not
-kept, and a snapshot that lacks a kind for a refusal lives 5 seconds. Up to 20 chosen namespaces are
-read alone, unless a whole snapshot is at hand; more of them are picked from a list of the whole
-cluster if the account may read it; without a choice the namespaces `kube-*` are left out, and the
-list says how many rows that pass its search and filters are hidden so.
+kept, and a snapshot that lacks a kind for a refusal, a namespace that did not open or the pauses of
+Flux lives 5 seconds. Up to 20 chosen namespaces are read alone, unless a whole snapshot is at hand;
+more of them are picked from a list of the whole cluster if the account may read it; without a
+choice the namespaces `kube-*` are left out, and the list says how many rows that pass its search
+and filters are hidden so. The Namespace filter, and the Type filter of Events, stay in sight above
+the list.
+
+The name in every section is a link to the page of the row, and in Events the object is; a row that
+has no address shows the text alone, and so does an event about an object without a namespace that
+the account of chosen namespaces may not read. A section that is closed says why in place of the
+table, with a button: to the rights of Keel for `outdated`, to the settings of the cluster for
+`outside`, `left_out`, `nothing_read` and `secrets_off`, to the page of the cluster for `foreign`,
+`absent` and `silent`.
 
 A section of several kinds shows the kinds that were read and says of each other one why it is not
-shown; it is closed only when every kind is refused. Its column Kind holds the name the API gives
-the kind and can be filtered. A kind the cluster does not serve is not
-mentioned while another one is shown. The kinds are read one after another, and one that hangs takes
-only its share of the time. A kind without a namespace is not read while namespaces are chosen.
+shown, one line for all the kinds with the same reason; it is closed only when every kind is
+refused. When nothing was found without a search and filters, these lines too stand in place of the
+table, unless rows of the namespaces `kube-*` are hidden, or every kind that is missing is
+`outside`, `left_out` or `nothing_read` and the others were read: then the table and its filters
+stay. The column Kind holds the name the API gives the kind and can be filtered. A kind the cluster
+does not serve is not mentioned while another one is shown. The kinds are read one after another,
+and one that hangs takes only its share of the time. A kind without a namespace is not read while
+namespaces are chosen.
 
 One gate, `object_place.rs`, stands before every list and object of a cluster. It reads the stored
 rights on every call, asks the cluster nothing and refuses for eight reasons, each with its own
@@ -624,8 +657,9 @@ the CRD or the right is missing, the block is not shown.
 ## 8. Helm
 
 Helm releases are read only. Helm keeps them in Secrets labelled `owner=helm`, so with the switch of
-section 3 off the list of releases is empty and says why. Installing, upgrading and removing a release
-need another program beside the panel and are not done.
+section 3 off the list of releases of the chosen cluster is empty and says why in place of the
+table. While no cluster is chosen, the table stays and a line names the closed cluster.
+Installing, upgrading and removing a release need another program beside the panel and are not done.
 
 ## 9. Several clusters
 
@@ -643,7 +677,7 @@ All clusters are in one list, and one that does not answer does not hinder the o
 
 | Table | Columns that matter |
 |-------|---------------------|
-| `kube_cluster` | unique `name`, `server` (`https://…`), `authority` (PEM), `credential_sealed` (never returned), `access` (`view`, `work`, `full`), `namespaces` (null: all), `reads` (`mode` `only` or `except` and `namespaces`, null: all), `namespaces_total` (null: not known), `state`, `error`, `version`, `nodes`, `nodes_ready`, CPU and memory totals and use, `problems`, `kinds` (ids of the catalog the cluster serves, null: not known), `workloads_read` (where the last poll read all five kinds of workloads: `true` for everywhere, or namespaces, null: nowhere; cleared together with `kinds`), `seen_at` |
+| `kube_cluster` | unique `name`, `server` (`https://…`), `authority` (PEM), `credential_sealed` (never returned), `access` (`view`, `work`, `full`), `namespaces` (null: all), `reads` (`mode` `only` or `except` and `namespaces`, null: all), `namespaces_total` and `namespaces_read` (how many there are and how many of them are read, null: not known), `state`, `error`, `version`, `nodes`, `nodes_ready`, CPU and memory totals and use, `problems`, `kinds` (ids of the catalog the cluster serves, null: not known), `workloads_read` (where the last poll read all five kinds of workloads: `true` for everywhere, or namespaces, null: nowhere; cleared together with `kinds`), `seen_at` |
 | `kube_cluster_load` | `cluster_id`, `at` (the start of five minutes; unique together), `cpu`, `memory` (0 to 1, null: not known), `cpu_samples`, `memory_samples` |
 | `kube_workload` | `cluster_id`, `namespace`, `kind`, `name` (unique together), `uid`, `ready`, `wanted`, `status`, `image`, `images`, `manager` (`flux`, `argo`), `manager_name`, `image_updater`, `system` (namespaces such as `kube-*`), `changed_at`, `seen_at` |
 | `kube_release` | `cluster_id`, `namespace`, `name` (unique together), `chart`, `chart_version`, `app_version`, `revision`, `status`, `changed_at`, `seen_at` |
@@ -654,14 +688,15 @@ filtered by cluster, namespace, type, state and manager; system namespaces are l
 and the lists of workloads say how many rows are hidden so. The lists of the sections and
 `kube.namespace.options` read one cluster, the one in `scope.cluster`: a call without it is refused,
 and an id that names no cluster gives nothing. `kube.namespace.options` gives up to 1000 names, each
-with a hint of how many pods it has, from the snapshot of the Pods section; that is waited for two
-seconds at most, and the names then come without hints. With `scope.all`, which takes
-`kube.cluster.manage`, it also names what is not read, without a hint. The sections of this sort are
-one table, `SECTIONS` in `kinds.rs`: a kind takes a line in `catalog.rs`, a line there and its
-words. `kube.deployment.list`, `kube.stateful_set.list`, `kube.daemon_set.list`, `kube.job.list` and
-`kube.cron_job.list` need `scope.cluster` as well, but their rows are the stored workloads of one
-kind (`STORED` in `workloads.rs`): they open `kube.workload.get` and have those actions of the
-workload list the kind takes. Secrets stand apart from the table: they have functions of their own.
+with a hint of how many pods it has and a tag on `kube-*`, and `total`, the hint from the snapshot
+of the Pods section; that is waited for two seconds at most, and the names then come without hints.
+With `scope.all`, which takes `kube.cluster.manage`, it also names what is not read, without a hint.
+The sections of this sort are one table, `SECTIONS` in `kinds.rs`: a kind takes a line in
+`catalog.rs`, a line there and its words. `kube.deployment.list`, `kube.stateful_set.list`,
+`kube.daemon_set.list`, `kube.job.list` and `kube.cron_job.list` need `scope.cluster` as well, but
+their rows are the stored workloads of one kind (`STORED` in `workloads.rs`): they open
+`kube.workload.get` and have those actions of the workload list the kind takes. Secrets stand apart
+from the table: they have functions of their own.
 
 Permissions, all of level `admin`: `kube.cluster.read` and `.manage`, `kube.workload.read`,
 `.operate`, `.edit` and `.logs`, `kube.object.read`, `.edit` and `.delete`, `kube.secret.read` and
@@ -739,8 +774,8 @@ stale counts as served.
 | Mutating Webhooks | Name, Webhooks, Created |
 | Validating Webhooks | Name, Webhooks, Created |
 | Admission Policies | Name, Kind, Parameter kind, Policy, Created |
-| Scaled Objects | Name, Namespace, Target, Min, Max, Ready, Active, Paused, Created |
-| Scaled Jobs | Name, Namespace, Min, Max, Ready, Active, Paused, Created |
+| Scaled Objects | Name, Namespace, Target, Min, Max, Ready, Active, Created |
+| Scaled Jobs | Name, Namespace, Min, Max, Ready, Active, Created |
 | Trigger Authentications | Name, Namespace, Kind, Created |
 | Endpoint Slices | Name, Namespace, Address type, Ports, Endpoints, Created |
 | Endpoints | Name, Namespace, Endpoints, Created |
@@ -785,3 +820,9 @@ parallel change is a conflict, a lower level takes the earlier rights away, an o
 label can be edited, logs are read and a rollback works. The table of every built-in kind
 has the columns the sections take from it (`tests/columns.txt`, which a test holds to `SECTIONS`).
 The columns of add-ons come from their published definitions and are not proven there.
+
+The functions of Secrets are proven there the whole way, on a cluster connected with the manifest
+and the token command the product gives: the list and the page hold no value, a shown value is only
+in its answer and in no table, event or log, a value that is not text or is over 256 KiB is not
+given, a deleted or replaced Secret and one of `keel-access` are refused, and with the switch off no
+connection to the cluster is opened although the account may still read.

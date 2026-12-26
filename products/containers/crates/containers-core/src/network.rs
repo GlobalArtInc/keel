@@ -108,6 +108,7 @@ pub(crate) fn options() -> FunctionDef {
                 return Ok(Choices {
                     data: Vec::new(),
                     more: false,
+                    total: None,
                 });
             };
             let mut select = network::Entity::find()
@@ -141,6 +142,7 @@ pub(crate) fn options() -> FunctionDef {
                     .map(|row| Choice::new(row.id, row.name))
                     .collect(),
                 more,
+                total: None,
             })
         })
 }

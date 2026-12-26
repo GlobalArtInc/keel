@@ -23,6 +23,8 @@ pub struct Model {
     pub reads: Option<Json>,
     #[serde(skip)]
     pub namespaces_total: Option<i32>,
+    #[serde(skip)]
+    pub namespaces_read: Option<i32>,
     pub state: String,
     pub error: Option<String>,
     pub version: Option<String>,
@@ -63,6 +65,7 @@ pub(crate) fn sample(access: &str) -> Model {
         secrets: false,
         reads: None,
         namespaces_total: None,
+        namespaces_read: None,
         state: "connected".to_owned(),
         error: None,
         version: None,

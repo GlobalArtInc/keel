@@ -145,6 +145,14 @@ impl Room {
         fs::set_permissions(whole, Permissions::from_mode(mode)).unwrap();
     }
 
+    fn listens_as(&self, program: &str, started: u64) {
+        let pid = std::process::id();
+        let folder = format!("/proc/{pid}");
+        self.make(&folder, 0o755);
+        let stat = format!("{pid} ({program}) S {}{started} 0 0\n", "0 ".repeat(18));
+        fs::write(self.base().join(&folder[1..]).join("stat"), stat).unwrap();
+    }
+
     fn server(&self) -> Server {
         let engine = match self.fake.world().is_podman {
             true => "podman",
@@ -292,6 +300,43 @@ fn a_new_port_of_the_name_server_restarts_podman_once_and_leaves_docker_alone() 
             assert_eq!(file.exists(), !expected.is_empty());
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_engine_tells_of_itself_once_until_it_is_started_anew() {
+    const TOLD: [&str; 3] = ["version", "info", "libpod/info"];
+    let room = shop_on_podman();
+    let look = || room.server().list().map(drop);
+    let reads = || {
+        let reads = std::mem::take(&mut room.fake.world().reads);
+        let count = |path: &str| reads.iter().filter(|read| *read == path).count();
+        (count("_ping"), TOLD.map(count))
+    };
+    let look_twice = || {
+        look().unwrap();
+        look().unwrap();
+        reads()
+    };
+    assert_eq!(look_twice(), (2, [2, 2, 2]));
+    for started in [7, 8] {
+        room.listens_as("podman", started);
+        assert_eq!(look_twice(), (2, [1, 1, 1]), "{started}");
+        assert_eq!(look_twice(), (2, [0, 0, 0]), "{started}");
+    }
+    for (path, started) in TOLD.into_iter().zip(9..) {
+        room.listens_as("podman", started);
+        room.fake.world().silent = Some(path.to_owned());
+        assert!(look().is_err(), "{path}");
+        room.fake.world().silent = None;
+        reads();
+        let (_, told) = look_twice();
+        let missed = TOLD.iter().position(|told| *told == path).unwrap();
+        assert_eq!(told[missed], 1, "{path}");
+        assert_eq!(look_twice(), (2, [0, 0, 0]), "{path}");
+    }
+    room.listens_as("systemd", 12);
+    assert_eq!(look_twice(), (2, [2, 2, 2]));
 }
 
 #[test]

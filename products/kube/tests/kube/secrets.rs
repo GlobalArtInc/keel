@@ -16,22 +16,22 @@ use crate::support::{
     PRODUCTION, STAGING, attach, booted, data, execute, journal, planted, seeded,
 };
 
-const LIST: &str = "kube.secret.list";
-const GET: &str = "kube.secret.get";
-const REVEAL: &str = "kube.secret.reveal";
+pub(crate) const LIST: &str = "kube.secret.list";
+pub(crate) const GET: &str = "kube.secret.get";
+pub(crate) const REVEAL: &str = "kube.secret.reveal";
 const HERE: &str = "[\"shop\"]";
 const TABLE: &str = "/api/v1/namespaces/shop/secrets";
 const SECRET: &str = "/api/v1/namespaces/shop/secrets/db";
 const EVENTS: &str = "/api/v1/namespaces/shop/events";
-const VALUE: &str = "words-of-the-owner";
-const LARGE: usize = (256 << 10) + 1;
+pub(crate) const VALUE: &str = "words-of-the-owner";
+pub(crate) const LARGE: usize = (256 << 10) + 1;
 const PAUSE: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
+pub(crate) struct Captured(Arc<Mutex<Vec<u8>>>);
 
 impl Captured {
-    fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         String::from_utf8_lossy(&self.0.lock().unwrap_or_else(PoisonError::into_inner)).into_owned()
     }
 }
@@ -124,11 +124,11 @@ async fn page(harness: &Harness, rest: &str) -> Value {
     data(&harness.call(Who::Admin, GET, params).await).clone()
 }
 
-fn repeats(text: &str) -> bool {
+pub(crate) fn repeats(text: &str) -> bool {
     text.contains(VALUE) || text.contains(&packed(VALUE))
 }
 
-async fn tables_holding(harness: &Harness, value: &str) -> Vec<String> {
+pub(crate) async fn tables_holding(harness: &Harness, value: &str) -> Vec<String> {
     let database = harness.database();
     let tables = database
         .rows(
@@ -159,7 +159,12 @@ async fn nothing_is_asked_of_the_cluster_until_secrets_are_allowed() {
         words(&harness, &key, &json!({}))
     });
     let listed = list(&harness, LIST, json!({})).await;
-    assert_eq!((rows(&listed).len(), &listed["notes"]), (0, &json!(told)));
+    let notice = ["title", "text"].map(|part| &listed["notice"][part]);
+    assert_eq!((rows(&listed).len(), json!(notice)), (0, json!(told)));
+    assert_eq!(
+        listed["notice"]["open"]["screen"],
+        json!("kube.cluster.edit")
+    );
     let closed = page(&harness, "secret/shop/db").await;
     assert_eq!(
         closed["refusal"],
@@ -198,7 +203,7 @@ async fn secrets_are_listed_from_a_table_and_a_whole_list_is_refused() {
     let refused = list(&harness, LIST, json!({})).await;
     assert!(rows(&refused).is_empty());
     let title = words(&harness, "kube.object.refusal.silent.title", &json!({}));
-    assert_eq!(refused["notes"][0], json!(title));
+    assert_eq!(refused["notice"]["title"], json!(title));
     assert!(!repeats(&refused.to_string()), "{refused}");
     harness.finish().await;
 }

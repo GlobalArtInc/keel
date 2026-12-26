@@ -269,7 +269,7 @@ impl Connection {
             namespaces: granted.namespaces(),
             secrets: row.secrets,
             reads: ReadsChoice::of(&granted.reads),
-            namespaces_read: granted.count(row.namespaces_total),
+            namespaces_read: row.namespaces_read,
             namespaces_total: row.namespaces_total,
             state: row.state,
             version: row.version,
@@ -452,6 +452,9 @@ pub(crate) fn access() -> FunctionDef {
             row.access = Set(granted.rights.as_str().to_owned());
             row.namespaces = Set(listed(&granted));
             row.secrets = Set(granted.secrets);
+            if !granted.reads_as(&current) {
+                row.namespaces_read = Set(None);
+            }
             row.updated_at = Set(now);
             if params.key.is_empty() {
                 refuse_move(&params.key, &current)?;
@@ -468,6 +471,7 @@ pub(crate) fn access() -> FunctionDef {
                 row.kinds = Set(None);
                 row.workloads_read = Set(None);
                 row.namespaces_total = Set(None);
+                row.namespaces_read = Set(None);
                 row.seen_at = Set(Some(now));
             }
             let row = row.update(tx).await?;

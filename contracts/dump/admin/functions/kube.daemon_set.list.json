@@ -239,7 +239,8 @@
         "sortable": true,
         "filter": {
           "remote": "kube.workload.namespaces"
-        }
+        },
+        "pinned": "kube.object.anywhere"
       },
       {
         "key": "image",

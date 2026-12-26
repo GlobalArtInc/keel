@@ -699,6 +699,22 @@
         "logout": "Выйти",
         "menu": {
           "all": "Все разделы",
+          "narrow_all": "Все вместе с системными",
+          "narrow_chosen": "Выбрано: {count}",
+          "narrow_chosen_of": "Выбрано {count} из {total}",
+          "narrow_clear": "Сбросить",
+          "narrow_default": "Все, кроме системных",
+          "narrow_gone": "не найдено",
+          "narrow_limit": "Выбрать можно не больше {limit}",
+          "narrow_loading": "Загрузка…",
+          "narrow_nothing": "Ничего не найдено",
+          "narrow_only": "Показаны только: {names}",
+          "narrow_only_more": "Показаны только: {names} и ещё {count}",
+          "narrow_search": "Поиск",
+          "narrow_select_found": "Выбрать все найденные: {count}",
+          "narrow_show": "Показать",
+          "narrow_show_all": "Показать все",
+          "narrow_show_count": "Показать: {count}",
           "none": "Пока нечего выбрать"
         },
         "method": {
@@ -3258,6 +3274,7 @@
         "action": {
           "open": "Открыть"
         },
+        "any_type": "Все типы",
         "column": {
           "count": "Сколько раз",
           "lastAt": "Последний раз",
@@ -3339,6 +3356,13 @@
         },
         "list": {
           "title": "Источники"
+        },
+        "ready": {
+          "not_ready": "Не готов",
+          "paused": "На паузе",
+          "progressing": "В работе",
+          "ready": "Готов",
+          "unknown": "Неизвестно"
         }
       },
       "gateway": {
@@ -3354,9 +3378,19 @@
         "empty": "Показывать нечего",
         "list": {
           "title": "Gateways"
+        },
+        "programmed": {
+          "not_ready": "Не готов",
+          "ready": "Готов",
+          "unknown": "Неизвестно"
         }
       },
       "gateway_class": {
+        "accepted": {
+          "not_ready": "Не готов",
+          "ready": "Готов",
+          "unknown": "Неизвестно"
+        },
         "action": {
           "open": "Открыть"
         },
@@ -3394,6 +3428,13 @@
         "empty": "Показывать нечего",
         "list": {
           "title": "Helm Releases"
+        },
+        "ready": {
+          "not_ready": "Не готов",
+          "paused": "На паузе",
+          "progressing": "В работе",
+          "ready": "Готов",
+          "unknown": "Неизвестно"
         }
       },
       "http_route": {
@@ -3427,6 +3468,13 @@
         },
         "list": {
           "title": "Обновление образов"
+        },
+        "ready": {
+          "not_ready": "Не готов",
+          "paused": "На паузе",
+          "progressing": "В работе",
+          "ready": "Готов",
+          "unknown": "Неизвестно"
         }
       },
       "ingress": {
@@ -3494,6 +3542,13 @@
         "empty": "Показывать нечего",
         "list": {
           "title": "Kustomizations"
+        },
+        "ready": {
+          "not_ready": "Не готов",
+          "paused": "На паузе",
+          "progressing": "В работе",
+          "ready": "Готов",
+          "unknown": "Неизвестно"
         }
       },
       "lease": {
@@ -3657,6 +3712,13 @@
         },
         "list": {
           "title": "Уведомления"
+        },
+        "ready": {
+          "not_ready": "Не готов",
+          "paused": "На паузе",
+          "progressing": "В работе",
+          "ready": "Готов",
+          "unknown": "Неизвестно"
         }
       },
       "object": {
@@ -3670,6 +3732,7 @@
           "unread": "Объект не прочитан",
           "waiting": "Вы выбрали это право для Keel, но кластер его ещё не дал. Примените файл со страницы прав кластера"
         },
+        "anywhere": "Все, кроме системных",
         "cut": "Прочитаны только первые {limit}. Чтобы увидеть остальные, выберите пространство имён",
         "delete": {
           "anyway": "Удалить и то, что Flux или Argo CD вернёт",
@@ -3723,9 +3786,10 @@
             "title": "Объект не прочитан"
           }
         },
+        "pauses_unread": "Не обо всех строках удалось узнать, стоят ли они на паузе: {kind}. Если кластер сообщает, что такая строка не готова, она показана как «Неизвестно»",
         "refusal": {
           "absent": {
-            "text": "В этом кластере таких объектов нет",
+            "text": "Этот кластер таких объектов не знает. Возможно, не установлена программа, которая их добавляет",
             "title": "Здесь такого нет"
           },
           "foreign": {
@@ -3790,6 +3854,7 @@
           "keys": "Ключи",
           "labels": "Метки",
           "notReady": "Не готов",
+          "openCluster": "Открыть кластер",
           "ports": "Порты",
           "readOnly": "Текст только для чтения. {reason}",
           "ready": "Готов",
@@ -4106,35 +4171,55 @@
         "action": {
           "open": "Открыть"
         },
+        "active": {
+          "active": "Активен",
+          "not_active": "Не активен",
+          "unknown": "Неизвестно"
+        },
         "column": {
           "active": "Активен",
           "max": "Максимум",
           "min": "Минимум",
           "namespace": "Пространство имён",
-          "paused": "На паузе",
           "ready": "Готово"
         },
         "empty": "Показывать нечего",
         "list": {
           "title": "Scaled Jobs"
+        },
+        "ready": {
+          "not_ready": "Не готов",
+          "paused": "На паузе",
+          "ready": "Готов",
+          "unknown": "Неизвестно"
         }
       },
       "scaled_object": {
         "action": {
           "open": "Открыть"
         },
+        "active": {
+          "active": "Активен",
+          "not_active": "Не активен",
+          "unknown": "Неизвестно"
+        },
         "column": {
           "active": "Активен",
           "max": "Максимум",
           "min": "Минимум",
           "namespace": "Пространство имён",
-          "paused": "На паузе",
           "ready": "Готово",
           "target": "Чем управляет"
         },
         "empty": "Показывать нечего",
         "list": {
           "title": "Scaled Objects"
+        },
+        "ready": {
+          "not_ready": "Не готов",
+          "paused": "На паузе",
+          "ready": "Готов",
+          "unknown": "Неизвестно"
         }
       },
       "secret": {
@@ -4712,6 +4797,11 @@
         "note": {
           "secrets": "Keel не видит Secrets в кластерах {clusters}, поэтому релизы там не читает",
           "unread": "Релизы в кластерах {clusters} не читаются, поэтому их состояние неизвестно"
+        },
+        "notice": {
+          "edit": "Изменить кластер",
+          "open": "Открыть кластер",
+          "title": "Релизов не видно"
         },
         "status": {
           "deployed": "Развёрнут",

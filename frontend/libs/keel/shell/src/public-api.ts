@@ -343,4 +343,4 @@ export { KeelMethodCardsComponent } from './method/method-cards.component';
 export { KeelMethodFormComponent } from './method/method-form.component';
 export type { MethodState } from './method/method-form.component';
 
-export const KEEL_SHELL_VERSION = '0.8.0-rc.17';
+export const KEEL_SHELL_VERSION = '0.8.0-rc.19';

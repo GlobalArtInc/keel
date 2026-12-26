@@ -189,7 +189,13 @@
     "columns": [
       {
         "key": "name",
-        "type": "text",
+        "type": "link",
+        "to": {
+          "screen": "kube.cluster.overview",
+          "params": {
+            "cluster": "$id"
+          }
+        },
         "sortable": true,
         "primary": true
       },

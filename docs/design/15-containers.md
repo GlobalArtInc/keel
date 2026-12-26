@@ -678,6 +678,17 @@ compares it with the one on the screen before confirming the server.
 - **The poll.** The job `containers.container.poll` reads a server every minute, and once right after
   the panel has started. The start does not wait for it, and two runs never overlap. The load of a
   processor needs two readings: until the second one a running container shows `…`.
+- **What an engine tells of itself** (kind, version, API, storage, separation of user numbers) is read
+  once while its process lives. Podman looks for the packages of its programs with `dpkg-query` on
+  every `/version`, `/info` and `/libpod/info`, and a poll that asked each time took a tenth of a
+  processor. Every operation still sends `_ping`; the kernel names the process that listens on the
+  socket (`SO_PEERCRED`), and `/proc/<pid>/stat` names its program and the time it was started. The
+  answers are kept in memory under the socket, the number and that time, so a restarted or replaced
+  engine is read anew, and a failed reading is not kept. When the listener is not `dockerd` or
+  `podman` itself, nothing is kept: behind `docker.socket` it is systemd, which outlives the engine.
+  Neither engine changes its storage or the separation of user numbers on a reload (`SIGHUP`).
+  Both read the insecure registries again on it, so every pull asks the engine for them. The links on
+  the way to the storage, the user numbers in `/etc` and the memory are read from the server each time.
 - **No connection.** Containers keep running. The panel shows the last snapshot marked with its
   time, actions are closed, and commands are not queued for later.
 - **A lost answer** leaves the state "outcome unknown" with no blind retry. When the connection is

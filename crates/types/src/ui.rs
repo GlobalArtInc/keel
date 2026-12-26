@@ -149,8 +149,24 @@ pub enum Total {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum ColumnFilter {
-    Options { options: Vec<String> },
-    Remote { remote: String },
+    Options {
+        options: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unless: Option<String>,
+    },
+    Remote {
+        remote: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unless: Option<String>,
+    },
+}
+
+impl ColumnFilter {
+    pub fn unless(&self) -> Option<&str> {
+        match self {
+            Self::Options { unless, .. } | Self::Remote { unless, .. } => unless.as_deref(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -704,6 +720,23 @@ mod tests {
         assert_eq!(screen.columns[0].pinned.as_deref(), Some("m.r.anywhere"));
         assert_eq!(screen.columns[1].pinned, None);
         assert_eq!(serde_json::to_value(&screen).unwrap(), wire);
+    }
+
+    #[test]
+    fn a_filter_names_the_parameter_it_gives_way_to_and_one_without_it_stays_as_it_was() {
+        for wire in [
+            json!({ "remote": "m.places", "unless": "cluster" }),
+            json!({ "options": ["a"], "unless": "cluster" }),
+        ] {
+            let filter: ColumnFilter = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(filter.unless(), Some("cluster"));
+            assert_eq!(serde_json::to_value(&filter).unwrap(), wire);
+        }
+        for wire in [json!({ "remote": "m.places" }), json!({ "options": ["a"] })] {
+            let filter: ColumnFilter = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(filter.unless(), None);
+            assert_eq!(serde_json::to_value(&filter).unwrap(), wire);
+        }
     }
 
     #[test]

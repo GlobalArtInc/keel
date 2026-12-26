@@ -50,6 +50,7 @@ impl Own for Services {
                 let pods = endpoints.and_then(|found| found.pods(&service));
                 let addresses = endpoints.and_then(|found| found.addresses(&service));
                 Line {
+                    pause_unread: false,
                     kind: asked.entry,
                     cells: cells(&service, pods, addresses),
                     uid: service.uid,

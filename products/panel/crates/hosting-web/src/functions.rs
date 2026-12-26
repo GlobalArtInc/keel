@@ -502,6 +502,7 @@ pub(crate) fn php() -> FunctionDef {
                     .map(|version| Choice::new(*version, format!("PHP {version}")))
                     .collect(),
                 more: false,
+                total: None,
             })
         })
 }

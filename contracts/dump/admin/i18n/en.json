@@ -699,6 +699,22 @@
         "logout": "Log out",
         "menu": {
           "all": "All sections",
+          "narrow_all": "All, system too",
+          "narrow_chosen": "{count} chosen",
+          "narrow_chosen_of": "{count} of {total} chosen",
+          "narrow_clear": "Clear",
+          "narrow_default": "All but system",
+          "narrow_gone": "not found",
+          "narrow_limit": "No more than {limit} can be chosen",
+          "narrow_loading": "Loading…",
+          "narrow_nothing": "Nothing found",
+          "narrow_only": "Shown only: {names}",
+          "narrow_only_more": "Shown only: {names} and {count} more",
+          "narrow_search": "Search",
+          "narrow_select_found": "Select all {count} found",
+          "narrow_show": "Show",
+          "narrow_show_all": "Show all",
+          "narrow_show_count": "Show {count}",
           "none": "Nothing to choose yet"
         },
         "method": {
@@ -3258,6 +3274,7 @@
         "action": {
           "open": "Open"
         },
+        "any_type": "All types",
         "column": {
           "count": "Times",
           "lastAt": "Last seen",
@@ -3339,6 +3356,13 @@
         },
         "list": {
           "title": "Sources"
+        },
+        "ready": {
+          "not_ready": "Not ready",
+          "paused": "Paused",
+          "progressing": "In progress",
+          "ready": "Ready",
+          "unknown": "Unknown"
         }
       },
       "gateway": {
@@ -3354,9 +3378,19 @@
         "empty": "Nothing to show",
         "list": {
           "title": "Gateways"
+        },
+        "programmed": {
+          "not_ready": "Not ready",
+          "ready": "Ready",
+          "unknown": "Unknown"
         }
       },
       "gateway_class": {
+        "accepted": {
+          "not_ready": "Not ready",
+          "ready": "Ready",
+          "unknown": "Unknown"
+        },
         "action": {
           "open": "Open"
         },
@@ -3394,6 +3428,13 @@
         "empty": "Nothing to show",
         "list": {
           "title": "Helm Releases"
+        },
+        "ready": {
+          "not_ready": "Not ready",
+          "paused": "Paused",
+          "progressing": "In progress",
+          "ready": "Ready",
+          "unknown": "Unknown"
         }
       },
       "http_route": {
@@ -3427,6 +3468,13 @@
         },
         "list": {
           "title": "Image Automation"
+        },
+        "ready": {
+          "not_ready": "Not ready",
+          "paused": "Paused",
+          "progressing": "In progress",
+          "ready": "Ready",
+          "unknown": "Unknown"
         }
       },
       "ingress": {
@@ -3494,6 +3542,13 @@
         "empty": "Nothing to show",
         "list": {
           "title": "Kustomizations"
+        },
+        "ready": {
+          "not_ready": "Not ready",
+          "paused": "Paused",
+          "progressing": "In progress",
+          "ready": "Ready",
+          "unknown": "Unknown"
         }
       },
       "lease": {
@@ -3657,6 +3712,13 @@
         },
         "list": {
           "title": "Notifications"
+        },
+        "ready": {
+          "not_ready": "Not ready",
+          "paused": "Paused",
+          "progressing": "In progress",
+          "ready": "Ready",
+          "unknown": "Unknown"
         }
       },
       "object": {
@@ -3670,6 +3732,7 @@
           "unread": "The object has not been read",
           "waiting": "You chose this right for Keel, but the cluster has not granted it yet. Apply the file on the rights page of the cluster"
         },
+        "anywhere": "All but system",
         "cut": "Only the first {limit} are read. Choose a namespace to see the rest",
         "delete": {
           "anyway": "Delete even what Flux or Argo CD will put back",
@@ -3723,9 +3786,10 @@
             "title": "The object was not read"
           }
         },
+        "pauses_unread": "Not read for every row whether it is paused: {kind}. Such a row is shown as Unknown when the cluster says it is not ready",
         "refusal": {
           "absent": {
-            "text": "This cluster has no objects of this kind",
+            "text": "This cluster does not offer such objects. The program that adds them may not be installed",
             "title": "Nothing of this kind here"
           },
           "foreign": {
@@ -3790,6 +3854,7 @@
           "keys": "Keys",
           "labels": "Labels",
           "notReady": "Not ready",
+          "openCluster": "Open the cluster",
           "ports": "Ports",
           "readOnly": "The text is for reading only. {reason}",
           "ready": "Ready",
@@ -4106,35 +4171,55 @@
         "action": {
           "open": "Open"
         },
+        "active": {
+          "active": "Active",
+          "not_active": "Not active",
+          "unknown": "Unknown"
+        },
         "column": {
           "active": "Active",
           "max": "Max",
           "min": "Min",
           "namespace": "Namespace",
-          "paused": "Paused",
           "ready": "Ready"
         },
         "empty": "Nothing to show",
         "list": {
           "title": "Scaled Jobs"
+        },
+        "ready": {
+          "not_ready": "Not ready",
+          "paused": "Paused",
+          "ready": "Ready",
+          "unknown": "Unknown"
         }
       },
       "scaled_object": {
         "action": {
           "open": "Open"
         },
+        "active": {
+          "active": "Active",
+          "not_active": "Not active",
+          "unknown": "Unknown"
+        },
         "column": {
           "active": "Active",
           "max": "Max",
           "min": "Min",
           "namespace": "Namespace",
-          "paused": "Paused",
           "ready": "Ready",
           "target": "Target"
         },
         "empty": "Nothing to show",
         "list": {
           "title": "Scaled Objects"
+        },
+        "ready": {
+          "not_ready": "Not ready",
+          "paused": "Paused",
+          "ready": "Ready",
+          "unknown": "Unknown"
         }
       },
       "secret": {
@@ -4712,6 +4797,11 @@
         "note": {
           "secrets": "Keel may not see Secrets on {clusters}, so it does not read the releases there",
           "unread": "The releases on {clusters} could not be read, so their state is unknown"
+        },
+        "notice": {
+          "edit": "Edit the cluster",
+          "open": "Open the cluster",
+          "title": "No releases are visible"
         },
         "status": {
           "deployed": "Deployed",

@@ -14,7 +14,8 @@ use keel::sdk::tokio::time::{Instant, timeout_at};
 use keel_kube_client::ownership::{self, Application};
 use keel_kube_client::status::{self, Status};
 use keel_kube_client::{
-    CertificateFault, Client, Error, Kind, Name, Namespace, Node, NodeUsage, Scope, Workload,
+    CertificateFault, Client, Error, Kind, Name, Namespace, NamespaceEntry, Node, NodeUsage, Scope,
+    Workload,
 };
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 
@@ -39,11 +40,16 @@ const SYSTEM_PREFIX: &str = "kube-";
 
 pub(crate) type Place = (&'static str, Option<String>);
 
+pub(crate) struct Counted {
+    pub total: Option<i32>,
+    pub read: Option<i32>,
+}
+
 pub(crate) struct Reading {
     pub version: String,
     pub nodes: Option<Nodes>,
     pub usage: Option<Usage>,
-    pub namespaces: Option<i32>,
+    pub namespaces: Counted,
     pub workloads: Vec<Found>,
     pub complete: BTreeSet<Place>,
     pub applications_read: bool,
@@ -368,8 +374,8 @@ async fn gathered(
         .inspect_err(
             |error| tracing::warn!(cluster, error = %error, "the namespaces were not counted"),
         )
-        .ok()
-        .map(|namespaces| number(namespaces.len()));
+        .ok();
+    let namespaces = Counted::of(&way.reading, namespaces.as_deref());
     let mut complete = BTreeSet::new();
     let mut workloads = Vec::new();
     let mut left = MAX_OBJECTS;
@@ -416,6 +422,22 @@ async fn gathered(
         complete,
         applications_read,
         kinds: None,
+    }
+}
+
+impl Counted {
+    fn of(reading: &Scope, found: Option<&[NamespaceEntry]>) -> Self {
+        let is_read = |entry: &&NamespaceEntry| {
+            Namespace::parse(&entry.name).is_ok_and(|name| reading.covers(&name))
+        };
+        Self {
+            total: found.map(|found| number(found.len())),
+            read: match (found, reading) {
+                (Some(found), _) => Some(number(found.iter().filter(is_read).count())),
+                (None, Scope::Named(names)) => Some(number(names.len())),
+                (None, Scope::All | Scope::Except(_)) => None,
+            },
+        }
     }
 }
 

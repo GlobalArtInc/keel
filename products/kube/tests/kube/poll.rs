@@ -36,7 +36,7 @@ const STATE: &str = "SELECT state FROM kube_cluster";
 const SEEN: &str = "SELECT coalesce(seen_at::text, '-') FROM kube_cluster";
 const RELEASED: &str = "SELECT concat_ws('|', namespace, name, status) FROM kube_release";
 const COUNTED: &str = "SELECT coalesce(workloads_read::text, '-') FROM kube_cluster";
-const TOTAL: &str = "SELECT coalesce(namespaces_total::text, '-') FROM kube_cluster";
+const PLACES: &str = "SELECT concat(namespaces_read, ' of ', namespaces_total) FROM kube_cluster";
 const HIDE_BLOG: &str =
     r#"UPDATE kube_cluster SET reads = '{"mode":"except","namespaces":["blog"]}'"#;
 const NOTED: &str = "SELECT coalesce(error, '-') FROM kube_cluster";
@@ -1171,12 +1171,17 @@ async fn a_poll_keeps_only_what_is_chosen_to_read_and_counts_the_namespaces_of_t
     let shop: &[&str] = &["broken", "checkout", "db"];
     let mut many: Vec<String> = (0..20).map(|place| format!("n{place}")).collect();
     many.push("shop".to_owned());
-    for (chosen, expected, at_once) in [
+    for (chosen, expected, at_once, read) in [
         (only(&["shop"]), shop, 0),
-        (only(&["blog"]), &["wiki"], 0),
-        (except(&["shop"]), &[], 1),
-        (except(&["blog"]), shop, 1),
-        (json!({ "mode": "only", "namespaces": many }), shop, 1),
+        (only(&["blog"]), &["wiki"], 0, "1 of 3"),
+        (except(&["shop"]), &[], 1, "2 of 3"),
+        (except(&["blog"]), shop, 1, "2 of 3"),
+        (
+            json!({ "mode": "only", "namespaces": many }),
+            shop,
+            1,
+            "1 of 3",
+        ),
     ] {
         let asked = fake.asked("/apis/apps/v1/deployments");
         let sql = format!("UPDATE kube_cluster SET reads = '{chosen}'");
@@ -1186,11 +1191,11 @@ async fn a_poll_keeps_only_what_is_chosen_to_read_and_counts_the_namespaces_of_t
         assert_eq!(found, expected, "{chosen}");
         let asked = fake.asked("/apis/apps/v1/deployments") - asked;
         assert_eq!(asked > 0, at_once == 1, "{chosen}");
-        assert_eq!(rows(&harness, TOTAL).await, ["3"]);
+        assert_eq!(rows(&harness, PLACES).await, [read], "{chosen}");
     }
     fake.becomes(Mood::Changed);
     polled_again(&harness).await;
-    assert_eq!(rows(&harness, TOTAL).await, ["-"]);
+    assert_eq!(rows(&harness, PLACES).await, ["21 of "]);
     harness.finish().await;
 }
 

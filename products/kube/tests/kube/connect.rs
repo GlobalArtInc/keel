@@ -15,10 +15,10 @@ use crate::support::{
     PRODUCTION, STAGING, boot, data, execute, journal, kinds, sealed_token, seeded,
 };
 
-const CREATE: &str = "kube.cluster.create";
-const CHECK: &str = "kube.cluster.check";
+pub(crate) const CREATE: &str = "kube.cluster.create";
+pub(crate) const CHECK: &str = "kube.cluster.check";
 pub(crate) const GET: &str = "kube.cluster.get";
-const ACCESS: &str = "kube.cluster.access";
+pub(crate) const ACCESS: &str = "kube.cluster.access";
 const DELETE: &str = "kube.cluster.delete";
 const EXPORT: &str = "/api/v1/x/keel/export";
 pub(crate) const PAUSE: Duration = Duration::from_millis(100);

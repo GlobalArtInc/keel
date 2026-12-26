@@ -255,16 +255,8 @@ impl Granted {
         self.secrets.then(|| self.placed())
     }
 
-    pub(crate) fn count(&self, total: Option<i32>) -> Option<i32> {
-        let number = |names: &BTreeSet<Namespace>| i32::try_from(names.len()).unwrap_or(i32::MAX);
-        match self.reading() {
-            Scope::All => total,
-            Scope::Named(names) => {
-                let named = number(&names);
-                Some(total.map_or(named, |total| named.min(total)))
-            }
-            Scope::Except(names) => total.map(|total| total.saturating_sub(number(&names)).max(0)),
-        }
+    pub(crate) fn reads_as(&self, row: &cluster::Model) -> bool {
+        Self::stored(row).is_ok_and(|stored| stored.reading() == self.reading())
     }
 
     pub(crate) fn holds_the_rights_of(&self, other: &Self) -> bool {
@@ -509,21 +501,15 @@ mod tests {
     }
 
     #[test]
-    fn a_choice_of_reading_is_kept_as_it_is_read_back_and_counted_among_all() {
+    fn a_choice_of_reading_is_kept_as_it_is_read_back() {
         let both = scope(&["bank", "shop"]);
-        for (chosen, of_known, of_unknown) in [
-            (Scope::All, Some(24), None),
-            (Scope::Named(both.clone()), Some(2), Some(2)),
-            (Scope::Except(both), Some(22), None),
-        ] {
+        for chosen in [Scope::All, Scope::Named(both.clone()), Scope::Except(both)] {
             let row = cluster::Model {
                 reads: kept(&chosen),
                 ..cluster::sample("view")
             };
             let granted = Granted::stored(&row).expect("the rights");
             assert_eq!(granted.reads, chosen);
-            assert_eq!(granted.count(Some(24)), of_known, "{chosen:?}");
-            assert_eq!(granted.count(None), of_unknown, "{chosen:?}");
         }
     }
 

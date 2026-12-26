@@ -163,6 +163,24 @@ impl Wire {
     pub(crate) fn stream(&self) -> &UnixStream {
         &self.stream
     }
+
+    pub(crate) fn listener(&self) -> Result<Option<u32>, Error> {
+        listener_of(&self.stream)
+            .map_err(|_| Error::unread("the system does not tell who listens on the socket"))
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn listener_of(stream: &UnixStream) -> io::Result<Option<u32>> {
+    use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
+
+    let credentials = getsockopt(stream, PeerCredentials)?;
+    Ok(u32::try_from(credentials.pid()).ok().filter(|pid| *pid > 0))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn listener_of(_: &UnixStream) -> io::Result<Option<u32>> {
+    Ok(None)
 }
 
 fn connect(path: &Path, deadline: Option<Instant>) -> io::Result<UnixStream> {

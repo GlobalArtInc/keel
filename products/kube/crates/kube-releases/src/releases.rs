@@ -5,13 +5,19 @@ use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
 use keel::sdk::sea_orm::{
     ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
-use keel_kube_clusters::api::{CLUSTER_PARAM, inside, scoped_cluster, snapshots};
+use keel::sdk::system::Texts;
+use keel_kube_clusters::api::{CLUSTER_PARAM, Clusters, inside, scoped_cluster, snapshots};
 
 use crate::{poll, release};
 
 const READ: &str = "kube.release.read";
 const NAMESPACE: &str = "namespace";
 const MAX_OPTIONS: u32 = 100;
+const CLUSTER_EDIT: &str = "kube.cluster.edit";
+const CLUSTER_OVERVIEW: &str = "kube.cluster.overview";
+const CLOSED: &str = "kube.release.notice.title";
+const EDIT: &str = "kube.release.notice.edit";
+const OPEN: &str = "kube.release.notice.open";
 pub(crate) const STATUSES: [(&str, Tone); 9] = [
     ("deployed", Tone::Success),
     ("failed", Tone::Danger),
@@ -51,8 +57,37 @@ impl ListSource for Releases {
             select = select.filter(release::Column::ClusterId.eq(cluster));
         }
         let page = fetch_page(select, call, spec).await?;
-        Ok(page.notes(poll::notes(call).await?))
+        let notes = poll::notes(call).await?;
+        let query = call.params();
+        let is_narrowed = !query.search.trim().is_empty() || !query.filters.is_empty();
+        let keeps_table = page.total > 0 || is_narrowed || notes.is_empty();
+        match scoped_cluster(&query.scope).filter(|_| !keeps_table) {
+            Some(chosen) => Ok(page.notice(closed(call, chosen, &notes).await?)),
+            None => Ok(page.notes(notes)),
+        }
     }
+}
+
+async fn closed(call: &Call<ListQuery>, chosen: String, notes: &[String]) -> Result<Notice> {
+    let texts = call.require::<dyn Texts>()?;
+    let lang = call.principal().lang.as_str();
+    let said = |key: &str| {
+        texts
+            .text(lang, key, &json!({}))
+            .unwrap_or_else(|| key.to_owned())
+    };
+    let notice = Notice::new(said(CLOSED)).text(notes.join(". "));
+    let clusters = call.require::<dyn Clusters>()?;
+    let connected = clusters.connected(call.db()).await?;
+    let is_off = connected
+        .iter()
+        .any(|cluster| cluster.id == chosen && cluster.secrets.is_none());
+    let (label, screen, param) = if is_off {
+        (EDIT, CLUSTER_EDIT, "id")
+    } else {
+        (OPEN, CLUSTER_OVERVIEW, CLUSTER_PARAM)
+    };
+    Ok(notice.open(said(label), screen, [(param.to_owned(), json!(chosen))]))
 }
 
 pub(crate) fn list() -> FunctionDef {
@@ -134,6 +169,7 @@ pub(crate) fn namespaces() -> FunctionDef {
                     .map(|name| Choice::new(name.clone(), name))
                     .collect(),
                 more,
+                total: None,
             })
         })
 }

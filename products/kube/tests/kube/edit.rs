@@ -576,6 +576,7 @@ async fn what_is_read_changes_at_once_without_the_cluster_and_without_a_command(
         &harness,
         &format!(
             "UPDATE kube_cluster SET server = '{server}', own_account = true, problems = 2,
+                                     namespaces_total = 24, namespaces_read = 24,
                                      workloads_read = 'true' WHERE id = '{PRODUCTION}';
              UPDATE kube_workload SET status = 'failed' WHERE name = 'kube-proxy'"
         ),
@@ -604,6 +605,8 @@ async fn what_is_read_changes_at_once_without_the_cluster_and_without_a_command(
     assert_eq!(narrowed["manifest"], Value::Null);
     assert_eq!(narrowed["reads"], only(&["shop"]));
     assert_eq!(narrowed["version"], json!("1.34.2"));
+    let counted = |answer: &Value| json!([answer["namespacesRead"], answer["namespacesTotal"]]);
+    assert_eq!(counted(narrowed), json!([null, 24]));
     let rows = async |sql: &str| harness.database().rows(sql).await;
     assert_eq!(rows(workloads).await, ["checkout", "collector"]);
     assert_eq!(rows(state).await, [r#"production|only|["shop"]|1"#]);
@@ -618,7 +621,10 @@ async fn what_is_read_changes_at_once_without_the_cluster_and_without_a_command(
     assert_eq!(published["from"]["reads"], all);
 
     let renamed = with(kept(server), json!({ "name": "office" }));
-    data(&harness.call(Who::Admin, EDIT, renamed.clone()).await);
+    let polled = "UPDATE kube_cluster SET namespaces_read = 1";
+    execute(&harness, polled).await;
+    let kept = harness.call(Who::Admin, EDIT, renamed.clone()).await;
+    assert_eq!(counted(data(&kept)), json!([1, 24]));
     assert_eq!(rows(state).await, [r#"office|only|["shop"]|1"#]);
     let whole = with(renamed, json!({ "reads": all }));
     data(&harness.call(Who::Admin, EDIT, whole).await);

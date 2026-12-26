@@ -1222,6 +1222,7 @@ pub(crate) fn options() -> FunctionDef {
                     })
                     .collect(),
                 more,
+                total: None,
             })
         })
 }

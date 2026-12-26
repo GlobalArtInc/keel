@@ -1839,6 +1839,29 @@ describe('a filter that stays in sight', () => {
     expect(fixture.componentInstance.tableFilters()).toEqual([]);
   });
 
+  it('gives way, in the header too, to a choice made elsewhere', async () => {
+    const yielding: Descriptor = {
+      ...PINNED,
+      ui: {
+        ...PINNED.ui!,
+        columns: PINNED.ui!.columns!.map((column) =>
+          column.key === 'status' && column.filter
+            ? { ...column, filter: { ...column.filter, unless: 'zone' } }
+            : column,
+        ),
+      },
+    };
+    const fixture = await render(client({ descriptors: [yielding] }), yielding, { zone: 'z1' });
+    const element: HTMLElement = fixture.nativeElement;
+    const status = () => fixture.componentInstance.columns().find(({ key }) => key === 'status');
+    expect(element.querySelector('button[data-pinned="status"]')).toBeNull();
+    expect(status()?.filterable).toBeFalsy();
+    fixture.componentRef.setInput('params', {});
+    await settle(fixture);
+    expect(element.querySelector('button[data-pinned="status"]')).not.toBeNull();
+    expect(status()?.filterable).toBe(true);
+  });
+
   it('closes on Escape giving the focus back, and goes with its column', async () => {
     const { fixture, element, chip } = await shown();
     chip.focus();

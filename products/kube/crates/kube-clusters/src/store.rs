@@ -66,7 +66,8 @@ pub(crate) async fn write(
             after.memory_total = nodes.and_then(|nodes| nodes.memory);
             after.cpu_used = usage.map(|usage| usage.cpu);
             after.memory_used = usage.map(|usage| usage.memory);
-            after.namespaces_total = reading.namespaces;
+            after.namespaces_total = reading.namespaces.total;
+            after.namespaces_read = reading.namespaces.read;
             if let Some(kinds) = &reading.kinds {
                 after.kinds = Some(json!(kinds));
             }
@@ -109,6 +110,7 @@ pub(crate) async fn write(
         row.kinds = Set(after.kinds);
         row.workloads_read = Set(after.workloads_read);
         row.namespaces_total = Set(after.namespaces_total);
+        row.namespaces_read = Set(after.namespaces_read);
         row.seen_at = Set(after.seen_at);
         row.update(&tx).await?;
     }
@@ -154,6 +156,7 @@ struct Shown<'a> {
     kinds: Option<&'a Value>,
     workloads_read: Option<&'a Value>,
     namespaces_total: Option<i32>,
+    namespaces_read: Option<i32>,
 }
 
 fn shown(row: &cluster::Model) -> Shown<'_> {
@@ -166,6 +169,7 @@ fn shown(row: &cluster::Model) -> Shown<'_> {
         kinds: row.kinds.as_ref(),
         workloads_read: row.workloads_read.as_ref(),
         namespaces_total: row.namespaces_total,
+        namespaces_read: row.namespaces_read,
     }
 }
 

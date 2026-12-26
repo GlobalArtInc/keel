@@ -125,6 +125,7 @@ impl Own for Pods {
                 let used = used.get(&(namespace, pod.name.as_str())).copied();
                 let cells = cells(&pod, owner.as_ref(), &places, used);
                 Line {
+                    pause_unread: false,
                     kind: asked.entry,
                     uid: pod.uid,
                     name: pod.name,

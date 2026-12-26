@@ -11,6 +11,7 @@ use crate::kinds::SECTIONS;
 use crate::object_list::{READ, Reader, Reads};
 use crate::object_place::Gate;
 use crate::pod_list;
+use crate::poll::is_system;
 use crate::snapshots::Sheet;
 
 pub(crate) const OPTIONS: &str = "kube.namespace.options";
@@ -18,6 +19,7 @@ const MAX_OPTIONS: u32 = 1000;
 const ALL: &str = "all";
 const PODS: &str = "kube.namespace.hint.pods";
 const PODS_ONE: &str = "kube.namespace.hint.pods_one";
+const SYSTEM: &str = "kube.namespace.tag.system";
 const WAIT: Duration = Duration::from_secs(2);
 const READS: Reads = Reads {
     section: OPTIONS,
@@ -113,6 +115,7 @@ async fn offered(call: &Call<OptionsQuery>, reader: &Reader) -> Result<Choices> 
         return Ok(Choices {
             data: known.collect(),
             more: false,
+            total: None,
         });
     }
     let reading = if is_all { Scope::All } else { gate.readable()? };
@@ -135,6 +138,7 @@ async fn offered(call: &Call<OptionsQuery>, reader: &Reader) -> Result<Choices> 
                 .collect()
         }
     };
+    let total = names.len() as u64;
     let search = query.search.trim().to_lowercase();
     let after = query.cursor.as_deref().unwrap_or_default();
     let limit = query.limit.clamp(1, MAX_OPTIONS) as usize;
@@ -153,7 +157,10 @@ async fn offered(call: &Call<OptionsQuery>, reader: &Reader) -> Result<Choices> 
     let texts = call.require::<dyn Texts>()?;
     let lang = call.principal().lang.as_str();
     let choice = |name: &Namespace| {
-        let choice = Choice::new(name.as_str(), name.as_str());
+        let mut choice = Choice::new(name.as_str(), name.as_str());
+        if is_system(name.as_str()) {
+            choice = choice.tag(SYSTEM);
+        }
         match pods.as_ref().and_then(|pods| pods.within(name)) {
             Some(count) => choice.hint(hint(count, texts.as_ref(), lang)),
             None => choice,
@@ -162,6 +169,7 @@ async fn offered(call: &Call<OptionsQuery>, reader: &Reader) -> Result<Choices> 
     Ok(Choices {
         data: found.iter().map(choice).collect(),
         more,
+        total: Some(total),
     })
 }
 

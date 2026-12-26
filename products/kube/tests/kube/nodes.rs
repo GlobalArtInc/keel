@@ -151,7 +151,7 @@ async fn nodes_are_listed_without_the_metrics_and_without_the_pods() {
     let refused = list(&harness, NODES, json!({})).await;
     let right = json!({ "verb": "list", "resource": "nodes", "group": "\"\"" });
     let title = words(&harness, "kube.object.refusal.foreign.title", &right);
-    assert_eq!(refused["notes"][0], json!(title));
+    assert_eq!(refused["notice"]["title"], json!(title));
     harness.finish().await;
 }
 

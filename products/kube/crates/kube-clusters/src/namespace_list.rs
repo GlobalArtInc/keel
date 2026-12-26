@@ -35,6 +35,7 @@ impl Own for Namespaces {
                     _ => None,
                 };
                 Line {
+                    pause_unread: false,
                     kind: asked.entry,
                     uid: row.uid,
                     name: row.name,

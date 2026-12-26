@@ -8,7 +8,7 @@ use keel::sdk::sea_orm::{
 use keel::sdk::system::Texts;
 
 use crate::api::{CLUSTER_PARAM, scoped_cluster};
-use crate::object_list::SYSTEM;
+use crate::object_list::{ANYWHERE, SYSTEM};
 use crate::object_place::chosen_cluster;
 use crate::workload_actions::{RESTART, SCALE};
 use crate::{cluster, snapshot, workload};
@@ -200,11 +200,29 @@ impl ListSource for Workloads {
 }
 
 fn shortened(image: &str) -> String {
-    match image.split_once('/') {
+    let (name, digest) = image
+        .split_once('@')
+        .map_or((image, None), |(name, digest)| (name, Some(digest)));
+    let name = match name.split_once('/') {
         Some((host, rest)) if host == "localhost" || host.contains(['.', ':']) => {
             format!("…/{rest}")
         }
-        _ => image.to_owned(),
+        _ => name.to_owned(),
+    };
+    match digest {
+        Some(digest) => format!("{name}@{}", short_digest(digest)),
+        None => name,
+    }
+}
+
+fn short_digest(digest: &str) -> String {
+    match digest.split_once(':') {
+        Some((algorithm, hex))
+            if hex.len() > 12 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+        {
+            format!("{algorithm}:{}", hex.get(..12).unwrap_or(hex))
+        }
+        _ => digest.to_owned(),
     }
 }
 
@@ -250,7 +268,8 @@ fn listed(name: &'static str, entity: &str, kind: Option<&'static str>) -> Funct
     screen = screen.column(
         Column::new(NAMESPACE, ColumnType::Text)
             .sortable()
-            .filter_remote("kube.workload.namespaces"),
+            .filter_remote("kube.workload.namespaces")
+            .pinned(ANYWHERE),
     );
     if kind.is_none() {
         screen = screen.column(
@@ -352,6 +371,44 @@ pub(crate) fn namespaces() -> FunctionDef {
                     .map(|name| Choice::new(name.clone(), name))
                     .collect(),
                 more,
+                total: None,
             })
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_image_keeps_its_registry_rule_and_its_digest_is_cut_to_twelve_hex_digits() {
+        const HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        for (image, expected) in [
+            (
+                format!("registry.example.com/shop/checkout:1.4.2@sha256:{HEX}"),
+                "…/shop/checkout:1.4.2@sha256:0123456789ab",
+            ),
+            (format!("app@sha256:{HEX}"), "app@sha256:0123456789ab"),
+            (
+                format!("registry.example.com/shop/checkout@sha256:{HEX}"),
+                "…/shop/checkout@sha256:0123456789ab",
+            ),
+            (
+                "registry.example.com/shop/checkout:1.4.2".to_owned(),
+                "…/shop/checkout:1.4.2",
+            ),
+            (
+                format!("localhost/app@sha256:{HEX}"),
+                "…/app@sha256:0123456789ab",
+            ),
+            ("app@sha256:abc".to_owned(), "app@sha256:abc"),
+            ("app@broken".to_owned(), "app@broken"),
+            (
+                "app@sha256:0123456789ab€".to_owned(),
+                "app@sha256:0123456789ab€",
+            ),
+        ] {
+            assert_eq!(shortened(&image), expected, "{image}");
+        }
+    }
 }

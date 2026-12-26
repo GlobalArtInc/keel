@@ -36,6 +36,7 @@ pub(crate) struct Line {
     pub namespace: Option<Namespace>,
     pub created_at: Option<DateTime<Utc>>,
     pub cells: Vec<Option<Cell>>,
+    pub pause_unread: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,7 +128,9 @@ impl Sheet {
     }
 
     fn is_complete(&self) -> bool {
-        self.missed.is_empty() && self.closed.is_empty()
+        self.missed.is_empty()
+            && self.closed.is_empty()
+            && !self.lines.iter().any(|line| line.pause_unread)
     }
 }
 
@@ -477,6 +480,7 @@ mod tests {
 
     fn line(name: &str) -> Line {
         Line {
+            pause_unread: false,
             kind: catalog::by_id("config_map").expect("a kind"),
             uid: String::new(),
             name: name.to_owned(),
@@ -541,14 +545,19 @@ mod tests {
             refusal: Refusal::Outdated,
         }];
         let gone = Namespace::parse("gone").expect("a namespace");
-        for (took, lives, missed, closed) in [
-            (0, 5, Vec::new(), None),
-            (2, 8, Vec::new(), None),
-            (14, 30, Vec::new(), None),
-            (14, 5, missed, None),
-            (14, 5, Vec::new(), Some(gone)),
+        for (took, lives, missed, closed, pause_unread) in [
+            (0, 5, Vec::new(), None, false),
+            (2, 8, Vec::new(), None, false),
+            (14, 30, Vec::new(), None, false),
+            (14, 5, missed, None, false),
+            (14, 5, Vec::new(), Some(gone), false),
+            (14, 5, Vec::new(), None, true),
         ] {
-            let sheet = Arc::new(Sheet::new(Vec::new(), false, missed).without(closed));
+            let line = Line {
+                pause_unread,
+                ..line("apps")
+            };
+            let sheet = Arc::new(Sheet::new(vec![line], false, missed).without(closed));
             let mut shelf = Shelf::default();
             let now = Instant::now();
             let ticket = started(&mut shelf, &own, now);

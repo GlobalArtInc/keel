@@ -24,7 +24,7 @@ const OVERVIEW: &str = "kube.flux.overview";
 const PATH: &str = "kube/resources/flux/overview";
 const ABSENT: &str = "kube.flux.absent";
 const CLOSED: &str = "kube.cluster.error.forbidden";
-const TOOLKIT: &str = ".toolkit.fluxcd.io";
+pub(crate) const TOOLKIT: &str = ".toolkit.fluxcd.io";
 const COUNTS: &str = "counts";
 const FAILURE: &str = "failure";
 const PAUSE: &str = "pause";
@@ -319,7 +319,7 @@ async fn part(
     Err(refusal)
 }
 
-async fn objects(
+pub(crate) async fn objects(
     client: &Client,
     entry: &'static Entry,
     scope: &Scope,
@@ -347,6 +347,7 @@ fn summed(entry: &'static Entry, objects: &[FluxObject]) -> Vec<Line> {
     let in_state = |state: FluxState| objects.iter().filter(move |object| object.state == state);
     let count = |state| Some(Cell::Number(in_state(state).count() as f64));
     let mut lines = vec![Line {
+        pause_unread: false,
         kind: entry,
         uid: String::new(),
         name: String::new(),
@@ -399,6 +400,7 @@ fn noted(
 ) -> Line {
     let said = said.iter().map(|text| (*text).clone().map(Cell::Text));
     Line {
+        pause_unread: false,
         kind,
         uid: String::new(),
         name: object.name.clone(),

@@ -41,6 +41,7 @@ mod served;
 mod service_list;
 mod snapshot;
 mod snapshots;
+mod standing;
 mod store;
 mod workload;
 mod workload_actions;

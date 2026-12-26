@@ -1,4 +1,5 @@
 import {
+  ChangeDetectorRef,
   Component,
   ElementRef,
   Injector,
@@ -41,6 +42,7 @@ import { KeelProductChoices } from './product-choices';
 import { KeelProductHeadComponent } from './product-head.component';
 import { ownSectionOf, type ProductEntry } from './product-menu';
 import { KeelProductMenu } from './product-menu.service';
+import { KeelProductShownComponent } from './product-shown.component';
 import {
   brandOf,
   leavesOf,
@@ -60,6 +62,16 @@ export const REFRESH_LABEL_KEY = 'keel.shell.workspace.refresh';
 export const OPEN_NEW_LABEL_KEY = 'keel.shell.workspace.open_new';
 
 const NO_BRAND: BootBrand = { name: '', hue: 0, chroma: 0 };
+const NARROW_CHOICE = 'phx-sidebar keel-product-narrow .narrow';
+const ACTIVE_TAB = 'phx-tab-bar [role="tab"][aria-selected="true"]';
+
+function keepInPlace(element: HTMLElement, top: number): void {
+  const moved = element.getBoundingClientRect().top - top;
+  const scroller = element.closest('.menu');
+  if (moved !== 0 && scroller !== null) {
+    scroller.scrollTop += moved;
+  }
+}
 
 export function plainClick(event: MouseEvent): boolean {
   return (
@@ -90,6 +102,7 @@ export function plainClick(event: MouseEvent): boolean {
     KeelRailComponent,
     KeelBrandComponent,
     KeelProductHeadComponent,
+    KeelProductShownComponent,
   ],
   providers: [KeelProductChoices, KeelProductMenu],
   template: `
@@ -115,6 +128,7 @@ export function plainClick(event: MouseEvent): boolean {
             (listed)="product.reload()"
             (choose)="product.choose($event)"
             (follow)="product.follow($event)"
+            (narrowTo)="product.narrowTo($event)"
           />
           @for (block of view.blocks; track $index) {
             <phx-sidebar-group
@@ -127,12 +141,15 @@ export function plainClick(event: MouseEvent): boolean {
                 @if (entry.tabs.length > 0) {
                   <phx-sidebar-item
                     class="branch"
+                    [attr.data-branch]="entry.path"
                     [label]="entry.label"
                     [icon]="entry.icon"
                     [badge]="badgeOf(entry)"
-                    [active]="railed() && holds(entry, view.highlighted)"
+                    [active]="
+                      (railed() || !product.isOpen(entry)) && holds(entry, view.highlighted)
+                    "
                     [expanded]="product.isOpen(entry)"
-                    (expandedChange)="product.setOpen(entry, $event)"
+                    (expandedChange)="toggleBranch(entry, $event)"
                   >
                     @for (child of entry.tabs; track child.path) {
                       <phx-sidebar-item
@@ -244,6 +261,7 @@ export function plainClick(event: MouseEvent): boolean {
           }
         </phx-tab-group>
       }
+      <keel-product-shown [value]="product.shownOnly()" (showAll)="showAll()" />
       <router-outlet />
     </phx-layout>
   `,
@@ -442,6 +460,7 @@ export class KeelLayoutComponent {
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
+  private readonly changes = inject(ChangeDetectorRef);
 
   constructor() {
     afterRenderEffect(() => {
@@ -500,6 +519,28 @@ export class KeelLayoutComponent {
   openInNewTab(entry: MenuEntry): void {
     this.product.showProduct();
     void this.workspace.openInNewTab(entry);
+  }
+
+  protected toggleBranch(entry: ProductEntry, open: boolean): void {
+    const branches = this.host.nativeElement.querySelectorAll<HTMLElement>('[data-branch]');
+    const header = [...branches]
+      .find((branch) => branch.dataset['branch'] === entry.path)
+      ?.querySelector<HTMLElement>('button.item');
+    const top = header?.getBoundingClientRect().top ?? 0;
+    this.product.setOpen(entry, open);
+    if (header) {
+      this.changes.detectChanges();
+      keepInPlace(header, top);
+    }
+  }
+
+  protected showAll(): void {
+    const root = this.host.nativeElement;
+    const tucked = this.layoutState.mobile() || this.layoutState.sidebarCollapsed();
+    const choice = tucked ? null : root.querySelector<HTMLElement>(NARROW_CHOICE);
+    const rest = choice ?? root.querySelector<HTMLElement>(ACTIVE_TAB);
+    rest?.focus({ preventScroll: true });
+    this.product.narrowTo('');
   }
 
   holds(branch: ProductEntry, highlighted: string | null): boolean {

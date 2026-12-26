@@ -42,6 +42,10 @@ fn told(harness: &Harness, reason: &str) -> Value {
     json!(["title", "text"].map(word))
 }
 
+fn said(page: &Value) -> Value {
+    json!(["title", "text"].map(|part| &page["notice"][part]))
+}
+
 fn numbered(count: usize) -> Vec<String> {
     (0..count).map(|place| format!("n{place:02}")).collect()
 }
@@ -79,7 +83,9 @@ async fn a_namespace_left_out_is_closed_to_every_list_and_page_and_the_cluster_i
         ] {
             let shop = json!({ "filters": [{ "key": "namespace", "value": "shop" }] });
             let page = list(&harness, function, shop).await;
-            assert_eq!(page["notes"], expected, "{function} {chosen}");
+            assert_eq!(said(&page), expected, "{function} {chosen}");
+            let screen = &page["notice"]["open"]["screen"];
+            assert_eq!(screen, &json!("kube.cluster.edit"), "{function}");
             assert_eq!(page["total"], json!(0), "{function}");
         }
         for (function, rest) in [
@@ -191,7 +197,7 @@ async fn nothing_to_read_is_a_refusal_and_not_an_empty_list() {
     let expected = told(&harness, "kube.object.refusal.nothing_read");
     for function in [CONFIG_MAPS, "kube.namespace.list"] {
         let page = list(&harness, function, json!({})).await;
-        assert_eq!(page["notes"], expected, "{function}");
+        assert_eq!(said(&page), expected, "{function}");
     }
     let params = json!({ "scope": { "cluster": PRODUCTION } });
     let offered = harness.call(Who::Admin, NAMESPACES, params).await;
@@ -256,7 +262,7 @@ async fn a_namespace_gone_from_the_cluster_is_named_and_closes_no_other() {
     let gone = json!({ "filters": [{ "key": "namespace", "value": "gone" }] });
     let alone = list(&harness, CONFIG_MAPS, gone).await;
     let outdated = told(&harness, "kube.object.refusal.outdated");
-    assert_eq!(alone["notes"], outdated);
+    assert_eq!(said(&alone), outdated);
     harness.finish().await;
 }
 
@@ -294,16 +300,16 @@ async fn stored_workloads_of_a_namespace_left_out_are_neither_listed_nor_counted
     let fake = Fake::start(well);
     let harness = seeded().await;
     attach(&harness, &fake, "view", "null").await;
-    execute(&harness, "UPDATE kube_cluster SET namespaces_total = 24").await;
-    for (chosen, listed, total, read) in [
-        (Value::Null, 1, 2, Some(24)),
-        (only(&["shop", "blog"]), 1, 1, Some(2)),
-        (except(&["shop"]), 0, 1, Some(23)),
+    let counted = "UPDATE kube_cluster SET namespaces_total = 24, namespaces_read = 20";
+    execute(&harness, counted).await;
+    for (chosen, listed, total) in [
+        (Value::Null, 1, 2),
+        (only(&["shop", "blog"]), 1, 1),
+        (except(&["shop"]), 0, 1),
         (
             json!({ "mode": "only", "namespaces": ["Not a name"] }),
             0,
             0,
-            None,
         ),
     ] {
         reading(&harness, &chosen).await;
@@ -328,7 +334,7 @@ async fn stored_workloads_of_a_namespace_left_out_are_neither_listed_nor_counted
             .await;
         let page = data(&page);
         assert_eq!(page["workloads"]["total"], json!(total), "{chosen}");
-        let counted = json!({ "read": read, "total": 24 });
+        let counted = json!({ "read": 20, "total": 24 });
         assert_eq!(page["namespaces"], counted, "{chosen}");
     }
     harness.finish().await;
@@ -338,7 +344,8 @@ async fn stored_workloads_of_a_namespace_left_out_are_neither_listed_nor_counted
 async fn a_form_is_offered_what_is_left_out_too_and_pods_are_counted_only_where_keel_reads() {
     let fake = Fake::start(|seen| match seen.path.as_str() {
         "/api/v1/namespaces" => {
-            let found = ["bank", "blog", "shop"].map(|name| row("", name, json!([name])));
+            let found =
+                ["bank", "blog", "kube-system", "shop"].map(|name| row("", name, json!([name])));
             table(&["Name"], &found, "")
         }
         "/api/v1/pods" => {
@@ -353,16 +360,24 @@ async fn a_form_is_offered_what_is_left_out_too_and_pods_are_counted_only_where_
     reading(&harness, &except(&["bank"])).await;
     let asked = |all: Value| json!({ "scope": { "cluster": PRODUCTION, "all": all } });
 
-    let blog = json!(["blog", "1 pod"]);
-    let shop = json!(["shop", "2 pods"]);
+    let blog = json!(["blog", "1 pod", null]);
+    let system = json!(["kube-system", "0 pods", "kube.namespace.tag.system"]);
+    let shop = json!(["shop", "2 pods", null]);
     for (all, expected) in [
-        (json!(false), vec![blog.clone(), shop.clone()]),
-        (json!(true), vec![json!(["bank", null]), blog, shop]),
+        (
+            json!(false),
+            vec![blog.clone(), system.clone(), shop.clone()],
+        ),
+        (
+            json!(true),
+            vec![json!(["bank", null, null]), blog, system, shop],
+        ),
     ] {
         let offered = harness.call(Who::Admin, NAMESPACES, asked(all)).await;
+        assert_eq!(data(&offered)["total"], json!(expected.len()));
         let offered: Vec<Value> = rows(data(&offered))
             .iter()
-            .map(|choice| json!([choice["value"], choice["hint"]]))
+            .map(|choice| json!([choice["value"], choice["hint"], choice["tag"]]))
             .collect();
         assert_eq!(offered, expected);
     }

@@ -8,6 +8,7 @@ import {
   type PhxIconName,
 } from '@globalart/phoenix-ui';
 import type { SwitcherLink, SwitcherView } from './product-menu';
+import { KeelProductNarrowComponent } from './product-narrow.component';
 
 export const MENU_ALL_KEY = 'keel.shell.menu.all';
 export const MENU_NONE_KEY = 'keel.shell.menu.none';
@@ -22,6 +23,7 @@ const OPENING_KEYS: readonly string[] = ['ArrowDown', 'ArrowUp'];
     PhxDropdownItemComponent,
     PhxDropdownTriggerDirective,
     PhxIconComponent,
+    KeelProductNarrowComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -54,6 +56,9 @@ const OPENING_KEYS: readonly string[] = ['ArrowDown', 'ArrowUp'];
         <span class="text">{{ switcher.chosen?.label ?? switcher.label }}</span>
         <phx-icon class="arrows" name="chevrons-up-down" />
       </button>
+      @if (switcher.narrow; as narrow) {
+        <keel-product-narrow [view]="narrow" (apply)="narrowTo.emit($event)" />
+      }
       <phx-dropdown
         #list
         menu
@@ -213,6 +218,7 @@ export class KeelProductHeadComponent {
   readonly listed = output<void>();
   readonly choose = output<string>();
   readonly follow = output<SwitcherLink>();
+  readonly narrowTo = output<string>();
 
   protected readonly popupWidth = POPUP_MAX_WIDTH;
   protected readonly allLabel = computed(() => this.i18n.t(MENU_ALL_KEY));

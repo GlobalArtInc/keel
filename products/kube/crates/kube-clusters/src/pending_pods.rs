@@ -80,6 +80,7 @@ impl Own for PendingPods {
             .zip(waits)
             .zip(owners)
             .map(|((pod, wait), owner)| Line {
+                pause_unread: false,
                 kind: asked.entry,
                 uid: pod.uid,
                 name: pod.name,

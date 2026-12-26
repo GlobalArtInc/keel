@@ -219,7 +219,8 @@
             "normal",
             "warning"
           ]
-        }
+        },
+        "pinned": "kube.event.any_type"
       },
       {
         "key": "reason",
@@ -228,7 +229,14 @@
       },
       {
         "key": "object",
-        "type": "text",
+        "type": "link",
+        "to": {
+          "screen": "kube.object.get",
+          "params": {
+            "id": "$target",
+            "cluster": "$screen.params.cluster"
+          }
+        },
         "sortable": true,
         "primary": true
       },
@@ -238,7 +246,8 @@
         "sortable": true,
         "filter": {
           "remote": "kube.namespace.options"
-        }
+        },
+        "pinned": "kube.object.anywhere"
       },
       {
         "key": "message",

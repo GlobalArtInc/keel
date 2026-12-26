@@ -63,6 +63,7 @@ impl Own for Nodes {
             .nodes
             .into_iter()
             .map(|node| Line {
+                pause_unread: false,
                 kind: asked.entry,
                 cells: cells(&node, used.get(node.name.as_str()).copied()),
                 uid: node.uid,
@@ -193,6 +194,7 @@ impl Own for Crowd {
                 .into_iter()
                 .flatten()
                 .map(|(node, count)| Line {
+                    pause_unread: false,
                     kind: asked.entry,
                     uid: String::new(),
                     name: node,
@@ -318,6 +320,7 @@ mod tests {
         cells[pod_list::STATUS_PLACE] = status.map(text);
         cells[pod_list::NODE_PLACE] = node.map(text);
         Line {
+            pause_unread: false,
             kind: catalog::by_id("pod").expect("a kind"),
             uid: String::new(),
             name: String::new(),

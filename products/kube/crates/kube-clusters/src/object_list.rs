@@ -12,25 +12,30 @@ use keel::sdk::tokio::time::{Instant, timeout, timeout_at};
 use keel::types::{Filter, FilterOp, FilterValue};
 use keel_kube_client::catalog::{self, Entry};
 use keel_kube_client::{
-    Cell, Client, Error, Namespace, ObjectKind, Row, Scope, Shape, Table, TableQuery, quantity,
-    shown_address, shown_host,
+    Cell, Client, Error, FluxObjects, FluxState, Namespace, ObjectKind, ObjectName, Row, Scope,
+    Shape, Table, TableQuery, quantity, shown_address, shown_host,
 };
 
 use crate::api::{CLUSTER_PARAM, Stored};
+use crate::flux_page::{self, TOOLKIT};
 use crate::kinds::{OwnColumn, Section};
 use crate::object_actions::{DELETE, DELETED, PREVIEW};
 use crate::object_page::GET;
 use crate::object_place::{Gate, ObjectAddress, ObjectRow, Refusal};
 use crate::poll::is_system;
 use crate::snapshots::{Key, Line, Missed, ROWS, Sheet, Sheets, unanswered};
+use crate::standing::{Course, Standing};
+use crate::workload_page::within;
 use crate::{namespace_facts, namespaces};
 
 pub(crate) const READ: &str = "kube.object.read";
 const CUT: &str = "kube.object.cut";
 pub(crate) const SYSTEM: &str = "kube.object.system";
+pub(crate) const ANYWHERE: &str = "kube.object.anywhere";
 const MISSED: &str = "kube.object.missed";
 const CLOSED: &str = "kube.object.closed";
 const CLOSED_NAMED: usize = 5;
+const UNREAD: &str = "kube.object.pauses_unread";
 const NAME: &str = "name";
 const NAMESPACE: &str = "namespace";
 const KIND: &str = "kind";
@@ -42,6 +47,9 @@ const SECRET: &str = "secret";
 const NOTHING: [&str; 3] = ["<none>", "<unset>", "N/A"];
 const WHOLE_NUMBERS: f64 = 9_007_199_254_740_992.0;
 const BESIDE: Duration = Duration::from_secs(1);
+const PAUSES: Duration = Duration::from_secs(2);
+const PAUSED: &str = "Paused";
+const OPENED: [(&str, &str); 2] = [("id", "$object"), (CLUSTER_PARAM, "$screen.params.cluster")];
 
 #[derive(Clone, Copy)]
 pub(crate) struct Reads {
@@ -58,6 +66,7 @@ pub(crate) struct Asked<'r> {
     pub entry: &'static Entry,
     pub scope: &'r Scope,
     pub wanted: &'r Scope,
+    pub permitted: &'r Scope,
     pub secrets: Option<&'r Scope>,
     pub rows: usize,
     pub until: Instant,
@@ -342,6 +351,7 @@ async fn part(
 ) -> Part {
     let cluster = gate.row().id.as_str();
     let scope = gate.way(entry, &wanted)?;
+    let permitted = gate.permitted()?;
     let secrets =
         catalog::by_id(SECRET).and_then(|secret| gate.list(secret, &BTreeSet::new()).ok());
     let asked = Asked {
@@ -350,6 +360,7 @@ async fn part(
         entry,
         scope: &scope,
         wanted: &wanted,
+        permitted: &permitted,
         secrets: secrets.as_ref(),
         rows,
         until: until - BESIDE,
@@ -385,22 +396,100 @@ fn is_kept(asked: Asked<'_>, line: &Line) -> bool {
 }
 
 async fn tabled(asked: Asked<'_>, columns: &[OwnColumn]) -> Result<Lines, Error> {
-    let table = table(asked).await?;
+    let (table, courses) = tokio::try_join!(table(asked), async {
+        Ok::<_, Error>(courses(asked, columns).await)
+    })?;
     let place = |name: &str| table.columns.iter().position(|sent| sent.name == name);
     let places: Vec<Option<usize>> = columns
         .iter()
         .map(|own| place(own.from).or_else(|| place(own.other?)))
         .collect();
+    let printed = place(PAUSED);
+    let course = |row: &Row| {
+        let told = printed.and_then(|place| fitting(Shape::Flag, row.cells.get(place)?.as_ref()?));
+        if told == Some(Cell::Flag(true)) {
+            Course::Paused
+        } else {
+            courses.one(row.namespace.as_ref(), row.object.as_ref())
+        }
+    };
     let lines = table
         .rows
         .into_iter()
-        .map(|row| Line::of(asked.entry, row, columns, &places))
+        .map(|row| {
+            let course = course(&row);
+            Line::of(asked.entry, row, columns, &places, course)
+        })
         .collect();
     Ok(Lines {
         lines,
         cut: table.cut,
         closed: table.closed,
     })
+}
+
+struct Courses {
+    read: BTreeMap<(Option<Namespace>, ObjectName), Course>,
+    others: Course,
+}
+
+impl Courses {
+    fn all(others: Course) -> Self {
+        Self {
+            read: BTreeMap::new(),
+            others,
+        }
+    }
+
+    fn of(found: FluxObjects) -> Self {
+        let read = found.objects.into_iter().filter_map(|own| {
+            let course = match own.state {
+                FluxState::Suspended => Course::Paused,
+                FluxState::Progressing => Course::Progressing,
+                FluxState::Ready | FluxState::Failed => Course::Steady,
+            };
+            Some(((own.namespace, own.object?), course))
+        });
+        Self {
+            read: read.collect(),
+            others: if found.cut || !found.closed.is_empty() {
+                Course::Unread
+            } else {
+                Course::Steady
+            },
+        }
+    }
+
+    fn one(&self, namespace: Option<&Namespace>, name: Option<&ObjectName>) -> Course {
+        name.and_then(|name| self.read.get(&(namespace.cloned(), name.clone())))
+            .copied()
+            .unwrap_or(self.others)
+    }
+}
+
+async fn courses(asked: Asked<'_>, columns: &[OwnColumn]) -> Courses {
+    let Asked {
+        client,
+        cluster,
+        entry,
+        scope,
+        ..
+    } = asked;
+    let is_told = columns
+        .iter()
+        .any(|own| own.standing.is_some_and(Standing::pauses));
+    if !is_told || !entry.group.ends_with(TOOLKIT) {
+        return Courses::all(Course::Steady);
+    }
+    let until = asked.until.min(Instant::now() + PAUSES);
+    match within(until, flux_page::objects(client, entry, scope)).await {
+        Ok(found) => Courses::of(found),
+        Err(Error::NotFound { .. }) => Courses::all(Course::Unread),
+        Err(error) => {
+            tracing::warn!(cluster, kind = entry.id, error = %error, "what is suspended in Flux was not read");
+            Courses::all(Course::Unread)
+        }
+    }
 }
 
 pub(crate) async fn table(asked: Asked<'_>) -> Result<Table, Error> {
@@ -517,13 +606,26 @@ impl Rank {
 }
 
 impl Line {
-    fn of(kind: &'static Entry, row: Row, columns: &[OwnColumn], places: &[Option<usize>]) -> Self {
+    fn of(
+        kind: &'static Entry,
+        row: Row,
+        columns: &[OwnColumn],
+        places: &[Option<usize>],
+        course: Course,
+    ) -> Self {
         Self {
             kind,
+            pause_unread: course == Course::Unread,
             cells: columns
                 .iter()
                 .zip(places)
-                .map(|(own, place)| fitting(own.shape, row.cells.get((*place)?)?.as_ref()?))
+                .map(|(own, place)| {
+                    let printed = place.and_then(|place| row.cells.get(place));
+                    match own.standing {
+                        Some(standing) => standing.of(printed, course),
+                        None => fitting(own.shape, printed?.as_ref()?),
+                    }
+                })
                 .collect(),
             uid: row.uid,
             name: row.name,
@@ -797,7 +899,10 @@ impl ListSource for Objects {
         let lang = call.principal().lang.as_str();
         let Found { sheet, missed } = match read {
             Ok(found) => found,
-            Err(refusal) => return Ok(refused(&refusal, texts.as_ref(), lang)),
+            Err(refusal) => {
+                let notice = refusal.notice(cluster, texts.as_ref(), lang);
+                return Ok(Page::new(Vec::new(), 0).notice(notice));
+            }
         };
         let sheet = match tally {
             Some(tally) => Arc::new(sheet.filled(tally.place, |line| tally.of(line))),
@@ -809,6 +914,16 @@ impl ListSource for Objects {
             lines: found,
             hidden,
         } = chosen(&sheet, query, &spec.search, columns)?;
+        let is_narrowed = !query.search.trim().is_empty() || !query.filters.is_empty();
+        let is_failed = missed.iter().any(|one| !one.refusal.is_chosen());
+        let notice = missed
+            .first()
+            .filter(|_| is_failed && found.is_empty() && hidden == 0 && !is_narrowed)
+            .map(|one| {
+                let notice = one.refusal.notice(cluster, texts.as_ref(), lang);
+                notice.text(std::mem::take(&mut notes).join(". "))
+            });
+        notes.extend(unread(&sheet.lines, texts.as_ref(), lang));
         let size = query.page_size as usize;
         let passed = (query.page as usize).saturating_sub(1).saturating_mul(size);
         let data = found
@@ -849,6 +964,10 @@ impl ListSource for Objects {
             said.extend(left_out);
         }
         let page = page.notes(notes);
+        let page = match notice {
+            Some(notice) => page.notice(notice),
+            None => page,
+        };
         Ok(if said.is_empty() {
             page
         } else {
@@ -857,17 +976,20 @@ impl ListSource for Objects {
     }
 }
 
-fn refused<T>(refusal: &Refusal, texts: &dyn Texts, lang: &str) -> Page<T> {
-    Page::new(Vec::new(), 0).notes(refusal.words(texts, lang))
-}
-
 fn unseen(missed: &[Missed], texts: &dyn Texts, lang: &str) -> Vec<String> {
-    missed
-        .iter()
-        .map(|one| {
-            let [_, text] = one.refusal.words(texts, lang);
+    let mut told: Vec<(Vec<&str>, &Refusal)> = Vec::new();
+    for one in missed {
+        match told.iter_mut().find(|(_, own)| **own == one.refusal) {
+            Some((kinds, _)) => kinds.push(one.kind),
+            None => told.push((vec![one.kind], &one.refusal)),
+        }
+    }
+    told.into_iter()
+        .map(|(kinds, refusal)| {
+            let [_, text] = refusal.words(texts, lang);
+            let params = json!({ "kind": kinds.join(", "), "text": text });
             texts
-                .text(lang, MISSED, &json!({ "kind": one.kind, "text": text }))
+                .text(lang, MISSED, &params)
                 .unwrap_or_else(|| MISSED.to_owned())
         })
         .collect()
@@ -892,7 +1014,25 @@ fn named<'n>(closed: impl IntoIterator<Item = &'n Namespace>) -> String {
     }
 }
 
+fn unread(lines: &[Line], texts: &dyn Texts, lang: &str) -> Option<String> {
+    let mut kinds: Vec<&str> = Vec::new();
+    for line in lines.iter().filter(|line| line.pause_unread) {
+        if !kinds.contains(&line.kind.kind) {
+            kinds.push(line.kind.kind);
+        }
+    }
+    if kinds.is_empty() {
+        return None;
+    }
+    let params = json!({ "kind": kinds.join(", ") });
+    let told = texts.text(lang, UNREAD, &params);
+    Some(told.unwrap_or_else(|| UNREAD.to_owned()))
+}
+
 pub(crate) fn plain(own: &OwnColumn) -> Column {
+    if let Some(standing) = own.standing {
+        return standing.column(own.key);
+    }
     let kind = match own.shape {
         Shape::Number => ColumnType::Number,
         Shape::Flag => ColumnType::Boolean,
@@ -920,7 +1060,7 @@ pub(crate) fn listed(
         None => section
             .columns
             .iter()
-            .filter(|own| holds_text(own.shape))
+            .filter(|own| holds_text(own.shape) && own.standing.is_none())
             .map(|own| own.key)
             .collect(),
     };
@@ -933,7 +1073,12 @@ pub(crate) fn listed(
     let mut screen = List::new(&format!("{}.title", section.function))
         .scope([CLUSTER_PARAM])
         .search([NAME].into_iter().chain(namespace).chain(searched))
-        .column(Column::new(NAME, ColumnType::Text).sortable().primary());
+        .column(
+            Column::new(NAME, ColumnType::Link)
+                .to(page, OPENED)
+                .sortable()
+                .primary(),
+        );
     for column in first.into_iter().filter_map(drawn) {
         screen = screen.column(column);
     }
@@ -941,7 +1086,8 @@ pub(crate) fn listed(
         screen = screen.column(
             Column::new(namespace, ColumnType::Text)
                 .sortable()
-                .filter_remote(namespaces::OPTIONS),
+                .filter_remote(namespaces::OPTIONS)
+                .pinned(ANYWHERE),
         );
     }
     if section.is_mixed() {
@@ -959,7 +1105,7 @@ pub(crate) fn listed(
         .action(
             Action::new(OPEN, ActionRole::Child)
                 .screen(page)
-                .params([("id", "$object"), (CLUSTER_PARAM, "$screen.params.cluster")])
+                .params(OPENED)
                 .icon("folder-open")
                 .hidden_if("object == null")
                 .default()
@@ -999,7 +1145,7 @@ pub(crate) fn listed(
 mod tests {
     use keel::sdk::futures::future::pending;
     use keel::sdk::tokio;
-    use keel_kube_client::ObjectName;
+    use keel_kube_client::FluxObject;
 
     use super::*;
     use crate::cluster;
@@ -1011,17 +1157,20 @@ mod tests {
             from: "Data",
             other: None,
             shape: Shape::Number,
+            standing: None,
         },
         OwnColumn {
             key: "class",
             from: "Class",
             other: None,
             shape: Shape::Text,
+            standing: None,
         },
     ];
 
     fn line(namespace: &str, name: &str, cells: [Option<Cell>; 2]) -> Line {
         Line {
+            pause_unread: false,
             kind: catalog::by_id("config_map").expect("a kind"),
             uid: "u".to_owned(),
             name: name.to_owned(),
@@ -1133,8 +1282,10 @@ mod tests {
             from: "Capacity",
             other: None,
             shape: Shape::Size,
+            standing: None,
         }];
         let sized = |size: &str| Line {
+            pause_unread: false,
             cells: vec![fitting(Shape::Size, &Cell::Text(size.to_owned()))],
             ..line("shop", size, [None, None])
         };
@@ -1206,6 +1357,47 @@ mod tests {
                 (&shown["id"], &shown["object"], &shown["name"]),
                 (&json!("-/3"), &Value::Null, &json!("settings"))
             );
+        }
+    }
+
+    #[test]
+    fn a_pause_that_a_cut_answer_did_not_reach_is_unknown() {
+        let own = |name: &str, state: FluxState| FluxObject {
+            name: name.to_owned(),
+            object: ObjectName::parse(name).ok(),
+            namespace: Namespace::parse("shop").ok(),
+            state,
+            reason: None,
+            message: None,
+            since: None,
+            revision: None,
+            applied: None,
+            applied_unknown: false,
+        };
+        let gone = || vec![Namespace::parse("gone").expect("a namespace")];
+        for (cut, closed, others) in [
+            (false, Vec::new(), Course::Steady),
+            (true, Vec::new(), Course::Unread),
+            (false, gone(), Course::Unread),
+        ] {
+            let courses = Courses::of(FluxObjects {
+                objects: vec![
+                    own("held", FluxState::Suspended),
+                    own("broken", FluxState::Failed),
+                ],
+                cut,
+                closed,
+            });
+            let one = |namespace: &str, name: &str| {
+                courses.one(
+                    Namespace::parse(namespace).ok().as_ref(),
+                    ObjectName::parse(name).ok().as_ref(),
+                )
+            };
+            assert_eq!(one("shop", "held"), Course::Paused, "{cut}");
+            assert_eq!(one("shop", "broken"), Course::Steady, "{cut}");
+            assert_eq!(one("shop", "later"), others, "{cut}");
+            assert_eq!(one("front", "held"), others, "{cut}");
         }
     }
 

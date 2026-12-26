@@ -348,7 +348,6 @@ impl Shown {
         let authority_until = Authority::from_pem(&row.authority)
             .ok()
             .and_then(|authority| authority.until());
-        let granted = Granted::stored(row).ok();
         Self {
             id: row.id.clone(),
             name: row.name.clone(),
@@ -359,12 +358,12 @@ impl Shown {
             seen_at: row.seen_at,
             authority_until,
             namespaces: NamespacesView {
-                read: granted
-                    .as_ref()
-                    .and_then(|granted| granted.count(row.namespaces_total)),
+                read: row.namespaces_read,
                 total: row.namespaces_total,
             },
-            account: granted.map(|granted| AccountView::of(row.own_account, &granted)),
+            account: Granted::stored(row)
+                .ok()
+                .map(|granted| AccountView::of(row.own_account, &granted)),
             nodes: None,
             workloads,
             pods: None,

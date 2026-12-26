@@ -305,6 +305,7 @@ impl Own for Scalers {
             .scalers
             .into_iter()
             .map(|scaler| Line {
+                pause_unread: false,
                 kind: entry,
                 cells: cells(&scaler),
                 uid: scaler.uid,
@@ -587,6 +588,7 @@ mod tests {
 
     fn line(kind: &str, name: &str, cells: Vec<Option<Cell>>) -> Line {
         Line {
+            pause_unread: false,
             kind: catalog::by_id(kind).expect("a kind"),
             uid: "u".to_owned(),
             name: name.to_owned(),
@@ -756,6 +758,7 @@ mod tests {
                     WaitState::Image
                 };
                 Line {
+                    pause_unread: false,
                     created_at: format!("2026-12-25T17:{:02}:00Z", 59 - number).parse().ok(),
                     ..pod(&format!("p-{number:02}"), state)
                 }

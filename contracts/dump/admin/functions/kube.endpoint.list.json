@@ -183,7 +183,14 @@
     "columns": [
       {
         "key": "name",
-        "type": "text",
+        "type": "link",
+        "to": {
+          "screen": "kube.object.get",
+          "params": {
+            "id": "$object",
+            "cluster": "$screen.params.cluster"
+          }
+        },
         "sortable": true,
         "primary": true
       },
@@ -193,7 +200,8 @@
         "sortable": true,
         "filter": {
           "remote": "kube.namespace.options"
-        }
+        },
+        "pinned": "kube.object.anywhere"
       },
       {
         "key": "addressType",

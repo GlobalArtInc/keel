@@ -142,6 +142,9 @@ pub(crate) fn edit() -> FunctionDef {
             row.access = Set(granted.rights.as_str().to_owned());
             row.namespaces = Set(listed(&granted));
             row.secrets = Set(granted.secrets);
+            if !granted.reads_as(&current) {
+                row.namespaces_read = Set(None);
+            }
             if access::chosen(&current).as_ref() != Ok(&granted.reads) {
                 row.reads = Set(access::kept(&granted.reads));
                 row.workloads_read = Set(None);
@@ -163,6 +166,7 @@ pub(crate) fn edit() -> FunctionDef {
                 row.kinds = Set(None);
                 row.workloads_read = Set(None);
                 row.namespaces_total = Set(None);
+                row.namespaces_read = Set(None);
                 row.seen_at = Set(Some(now));
             }
             let row = row
