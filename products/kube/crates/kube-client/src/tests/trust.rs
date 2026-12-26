@@ -175,6 +175,20 @@ async fn the_certificate_of_the_cluster_is_the_one_shown_in_the_connection() {
 }
 
 #[test]
+fn an_authority_of_several_certificates_lasts_as_long_as_the_last_of_them() {
+    let ca = Ca::new();
+    let until = |year: i32| {
+        let pair = ca.issue("kubernetes", |params| {
+            params.not_after = rcgen::date_time_ymd(year, 2, 3);
+        });
+        pair.cert
+    };
+    let authority = Authority::from_pem(&format!("{}{}", until(2091), until(2090))).unwrap();
+    let last: chrono::DateTime<chrono::Utc> = "2091-02-03T00:00:00Z".parse().unwrap();
+    assert_eq!(authority.valid_until(), Some(last));
+}
+
+#[test]
 fn proxies_of_the_environment_are_ignored() {
     let output = Command::new(std::env::current_exe().unwrap())
         .args([

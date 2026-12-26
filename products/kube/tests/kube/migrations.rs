@@ -4,6 +4,13 @@ use keel_testkit::{Harness, tokio};
 
 use crate::support::boot;
 
+const TABLES: [&str; 4] = [
+    "kube_cluster",
+    "kube_workload",
+    "kube_cluster_load",
+    "kube_release",
+];
+
 async fn there(harness: &Harness, table: &str) -> bool {
     harness
         .db()
@@ -24,16 +31,16 @@ async fn the_tables_go_down_and_come_up_again() {
         .await
         .expect("releases down");
     clusters
-        .revert(harness.db(), 1)
+        .revert(harness.db(), 2)
         .await
         .expect("clusters down");
-    for table in ["kube_cluster", "kube_workload", "kube_release"] {
+    for table in TABLES {
         assert!(!there(&harness, table).await, "{table}");
     }
 
     clusters.apply(harness.db()).await.expect("clusters up");
     releases.apply(harness.db()).await.expect("releases up");
-    for table in ["kube_cluster", "kube_workload", "kube_release"] {
+    for table in TABLES {
         assert!(there(&harness, table).await, "{table}");
     }
     harness.finish().await;

@@ -8,6 +8,7 @@ use keel::sdk::sea_orm::{
     QueryFilter, Set, TransactionTrait,
 };
 
+use crate::load::{self, Shares};
 use crate::poll::{Failure, Reading};
 use crate::{cluster, snapshot, workload};
 
@@ -55,6 +56,7 @@ pub(crate) async fn write(
             after.memory_total = nodes.and_then(|nodes| nodes.memory);
             after.cpu_used = usage.map(|usage| usage.cpu);
             after.memory_used = usage.map(|usage| usage.memory);
+            load::record(&tx, &before.id, Shares::of(&after), now).await?;
             stored
         }
         Err(failure) => {
@@ -72,6 +74,7 @@ pub(crate) async fn write(
         after.cpu_used = None;
         after.memory_used = None;
     }
+    load::forget_old(&tx, &before.id, now).await?;
     after.problems = problems(&tx, &after).await?;
     let changed = Changed {
         cluster: shown(&before) != shown(&after),

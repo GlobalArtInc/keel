@@ -1,3 +1,4 @@
+mod cluster_page;
 mod components;
 mod connect;
 mod fake;

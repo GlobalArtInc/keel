@@ -74,6 +74,14 @@ impl Authority {
         &self.0
     }
 
+    pub fn valid_until(&self) -> Option<DateTime<Utc>> {
+        certificates(&self.0)?
+            .iter()
+            .filter_map(|certificate| Certificate::read(certificate))
+            .map(|certificate| certificate.not_after)
+            .max()
+    }
+
     fn roots(&self) -> Result<RootCertStore, CertificateFault> {
         let mut roots = RootCertStore::empty();
         for certificate in certificates(&self.0).ok_or(CertificateFault::Authority)? {

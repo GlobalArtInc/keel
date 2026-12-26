@@ -2,11 +2,13 @@ mod access;
 mod address;
 pub mod api;
 mod cluster;
+mod cluster_page;
 mod clusters;
 mod component;
 mod connect;
 mod given;
 mod lanes;
+mod load;
 mod poll;
 mod probe;
 mod snapshot;
@@ -71,6 +73,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .before(connect::ACCESS, connect::probe_access)
         .function(clusters::list())
         .function(clusters::options())
+        .function(cluster_page::overview())
+        .function(load::get())
         .function(workloads::list())
         .function(workloads::namespaces())
         .function(workload_page::get())
