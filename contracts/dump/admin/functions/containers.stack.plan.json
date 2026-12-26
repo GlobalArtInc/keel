@@ -105,6 +105,9 @@
           },
           "changesUnknown": {
             "type": "boolean"
+          },
+          "unrecorded": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -116,7 +119,8 @@
           "missingFiles",
           "notes",
           "folders",
-          "changesUnknown"
+          "changesUnknown",
+          "unrecorded"
         ]
       },
       "ContainersStackRefusal": {

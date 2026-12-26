@@ -611,8 +611,8 @@ async fn a_draft_with_refusals_is_saved_and_only_a_draft_is_deleted() {
         .as_array()
         .expect("reasons");
     assert_eq!(reasons.len(), 1, "{reasons:?}");
-    assert_eq!(reasons[0]["field"], json!("environment"));
-    assert_eq!(reasons[0]["name"], json!("KEY"));
+    assert_eq!(reasons[0]["field"], json!("file_content"));
+    assert_eq!(reasons[0]["name"], json!("shop.env"));
     assert_eq!(reasons[0]["hidden"], json!(true));
     unspoken(&checked.to_string());
     apply(&harness, &settings, &[placed]).await;
