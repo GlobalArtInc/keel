@@ -18,7 +18,7 @@ td {
   border-bottom: 1px solid var(--phx-line);
   overflow-wrap: anywhere;
 }
-tbody tr:last-child td {
+tbody tr:last-child > * {
   border-bottom: 0;
 }
 th:last-child,

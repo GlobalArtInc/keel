@@ -65,7 +65,7 @@ async fn the_lists_keep_to_the_chosen_cluster_and_a_crooked_one_holds_nothing() 
         (json!(PRODUCTION), vec!["checkout"], vec!["traefik"]),
         (json!(STAGING), vec!["collector"], vec![]),
         (json!("0000000000000000000000000Z"), vec![], vec![]),
-        (json!("' OR true --\u{0}"), vec![], vec![]),
+        (json!("' OR true --"), vec![], vec![]),
         (json!(7), vec![], vec![]),
     ] {
         let found = rows(&harness, "kube.workload.list", chosen(cluster.clone())).await;

@@ -44,7 +44,7 @@ import { accessRows, accountNote } from './format';
     .allowed {
       white-space: nowrap;
     }
-    .note,
+    .none.note,
     .more {
       margin: 12px 0 0;
     }
