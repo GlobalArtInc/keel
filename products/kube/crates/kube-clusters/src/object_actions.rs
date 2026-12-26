@@ -17,7 +17,9 @@ use crate::object_facts::{CONFIG_MAP, INGRESS, POD, SERVICE};
 use crate::object_page::{known, object};
 use crate::object_place::{AddressKind, Gate, ObjectAddress, ObjectRow};
 use crate::snapshot::same;
-use crate::workload_actions::{self, ANSWER, Actor, ERROR_KIND, Lane, Lanes, barred, manager};
+use crate::workload_actions::{
+    self, ANSWER, Actor, ERROR_KIND, ERROR_LOST, Lane, Lanes, barred, manager,
+};
 use crate::workload_page::{self, LIMIT, label, opened, operable, within};
 use crate::workload_yaml::{self, Target};
 
@@ -30,7 +32,6 @@ const IDS_MAX: usize = 50;
 const AT_ONCE: usize = 5;
 const WHOLE: Duration = Duration::from_secs(60);
 pub(crate) const DELETED: [&str; 4] = [POD, CONFIG_MAP, SERVICE, INGRESS];
-const ANOTHER_UID: &str = "UID in precondition";
 const ERROR_TIMEOUT: &str = "kube.cluster.error.timeout";
 const ERROR_GONE: &str = "kube.object.error.gone";
 const ERROR_MANAGED: &str = "kube.object.error.managed";
@@ -283,6 +284,13 @@ impl Kept {
         }
     }
 
+    fn lost() -> Self {
+        Self {
+            fate: Fate::Lost,
+            error: KeelError::conflict(ERROR_LOST),
+        }
+    }
+
     fn unread(actor: &Actor, error: &Error) -> Self {
         let fate = match error.cause() {
             Error::NotFound { .. } => Fate::Gone,
@@ -299,14 +307,22 @@ impl Kept {
             (Outcome::NotSent, _) => return Self::unread(actor, error),
             (Outcome::Lost, _) => Fate::Lost,
             (Outcome::Refused, Error::NotFound { .. }) => Fate::Gone,
-            (Outcome::Refused, Error::Conflict { text }) if text.contains(ANOTHER_UID) => {
-                return Self::replaced();
-            }
             (Outcome::Refused, _) => Fate::Refused,
         };
         Self {
             fate,
             error: actor.failed(error, ERROR_GONE),
+        }
+    }
+
+    fn conflicting(actor: &Actor, error: &Error, uid: &str, now: &Result<Object, Error>) -> Self {
+        match now.as_ref().map(Object::uid) {
+            Ok(Some(live)) if live == uid => Self::refused(actor, error),
+            Ok(Some(_)) => Self::replaced(),
+            Err(unread) if matches!(unread.cause(), Error::NotFound { .. }) => {
+                Self::unread(actor, unread)
+            }
+            Ok(None) | Err(_) => Self::lost(),
         }
     }
 }
@@ -377,14 +393,20 @@ async fn sites(actor: &Actor, asked: &[Asked]) -> Result<Vec<Arc<Site>>> {
     Ok(sites)
 }
 
-async fn looked(actor: &Actor, asked: &Asked, site: &Site, until: Instant) -> Result<Found, Kept> {
+async fn looked(
+    actor: &Actor,
+    asked: &Asked,
+    site: &Site,
+    until: Instant,
+    last: Instant,
+) -> Result<Found, Kept> {
     let live = within(until, asked.seat.live(&site.client))
         .await
         .map_err(|error| Kept::unread(actor, &error))?;
     if live.uid() != Some(asked.row.uid.as_str()) {
         return Err(Kept::replaced());
     }
-    let owner = site.owner(actor, &live, until).await;
+    let owner = site.owner(actor, &live, last).await;
     Ok(Found {
         kind: live.kind().clone(),
         owner: owner.map_err(Kept::unsent)?,
@@ -456,7 +478,7 @@ impl Sweep {
         let Some(_lane) = Lane::take(&actor.lanes, &address.to_string()) else {
             return Err(Kept::unsent(KeelError::conflict(ERROR_BUSY)));
         };
-        let found = looked(actor, asked, site, Instant::now() + LIMIT).await?;
+        let found = looked(actor, asked, site, Instant::now() + LIMIT, last).await?;
         if let Some(owner) = &found.owner {
             told.insert(MANAGED.to_owned(), json!(manager(owner.tool)));
             if !self.managed {
@@ -474,10 +496,18 @@ impl Sweep {
         let sent = site
             .client
             .delete(&found.kind, namespace, &address.name, uid);
-        timeout(ANSWER, sent)
+        let answered = timeout(ANSWER, sent)
             .await
-            .unwrap_or(Err(Error::Timeout { sent: true }))
-            .map_err(|error| Kept::refused(actor, &error))
+            .unwrap_or(Err(Error::Timeout { sent: true }));
+        match answered {
+            Ok(()) => Ok(()),
+            Err(error @ Error::Conflict { .. }) => {
+                let until = Instant::now() + LIMIT;
+                let now = within(until, asked.seat.live(&site.client)).await;
+                Err(Kept::conflicting(actor, &error, uid, &now))
+            }
+            Err(error) => Err(Kept::refused(actor, &error)),
+        }
     }
 
     fn tell(
@@ -586,7 +616,7 @@ fn preview(lanes: &Arc<Lanes>) -> FunctionDef {
                 for part in steps.chunks(AT_ONCE) {
                     let mut going = Vec::with_capacity(part.len());
                     for (asked, site) in part {
-                        going.push(looked(&actor, asked, site, until));
+                        going.push(looked(&actor, asked, site, until, until));
                     }
                     found.extend(join_all(going).await);
                 }

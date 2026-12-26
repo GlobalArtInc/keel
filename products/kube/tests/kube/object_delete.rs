@@ -5,12 +5,15 @@ use keel_testkit::{Harness, Who, tokio};
 
 use crate::fake::{Answer, Fake, Seen};
 use crate::object_yaml::{address, announced, holding, key, refusal, writes};
+use crate::rights::group;
 use crate::support::{PRODUCTION, attach, data, journal, seeded};
 
 const DELETE: &str = "kube.object.delete";
 const PREVIEW: &str = "kube.object.delete.preview";
 const LIST: &str = "/api/v1/configmaps";
 const APPLICATIONS: &str = "/apis/argoproj.io/v1alpha1/applications";
+const GROUPS: &str = "/apis";
+const WORDS: &str = "the policy words-of-the-cluster says no";
 const EVERYWHERE: &str = "null";
 const HERE: &str = "[\"shop\"]";
 
@@ -193,6 +196,104 @@ async fn an_object_made_anew_between_the_read_and_the_deletion_stays() {
     let sent = writes(&fake);
     assert_eq!(sent.len(), 1, "the second reading already tells: {sent:?}");
     assert_eq!(sent[0].body["preconditions"], json!({ "uid": "u-web" }));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_conflict_is_told_by_what_the_cluster_holds_after_it() {
+    let harness = seeded().await;
+    let (place, object) = made("config_map", "one", json!({}));
+    let ids = [row("config_map", "one")];
+    for (fate, error, events) in [
+        ("refused", "kube.workload.error.refused", 0),
+        ("replaced", "kube.object.error.replaced", 1),
+        ("gone", "kube.object.error.gone", 1),
+        ("lost", "kube.workload.error.lost", 1),
+    ] {
+        let fake = holding(&[(place.as_str(), object.clone())], move |seen, kept| {
+            if seen.method != "DELETE" {
+                return None;
+            }
+            match fate {
+                "replaced" => {
+                    let object = kept.get_mut(&seen.path).expect("the object");
+                    object["metadata"]["uid"] = json!("u-anew");
+                }
+                "gone" => drop(kept.remove(&seen.path)),
+                "lost" => drop(kept.insert(seen.path.clone(), json!({}))),
+                _ => {}
+            }
+            Some(Answer::Json(409, json!({ "message": WORDS })))
+        });
+        attach(&harness, &fake, "work", HERE).await;
+        let before = announced(&harness).await.len();
+        let answer = swept(&harness, &ids, false).await;
+        assert_eq!(answer["deleted"], json!(0));
+        assert_eq!(fates(&answer), [(fate, error)]);
+        assert_eq!(writes(&fake).len(), 1, "{fate}: it is not repeated");
+        assert_eq!(announced(&harness).await.len() - before, events, "{fate}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_words_of_a_refusal_are_for_the_person_and_the_audit_holds_its_code() {
+    let harness = seeded().await;
+    let id = address("config_map", "guarded");
+    for status in [400, 409, 422] {
+        let fake = cluster(&[made("config_map", "guarded", json!({}))], move |seen| {
+            (seen.method == "DELETE").then(|| Answer::Json(status, json!({ "message": WORDS })))
+        });
+        attach(&harness, &fake, "work", HERE).await;
+        let answer = swept(&harness, &[row("config_map", "guarded")], false).await;
+        assert_eq!(
+            fates(&answer),
+            [("refused", "kube.workload.error.refused")],
+            "{status}"
+        );
+        let reason = answer["results"][0]["reason"].as_str().expect("a reason");
+        assert!(reason.contains(WORDS), "{reason}");
+        let told = told(&id, |event| event.params["status"] == json!(status));
+        assert!(
+            matches!(&told.outcome, AuditOutcome::Failed { error } if error.key == "kube.workload.error.refused")
+        );
+        assert!(!format!("{told:?}").contains(WORDS), "{told:?}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_key_closed_to_argo_cd_is_a_doubt_only_where_argo_cd_is_served() {
+    let harness = seeded().await;
+    for (plurals, fate) in [
+        (["rollouts", "workflows"], ("deleted", "")),
+        (
+            ["applications", "rollouts"],
+            ("unsent", "kube.object.error.source"),
+        ),
+    ] {
+        let objects = [made("config_map", "one", json!({}))];
+        let fake = cluster(&objects, move |seen| match seen.path.as_str() {
+            APPLICATIONS => Some(Answer::Json(403, json!({ "message": "not for you" }))),
+            GROUPS => {
+                let items = [group("argoproj.io", "Current", &plurals)];
+                let kinds = json!({ "kind": "APIGroupDiscoveryList", "items": items });
+                Some(Answer::Json(200, kinds))
+            }
+            _ => None,
+        });
+        attach(&harness, &fake, "work", EVERYWHERE).await;
+
+        let id = json!({ "id": address("config_map", "one") });
+        let page = harness.call(Who::Admin, "kube.object.get", id).await;
+        assert_eq!(
+            data(&page)["actions"]["delete"]["allowed"],
+            json!(fate.0 == "deleted"),
+            "{plurals:?}"
+        );
+        let answer = swept(&harness, &[row("config_map", "one")], true).await;
+        assert_eq!(fates(&answer), [fate], "{plurals:?}");
+    }
     harness.finish().await;
 }
 

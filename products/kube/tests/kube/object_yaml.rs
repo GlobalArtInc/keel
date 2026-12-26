@@ -59,10 +59,7 @@ pub(crate) fn holding(
             "DELETE" => {
                 let (asked, uid) = (&seen.body["preconditions"]["uid"], &metadata["uid"]);
                 if asked != uid {
-                    let text = format!(
-                        "Precondition failed: UID in precondition: {asked}, UID in object meta: {uid}"
-                    );
-                    return Answer::Json(409, json!({ "message": text }));
+                    return Answer::Json(409, json!({ "message": recreated(seen, asked, uid) }));
                 }
                 kept.remove(&seen.path);
                 Answer::Json(200, json!({ "kind": "Status", "status": "Success" }))
@@ -70,6 +67,18 @@ pub(crate) fn holding(
             _ => Answer::Json(200, object),
         }
     })
+}
+
+fn recreated(seen: &Seen, asked: &Value, uid: &Value) -> String {
+    let [asked, uid] = [asked, uid].map(|uid| uid.as_str().unwrap_or_default());
+    let mut place = seen.path.rsplit('/');
+    let (name, resource) = (place.next().unwrap_or_default(), place.next());
+    format!(
+        "Operation cannot be fulfilled on {} \"{name}\": the UID in the precondition ({asked}) \
+         does not match the UID in record ({uid}). The object might have been deleted and then \
+         recreated",
+        resource.unwrap_or_default()
+    )
 }
 
 fn assign(taken: &mut Value) {

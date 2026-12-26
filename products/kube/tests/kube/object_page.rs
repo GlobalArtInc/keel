@@ -6,6 +6,7 @@ use keel::types::{ErrorCode, Scope};
 use keel_testkit::{Harness, HttpOptions, PRINCIPAL_HEADER, Who, tokio};
 
 use crate::fake::{Answer, Fake, Seen};
+use crate::object_yaml::key;
 use crate::objects::{list, row, rows, table};
 use crate::support::{PRODUCTION, STAGING, attach, data, execute, journal, seeded};
 
@@ -446,10 +447,7 @@ async fn an_action_that_is_closed_says_why() {
     );
     let ids = json!({ "ids": [map["id"]] });
     let reply = harness.call(Who::Admin, DELETE, ids).await;
-    assert_eq!(
-        reply.error().map(|error| error.key.as_str()),
-        Some(addressless)
-    );
+    assert_eq!(key(&reply), addressless);
     harness.finish().await;
 }
 

@@ -29,7 +29,7 @@ pub enum Error {
     Conflict { text: String },
     #[error("the request is not valid: {text}")]
     Invalid {
-        sent: bool,
+        status: Option<u16>,
         fields: Vec<Field>,
         text: String,
     },
@@ -59,14 +59,16 @@ impl Error {
         match self {
             Self::Unreachable { sent: false, .. }
             | Self::Timeout { sent: false }
-            | Self::Invalid { sent: false, .. }
+            | Self::Invalid { status: None, .. }
             | Self::Certificate(_)
             | Self::Unsent(_) => Outcome::NotSent,
             Self::Unauthorized { .. }
             | Self::Forbidden { .. }
             | Self::NotFound { .. }
             | Self::Conflict { .. }
-            | Self::Invalid { sent: true, .. } => Outcome::Refused,
+            | Self::Invalid {
+                status: Some(_), ..
+            } => Outcome::Refused,
             Self::Broken {
                 status: Some(300..=499),
                 ..
@@ -85,6 +87,21 @@ impl Error {
         }
     }
 
+    pub fn status(&self) -> Option<u16> {
+        match self {
+            Self::Unauthorized { .. } => Some(401),
+            Self::Forbidden { .. } => Some(403),
+            Self::NotFound { .. } => Some(404),
+            Self::Conflict { .. } => Some(409),
+            Self::Invalid { status, .. } | Self::Broken { status, .. } => *status,
+            Self::Unsent(cause) => cause.status(),
+            Self::Unreachable { .. }
+            | Self::Timeout { .. }
+            | Self::Certificate(_)
+            | Self::TooLarge => None,
+        }
+    }
+
     pub(crate) fn unsent(self) -> Self {
         match self.outcome() {
             Outcome::NotSent => self,
@@ -94,7 +111,7 @@ impl Error {
 
     pub(crate) fn invalid(path: &str, text: &str) -> Self {
         Self::Invalid {
-            sent: false,
+            status: None,
             fields: vec![Field {
                 path: path.to_owned(),
                 text: text.to_owned(),
@@ -187,7 +204,7 @@ pub(crate) fn refused(
         StatusCode::BAD_REQUEST
         | StatusCode::UNPROCESSABLE_ENTITY
         | StatusCode::PAYLOAD_TOO_LARGE => Error::Invalid {
-            sent: true,
+            status: Some(status.as_u16()),
             fields: fields(&causes, say),
             text,
         },

@@ -23,7 +23,7 @@ const CUSTOM_RULE: &str = "- apiGroups:
   - watch
 ";
 
-fn group(name: &str, freshness: &str, plurals: &[&str]) -> Value {
+pub(crate) fn group(name: &str, freshness: &str, plurals: &[&str]) -> Value {
     let resources: Vec<Value> = plurals
         .iter()
         .map(|plural| {

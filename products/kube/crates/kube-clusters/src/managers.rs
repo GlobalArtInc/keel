@@ -2,12 +2,15 @@ use keel::prelude::*;
 use keel::sdk::tokio::sync::OnceCell;
 use keel::sdk::tokio::time::Instant;
 use keel_kube_client::ownership::{self, Application, Owner};
-use keel_kube_client::{Client, Error, Object, Scope, Workload};
+use keel_kube_client::{Client, Discovery, Error, Object, Scope, Workload};
 
+use crate::probe;
 use crate::workload_actions::Actor;
-use crate::workload_page::within;
+use crate::workload_page::{LIMIT, within};
 
 const POD: &str = "Pod";
+const ARGO: &str = "argoproj.io";
+const APPLICATIONS: &str = "applications";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Doubt {
@@ -35,7 +38,9 @@ impl Deployed {
         let doubt = match &read {
             Ok(None) => None,
             Ok(Some(_)) => (*reading != Scope::All).then_some(Doubt::Partial),
-            Err(Error::Forbidden { .. }) => Some(Doubt::Partial),
+            Err(Error::Forbidden { .. }) => {
+                may_serve(client, until).await.then_some(Doubt::Partial)
+            }
             Err(error) => Some(Doubt::Unread(error.clone())),
         };
         Self {
@@ -80,15 +85,39 @@ impl Managers {
         &self,
         client: &Client,
         object: &Object,
-        until: Instant,
+        last: Instant,
     ) -> Result<Option<Owner>, Doubt> {
         if is_made(object) {
             return Ok(object.marked());
         }
         self.deployed
-            .get_or_init(|| Deployed::read(client, &self.reading, until))
+            .get_or_init(|| {
+                let until = last.min(Instant::now() + LIMIT);
+                Deployed::read(client, &self.reading, until)
+            })
             .await
             .owner(|applications| ownership::of_object(object, applications))
+    }
+}
+
+async fn may_serve(client: &Client, until: Instant) -> bool {
+    match within(until, client.discovery()).await {
+        Ok(Discovery::Known(found)) => {
+            let is_served = found
+                .resources
+                .iter()
+                .any(|own| own.group == ARGO && own.plural == APPLICATIONS);
+            is_served || found.silent.iter().any(|silent| silent == ARGO)
+        }
+        Ok(Discovery::Unknown) => true,
+        Err(error) => {
+            tracing::debug!(
+                server = %client.server(),
+                reason = probe::reason(&error),
+                "a cluster did not name its own kinds"
+            );
+            true
+        }
     }
 }
 
