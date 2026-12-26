@@ -697,6 +697,40 @@ view is judged by `/boot.views`: a link to a view that is not listed asks for it
 shows the same refusal, and an open view is checked again when the refetched boot stops or starts
 listing it; unsaved input inside a view is not kept.
 
+#### Beside a list
+
+The panel is the place a list is handed through `inject(KeelAside, { optional: true })`. The list
+gives it `KeelAsideRows` with `attach` and calls `open(row, target)` for a link of a row. A core
+screen of a descriptor other than a list stands beside, and so does a custom view registered with
+`aside: true`; `open` for any other target opens a tab, as `KeelNavigation.object` does. `open`
+answers `false` only when the person chose "Stay". The arrows of the header walk the rows: `has`
+answers without a request, `beside` may load another page, and `null` from it keeps the row and
+turns that arrow off until the row changes.
+
+The address has `_at`, `function?params`, when the panel shows something else than the row gives by
+default. When `ui.detail.params` name a field of the row the address always has it, so a reload or a
+link needs no list; without it the panel waits for the list and drops `selected` when the row is not
+there. `_at` is external input: a name that is not a function, a screen that does not exist or cannot
+stand beside, or a blank param taken from the row drops `selected` and `_at`. Neither of the two is a
+param of a function, a part of the id of a tab, or a reason to take a kept screen for another one.
+
+Inside the panel `KeelNavigation` is its own. `screen` and `object` to a screen that stands beside
+are a step, anything else is a tab. `leave` goes a step back or closes. `replace` changes the current
+step without a history entry, and closes the panel and opens a tab when the target cannot stand
+beside. A screen may move between its own tabs by the fragment with no `state`: the panel puts its
+own back.
+
+Opening and stepping push a history entry, another row replaces it, so Back closes the panel from the
+first level and returns from a step. The cross unwinds the entries the panel pushed, and replaces the
+address of a panel opened by a link. The path of steps and the full width live in `history.state`: a
+reload keeps them and a link does not carry them.
+
+While the panel lives the list is neither made nor loaded again, and it is `inert` under the veil.
+Another row, a step, a step back, the cross, Escape, a click on the veil, "open in a tab", the
+browser's Back and the menu entry of the list ask the question of unsaved input, once. Another tab of
+the workspace asks nothing and keeps the screen with the panel. Another row makes the content anew,
+250 ms after the last turn, and closing destroys it.
+
 ### `/log`, `/diff` and `/terminal`
 
 Three widgets that know nothing about a product. Containers, Kubernetes and the console of a virtual
@@ -797,8 +831,9 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   to the platform key.
 - The workspace of open pages is `KeelWorkspace` over `PhxTabsService`, the source of truth of the
   tab strip (`phx-tab-bar`). Every `NavigationEnd` on `/f/:func` opens or activates a tab whose id
-  is the path and the query parameters sorted by key, without `selected` (that is the master-detail
-  choice, not another page); the full last URL, `selected` included, is the tab's `url`. The root
+  is the path and the query parameters sorted by key, without `selected` and `_at` (the choice of a
+  row and the step beside it, not another page); the full last URL, both included, is the tab's
+  `url`. The root
   `/` with widgets is a pinned `home` tab, and the login, logout and unknown routes, the modals and
   the drawers create none. A tab is titled by its menu entry; a function of a menu section, a tab of
   it, an entry at any depth of its own menu or the `all` list of its switcher, lives in one workspace

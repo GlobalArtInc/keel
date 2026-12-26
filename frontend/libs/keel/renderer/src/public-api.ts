@@ -32,6 +32,7 @@ export {
 export { KeelMethodIconComponent } from './icon/method-icon.component';
 export { KEEL_SCREEN_DEPTH } from './depth';
 export { KeelAside } from './aside/aside';
+export { AT_PARAM } from './master-detail/selection';
 export type { KeelAsideRows } from './aside/aside';
 export { KeelScreenComponent, paramsOf, typedParams } from './screen';
 export type { ScreenState } from './screen';
