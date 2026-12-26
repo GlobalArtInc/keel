@@ -269,6 +269,7 @@ pub(crate) fn list() -> FunctionDef {
         .owned::<record::Entity>()
         .ui(List::new("dns.record.list.title")
             .search(["name", "value"])
+            .scope([PARENT, NAMESERVERS_SCOPE])
             .column(
                 Column::new("name", ColumnType::Link)
                     .to("dns.record.edit", [("id", "$id")])

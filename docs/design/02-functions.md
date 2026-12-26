@@ -100,7 +100,7 @@ What the `ui` block carries, as seen in the two examples in this document set:
 
 | Screen kind | Members                                                                                               |
 |-------------|-------------------------------------------------------------------------------------------------------|
-| list        | `title`, `search` (fields), `columns[]` (`key`, `type`, `to`, `links`, `hues`, `sortable`, `primary`, `nested_from`, `total`, `map`, `filter` with `options` or `remote`, inline `edit` naming a function, per-column `access`), `fixed_if`, `actions[]` (`id`, `role`, `screen` or `function`, `icon`, `default`, `params`, `confirm` incl. `destructive` / `items` / `input`, `hidden_if`, `formats`, `count_from`), `row_actions`, `empty` (`title`, `action`), `invalidate_on` (event patterns) |
+| list        | `title`, `search` (fields), `scope` (names), `columns[]` (`key`, `type`, `to`, `links`, `hues`, `sortable`, `primary`, `nested_from`, `total`, `map`, `filter` with `options` or `remote`, inline `edit` naming a function, per-column `access`), `fixed_if`, `actions[]` (`id`, `role`, `screen` or `function`, `icon`, `default`, `params`, `confirm` incl. `destructive` / `items` / `input`, `hidden_if`, `formats`, `count_from`), `row_actions`, `empty` (`title`, `action`), `invalidate_on` (event patterns) |
 | form        | `title`, `read` (the `get` function that supplies current values), `pages[]` with field lists and `show_if`, drawn as sections of one page when there is more than one, each with an optional `hint` (an i18n key) or `hint_from` (a string member of the answer of `read`) shown beside its title and with notes: `note` before the fields and `note_after` under them, each `{ text, tone?, show_if?, command?, download?, download_label? }` with the tone `info` (default) or `warning`; per-field `readonly_if` / `required_if` / `recompute`, `multi` (fields allowed in group editing); `submit` and `submit_icon`, the text (an i18n key) and the icon of the button that sends the form |
 | wizard      | `pages[]`, each with `validate` naming the function that checks the step on the server and an optional `note` (`text` an i18n key, `command` literal text that is not translated and is shown with a copy button, `download` a `kind: download` function without parameters with `download_label` its i18n key, required with it), shown above the fields of the page; `result` after the final step: `redirect`, `task` or `download` |
 | action      | `title`; `result` when the call does not answer inline: `task` opens the progress modal on the `TaskRef` the dispatcher answers ([10-contracts.md](10-contracts.md)) |
@@ -181,13 +181,14 @@ only.
 
 ### List capabilities
 
-Four members of the list builder, all optional and left out of the descriptor while unused, so a
-list that does not use them has the descriptor it had before:
+The members of the list builder and of its page below are all optional and left out while unused, so
+a list that does not use them has the descriptor and the answer it had before:
 
 | Builder | Wire | What it does |
 |---------|------|--------------|
 | `Column::new(key, ColumnType::Tag).hues([(value, 1..=10)])` | `type: "tag"`, `hues` | a coloured pill with the value as its text; a hue outside 1 to 10, or `hues` on a column of another type, fails the registration |
 | `Column::to_if(condition, screen, params)` and `Column::plain_if(condition)` | `links: [{ when, screen?, params? }]` | ordered alternatives to `to`: the first whose condition holds for the row wins, `plain_if` shows the cell as text, none holding falls back to `to`; the screen names are checked when the registries are frozen like `to`, and `params` admit the same `$id` token as `to` |
+| `List::scope(["cluster"])` | `ui.scope` | the names of `scope` the source of the list reads, so that a menu whose switcher chooses one of them passes its value to the list ([05-modules.md](05-modules.md)); a name outside it is not refused, and a source that selects by a column still answers for a caller who is not shown it. An empty name, a name given twice and the reserved `search` fail the registration, a scope on a function that is not a list fails the freeze |
 | `List::fixed_if(condition)` | `ui.fixed_if` | a row for which it holds has no checkbox, no default action and no row actions but the `row_only` ones, and the group actions never receive it; a click on it opens the link of the primary column, if it has one |
 | `Action::params([(name, "$selected")])` | `params.<name>: "$selected"` | a button of the toolbar with the role `button` and a `screen` hands the form it opens the array of the keys of the selected rows; it is off with nothing selected and carries their number in its label; the freeze refuses it anywhere else (see [10-contracts.md](10-contracts.md)) |
 | `Action::count_from(func)` | `count_from` | the button shows the number `{ count }` that the `get` function answers, drawn like a count of the menu; the function takes no parameters and the button is one of the toolbar of a list (role `new` or `button`), else the freeze fails |

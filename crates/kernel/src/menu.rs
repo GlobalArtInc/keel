@@ -93,6 +93,27 @@ pub(crate) fn project(registry: &Registry, principal: &Principal) -> Vec<BootMen
         .collect()
 }
 
+struct Slot<'a> {
+    place: (i32, &'a str),
+    divided: bool,
+    item: Option<BootMenuItem>,
+}
+
+fn shown(slots: Vec<Slot<'_>>) -> Vec<BootMenuItem> {
+    let mut items: Vec<BootMenuItem> = Vec::new();
+    let mut line_left = false;
+    for slot in slots {
+        let Some(mut item) = slot.item else {
+            line_left |= slot.divided;
+            continue;
+        };
+        item.divided |= line_left && !items.is_empty();
+        line_left = false;
+        items.push(item);
+    }
+    items
+}
+
 struct Menu<'a> {
     registry: &'a Registry,
     projection: Projection<'a>,
@@ -106,16 +127,24 @@ impl Menu<'_> {
             .menu()
             .iter()
             .filter(|node| placed(node.path()))
-            .filter_map(|node| self.entry(node, param));
+            .map(|node| Slot {
+                place: (node.order_value(), node.path()),
+                divided: node.is_divided(),
+                item: self.entry(node, param),
+            });
         let sections = self
             .registry
             .sections()
             .iter()
             .filter(|section| placed(section.path()))
-            .filter_map(|section| self.section(section, param));
-        let mut items: Vec<BootMenuItem> = entries.chain(sections).collect();
-        items.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.path.cmp(&b.path)));
-        items
+            .map(|section| Slot {
+                place: (section.order_value(), section.path()),
+                divided: false,
+                item: self.section(section, param),
+            });
+        let mut slots: Vec<Slot<'_>> = entries.chain(sections).collect();
+        slots.sort_by_key(|slot| slot.place);
+        shown(slots)
     }
 
     fn section(&self, section: &MenuSection, param: Option<&str>) -> Option<BootMenuItem> {
@@ -372,10 +401,19 @@ mod tests {
             .handler(|_: Call<Docked>| async { Ok(Nothing {}) })
     }
 
+    fn listed(name: &str, scope: &str) -> FunctionDef {
+        function::<ListQuery, Page<Nothing>>(name)
+            .kind(Kind::List)
+            .level(Level::User)
+            .unowned()
+            .ui(List::new(name).scope([scope]))
+            .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) })
+    }
+
     fn fleet_init(r: &mut Registrar) -> Result<()> {
         r.function(docked("fleet.boxes"))
-            .function(docked("fleet.crews"))
-            .function(reading("fleet.map", Level::User))
+            .function(listed("fleet.crews", "yard"))
+            .function(listed("fleet.map", "pier"))
             .function(reading("fleet.audit", Level::Admin))
             .function(
                 function::<Nothing, Nothing>("fleet.options")
@@ -475,6 +513,53 @@ mod tests {
             ["system/fleet/cargo/boxes", "system/fleet/cargo/crews"]
         );
         assert!(scoped(Level::User).is_empty());
+    }
+
+    fn lined_init(r: &mut Registrar) -> Result<()> {
+        r.section(MenuSection::new("system/lined", "lined.menu.lined", "users").own_menu())
+            .function(reading("lined.open", Level::User))
+            .function(reading("lined.closed", Level::Admin))
+            .i18n("en", r#"{ "lined": { "menu": { "lined": "Lined" } } }"#);
+        let entries = [
+            ("a", "lined.closed", true),
+            ("b", "lined.open", false),
+            ("c", "lined.closed", true),
+            ("d", "lined.closed", false),
+            ("e", "lined.open", false),
+            ("f", "lined.open", false),
+            ("g", "lined.closed", true),
+        ];
+        for (order, (name, func, divided)) in (1..).zip(entries) {
+            let node = MenuNode::new(&format!("system/lined/{name}"), func)
+                .label("lined.menu.lined")
+                .order(order);
+            r.menu(if divided { node.divided() } else { node });
+        }
+        Ok(())
+    }
+
+    module!(LINED, "lined", [], lined_init);
+
+    #[test]
+    fn the_line_of_a_left_out_entry_moves_to_the_next_shown_one_but_never_to_the_first() {
+        let lines = |level: Level| -> Vec<(String, bool)> {
+            served(&LINED, level)
+                .into_iter()
+                .filter(|item| item.path == "system/lined")
+                .flat_map(|item| item.children)
+                .map(|item| (item.path.replace("system/lined/", ""), item.divided))
+                .collect()
+        };
+        let line = |name: &str, divided: bool| (name.to_owned(), divided);
+        assert_eq!(
+            lines(Level::User),
+            [line("b", false), line("e", true), line("f", false)]
+        );
+        let admin: Vec<String> = lines(Level::Admin)
+            .into_iter()
+            .filter_map(|(name, divided)| divided.then_some(name))
+            .collect();
+        assert_eq!(admin, ["a", "c", "g"]);
     }
 
     #[test]

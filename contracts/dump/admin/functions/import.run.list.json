@@ -118,6 +118,9 @@
   },
   "ui": {
     "title": "import.run.list.title",
+    "scope": [
+      "source_id"
+    ],
     "columns": [
       {
         "key": "startedAt",

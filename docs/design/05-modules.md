@@ -226,10 +226,14 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   func, param)` puts a choice above the entries: `func` is the `options` function the choices come
   from, whose `Choice` may carry `tone` and `absent` ([10-contracts.md](10-contracts.md)), and
   `param` the parameter a chosen value goes into. The kernel marks as `scoped` every entry whose
-  function has a parameter of that name; a module never declares it. `.all`, `.edit` and `.create`
-  take a function and a label and stand under the choices; `edit` is opened with `id` set to the
-  value of the present choice, and its label may use `{name}`. A plugin declares plain nodes only
-  ([10-contracts.md](10-contracts.md)).
+  function has a parameter of that name; a list, whose parameters are those of every list, has it
+  when its `List::scope` names it ([02-functions.md](02-functions.md)). The node itself declares
+  nothing. `.all`, `.edit` and `.create` take a function and a label and stand under the choices;
+  `edit` is opened with `id` set to the value of the present choice, and its label may use `{name}`.
+  A plugin declares plain nodes only
+  ([10-contracts.md](10-contracts.md)). When a divided entry is left out for a caller, its line moves
+  to the next shown entry or branch of the same menu, and is dropped when that one comes first or
+  there is none.
 - i18n dictionaries per language, `r.i18n("en", ...)`; key names follow the convention in
   [08-frontend.md](08-frontend.md).
 - Permission keys with their default levels,

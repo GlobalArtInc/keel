@@ -504,6 +504,7 @@ export interface Descriptor {
 export interface ScreenUi {
   title: string;
   search?: string[];
+  scope?: string[];
   columns?: Column[];
   actions?: Action[];
   row_actions?: string[];

@@ -398,6 +398,7 @@ pub(crate) fn list() -> FunctionDef {
         .key("id")
         .ui(List::new("import.object.list.title")
             .search(["name"])
+            .scope([PARENT])
             .column(
                 Column::new("name", ColumnType::Link)
                     .to(GET, [("id", "$id")])
