@@ -2085,7 +2085,7 @@ export class KeelListComponent {
       const fields = selectedFieldsOf(action);
       if (fields.length === 0) {
         const row = rows.length === 1 ? rows[0] : null;
-        void this.navigation.screen(withFacts({ screen, params }, row));
+        void this.navigation.screen(withFacts(this.i18n, { screen, params }, row));
       } else if (rows.length > 0) {
         const keys = idsOf(this.descriptor(), rows);
         void this.navigation.screen(selectionTarget(screen, params, fields, keys));

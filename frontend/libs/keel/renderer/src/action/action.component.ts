@@ -22,7 +22,7 @@ import {
 } from '@globalart/phoenix-ui';
 import { RETRY_KEY, describeError } from '../messages';
 import { KeelPropsComponent } from '../object/props.component';
-import { passedFacts, successText } from './facts';
+import { actionIdOf, passedFacts, successText } from './facts';
 import { KeelActionRunner, type ActionRequest } from './runner';
 
 export type ActionState =
@@ -33,7 +33,7 @@ export type ActionState =
 
 export function routeAction(descriptor: Descriptor, params: Record<string, unknown>): Action {
   return {
-    id: descriptor.name.slice(descriptor.name.lastIndexOf('.') + 1),
+    id: actionIdOf(descriptor.name),
     role: 'button',
     function: descriptor.name,
     params,
