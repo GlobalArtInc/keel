@@ -141,8 +141,9 @@ Between process start and the first served request the kernel runs these steps, 
    modules and nothing else, so a backup source finds that state with the service stopped. The
    start hooks registered in `init` run in graph order; background work is spawned through
    `ctx.spawn`. `stop` runs in reverse order: a module's stop hook runs first, then the tasks it
-   spawned are cancelled and awaited. An attach or start hook that fails stops the modules
-   already started and fails the boot.
+   spawned are cancelled and awaited. The writes of the transports have ended by then
+   ([09-operations.md](09-operations.md)), so the audit still takes their events. An attach or start
+   hook that fails stops the modules already started and fails the boot.
 8. `ready(ctx)`: once every module has started and the runtime has filled the caller and the
    outbox, the ready hooks run in the order of the starts. They spawn the background loops that
    read the state of other modules, such as the cron leader, the task worker and the consumers of

@@ -987,6 +987,36 @@ async fn a_concurrent_repeat_waits_for_the_first_and_replays_its_response() {
 }
 
 #[tokio::test]
+async fn a_repeat_after_a_lost_connection_is_answered_by_the_first_call() {
+    let harness = boot().await;
+    let a1 = harness.principal(Who::A1).clone();
+    let gate = gate("lost");
+    let body = json!({ "label": "lost", "amount": 3 });
+    let call = || {
+        harness
+            .dispatcher()
+            .call(a1.clone(), ADD, body.clone(), keyed("lost-1"))
+    };
+    tokio::select! {
+        reply = call() => panic!("the first call ended early: {:?}", reply.envelope),
+        () = until("the first call runs", async || entered("lost") == 1) => {}
+    }
+    let release = async {
+        until("the repeat waits for the first call", async || {
+            waiting(&harness).await == 1
+        })
+        .await;
+        gate.add_permits(1);
+    };
+    let (repeat, ()) = tokio::join!(call(), release);
+    assert!(repeat.replay, "the repeat answers what the first committed");
+    assert_eq!(data(&repeat)["label"], json!("lost"));
+    assert_eq!(entered("lost"), 1, "the handler ran once");
+    assert_eq!(entries(&harness, "lost").await, 1);
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn concurrent_repeats_of_a_task_function_spawn_one_job() {
     let harness = boot().await;
     let a1 = harness.principal(Who::A1).clone();

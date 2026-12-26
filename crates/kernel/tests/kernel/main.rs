@@ -7,6 +7,7 @@ mod component_functions;
 mod component_services;
 mod components;
 mod descriptors;
+mod disconnect;
 mod dispatcher;
 mod download;
 mod endpoints;
