@@ -42,6 +42,7 @@ pub(crate) struct UserRow {
     can_set_password: bool,
     can_enter: bool,
     own_account: bool,
+    retryable: Option<bool>,
     site_count: Option<u64>,
     database_count: Option<u64>,
     created_at: keel::sdk::chrono::DateTime<keel::sdk::chrono::Utc>,
@@ -132,6 +133,7 @@ impl ListSource for Rows {
         let caller = call.principal().account_id.to_string();
         let root = Id::ROOT_ACCOUNT.to_string();
         let masked = masks(call).await?;
+        let now = call.require::<dyn Clock>()?.now();
         Ok(Page {
             data: page
                 .data
@@ -159,7 +161,9 @@ impl ListSource for Rows {
                         .and_then(|principal| principal.parse::<Id>().ok())
                         .and_then(|principal| reach.get(&principal).copied())
                         .unwrap_or_default();
+                    let retryable = user::waits_for_retry(&row, now);
                     let mut line = UserRow::of(shown(row, masked), own_account);
+                    line.retryable = Some(retryable);
                     line.site_count = sites;
                     line.database_count = databases;
                     line.can_set_password = reached.password;
@@ -190,6 +194,7 @@ impl UserRow {
             own_account,
             can_set_password: false,
             can_enter: false,
+            retryable: None,
             site_count: None,
             database_count: None,
             id: row.id,

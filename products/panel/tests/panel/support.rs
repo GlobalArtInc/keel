@@ -536,12 +536,24 @@ where
 }
 
 pub(crate) async fn state_becomes(harness: &Harness, id: &str, state: &str) {
-    let sql = format!("SELECT state FROM hosting_user WHERE id = '{id}'");
-    eventually(
-        &format!("the hosting user {id} in state {state}"),
-        async || rows(harness, &sql).await == [state],
-    )
-    .await;
+    let sql = format!(
+        "SELECT state || ' ' || coalesce(error, 'without an error') FROM hosting_user WHERE id = '{id}'"
+    );
+    let deadline = tokio::time::Instant::now() + PATIENCE;
+    loop {
+        let last = rows(harness, &sql).await;
+        if last
+            .first()
+            .is_some_and(|row| row.split(' ').next() == Some(state))
+        {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the hosting user {id} was not {state} within {PATIENCE:?}, the last state and error are {last:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 fn scheduler(harness: &Harness) -> Arc<Scheduler> {

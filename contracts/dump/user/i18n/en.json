@@ -6099,7 +6099,8 @@
           "shared": "The transaction that settles a new user is still held in {holders} places",
           "text": "The text {key} is missing from the dictionaries",
           "turned_off": "{name} is turned off, turn it on in Installation → Components to see them.",
-          "unchecked": "{name} changed while it was being retried; try again"
+          "unchecked": "{name} changed while it was being retried; try again",
+          "unfinished": "The panel tried several times and could not save how this user was made on the server; retry it"
         },
         "ftpAccounts": "FTP accounts",
         "fullName": "Name",
