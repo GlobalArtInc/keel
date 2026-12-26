@@ -117,7 +117,9 @@ function one(fixture: ComponentFixture<unknown>, selector: string): HTMLElement 
 }
 
 function groupsOf(fixture: ComponentFixture<unknown>): ShownGroup[] {
-  return all(fixture, 'phx-sidebar-group.group').map((group) => ({
+  const sidebar = one(fixture, 'phx-sidebar');
+  const groups = sidebar?.querySelectorAll<HTMLElement>('phx-sidebar-group.group') ?? [];
+  return [...groups].map((group) => ({
     id: group.dataset['group'] ?? '',
     label: group.querySelector(':scope > [role="group"]')?.getAttribute('aria-label') ?? null,
     items: [...group.querySelectorAll('phx-sidebar-item > .row > .item')].map(

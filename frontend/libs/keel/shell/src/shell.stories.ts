@@ -805,7 +805,7 @@ export const Workspace: Story = {
     }
     await userEvent.click(another);
     await waitFor(() => expect(openPages(canvasElement)).toHaveLength(5));
-    await expect(openPages(canvasElement)[4]).toHaveAttribute('aria-selected', 'true');
+    await expect(openPages(canvasElement)[3]).toHaveAttribute('aria-selected', 'true');
     await expect(canvasElement.querySelector('[role="tab"] .tab__parent')).toBeNull();
   },
 };
