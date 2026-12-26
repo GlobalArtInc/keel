@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use axum::http::HeaderMap;
 use chrono::Utc;
 use keel_sdk::{ByteStream, KeelError};
-use keel_types::{Id, Level, PipeTicket, Principal};
+use keel_types::{Id, Level, PipeTicket, Principal, Via};
 use rand::TryRng;
 use rand::rngs::SysRng;
 use sha2::{Digest, Sha256};
@@ -314,6 +314,7 @@ fn person(principal: &Principal) -> Id {
     principal
         .actor
         .as_deref()
+        .filter(|actor| matches!(actor.via, Via::Su))
         .map_or(principal.id, |actor| actor.id)
 }
 
@@ -380,7 +381,7 @@ mod tests {
     }
 
     #[test]
-    fn a_person_who_entered_the_sessions_of_others_has_the_places_of_one() {
+    fn who_entered_other_sessions_has_the_places_of_one_and_each_client_of_a_neighbour_its_own() {
         let options = PipeOptions {
             per_principal: 1,
             ..PipeOptions::default()
@@ -391,10 +392,14 @@ mod tests {
             ..auth::guest("en")
         };
         let (admin, first, second) = (someone(), someone(), someone());
-        let entered = |principal: &Principal| Principal {
-            actor: Some(Box::new(admin.clone())),
+        let through = |via: Via, principal: &Principal| Principal {
+            actor: Some(Box::new(Principal {
+                via,
+                ..admin.clone()
+            })),
             ..principal.clone()
         };
+        let entered = |principal: &Principal| through(Via::Su, principal);
         let place = pipes.reserve(&entered(&first)).expect("a place");
         for over in [entered(&second), admin.clone()] {
             let refused = pipes.reserve(&over).err().expect("no second place");
@@ -403,5 +408,14 @@ mod tests {
         assert!(pipes.reserve(&first).is_ok(), "the user keeps their own");
         drop(place);
         assert!(pipes.reserve(&entered(&second)).is_ok());
+
+        let link = Id::generate();
+        let asked = |principal: &Principal| through(Via::Peer(link), principal);
+        let place = pipes.reserve(&asked(&first)).expect("a place");
+        assert!(pipes.reserve(&asked(&second)).is_ok(), "another client");
+        let refused = pipes.reserve(&asked(&first)).err();
+        assert_eq!(refused.expect("no second place").key(), ERROR_LIMIT);
+        drop(place);
+        assert!(pipes.reserve(&asked(&first)).is_ok());
     }
 }

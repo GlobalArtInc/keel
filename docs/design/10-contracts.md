@@ -489,18 +489,19 @@ an ordinary error envelope. The answer carries a ticket instead of the stream:
   its stream waiting for the 30 seconds of the ticket.
 - A principal holds at most 8 streams at once, and the installation 128, of which the last 16 are
   given to an admin and the owner alone, so that customers cannot take the consoles from those who
-  run the installation. Streams opened in the session of another user, or on behalf of a customer,
-  count for the one who acts and not for the one acted for, so entering one user after another
-  brings nobody more than 8. A place is taken once the body of the call has been read, so a client
-  that never finishes its body holds none, and before the function runs; the opening, whether its
-  client waits or left, the waiting ticket and the open stream hold it alike, and a call that opened
-  no stream gives it back at once.
+  run the installation. Streams opened in the session of another user count for the one who entered
+  it, so entering one user after another brings nobody more than 8; those a neighbouring
+  installation opens on behalf of its customers count for each customer, who has 8 of their own. A
+  place is taken once the body of the call has been read, so a client that never finishes its body
+  holds none, and before the function runs; the opening, whether its client waits or left, the
+  waiting ticket and the open stream hold it alike, and a call that opened no stream gives it back
+  at once.
 - A guest is answered `401 unauthenticated`, before a place is taken and without an audit event; a
   `GET` answers `keel.error.method_not_allowed` like any other write.
 
 | Key | Code | Raised when |
 |-----|------|-------------|
-| `keel.error.pipe_limit` | `limit_exceeded`, 409 | the principal, or the actor behind it, holds `limit` streams |
+| `keel.error.pipe_limit` | `limit_exceeded`, 409 | the principal, or the user who entered its session, holds `limit` streams |
 | `keel.error.pipe_full` | `unavailable`, 503 | the installation holds all the streams it may, or all but those kept for an admin |
 | `keel.error.pipe_draining` | `unavailable`, 503 | the process is stopping |
 | `keel.error.pipe_entropy` | `internal`, 500 | the operating system gave no random bytes; the stream is closed |
