@@ -157,7 +157,13 @@
     "columns": [
       {
         "key": "name",
-        "type": "text",
+        "type": "link",
+        "to": {
+          "screen": "containers.container.get",
+          "params": {
+            "id": "$id"
+          }
+        },
         "sortable": true,
         "primary": true
       },

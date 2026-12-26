@@ -1,0 +1,347 @@
+{
+  "keel": 1,
+  "name": "containers.container.get",
+  "module": "containers",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "containers.container.read"
+  },
+  "key": "id",
+  "params": {
+    "title": "ContainersContainerPick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "ContainersContainerPage",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "server": {
+        "type": "string"
+      },
+      "project": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "note": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "isStale": {
+        "type": "boolean"
+      },
+      "seenAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "reason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "canStart": {
+        "type": "boolean"
+      },
+      "canStop": {
+        "type": "boolean"
+      },
+      "canRestart": {
+        "type": "boolean"
+      },
+      "canRemove": {
+        "type": "boolean"
+      },
+      "canUpdate": {
+        "type": "boolean"
+      },
+      "canRevert": {
+        "type": "boolean"
+      },
+      "image": {
+        "$ref": "#/$defs/ContainersContainerImage"
+      },
+      "cpu": {
+        "type": [
+          "number",
+          "null"
+        ],
+        "format": "double"
+      },
+      "cpuLimit": {
+        "type": [
+          "number",
+          "null"
+        ],
+        "format": "double"
+      },
+      "memoryUsed": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int64"
+      },
+      "memoryLimit": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int64"
+      },
+      "restartsAfterFailure": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "startsWithServer": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "ports": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersContainerPort"
+        }
+      },
+      "health": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ContainersContainerHealth"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "volumes": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersContainerVolume"
+        }
+      },
+      "variables": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersContainerVariable"
+        }
+      },
+      "secrets": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersContainerSecret"
+        }
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "status",
+      "kind",
+      "server",
+      "isStale",
+      "canStart",
+      "canStop",
+      "canRestart",
+      "canRemove",
+      "canUpdate",
+      "canRevert",
+      "image",
+      "ports",
+      "volumes",
+      "variables",
+      "secrets"
+    ],
+    "$defs": {
+      "ContainersContainerImage": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "digest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updateTag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "previous": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "ContainersContainerPort": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "serverPort": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "containerPort": {
+            "type": "string"
+          },
+          "reach": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "address",
+          "serverPort",
+          "containerPort"
+        ]
+      },
+      "ContainersContainerHealth": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "intervalSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "retries": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          }
+        }
+      },
+      "ContainersContainerVolume": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "readOnly": {
+            "type": "boolean"
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "path",
+          "readOnly"
+        ]
+      },
+      "ContainersContainerVariable": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ]
+      },
+      "ContainersContainerSecret": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    }
+  }
+}

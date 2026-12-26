@@ -1508,6 +1508,7 @@
           "cancelled": "Cancelled before the server was asked",
           "expired": "The action waited too long and was not performed. Start it again if it is still needed.",
           "id": "There is no such container",
+          "log_unread": "The log could not be read: {reason}",
           "lost": "{name}: the server did not say how it ended. Look at the list before trying again.",
           "no_image_name": "The name of the image of {name} is not known, so there is nothing to look for a new version by",
           "none_runs": "No version works now. The previous one did not come up, and {present}, which worked before, could not be started again: {why}",
@@ -1526,6 +1527,11 @@
         "foreign": "Not created by Keel",
         "list": {
           "title": "Containers"
+        },
+        "log": {
+          "broken": "The log ended: {reason}",
+          "changed": "The container was replaced or removed, the log is closed",
+          "unchecked": "The container could not be checked again, the log is closed"
         },
         "not_published": "Not published",
         "operation": {
@@ -1560,6 +1566,78 @@
           "stopped": "Stopped",
           "unknown": "Outcome unknown",
           "violates": "Breaks the policy"
+        },
+        "view": {
+          "title": "Container",
+          "tab": {
+            "overview": "Overview",
+            "logs": "Logs"
+          },
+          "stack": "stack {name}",
+          "stale": "{reason}. Shown is what was known at {time}.",
+          "staleUnknown": "{reason}. Shown is what was last known.",
+          "unreloaded": "{reason}. Shown is what was read before.",
+          "limits": {
+            "title": "Limits and restart",
+            "memory": "Memory",
+            "cpu": "CPU",
+            "of": "{used} of {limit}",
+            "cores": "{used} of {limit} cores",
+            "coresUsed": "{used} cores",
+            "afterFailure": "After a failure",
+            "withServer": "With the server",
+            "restarts": "Restarts by itself",
+            "starts": "Starts by itself",
+            "stays": "Stays stopped"
+          },
+          "address": {
+            "title": "Address",
+            "address": "Address",
+            "inside": "Port inside",
+            "open": "Open to",
+            "internet": "The whole internet",
+            "panel": "The panel",
+            "server": "This server only"
+          },
+          "image": {
+            "title": "Image",
+            "name": "Name",
+            "tag": "Tag",
+            "digest": "Digest",
+            "registry": "In the registry",
+            "newer": "{tag} is available",
+            "previous": "Before it"
+          },
+          "health": {
+            "title": "Health check",
+            "result": "Result",
+            "checks": "Checks",
+            "often": "How often",
+            "every": "Every {seconds} seconds",
+            "unhealthyAfter": "Unhealthy after",
+            "failures": "{count} failures in a row",
+            "healthy": "Healthy",
+            "unhealthy": "Unhealthy",
+            "starting": "Starting"
+          },
+          "volumes": {
+            "title": "Volumes",
+            "volume": "Volume",
+            "folder": "Folder inside",
+            "size": "Size",
+            "readOnly": "read only"
+          },
+          "variables": {
+            "title": "Variables",
+            "name": "Name",
+            "value": "Value"
+          },
+          "secrets": {
+            "title": "Secrets",
+            "name": "Name",
+            "value": "Value",
+            "hidden": "Hidden"
+          }
         }
       },
       "denied": {
