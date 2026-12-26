@@ -601,9 +601,10 @@ export interface BesideTag {
                   <keel-method-icon [kind]="kind" [size]="iconSize" />
                 }
                 @let text = textOfCell(column, value);
+                @let href = linkHref(column.key, row);
                 @if (emptyOf(column.key, value); as word) {
                   <span class="empty">{{ word }}</span>
-                } @else if (linkHref(column.key, row); as href) {
+                } @else if (href !== null) {
                   <a
                     class="link"
                     [attr.href]="href"
@@ -2483,8 +2484,8 @@ export class KeelListComponent {
     this.loadFailed.set(this.failing);
     this.failing = false;
     this.wantLabels(page.data);
-    const number = this.table()?.page() ?? 1;
-    this.shownPage.set(number);
+    const current = this.table()?.page() ?? 1;
+    this.shownPage.set(current);
     this.shownRows.set(page.data);
     if (this.notice() !== null && page.data.length === 0) {
       this.clearSelection();
@@ -2494,7 +2495,7 @@ export class KeelListComponent {
       const value = row[key];
       this.known.set(typeof value === 'number' ? value : String(value), row);
     }
-    this.arrivals.next(number);
+    this.arrivals.next(current);
     this.restorePage();
   }
 
