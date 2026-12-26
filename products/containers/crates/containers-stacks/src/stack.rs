@@ -89,6 +89,7 @@ impl ListSource for Stacks {
             heading: page.heading,
             notes: page.notes,
             footer: page.footer,
+            notice: page.notice,
         })
     }
 }

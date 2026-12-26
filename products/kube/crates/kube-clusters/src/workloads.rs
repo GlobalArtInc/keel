@@ -112,6 +112,7 @@ impl ListSource for Workloads {
             heading: page.heading,
             notes: page.notes,
             footer: page.footer,
+            notice: page.notice,
         })
     }
 }

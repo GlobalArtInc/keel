@@ -125,6 +125,9 @@ impl Keys {
         if let Some(word) = &column.empty_text {
             self.explicit(&format!("column {} empty_text", column.key), word);
         }
+        if let Some(words) = &column.pinned {
+            self.explicit(&format!("column {} pinned", column.key), words);
+        }
     }
 
     fn push(&mut self, member: &str, tail: &str) {
@@ -355,6 +358,30 @@ mod tests {
             ]
         );
         assert_eq!(keys[1].member, "column title empty_text");
+    }
+
+    #[test]
+    fn a_pinned_column_derives_the_key_of_its_words_without_a_shared_fallback() {
+        let descriptor = function::<ListQuery, Page<Item>>("base.item.list")
+            .kind(Kind::List)
+            .unowned()
+            .ui(List::new("base.item.list.title").column(
+                Column::new("title", ColumnType::Text)
+                    .filter_remote("base.item.options")
+                    .pinned("base.item.any"),
+            ))
+            .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) })
+            .descriptor()
+            .unwrap();
+        let keys = of(&descriptor, &BTreeMap::new());
+        assert_eq!(
+            pairs(&keys),
+            [
+                ("base.item.column.title", Some("keel.column.title")),
+                ("base.item.any", None),
+            ]
+        );
+        assert_eq!(keys[1].member, "column title pinned");
     }
 
     #[test]

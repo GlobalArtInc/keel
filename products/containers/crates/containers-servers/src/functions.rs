@@ -139,6 +139,7 @@ impl ListSource for Servers {
             heading: page.heading,
             notes,
             footer: page.footer,
+            notice: page.notice,
         })
     }
 }
