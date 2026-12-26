@@ -478,6 +478,26 @@ describe('a panel beside a list', () => {
     expect(url()).toBe(ZONES);
   });
 
+  it('keeps the focus on the arrow through the question about a draft', async () => {
+    await start();
+    await go(ZONES);
+    await open(ONE);
+    await attach(stubRows());
+    await type('draft');
+    const next = element<HTMLButtonElement>('.next');
+    next.focus();
+
+    await press('.next');
+    expect(next.disabled).toBe(false);
+    expect(next.getAttribute('aria-disabled')).toBe('true');
+    await press('.next');
+    expect(questions()).toBe(1);
+    await answer(false);
+
+    expect(document.activeElement).toBe(next);
+    expect(next.hasAttribute('aria-disabled')).toBe(false);
+  });
+
   it('keeps row and text on Stay after another row, Back and the menu', async () => {
     await start();
     await go(ZONES);
