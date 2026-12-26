@@ -505,6 +505,14 @@ async fn a_change_without_work_is_written_down_and_only_the_same_text_is_refused
     assert_eq!(shown["state"], json!("running"));
     let key = shop.refused(APPLY, shop.asked().await).await;
     assert_eq!(key, "containers.stack.error.nothing_to_do");
+
+    shop.save(&format!("{noted}volumes:\n  spare:\n")).await;
+    let plan = shop.plan().await;
+    assert_eq!(plan["checked"]["unrecorded"], json!(true));
+    let before = shop.done_by_now();
+    shop.apply().await;
+    shop.ended(APPLY, "done").await;
+    assert_eq!(shop.done_since(before), [OP_VOLUME]);
     shop.harness.finish().await;
 }
 

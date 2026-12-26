@@ -6,6 +6,7 @@ use keel::types::{CallError, ErrorCode, Scope};
 use keel_containers::MANIFEST;
 use keel_testkit::{CallOptions, Harness, Who, tokio};
 
+use super::support::eventually;
 use super::{OFF, PANEL_SERVER, REMOTE, data, run};
 
 const CHECK: &str = "containers.stack.check";
@@ -672,6 +673,17 @@ async fn a_kept_secret_file_that_first_becomes_an_env_file_is_told_to_the_audit(
     let before = told().len();
     data(&harness, CHECK, guessed).await;
     assert_eq!(told().len(), before);
+
+    let saves = || {
+        let events = journal("attached").into_iter();
+        let events = events.filter(|event| event.params["variables"].is_object());
+        let named = events.map(|event| json!([event.params["revision"], event.params["attached"]]));
+        let mut named: Vec<Value> = named.collect();
+        named.sort_by_key(|named| named[0].as_i64());
+        named
+    };
+    eventually("both saves are told", async || saves().len() == 2).await;
+    assert_eq!(saves(), [json!([1, []]), json!([2, ["kept.env"]])]);
     harness.finish().await;
 }
 

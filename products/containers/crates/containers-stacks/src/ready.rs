@@ -165,12 +165,13 @@ impl Ready {
     pub(crate) fn is_unrecorded(&self, applied: Option<&Snapshot>, expected: i32) -> Result<bool> {
         let mut turns = self.turns.iter();
         let is_still = self.gone.is_empty() && turns.all(|turn| turn.deed == Deed::Keep);
-        if !is_still || !self.steps()?.is_empty() {
+        if !is_still {
             return Ok(false);
         }
         let is_counted = usize::try_from(expected).is_ok_and(|count| count == self.turns.len());
+        let is_done = is_counted && self.steps()?.is_empty();
         match applied {
-            Some(applied) if is_counted => Ok(!applied.is_like(&self.snapshot()?)),
+            Some(applied) if is_done => Ok(!applied.is_like(&self.snapshot()?)),
             _ => Ok(true),
         }
     }

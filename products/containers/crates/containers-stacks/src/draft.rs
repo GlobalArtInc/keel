@@ -44,6 +44,9 @@ struct StackSave {
     #[serde(default)]
     #[schemars(skip)]
     checked: Option<Value>,
+    #[serde(default)]
+    #[schemars(skip)]
+    attached: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -105,8 +108,10 @@ pub(crate) fn check() -> FunctionDef {
                 tell_tried(&call, current, &settled.stored)?;
             }
             let looked = examine(&call, draft, current.as_ref(), &settled).await?;
-            if let Some(current) = &current {
-                tell_attached(&call, current, &settled.stored, &looked.env_files).await?;
+            let attached =
+                newly_attached(draft, current.as_ref(), &settled.stored, &looked.env_files).await?;
+            if let Some(current) = current.as_ref().filter(|_| !attached.is_empty()) {
+                tell_check(&call, current, &[], &attached)?;
             }
             Ok(looked.checked)
         })
@@ -123,10 +128,11 @@ pub(crate) fn save() -> FunctionDef {
                 draft,
                 revision,
                 checked,
+                attached,
             } = call.params();
-            let checked = checked
-                .clone()
-                .ok_or_else(|| KeelError::internal(ERROR_READER))?;
+            let (Some(checked), Some(attached)) = (checked.clone(), attached) else {
+                return Err(KeelError::internal(ERROR_READER));
+            };
             let db = call.tx()?;
             let current = match &draft.stack {
                 Some(id) => Some(locked(db, id).await?),
@@ -137,7 +143,8 @@ pub(crate) fn save() -> FunctionDef {
             }
             let Settled { stored, .. } = settle(&call, draft, current.as_ref()).await?;
             let given = draft.given(&stored)?;
-            let named = names_of(&given, &stored);
+            let mut named = names_of(&given, &stored);
+            named["attached"] = json!(attached);
             let now = call.require::<dyn Clock>()?.now();
             let row = match current {
                 Some(current) => {
@@ -192,9 +199,12 @@ pub(crate) async fn look(call: Call<Value>) -> Result<Before> {
     }
     let settled = settle(&call, draft, current.as_ref()).await?;
     let looked = examine(&call, draft, current.as_ref(), &settled).await?;
-    let checked = looked.checked;
-    checked.refuse_unsaved()?;
-    Ok(Before::Enrich(json!({ "checked": checked })))
+    looked.checked.refuse_unsaved()?;
+    let attached =
+        newly_attached(draft, current.as_ref(), &settled.stored, &looked.env_files).await?;
+    Ok(Before::Enrich(
+        json!({ "checked": looked.checked, "attached": attached }),
+    ))
 }
 
 pub(crate) fn delete() -> FunctionDef {
@@ -355,23 +365,20 @@ fn tell_tried(call: &Call<Draft>, row: &stack::Model, stored: &Stored) -> Result
     tell_check(call, row, &variables, &files)
 }
 
-async fn tell_attached(
-    call: &Call<Draft>,
-    row: &stack::Model,
+async fn newly_attached<'d>(
+    draft: &'d Draft,
+    current: Option<&stack::Model>,
     stored: &Stored,
-    attached: &BTreeSet<String>,
-) -> Result<()> {
-    let mut files = call.params().secret_files_kept(stored);
-    files.retain(|name| attached.contains(*name));
-    if files.is_empty() {
-        return Ok(());
-    }
-    let before = env_files_in(stored.text(row)?).await?;
+    env_files: &BTreeSet<String>,
+) -> Result<Vec<&'d str>> {
+    let mut files = draft.secret_files_kept(stored);
+    files.retain(|name| env_files.contains(*name));
+    let Some(current) = current.filter(|_| !files.is_empty()) else {
+        return Ok(files);
+    };
+    let before = env_files_in(stored.text(current)?).await?;
     files.retain(|name| !before.contains(*name));
-    if files.is_empty() {
-        return Ok(());
-    }
-    tell_check(call, row, &[], &files)
+    Ok(files)
 }
 
 fn tell_check(

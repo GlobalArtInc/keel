@@ -750,9 +750,9 @@ them, of the revision of the stack and of the containers it has. `containers.sta
 mark again under the lock of the server and refuses when it differs. A save during an apply is
 allowed and does not reach it. An apply without work, after a change of a comment or of
 `depends_on`, ends at once and writes the new text down as applied. `unrecorded` in the answer tells
-that there is something to write down without a step: the text, the values, the files or the services
-differ from the applied ones, or a failed apply left another number of expected services. Without
-steps and without it an apply is refused.
+that there is something to apply although no container changes: the text, the values, the files or the
+services differ from the applied ones, a failed apply left another number of expected services, or a
+volume or a network is missing. Without steps and without it an apply is refused.
 
 **What counts as applied.** With the applied text Keel keeps, sealed, a mark of every service, made
 of its whole description with its values and files, and the engine number of the container made from
@@ -796,8 +796,9 @@ as one reason under its own name, without the names of its variables.
 removed, because only the networks of the applied text are taken away. The length of a secret can be
 measured by an administrator of stacks through the refusal of a value that is too long. A `$word` in
 a value of a secret `env_file` is looked up among the variables of the request, so a refusal that
-goes away confirms a guess at the word. A check that attaches a kept secret file as an `env_file` for
-the first time, compared with the saved text, therefore names the file in the audit log.
+goes away confirms a guess at the word. A check or a save that attaches a kept secret file as an
+`env_file` for the first time, compared with the saved text, therefore names the file in the audit
+log.
 
 **A stack that already runs.** Later: it is taken under management: paste the file, read the
 differences in image, ports, volumes and variables (names, not secret values), confirm. The project name and the
