@@ -4,8 +4,10 @@ use std::thread;
 use std::time::Duration;
 
 use keel::prelude::*;
-use keel::sdk::system::AuditEvent;
+use keel::sdk::sea_orm::{ConnectionTrait, TransactionTrait};
+use keel::sdk::system::{AuditEvent, AuditOutcome, AuditSink};
 use keel::types::Scope as Reach;
+use keel_system::audit::api::Flush;
 use keel_testkit::{ErrorCode, Harness, Who, tokio};
 
 use crate::connect::{
@@ -258,6 +260,125 @@ async fn a_check_is_in_the_audit_before_the_stored_key_goes_to_another_address()
         assert_eq!(harness.database().rows(&trail).await, expected);
     }
     assert_eq!(stored(&harness).await, before);
+    harness.finish().await;
+}
+
+fn audit_of(harness: &Harness) -> (Arc<dyn AuditSink>, Arc<Flush>) {
+    let services = harness.registry().services();
+    (
+        services
+            .get::<dyn AuditSink>()
+            .expect("the audit module provides the sink"),
+        services
+            .get::<Flush>()
+            .expect("the audit module provides the flush"),
+    )
+}
+
+fn neighbour(harness: &Harness, params: Value) -> AuditEvent {
+    AuditEvent {
+        request_id: "neighbour".to_owned(),
+        function: "kube.cluster.create".to_owned(),
+        module: "kube".to_owned(),
+        mode: Mode::Write,
+        principal: harness.principal(Who::Admin).clone(),
+        client: None,
+        params,
+        subject: None,
+        result: None,
+        outcome: AuditOutcome::Committed,
+        at: harness.clock().now(),
+        elapsed: Duration::ZERO,
+    }
+}
+
+async fn neighbours(harness: &Harness, sink: &dyn AuditSink) {
+    loop {
+        sink.record(neighbour(harness, json!({})));
+        tokio::time::sleep(PAUSE / 5).await;
+    }
+}
+
+#[tokio::test]
+async fn a_check_is_refused_when_the_audit_loses_its_row_or_a_neighbour_of_it() {
+    let first = Fake::start(well);
+    let second = Fake::under(&first.authority, &API, well);
+    let harness = planted(booted(Some(&keel_system::audit::MODULE)).await).await;
+    point(&harness, &first).await;
+    let (sink, trail) = audit_of(&harness);
+    let asked = || without(kept(&second.address), "name");
+    let written = format!("SELECT count(*)::text FROM audit_call WHERE function = '{CHECK}'");
+
+    for (rule, own) in [
+        (format!("function <> '{CHECK}'"), "0"),
+        ("request_id <> 'neighbour'".to_owned(), "1"),
+    ] {
+        let refuse =
+            format!("ALTER TABLE audit_call ADD CONSTRAINT refused CHECK ({rule}) NOT VALID");
+        execute(&harness, &refuse).await;
+        let before = trail.dropped();
+        let reply = tokio::select! {
+            reply = harness.call(Who::Admin, CHECK, asked()) => reply,
+            () = neighbours(&harness, sink.as_ref()) => unreachable!("the neighbours do not end"),
+        };
+        let error = reply.error().expect("a refusal");
+        assert_eq!(error.key, "kube.cluster.error.unrecorded", "{rule}");
+        assert!(trail.dropped() > before, "{rule}");
+        assert_eq!(harness.database().rows(&written).await, [own], "{rule}");
+        trail.flush().await.expect("the trail is written");
+        execute(&harness, "ALTER TABLE audit_call DROP CONSTRAINT refused").await;
+    }
+    assert!(second.seen().is_empty());
+
+    let before = trail.dropped();
+    let checked = harness.call(Who::Admin, CHECK, asked()).await;
+    assert_eq!(rows_of(data(&checked))[0][2], json!("yes"));
+    assert_eq!(trail.dropped(), before);
+    assert_eq!(harness.database().rows(&written).await, ["2"]);
+    assert!(!second.seen().is_empty());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_check_is_refused_when_the_audit_takes_its_row_without_the_details() {
+    let first = Fake::start(well);
+    let second = Fake::under(&first.authority, &API, well);
+    let harness = planted(booted(Some(&keel_system::audit::MODULE)).await).await;
+    point(&harness, &first).await;
+    let (sink, trail) = audit_of(&harness);
+    let held = harness.db().begin().await.expect("a transaction");
+    held.execute_unprepared("LOCK TABLE audit_call IN SHARE MODE")
+        .await
+        .expect("the worker is held");
+    for numbers in [3000, 300, 30, 1] {
+        let before = trail.stripped();
+        while trail.stripped() == before {
+            sink.record(neighbour(&harness, json!({ "ids": vec![0; numbers] })));
+            assert_eq!(trail.dropped(), 0);
+        }
+    }
+
+    let before = trail.stripped();
+    let release = async {
+        for _ in 0..200 {
+            if trail.stripped() > before {
+                break;
+            }
+            tokio::time::sleep(PAUSE / 5).await;
+        }
+        held.rollback().await.expect("the worker is free");
+    };
+    let asked = without(kept(&second.address), "name");
+    let (reply, ()) = tokio::join!(harness.call(Who::Admin, CHECK, asked), release);
+    let error = reply.error().expect("a refusal");
+    assert_eq!(error.key, "kube.cluster.error.unrecorded");
+    assert_eq!((trail.stripped(), trail.dropped()), (before + 1, 0));
+    let written = format!(
+        "SELECT count(*)::text FROM audit_call
+         WHERE function = '{CHECK}' AND params_redacted->'truncated' IS NOT NULL"
+    );
+    assert_eq!(harness.database().rows(&written).await, ["1"]);
+    assert!(second.seen().is_empty());
     harness.finish().await;
 }
 

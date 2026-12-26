@@ -228,10 +228,11 @@ export function plainClick(event: MouseEvent): boolean {
       </phx-tab-bar>
       @if (section(); as entry) {
         <phx-tab-group
+          #strip
           class="section-tabs"
           [label]="entry.label"
           [selectedIndex]="selectedTab()"
-          (change)="openTab($event.index)"
+          (change)="openTab($event.index, strip)"
         >
           @for (tab of entry.tabs; track tab.func) {
             <phx-tab
@@ -531,10 +532,14 @@ export class KeelLayoutComponent {
     void this.product.openSection(entry, true);
   }
 
-  openTab(index: number): void {
+  async openTab(index: number, strip: PhxTabGroupComponent): Promise<void> {
     const tab = this.section()?.tabs[index];
-    if (tab !== undefined) {
-      void this.workspace.openFromMenu(this.workspace.address(tab.url), true);
+    if (tab === undefined) {
+      return;
+    }
+    const opened = await this.workspace.openFromMenu(this.workspace.address(tab.url), true);
+    if (!opened) {
+      strip.selectedIndex.set(this.selectedTab());
     }
   }
 

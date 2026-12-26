@@ -867,7 +867,11 @@ export class KubeClusterEditComponent {
   leave(): void {
     this.wipe();
     if (this.workspace !== null && !this.workspace.canLeave()) {
-      void this.navigation.screen({ screen: CLUSTER_OVERVIEW, params: { cluster: this.id } });
+      void this.navigation.screen({
+        screen: CLUSTER_OVERVIEW,
+        params: { cluster: this.id },
+        agreed: true,
+      });
       return;
     }
     this.navigation.leave();

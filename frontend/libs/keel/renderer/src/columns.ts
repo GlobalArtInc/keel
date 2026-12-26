@@ -27,7 +27,7 @@ import { dateFormatter, numberFormatter, usableZone } from './intl';
 import { FALSE_KEY, TRUE_KEY } from './messages';
 import { bytesText, widestBytes } from './list/bytes';
 import { CELL_ICON_GAP, CELL_ICON_SIZE, CELL_NEST_INDENT, hasIcon, isNested } from './list/dressed';
-import { hasAlternatives } from './list/links';
+import { hasAlternatives, mayBePlain } from './list/links';
 import { isRelative, relativeText } from './list/relative';
 import { TAG_MIN_WIDTH, TAG_PADDING } from './list/tag';
 
@@ -163,7 +163,7 @@ export function toColumn(
   if (words !== null) {
     mapped.type = 'status';
   }
-  if (column.links !== undefined && column.links.length > 0) {
+  if (mayBePlain(column)) {
     mapped.type = 'text';
   }
   if (column.sortable) {

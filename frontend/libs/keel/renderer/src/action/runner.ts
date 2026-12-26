@@ -159,8 +159,23 @@ export function resolveTokens(
   return body;
 }
 
+export function completeParams(
+  params: Record<string, unknown>,
+  scope: TokenScope,
+): Record<string, unknown> | null {
+  const resolved = resolveTokens(params, scope);
+  const lacking = Object.entries(params).some(
+    ([name, value]) => isToken(value) && isBlank(resolved[name]),
+  );
+  return lacking ? null : resolved;
+}
+
+export function isToken(value: unknown): value is string {
+  return typeof value === 'string' && value.startsWith('$');
+}
+
 function tokenValue(value: unknown, scope: TokenScope): unknown {
-  if (typeof value !== 'string' || !value.startsWith('$')) {
+  if (!isToken(value)) {
     return value;
   }
   if (value.startsWith(SCREEN_PARAM_PREFIX)) {
