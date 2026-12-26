@@ -600,7 +600,8 @@ whose chart could not be read is listed without it and is tried again after ten 
 
 The poll also reads the `HelmRelease` objects of Flux, within 10 seconds of its own, and marks the
 releases they manage (`managed_by`). One that deploys to another cluster (`spec.kubeConfig`) is left
-out. When they cannot be read, the former mark stays.
+out. When they cannot be read, the former mark stays. It also stays when Keel reads only some
+namespaces of the cluster: the `HelmRelease` may stand in another one, so its absence proves nothing.
 
 ### Chart repositories
 
@@ -612,25 +613,42 @@ again, and a change of the address, the login or the password forgets the ETag. 
 address deletes the charts read from the former one in the same transaction.
 
 The address is `https://`, without a login, a query or a fragment. A login typed into it is refused
-with a word about the fields it belongs to, and the audit keeps the address without it. Loopback, link-local and metadata
-addresses are closed, private networks are open. This is judged when the repository is saved and
-again on every download and redirect, by the addresses the name leads to at that moment. A
-repository that does not answer when it is saved is saved, and its state says why it was not read.
+with a word about the fields it belongs to, and the audit keeps the address without it. Loopback,
+link-local and metadata addresses are closed, private networks are open. This is judged when the
+repository is saved and again on every download, by the addresses the name leads to at that moment,
+and the connection goes only to the addresses that were judged. A repository that does not answer
+when it is saved is saved, and its state says why it was not read.
 
-Every hour the repositories last read more than 6 hours ago are put into a queue, `queued_at`.
-Adding a repository, changing its address or login and `kube.chart.repository.refresh` put it there
-too. One worker reads the queue, one repository at a time in the whole installation: processes on
-one database share an advisory lock. A download takes at most 60 seconds and 64 MB, and at most
-64 MB come out of a compressed index. Of an index Keel keeps 2000 charts and the newest 1000
-versions of each, 100,000 versions in all, and says when something was left out.
+A download follows at most three redirects. Each step is judged like the address itself, and its name
+is looked up and bound anew. A redirect leads only to `https://` without a login or a fragment, and
+never from a public address to a private one. The login goes to the host and the port of the
+repository alone: after the first step to another place it is not sent again, not even when a later
+step leads back.
+
+Every hour the repositories whose turn has come are put into a queue, `queued_at`. The turn is
+counted from the last attempt, `tried_at`: 6 hours after a success, and 1, 2, 4 and then every 6
+hours after failures in a row, `failures`. Adding a repository, changing its address or login and
+`kube.chart.repository.refresh` put it there at once, whatever the pause. One worker reads the queue,
+one repository at a time in the whole installation: processes on one database share an advisory lock.
+
+A download takes at most 60 seconds and 64 MB, and at most 64 MB come out of a compressed index. An
+index that starts with `{` is read as JSON, any other as YAML, both as a stream and within the same
+limits: 32 levels, and 256 KB for one value. A longer value is dropped and its chart stays. An index
+with more levels, or with a value or a list in brackets the parser would have to hold whole, is
+refused, each with a reason of its own. Of an index Keel keeps 2000 charts and the newest 1000
+versions of each, 100,000 versions in all, and says when something was left out; `versions_cut` says
+it of one chart.
 
 The new charts replace the former ones in one transaction. An error writes a code into `error` and
-leaves the former charts, which the lists then say. What was read for a repository that has meanwhile
-been deleted, or whose address, login or ETag has changed, is thrown away. A process that stops in the
-middle leaves the repository in the queue, and the next start reads it.
+leaves the former charts, which the lists then say. When what was read cannot be saved, the
+repository gets the code `unsaved` and leaves the queue like after any other failure, and the worker
+goes on to the next one. What was read for a repository that has meanwhile been deleted, or whose
+address, login or ETag has changed, is thrown away. A process that stops in the middle leaves the
+repository in the queue, and the next start reads it.
 
 A list of charts without a chart says which case it is: no repository, with the button to add one; not
-read yet; not read, with the reason and the way to the form of the repository; or read and empty.
+read yet; not read, with the reason; or read and empty. The way to the form of the repository stands
+beside the reason only for whoever has `kube.chart.manage` and a token that reaches the form.
 
 The text of an index is foreign: names, descriptions and versions are cleaned and cut, a home page is
 kept only if it is https, and none of it reaches an error or the log.
@@ -662,8 +680,8 @@ All clusters are in one list, and one that does not answer does not hinder the o
 | `kube_cluster_load` | `cluster_id`, `at` (the start of five minutes; unique together), `cpu`, `memory` (0 to 1, null: not known), `cpu_samples`, `memory_samples` |
 | `kube_workload` | `cluster_id`, `namespace`, `kind`, `name` (unique together), `uid`, `ready`, `wanted`, `status`, `image`, `images`, `manager` (`flux`, `argo`), `manager_name`, `image_updater`, `system` (namespaces such as `kube-*`), `changed_at`, `seen_at` |
 | `kube_release` | `cluster_id`, `namespace`, `name` (unique together), `chart`, `chart_version`, `app_version`, `revision`, `status`, `managed_by` (`flux`, null: nobody known), `changed_at`, `seen_at` |
-| `kube_chart_repository` | unique `name` and `url`, `kind` (`index`, `oci`), `login`, `password_sealed` (never returned), `etag`, `state` (`new`, `ready`, `error`), `error` (a code), `charts`, `is_cut`, `queued_at` (null: not in the queue), `read_at` (the last success) |
-| `kube_chart` | `repository_id`, `name` (unique together), the newest `version`, `app_version`, `description`, `home`, `kube_version`, `deprecated`, `versions` (`version`, `appVersion`, `createdAt`, the newest first), `changed_at` |
+| `kube_chart_repository` | unique `name` and `url`, `kind` (`index`, `oci`), `login`, `password_sealed` (never returned), `etag`, `state` (`new`, `ready`, `error`), `error` (a code), `charts`, `is_cut`, `queued_at` (null: not in the queue), `read_at` (the last success), `tried_at` (the last attempt), `failures` (in a row) |
+| `kube_chart` | `repository_id`, `name` (unique together), the newest `version`, `app_version`, `description`, `home`, `kube_version`, `deprecated`, `versions` (`version`, `appVersion`, `createdAt`, the newest first), `versions_cut` (older versions were left out), `changed_at` |
 
 The read functions are `kube.cluster.list`, `kube.cluster.options`, `kube.cluster.overview`,
 `kube.cluster.load`, `kube.workload.list`, `kube.release.list`, `kube.chart.list` and
