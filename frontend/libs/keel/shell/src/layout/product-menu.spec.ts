@@ -6,14 +6,12 @@ import {
   parseMemory,
   pickValue,
   productEntries,
-  rememberedBranch,
   rememberedNarrow,
   rememberedValue,
   settledValue,
   shownSection,
   splitAtDividers,
   switcherLinks,
-  withBranch,
   withNarrow,
   withValue,
   type ChoiceList,
@@ -214,14 +212,17 @@ describe('the links of the switcher', () => {
 });
 
 describe('what the menu remembers', () => {
-  it('keeps the value and the branches of a section and reads anything else as nothing', () => {
-    const memory = withBranch(withValue({}, 'kube/resources', 'c1'), 'kube/resources', 'a', true);
+  it('keeps the value of a section and reads anything else as nothing', () => {
+    const memory = withValue({}, 'kube/resources', 'c1');
     const stored = parseMemory(JSON.stringify({ v: 1, sections: memory }));
     expect(rememberedValue(stored, 'kube/resources')).toBe('c1');
-    expect(rememberedBranch(stored, 'kube/resources', 'a')).toBe(true);
-    expect(rememberedBranch(stored, 'kube/resources', 'b')).toBe(false);
     expect(parseMemory('nonsense')).toEqual({});
-    expect(parseMemory('{"v":1,"sections":{"a":{"value":2,"branches":{}}}}')).toEqual({});
+    expect(parseMemory('{"v":1,"sections":{"a":{"value":2}}}')).toEqual({});
+  });
+
+  it('reads an older memory that still names branches, and writes it back without them', () => {
+    const older = '{"v":1,"sections":{"k":{"value":"c1","branches":{"a":true}}}}';
+    expect(parseMemory(older)).toEqual({ k: { value: 'c1' } });
   });
 });
 
@@ -252,7 +253,7 @@ describe('the second choice of a menu', () => {
     expect(rememberedNarrow(memory, 'k', 'c2')).toBe('*');
     expect(rememberedNarrow(withNarrow(memory, 'k', 'c1', ''), 'k', 'c1')).toBeNull();
     for (const narrowed of [null, 'shop', { c1: 7 }, { c1: 'NOT A NAME' }]) {
-      const stored = { k: { value: 'c1', branches: {}, narrowed } };
+      const stored = { k: { value: 'c1', narrowed } };
       expect(rememberedNarrow(stored, 'k', 'c1')).toBeNull();
     }
     expect(rememberedNarrow(memory, 'k', '__proto__')).toBeNull();

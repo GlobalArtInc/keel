@@ -3,7 +3,7 @@ import { KeelI18n } from '@globalart/keel/client';
 import { PhxButtonComponent } from '@globalart/phoenix-ui';
 import { namesOf } from './product-narrow';
 
-const NAMED_AT_MOST = 3;
+const NAMED_AT_MOST = 5;
 const WORDS = 'keel.shell.menu.';
 
 @Component({
@@ -11,10 +11,10 @@ const WORDS = 'keel.shell.menu.';
   imports: [PhxButtonComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div #line class="line" [class.empty]="names().length === 0" tabindex="-1">
+    <div class="line" [class.empty]="names().length === 0">
       <span class="text" role="status">{{ text() }}</span>
       @if (names().length > 0) {
-        <button phxButton type="button" data-action="show-all" (click)="clear(line)">
+        <button phxButton type="button" data-action="show-all" (click)="showAll.emit()">
           {{ allLabel() }}
         </button>
       }
@@ -34,7 +34,6 @@ const WORDS = 'keel.shell.menu.';
       margin-bottom: 8px;
       font: var(--phx-text-14);
       color: var(--phx-ink-muted);
-      outline: none;
     }
     .line.empty {
       height: 0;
@@ -66,9 +65,4 @@ export class KeelProductShownComponent {
       ? this.i18n.t(`${WORDS}narrow_only_more`, { names: listed, count })
       : this.i18n.t(`${WORDS}narrow_only`, { names: listed });
   });
-
-  protected clear(line: HTMLElement): void {
-    line.focus({ preventScroll: true });
-    this.showAll.emit();
-  }
 }

@@ -26,6 +26,7 @@ import { blockOf } from '../workspace/blocks';
 import { isTabData } from '../workspace/state';
 import { KeelWorkspace } from '../workspace/workspace';
 import { KeelProductChoices } from './product-choices';
+import { KeelProductTabs, type TabNarrow } from './product-tabs';
 import { NARROW_DEFAULT, parseNarrow, type NarrowView } from './product-narrow';
 import {
   MEMORY_VERSION,
@@ -38,14 +39,12 @@ import {
   parseMemory,
   pickValue,
   productEntries,
-  rememberedBranch,
   rememberedNarrow,
   rememberedValue,
   settledValue,
   shownSection,
   splitAtDividers,
   switcherLinks,
-  withBranch,
   withNarrow,
   withValue,
   type ChoiceList,
@@ -72,10 +71,6 @@ interface ScreenParams {
 interface TabValue {
   section: string;
   value: string;
-}
-
-interface TabNarrow extends TabValue {
-  chosen: string;
 }
 
 function isSettled(event: RouterEvent): boolean {
@@ -115,11 +110,13 @@ export class KeelProductMenu {
   private readonly tabs = inject(PhxTabsService);
   private readonly workspace = inject(KeelWorkspace);
   private readonly choices = inject(KeelProductChoices);
+  private readonly shownByTab = inject(KeelProductTabs);
   private readonly general = signal(false);
   private readonly label: LabelWith = (key, params) => this.i18n.t(key, params);
   private readonly settled = signal(0);
   private readonly completed = new Set<string>();
   private turn = 0;
+  private popped = false;
 
   private readonly storageKey = computed(() => {
     const principal = this.boot.principal();
@@ -130,15 +127,6 @@ export class KeelProductMenu {
     source: this.storageKey,
     computation: () => new Map(),
   });
-  private readonly tabNarrows = linkedSignal<string | null, ReadonlyMap<string, TabNarrow>>({
-    source: this.storageKey,
-    computation: () => new Map(),
-  });
-  private readonly branches = linkedSignal<string | null, ReadonlyMap<string, boolean>>({
-    source: this.storageKey,
-    computation: () => new Map(),
-  });
-
   private readonly trail = computed(() => {
     const active = this.tabs.activeId();
     if (active === null) {
@@ -156,6 +144,15 @@ export class KeelProductMenu {
   private readonly highlighted = computed(() => {
     const section = this.section();
     return section === null ? null : highlightedFunc(section, this.trail());
+  });
+  private readonly currentBranch = computed(() => {
+    const section = this.section();
+    const func = this.highlighted();
+    return section === null || func === null ? null : (branchOf(section, func)?.path ?? null);
+  });
+  private readonly openedBranch = linkedSignal(() => {
+    this.highlighted();
+    return this.currentBranch();
   });
   private readonly list = computed(() => {
     const switcher = this.switcher();
@@ -252,8 +249,8 @@ export class KeelProductMenu {
   });
   private readonly narrowHad = computed(() => {
     const active = this.tabs.activeId();
-    const held = active === null ? undefined : this.tabNarrows().get(active);
-    return held !== undefined && held.section === this.path() && held.chosen === this.value()
+    const held = active === null ? null : this.shownByTab.narrowOf(active);
+    return held !== null && held.section === this.path() && held.chosen === this.value()
       ? held.value
       : null;
   });
@@ -321,8 +318,12 @@ export class KeelProductMenu {
     this.router.events.pipe(takeUntilDestroyed()).subscribe((event) => {
       if (event instanceof NavigationStart) {
         this.turn += 1;
+        this.popped = event.navigationTrigger === 'popstate';
       } else if (event instanceof NavigationEnd) {
         this.general.set(false);
+        if (this.popped) {
+          this.takeAddress();
+        }
       }
       if (isSettled(event)) {
         this.settled.update((count) => count + 1);
@@ -360,19 +361,16 @@ export class KeelProductMenu {
       }
     });
     effect(() => {
+      this.settled();
       const path = this.path();
       const active = this.tabs.activeId();
       const chosen = this.value();
-      const address = this.narrowAddress();
-      if (path !== null && active !== null && chosen !== null && address !== null) {
-        untracked(() => this.keepNarrow(active, path, chosen, address));
+      const value = this.narrowValue();
+      if (!this.takesNarrow() || this.router.getCurrentNavigation() !== null) {
+        return;
       }
-    });
-    effect(() => {
-      const path = this.path();
-      const highlighted = this.highlighted();
-      if (path !== null && highlighted !== null) {
-        untracked(() => this.reveal(highlighted));
+      if (path !== null && active !== null && chosen !== null && value !== null) {
+        untracked(() => this.shownByTab.keepNarrow(active, { section: path, chosen, value }));
       }
     });
   }
@@ -423,7 +421,7 @@ export class KeelProductMenu {
     const active = this.tabs.activeId();
     if (active !== null) {
       this.keep(active, path, value);
-      this.keepNarrow(active, path, value, narrow);
+      this.keepBlockNarrow({ section: path, chosen: value, value: narrow });
     }
     const chosen = this.list()?.choices.find((choice) => choice.value === value) ?? null;
     const target = destinationOf(
@@ -445,12 +443,7 @@ export class KeelProductMenu {
     const value = parseNarrow(wanted) ?? NARROW_DEFAULT;
     this.turn += 1;
     this.write((memory) => withNarrow(memory, path, chosen, value));
-    const active = this.tabs.activeId();
-    if (active !== null) {
-      for (const tab of blockOf(this.tabs.tabs(), active)) {
-        this.keepNarrow(tab.id, path, chosen, value);
-      }
-    }
+    this.keepBlockNarrow({ section: path, chosen, value });
     const data: unknown = this.tabs.activeTab()?.data;
     if (this.takesNarrow() && isTabData(data)) {
       const url = this.withParam(data.url, narrow.param, value);
@@ -480,20 +473,15 @@ export class KeelProductMenu {
   }
 
   isOpen(branch: ProductEntry): boolean {
-    const path = this.path();
-    return (
-      this.branches().get(branch.path) ??
-      (path !== null && rememberedBranch(this.memory(), path, branch.path))
-    );
+    return this.openedBranch() === branch.path;
   }
 
   setOpen(branch: ProductEntry, open: boolean): void {
-    const path = this.path();
-    if (path === null) {
-      return;
+    if (open) {
+      this.openedBranch.set(branch.path);
+    } else if (this.isOpen(branch)) {
+      this.openedBranch.set(null);
     }
-    this.branches.update((branches) => new Map(branches).set(branch.path, open));
-    this.write((memory) => withBranch(memory, path, branch.path, open));
   }
 
   private async openScoped(
@@ -636,14 +624,25 @@ export class KeelProductMenu {
     this.tabValues.set(kept.set(tab, { section, value }));
   }
 
-  private keepNarrow(tab: string, section: string, chosen: string, value: string): void {
-    const held = this.tabNarrows().get(tab);
-    if (held?.section === section && held.chosen === chosen && held.value === value) {
+  private keepBlockNarrow(narrow: TabNarrow): void {
+    const active = this.tabs.activeId();
+    if (active === null) {
       return;
     }
-    const open = new Set(this.tabs.tabs().map((item) => item.id));
-    const kept = new Map([...this.tabNarrows()].filter(([id]) => open.has(id)));
-    this.tabNarrows.set(kept.set(tab, { section, chosen, value }));
+    for (const tab of blockOf(this.tabs.tabs(), active)) {
+      this.shownByTab.keepNarrow(tab.id, narrow);
+    }
+  }
+
+  private takeAddress(): void {
+    const section = this.path();
+    const active = this.tabs.activeId();
+    const chosen = this.value();
+    if (section === null || active === null || chosen === null || !this.takesNarrow()) {
+      return;
+    }
+    const value = this.narrowAddress() ?? NARROW_DEFAULT;
+    this.shownByTab.keepNarrow(active, { section, chosen, value });
   }
 
   private settle(path: string, address: string | null, list: ChoiceList | null): void {
@@ -653,14 +652,6 @@ export class KeelProductMenu {
       this.write((memory) =>
         withValue(memory, path, settledValue(address, rememberedValue(memory, path), list)),
       );
-    }
-  }
-
-  private reveal(func: string): void {
-    const section = this.section();
-    const branch = section === null ? null : branchOf(section, func);
-    if (branch !== null) {
-      this.branches.update((branches) => new Map(branches).set(branch.path, true));
     }
   }
 

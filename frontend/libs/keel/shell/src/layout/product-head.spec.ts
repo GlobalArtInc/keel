@@ -67,6 +67,9 @@ const CLUSTERS: Choice[] = [
   { value: 'c2', label: 'staging', tone: 'warning', absent: ['kube/resources/flux'] },
 ];
 
+const WORKLOADS = 'kube/resources/workloads';
+const FLUX = 'kube/resources/flux';
+
 function node(path: string, func: string, extra: Partial<BootMenuItem> = {}): BootMenuItem {
   return { path, func, label: `${func}.title`, ...extra };
 }
@@ -112,7 +115,7 @@ function storageKey(boot: Boot): string {
 }
 
 function remember(boot: Boot, value: string): void {
-  const sections = { 'kube/resources': { value, branches: {} } };
+  const sections = { 'kube/resources': { value } };
   localStorage.setItem(storageKey(boot), JSON.stringify({ v: 1, sections }));
 }
 
@@ -194,6 +197,17 @@ function chosen(fixture: Fixture): string | undefined {
 
 function branch(fixture: Fixture): HTMLElement | null {
   return find(fixture, 'phx-sidebar-item.branch > .row > button.item');
+}
+
+function branchNamed(fixture: Fixture, path: string): HTMLElement | null {
+  return find(fixture, `phx-sidebar-item[data-branch="${path}"] > .row > button.item`);
+}
+
+function openBranches(fixture: Fixture): string[] {
+  const sidebar = (fixture.nativeElement as HTMLElement).querySelector('phx-sidebar');
+  return [...(sidebar?.querySelectorAll<HTMLElement>('phx-sidebar-item.branch') ?? [])]
+    .filter((item) => item.querySelector('button.item')?.getAttribute('aria-expanded') === 'true')
+    .map((item) => item.dataset['branch'] ?? '');
 }
 
 function tabIds(): string[] {
@@ -370,16 +384,64 @@ describe('the menu of a product', () => {
     expect(find(fixture, 'keel-product-head')).not.toBeNull();
   });
 
-  it('keeps a branch as the person left it, in a fresh layout over the same storage', async () => {
+  it('keeps every branch closed outside them, and one open at most', async () => {
+    const { fixture } = await render();
+    await go(fixture, '/f/kube.node.list');
+    expect(openBranches(fixture)).toEqual([]);
+
+    await click(fixture, branchNamed(fixture, WORKLOADS));
+    expect(openBranches(fixture)).toEqual([WORKLOADS]);
+    await click(fixture, branchNamed(fixture, FLUX));
+    expect(openBranches(fixture)).toEqual([FLUX]);
+  });
+
+  it('opens the branch of the screen arrived at, and none outside them', async () => {
+    const { fixture } = await render();
+    await go(fixture, '/f/kube.pod.list');
+    expect(openBranches(fixture)).toEqual([WORKLOADS]);
+    await go(fixture, '/f/kube.flux.list');
+    expect(openBranches(fixture)).toEqual([FLUX]);
+    await go(fixture, '/f/kube.node.list');
+    expect(openBranches(fixture)).toEqual([]);
+  });
+
+  it('lets the branch of the screen be closed, and keeps its header marked', async () => {
+    const { fixture } = await render();
+    await go(fixture, '/f/kube.pod.list');
+    expect(branchNamed(fixture, WORKLOADS)?.getAttribute('aria-current')).toBeNull();
+    await click(fixture, branchNamed(fixture, WORKLOADS));
+    expect(openBranches(fixture)).toEqual([]);
+    expect(branchNamed(fixture, WORKLOADS)?.getAttribute('aria-current')).toBe('page');
+  });
+
+  it('forgets what was open when the layout starts again', async () => {
     const before = await render();
     await go(before.fixture, '/f/kube.node.list');
-    expect(branch(before.fixture)?.getAttribute('aria-expanded')).toBe('false');
-    await click(before.fixture, branch(before.fixture));
+    await click(before.fixture, branchNamed(before.fixture, WORKLOADS));
     TestBed.resetTestingModule();
 
     const { fixture } = await render();
     await go(fixture, '/f/kube.node.list');
-    expect(branch(fixture)?.getAttribute('aria-expanded')).toBe('true');
+    expect(openBranches(fixture)).toEqual([]);
+  });
+
+  it('keeps the header that was clicked in place when a branch above it closes', async () => {
+    const { fixture } = await render();
+    await go(fixture, '/f/kube.pod.list');
+    const header = branchNamed(fixture, FLUX);
+    const menu = header?.closest('.menu');
+    if (!header || !menu) {
+      throw new Error('no branch in a menu');
+    }
+    Object.defineProperty(menu, 'scrollTop', { value: 100, writable: true });
+    const above = (): boolean => openBranches(fixture).includes(WORKLOADS);
+    jest
+      .spyOn(header, 'getBoundingClientRect')
+      .mockImplementation(() => ({ top: above() ? 200 : 120 }) as DOMRect);
+
+    await click(fixture, header);
+    expect(openBranches(fixture)).toEqual([FLUX]);
+    expect(menu.scrollTop).toBe(20);
   });
 
   it('lets a second tab of the product keep its own value on a screen without it', async () => {
@@ -521,6 +583,20 @@ describe('the menu of a product', () => {
     expect(url()).toBe('/f/kube.pod.list?cluster=c1&namespaces=gone,shop');
   });
 
+  it('keeps a tab on what it showed when another window changes the choice', async () => {
+    const { fixture, boot } = await render(CLUSTERS, NARROWED);
+    await go(fixture, '/f/kube.pod.list');
+    const sections = { 'kube/resources': { value: 'c1', narrowed: { c1: 'shop' } } };
+    localStorage.setItem(storageKey(boot), JSON.stringify({ v: 1, sections }));
+
+    await click(fixture, branch(fixture));
+    expect(url()).toBe('/f/kube.pod.list?cluster=c1');
+
+    await go(fixture, '/f/kube.node.list?cluster=c2');
+    await go(fixture, '/f/kube.pod.list?cluster=c1');
+    expect(url()).toBe('/f/kube.pod.list?cluster=c1');
+  });
+
   it('dims the choice on a screen without it and does not bring back what was left behind', async () => {
     const { fixture, boot } = await render(CLUSTERS, NARROWED);
     await go(fixture, '/f/kube.pod.list?cluster=c1&namespaces=data');
@@ -542,19 +618,20 @@ describe('the menu of a product', () => {
   it('names above the screen what is shown alone, and drops the choice on "Show all"', async () => {
     const boot = clusterBoot(NARROWED);
     const sections = {
-      'kube/resources': { value: 'c1', branches: {}, narrowed: { c1: 'a,b,c,d,e' } },
+      'kube/resources': { value: 'c1', narrowed: { c1: 'a,b,c,d,e,f,g' } },
     };
     localStorage.setItem(storageKey(boot), JSON.stringify({ v: 1, sections }));
     const { fixture } = await render(CLUSTERS, NARROWED);
     await go(fixture, '/f/kube.pod.list');
-    expect(url()).toBe('/f/kube.pod.list?cluster=c1&namespaces=a,b,c,d,e');
-    expect(shownLine(fixture)).toBe('Shown only: a, b, c and 2 more');
+    expect(url()).toBe('/f/kube.pod.list?cluster=c1&namespaces=a,b,c,d,e,f,g');
+    expect(shownLine(fixture)).toBe('Shown only: a, b, c, d, e and 2 more');
 
     await click(fixture, showAll(fixture));
     expect(url()).toBe('/f/kube.pod.list?cluster=c1');
     expect(remembersNarrow(boot)).toEqual({});
     expect(shownLine(fixture)).toBe('');
     expect(showAll(fixture)).toBeNull();
+    expect(document.activeElement).toBe(narrowButton(fixture));
   });
 
   it('has no such line for all namespaces or on a screen without the choice', async () => {

@@ -70,7 +70,6 @@ export interface ProductView {
 
 export interface SectionMemory {
   value: string | null;
-  branches: Readonly<Record<string, boolean>>;
   narrowed?: unknown;
 }
 
@@ -286,12 +285,7 @@ function isSectionMemory(value: unknown): value is SectionMemory {
     return false;
   }
   const chosen = value['value'];
-  const branches = value['branches'];
-  return (
-    (chosen === null || typeof chosen === 'string') &&
-    isRecord(branches) &&
-    Object.values(branches).every((open) => typeof open === 'boolean')
-  );
+  return chosen === null || typeof chosen === 'string';
 }
 
 function isStoredMemory(value: unknown): value is StoredMemory {
@@ -302,28 +296,34 @@ function isStoredMemory(value: unknown): value is StoredMemory {
   return isRecord(sections) && Object.values(sections).every(isSectionMemory);
 }
 
+function ownFields({ value, narrowed }: SectionMemory): SectionMemory {
+  return narrowed === undefined ? { value } : { value, narrowed };
+}
+
+function ownSections(sections: ProductMemory): ProductMemory {
+  return Object.fromEntries(
+    Object.entries(sections).map(([path, section]) => [path, ownFields(section)]),
+  );
+}
+
 export function parseMemory(raw: string | null): ProductMemory {
   if (raw === null) {
     return {};
   }
   try {
     const value: unknown = JSON.parse(raw);
-    return isStoredMemory(value) ? value.sections : {};
+    return isStoredMemory(value) ? ownSections(value.sections) : {};
   } catch {
     return {};
   }
 }
 
 function sectionMemory(memory: ProductMemory, section: string): SectionMemory {
-  return memory[section] ?? { value: null, branches: {} };
+  return memory[section] ?? { value: null };
 }
 
 export function rememberedValue(memory: ProductMemory, section: string): string | null {
   return sectionMemory(memory, section).value;
-}
-
-export function rememberedBranch(memory: ProductMemory, section: string, branch: string): boolean {
-  return sectionMemory(memory, section).branches[branch] === true;
 }
 
 export function withValue(
@@ -332,16 +332,6 @@ export function withValue(
   value: string | null,
 ): ProductMemory {
   return { ...memory, [section]: { ...sectionMemory(memory, section), value } };
-}
-
-export function withBranch(
-  memory: ProductMemory,
-  section: string,
-  branch: string,
-  open: boolean,
-): ProductMemory {
-  const held = sectionMemory(memory, section);
-  return { ...memory, [section]: { ...held, branches: { ...held.branches, [branch]: open } } };
 }
 
 export function rememberedNarrow(

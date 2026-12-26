@@ -1,6 +1,7 @@
 import { okEnvelope, withKeel } from '@globalart/keel/testing';
-import type { Meta, StoryObj } from '@storybook/angular';
+import { componentWrapperDecorator, type Meta, type StoryObj } from '@storybook/angular';
 import { expect, screen, userEvent, waitFor } from 'storybook/test';
+import en from '../../../../../../crates/kernel/i18n/en.json';
 import type { NarrowView } from './product-narrow';
 import { KeelProductNarrowComponent } from './product-narrow.component';
 
@@ -26,7 +27,10 @@ const CALLS = {
 const meta: Meta<KeelProductNarrowComponent> = {
   title: 'Shell/ProductNarrow',
   component: KeelProductNarrowComponent,
-  decorators: [withKeel({ calls: CALLS })],
+  decorators: [
+    componentWrapperDecorator((story) => `<div style="width: 264px">${story}</div>`),
+    withKeel({ calls: CALLS, messages: en }),
+  ],
   args: { view: VIEW },
 };
 
