@@ -70,6 +70,12 @@ export const KEYS = {
   mayAllowed: `${VIEW}.may.allowed`,
   yes: `${VIEW}.may.yes`,
   no: `${VIEW}.may.no`,
+  waiting: `${VIEW}.may.waiting`,
+  refused: `${VIEW}.may.denied`,
+  unchecked: `${VIEW}.may.unchecked`,
+  extra: `${VIEW}.may.extra`,
+  outdated: `${VIEW}.may.outdated`,
+  updateRights: `${VIEW}.may.update`,
   see: `${VIEW}.may.see`,
   seeIn: `${VIEW}.may.seeIn`,
   seeElsewhere: `${VIEW}.may.seeElsewhere`,
@@ -99,7 +105,7 @@ export const KEYS = {
 
 export type ClusterState = 'new' | 'connected' | 'silent' | 'refused' | 'error';
 
-export type ClusterPart = 'nodes' | 'events' | 'pods' | 'metrics';
+export type ClusterPart = 'nodes' | 'events' | 'pods' | 'metrics' | 'rights';
 
 export type Missing = 'denied' | 'unread' | 'silent';
 
@@ -113,11 +119,18 @@ export type LoadPeriod = 'hour' | 'day' | 'week' | 'month';
 
 export type LoadLine = 'cpu' | 'memory';
 
+export interface GrantedView {
+  see?: boolean | null;
+  change?: boolean | null;
+  secrets?: boolean | null;
+}
+
 export interface AccountView {
   own: boolean;
   access: AccessLevel;
   namespaces?: string[] | null;
   secrets: boolean;
+  granted?: GrantedView | null;
 }
 
 export interface NodeView {

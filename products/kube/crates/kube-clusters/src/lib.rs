@@ -1,6 +1,7 @@
 mod access;
 mod address;
 pub mod api;
+mod assigned;
 mod cluster;
 mod cluster_page;
 mod clusters;
@@ -8,12 +9,27 @@ mod component;
 mod connect;
 mod edit;
 mod given;
+mod kinds;
 mod lanes;
 mod load;
+mod log_tail;
+mod managers;
+mod namespaces;
+mod object_actions;
+mod object_facts;
+mod object_list;
+mod object_page;
+mod object_place;
+mod object_yaml;
+mod pod_list;
+mod pod_log;
 mod poll;
 mod probe;
 mod recheck;
+mod rights;
+mod service_list;
 mod snapshot;
+mod snapshots;
 mod store;
 mod workload;
 mod workload_actions;
@@ -47,7 +63,8 @@ fn init(r: &mut Registrar) -> Result<()> {
     let stored = Arc::new(api::Stored::default());
     let (polling, stopping) = (Arc::clone(&poller), Arc::clone(&poller));
     let opening = Arc::clone(&stored);
-    let lanes = Arc::new(workload_actions::Lanes::default());
+    let reader = object_list::Reader::new(Arc::clone(&stored), poller.sheets());
+    let lanes = Arc::new(workload_actions::Lanes::new(poller.sheets()));
     r.require::<dyn SecretCipher>()
         .require::<dyn Components>()
         .require::<dyn SettingsSource>()
@@ -85,6 +102,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(cluster_page::overview())
         .function(load::get())
         .function(workloads::list())
+        .function(workloads::deployments())
         .function(workloads::namespaces())
         .function(workload_page::get())
         .function(workload_actions::restart(&lanes))
@@ -119,14 +137,15 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .icon("layout-dashboard")
                 .order(10),
         )
-        .menu(
-            MenuNode::new("kube/resources/workloads", "kube.workload.list")
-                .icon("boxes")
-                .order(50),
-        )
         .contribute(component::definition())
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"));
     workload_log::register(r);
+    object_page::register(r);
+    pod_log::register(r);
+    object_yaml::register(r, &lanes);
+    object_actions::register(r, &lanes);
+    kinds::register(r, &reader);
+    rights::register(r);
     Ok(())
 }

@@ -15,8 +15,8 @@ import {
 import { PhxCodeEditorComponent } from '@globalart/phoenix-ui/code';
 import { KubeCardComponent } from '../shared/card.component';
 import { moment } from './format';
-import { KEYS, LOST_ERROR, type WorkloadPage } from './workload';
-import { YAML_CHANGED_ERROR, YAML_KEYS, gitLines, podsText, unseen } from './yaml';
+import { KEYS, LOST_ERROR } from './workload';
+import { YAML_KEYS, gitLines, podsText, unseen, type YamlManager } from './yaml';
 import { KubeYamlStore } from './yaml.store';
 
 const EDITOR_HEIGHT = 520;
@@ -42,7 +42,7 @@ const EDITOR_HEIGHT = 520;
       } @else {
         <phx-banner class="yaml-failed" status="danger" role="alert">
           {{ describe(problem.error) }}
-          @if (problem.error.key === changedKey) {
+          @if (problem.error.key === store.changedError) {
             <button
               phxBannerActions
               phxButton
@@ -56,7 +56,7 @@ const EDITOR_HEIGHT = 520;
         </phx-banner>
       }
     }
-    @if (manager()) {
+    @if (managedBy()) {
       <phx-banner class="yaml-managed" status="warning">
         <strong>{{ managedTitle() }}</strong> {{ managedText() }}
         @if (lines(); as lines) {
@@ -91,6 +91,7 @@ const EDITOR_HEIGHT = 520;
               language="yaml"
               [label]="t(keys.title)"
               [height]="height"
+              [readonly]="locked()"
               [formControl]="store.editor"
             />
           </div>
@@ -147,7 +148,7 @@ const EDITOR_HEIGHT = 520;
               </dl>
             </keel-kube-card>
             <keel-kube-card class="apply" [heading]="t(keys.apply)">
-              @if (manager(); as manager) {
+              @if (managedBy(); as manager) {
                 <phx-checkbox
                   class="anyway"
                   [label]="t(keys.anyway, { manager })"
@@ -161,8 +162,8 @@ const EDITOR_HEIGHT = 520;
                   type="button"
                   class="apply-change"
                   [loading]="store.applying()"
-                  [disabled]="!store.applicable(manager() !== null)"
-                  (click)="store.apply(manager() !== null)"
+                  [disabled]="!store.applicable(managedBy() !== null)"
+                  (click)="store.apply(managedBy() !== null)"
                 >
                   {{ t(keys.apply) }}
                 </button>
@@ -198,29 +199,33 @@ export class KubeYamlComponent {
   private readonly dates = inject(KeelDates);
   protected readonly store = inject(KubeYamlStore);
 
-  readonly page = input.required<WorkloadPage>();
+  readonly name = input.required<string>();
+  readonly manager = input<YamlManager | null>(null);
+  readonly locked = input(false);
 
   protected readonly keys = YAML_KEYS;
   protected readonly retry = RETRY_KEY;
   protected readonly lostKey = LOST_ERROR;
-  protected readonly changedKey = YAML_CHANGED_ERROR;
   protected readonly height = EDITOR_HEIGHT;
 
   protected readonly compared = computed(() => {
     const checked = this.store.checked();
     return checked === null || checked.unchanged ? null : checked;
   });
-  protected readonly manager = computed(() => {
-    const manager = this.page().manager;
+  protected readonly managedBy = computed(() => {
+    if (this.locked()) {
+      return null;
+    }
+    const manager = this.manager();
     return manager === null
       ? this.store.found()
       : this.i18n.t(`kube.workload.manager.${manager.tool}`);
   });
   protected readonly managedTitle = computed(() =>
-    this.i18n.t(KEYS.manages, { manager: this.manager(), name: this.page().name }),
+    this.i18n.t(KEYS.manages, { manager: this.managedBy(), name: this.name() }),
   );
   protected readonly managedText = computed(() => {
-    const path = this.page().manager?.path;
+    const path = this.manager()?.path;
     const keep = path ? this.i18n.t(YAML_KEYS.keepPath, { path }) : this.i18n.t(YAML_KEYS.keep);
     return `${this.i18n.t(YAML_KEYS.undone)} ${keep}`;
   });

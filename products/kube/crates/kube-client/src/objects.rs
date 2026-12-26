@@ -3,19 +3,34 @@ use std::fmt;
 use chrono::{DateTime, Utc};
 use reqwest::Method;
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
-use crate::address::{Name, Namespace, Path};
+use crate::address::{Name, Namespace, ObjectKind, ObjectName, Path};
 use crate::client::{Call, Client, FIELD_MANAGER, JSON};
 use crate::error::Error;
-use crate::model::Kind;
+use crate::model::{Kind, Texts};
+use crate::ownership::{self, Owner, Parent, RawParent};
 
 pub struct Object {
-    kind: Kind,
-    namespace: Namespace,
-    name: Name,
+    kind: ObjectKind,
+    namespace: Option<Namespace>,
+    name: ObjectName,
     value: Value,
+    status: Option<Value>,
     managed: Vec<Managed>,
+}
+
+impl From<Kind> for ObjectKind {
+    fn from(kind: Kind) -> Self {
+        let resource = kind.resource();
+        Self::new(
+            resource.group,
+            resource.version,
+            resource.plural,
+            kind.as_str(),
+            true,
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,31 +51,53 @@ struct Managed {
 
 impl fmt::Debug for Object {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "Object({} {}/{})",
-            self.kind.as_str(),
-            self.namespace,
-            self.name
-        )
+        write!(f, "Object({} ", self.kind.kind())?;
+        if let Some(namespace) = &self.namespace {
+            write!(f, "{namespace}/")?;
+        }
+        write!(f, "{:?})", self.name.as_str())
     }
 }
 
 impl Object {
-    pub fn new(mut value: Value) -> Result<Self, Error> {
-        let text = |pointer: &str| value.pointer(pointer).and_then(Value::as_str);
-        let kind = text("/kind")
+    pub fn new(value: Value) -> Result<Self, Error> {
+        let kind = value
+            .get("kind")
+            .and_then(Value::as_str)
             .and_then(Kind::parse)
             .ok_or_else(|| Error::invalid("kind", "this kind of object is not supported"))?;
-        if text("/apiVersion") != Some(kind.api_version().as_str()) {
+        let object = Self::read(kind.into(), &kind.api_version(), value)?;
+        Name::parse(object.name.as_str())
+            .map_err(|_| Error::invalid("metadata.name", "the name is not valid"))?;
+        Ok(object)
+    }
+
+    pub fn of(kind: &ObjectKind, value: Value) -> Result<Self, Error> {
+        Self::read(kind.clone(), &kind.api_version(), value)
+    }
+
+    fn read(kind: ObjectKind, api_version: &str, mut value: Value) -> Result<Self, Error> {
+        let text = |pointer: &str| value.pointer(pointer).and_then(Value::as_str);
+        if kind.is_secret() || text("/kind") != Some(kind.kind()) {
+            return Err(Error::invalid(
+                "kind",
+                "this kind of object is not supported",
+            ));
+        }
+        if text("/apiVersion") != Some(api_version) {
             return Err(Error::invalid(
                 "apiVersion",
                 "this version of the kind is not supported",
             ));
         }
-        let namespace = Namespace::parse(text("/metadata/namespace").unwrap_or_default())
-            .map_err(|_| Error::invalid("metadata.namespace", "the namespace is not valid"))?;
-        let name = Name::parse(text("/metadata/name").unwrap_or_default())
+        let namespace = text("/metadata/namespace")
+            .filter(|namespace| !namespace.is_empty())
+            .map(Namespace::parse)
+            .transpose()
+            .ok()
+            .filter(|namespace| namespace.is_some() == kind.is_namespaced())
+            .ok_or_else(|| Error::invalid("metadata.namespace", "the namespace is not valid"))?;
+        let name = ObjectName::parse(text("/metadata/name").unwrap_or_default())
             .map_err(|_| Error::invalid("metadata.name", "the name is not valid"))?;
         let managed = value
             .get_mut("metadata")
@@ -70,28 +107,40 @@ impl Object {
         let managed: Option<Vec<Managed>> = serde_json::from_value(managed).map_err(|_| {
             Error::invalid("metadata.managedFields", "the managed fields are not valid")
         })?;
-        if let Some(object) = value.as_object_mut() {
-            object.shift_remove("status");
-        }
+        let status = value
+            .as_object_mut()
+            .and_then(|object| object.shift_remove("status"));
         Ok(Self {
             kind,
             namespace,
             name,
             value,
+            status,
             managed: managed.unwrap_or_default(),
         })
     }
 
-    pub fn kind(&self) -> Kind {
-        self.kind
+    pub fn kind(&self) -> &ObjectKind {
+        &self.kind
     }
 
-    pub fn namespace(&self) -> &Namespace {
-        &self.namespace
+    pub fn namespace(&self) -> Option<&Namespace> {
+        self.namespace.as_ref()
     }
 
-    pub fn name(&self) -> &Name {
+    pub fn name(&self) -> &ObjectName {
         &self.name
+    }
+
+    pub fn uid(&self) -> Option<&str> {
+        self.value
+            .pointer("/metadata/uid")
+            .and_then(Value::as_str)
+            .filter(|uid| !uid.is_empty())
+    }
+
+    pub fn status(&self) -> Option<&Value> {
+        self.status.as_ref()
     }
 
     pub fn value(&self) -> &Value {
@@ -109,8 +158,24 @@ impl Object {
             .filter(|version| !version.is_empty())
     }
 
-    fn is(&self, kind: Kind, namespace: &Namespace, name: &Name) -> bool {
-        self.kind == kind && self.namespace == *namespace && self.name == *name
+    pub fn owner(&self) -> Result<Option<Parent>, Error> {
+        let raw = &self.value["metadata"]["ownerReferences"];
+        let raw = Option::<Vec<RawParent>>::deserialize(raw)
+            .map_err(|_| Error::broken("the owners of the object cannot be read"))?;
+        Ok(Parent::read(raw))
+    }
+
+    pub fn marked(&self) -> Option<Owner> {
+        ownership::marked(&self.texts("labels"), &self.texts("annotations"))
+    }
+
+    fn texts(&self, part: &str) -> Texts {
+        self.value["metadata"][part]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
+            .collect()
     }
 }
 
@@ -121,8 +186,40 @@ impl Client {
         namespace: &Namespace,
         name: &Name,
     ) -> Result<Object, Error> {
-        let path = Path::of(kind.resource(), Some(namespace)).name(name);
+        self.object(&kind.into(), Some(namespace), &name.into())
+            .await
+    }
+
+    pub async fn object(
+        &self,
+        kind: &ObjectKind,
+        namespace: Option<&Namespace>,
+        name: &ObjectName,
+    ) -> Result<Object, Error> {
+        let path = place(kind, namespace)?.name(name);
         checked(self.wire.read(path).await?, kind, namespace, name)
+    }
+
+    pub async fn delete(
+        &self,
+        kind: &ObjectKind,
+        namespace: Option<&Namespace>,
+        name: &ObjectName,
+        uid: &str,
+    ) -> Result<(), Error> {
+        let path = place(kind, namespace)?.name(name);
+        if uid.is_empty() {
+            return Err(Error::invalid("uid", "the object to delete is not named"));
+        }
+        let options = json!({
+            "apiVersion": "v1",
+            "kind": "DeleteOptions",
+            "propagationPolicy": "Background",
+            "preconditions": { "uid": uid },
+        });
+        self.wire
+            .change(Call::new(Method::DELETE, "delete", path).json(JSON, &options)?)
+            .await
     }
 
     pub async fn dry_run(&self, object: &Object) -> Result<Object, Error> {
@@ -148,7 +245,7 @@ impl Client {
                 "the version of the object that was read is missing",
             ));
         }
-        let path = Path::of(object.kind.resource(), Some(&object.namespace)).name(&object.name);
+        let path = place(&object.kind, object.namespace.as_ref())?.name(&object.name);
         self.write(object, Method::PUT, "update", path, dry).await
     }
 
@@ -159,7 +256,7 @@ impl Client {
                 "a new object has no version yet",
             ));
         }
-        let path = Path::of(object.kind.resource(), Some(&object.namespace));
+        let path = place(&object.kind, object.namespace.as_ref())?;
         self.write(object, Method::POST, "create", path, dry).await
     }
 
@@ -180,8 +277,8 @@ impl Client {
         let call = Call::new(method, verb, path).json(JSON, &object.value)?;
         checked(
             self.wire.decode(&self.wire.answer(call).await?)?,
-            object.kind,
-            &object.namespace,
+            &object.kind,
+            object.namespace.as_ref(),
             &object.name,
         )
     }
@@ -254,9 +351,25 @@ fn is_item(mark: &str, index: usize, item: &Value) -> bool {
     }
 }
 
-fn checked(value: Value, kind: Kind, namespace: &Namespace, name: &Name) -> Result<Object, Error> {
-    Object::new(value)
+fn place(kind: &ObjectKind, namespace: Option<&Namespace>) -> Result<Path, Error> {
+    if kind.is_secret() {
+        return Err(Error::invalid(
+            "kind",
+            "this kind of object is not supported",
+        ));
+    }
+    kind.fits(namespace)?;
+    Ok(Path::of(kind, namespace))
+}
+
+fn checked(
+    value: Value,
+    kind: &ObjectKind,
+    namespace: Option<&Namespace>,
+    name: &ObjectName,
+) -> Result<Object, Error> {
+    Object::of(kind, value)
         .ok()
-        .filter(|object| object.is(kind, namespace, name))
+        .filter(|object| object.namespace.as_ref() == namespace && object.name == *name)
         .ok_or_else(|| Error::broken("the cluster answered with another object"))
 }

@@ -4,14 +4,14 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
-use crate::address::{Name, Resource};
+use crate::address::{Name, ObjectKind, ObjectName, Resource, group_of};
 use crate::history::NUMBER;
+use crate::objects::Object;
 use crate::ownership::{self, Owner};
 use crate::quantity;
 use crate::status::Facts;
 
 const ROLE_LABEL: &str = "node-role.kubernetes.io/";
-pub(crate) const RUNNING: &str = "Running";
 const TEMPLATE_GENERATION: &str = "deprecated.daemonset.template.generation";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -536,26 +536,6 @@ struct PodSpec {
     node_name: Option<String>,
 }
 
-#[derive(Deserialize)]
-pub(crate) struct RawPlace {
-    spec: Option<PodSpec>,
-    status: Option<Phase>,
-}
-
-impl RawPlace {
-    pub(crate) fn is_running(&self) -> bool {
-        let phase = self
-            .status
-            .as_ref()
-            .and_then(|status| status.phase.as_deref());
-        phase == Some(RUNNING)
-    }
-
-    pub(crate) fn node(self) -> Option<String> {
-        self.spec?.node_name
-    }
-}
-
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PodStatus {
@@ -651,6 +631,18 @@ impl ContainerStatus {
 }
 
 impl RawPod {
+    pub(crate) fn of(object: &Object) -> Result<Self, serde_json::Error> {
+        let value = object.value();
+        Ok(Self {
+            metadata: Meta::deserialize(&value["metadata"])?,
+            spec: Option::deserialize(&value["spec"])?,
+            status: match object.status() {
+                Some(status) => Option::deserialize(status)?,
+                None => None,
+            },
+        })
+    }
+
     pub(crate) fn read(self, current: bool, say: impl Fn(&str) -> String) -> Pod {
         let status = self.status.unwrap_or_default();
         let since = |kind: &str, reason: Option<&str>| {
@@ -719,6 +711,9 @@ pub(crate) struct RawEvent {
 
 #[derive(Deserialize)]
 struct Involved {
+    #[serde(rename = "apiVersion")]
+    api_version: Option<String>,
+    uid: Option<String>,
     kind: Option<String>,
     name: Option<String>,
     namespace: Option<String>,
@@ -729,6 +724,19 @@ struct Involved {
 struct Series {
     count: Option<i64>,
     last_observed_time: Option<DateTime<Utc>>,
+}
+
+impl RawEvent {
+    pub(crate) fn is_about(&self, kind: &ObjectKind, name: &ObjectName, uid: Option<&str>) -> bool {
+        let about = &self.involved_object;
+        let filled = |text: &Option<String>| text.clone().filter(|text| !text.is_empty());
+        about.kind.as_deref() == Some(kind.kind())
+            && about.name.as_deref() == Some(name.as_str())
+            && filled(&about.api_version).is_none_or(|version| group_of(&version) == kind.group())
+            && uid.is_none_or(|uid| {
+                filled(&about.uid).is_none_or(|own| own == uid || own == name.as_str())
+            })
+    }
 }
 
 impl From<RawEvent> for Event {

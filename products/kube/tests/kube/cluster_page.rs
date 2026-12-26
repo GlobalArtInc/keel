@@ -2,7 +2,7 @@ use keel::prelude::*;
 use keel::sdk::chrono::{TimeDelta, Utc};
 use keel_testkit::{Harness, Who, tokio};
 
-use crate::fake::{Answer, Authority, Fake, Seen, TOKEN};
+use crate::fake::{Answer, Authority, Fake, REVIEWS, Seen, TOKEN, reviewed};
 use crate::support::{PRODUCTION, attach, data, execute, seeded};
 
 const OVERVIEW: &str = "kube.cluster.overview";
@@ -19,6 +19,7 @@ fn office(seen: &Seen) -> Answer {
     };
     match seen.path.as_str() {
         "/version" => Answer::Json(200, json!({ "gitVersion": "v1.34.2" })),
+        REVIEWS => reviewed(seen.body["spec"]["resourceAttributes"]["resource"] != "secrets"),
         "/api/v1/nodes" => list(json!([
             node("eu-3", "True", ""),
             node("eu-1", "True", "control-plane"),
@@ -28,7 +29,14 @@ fn office(seen: &Seen) -> Answer {
             { "metadata": { "name": "eu-1" }, "usage": { "cpu": "1", "memory": "4Gi" } },
             { "metadata": { "name": "eu-3" }, "usage": { "cpu": "2", "memory": "7Gi" } },
         ])),
-        "/api/v1/pods" => list(json!([running("eu-1"), running("eu-1"), running("eu-3")])),
+        "/api/v1/pods" => Answer::Json(
+            200,
+            json!({
+                "kind": "Table",
+                "columnDefinitions": [{ "name": "Name" }, { "name": "Node", "priority": 1 }],
+                "rows": [running("eu-1"), running("eu-1"), running("eu-3")],
+            }),
+        ),
         "/api/v1/events" => list((0..12).map(event).collect()),
         "/apis/apps/v1/namespaces/shop/deployments/checkout" => Answer::Json(
             200,
@@ -73,7 +81,7 @@ fn node(name: &str, ready: &str, role: &str) -> Value {
 }
 
 fn running(node: &str) -> Value {
-    json!({ "spec": { "nodeName": node }, "status": { "phase": "Running" } })
+    json!({ "cells": ["checkout", node], "object": { "metadata": { "name": "checkout" } } })
 }
 
 fn event(number: i32) -> Value {
@@ -130,7 +138,8 @@ async fn the_page_of_a_cluster_shows_it_whole_with_every_kind_of_problem_and_wit
     );
     assert_eq!(
         page["account"],
-        json!({ "own": false, "access": "work", "namespaces": ["shop"], "secrets": false })
+        json!({ "own": false, "access": "work", "namespaces": ["shop"], "secrets": false,
+                "granted": { "see": true, "change": true, "secrets": false } })
     );
     assert_eq!(
         page["nodes"],
@@ -225,7 +234,7 @@ async fn a_silent_cluster_and_a_broken_grant_leave_only_what_is_stored() {
     );
     assert_eq!(
         silent["unread"],
-        json!(["nodes", "metrics", "pods", "events"])
+        json!(["nodes", "metrics", "pods", "events", "rights"])
     );
 
     attach(&harness, &fake, "work", "\"shop\"").await;
@@ -233,6 +242,121 @@ async fn a_silent_cluster_and_a_broken_grant_leave_only_what_is_stored() {
     assert_eq!(broken["account"], Value::Null, "{broken}");
     assert_eq!(broken["silent"], json!("kube.cluster.error.credential"));
     assert!(fake.seen().is_empty(), "{:?}", fake.seen());
+    harness.finish().await;
+}
+
+fn granting(grants: impl Fn(&str, &str, &str) -> bool + Send + Sync + 'static) -> Fake {
+    Fake::start(move |seen| {
+        if seen.path != REVIEWS {
+            return office(seen);
+        }
+        let asked = &seen.body["spec"]["resourceAttributes"];
+        let [verb, resource, namespace] =
+            ["verb", "resource", "namespace"].map(|part| asked[part].as_str().unwrap_or_default());
+        reviewed(grants(verb, resource, namespace))
+    })
+}
+
+async fn granted(harness: &Harness, fake: &Fake, access: &str, namespaces: &str) -> Value {
+    attach(harness, fake, access, namespaces).await;
+    let page = page(harness).await;
+    json!([page["account"]["granted"], page["unread"]])
+}
+
+#[tokio::test]
+async fn what_the_cluster_allows_is_told_whatever_was_chosen() {
+    let harness = seeded().await;
+    let told = |see: bool, change: bool, secrets: bool| {
+        let granted = json!({ "see": see, "change": change, "secrets": secrets });
+        json!([granted, []])
+    };
+
+    let waiting = granting(|verb, resource, _| {
+        (verb, resource) != ("update", "services") && resource != "secrets"
+    });
+    let answer = granted(&harness, &waiting, "work", "[\"shop\"]").await;
+    assert_eq!(answer, told(true, false, false), "chosen and not granted");
+
+    let whole = granting(|_, resource, _| resource != "secrets");
+    let answer = granted(&harness, &whole, "work", "null").await;
+    assert_eq!(answer, told(true, true, false), "chosen and granted");
+
+    let former = granting(|_, _, _| true);
+    let answer = granted(&harness, &former, "view", "null").await;
+    assert_eq!(answer, told(true, true, true), "former rights remained");
+
+    let second = granting(|_, _, namespace| namespace == "shop");
+    for (access, expected) in [
+        ("work", told(false, false, true)),
+        ("view", told(false, true, true)),
+    ] {
+        let answer = granted(&harness, &second, access, "[\"blog\", \"shop\"]").await;
+        assert_eq!(
+            answer[0], expected[0],
+            "only the second namespace: {access}"
+        );
+    }
+
+    let any = granting(|verb, resource, _| (verb, resource) == ("*", "*"));
+    let answer = granted(&harness, &any, "full", "null").await;
+    assert_eq!(answer, told(false, true, false), "everything is one right");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_right_the_cluster_did_not_tell_of_is_neither_given_nor_refused() {
+    let harness = seeded().await;
+    let silent = Fake::start(|seen| {
+        let asked = &seen.body["spec"]["resourceAttributes"];
+        if seen.path == REVIEWS && asked["resource"] == "secrets" {
+            return Answer::Json(500, json!({ "message": "broken" }));
+        }
+        office(seen)
+    });
+    assert_eq!(
+        granted(&harness, &silent, "work", "null").await,
+        json!([{ "see": true, "change": true, "secrets": null }, ["rights"]])
+    );
+
+    let fake = Fake::start(office);
+    assert_eq!(
+        granted(&harness, &fake, "work", &namespaces(21)).await,
+        json!([{ "see": true, "change": null, "secrets": null }, ["rights"]])
+    );
+    harness.finish().await;
+}
+
+fn namespaces(count: usize) -> String {
+    let names: Vec<String> = (0..count).map(|number| format!("n{number}")).collect();
+    json!(names).to_string()
+}
+
+#[tokio::test]
+async fn reading_is_asked_of_the_whole_cluster_and_every_namespace_takes_one_question_more() {
+    let harness = seeded().await;
+    let fake = Fake::start(office);
+    assert_eq!(
+        granted(&harness, &fake, "work", &namespaces(20)).await,
+        json!([{ "see": true, "change": true, "secrets": false }, []])
+    );
+    let mut reviews = fake.seen();
+    reviews.retain(|seen| seen.path == REVIEWS);
+    assert!(reviews.len() <= 200, "{}", reviews.len());
+    let places = |verb: &str, resource: &str| {
+        let mut places: Vec<Value> = reviews
+            .iter()
+            .map(|seen| &seen.body["spec"]["resourceAttributes"])
+            .filter(|asked| asked["verb"] == verb && asked["resource"] == resource)
+            .map(|asked| asked["namespace"].clone())
+            .collect();
+        places.sort_by_key(Value::to_string);
+        places.dedup();
+        places
+    };
+    assert_eq!(places("list", "pods"), [Value::Null]);
+    assert_eq!(places("list", "ingresses"), [Value::Null]);
+    assert_eq!(places("patch", "deployments").len(), 20);
+    assert_eq!(places("update", "services"), [json!("n0")]);
     harness.finish().await;
 }
 

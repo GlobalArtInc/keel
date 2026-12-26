@@ -2,19 +2,26 @@ use chrono::{SecondsFormat, Utc};
 use reqwest::Method;
 use serde_json::json;
 
-use crate::address::{Name, Namespace, Path, Resource, Scope};
-use crate::client::{Call, Client, FIELD_MANAGER, JSON, MERGE_PATCH, STRATEGIC_PATCH};
+use crate::address::{Name, Namespace, ObjectKind, ObjectName, Path, Resource, Scope};
+use crate::client::{Call, Client, FIELD_MANAGER, MERGE_PATCH, STRATEGIC_PATCH};
 use crate::error::Error;
 use crate::history::{NUMBER, REPLICA_SETS};
 use crate::model::{
-    Entry, Event, Kind, Meta, Named, NamespaceEntry, Node, Pod, RUNNING, RawEvent, RawNode,
-    RawPlace, RawPod, RawWorkload, RunningPods, Subject, Workload,
+    Entry, Event, Kind, Meta, Named, NamespaceEntry, Node, Pod, RawEvent, RawNode, RawPod,
+    RawWorkload, RunningPods, Subject, Workload,
 };
+use crate::objects::Object;
+use crate::ownership::{POD_TEMPLATE_HASH, Parent, PodOwners, RawRun, RunOwners};
+use crate::table::{Cell, Row, TableQuery};
 
 pub(crate) const PODS: Resource = Resource::new("", "v1", "pods");
+const POD: ObjectKind = ObjectKind::new("", "v1", "pods", "Pod", true);
 const NAMESPACES: Resource = Resource::new("", "v1", "namespaces");
 const NODES: Resource = Resource::new("", "v1", "nodes");
 const EVENTS: Resource = Resource::new("", "v1", "events");
+const HOME: &str = "default";
+const RUNNING: &str = "status.phase=Running";
+const NODE: &str = "Node";
 const RESTARTED: &str = "kubectl.kubernetes.io/restartedAt";
 const REVISION_LABEL: &str = "controller-revision-hash";
 const GENERATION_LABEL: &str = "pod-template-generation";
@@ -29,6 +36,17 @@ struct Newest<'w> {
 struct Runs {
     selector: String,
     uids: Vec<String>,
+}
+
+fn quoted(text: &str) -> String {
+    let mut quoted = String::with_capacity(text.len());
+    for sign in text.chars() {
+        if matches!(sign, '\\' | ',' | '=') {
+            quoted.push('\\');
+        }
+        quoted.push(sign);
+    }
+    quoted
 }
 
 fn newest_first(raw: Vec<RawEvent>) -> Vec<Event> {
@@ -70,18 +88,22 @@ impl Client {
     }
 
     pub async fn running_pods(&self) -> Result<RunningPods, Error> {
-        let running = format!("status.phase={RUNNING}");
-        let raw: Vec<RawPlace> = self
-            .wire
-            .list(&Scope::All, |_| {
-                Path::of(PODS, None).query("fieldSelector", running.as_str())
-            })
-            .await?;
+        let query = TableQuery {
+            rows: self.wire.limits.list_items,
+            labels: &[],
+        };
+        let table = self.chosen(&POD, &Scope::All, query, Some(RUNNING)).await?;
+        if table.cut {
+            return Err(Error::TooLarge);
+        }
+        if !table.rows.is_empty() && !table.columns.iter().any(|column| column.name == NODE) {
+            return Err(Error::broken("the table of the pods names no nodes"));
+        }
         let mut found = RunningPods::default();
-        for place in raw.into_iter().filter(RawPlace::is_running) {
+        for row in &table.rows {
             found.total += 1;
-            if let Some(node) = place.node() {
-                *found.by_node.entry(node).or_default() += 1;
+            if let Some(Cell::Text(node)) = table.cell(row, NODE) {
+                *found.by_node.entry(node.clone()).or_default() += 1;
             }
         }
         Ok(found)
@@ -221,6 +243,82 @@ impl Client {
         Ok(newest_first(raw))
     }
 
+    pub async fn object_events(
+        &self,
+        kind: &ObjectKind,
+        namespace: Option<&Namespace>,
+        name: &ObjectName,
+        uid: Option<&str>,
+    ) -> Result<Vec<Event>, Error> {
+        kind.fits(namespace)?;
+        let place = match namespace {
+            Some(namespace) => namespace.clone(),
+            None => Namespace::parse(HOME)?,
+        };
+        let fields = format!(
+            "involvedObject.kind={},involvedObject.name={}",
+            quoted(kind.kind()),
+            quoted(name.as_str())
+        );
+        let mut raw: Vec<RawEvent> = self
+            .wire
+            .list(&Scope::Named([place].into()), |namespace| {
+                Path::of(EVENTS, namespace).query("fieldSelector", fields.as_str())
+            })
+            .await?;
+        raw.retain(|event| event.is_about(kind, name, uid));
+        Ok(newest_first(raw))
+    }
+
+    pub async fn pod_owners(&self, scope: &Scope, pods: &[Row]) -> PodOwners {
+        let mut runs = RunOwners::default();
+        let mut unread = None;
+        if pods
+            .iter()
+            .filter_map(|pod| pod.owner.as_ref())
+            .any(Parent::is_run)
+        {
+            match self.run_owners(scope).await {
+                Ok(found) => runs = found,
+                Err(error) => unread = Some(error),
+            }
+        }
+        PodOwners {
+            owners: pods.iter().map(|pod| runs.owner(pod)).collect(),
+            unread,
+        }
+    }
+
+    pub async fn pod_owner(&self, pod: &Object) -> Result<Option<Parent>, Error> {
+        let Some((direct, namespace)) = pod.owner()?.zip(pod.namespace()) else {
+            return Ok(None);
+        };
+        let runs = if direct.is_run() {
+            let scope = Scope::Named([namespace.clone()].into());
+            self.run_owners(&scope).await?
+        } else {
+            RunOwners::default()
+        };
+        let hash = pod.value()["metadata"]["labels"][POD_TEMPLATE_HASH].as_str();
+        Ok(Some(runs.above(&direct, hash)))
+    }
+
+    async fn run_owners(&self, scope: &Scope) -> Result<RunOwners, Error> {
+        let raw = self
+            .wire
+            .list_metadata::<RawRun>(scope, |namespace| Path::of(Kind::Job.resource(), namespace))
+            .await?;
+        Ok(RunOwners::read(raw))
+    }
+
+    pub fn pod(&self, object: &Object) -> Result<Pod, Error> {
+        if *object.kind() != POD {
+            return Err(Error::invalid("kind", "the object is not a pod"));
+        }
+        let raw = RawPod::of(object).map_err(|_| Error::broken("the pod cannot be read"))?;
+        Ok(raw.read(true, |text| self.wire.say(text)))
+    }
+
     pub async fn recent_events(&self, scope: &Scope) -> Result<Vec<Event>, Error> {
         let raw: Vec<RawEvent> = self
             .wire
@@ -276,17 +374,6 @@ impl Client {
         name: &Name,
         uid: &str,
     ) -> Result<(), Error> {
-        if uid.is_empty() {
-            return Err(Error::invalid("uid", "the pod to delete is not named"));
-        }
-        let options = json!({
-            "apiVersion": "v1",
-            "kind": "DeleteOptions",
-            "preconditions": { "uid": uid },
-        });
-        let path = Path::of(PODS, Some(namespace)).name(name);
-        self.wire
-            .change(Call::new(Method::DELETE, "delete", path).json(JSON, &options)?)
-            .await
+        self.delete(&POD, Some(namespace), &name.into(), uid).await
     }
 }

@@ -1,0 +1,608 @@
+use std::collections::BTreeSet;
+use std::fmt;
+
+use keel::prelude::*;
+use keel::sdk::sea_orm::EntityTrait;
+use keel::sdk::serde_json::Map;
+use keel::sdk::system::Texts;
+use keel_kube_client::account::CustomKind;
+use keel_kube_client::catalog::{self, Entry};
+use keel_kube_client::{Error, Namespace, ObjectName, Scope};
+
+use crate::access::{Granted, Refused};
+use crate::api::scoped_cluster;
+use crate::workload_page::covers;
+use crate::{cluster, probe};
+
+pub(crate) const ERROR_ADDRESS: &str = "kube.object.error.address";
+const ERROR_CLUSTER: &str = "kube.object.error.cluster";
+const REFUSAL: &str = "kube.object.refusal";
+const ADDRESS_CAP: usize = 512;
+const UID_CAP: usize = 128;
+const PLACES_CAP: usize = 20;
+const SECRET: &str = "secret";
+const SEEN_ANYWHERE: [&str; 4] = ["node", "namespace", "storage_class", "definition"];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AddressKind {
+    Known(&'static Entry),
+    Custom { group: String, plural: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObjectAddress {
+    pub cluster: Id,
+    pub kind: AddressKind,
+    pub namespace: Option<Namespace>,
+    pub name: ObjectName,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObjectRow {
+    pub address: ObjectAddress,
+    pub uid: String,
+}
+
+impl AddressKind {
+    fn read(text: &str) -> Option<Self> {
+        let Some((plural, group)) = text.split_once('.') else {
+            return catalog::by_id(text).map(Self::Known);
+        };
+        CustomKind::new(group, plural).ok()?;
+        Some(Self::Custom {
+            group: group.to_owned(),
+            plural: plural.to_owned(),
+        })
+    }
+
+    pub(crate) fn resource(&self) -> (&str, &str) {
+        match self {
+            Self::Known(entry) => (entry.group, entry.plural),
+            Self::Custom { group, plural } => (group.as_str(), plural.as_str()),
+        }
+    }
+
+    fn is_secret(&self) -> bool {
+        matches!(self, Self::Known(entry) if entry.id == SECRET)
+    }
+
+    fn is_seen_anywhere(&self) -> bool {
+        matches!(self, Self::Known(entry) if SEEN_ANYWHERE.contains(&entry.id))
+    }
+}
+
+impl fmt::Display for AddressKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Known(entry) => f.write_str(entry.id),
+            Self::Custom { group, plural } => write!(f, "{plural}.{group}"),
+        }
+    }
+}
+
+impl ObjectAddress {
+    pub(crate) fn of(
+        cluster: Id,
+        kind: &'static Entry,
+        namespace: Option<Namespace>,
+        name: ObjectName,
+    ) -> Option<Self> {
+        let address = Self {
+            cluster,
+            kind: AddressKind::Known(kind),
+            namespace,
+            name,
+        };
+        address.holds().then_some(address)
+    }
+
+    pub fn parse(text: &str) -> Result<Self> {
+        Self::read(text).ok_or_else(|| misplaced("id"))
+    }
+
+    fn read(text: &str) -> Option<Self> {
+        let mut parts = text.splitn(4, '/');
+        let (cluster, kind) = (parts.next()?, parts.next()?);
+        let (namespace, name) = (parts.next()?, parts.next()?);
+        let address = Self {
+            cluster: cluster.parse().ok()?,
+            kind: AddressKind::read(kind)?,
+            namespace: match namespace {
+                "" => None,
+                text => Some(Namespace::parse(text).ok()?),
+            },
+            name: ObjectName::parse(name).ok()?,
+        };
+        address.holds().then_some(address)
+    }
+
+    fn holds(&self) -> bool {
+        let placed = match &self.kind {
+            AddressKind::Known(entry) => entry.namespaced == self.namespace.is_some(),
+            AddressKind::Custom { .. } => true,
+        };
+        placed && self.to_string().len() <= ADDRESS_CAP
+    }
+}
+
+impl fmt::Display for ObjectAddress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let namespace = self.namespace.as_ref().map_or("", Namespace::as_str);
+        write!(
+            f,
+            "{}/{}/{namespace}/{}",
+            self.cluster, self.kind, self.name
+        )
+    }
+}
+
+impl ObjectRow {
+    pub fn parse(text: &str) -> Result<Self> {
+        Self::read(text).ok_or_else(|| misplaced("id"))
+    }
+
+    fn read(text: &str) -> Option<Self> {
+        let (end, _) = text.match_indices('/').nth(3)?;
+        let (address, uid) = (&text[..end], &text[end + 1..]);
+        let fits =
+            (1..=UID_CAP).contains(&uid.len()) && uid.bytes().all(|byte| byte.is_ascii_graphic());
+        fits.then_some(())?;
+        Some(Self {
+            address: ObjectAddress::read(address)?,
+            uid: uid.to_owned(),
+        })
+    }
+}
+
+impl fmt::Display for ObjectRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.address, self.uid)
+    }
+}
+
+pub(crate) fn chosen_cluster(scope: &Map<String, Value>) -> Result<String> {
+    scoped_cluster(scope).ok_or_else(|| KeelError::validation(ERROR_CLUSTER).field("scope.cluster"))
+}
+
+fn misplaced(field: &str) -> KeelError {
+    KeelError::validation(ERROR_ADDRESS).field(field)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    Outdated,
+    Foreign {
+        verb: &'static str,
+        resource: String,
+        group: String,
+    },
+    Outside,
+    SecretsOff,
+    Absent,
+    Silent(String),
+}
+
+impl Refusal {
+    pub fn reason(&self) -> &'static str {
+        match self {
+            Self::Outdated => "outdated",
+            Self::Foreign { .. } => "foreign",
+            Self::Outside => "outside",
+            Self::SecretsOff => "secrets_off",
+            Self::Absent => "absent",
+            Self::Silent(_) => "silent",
+        }
+    }
+
+    fn missing_right(&self) -> Vec<(&'static str, &str)> {
+        match self {
+            Self::Foreign {
+                verb,
+                resource,
+                group,
+            } => {
+                let group = if group.is_empty() { "\"\"" } else { group };
+                vec![
+                    ("verb", *verb),
+                    ("resource", resource.as_str()),
+                    ("group", group),
+                ]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    pub(crate) fn words(&self, texts: &dyn Texts, lang: &str) -> [String; 2] {
+        let said = |key: &str, params: &Value| {
+            texts
+                .text(lang, key, params)
+                .unwrap_or_else(|| key.to_owned())
+        };
+        let mut params = json!({});
+        for (name, value) in self.missing_right() {
+            params[name] = json!(value);
+        }
+        if let Self::Silent(reason) = self {
+            params["reason"] = json!(said(reason, &json!({})));
+        }
+        let reason = self.reason();
+        ["title", "text"].map(|part| said(&format!("{REFUSAL}.{reason}.{part}"), &params))
+    }
+}
+
+impl From<Refused> for Refusal {
+    fn from(refused: Refused) -> Self {
+        Self::Silent(refused.key().to_owned())
+    }
+}
+
+impl From<Refusal> for KeelError {
+    fn from(refusal: Refusal) -> Self {
+        if let Refusal::Silent(reason) = refusal {
+            return KeelError::unavailable(reason);
+        }
+        let key = format!("{REFUSAL}.{}.text", refusal.reason());
+        let error = match refusal {
+            Refusal::Outside => KeelError::forbidden(key),
+            _ => KeelError::unavailable(key),
+        };
+        refusal
+            .missing_right()
+            .into_iter()
+            .fold(error, |error, (name, value)| error.param(name, value))
+    }
+}
+
+#[derive(Clone)]
+pub struct Gate {
+    row: cluster::Model,
+    granted: Result<Granted, Refused>,
+}
+
+impl Gate {
+    pub async fn read(db: &Db, cluster: Id) -> Result<Self> {
+        Self::find(db, cluster)
+            .await?
+            .ok_or_else(|| KeelError::not_found("keel.error.not_found"))
+    }
+
+    pub(crate) async fn chosen(db: &Db, scope: &Map<String, Value>) -> Result<Option<(Id, Self)>> {
+        let given = chosen_cluster(scope)?;
+        let Ok(cluster) = given.parse::<Id>() else {
+            return Ok(None);
+        };
+        Ok(Self::find(db, cluster).await?.map(|gate| (cluster, gate)))
+    }
+
+    async fn find(db: &Db, cluster: Id) -> Result<Option<Self>> {
+        let row = cluster::Entity::find_by_id(cluster.to_string())
+            .one(db)
+            .await?;
+        Ok(row.map(Self::of))
+    }
+
+    pub async fn object(
+        db: &Db,
+        address: &ObjectAddress,
+        cluster: Option<Id>,
+    ) -> Result<Result<Self, Refusal>> {
+        if cluster.is_some_and(|cluster| cluster != address.cluster) {
+            return Err(misplaced("cluster"));
+        }
+        if address.kind.is_secret() {
+            return Err(misplaced("id"));
+        }
+        let gate = Self::read(db, address.cluster).await?;
+        Ok(gate.sees(address).map(|()| gate))
+    }
+
+    pub(crate) fn of(row: cluster::Model) -> Self {
+        Self {
+            granted: Granted::stored(&row),
+            row,
+        }
+    }
+
+    pub(crate) fn row(&self) -> &cluster::Model {
+        &self.row
+    }
+
+    pub fn reading(&self) -> Result<Scope, Refusal> {
+        Ok(self.granted()?.reading())
+    }
+
+    pub fn list(&self, kind: &Entry, asked: &BTreeSet<Namespace>) -> Result<Scope, Refusal> {
+        let scope = if kind.id == SECRET {
+            self.granted()?.secrets().ok_or(Refusal::SecretsOff)?
+        } else {
+            self.reading()?
+        };
+        match scope {
+            Scope::Named(_) if !kind.namespaced && !SEEN_ANYWHERE.contains(&kind.id) => {
+                Err(Refusal::Outside)
+            }
+            _ if !kind.namespaced => Ok(Scope::All),
+            scope if asked.is_empty() => Ok(scope),
+            Scope::All if asked.len() > PLACES_CAP => Ok(Scope::All),
+            Scope::All => Ok(Scope::Named(asked.clone())),
+            Scope::Named(own) => {
+                let both: BTreeSet<Namespace> = own.intersection(asked).cloned().collect();
+                if both.is_empty() {
+                    Err(Refusal::Outside)
+                } else {
+                    Ok(Scope::Named(both))
+                }
+            }
+        }
+    }
+
+    pub fn refusal(&self, error: &Error) -> Refusal {
+        match error.cause() {
+            Error::Forbidden { .. } if self.row.own_account => Refusal::Outdated,
+            Error::Forbidden { verb, resource, .. } => {
+                let (plural, group) = resource.split_once('.').unwrap_or((resource.as_str(), ""));
+                Refusal::Foreign {
+                    verb,
+                    resource: plural.to_owned(),
+                    group: group.to_owned(),
+                }
+            }
+            Error::NotFound { .. } => Refusal::Absent,
+            _ => Refusal::Silent(probe::reason(error)),
+        }
+    }
+
+    fn sees(&self, address: &ObjectAddress) -> Result<(), Refusal> {
+        let scope = self.reading()?;
+        let seen = match &address.namespace {
+            Some(namespace) => covers(&scope, namespace),
+            None => scope == Scope::All || address.kind.is_seen_anywhere(),
+        };
+        seen.then_some(()).ok_or(Refusal::Outside)
+    }
+
+    fn granted(&self) -> Result<&Granted, Refusal> {
+        self.granted.as_ref().map_err(|refused| (*refused).into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use keel::types::ErrorCode;
+
+    use super::*;
+
+    const HOME: &str = "00000000000000000000000001";
+
+    struct Keys;
+
+    impl Texts for Keys {
+        fn text(&self, _: &str, key: &str, params: &Value) -> Option<String> {
+            Some(format!("{key} {params}"))
+        }
+    }
+
+    fn gate(access: &str, namespaces: &[&str]) -> Gate {
+        Gate::of(cluster::Model {
+            namespaces: (!namespaces.is_empty()).then(|| json!(namespaces)),
+            ..cluster::sample(access)
+        })
+    }
+
+    fn kind(id: &str) -> &'static Entry {
+        catalog::by_id(id).expect("a kind of the catalogue")
+    }
+
+    fn named(names: &[&str]) -> BTreeSet<Namespace> {
+        names
+            .iter()
+            .map(|name| Namespace::parse(name).expect("a namespace"))
+            .collect()
+    }
+
+    fn forbidden(resource: &str) -> Error {
+        Error::Forbidden {
+            verb: "list",
+            resource: resource.to_owned(),
+            namespace: None,
+            text: String::new(),
+        }
+    }
+
+    #[test]
+    fn an_address_is_read_back_as_it_was_written() {
+        for text in [
+            "config_map/shop/settings",
+            "cluster_role//system:node",
+            "backups.example.com/shop/nightly",
+            "backups.example.com//nightly",
+        ] {
+            let text = format!("{HOME}/{text}");
+            let address = ObjectAddress::parse(&text).expect("an address");
+            assert_eq!(address.to_string(), text);
+            let row = ObjectRow::parse(&format!("{text}/u/1")).expect("a row");
+            assert_eq!((&row.address, row.uid.as_str()), (&address, "u/1"));
+            assert_eq!(row.to_string(), format!("{text}/u/1"));
+        }
+    }
+
+    #[test]
+    fn an_address_that_is_not_exact_is_refused() {
+        let long = format!("config_map/{}/{}", "a".repeat(63), "é".repeat(126));
+        assert!(ObjectAddress::parse(&format!("{HOME}/{long}")).is_ok());
+        let longer = format!(
+            "{}.{}/{}/{}",
+            "a".repeat(63),
+            "b".repeat(150),
+            "c".repeat(63),
+            "d".repeat(253)
+        );
+        for text in [
+            "config_map/shop",
+            "config_map//settings",
+            "config_map/Shop/settings",
+            "config_map/shop/",
+            "config_map/shop/..",
+            "config_map/shop/a/b",
+            "config_map/shop/a%2fb",
+            "cluster_role/shop/admin",
+            "configmaps/shop/settings",
+            "secrets./shop/key",
+            "deployments.apps/shop/web",
+            "secrets.example.com/shop/key",
+            longer.as_str(),
+        ] {
+            let refused = ObjectAddress::parse(&format!("{HOME}/{text}")).expect_err(text);
+            assert_eq!(refused.key(), ERROR_ADDRESS, "{text}");
+        }
+        assert!(ObjectAddress::parse("1/config_map/shop/settings").is_err());
+        let long = "u".repeat(129);
+        for uid in ["", "a b", "\u{202e}", long.as_str()] {
+            let text = format!("{HOME}/config_map/shop/settings/{uid}");
+            assert!(ObjectRow::parse(&text).is_err(), "{uid:?}");
+        }
+        assert!(ObjectRow::parse(&format!("{HOME}/config_map/shop/settings")).is_err());
+    }
+
+    #[test]
+    fn a_list_reads_no_wider_than_the_account_was_given() {
+        let none = BTreeSet::new();
+        let shop = named(&["shop"]);
+        let whole = gate("view", &[]);
+        assert_eq!(whole.list(kind("config_map"), &none), Ok(Scope::All));
+        assert_eq!(
+            whole.list(kind("config_map"), &shop),
+            Ok(Scope::Named(shop.clone()))
+        );
+        let narrow = gate("view", &["shop", "front"]);
+        assert_eq!(
+            narrow.list(kind("config_map"), &none),
+            Ok(Scope::Named(named(&["front", "shop"])))
+        );
+        assert_eq!(
+            narrow.list(kind("config_map"), &named(&["bank", "shop"])),
+            Ok(Scope::Named(shop))
+        );
+        assert_eq!(
+            narrow.list(kind("config_map"), &named(&["bank"])),
+            Err(Refusal::Outside)
+        );
+        let names: Vec<String> = (0..PLACES_CAP).map(|place| format!("n{place}")).collect();
+        let mut many = named(&names.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(
+            whole.list(kind("config_map"), &many),
+            Ok(Scope::Named(many.clone()))
+        );
+        many.extend(named(&["shop"]));
+        assert_eq!(whole.list(kind("config_map"), &many), Ok(Scope::All));
+        assert_eq!(
+            narrow.list(kind("config_map"), &many),
+            Ok(Scope::Named(named(&["shop"])))
+        );
+        assert_eq!(
+            narrow.list(kind("cluster_role"), &none),
+            Err(Refusal::Outside)
+        );
+        assert_eq!(narrow.list(kind("namespace"), &none), Ok(Scope::All));
+        let working = gate("work", &["shop"]);
+        assert_eq!(working.list(kind("cluster_role"), &none), Ok(Scope::All));
+        let unread = Gate::of(cluster::sample("root"));
+        assert_eq!(
+            unread.list(kind("config_map"), &none),
+            Err(Refusal::Silent("kube.cluster.error.credential".to_owned()))
+        );
+    }
+
+    #[test]
+    fn secrets_stay_closed_for_every_level_until_they_are_allowed() {
+        let none = BTreeSet::new();
+        for access in ["view", "work", "full"] {
+            let closed = gate(access, &["shop"]);
+            assert_eq!(
+                closed.list(kind("secret"), &none),
+                Err(Refusal::SecretsOff),
+                "{access}"
+            );
+            let open = Gate::of(cluster::Model {
+                secrets: true,
+                ..closed.row
+            });
+            assert_eq!(
+                open.list(kind("secret"), &none),
+                Ok(Scope::Named(named(&["shop"]))),
+                "{access}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_object_outside_the_given_namespaces_is_not_seen() {
+        let sees = |gate: &Gate, text: &str| {
+            gate.sees(&ObjectAddress::parse(&format!("{HOME}/{text}")).expect("an address"))
+        };
+        let narrow = gate("view", &["shop"]);
+        for (text, expected) in [
+            ("config_map/shop/settings", Ok(())),
+            ("config_map/bank/settings", Err(Refusal::Outside)),
+            ("cluster_role//admin", Err(Refusal::Outside)),
+            ("clusterbackups.example.com//all", Err(Refusal::Outside)),
+            ("storage_class//fast", Ok(())),
+        ] {
+            assert_eq!(sees(&narrow, text), expected, "{text}");
+            assert_eq!(sees(&gate("work", &["shop"]), text), Ok(()), "{text}");
+        }
+    }
+
+    #[test]
+    fn every_refusal_comes_with_its_own_words() {
+        let own = Gate::of(cluster::Model {
+            own_account: true,
+            ..cluster::sample("view")
+        });
+        let given = gate("view", &[]);
+        let missing = Error::NotFound {
+            text: String::new(),
+        };
+        let words = |refusal: Refusal| refusal.words(&Keys, "en");
+        for (refusal, reason, params) in [
+            (own.refusal(&forbidden("configmaps")), "outdated", json!({})),
+            (
+                given.refusal(&forbidden("ingresses.networking.k8s.io")),
+                "foreign",
+                json!({ "verb": "list", "resource": "ingresses", "group": "networking.k8s.io" }),
+            ),
+            (
+                given.refusal(&forbidden("configmaps")),
+                "foreign",
+                json!({ "verb": "list", "resource": "configmaps", "group": "\"\"" }),
+            ),
+            (Refusal::Outside, "outside", json!({})),
+            (Refusal::SecretsOff, "secrets_off", json!({})),
+            (own.refusal(&missing), "absent", json!({})),
+            (
+                own.refusal(&Error::Timeout { sent: true }),
+                "silent",
+                json!({ "reason": "kube.cluster.error.timeout {}" }),
+            ),
+        ] {
+            assert_eq!(refusal.reason(), reason);
+            assert_eq!(
+                words(refusal),
+                ["title", "text"].map(|part| format!("{REFUSAL}.{reason}.{part} {params}"))
+            );
+        }
+    }
+
+    #[test]
+    fn a_refusal_that_becomes_an_error_keeps_its_key_and_the_missing_right() {
+        let error = KeelError::from(gate("view", &[]).refusal(&forbidden("configmaps")));
+        assert_eq!(error.key(), "kube.object.refusal.foreign.text");
+        assert_eq!(error.params()["resource"], json!("configmaps"));
+        let silent = KeelError::from(Refusal::Silent("kube.cluster.error.timeout".to_owned()));
+        assert_eq!(silent.key(), "kube.cluster.error.timeout");
+        let outside = KeelError::from(Refusal::Outside);
+        let codes = [error, silent, outside].map(|error| error.code());
+        let (unavailable, forbidden) = (ErrorCode::Unavailable, ErrorCode::Forbidden);
+        assert_eq!(codes, [unavailable, unavailable, forbidden]);
+    }
+}

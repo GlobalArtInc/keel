@@ -48,6 +48,30 @@ for release in one two; do
     kubectl -n "$namespace" rollout status deployment/storefront --timeout=180s
   done
 done
+for namespace in shop data; do
+  kubectl -n "$namespace" create configmap settings --from-literal=greeting=hello
+done
+kubectl apply -f - <<YAML
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: backups.example.com
+spec:
+  group: example.com
+  scope: Namespaced
+  names:
+    plural: backups
+    singular: backup
+    kind: Backup
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+YAML
+kubectl wait --for=condition=Established --timeout=60s crd/backups.example.com
 kubectl -n shop create secret generic db --from-literal=password=hunter2
 kubectl -n shop create secret generic sh.helm.release.v1.redis.v1 --type=helm.sh/release.v1 --from-literal=release=H4sI
 kubectl -n shop label secret sh.helm.release.v1.redis.v1 owner=helm name=redis version=1 status=deployed
@@ -61,25 +85,69 @@ manifest() {
 }
 
 cleanup=$(manifest cleanup)
-known=''
-prove() {
-  local level=$1
-  bash -euc "$cleanup"
-  manifest "$@" | kubectl apply -f -
-  local token=''
+token() {
+  local found=''
   for _ in $(seq 30); do
-    token=$(kubectl -n keel-access get secret keel -o jsonpath='{.data.token}' | base64 -d)
-    [ -n "$token" ] && break
+    found=$(kubectl -n keel-access get secret keel -o jsonpath='{.data.token}' | base64 -d)
+    [ -n "$found" ] && break
     sleep 1
   done
-  test -n "$token"
-  test "$token" = "${known:-$token}"
-  known=$token
+  [ -n "$found" ] && printf '%s' "$found"
+}
+
+prove() {
+  local level=$1 token
+  manifest "$@" | kubectl apply -f -
+  token=$(token)
+  test "$token" = "$known"
   KEEL_TEST_KUBE_TOKEN="$token" cargo test -p keel-kube-client --test live -- --ignored --exact "$level" | tee "$work/live.log"
   grep -q '^test result: ok\. 1 passed;' "$work/live.log"
 }
 
+anew() {
+  bash -euc "$cleanup"
+  prove "$@"
+}
+
+account() {
+  kubectl --as=system:serviceaccount:keel-access:keel "$@"
+}
+
+gains() {
+  for _ in $(seq 30); do
+    account auth can-i "$@" && return
+    sleep 1
+  done
+  return 1
+}
+
+refused() {
+  local answer
+  if answer=$(account "$@" 2>&1); then
+    echo "the account was let through: $*" >&2
+    return 1
+  fi
+  echo "$answer"
+  grep -qE '^no( |$)|\(Forbidden\)' <<<"$answer"
+}
+
+kubectl apply -f products/kube/crates/kube-client/tests/former.yaml
+known=$(token)
+gains list deployments.apps
+refused auth can-i list configmaps
 prove view
-prove work shop
-prove full
-prove view
+
+anew work shop
+change='{"data":{"greeting":"changed"}}'
+account -n shop patch configmap settings --type=merge -p "$change"
+test "$(kubectl -n shop get configmap settings -o jsonpath='{.data.greeting}')" = changed
+account -n data get configmap settings
+refused -n data patch configmap settings --type=merge -p "$change"
+refused -n shop get secret db
+
+anew full
+
+anew view
+refused auth can-i list backups.example.com
+manifest view backups.example.com | kubectl apply -f -
+gains list backups.example.com

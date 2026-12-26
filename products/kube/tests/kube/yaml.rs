@@ -7,7 +7,7 @@ use keel::types::{CallError, Scope};
 use keel_testkit::{Harness, Reply, Who, tokio};
 
 use crate::fake::{Answer, Fake, Seen};
-use crate::support::{attach, data, journal, seeded};
+use crate::support::{attach, data, execute, journal, seeded};
 
 const YAML: &str = "kube.workload.yaml";
 const CHECK: &str = "kube.workload.yaml.check";
@@ -444,8 +444,17 @@ async fn a_refusal_of_the_cluster_names_the_field_and_not_the_value() {
             json!({ "path": "spec.template.spec.containers[0].env[0].value",
                     "text": "Invalid value: may not be so" })
         );
+        assert_eq!(error.params["status"], json!(422));
         assert!(!format!("{error:?}").contains(PASSWORD), "{error:?}");
     }
+    let told = journal()
+        .into_iter()
+        .find(|event| event.function == APPLY && event.params["status"] == json!(422))
+        .expect("the refusal is audited");
+    assert!(
+        matches!(&told.outcome, AuditOutcome::Failed { error } if error.key == "kube.workload.error.yaml_refused")
+    );
+    assert!(!format!("{told:?}").contains("Invalid value"), "{told:?}");
 
     let unknown = "strict decoding error: unknown field \"spec.replicaz\"";
     let fake = refusing(400, json!({ "message": unknown }));
@@ -466,6 +475,11 @@ async fn a_refusal_of_the_cluster_names_the_field_and_not_the_value() {
     assert_eq!(error.key, "kube.workload.error.yaml_right");
     assert_eq!(error.params["verb"], json!("update"));
     assert_eq!(error.params["namespace"], json!("shop"));
+    execute(&harness, "UPDATE kube_cluster SET own_account = true").await;
+    for function in [CHECK, APPLY] {
+        let reply = asked(&harness, function, &version, &text).await;
+        assert_eq!(key(&reply), "kube.object.action.waiting", "{function}");
+    }
 
     let quota = "deployments.apps is forbidden: exceeded quota: small";
     let fake = refusing(403, json!({ "message": quota }));

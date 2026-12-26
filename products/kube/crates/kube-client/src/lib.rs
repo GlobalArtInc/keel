@@ -1,7 +1,9 @@
 pub mod account;
 mod address;
+pub mod catalog;
 mod client;
 mod credential;
+mod discovery;
 mod document;
 mod error;
 mod history;
@@ -11,10 +13,14 @@ mod metrics;
 mod model;
 mod objects;
 pub mod ownership;
+mod pages;
 mod quantity;
 mod secrets;
+mod services;
 mod source;
 pub mod status;
+mod table;
+mod text;
 mod tls;
 mod workloads;
 pub mod yaml;
@@ -22,9 +28,10 @@ pub mod yaml;
 #[cfg(test)]
 mod tests;
 
-pub use address::{Name, Namespace, Pinned, Scope, Server};
+pub use address::{Name, Namespace, ObjectKind, ObjectName, Pinned, Scope, Server};
 pub use client::{Access, Client, FIELD_MANAGER, Version};
 pub use credential::{Credential, SecretBytes, SecretText};
+pub use discovery::{Discovery, Found, Served};
 pub use error::{Error, Field, Outcome};
 pub use history::Revision;
 pub use logs::{LogLine, LogQuery};
@@ -35,5 +42,8 @@ pub use model::{
 };
 pub use objects::{Manager, Object, owners};
 pub use secrets::{ReleaseEntry, Secret, SecretEntry};
+pub use services::{Endpoints, Service, ServicePod, ServicePods, ServicePort, Services};
 pub use source::Source;
+pub use table::{Cell, Column, Row, Shape, Table, TableQuery};
+pub use text::clean;
 pub use tls::{Authority, Certificate, CertificateFault, Names};

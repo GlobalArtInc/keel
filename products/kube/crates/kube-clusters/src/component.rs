@@ -2,12 +2,19 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{EntityTrait, PaginatorTrait};
 
 use crate::cluster;
+use crate::kinds::{SECTIONS, Section};
 
 pub(crate) fn definition() -> ComponentDef {
     ComponentDef::new("kube.cluster", "kube.cluster.component.title")
         .icon("cloud")
         .order(60)
-        .covers(["kube.workload"])
+        .covers([
+            "kube.workload",
+            "kube.object",
+            "kube.deployment",
+            "kube.namespace",
+        ])
+        .covers(SECTIONS.iter().map(Section::entity))
         .facts(facts)
 }
 

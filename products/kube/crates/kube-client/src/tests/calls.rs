@@ -110,13 +110,15 @@ async fn missing_metrics_are_none_and_forbidden_ones_an_error() {
 
 #[tokio::test]
 async fn running_pods_are_counted_by_node_and_a_lost_node_says_since_when() {
-    let pod = |node: &str, phase: &str| json!({ "metadata": { "name": "p" }, "spec": { "nodeName": node }, "status": { "phase": phase } });
-    let pods = json!([
-        pod("one", "Running"),
-        pod("two", "Running"),
-        pod("one", "Running"),
-        pod("one", "Succeeded"),
-    ]);
+    let pods = json!({
+        "kind": "Table",
+        "columnDefinitions": [{ "name": "Name" }, { "name": "Status" }, { "name": "Node", "priority": 1 }],
+        "rows": [
+            { "cells": ["a", "Running", "one"] },
+            { "cells": ["b", "CrashLoopBackOff", "two"] },
+            { "cells": ["c", "Terminating", "one"] },
+        ],
+    });
     let node = |name: &str, ready: &str| {
         json!({ "metadata": { "name": name }, "status": { "conditions": [
             { "type": "Ready", "status": ready, "lastTransitionTime": "2026-12-25T15:20:00Z" },
@@ -124,7 +126,7 @@ async fn running_pods_are_counted_by_node_and_a_lost_node_says_since_when() {
     };
     let nodes = json!([node("one", "True"), node("two", "Unknown")]);
     let cluster = Cluster::start(move |seen| match path(seen) {
-        "/api/v1/pods" => list(&pods),
+        "/api/v1/pods" => Reply::Json(200, pods.clone()),
         "/api/v1/nodes" => list(&nodes),
         _ => missing(),
     });
@@ -137,8 +139,11 @@ async fn running_pods_are_counted_by_node_and_a_lost_node_says_since_when() {
     );
     assert_eq!(
         cluster.seen()[0].target,
-        "/api/v1/pods?fieldSelector=status.phase%3DRunning&limit=500"
+        "/api/v1/pods?includeObject=Metadata&fieldSelector=status.phase%3DRunning&limit=500"
     );
+    let whole = Cluster::start(|_| list(&json!([{ "metadata": { "name": "a" } }])));
+    let unread = whole.client().running_pods().await;
+    assert!(matches!(unread, Err(Error::Broken { .. })), "{unread:?}");
     let lost: chrono::DateTime<chrono::Utc> = "2026-12-25T15:20:00Z".parse().unwrap();
     let since: Vec<_> = client
         .nodes()

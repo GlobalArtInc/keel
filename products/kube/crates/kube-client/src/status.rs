@@ -14,6 +14,7 @@ const HOPELESS: [&str; 6] = [
     CONFIG_REASONS[0],
     CONFIG_REASONS[1],
 ];
+const INIT: &str = "Init:";
 const ROLLED_OUT: &str = "NewReplicaSetAvailable";
 const PATIENCE: TimeDelta = TimeDelta::minutes(5);
 
@@ -57,6 +58,82 @@ impl Trouble {
             Self::Probe => "probe",
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PodStatus {
+    Running,
+    NotReady,
+    Starting,
+    Finished,
+    Stopping,
+    Crashing,
+    OutOfMemory,
+    Image,
+    Failed,
+    Unknown,
+}
+
+impl PodStatus {
+    pub const ALL: [Self; 10] = [
+        Self::Running,
+        Self::NotReady,
+        Self::Starting,
+        Self::Finished,
+        Self::Stopping,
+        Self::Crashing,
+        Self::OutOfMemory,
+        Self::Image,
+        Self::Failed,
+        Self::Unknown,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::NotReady => "not_ready",
+            Self::Starting => "starting",
+            Self::Finished => "finished",
+            Self::Stopping => "stopping",
+            Self::Crashing => "crashing",
+            Self::OutOfMemory => "out_of_memory",
+            Self::Image => "image",
+            Self::Failed => "failed",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub fn is_unready(self) -> bool {
+        !matches!(self, Self::Running | Self::Finished | Self::Stopping)
+    }
+
+    pub fn of(reason: &str, ready: Option<&str>) -> Self {
+        let cause = match reason.strip_prefix(INIT) {
+            Some(cause) if parts(cause).is_some() => return Self::Starting,
+            Some(cause) => cause,
+            None => reason,
+        };
+        match cause {
+            "Running" if ready.and_then(parts).is_some_and(|(up, all)| up < all) => Self::NotReady,
+            "Running" => Self::Running,
+            "NotReady" => Self::NotReady,
+            "Pending" | "ContainerCreating" | "PodInitializing" | "SchedulingGated" => {
+                Self::Starting
+            }
+            "Succeeded" | "Completed" => Self::Finished,
+            "Terminating" => Self::Stopping,
+            "" | "Unknown" | "NodeLost" => Self::Unknown,
+            CRASH_LOOP => Self::Crashing,
+            OUT_OF_MEMORY => Self::OutOfMemory,
+            cause if IMAGE_REASONS.contains(&cause) => Self::Image,
+            _ => Self::Failed,
+        }
+    }
+}
+
+fn parts(text: &str) -> Option<(u32, u32)> {
+    let (up, all) = text.split_once('/')?;
+    Some((up.parse().ok()?, all.parse().ok()?))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -510,6 +587,34 @@ mod tests {
         let broken = || waiting(CRASH_LOOP).read(true, clip);
         assert_eq!(status(Kind::Deployment, 2, broken()), Status::Progress);
         assert_eq!(status(Kind::Job, 3, broken()), Status::Progress);
+    }
+
+    #[test]
+    fn the_word_the_cluster_prints_for_a_pod_is_one_of_ours() {
+        for (reason, ready, expected) in [
+            ("Running", Some("2/2"), PodStatus::Running),
+            ("Running", Some("1/2"), PodStatus::NotReady),
+            ("Running", None, PodStatus::Running),
+            ("NotReady", Some("0/1"), PodStatus::NotReady),
+            ("Pending", Some("0/1"), PodStatus::Starting),
+            ("ContainerCreating", Some("0/1"), PodStatus::Starting),
+            ("Init:0/2", Some("0/1"), PodStatus::Starting),
+            ("Init:CrashLoopBackOff", Some("0/1"), PodStatus::Crashing),
+            ("Init:ExitCode:1", Some("0/1"), PodStatus::Failed),
+            ("Completed", Some("0/1"), PodStatus::Finished),
+            ("Terminating", Some("1/1"), PodStatus::Stopping),
+            (CRASH_LOOP, Some("0/1"), PodStatus::Crashing),
+            (OUT_OF_MEMORY, Some("0/1"), PodStatus::OutOfMemory),
+            (IMAGE_REASONS[0], Some("0/1"), PodStatus::Image),
+            (IMAGE_REASONS[1], Some("0/1"), PodStatus::Image),
+            (IMAGE_REASONS[2], Some("0/1"), PodStatus::Image),
+            (CONFIG_REASONS[0], Some("0/1"), PodStatus::Failed),
+            ("Evicted", Some("0/1"), PodStatus::Failed),
+            ("Unknown", Some("1/1"), PodStatus::Unknown),
+            ("", None, PodStatus::Unknown),
+        ] {
+            assert_eq!(PodStatus::of(reason, ready), expected, "{reason} {ready:?}");
+        }
     }
 
     #[test]

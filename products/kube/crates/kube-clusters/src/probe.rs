@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::slice;
 use std::time::Duration;
 
 use keel::prelude::*;
@@ -12,12 +13,32 @@ use keel_kube_client::{
 use crate::access::{Granted, Rights};
 use crate::address::{self, Address, Fault};
 use crate::given::{Fields, Place, SERVER};
+use crate::kinds;
+use crate::object_place::ObjectAddress;
 
-const PROOF: Duration = Duration::from_secs(4);
+pub(crate) const PROOF: Duration = Duration::from_secs(4);
 const LIMIT: Duration = Duration::from_secs(20);
 const SUFFIX_MAX: usize = 32;
-const CHANGE: [&str; 2] = ["patch", "update"];
+const PLACES_CAP: usize = 20;
+const QUESTIONS_CAP: usize = 200;
+pub(crate) const UPDATE: &str = "update";
+pub(crate) const DELETE: &str = "delete";
+const CHANGE: [&str; 2] = ["patch", UPDATE];
 const LOOK: [&str; 2] = ["get", "list"];
+const LIST: [&str; 1] = ["list"];
+const ANY: [&str; 1] = ["*"];
+const EVERYTHING: [(&str, &str); 1] = [("*", "*")];
+const SECRETS: [(&str, &str); 1] = [("", "secrets")];
+const WORKLOADS: [(&str, &str); 1] = [("apps", "deployments")];
+const SETTINGS: [(&str, &str); 3] = [
+    ("", "configmaps"),
+    ("", "services"),
+    ("networking.k8s.io", "ingresses"),
+];
+const SEES: (&str, (&str, &str)) = ("list", ("", "pods"));
+const CHANGES: (&str, (&str, &str)) = ("patch", ("apps", "deployments"));
+const OPENS: (&str, (&str, &str)) = ("list", ("", "secrets"));
+const HOLDS_ALL: (&str, (&str, &str)) = ("*", ("*", "*"));
 const RIGHT: &str = "kube.cluster.error.right";
 const METRICS: &str = "kube.cluster.error.metrics";
 const ANSWER: &str = "kube.cluster.error.answer";
@@ -98,6 +119,21 @@ pub(crate) struct Found {
 pub(crate) struct Proof {
     pub place: String,
     pub version: String,
+}
+
+pub(crate) type Judged = Option<Result<bool, Error>>;
+
+pub(crate) struct Held {
+    pub see: Judged,
+    pub change: Judged,
+    pub secrets: Judged,
+}
+
+struct Right {
+    is_chosen: bool,
+    places: usize,
+    in_first: usize,
+    questions: Vec<Question>,
 }
 
 impl CheckRow {
@@ -202,28 +238,34 @@ fn is_version(text: &str) -> bool {
         })
 }
 
-pub(crate) async fn prove(place: Place, panel: Option<&Address>, fields: Fields) -> Result<Proof> {
+pub(crate) async fn prove(
+    place: Place,
+    panel: Option<&Address>,
+    fields: Fields,
+) -> Result<(Proof, Client)> {
     let print = place.print();
     let asked = async {
         let server = address::verify(&place.address, panel).await?;
         let client = place
             .client(server)
             .map_err(|error| refusal(&error, fields))?;
-        version(&client)
+        let version = version(&client)
             .await
-            .map_err(|error| refusal(&error, fields))
+            .map_err(|error| refusal(&error, fields))?;
+        Ok::<_, KeelError>((version, client))
     };
-    let version = tokio::time::timeout(PROOF, asked)
+    let (version, client) = tokio::time::timeout(PROOF, asked)
         .await
         .unwrap_or_else(|_| {
             Err(KeelError::validation(SLOW)
                 .field(SERVER)
                 .param("seconds", PROOF.as_secs()))
         })?;
-    Ok(Proof {
+    let proof = Proof {
         place: print,
         version,
-    })
+    };
+    Ok((proof, client))
 }
 
 fn refusal(error: &Error, fields: Fields) -> KeelError {
@@ -330,28 +372,37 @@ fn places(scope: &Scope) -> Vec<Option<&Namespace>> {
     }
 }
 
+fn placed(question: Question, place: Option<&Namespace>) -> Question {
+    match place {
+        Some(namespace) => question.within(namespace),
+        None => question,
+    }
+}
+
+fn asking(verbs: &[&str], resources: &[(&str, &str)], place: Option<&Namespace>) -> Vec<Question> {
+    let mut questions = Vec::with_capacity(verbs.len() * resources.len());
+    for (group, resource) in resources {
+        for verb in verbs {
+            questions.push(placed(Question::new(verb, group, resource), place));
+        }
+    }
+    questions
+}
+
 async fn allowed(
     client: &Client,
-    verbs: [&str; 2],
-    (group, resource): (&str, &str),
+    verbs: &[&str],
+    resources: &[(&str, &str)],
     places: &[Option<&Namespace>],
     until: Instant,
 ) -> Result<Vec<bool>, Error> {
     let questions: Vec<Question> = places
         .iter()
-        .flat_map(|place| {
-            verbs.map(|verb| {
-                let question = Question::new(verb, group, resource);
-                match place {
-                    Some(namespace) => question.within(namespace),
-                    None => question,
-                }
-            })
-        })
+        .flat_map(|place| asking(verbs, resources, *place))
         .collect();
     let answers = within(until, client.can_i(&questions)).await?;
     Ok(answers
-        .chunks(verbs.len())
+        .chunks(verbs.len() * resources.len())
         .map(|answers| answers.iter().all(|allowed| *allowed))
         .collect())
 }
@@ -364,16 +415,36 @@ async fn changes(client: &Client, granted: &Granted, until: Instant) -> Vec<Chec
             .map(|place| CheckRow::new(Subject::Change, Verdict::AsChosen).within(place))
             .collect();
     }
-    let answers = allowed(client, CHANGE, ("apps", "deployments"), &places, until).await;
-    places
+    let row = |place: Option<&Namespace>, answer: Result<bool, Error>| {
+        CheckRow::judged(Subject::Change, &answer, RIGHT).within(place)
+    };
+    let workloads = match allowed(client, &CHANGE, &WORKLOADS, &places, until).await {
+        Ok(workloads) => workloads,
+        Err(error) => {
+            return places
+                .into_iter()
+                .map(|place| row(place, Err(error.clone())))
+                .collect();
+        }
+    };
+    let open: Vec<Option<&Namespace>> = places
         .iter()
-        .enumerate()
-        .map(|(index, place)| {
-            let answer = answers
-                .as_ref()
-                .map(|answers| answers.get(index).copied().unwrap_or(false))
-                .map_err(Clone::clone);
-            CheckRow::judged(Subject::Change, &answer, RIGHT).within(*place)
+        .zip(&workloads)
+        .filter_map(|(place, workloads)| workloads.then_some(*place))
+        .collect();
+    let mut settings = allowed(client, &CHANGE, &SETTINGS, &open, until)
+        .await
+        .map(Vec::into_iter);
+    places
+        .into_iter()
+        .zip(workloads)
+        .map(|(place, workloads)| {
+            let answer = match &mut settings {
+                _ if !workloads => Ok(false),
+                Ok(settings) => Ok(settings.next().unwrap_or(false)),
+                Err(error) => Err(error.clone()),
+            };
+            row(place, answer)
         })
         .collect()
 }
@@ -383,10 +454,150 @@ async fn secrets(client: &Client, granted: &Granted, until: Instant) -> CheckRow
         return CheckRow::new(Subject::Secrets, Verdict::AsChosen);
     }
     let places = places(&granted.scope);
-    let answer = allowed(client, LOOK, ("", "secrets"), &places, until)
+    let answer = allowed(client, &LOOK, &SECRETS, &places, until)
         .await
         .map(|answers| answers.iter().all(|allowed| *allowed));
     CheckRow::judged(Subject::Secrets, &answer, RIGHT)
+}
+
+impl Right {
+    fn new(
+        is_chosen: bool,
+        scope: &Scope,
+        verbs: &[&str],
+        resources: &[(&str, &str)],
+        (verb, resource): (&str, (&str, &str)),
+    ) -> Self {
+        let places = places(scope);
+        let mut questions = Vec::new();
+        for (number, place) in places.iter().enumerate() {
+            questions.extend(match number {
+                0 => asking(verbs, resources, *place),
+                _ => asking(&[verb], &[resource], *place),
+            });
+        }
+        Self {
+            is_chosen,
+            places: places.len(),
+            in_first: verbs.len() * resources.len(),
+            questions,
+        }
+    }
+
+    fn holds(&self, answers: &[bool]) -> bool {
+        let first = answers.iter().take(self.in_first).all(|allowed| *allowed);
+        let mut others = answers.iter().skip(self.in_first);
+        if self.is_chosen {
+            first && others.all(|allowed| *allowed)
+        } else {
+            first || others.any(|allowed| *allowed)
+        }
+    }
+}
+
+fn rights(granted: &Granted, kinds: &[(&str, &str)]) -> [Right; 3] {
+    let scope = &granted.scope;
+    let changed = [&WORKLOADS[..], &SETTINGS[..]].concat();
+    let change = match granted.rights {
+        Rights::View => Right::new(false, scope, &CHANGE, &WORKLOADS, CHANGES),
+        Rights::Work => Right::new(true, scope, &CHANGE, &changed, CHANGES),
+        Rights::Full => Right::new(true, scope, &ANY, &EVERYTHING, HOLDS_ALL),
+    };
+    [
+        change,
+        Right::new(granted.secrets, scope, &LOOK, &SECRETS, OPENS),
+        Right::new(true, &granted.reading(), &LIST, kinds, SEES),
+    ]
+}
+
+fn fitting(rights: [Right; 3]) -> [Option<Right>; 3] {
+    let mut left = QUESTIONS_CAP;
+    rights.map(|right| {
+        let count = right.questions.len();
+        let fits = right.places <= PLACES_CAP && (1..=left).contains(&count);
+        if fits {
+            left -= count;
+        }
+        fits.then_some(right)
+    })
+}
+
+async fn judged(client: &Client, right: Option<Right>, until: Instant) -> Judged {
+    let right = right?;
+    let answers = within(until, client.can_i(&right.questions)).await;
+    Some(answers.map(|answers| right.holds(&answers)))
+}
+
+pub(crate) async fn held(client: &Client, granted: &Granted, until: Instant) -> Held {
+    let [change, secrets, see] = fitting(rights(granted, &kinds::resources()));
+    let (change, secrets, see) = tokio::join!(
+        judged(client, change, until),
+        judged(client, secrets, until),
+        judged(client, see, until),
+    );
+    Held {
+        see,
+        change,
+        secrets,
+    }
+}
+
+fn about(verb: &str, address: &ObjectAddress) -> Question {
+    let (group, resource) = address.kind.resource();
+    placed(
+        Question::new(verb, group, resource),
+        address.namespace.as_ref(),
+    )
+}
+
+async fn refuses(
+    client: &Client,
+    question: Question,
+    address: &ObjectAddress,
+    until: Instant,
+) -> bool {
+    match within(until, client.can_i(slice::from_ref(&question))).await {
+        Ok(answers) => answers.contains(&false),
+        Err(error) => {
+            tracing::warn!(
+                cluster = %address.cluster,
+                verb = question.verb,
+                kind = %address.kind,
+                reason = reason(&error),
+                "the cluster did not say whether the account may do this"
+            );
+            false
+        }
+    }
+}
+
+pub(crate) async fn withholds_kind(
+    client: &Client,
+    verb: &str,
+    address: &ObjectAddress,
+    until: Instant,
+) -> bool {
+    refuses(client, about(verb, address), address, until).await
+}
+
+pub(crate) async fn withholds_object(
+    client: &Client,
+    verb: &str,
+    address: &ObjectAddress,
+    until: Instant,
+) -> bool {
+    let question = about(verb, address).named(&address.name);
+    refuses(client, question, address, until).await
+}
+
+pub(crate) async fn withholds(
+    client: &Client,
+    verb: &str,
+    address: &ObjectAddress,
+    until: Instant,
+) -> bool {
+    withholds_kind(client, verb, address, until).await
+        && withholds_object(client, verb, address, until).await
 }
 
 async fn metrics(client: &Client, until: Instant) -> CheckRow {
@@ -453,6 +664,49 @@ fn known<T>(what: &str, read: Result<T, Error>) -> Option<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn granted(rights: Rights, namespaces: usize) -> Granted {
+        let name = |number| Namespace::parse(&format!("n{number}")).expect("a namespace");
+        Granted {
+            rights,
+            scope: Scope::Named((0..namespaces).map(name).collect()),
+            secrets: false,
+        }
+    }
+
+    #[test]
+    fn a_right_that_does_not_fit_the_limits_is_not_asked() {
+        for (rights, namespaces, kinds, expected) in [
+            (Rights::View, 20, 70, [true, true, true]),
+            (Rights::Work, 20, 70, [true, true, true]),
+            (Rights::Full, 20, 70, [true, true, true]),
+            (Rights::Work, 21, 70, [false, false, true]),
+            (Rights::View, 21, 70, [false, false, false]),
+            (Rights::View, 1, 201, [true, true, false]),
+            (Rights::View, 0, 70, [false, false, false]),
+        ] {
+            let asked = super::rights(&granted(rights, namespaces), &vec![("", "pods"); kinds]);
+            let fits = fitting(asked).map(|right| right.is_some());
+            assert_eq!(fits, expected, "{rights:?} {namespaces} {kinds}");
+        }
+    }
+
+    #[test]
+    fn a_chosen_right_holds_everywhere_and_a_former_one_anywhere() {
+        let [former, ..] = super::rights(&granted(Rights::View, 3), &[]);
+        let [chosen, ..] = super::rights(&granted(Rights::Full, 3), &[]);
+        for (right, answers, expected) in [
+            (&former, vec![true, false, false, false], false),
+            (&former, vec![true, true, false, false], true),
+            (&former, vec![false, false, false, true], true),
+            (&chosen, vec![true, true, true], true),
+            (&chosen, vec![true, false, true], false),
+            (&chosen, vec![false, true, true], false),
+        ] {
+            assert_eq!(right.questions.len(), answers.len());
+            assert_eq!(right.holds(&answers), expected, "{answers:?}");
+        }
+    }
 
     #[test]
     fn only_a_version_is_taken_for_the_version_of_a_cluster() {

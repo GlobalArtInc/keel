@@ -1,0 +1,976 @@
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
+use std::iter::once;
+use std::time::Duration;
+
+use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::system::Texts;
+use keel::sdk::tokio::time::{Instant, timeout};
+use keel::types::{Filter, FilterOp, FilterValue};
+use keel_kube_client::catalog::{self, Entry};
+use keel_kube_client::{
+    Cell, Client, Error, Namespace, ObjectKind, Row, Scope, Shape, Table, TableQuery,
+};
+
+use crate::api::{CLUSTER_PARAM, Stored};
+use crate::kinds::{OwnColumn, Section};
+use crate::namespaces;
+use crate::object_actions::{DELETE, DELETED, PREVIEW};
+use crate::object_page::GET;
+use crate::object_place::{Gate, ObjectAddress, ObjectRow, Refusal};
+use crate::poll::is_system;
+use crate::snapshots::{Key, Line, Missed, ROWS, Sheet, Sheets, unanswered};
+
+pub(crate) const READ: &str = "kube.object.read";
+const CUT: &str = "kube.object.cut";
+const MISSED: &str = "kube.object.missed";
+const NAME: &str = "name";
+const NAMESPACE: &str = "namespace";
+const CREATED_AT: &str = "createdAt";
+const STATUS: &str = "status";
+const OPEN: &str = "open";
+const REMOVE: &str = "delete";
+const NOTHING: &str = "<none>";
+const WHOLE_NUMBERS: f64 = 9_007_199_254_740_992.0;
+const BESIDE: Duration = Duration::from_secs(1);
+
+#[derive(Clone, Copy)]
+pub(crate) struct Reads {
+    pub section: &'static str,
+    pub kinds: &'static [&'static str],
+    pub columns: &'static [OwnColumn],
+    pub own: Option<&'static dyn Own>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Asked<'r> {
+    pub client: &'r Client,
+    pub cluster: &'r str,
+    pub entry: &'static Entry,
+    pub scope: &'r Scope,
+    pub rows: usize,
+    pub until: Instant,
+}
+
+pub(crate) type Lines = (Vec<Line>, bool);
+pub(crate) type Cells = BTreeMap<&'static str, Value>;
+
+#[async_trait]
+pub(crate) trait Own: Send + Sync {
+    async fn lines(&self, asked: Asked<'_>) -> Result<Lines, Error>;
+
+    fn column(&self, own: &OwnColumn) -> Option<Column>;
+
+    fn search(&self) -> &'static [&'static str];
+
+    fn dress(&self, cells: &mut Cells, texts: &dyn Texts, lang: &str);
+
+    fn footer(&self, _: &[(usize, &Line)], _: &dyn Texts, _: &str) -> Option<String> {
+        None
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Reader {
+    stored: Arc<Stored>,
+    sheets: Arc<Sheets>,
+}
+
+type Step = (&'static Entry, Scope);
+type Part = Result<Lines, Refusal>;
+
+struct Steps {
+    open: Vec<Step>,
+    closed: Vec<Missed>,
+}
+
+impl Steps {
+    fn of(gate: &Gate, kinds: &[&'static str], asked: &BTreeSet<Namespace>) -> Self {
+        let entries: Vec<_> = kinds
+            .iter()
+            .filter_map(|kind| catalog::by_id(kind))
+            .collect();
+        let only_placed = !asked.is_empty() && entries.iter().any(|entry| entry.namespaced);
+        let (mut open, mut closed) = (Vec::new(), Vec::new());
+        for entry in entries {
+            if only_placed && !entry.namespaced {
+                continue;
+            }
+            match gate.list(entry, asked) {
+                Ok(scope) => open.push((entry, scope)),
+                Err(refusal) => closed.push(Missed {
+                    kind: entry.kind,
+                    refusal,
+                }),
+            }
+        }
+        Self { open, closed }
+    }
+
+    fn key(&self, gate: &Gate, section: &'static str) -> Key {
+        let reads = self.open.iter().map(|(entry, scope)| (entry.id, scope));
+        Key::new(gate.row(), section, reads)
+    }
+}
+
+pub(crate) struct Found {
+    pub sheet: Arc<Sheet>,
+    missed: Vec<Missed>,
+}
+
+impl Found {
+    fn of(sheet: Arc<Sheet>, closed: Vec<Missed>) -> Self {
+        let missed = closed
+            .into_iter()
+            .chain(sheet.missed.iter().cloned())
+            .collect();
+        Self { sheet, missed }
+    }
+}
+
+impl Reader {
+    pub(crate) fn new(stored: Arc<Stored>, sheets: Arc<Sheets>) -> Self {
+        Self { stored, sheets }
+    }
+
+    pub(crate) async fn sheet(
+        &self,
+        db: &Db,
+        gate: &Gate,
+        reads: Reads,
+        asked: &BTreeSet<Namespace>,
+    ) -> Result<Result<Found, Refusal>> {
+        let own = Steps::of(gate, reads.kinds, asked);
+        if own.open.is_empty() {
+            return Ok(Err(closing(own.closed.into_iter().map(|one| one.refusal))));
+        }
+        if !asked.is_empty() {
+            let whole = Steps::of(gate, reads.kinds, &BTreeSet::new());
+            if let Some(sheet) = self.sheets.fresh(&whole.key(gate, reads.section))
+                && sheet.is_whole()
+            {
+                return Ok(Ok(Found::of(sheet, own.closed)));
+            }
+        }
+        let key = own.key(gate, reads.section);
+        if let Some(sheet) = self.sheets.fresh(&key) {
+            return Ok(Ok(Found::of(sheet, own.closed)));
+        }
+        let Steps { open, closed } = own;
+        let opening = self.stored.opening(db, gate.row().clone()).await?;
+        let gate = gate.clone();
+        let load = move |until: Instant| async move {
+            let client = opening.client().await?;
+            let read = |step, rows| part(&client, &gate, step, rows, reads, until);
+            gathered(open, until, read).await
+        };
+        Ok(match self.sheets.read(key, load).await {
+            Ok(sheet) => Ok(Found::of(sheet, closed)),
+            Err(refusal) => {
+                let others = closed.into_iter().map(|one| one.refusal);
+                Err(closing(once(refusal).chain(others)))
+            }
+        })
+    }
+}
+
+fn closing(refusals: impl IntoIterator<Item = Refusal>) -> Refusal {
+    refusals
+        .into_iter()
+        .find(|refusal| *refusal != Refusal::Absent)
+        .unwrap_or(Refusal::Absent)
+}
+
+async fn gathered<F>(
+    steps: Vec<Step>,
+    until: Instant,
+    read: impl Fn(Step, usize) -> F,
+) -> Result<Sheet, Refusal>
+where
+    F: Future<Output = Part>,
+{
+    let (mut lines, mut cut, mut missed) = (Vec::new(), false, Vec::new());
+    let all = steps.len();
+    for (step, left) in steps.into_iter().zip((1..=all as u32).rev()) {
+        let kind = step.0.kind;
+        let share = until.saturating_duration_since(Instant::now()) / left;
+        let rows = ROWS.saturating_sub(lines.len());
+        match timeout(share, read(step, rows)).await {
+            Ok(Ok((found, is_cut))) => {
+                lines.extend(found);
+                cut |= is_cut;
+            }
+            Ok(Err(refusal)) => missed.push(Missed { kind, refusal }),
+            Err(_) => missed.push(Missed {
+                kind,
+                refusal: unanswered(),
+            }),
+        }
+    }
+    if missed.len() == all {
+        return Err(closing(missed.into_iter().map(|one| one.refusal)));
+    }
+    missed.retain(|one| one.refusal != Refusal::Absent);
+    Ok(Sheet::new(lines, cut, missed))
+}
+
+async fn part(
+    client: &Client,
+    gate: &Gate,
+    (entry, scope): Step,
+    rows: usize,
+    reads: Reads,
+    until: Instant,
+) -> Part {
+    let cluster = gate.row().id.as_str();
+    let asked = Asked {
+        client,
+        cluster,
+        entry,
+        scope: &scope,
+        rows,
+        until: until - BESIDE,
+    };
+    let read = match reads.own {
+        Some(own) => own.lines(asked).await,
+        None => tabled(asked, reads.columns).await,
+    };
+    read.map_err(|error| {
+        tracing::warn!(cluster, section = reads.section, kind = entry.id, error = %error, "a kind of a section of a cluster was not read");
+        gate.refusal(&error)
+    })
+}
+
+async fn tabled(asked: Asked<'_>, columns: &[OwnColumn]) -> Result<Lines, Error> {
+    let table = table(asked).await?;
+    let places: Vec<Option<usize>> = columns
+        .iter()
+        .map(|own| table.columns.iter().position(|sent| sent.name == own.from))
+        .collect();
+    let lines = table
+        .rows
+        .into_iter()
+        .map(|row| Line::of(asked.entry, row, columns, &places))
+        .collect();
+    Ok((lines, table.cut))
+}
+
+pub(crate) async fn table(asked: Asked<'_>) -> Result<Table, Error> {
+    let Asked {
+        client,
+        entry,
+        scope,
+        rows,
+        ..
+    } = asked;
+    let query = TableQuery { rows, labels: &[] };
+    let mut read = Err(Error::NotFound {
+        text: entry.kind.to_owned(),
+    });
+    for &version in entry.versions {
+        let kind = ObjectKind::new(
+            entry.group,
+            version,
+            entry.plural,
+            entry.kind,
+            entry.namespaced,
+        );
+        read = client.table(&kind, scope, query).await;
+        if !matches!(read, Err(Error::NotFound { .. })) {
+            break;
+        }
+    }
+    read
+}
+
+pub(crate) fn fitting(shape: Shape, cell: &Cell) -> Option<Cell> {
+    match (shape, cell) {
+        (Shape::Number, Cell::Number(_)) | (Shape::Flag, Cell::Flag(_)) => Some(cell.clone()),
+        (Shape::Text, Cell::Text(text)) if text == NOTHING => None,
+        (Shape::Text, Cell::Text(_)) => Some(cell.clone()),
+        (Shape::Text, Cell::Number(number)) => Some(Cell::Text(number.to_string())),
+        (Shape::Text, Cell::Flag(flag)) => Some(Cell::Text(flag.to_string())),
+        (Shape::Number | Shape::Flag, _) => None,
+    }
+}
+
+fn shown(cell: &Cell) -> Value {
+    match cell {
+        Cell::Number(number) if number.fract() == 0.0 && number.abs() < WHOLE_NUMBERS => {
+            json!(*number as i64)
+        }
+        Cell::Number(number) => json!(number),
+        Cell::Flag(flag) => json!(flag),
+        Cell::Text(text) => json!(text),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Field {
+    Name,
+    Namespace,
+    CreatedAt,
+    Own(usize),
+}
+
+impl Field {
+    fn of(key: &str, columns: &[OwnColumn]) -> Option<Self> {
+        match key {
+            NAME => Some(Self::Name),
+            NAMESPACE => Some(Self::Namespace),
+            CREATED_AT => Some(Self::CreatedAt),
+            key => columns.iter().position(|own| own.key == key).map(Self::Own),
+        }
+    }
+}
+
+enum Rank {
+    Number(f64),
+    Text(String),
+}
+
+impl Rank {
+    fn order(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Self::Number(one), Self::Number(other)) => one.total_cmp(other),
+            (Self::Text(one), Self::Text(other)) => one.cmp(other),
+            (Self::Number(_), Self::Text(_)) => Ordering::Less,
+            (Self::Text(_), Self::Number(_)) => Ordering::Greater,
+        }
+    }
+}
+
+impl Line {
+    fn of(kind: &'static Entry, row: Row, columns: &[OwnColumn], places: &[Option<usize>]) -> Self {
+        Self {
+            kind,
+            cells: columns
+                .iter()
+                .zip(places)
+                .map(|(own, place)| fitting(own.shape, row.cells.get((*place)?)?.as_ref()?))
+                .collect(),
+            uid: row.uid,
+            name: row.name,
+            object: row.object,
+            namespace: row.namespace,
+            created_at: row.created_at,
+        }
+    }
+
+    pub(crate) fn cell(&self, place: usize) -> Option<&Cell> {
+        self.cells.get(place)?.as_ref()
+    }
+
+    fn text(&self, field: Field) -> Option<&str> {
+        match field {
+            Field::Name => Some(&self.name),
+            Field::Namespace => self.namespace.as_ref().map(Namespace::as_str),
+            Field::CreatedAt => None,
+            Field::Own(place) => match self.cell(place)? {
+                Cell::Text(text) => Some(text),
+                Cell::Number(_) | Cell::Flag(_) => None,
+            },
+        }
+    }
+
+    fn rank(&self, field: Field) -> Option<Rank> {
+        if let Some(text) = self.text(field) {
+            return Some(Rank::Text(text.to_lowercase()));
+        }
+        match field {
+            Field::CreatedAt => self
+                .created_at
+                .map(|at| Rank::Number(at.timestamp_millis() as f64)),
+            Field::Own(place) => match self.cell(place)? {
+                Cell::Number(number) => Some(Rank::Number(*number)),
+                Cell::Flag(flag) => Some(Rank::Number(f64::from(u8::from(*flag)))),
+                Cell::Text(_) => None,
+            },
+            Field::Name | Field::Namespace => None,
+        }
+    }
+
+    fn place(&self) -> (&str, Option<&Namespace>, &str) {
+        (&self.name, self.namespace.as_ref(), &self.uid)
+    }
+}
+
+struct Sieve<'q> {
+    field: Field,
+    values: Vec<&'q str>,
+    keeps: bool,
+}
+
+impl<'q> Sieve<'q> {
+    fn of(index: usize, filter: &'q Filter, columns: &[OwnColumn]) -> Result<Self> {
+        let refused = || {
+            KeelError::validation("keel.error.list.not_filterable")
+                .field(format!("filters[{index}].key"))
+                .param("field", filter.key.clone())
+        };
+        let field = Field::of(&filter.key, columns)
+            .filter(|field| match field {
+                Field::Name | Field::Namespace => true,
+                Field::CreatedAt => false,
+                Field::Own(place) => columns[*place].shape == Shape::Text,
+            })
+            .ok_or_else(refused)?;
+        let keeps = match filter.op {
+            FilterOp::Eq => true,
+            FilterOp::Ne => false,
+            FilterOp::Gt | FilterOp::Gte | FilterOp::Lt | FilterOp::Lte => return Err(refused()),
+        };
+        Ok(Self {
+            field,
+            values: values(filter).iter().map(String::as_str).collect(),
+            keeps,
+        })
+    }
+
+    fn passes(&self, line: &Line) -> bool {
+        let listed = line
+            .text(self.field)
+            .is_some_and(|text| self.values.contains(&text));
+        listed == self.keeps
+    }
+}
+
+fn values(filter: &Filter) -> &[String] {
+    match &filter.value {
+        FilterValue::One(value) => std::slice::from_ref(value),
+        FilterValue::Many(values) => values.as_slice(),
+    }
+}
+
+fn asked(filters: &[Filter]) -> Result<BTreeSet<Namespace>> {
+    let found = filters
+        .iter()
+        .enumerate()
+        .find(|(_, filter)| filter.key == NAMESPACE && filter.op == FilterOp::Eq);
+    let Some((index, filter)) = found else {
+        return Ok(BTreeSet::new());
+    };
+    values(filter)
+        .iter()
+        .map(|value| {
+            Namespace::parse(value).map_err(|_| {
+                KeelError::validation("keel.error.list.filter_value")
+                    .field(format!("filters[{index}].value"))
+                    .param("value", value.clone())
+            })
+        })
+        .collect()
+}
+
+fn chosen<'s>(
+    sheet: &'s Sheet,
+    query: &ListQuery,
+    search: &[String],
+    columns: &[OwnColumn],
+) -> Result<Vec<(usize, &'s Line)>> {
+    let sieves: Vec<Sieve<'_>> = query
+        .filters
+        .iter()
+        .enumerate()
+        .map(|(index, filter)| Sieve::of(index, filter, columns))
+        .collect::<Result<_>>()?;
+    let shows_system = query.filters.iter().any(|filter| filter.key == NAMESPACE);
+    let needle = query.search.trim().to_lowercase();
+    let searched: Vec<Field> = search
+        .iter()
+        .filter_map(|key| Field::of(key, columns))
+        .collect();
+    let matches = |line: &Line| {
+        needle.is_empty()
+            || searched.iter().any(|field| {
+                line.text(*field)
+                    .is_some_and(|text| text.to_lowercase().contains(&needle))
+            })
+    };
+    let hidden = |line: &Line| {
+        !shows_system
+            && line
+                .namespace
+                .as_ref()
+                .is_some_and(|namespace| is_system(namespace.as_str()))
+    };
+    let (field, down) = match &query.sort {
+        None => (Field::Name, false),
+        Some(sort) => {
+            let field = Field::of(&sort.key, columns).ok_or_else(|| {
+                KeelError::validation("keel.error.list.not_sortable")
+                    .field("sort.key")
+                    .param("field", sort.key.clone())
+            })?;
+            (field, sort.dir == SortDir::Desc)
+        }
+    };
+    let mut found: Vec<(Option<Rank>, usize, &Line)> = sheet
+        .lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| {
+            !hidden(line) && matches(line) && sieves.iter().all(|sieve| sieve.passes(line))
+        })
+        .map(|(place, line)| (line.rank(field), place, line))
+        .collect();
+    found.sort_by(|(one, _, line), (other, _, next)| {
+        let ranked = match (one, other) {
+            (Some(one), Some(other)) if down => other.order(one),
+            (Some(one), Some(other)) => one.order(other),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        };
+        ranked.then_with(|| line.place().cmp(&next.place()))
+    });
+    Ok(found
+        .into_iter()
+        .map(|(_, place, line)| (place, line))
+        .collect())
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "KubeObjectRow",
+    rename_all = "camelCase"
+)]
+struct Listed {
+    id: String,
+    object: Option<String>,
+    name: String,
+    namespace: Option<String>,
+    created_at: Option<DateTime<Utc>>,
+    #[serde(flatten)]
+    cells: Cells,
+}
+
+impl Listed {
+    fn of(cluster: Id, place: usize, line: &Line, columns: &'static [OwnColumn]) -> Self {
+        let row = line.object.clone().and_then(|name| {
+            let address = ObjectAddress::of(cluster, line.kind, line.namespace.clone(), name)?;
+            ObjectRow::parse(&format!("{address}/{}", line.uid)).ok()
+        });
+        Self {
+            id: row
+                .as_ref()
+                .map_or_else(|| format!("-/{place}"), ToString::to_string),
+            object: row.map(|row| row.address.to_string()),
+            name: line.name.clone(),
+            namespace: line.namespace.as_ref().map(ToString::to_string),
+            created_at: line.created_at,
+            cells: columns
+                .iter()
+                .enumerate()
+                .map(|(place, own)| (own.key, line.cell(place).map_or(Value::Null, shown)))
+                .collect(),
+        }
+    }
+}
+
+struct Objects {
+    section: &'static Section,
+    reader: Reader,
+}
+
+#[async_trait]
+impl ListSource for Objects {
+    type Row = Listed;
+
+    async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
+        let query = call.params();
+        let asked = asked(&query.filters)?;
+        let columns = self.section.columns;
+        let Some((cluster, gate)) = Gate::chosen(call.db(), &query.scope).await? else {
+            return Ok(Page::new(Vec::new(), 0));
+        };
+        let read = self
+            .reader
+            .sheet(call.db(), &gate, self.section.reads(), &asked)
+            .await?;
+        let texts = call.require::<dyn Texts>()?;
+        let lang = call.principal().lang.as_str();
+        let Found { sheet, missed } = match read {
+            Ok(found) => found,
+            Err(refusal) => return Ok(refused(&refusal, texts.as_ref(), lang)),
+        };
+        let mut notes = unseen(&missed, texts.as_ref(), lang);
+        let found = chosen(&sheet, query, &spec.search, columns)?;
+        let size = query.page_size as usize;
+        let passed = (query.page as usize).saturating_sub(1).saturating_mul(size);
+        let data = found
+            .iter()
+            .skip(passed)
+            .take(size)
+            .map(|(place, line)| {
+                let mut row = Listed::of(cluster, *place, line, columns);
+                if let Some(own) = self.section.own {
+                    own.dress(&mut row.cells, texts.as_ref(), lang);
+                }
+                row
+            })
+            .collect();
+        let page = Page::new(data, found.len() as u64);
+        let own = self.section.own;
+        let mut said: Vec<String> = own
+            .and_then(|own| own.footer(&found, texts.as_ref(), lang))
+            .into_iter()
+            .collect();
+        if sheet.cut {
+            let cut = texts
+                .text(lang, CUT, &json!({ "limit": sheet.lines.len() }))
+                .unwrap_or_else(|| CUT.to_owned());
+            if found.is_empty() {
+                notes.push(cut);
+            } else {
+                said.push(cut);
+            }
+        }
+        let page = page.notes(notes);
+        Ok(if said.is_empty() {
+            page
+        } else {
+            page.footer(said.join(". "))
+        })
+    }
+}
+
+fn refused<T>(refusal: &Refusal, texts: &dyn Texts, lang: &str) -> Page<T> {
+    Page::new(Vec::new(), 0).notes(refusal.words(texts, lang))
+}
+
+fn unseen(missed: &[Missed], texts: &dyn Texts, lang: &str) -> Vec<String> {
+    missed
+        .iter()
+        .map(|one| {
+            let [_, text] = one.refusal.words(texts, lang);
+            texts
+                .text(lang, MISSED, &json!({ "kind": one.kind, "text": text }))
+                .unwrap_or_else(|| MISSED.to_owned())
+        })
+        .collect()
+}
+
+pub(crate) fn plain(own: &OwnColumn) -> Column {
+    let kind = match own.shape {
+        Shape::Number => ColumnType::Number,
+        Shape::Flag => ColumnType::Boolean,
+        Shape::Text => ColumnType::Text,
+    };
+    Column::new(own.key, kind).sortable()
+}
+
+pub(crate) fn list(section: &'static Section, reader: Reader) -> FunctionDef {
+    let entity = section.entity();
+    let is_placed = section
+        .kinds
+        .iter()
+        .filter_map(|kind| catalog::by_id(kind))
+        .any(|entry| entry.namespaced);
+    let namespace = is_placed.then_some(NAMESPACE);
+    let searched: Vec<&str> = match section.own {
+        Some(own) => own.search().to_vec(),
+        None => section
+            .columns
+            .iter()
+            .filter(|own| own.shape == Shape::Text)
+            .map(|own| own.key)
+            .collect(),
+    };
+    let drawn = |column: &OwnColumn| match section.own {
+        Some(own) => own.column(column),
+        None => Some(plain(column)),
+    };
+    let (first, others): (Vec<&OwnColumn>, Vec<&OwnColumn>) =
+        section.columns.iter().partition(|own| own.key == STATUS);
+    let mut screen = List::new(&format!("{}.title", section.function))
+        .scope([CLUSTER_PARAM])
+        .search([NAME].into_iter().chain(namespace).chain(searched))
+        .column(Column::new(NAME, ColumnType::Text).sortable().primary());
+    for column in first.into_iter().filter_map(drawn) {
+        screen = screen.column(column);
+    }
+    if let Some(namespace) = namespace {
+        screen = screen.column(
+            Column::new(namespace, ColumnType::Text)
+                .sortable()
+                .filter_remote(namespaces::OPTIONS),
+        );
+    }
+    for column in others.into_iter().filter_map(drawn) {
+        screen = screen.column(column);
+    }
+    screen = screen
+        .column(Column::new(CREATED_AT, ColumnType::Datetime).sortable())
+        .action(
+            Action::new(OPEN, ActionRole::Child)
+                .screen(GET)
+                .params([("id", "$object"), (CLUSTER_PARAM, "$screen.params.cluster")])
+                .icon("folder-open")
+                .hidden_if("object == null")
+                .default()
+                .row_only(),
+        );
+    let is_deleted = section.kinds.iter().all(|kind| DELETED.contains(kind));
+    screen = if is_deleted {
+        screen
+            .fixed_if("object == null")
+            .action(
+                Action::new(REMOVE, ActionRole::Delete)
+                    .function(DELETE)
+                    .hidden_if("object == null")
+                    .confirm_with(ConfirmDetails {
+                        destructive: true,
+                        from: Some(PREVIEW.to_owned()),
+                        ..ConfirmDetails::default()
+                    }),
+            )
+            .row_actions([OPEN, REMOVE])
+    } else {
+        screen.row_actions([OPEN])
+    };
+    function::<ListQuery, Page<Listed>>(section.function)
+        .kind(Kind::List)
+        .access(Level::Admin, READ)
+        .unowned()
+        .ui(screen
+            .empty(&format!("{entity}.empty"), None)
+            .invalidate_on(["kube.object.*", "kube.workload.*", "kube.cluster.*"]))
+        .default_sort(NAME, SortDir::Asc)
+        .source(Objects { section, reader })
+}
+
+#[cfg(test)]
+mod tests {
+    use keel::sdk::futures::future::pending;
+    use keel::sdk::tokio;
+    use keel_kube_client::ObjectName;
+
+    use super::*;
+    use crate::cluster;
+
+    const COLUMNS: &[OwnColumn] = &[
+        OwnColumn {
+            key: "keys",
+            from: "Data",
+            shape: Shape::Number,
+        },
+        OwnColumn {
+            key: "class",
+            from: "Class",
+            shape: Shape::Text,
+        },
+    ];
+
+    fn line(namespace: &str, name: &str, cells: [Option<Cell>; 2]) -> Line {
+        Line {
+            kind: catalog::by_id("config_map").expect("a kind"),
+            uid: "u".to_owned(),
+            name: name.to_owned(),
+            object: ObjectName::parse(name).ok(),
+            namespace: Namespace::parse(namespace).ok(),
+            created_at: None,
+            cells: cells
+                .iter()
+                .zip(COLUMNS)
+                .map(|(cell, own)| fitting(own.shape, cell.as_ref()?))
+                .collect(),
+        }
+    }
+
+    fn number(number: f64) -> Option<Cell> {
+        Some(Cell::Number(number))
+    }
+
+    fn text(text: &str) -> Option<Cell> {
+        Some(Cell::Text(text.to_owned()))
+    }
+
+    fn sheet() -> Sheet {
+        let lines = vec![
+            line("shop", "Zeta", [number(10.0), text("nginx")]),
+            line("shop", "alpha", [None, text("<none>")]),
+            line("front", "alpha", [number(9.0), text("Traefik")]),
+            line("kube-system", "ca", [number(1.0), number(2.0)]),
+        ];
+        Sheet::new(lines, false, Vec::new())
+    }
+
+    fn found(query: Value) -> Result<Vec<String>> {
+        let query: ListQuery = keel::sdk::serde_json::from_value(query).expect("a query");
+        let search = ["name", "namespace", "class"].map(str::to_owned);
+        let sheet = sheet();
+        let found = chosen(&sheet, &query, &search, COLUMNS)?;
+        Ok(found
+            .into_iter()
+            .map(|(_, line)| format!("{}/{}", line.place().1.expect("a namespace"), line.name))
+            .collect())
+    }
+
+    #[test]
+    fn rows_are_ordered_by_what_the_column_holds_and_the_empty_ones_come_last() {
+        let sorted = |key: &str, dir: &str| {
+            found(json!({ "sort": { "key": key, "dir": dir } })).expect("the rows")
+        };
+        assert_eq!(
+            sorted("name", "asc"),
+            ["front/alpha", "shop/alpha", "shop/Zeta"]
+        );
+        assert_eq!(
+            sorted("keys", "asc"),
+            ["front/alpha", "shop/Zeta", "shop/alpha"]
+        );
+        assert_eq!(
+            sorted("keys", "desc"),
+            ["shop/Zeta", "front/alpha", "shop/alpha"]
+        );
+        assert_eq!(
+            sorted("class", "desc"),
+            ["front/alpha", "shop/Zeta", "shop/alpha"]
+        );
+    }
+
+    #[test]
+    fn a_filter_works_on_the_text_of_a_column_and_on_nothing_else() {
+        let filtered = |filter: Value| found(json!({ "filters": [filter] }));
+        let kept = filtered(json!({ "key": "class", "op": "ne", "value": ["nginx", "Traefik"] }));
+        assert_eq!(kept.expect("the rows"), ["shop/alpha"]);
+        let system = filtered(json!({ "key": "namespace", "value": "kube-system" }));
+        assert_eq!(system.expect("the rows"), ["kube-system/ca"]);
+        for filter in [
+            json!({ "key": "keys", "value": "9" }),
+            json!({ "key": "createdAt", "value": "2026-12-26" }),
+            json!({ "key": "name", "op": "gt", "value": "a" }),
+        ] {
+            let refused = filtered(filter.clone()).expect_err("a refusal");
+            assert_eq!(refused.key(), "keel.error.list.not_filterable", "{filter}");
+        }
+    }
+
+    #[test]
+    fn a_row_without_a_usable_name_is_shown_but_leads_nowhere() {
+        let cluster = Id::ROOT_ACCOUNT;
+        let mut hostile = line("shop", "a/b", [number(1.5), None]);
+        hostile.uid = format!("{cluster}/config_map/shop/settings/u");
+        let shown = json!(Listed::of(cluster, 7, &hostile, COLUMNS));
+        assert_eq!(
+            shown,
+            json!({
+                "id": "-/7", "object": null, "name": "a/b", "namespace": "shop",
+                "createdAt": null, "keys": 1.5, "class": null,
+            })
+        );
+        assert!(ObjectRow::parse("-/7").is_err());
+
+        let usable = line("shop", "settings", [number(3.0), None]);
+        let shown = json!(Listed::of(cluster, 0, &usable, COLUMNS));
+        let object = format!("{cluster}/config_map/shop/settings");
+        assert_eq!(shown["object"], json!(object));
+        assert_eq!(shown["id"], json!(format!("{object}/u")));
+        assert_eq!(shown["keys"], json!(3));
+    }
+
+    #[test]
+    fn a_row_whose_uid_cannot_be_sent_back_leads_nowhere() {
+        for uid in [String::new(), "u 1".to_owned(), "u".repeat(129)] {
+            let mut nameless = line("shop", "settings", [None, None]);
+            nameless.uid = uid;
+            let shown = json!(Listed::of(Id::ROOT_ACCOUNT, 3, &nameless, COLUMNS));
+            assert_eq!(
+                (&shown["id"], &shown["object"], &shown["name"]),
+                (&json!("-/3"), &Value::Null, &json!("settings"))
+            );
+        }
+    }
+
+    const ROLES: &[&str] = &["cluster_role", "role"];
+
+    struct Keys;
+
+    impl Texts for Keys {
+        fn text(&self, _: &str, key: &str, params: &Value) -> Option<String> {
+            Some(format!("{key} {params}"))
+        }
+    }
+
+    async fn roles(first: Option<Refusal>, second: Result<(), Refusal>) -> Result<Sheet, Refusal> {
+        let whole = Gate::of(cluster::sample("view"));
+        let steps = Steps::of(&whole, ROLES, &BTreeSet::new()).open;
+        let until = Instant::now() + Duration::from_millis(100);
+        let read = |(entry, _): Step, _| {
+            let (first, second) = (first.clone(), second.clone());
+            async move {
+                match first {
+                    _ if entry.id == "role" => {
+                        second.map(|()| (vec![line("shop", "viewer", [None, None])], false))
+                    }
+                    Some(refusal) => Err(refusal),
+                    None => pending().await,
+                }
+            }
+        };
+        gathered(steps, until, read).await
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio")]
+    async fn a_section_of_two_kinds_shows_the_one_it_read_and_names_the_other() {
+        let foreign = Refusal::Foreign {
+            verb: "list",
+            resource: "clusterroles".to_owned(),
+            group: String::new(),
+        };
+        let named = |refusal: Refusal| Missed {
+            kind: "ClusterRole",
+            refusal,
+        };
+        for (first, missed) in [
+            (Some(foreign.clone()), vec![named(foreign.clone())]),
+            (Some(Refusal::Absent), Vec::new()),
+            (None, vec![named(unanswered())]),
+        ] {
+            let sheet = roles(first, Ok(())).await.expect("the other kind");
+            assert_eq!((sheet.lines.len(), &sheet.missed), (1, &missed));
+        }
+        for (first, second, told) in [
+            (Refusal::Absent, foreign.clone(), foreign.clone()),
+            (foreign.clone(), Refusal::Absent, foreign),
+            (Refusal::Absent, Refusal::Absent, Refusal::Absent),
+        ] {
+            assert_eq!(roles(Some(first), Err(second)).await.err(), Some(told));
+        }
+
+        let gate = Gate::of(cluster::Model {
+            namespaces: Some(json!(["shop"])),
+            ..cluster::sample("view")
+        });
+        let steps = Steps::of(&gate, ROLES, &BTreeSet::new());
+        assert_eq!(steps.open.len(), 1);
+        assert_eq!(steps.closed, [named(Refusal::Outside)]);
+        assert_eq!(
+            unseen(&steps.closed, &Keys, "en"),
+            [
+                "kube.object.missed {\"kind\":\"ClusterRole\",\"text\":\"kube.object.refusal.outside.text {}\"}"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_kind_without_a_namespace_is_passed_over_while_namespaces_are_chosen() {
+        let shop: BTreeSet<Namespace> = [Namespace::parse("shop").expect("a namespace")].into();
+        let whole = Gate::of(cluster::sample("view"));
+        let narrow = Gate::of(cluster::Model {
+            namespaces: Some(json!(["shop"])),
+            ..cluster::sample("view")
+        });
+        for gate in [&whole, &narrow] {
+            let steps = Steps::of(gate, ROLES, &shop);
+            let read: Vec<_> = steps.open.iter().map(|(entry, _)| entry.id).collect();
+            assert_eq!((read, steps.closed), (vec!["role"], Vec::new()));
+        }
+        let alone = Steps::of(&whole, &["cluster_role"], &shop);
+        assert_eq!(alone.open.len(), 1);
+    }
+}

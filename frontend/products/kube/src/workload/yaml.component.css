@@ -99,7 +99,7 @@ dd {
   flex-wrap: wrap;
   gap: 8px;
 }
-.loading {
+div.loading {
   display: flex;
   justify-content: center;
   padding: 24px 0;

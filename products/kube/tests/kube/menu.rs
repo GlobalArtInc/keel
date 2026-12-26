@@ -3,7 +3,7 @@ use keel_testkit::{Harness, Who, tokio};
 
 use crate::support::{PRODUCTION, STAGING, data, execute, names, rows, seeded};
 
-const RELEASES: &str = "kube/resources/releases";
+const RELEASES: &str = "kube/resources/helm/releases";
 
 async fn choices(harness: &Harness) -> Vec<Value> {
     let reply = harness
@@ -110,7 +110,7 @@ async fn the_notes_of_the_releases_speak_of_the_chosen_cluster_only() {
 }
 
 #[tokio::test]
-async fn boot_gives_the_section_its_switcher_and_three_scoped_entries() {
+async fn boot_gives_the_section_its_switcher_and_scoped_entries_in_branches() {
     let harness = seeded().await;
     let http = harness.http().await;
 
@@ -136,28 +136,47 @@ async fn boot_gives_the_section_its_switcher_and_three_scoped_entries() {
             "create": { "func": "kube.cluster.create", "label": "kube.menu.connect_cluster" },
         })
     );
-    let entries: Vec<(&Value, &Value, &Value)> = section["children"]
-        .as_array()
-        .expect("the entries")
-        .iter()
-        .map(|entry| (&entry["path"], &entry["func"], &entry["scoped"]))
-        .collect();
-    let scoped = json!(true);
+    let children = |item: &Value| item["children"].as_array().cloned().unwrap_or_default();
+    let mut branches = Vec::new();
+    let mut entries = Vec::new();
+    for child in children(section) {
+        let inside = children(&child);
+        if inside.is_empty() {
+            entries.push(child);
+        } else {
+            branches.push([child["path"].clone(), child["icon"].clone()]);
+            entries.extend(inside);
+        }
+    }
     assert_eq!(
-        entries,
-        [
-            (
-                &json!("kube/resources/overview"),
-                &json!("kube.cluster.overview"),
-                &scoped
-            ),
-            (
-                &json!("kube/resources/workloads"),
-                &json!("kube.workload.list"),
-                &scoped
-            ),
-            (&json!(RELEASES), &json!("kube.release.list"), &scoped),
-        ]
+        json!(branches),
+        json!([
+            ["kube/resources/workloads", "boxes"],
+            ["kube/resources/config", "sliders-horizontal"],
+            ["kube/resources/network", "network"],
+            ["kube/resources/helm", "package"],
+        ])
+    );
+    assert!(entries.iter().all(|entry| entry["scoped"] == json!(true)));
+    let entries: Vec<[&Value; 2]> = entries
+        .iter()
+        .map(|entry| [&entry["path"], &entry["func"]])
+        .collect();
+    assert_eq!(
+        json!(entries),
+        json!([
+            ["kube/resources/overview", "kube.cluster.overview"],
+            ["kube/resources/workloads/all", "kube.workload.list"],
+            ["kube/resources/workloads/pods", "kube.pod.list"],
+            [
+                "kube/resources/workloads/deployments",
+                "kube.deployment.list"
+            ],
+            ["kube/resources/config/config-maps", "kube.config_map.list"],
+            ["kube/resources/network/services", "kube.service.list"],
+            ["kube/resources/network/ingresses", "kube.ingress.list"],
+            [RELEASES, "kube.release.list"],
+        ])
     );
     http.stop().await.expect("the server stops");
     harness.finish().await;

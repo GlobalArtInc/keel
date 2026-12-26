@@ -7,28 +7,21 @@ export const RECONNECT_MAX_MS = 30_000;
 
 export type LogPhase = 'live' | 'waiting' | 'broken' | 'ended' | 'refused';
 
-export interface LogParams {
-  id: string;
-  pod: string;
-  container: string;
+export interface LogAsked {
   previous: boolean;
-  since?: string;
+  until: string | null;
 }
 
 export interface LogFeed {
   retried: Observable<unknown>;
-  open(params: LogParams): Observable<LogLine>;
+  open(since: string | null): Observable<LogLine>;
   allowed(): Promise<boolean>;
   refusal(note: string): boolean;
   phase(phase: LogPhase): void;
   note(text: string | null): void;
 }
 
-export function followLog(
-  asked: LogParams,
-  until: string | null,
-  feed: LogFeed,
-): Observable<KeelLogLine> {
+export function followLog({ previous, until }: LogAsked, feed: LogFeed): Observable<KeelLogLine> {
   return new Observable<KeelLogLine>((subscriber) => {
     const end = until === null ? null : Date.parse(until);
     const seen = new Set<string>();
@@ -66,8 +59,7 @@ export function followLog(
       if (last === null) {
         show('live');
       }
-      const params = last === null ? asked : { ...asked, since: new Date(last).toISOString() };
-      source = feed.open(params).subscribe({
+      source = feed.open(last === null ? null : new Date(last).toISOString()).subscribe({
         next: (line) => {
           const told = { time: line.at ?? null, text: line.text };
           if (line.level !== 'info') {
@@ -117,7 +109,7 @@ export function followLog(
         complete: () => {
           if (refused) {
             show('broken');
-          } else if (broken && !asked.previous) {
+          } else if (broken && !previous) {
             retry();
           } else {
             show('ended');

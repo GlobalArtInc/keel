@@ -1,0 +1,697 @@
+use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use keel::sdk::system::{PermissionCatalogue, Texts};
+use keel::sdk::tokio;
+use keel::sdk::tokio::time::Instant;
+use keel_kube_client::catalog::{self, Entry};
+use keel_kube_client::ownership::Parent;
+use keel_kube_client::{
+    Client, Discovery, Error, Event, Kind as WorkloadKind, Namespace, Object, ObjectKind, Pod,
+    Scope, ServicePod,
+};
+
+use crate::access::{Granted, withheld};
+use crate::api::Clusters;
+use crate::managers::{Doubt, Managers};
+use crate::object_actions::{DELETE, DELETED};
+use crate::object_facts::{
+    self, CONFIG_MAP, ConditionView, ContainerView, FactView, Facts, INGRESS, KeyView, LabelView,
+    ManagedView, Opening, POD, PortView, RuleView, SERVICE, StatusView, TlsView,
+};
+use crate::object_list::READ;
+use crate::object_place::{AddressKind, ERROR_ADDRESS, Gate, ObjectAddress, ObjectRow, Refusal};
+use crate::object_yaml::{self, EDIT, EDITED};
+use crate::pod_list::printed;
+use crate::pod_log::LOG;
+use crate::probe::{UPDATE, withholds};
+use crate::workload_log::LOGS;
+use crate::workload_page::{LIMIT, clean, covers, label, opened, operable, within};
+use crate::{cluster, probe, workload};
+
+pub(crate) const GET: &str = "kube.object.get";
+pub(crate) const ID_MAX: usize = 512;
+const REASON_KIND: &str = "kube.object.action.kind";
+const REASON_READ_ONLY: &str = "kube.object.action.read_only";
+const REASON_RIGHT: &str = "kube.object.action.right";
+const REASON_SOURCE: &str = "kube.object.action.source";
+const REASON_UNREAD: &str = "kube.object.action.unread";
+const EVENTS_HOME: &str = "default";
+const EVENTS_CAP: usize = 50;
+const PODS_CAP: usize = 500;
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "KubeObjectPick")]
+struct Pick {
+    #[schemars(length(min = 1, max = ID_MAX))]
+    id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cluster: Option<Id>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "KubeObject",
+    rename_all = "camelCase"
+)]
+struct Shown {
+    id: String,
+    object: String,
+    cluster: ClusterView,
+    kind: String,
+    name: String,
+    namespace: Option<String>,
+    created_at: Option<DateTime<Utc>>,
+    refusal: Option<RefusalView>,
+    status: Option<StatusView>,
+    managed: Option<ManagedView>,
+    owner: Option<OwnerView>,
+    facts: Vec<FactView>,
+    containers: Vec<ContainerView>,
+    ports: Vec<PortView>,
+    pods: Vec<PodView>,
+    keys: Vec<KeyView>,
+    rules: Vec<RuleView>,
+    tls: Vec<TlsView>,
+    conditions: Vec<ConditionView>,
+    labels: Vec<LabelView>,
+    events: Vec<EventView>,
+    denied: Vec<Part>,
+    unread: Vec<Part>,
+    actions: Actions,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "KubeObjectCluster")]
+struct ClusterView {
+    id: String,
+    name: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "KubeObjectRefusal")]
+struct RefusalView {
+    reason: &'static str,
+    title: String,
+    text: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "KubeObjectOwner")]
+struct OwnerView {
+    kind: String,
+    name: String,
+    open: Option<Opening>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "KubeObjectPod")]
+struct PodView {
+    name: String,
+    ready: bool,
+    node: Option<String>,
+    object: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "KubeObjectEvent",
+    rename_all = "camelCase"
+)]
+struct EventView {
+    r#type: &'static str,
+    reason: String,
+    message: String,
+    count: i32,
+    last_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "KubeObjectPart",
+    rename_all = "lowercase"
+)]
+enum Part {
+    Status,
+    Owner,
+    Pods,
+    Events,
+    Managed,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "KubeObjectActions")]
+struct Actions {
+    yaml: Offer,
+    edit: Offer,
+    delete: Offer,
+    logs: Offer,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "KubeObjectAction")]
+struct Offer {
+    allowed: bool,
+    reason: Option<&'static str>,
+}
+
+struct Viewer<'c> {
+    catalogue: Arc<dyn PermissionCatalogue>,
+    principal: &'c Principal,
+}
+
+struct Read {
+    client: Client,
+    object: Object,
+    pod: Option<Pod>,
+}
+
+pub(crate) fn register(r: &mut Registrar) {
+    r.function(get());
+}
+
+fn get() -> FunctionDef {
+    function::<Pick, Shown>(GET)
+        .kind(Kind::Get)
+        .access(Level::Admin, READ)
+        .key("id")
+        .unowned()
+        .handler(|call: Call<Pick>| async move {
+            let params = call.params();
+            let address = ObjectAddress::parse(&params.id)?;
+            let texts = call.require::<dyn Texts>()?;
+            let lang = call.principal().lang.as_str();
+            let gate = match Gate::object(call.db(), &address, params.cluster).await? {
+                Ok(gate) => gate,
+                Err(refusal) => {
+                    let gate = Gate::read(call.db(), address.cluster).await?;
+                    let told = RefusalView::of(&refusal, texts.as_ref(), lang);
+                    return Ok(Shown::refused(&address, &gate, told));
+                }
+            };
+            let until = Instant::now() + LIMIT;
+            let clusters = call.require::<dyn Clusters>()?;
+            let read = match opened(clusters.as_ref(), call.db(), &gate.row().id, until).await? {
+                Ok(client) => match within(until, live(client, &address)).await {
+                    Ok(read) => Ok(read),
+                    Err(error) => {
+                        tracing::warn!(
+                            cluster = gate.row().id,
+                            kind = %address.kind,
+                            reason = probe::reason(&error),
+                            "an object of a cluster was not read"
+                        );
+                        Err(gate.refusal(&error))
+                    }
+                },
+                Err(key) => Err(Refusal::Silent(key)),
+            };
+            let read = match read {
+                Ok(read) => read,
+                Err(refusal) => {
+                    let told = RefusalView::of(&refusal, texts.as_ref(), lang);
+                    return Ok(Shown::refused(&address, &gate, told));
+                }
+            };
+            let viewer = Viewer {
+                catalogue: call.require::<dyn PermissionCatalogue>()?,
+                principal: call.principal(),
+            };
+            let now = call.require::<dyn Clock>()?.now();
+            let mut shown = Shown::read(&address, &gate, &read, &viewer);
+            let owner = shown.look(&gate, &address, &read, now, until).await?;
+            if let Some(owner) = owner {
+                shown.owner = Some(OwnerView {
+                    open: opening(call.db(), &address, &owner).await?,
+                    kind: label(&owner.kind),
+                    name: label(owner.name.as_str()),
+                });
+            }
+            Ok(shown)
+        })
+}
+
+async fn live(client: Client, address: &ObjectAddress) -> Result<Read, Error> {
+    let object = object(&client, address).await?;
+    let pod = (known(address) == POD)
+        .then(|| client.pod(&object))
+        .transpose()?;
+    Ok(Read {
+        client,
+        object,
+        pod,
+    })
+}
+
+pub(crate) async fn object(client: &Client, address: &ObjectAddress) -> Result<Object, Error> {
+    let kinds = match &address.kind {
+        AddressKind::Known(entry) => kinds(entry),
+        AddressKind::Custom { group, plural } => served(client, address, group, plural).await?,
+    };
+    let mut read = Err(Error::NotFound {
+        text: address.kind.to_string(),
+    });
+    for kind in &kinds {
+        read = client
+            .object(kind, address.namespace.as_ref(), &address.name)
+            .await;
+        if !matches!(read, Err(Error::NotFound { .. })) {
+            break;
+        }
+    }
+    read
+}
+
+fn kinds(entry: &Entry) -> Vec<ObjectKind> {
+    entry
+        .versions
+        .iter()
+        .map(|version| {
+            ObjectKind::new(
+                entry.group,
+                version,
+                entry.plural,
+                entry.kind,
+                entry.namespaced,
+            )
+        })
+        .collect()
+}
+
+async fn served(
+    client: &Client,
+    address: &ObjectAddress,
+    group: &str,
+    plural: &str,
+) -> Result<Vec<ObjectKind>, Error> {
+    let unknown = || Error::Broken {
+        status: None,
+        text: "the cluster did not name its own kinds".to_owned(),
+    };
+    let Discovery::Known(found) = client.discovery().await? else {
+        return Err(unknown());
+    };
+    let own = found.resources.iter().find(|own| {
+        own.group == group && own.plural == plural && own.namespaced == address.namespace.is_some()
+    });
+    match own {
+        Some(own) => own
+            .versions
+            .iter()
+            .map(|version| ObjectKind::parse(group, version, plural, &own.kind, own.namespaced))
+            .collect(),
+        None if found.silent.iter().any(|silent| silent == group) => Err(unknown()),
+        None => Ok(Vec::new()),
+    }
+}
+
+async fn opening(db: &Db, address: &ObjectAddress, owner: &Parent) -> Result<Option<Opening>> {
+    let kind = catalog::by_kind(&owner.group, &owner.kind)
+        .and_then(|entry| WorkloadKind::parse(entry.kind));
+    let (Some(kind), Some(namespace)) = (kind, &address.namespace) else {
+        return Ok(None);
+    };
+    let row = workload::Entity::find()
+        .filter(workload::Column::ClusterId.eq(address.cluster.to_string()))
+        .filter(workload::Column::Namespace.eq(namespace.as_str()))
+        .filter(workload::Column::Kind.eq(kind.as_str()))
+        .filter(workload::Column::Name.eq(owner.name.as_str()))
+        .one(db)
+        .await?;
+    Ok(row.map(|row| Opening::workload(row.id)))
+}
+
+pub(crate) fn known(address: &ObjectAddress) -> &'static str {
+    match &address.kind {
+        AddressKind::Known(entry) => entry.id,
+        AddressKind::Custom { .. } => "",
+    }
+}
+
+impl RefusalView {
+    fn of(refusal: &Refusal, texts: &dyn Texts, lang: &str) -> Self {
+        let said = |key: &str, params: &Value| {
+            texts
+                .text(lang, key, params)
+                .unwrap_or_else(|| key.to_owned())
+        };
+        let own = |params: Value| {
+            let reason = refusal.reason();
+            ["title", "text"]
+                .map(|part| said(&format!("kube.object.page.{reason}.{part}"), &params))
+        };
+        let [title, text] = match refusal {
+            Refusal::Absent => own(json!({})),
+            Refusal::Silent(reason) => own(json!({ "reason": said(reason, &json!({})) })),
+            _ => refusal.words(texts, lang),
+        };
+        Self {
+            reason: refusal.reason(),
+            title,
+            text,
+        }
+    }
+}
+
+impl Viewer<'_> {
+    fn stop(&self, function: &str, permission: &str) -> Option<&'static str> {
+        let may = self.catalogue.holds(self.principal, permission)
+            && self.principal.scope.admits(function);
+        (!may).then_some(REASON_RIGHT)
+    }
+
+    fn stop_change(&self, function: &str, permission: &str) -> Option<&'static str> {
+        self.stop(function, permission)
+            .or_else(|| (!self.principal.scope.admits_write()).then_some(REASON_READ_ONLY))
+    }
+}
+
+impl Offer {
+    fn unless(reason: Option<&'static str>) -> Self {
+        Self {
+            allowed: reason.is_none(),
+            reason,
+        }
+    }
+
+    fn close(&mut self, reason: &'static str) {
+        if self.allowed {
+            *self = Self::unless(Some(reason));
+        }
+    }
+}
+
+impl Actions {
+    fn none() -> Self {
+        let closed = || Offer::unless(Some(REASON_UNREAD));
+        Self {
+            yaml: closed(),
+            edit: closed(),
+            delete: closed(),
+            logs: closed(),
+        }
+    }
+
+    fn of(viewer: &Viewer<'_>, cluster: &cluster::Model, address: &ObjectAddress) -> Self {
+        let kind = known(address);
+        let granted = Granted::stored(cluster);
+        let changed = |kinds: &[&str], function: &str, permission: &str| {
+            Offer::unless(
+                (!kinds.contains(&kind))
+                    .then_some(REASON_KIND)
+                    .or_else(|| operable(&granted, address.namespace.as_ref()).err())
+                    .or_else(|| viewer.stop_change(function, permission)),
+            )
+        };
+        Self {
+            yaml: Offer::unless(viewer.stop(object_yaml::GET, EDIT)),
+            edit: changed(&EDITED, object_yaml::APPLY, EDIT),
+            delete: changed(&DELETED, DELETE, DELETE),
+            logs: Offer::unless(if kind == POD {
+                viewer.stop(LOG, LOGS)
+            } else {
+                Some(REASON_KIND)
+            }),
+        }
+    }
+}
+
+impl Shown {
+    fn new(address: &ObjectAddress, gate: &Gate, actions: Actions) -> Self {
+        let row = gate.row();
+        Self {
+            id: address.to_string(),
+            object: address.to_string(),
+            cluster: ClusterView {
+                id: row.id.clone(),
+                name: row.name.clone(),
+            },
+            kind: match &address.kind {
+                AddressKind::Known(entry) => entry.kind.to_owned(),
+                AddressKind::Custom { plural, .. } => plural.clone(),
+            },
+            name: label(address.name.as_str()),
+            namespace: address.namespace.as_ref().map(ToString::to_string),
+            created_at: None,
+            refusal: None,
+            status: None,
+            managed: None,
+            owner: None,
+            facts: Vec::new(),
+            containers: Vec::new(),
+            ports: Vec::new(),
+            pods: Vec::new(),
+            keys: Vec::new(),
+            rules: Vec::new(),
+            tls: Vec::new(),
+            conditions: Vec::new(),
+            labels: Vec::new(),
+            events: Vec::new(),
+            denied: Vec::new(),
+            unread: Vec::new(),
+            actions,
+        }
+    }
+
+    fn refused(address: &ObjectAddress, gate: &Gate, refusal: RefusalView) -> Self {
+        Self {
+            refusal: Some(refusal),
+            ..Self::new(address, gate, Actions::none())
+        }
+    }
+
+    fn read(address: &ObjectAddress, gate: &Gate, read: &Read, viewer: &Viewer<'_>) -> Self {
+        let Read { object, pod, .. } = read;
+        let Facts {
+            facts,
+            containers,
+            ports,
+            keys,
+            rules,
+            tls,
+        } = match (pod, known(address)) {
+            (Some(pod), _) => Facts::of_pod(address, object, pod),
+            (None, SERVICE) => Facts::of_service(object),
+            (None, CONFIG_MAP) => Facts::of_config_map(object),
+            (None, INGRESS) => Facts::of_ingress(address, object),
+            _ => Facts::default(),
+        };
+        let row = format!("{address}/{}", object.uid().unwrap_or_default());
+        let row = ObjectRow::parse(&row).ok();
+        let mut actions = Actions::of(viewer, gate.row(), address);
+        if row.is_none() {
+            actions.delete.close(ERROR_ADDRESS);
+        }
+        Self {
+            id: row.map_or_else(|| address.to_string(), |row| row.to_string()),
+            kind: label(object.kind().kind()),
+            created_at: object_facts::moment(object.value(), "/metadata/creationTimestamp"),
+            facts,
+            containers,
+            ports,
+            keys,
+            rules,
+            tls,
+            conditions: object_facts::conditions(object),
+            labels: object_facts::labels(object),
+            ..Self::new(address, gate, actions)
+        }
+    }
+
+    async fn look(
+        &mut self,
+        gate: &Gate,
+        address: &ObjectAddress,
+        read: &Read,
+        now: DateTime<Utc>,
+        until: Instant,
+    ) -> Result<Option<Parent>> {
+        let reading = gate.reading()?;
+        let Read {
+            client,
+            object,
+            pod,
+        } = read;
+        let managers = Managers::new(reading.clone());
+        let (edits, deletes) = (self.actions.edit.allowed, self.actions.delete.allowed);
+        let (status, events, pods, (owner, unowned), managed, no_edit, no_delete) = tokio::join!(
+            status(client, object, pod.as_ref(), now, until),
+            events(client, &reading, object, until),
+            pods(client, address, object, until),
+            owner(client, object, pod.is_some(), until),
+            managers.owner(client, object, until),
+            async { edits && withholds(client, UPDATE, address, until).await },
+            async { deletes && withholds(client, probe::DELETE, address, until).await },
+        );
+        if no_edit {
+            self.actions.edit.close(withheld(gate.row()));
+        }
+        if no_delete {
+            self.actions.delete.close(withheld(gate.row()));
+        }
+        match status {
+            Ok(status) => self.status = status,
+            Err(error) => self.miss(Part::Status, &error),
+        }
+        match events {
+            Some(Ok(events)) => {
+                self.events = events.iter().take(EVENTS_CAP).map(EventView::of).collect();
+            }
+            Some(Err(error)) => self.miss(Part::Events, &error),
+            None => self.denied.push(Part::Events),
+        }
+        match pods {
+            Ok(Some(pods)) => self.stand(address, pods),
+            Ok(None) => {}
+            Err(error) => self.miss(Part::Pods, &error),
+        }
+        if let Some(error) = unowned {
+            self.miss(Part::Owner, &error);
+        }
+        match managed {
+            Ok(owner) => self.managed = owner.as_ref().map(ManagedView::of),
+            Err(doubt) => self.doubt(doubt),
+        }
+        Ok(owner)
+    }
+
+    fn doubt(&mut self, doubt: Doubt) {
+        match doubt {
+            Doubt::Partial => self.denied.push(Part::Managed),
+            Doubt::Unread(error) => self.miss(Part::Managed, &error),
+        }
+        self.actions.edit.close(REASON_SOURCE);
+        self.actions.delete.close(REASON_SOURCE);
+    }
+
+    fn stand(&mut self, address: &ObjectAddress, mut pods: Vec<ServicePod>) {
+        let ready = pods.iter().filter(|pod| pod.ready).count();
+        self.facts.push(FactView::new(
+            "kube.object.fact.pods_ready",
+            format!("{ready} / {}", pods.len()),
+        ));
+        pods.sort_by_key(|pod| pod.ready);
+        self.pods = pods
+            .into_iter()
+            .take(PODS_CAP)
+            .map(|pod| PodView {
+                object: object_facts::neighbour(
+                    address,
+                    POD,
+                    address.namespace.as_ref(),
+                    &pod.name,
+                )
+                .map(|pod| pod.to_string()),
+                name: label(&pod.name),
+                ready: pod.ready,
+                node: pod.node.as_deref().map(label),
+            })
+            .collect();
+    }
+
+    fn miss(&mut self, part: Part, error: &Error) {
+        if matches!(error.cause(), Error::Forbidden { .. }) {
+            self.denied.push(part);
+            return;
+        }
+        tracing::warn!(
+            cluster = self.cluster.id,
+            part = ?part,
+            reason = probe::reason(error),
+            "a part of the page of an object was not read"
+        );
+        self.unread.push(part);
+    }
+}
+
+impl EventView {
+    fn of(event: &Event) -> Self {
+        Self {
+            r#type: if event.warning { "Warning" } else { "Normal" },
+            reason: label(&event.reason),
+            message: clean(&event.text),
+            count: event.count,
+            last_at: event.last_at,
+        }
+    }
+}
+
+async fn events(
+    client: &Client,
+    reading: &Scope,
+    object: &Object,
+    until: Instant,
+) -> Option<Result<Vec<Event>, Error>> {
+    let home = match object.namespace() {
+        Some(namespace) => namespace.clone(),
+        None => Namespace::parse(EVENTS_HOME).ok()?,
+    };
+    if !covers(reading, &home) {
+        return None;
+    }
+    let asked = client.object_events(
+        object.kind(),
+        object.namespace(),
+        object.name(),
+        object_facts::events_uid(object),
+    );
+    Some(within(until, asked).await)
+}
+
+async fn status(
+    client: &Client,
+    object: &Object,
+    pod: Option<&Pod>,
+    now: DateTime<Utc>,
+    until: Instant,
+) -> Result<Option<StatusView>, Error> {
+    let Some(pod) = pod else {
+        return Ok(None);
+    };
+    let table = within(until, client.table_of(object)).await?;
+    Ok(printed(&table).map(|(status, told)| StatusView::of(status, told, pod, object, now)))
+}
+
+async fn pods(
+    client: &Client,
+    address: &ObjectAddress,
+    object: &Object,
+    until: Instant,
+) -> Result<Option<Vec<ServicePod>>, Error> {
+    if known(address) != SERVICE {
+        return Ok(None);
+    }
+    within(until, client.service_pods(object)).await
+}
+
+async fn owner(
+    client: &Client,
+    object: &Object,
+    is_pod: bool,
+    until: Instant,
+) -> (Option<Parent>, Option<Error>) {
+    let direct = match object.owner() {
+        Ok(direct) => direct,
+        Err(error) => return (None, Some(error)),
+    };
+    if !is_pod {
+        return (direct, None);
+    }
+    match within(until, client.pod_owner(object)).await {
+        Ok(owner) => (owner, None),
+        Err(error) => (direct, Some(error)),
+    }
+}

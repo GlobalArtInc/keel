@@ -6,15 +6,19 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Quer
 use keel::sdk::system::Texts;
 
 use crate::api::{CLUSTER_PARAM, scoped_cluster};
+use crate::object_place::chosen_cluster;
 use crate::workload;
 use crate::workload_actions::{RESTART, SCALE};
 
+pub(crate) const LIST: &str = "kube.workload.list";
+pub(crate) const DEPLOYMENTS: &str = "kube.deployment.list";
+const DEPLOYMENT: &str = "Deployment";
 const READ: &str = "kube.workload.read";
 const READINESS: &str = "kube.workload.readiness";
 const NAMESPACE: &str = "namespace";
 const MAX_OPTIONS: u32 = 100;
 const STATUSES: [&str; 5] = ["ready", "progress", "failed", "stopped", "unknown"];
-const KINDS: [&str; 5] = ["Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"];
+const KINDS: [&str; 5] = [DEPLOYMENT, "StatefulSet", "DaemonSet", "Job", "CronJob"];
 const MANAGERS: [(&str, &str); 2] = [("flux", "Flux"), ("argo", "Argo CD")];
 const MANAGER_HUE: u8 = 1;
 
@@ -38,7 +42,9 @@ struct Listed {
     changed_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-struct Workloads;
+struct Workloads {
+    kind: Option<&'static str>,
+}
 
 #[async_trait]
 impl ListSource for Workloads {
@@ -54,7 +60,15 @@ impl ListSource for Workloads {
         {
             select = select.filter(workload::Column::System.eq(false));
         }
-        if let Some(cluster) = scoped_cluster(&call.params().scope) {
+        let scope = &call.params().scope;
+        let cluster = match self.kind {
+            Some(kind) => {
+                select = select.filter(workload::Column::Kind.eq(kind));
+                Some(chosen_cluster(scope)?)
+            }
+            None => scoped_cluster(scope),
+        };
+        if let Some(cluster) = cluster {
             select = select.filter(workload::Column::ClusterId.eq(cluster));
         }
         let page = fetch_page(select, call, spec).await?;
@@ -112,46 +126,69 @@ fn shortened(image: &str) -> String {
 }
 
 pub(crate) fn list() -> FunctionDef {
-    function::<ListQuery, Page<Listed>>("kube.workload.list")
+    listed(
+        LIST,
+        "kube.workload.list.title",
+        "kube.workload.empty",
+        None,
+    )
+}
+
+pub(crate) fn deployments() -> FunctionDef {
+    listed(
+        DEPLOYMENTS,
+        "kube.deployment.list.title",
+        "kube.deployment.empty",
+        Some(DEPLOYMENT),
+    )
+}
+
+fn listed(name: &'static str, title: &str, empty: &str, kind: Option<&'static str>) -> FunctionDef {
+    let mut screen = List::new(title)
+        .scope([CLUSTER_PARAM])
+        .search(["name", "namespace", "image"])
+        .column(
+            Column::new("name", ColumnType::Link)
+                .to("kube.workload.get", [("id", "$id")])
+                .sortable()
+                .primary(),
+        )
+        .column(
+            Column::new("status", ColumnType::Status)
+                .sortable()
+                .filter_options(STATUSES)
+                .map([
+                    ("ready", Tone::Success),
+                    ("progress", Tone::Warning),
+                    ("failed", Tone::Danger),
+                    ("stopped", Tone::Neutral),
+                    ("unknown", Tone::Neutral),
+                ])
+                .text_from("readiness")
+                .beside(),
+        );
+    if kind.is_none() {
+        screen = screen.column(
+            Column::new("clusterId", ColumnType::Text).filter_remote("kube.cluster.options"),
+        );
+    }
+    screen = screen.column(
+        Column::new(NAMESPACE, ColumnType::Text)
+            .sortable()
+            .filter_remote("kube.workload.namespaces"),
+    );
+    if kind.is_none() {
+        screen = screen.column(
+            Column::new("kind", ColumnType::Text)
+                .sortable()
+                .filter_options(KINDS),
+        );
+    }
+    function::<ListQuery, Page<Listed>>(name)
         .kind(Kind::List)
         .access(Level::Admin, READ)
         .unowned()
-        .ui(List::new("kube.workload.list.title")
-            .scope([CLUSTER_PARAM])
-            .search(["name", "namespace", "image"])
-            .column(
-                Column::new("name", ColumnType::Link)
-                    .to("kube.workload.get", [("id", "$id")])
-                    .sortable()
-                    .primary(),
-            )
-            .column(
-                Column::new("status", ColumnType::Status)
-                    .sortable()
-                    .filter_options(STATUSES)
-                    .map([
-                        ("ready", Tone::Success),
-                        ("progress", Tone::Warning),
-                        ("failed", Tone::Danger),
-                        ("stopped", Tone::Neutral),
-                        ("unknown", Tone::Neutral),
-                    ])
-                    .text_from("readiness")
-                    .beside(),
-            )
-            .column(
-                Column::new("clusterId", ColumnType::Text).filter_remote("kube.cluster.options"),
-            )
-            .column(
-                Column::new(NAMESPACE, ColumnType::Text)
-                    .sortable()
-                    .filter_remote("kube.workload.namespaces"),
-            )
-            .column(
-                Column::new("kind", ColumnType::Text)
-                    .sortable()
-                    .filter_options(KINDS),
-            )
+        .ui(screen
             .column(Column::new("image", ColumnType::Text))
             .column(
                 Column::new("manager", ColumnType::Tag)
@@ -180,10 +217,10 @@ pub(crate) fn list() -> FunctionDef {
                     .row_only(),
             )
             .row_actions(["restart", "scale"])
-            .empty("kube.workload.empty", None)
+            .empty(empty, None)
             .invalidate_on(["kube.workload.*", "kube.cluster.*"]))
         .default_sort("name", SortDir::Asc)
-        .source(Workloads)
+        .source(Workloads { kind })
 }
 
 pub(crate) fn namespaces() -> FunctionDef {

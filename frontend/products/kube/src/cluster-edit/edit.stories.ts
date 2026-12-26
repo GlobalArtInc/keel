@@ -120,3 +120,11 @@ export const CommandAfterNewRights: Story = story(
     (await found(root, 'button.save')).click();
   },
 );
+
+export const CommandWithoutOwnKinds: Story = story(
+  { [CLUSTER_EDIT]: okEnvelope({ ...NARROWED, customKnown: false }) },
+  async (root) => {
+    await pick(root, 'access', 'view');
+    (await found(root, 'button.save')).click();
+  },
+);

@@ -214,21 +214,99 @@
             },
             {
               "path": "kube/resources/workloads",
-              "label": "kube.workload.list.title",
+              "label": "kube.menu.workloads",
               "func": "kube.workload.list",
               "kind": "list",
               "icon": "boxes",
               "order": 50,
-              "scoped": true
+              "children": [
+                {
+                  "path": "kube/resources/workloads/all",
+                  "label": "kube.menu.all_workloads",
+                  "func": "kube.workload.list",
+                  "kind": "list",
+                  "order": 10,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/workloads/pods",
+                  "label": "kube.pod.list.title",
+                  "func": "kube.pod.list",
+                  "kind": "list",
+                  "order": 20,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/workloads/deployments",
+                  "label": "kube.deployment.list.title",
+                  "func": "kube.deployment.list",
+                  "kind": "list",
+                  "order": 30,
+                  "scoped": true
+                }
+              ]
             },
             {
-              "path": "kube/resources/releases",
-              "label": "kube.release.list.title",
+              "path": "kube/resources/config",
+              "label": "kube.menu.config",
+              "func": "kube.config_map.list",
+              "kind": "list",
+              "icon": "sliders-horizontal",
+              "order": 60,
+              "children": [
+                {
+                  "path": "kube/resources/config/config-maps",
+                  "label": "kube.config_map.list.title",
+                  "func": "kube.config_map.list",
+                  "kind": "list",
+                  "order": 10,
+                  "scoped": true
+                }
+              ]
+            },
+            {
+              "path": "kube/resources/network",
+              "label": "kube.menu.network",
+              "func": "kube.service.list",
+              "kind": "list",
+              "icon": "network",
+              "order": 70,
+              "children": [
+                {
+                  "path": "kube/resources/network/services",
+                  "label": "kube.service.list.title",
+                  "func": "kube.service.list",
+                  "kind": "list",
+                  "order": 10,
+                  "scoped": true
+                },
+                {
+                  "path": "kube/resources/network/ingresses",
+                  "label": "kube.ingress.list.title",
+                  "func": "kube.ingress.list",
+                  "kind": "list",
+                  "order": 30,
+                  "scoped": true
+                }
+              ]
+            },
+            {
+              "path": "kube/resources/helm",
+              "label": "kube.menu.helm",
               "func": "kube.release.list",
               "kind": "list",
               "icon": "package",
-              "order": 60,
-              "scoped": true
+              "order": 90,
+              "children": [
+                {
+                  "path": "kube/resources/helm/releases",
+                  "label": "kube.release.list.title",
+                  "func": "kube.release.list",
+                  "kind": "list",
+                  "order": 10,
+                  "scoped": true
+                }
+              ]
             }
           ]
         }

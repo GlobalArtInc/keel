@@ -7,10 +7,12 @@ import {
   CLUSTER_RECHECK,
   EVENT_LIST,
   NODE_LIST,
+  type AccountView,
   type ClusterLoad,
   type ClusterPage,
   type NodeView,
 } from './cluster';
+import { CLUSTER_RIGHTS } from '../rights/rights';
 
 export const PROBLEM_TEXTS = {
   kube: {
@@ -54,6 +56,7 @@ export const FUNCTIONS: Descriptor[] = [
     CLUSTER_EDIT,
     CLUSTER_RECHECK,
     CLUSTER_ACCESS,
+    CLUSTER_RIGHTS,
     NODE_LIST,
     EVENT_LIST,
     'kube.workload.get',
@@ -64,6 +67,14 @@ export function node(name: string, change: Partial<NodeView> = {}): NodeView {
   return { name, roles: ['worker'], ready: true, cpu: 0.38, memory: 0.64, pods: 10, ...change };
 }
 
+const ACCOUNT: AccountView = {
+  own: true,
+  access: 'work',
+  namespaces: ['shop', 'data'],
+  secrets: false,
+  granted: { see: true, change: true, secrets: false },
+};
+
 export const FULL: ClusterPage = {
   id: 'kc_1',
   name: 'production',
@@ -72,7 +83,7 @@ export const FULL: ClusterPage = {
   state: 'connected',
   seenAt: '2026-12-25T17:40:00Z',
   authorityUntil: '2027-08-04T10:00:00Z',
-  account: { own: true, access: 'work', namespaces: ['shop', 'data'], secrets: false },
+  account: ACCOUNT,
   nodes: {
     rows: [
       node('eu-1', { roles: ['control-plane'], cpu: 0.22, memory: 0.51, pods: 11 }),
@@ -136,15 +147,22 @@ export const SILENT: ClusterPage = {
   ...FULL,
   state: 'silent',
   silent: 'kube.cluster.error.unreachable',
+  account: { ...ACCOUNT, granted: { see: null, change: null, secrets: null } },
   nodes: null,
   pods: null,
   events: [],
-  unread: ['nodes', 'metrics', 'pods', 'events'],
+  unread: ['nodes', 'metrics', 'pods', 'events', 'rights'],
 };
 
 export const DENIED: ClusterPage = {
   ...FULL,
-  account: { own: false, access: 'view', namespaces: ['shop'], secrets: false },
+  account: {
+    own: false,
+    access: 'view',
+    namespaces: ['shop'],
+    secrets: false,
+    granted: { see: true, change: false, secrets: false },
+  },
   nodes: null,
   pods: null,
   events: [],
@@ -167,6 +185,32 @@ export const NO_METRICS: ClusterPage = {
     total: 1,
   },
   metrics: 'absent',
+};
+
+export const WAITING: ClusterPage = {
+  ...FULL,
+  account: { ...ACCOUNT, access: 'full', granted: { see: true, change: false, secrets: false } },
+};
+
+export const LEFTOVER: ClusterPage = {
+  ...FULL,
+  account: {
+    ...ACCOUNT,
+    access: 'view',
+    namespaces: null,
+    granted: { see: true, change: true, secrets: true },
+  },
+};
+
+export const REFUSED_FILE: ClusterPage = {
+  ...FULL,
+  account: { ...ACCOUNT, own: false, granted: { see: true, change: false, secrets: false } },
+};
+
+export const UNCHECKED: ClusterPage = {
+  ...FULL,
+  account: { ...ACCOUNT, granted: { see: null, change: null, secrets: null } },
+  unread: ['rights'],
 };
 
 const STEP = 900_000;

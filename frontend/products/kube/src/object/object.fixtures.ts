@@ -1,0 +1,335 @@
+import type { ConfirmPreview, Descriptor, LogLine } from '@globalart/keel/meta';
+import { CLUSTER_EDIT } from '../cluster/cluster';
+import { CLUSTER_RIGHTS } from '../rights/rights';
+import { WORKLOAD_GET } from '../workload/workload';
+import type { WorkloadYaml, WorkloadYamlChecked } from '../workload/yaml';
+import {
+  KIND_REASON,
+  OBJECT_DELETE,
+  OBJECT_GET,
+  OBJECT_YAML,
+  POD_LOG,
+  type ObjectPage,
+  type Offer,
+  type Refusal,
+} from './object';
+
+const CLUSTER = { id: '01900000-0000-7000-8000-000000000084', name: 'production' };
+
+const OPEN: Offer = { allowed: true, reason: null };
+
+function closed(reason: string): Offer {
+  return { allowed: false, reason };
+}
+
+function addressOf(kind: string, namespace: string, name: string): string {
+  return `${CLUSTER.id}/${kind}/${namespace}/${name}`;
+}
+
+function objectPage(
+  of: string,
+  kind: string,
+  name: string,
+  change: Partial<ObjectPage> = {},
+): ObjectPage {
+  const object = addressOf(of, 'shop', name);
+  return {
+    id: `${object}/uid-${name}`,
+    object,
+    cluster: CLUSTER,
+    kind,
+    name,
+    namespace: 'shop',
+    createdAt: '2026-12-22T10:00:00Z',
+    refusal: null,
+    status: null,
+    managed: null,
+    owner: null,
+    facts: [],
+    containers: [],
+    ports: [],
+    pods: [],
+    keys: [],
+    rules: [],
+    tls: [],
+    conditions: [],
+    labels: [],
+    events: [],
+    denied: [],
+    unread: [],
+    actions: { yaml: OPEN, edit: OPEN, delete: OPEN, logs: closed(KIND_REASON) },
+    ...change,
+  };
+}
+
+export const POD = objectPage('pod', 'Pod', 'checkout-6d9f7c-p7d5s', {
+  status: { key: 'crashing', tone: 'danger', text: null },
+  managed: { by: 'flux', name: 'apps', namespace: 'flux-system' },
+  owner: {
+    kind: 'Deployment',
+    name: 'checkout',
+    open: { screen: WORKLOAD_GET, params: { id: 'wl_1' } },
+  },
+  facts: [
+    {
+      key: 'kube.object.fact.node',
+      value: 'eu-3',
+      mono: false,
+      open: {
+        screen: OBJECT_GET,
+        params: { id: `${CLUSTER.id}/node//eu-3`, cluster: CLUSTER.id },
+      },
+    },
+    { key: 'kube.object.fact.pod_address', value: '10.42.1.17', mono: true, open: null },
+  ],
+  containers: [
+    {
+      name: 'migrate',
+      image: 'registry.example.com/shop/checkout:3.8.1',
+      ready: true,
+      restarts: 0,
+      status: 'ended',
+      reason: 'Completed',
+      lastEnd: null,
+      init: true,
+    },
+    {
+      name: 'checkout',
+      image: 'registry.example.com/shop/checkout:3.8.1',
+      ready: false,
+      restarts: 6,
+      status: 'waiting',
+      reason: 'CrashLoopBackOff',
+      lastEnd: { reason: 'OOMKilled', code: 137, at: '2026-12-25T17:36:00Z' },
+      init: false,
+    },
+    {
+      name: 'proxy',
+      image: 'registry.example.com/shop/proxy:1.4',
+      ready: true,
+      restarts: 0,
+      status: 'running',
+      reason: null,
+      lastEnd: null,
+      init: false,
+    },
+  ],
+  conditions: [
+    {
+      type: 'Ready',
+      status: 'False',
+      reason: 'ContainersNotReady',
+      message: 'containers with unready status: [checkout]',
+      changedAt: '2026-12-25T17:36:00Z',
+    },
+  ],
+  labels: [{ name: 'app', value: 'checkout' }],
+  events: [
+    {
+      type: 'Warning',
+      reason: 'BackOff',
+      message: 'Back-off restarting failed container',
+      count: 6,
+      lastAt: '2026-12-25T17:36:00Z',
+    },
+  ],
+  actions: { yaml: OPEN, edit: closed(KIND_REASON), delete: OPEN, logs: OPEN },
+});
+
+export const SERVICE = objectPage('service', 'Service', 'checkout', {
+  facts: [
+    { key: 'kube.object.fact.type', value: 'ClusterIP', mono: false, open: null },
+    { key: 'kube.object.fact.cluster_address', value: '10.43.12.8', mono: true, open: null },
+    { key: 'kube.object.fact.pods_ready', value: '1 / 2', mono: false, open: null },
+  ],
+  ports: [
+    { name: 'http', port: 80, target: '8080', protocol: 'TCP', node: null },
+    { name: null, port: 9090, target: 'metrics', protocol: 'TCP', node: 30090 },
+  ],
+  pods: [
+    {
+      name: 'checkout-6d9f7c-p7d5s',
+      ready: false,
+      node: 'eu-3',
+      object: addressOf('pod', 'shop', 'checkout-6d9f7c-p7d5s'),
+    },
+    { name: 'checkout-6d9f7c-4kqzt', ready: true, node: 'eu-2', object: null },
+  ],
+});
+
+export const CONFIG_MAP = objectPage('config_map', 'ConfigMap', 'checkout-settings', {
+  facts: [{ key: 'kube.object.fact.keys', value: '2', mono: false, open: null }],
+  keys: [
+    { name: 'app.yaml', bytes: 2048, binary: false },
+    { name: 'logo.png', bytes: 512, binary: true },
+  ],
+});
+
+export const INGRESS = objectPage('ingress', 'Ingress', 'shop', {
+  facts: [{ key: 'kube.object.fact.ingress_class', value: 'nginx', mono: false, open: null }],
+  rules: [
+    {
+      host: 'shop.example.com',
+      path: '/',
+      service: 'checkout',
+      port: '80',
+      open: {
+        screen: OBJECT_GET,
+        params: { id: addressOf('service', 'shop', 'checkout'), cluster: CLUSTER.id },
+      },
+    },
+    { host: null, path: '/', service: 'fallback', port: null, open: null },
+  ],
+  tls: [{ hosts: ['shop.example.com'], secret: 'shop-tls' }],
+});
+
+export const EMPTY = objectPage('backups.example.com', 'Backup', 'nightly', {
+  createdAt: null,
+  actions: {
+    yaml: OPEN,
+    edit: closed(KIND_REASON),
+    delete: closed(KIND_REASON),
+    logs: closed(KIND_REASON),
+  },
+});
+
+const LONG_NAME = `checkout-${'very-long-name-'.repeat(14)}end`;
+
+export const LONG: ObjectPage = {
+  ...POD,
+  name: LONG_NAME,
+  namespace: 'shop-production-europe-west-payments-and-checkout-team-space',
+  owner: { kind: 'Deployment', name: LONG_NAME, open: null },
+  labels: [{ name: `app.kubernetes.io/${'part-'.repeat(12)}of`, value: LONG_NAME }],
+};
+
+export const PARTIAL: ObjectPage = {
+  ...SERVICE,
+  owner: { kind: 'Application', name: 'shop', open: null },
+  pods: [],
+  denied: ['pods', 'events'],
+  unread: ['owner'],
+};
+
+export const CLOSED_YAML: ObjectPage = {
+  ...POD,
+  actions: {
+    ...POD.actions,
+    yaml: closed('kube.object.action.right'),
+    logs: closed('kube.object.action.right'),
+  },
+};
+
+function refused(reason: Refusal['reason'], title: string, text: string): ObjectPage {
+  const unread = closed('kube.object.action.unread');
+  return objectPage('config_map', 'ConfigMap', 'checkout-settings', {
+    createdAt: null,
+    refusal: { reason, title, text },
+    actions: { yaml: unread, edit: unread, delete: unread, logs: unread },
+  });
+}
+
+export const OUTDATED = refused(
+  'outdated',
+  'Keel may not look here',
+  'The account of Keel in this cluster was created before this section and lacks the right to read it. Its rights need an update',
+);
+
+export const FOREIGN = refused(
+  'foreign',
+  'Keel may not look here',
+  'The account from the kubeconfig file has no right to get configmaps in the API group "". Grant it in the cluster and open the section again',
+);
+
+export const OUTSIDE = refused(
+  'outside',
+  'Keel does not see this',
+  'Keel is connected to this cluster with chosen namespaces, and this lies outside them',
+);
+
+export const SECRETS_OFF = refused(
+  'secrets_off',
+  'Secrets are closed',
+  'Reading Secrets is not allowed for this cluster. Allow it in the settings of the cluster',
+);
+
+export const ABSENT = refused(
+  'absent',
+  'There is no such object',
+  'The cluster has no object with this address. It may have been deleted meanwhile',
+);
+
+export const SILENT = refused(
+  'silent',
+  'The object was not read',
+  'The cluster did not answer in time. Open the page again to repeat',
+);
+
+export const OPENED_OBJECT: WorkloadYaml = {
+  text: 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: checkout-settings\n  namespace: shop\n',
+  version: '41',
+};
+
+export const LOG_LINES: LogLine[] = [
+  { at: '2026-12-25T17:35:58Z', level: 'info', text: 'listening on :8080' },
+  { at: '2026-12-25T17:36:00Z', level: 'info', text: 'out of memory' },
+];
+
+export const UNTOLD: ObjectPage = {
+  ...POD,
+  status: null,
+  managed: null,
+  denied: ['status'],
+  unread: ['managed'],
+};
+
+export const POD_WITHOUT_STATUS: ObjectPage = { ...POD, status: null };
+
+export const MANAGED_CONFIG_MAP: ObjectPage = {
+  ...CONFIG_MAP,
+  managed: { by: 'argo', name: 'shop', namespace: 'argocd' },
+};
+
+export const PREVIEW: ConfirmPreview = {
+  title: 'Delete checkout-settings?',
+  text: 'This cannot be undone',
+  items: ['ConfigMap shop/checkout-settings'],
+};
+
+export const MANAGED_PREVIEW: ConfirmPreview = {
+  ...PREVIEW,
+  banner: 'Argo CD manages this object, so it stays unless you agree',
+  banner_status: 'warning',
+  option: {
+    param: 'managed',
+    label: 'Delete it even so',
+    content: {
+      text: 'This cannot be undone',
+      items: ['ConfigMap shop/checkout-settings: Argo CD may bring it back'],
+    },
+  },
+};
+
+export const CHECKED_OBJECT: WorkloadYamlChecked = {
+  unchanged: false,
+  before: 'data:\n  level: info\n',
+  after: 'data:\n  level: debug\n',
+  changes: [{ path: 'data.level', before: 'info', after: 'debug', others: [] }],
+  changesTotal: 1,
+  pods: null,
+  checkedAt: '2026-12-25T18:00:00Z',
+};
+
+export const OBJECT_FUNCTIONS: Descriptor[] = [
+  ...[OBJECT_GET, OBJECT_YAML, POD_LOG, WORKLOAD_GET, CLUSTER_EDIT, CLUSTER_RIGHTS].map(
+    (name) => ({ name }) as Descriptor,
+  ),
+  {
+    name: OBJECT_DELETE,
+    key: 'ids',
+    result: {
+      type: 'object',
+      properties: { notices: { type: 'array', 'x-ui': { notice: true } } },
+    },
+  } as unknown as Descriptor,
+];

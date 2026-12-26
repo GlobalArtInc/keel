@@ -5,15 +5,19 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel::sdk::serde_json::Map;
 use keel::sdk::system::SecretCipher;
 
-use crate::access::{self, Granted};
-use crate::{address, cluster};
+use crate::access::{self, Granted, Refused};
+use crate::address::{self, Address};
+use crate::cluster;
 
+pub use crate::kinds::{OwnColumn, SECTIONS, Section};
 pub use crate::lanes::Lanes;
+pub use crate::object_place::{AddressKind, Gate, ObjectAddress, ObjectRow, Refusal};
 pub use crate::snapshot::{Snapshot, all as snapshots};
+pub use crate::snapshots::Sheets;
 pub use keel_kube_client::{Client, Scope};
 
 pub const CLUSTER_PARAM: &str = "cluster";
-pub const RELEASES_PATH: &str = "kube/resources/releases";
+pub const RELEASES_PATH: &str = "kube/resources/helm/releases";
 
 const CONNECTED: &str = "connected";
 
@@ -59,6 +63,30 @@ impl Stored {
         });
         Ok(())
     }
+
+    pub(crate) async fn opening(&self, db: &Db, row: cluster::Model) -> Result<Opening> {
+        let attached = self
+            .attached
+            .get()
+            .ok_or_else(|| KeelError::unavailable("kube.cluster.error.credential"))?;
+        Ok(Opening {
+            panel: address::panel(attached.settings.as_ref(), db).await?,
+            cipher: Arc::clone(&attached.cipher),
+            row,
+        })
+    }
+}
+
+pub(crate) struct Opening {
+    row: cluster::Model,
+    cipher: Arc<dyn SecretCipher>,
+    panel: Option<Address>,
+}
+
+impl Opening {
+    pub(crate) async fn client(&self) -> Result<Client, Refused> {
+        access::client(&self.row, self.cipher.as_ref(), self.panel.as_ref()).await
+    }
 }
 
 #[async_trait]
@@ -87,15 +115,10 @@ impl Clusters for Stored {
     }
 
     async fn open(&self, db: &Db, id: &str) -> Result<Client> {
-        let attached = self
-            .attached
-            .get()
-            .ok_or_else(|| KeelError::unavailable("kube.cluster.error.credential"))?;
         let row = cluster::Entity::find_by_id(id)
             .one(db)
             .await?
             .ok_or_else(|| KeelError::not_found("keel.error.not_found"))?;
-        let panel = address::panel(attached.settings.as_ref(), db).await?;
-        Ok(access::client(&row, attached.cipher.as_ref(), panel.as_ref()).await?)
+        Ok(self.opening(db, row).await?.client().await?)
     }
 }

@@ -32,10 +32,10 @@ import {
   KEYS,
   LOG_BROKEN_NOTE,
   UNAUTHORIZED_REASON,
-  WORKLOAD_LOG,
   callErrorOf,
   type LogChoice,
-  type PodView,
+  type LogPod,
+  type LogSource,
 } from './workload';
 
 const HEIGHT = 440;
@@ -167,8 +167,8 @@ function boundsOf(period: KeelLogPeriod): Bounds {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class KubeLogsComponent {
-  readonly workload = input.required<string>();
-  readonly pods = input.required<readonly PodView[]>();
+  readonly source = input.required<LogSource>();
+  readonly pods = input.required<readonly LogPod[]>();
   readonly choice = input.required<LogChoice | null>();
   readonly reason = input<string | null>(null);
   readonly blocked = input(false);
@@ -214,7 +214,8 @@ export class KubeLogsComponent {
     return choice === null
       ? null
       : JSON.stringify([
-          this.workload(),
+          this.source().func,
+          this.source().id,
           choice.pod,
           choice.container,
           choice.previous,
@@ -259,31 +260,35 @@ export class KubeLogsComponent {
   }
 
   private follow(choice: LogChoice): Observable<KeelLogLine> {
+    const source = this.source();
     const { since, until } = boundsOf(this.period());
-    const params = { id: this.workload(), ...choice };
-    return followLog(since === undefined ? params : { ...params, since }, until, {
-      retried: this.retried,
-      note: (text) => this.zone.run(() => this.endedBecause.set(text)),
-      open: (asked) => this.client.stream(WORKLOAD_LOG, asked),
-      allowed: () => this.allowed(),
-      refusal: (note) =>
-        [FORBIDDEN_REASON, UNAUTHORIZED_REASON].some(
-          (reason) => note === this.i18n.t(LOG_BROKEN_NOTE, { reason: this.i18n.t(reason) }),
-        ),
-      phase: (phase) =>
-        this.zone.run(() => {
-          this.phase.set(phase);
-          if (phase === 'broken' || phase === 'waiting') {
-            this.interrupted.emit();
-          }
-        }),
-    });
+    return followLog(
+      { previous: choice.previous, until },
+      {
+        retried: this.retried,
+        note: (text) => this.zone.run(() => this.endedBecause.set(text)),
+        open: (resumed) =>
+          this.client.stream(source.func, source.params(choice, resumed ?? since ?? null)),
+        allowed: () => this.allowed(source.func),
+        refusal: (note) =>
+          [FORBIDDEN_REASON, UNAUTHORIZED_REASON].some(
+            (reason) => note === this.i18n.t(LOG_BROKEN_NOTE, { reason: this.i18n.t(reason) }),
+          ),
+        phase: (phase) =>
+          this.zone.run(() => {
+            this.phase.set(phase);
+            if (phase === 'broken' || phase === 'waiting') {
+              this.interrupted.emit();
+            }
+          }),
+      },
+    );
   }
 
-  private async allowed(): Promise<boolean> {
+  private async allowed(func: string): Promise<boolean> {
     this.refusedBecause.set(null);
     try {
-      await firstValueFrom(this.client.descriptor(WORKLOAD_LOG));
+      await firstValueFrom(this.client.descriptor(func));
     } catch (error) {
       const refusal = callErrorOf(error);
       if (REFUSING_CODES.includes(refusal.code)) {

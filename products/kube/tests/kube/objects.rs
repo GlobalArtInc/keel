@@ -1,0 +1,393 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
+
+use keel::prelude::*;
+use keel::sdk::futures::future::join_all;
+use keel::sdk::serde_json;
+use keel::sdk::system::Texts;
+use keel::types::ErrorCode;
+use keel_testkit::{Harness, Reply, Who, tokio};
+use tokio::time::sleep;
+
+use crate::fake::{Answer, Fake, Seen};
+use crate::support::{PRODUCTION, attach, data, execute, names, seeded};
+
+const CONFIG_MAPS: &str = "kube.config_map.list";
+const INGRESSES: &str = "kube.ingress.list";
+const NAMESPACES: &str = "kube.namespace.options";
+const PODS: &str = "kube.pod.list";
+const SERVICES: &str = "kube.service.list";
+const PATH: &str = "/api/v1/configmaps";
+const PLACES: [&str; 4] = ["shop", "front", "back", "kube-system"];
+
+pub(crate) fn table(columns: &[&str], rows: &[Value], next: &str) -> Answer {
+    let columns: Vec<Value> = columns.iter().map(|name| json!({ "name": name })).collect();
+    Answer::Json(
+        200,
+        json!({
+            "kind": "Table",
+            "metadata": { "continue": next },
+            "columnDefinitions": columns,
+            "rows": rows,
+        }),
+    )
+}
+
+pub(crate) fn row(namespace: &str, name: &str, cells: Value) -> Value {
+    json!({
+        "cells": cells,
+        "object": { "metadata": {
+            "name": name, "namespace": namespace, "uid": format!("u-{name}"),
+            "creationTimestamp": "2026-12-25T15:20:00Z",
+        } },
+    })
+}
+
+fn settings(number: usize) -> Value {
+    let name = format!("settings-{number:04}");
+    let mut row = row(
+        PLACES[number % 4],
+        &name,
+        json!([name, number % 7, "3d", "extra"]),
+    );
+    row["object"]["metadata"]["creationTimestamp"] = json!(format!(
+        "2026-12-{:02}T{:02}:{:02}:00Z",
+        number / 1440 + 1,
+        number / 60 % 24,
+        number % 60
+    ));
+    row
+}
+
+fn office(seen: &Seen) -> Answer {
+    let part = |numbers: std::ops::Range<usize>, next: &str| {
+        let rows: Vec<Value> = numbers.map(settings).collect();
+        table(&["Name", "Data", "Age"], &rows, next)
+    };
+    match seen.path.as_str() {
+        PATH if seen.query.contains("continue=more") => part(500..1000, ""),
+        PATH => part(0..500, "more"),
+        "/api/v1/namespaces/front/configmaps" => part(1..2, ""),
+        "/api/v1/namespaces/shop/configmaps" => part(0..1, ""),
+        "/api/v1/namespaces" => {
+            let rows = PLACES.map(|name| row("", name, json!([name, "Active", "3d"])));
+            table(&["Name", "Status", "Age"], &rows, "")
+        }
+        _ => Answer::Json(404, json!({ "message": "not found" })),
+    }
+}
+
+async fn asked(harness: &Harness, function: &str, mut params: Value) -> Reply {
+    params["scope"] = json!({ "cluster": PRODUCTION });
+    harness.call(Who::Admin, function, params).await
+}
+
+pub(crate) async fn list(harness: &Harness, function: &str, params: Value) -> Value {
+    data(&asked(harness, function, params).await).clone()
+}
+
+pub(crate) fn rows(page: &Value) -> &[Value] {
+    page["data"].as_array().expect("the rows")
+}
+
+pub(crate) fn paths(fake: &Fake) -> Vec<String> {
+    let mut paths: Vec<String> = fake.seen().into_iter().map(|seen| seen.path).collect();
+    paths.sort();
+    paths
+}
+
+pub(crate) fn words(harness: &Harness, key: &str, params: &Value) -> String {
+    harness
+        .registry()
+        .services()
+        .get::<dyn Texts>()
+        .expect("the kernel provides the texts")
+        .text("en", key, params)
+        .unwrap_or_else(|| panic!("no words for {key}"))
+}
+
+#[tokio::test]
+async fn a_thousand_rows_are_paged_searched_sorted_and_filtered_from_one_snapshot() {
+    let fake = Fake::start(office);
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+
+    let first = list(&harness, CONFIG_MAPS, json!({})).await;
+    let two = json!([{ "key": "namespace", "value": ["shop", "kube-system"] }]);
+    let filtered = list(&harness, CONFIG_MAPS, json!({ "filters": two })).await;
+    assert_eq!(paths(&fake), [PATH, PATH], "the full snapshot serves both");
+
+    assert_eq!(first["total"], json!(750));
+    assert_eq!(first["footer"], Value::Null);
+    assert_eq!(rows(&first).len(), 25);
+    let object = format!("{PRODUCTION}/config_map/shop/settings-0000");
+    assert_eq!(
+        rows(&first)[0],
+        json!({
+            "id": format!("{object}/u-settings-0000"), "object": object,
+            "name": "settings-0000", "namespace": "shop", "keys": 0,
+            "createdAt": "2026-12-01T00:00:00Z",
+        })
+    );
+    assert_eq!(filtered["total"], json!(500));
+    assert_eq!(
+        names(&rows(&filtered)[..2]),
+        ["settings-0000", "settings-0003"]
+    );
+
+    let last = list(&harness, CONFIG_MAPS, json!({ "page": 30 })).await;
+    assert_eq!(names(&rows(&last)[24..]), ["settings-0998"]);
+    let beyond = list(&harness, CONFIG_MAPS, json!({ "page": 31 })).await;
+    assert_eq!((rows(&beyond).len(), &beyond["total"]), (0, &json!(750)));
+    for (search, total) in [("SETTINGS-000", 8), ("front", 250), ("3d", 0)] {
+        let found = list(&harness, CONFIG_MAPS, json!({ "search": search })).await;
+        assert_eq!(found["total"], json!(total), "{search}");
+    }
+    for (key, expected) in [("keys", "settings-0006"), ("createdAt", "settings-0998")] {
+        let sort = json!({ "sort": { "key": key, "dir": "desc" } });
+        let sorted = list(&harness, CONFIG_MAPS, sort).await;
+        assert_eq!(names(&rows(&sorted)[..1]), [expected], "{key}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn chosen_namespaces_are_read_alone_and_never_outside_the_given_ones() {
+    let fake = Fake::start(office);
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+
+    let two = json!({ "filters": [{ "key": "namespace", "value": ["shop", "front"] }] });
+    let found = list(&harness, CONFIG_MAPS, two.clone()).await;
+    assert_eq!(names(rows(&found)), ["settings-0000", "settings-0001"]);
+    let read = ["front", "shop"].map(|name| format!("/api/v1/namespaces/{name}/configmaps"));
+    assert_eq!(paths(&fake), read);
+
+    let narrow = Fake::start(office);
+    attach(&harness, &narrow, "view", "[\"shop\"]").await;
+    let all = list(&harness, CONFIG_MAPS, json!({})).await;
+    assert_eq!(names(rows(&all)), ["settings-0000"]);
+    let both = list(&harness, CONFIG_MAPS, two).await;
+    assert_eq!(names(rows(&both)), ["settings-0000"]);
+    let offered = list(&harness, NAMESPACES, json!({})).await;
+    assert_eq!(offered["data"][0]["value"], json!("shop"));
+    assert_eq!(offered["data"].as_array().map(Vec::len), Some(1));
+    assert_eq!(paths(&narrow), read[1..]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn ten_viewers_cost_one_load_and_the_first_one_may_leave() {
+    let open = Arc::new(AtomicBool::new(false));
+    let gate = Arc::clone(&open);
+    let fake = Fake::start(move |seen| {
+        while !gate.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        office(seen)
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+
+    tokio::select! {
+        page = list(&harness, CONFIG_MAPS, json!({})) => panic!("nothing was read yet: {page}"),
+        () = async {
+            while fake.seen().is_empty() {
+                sleep(Duration::from_millis(5)).await;
+            }
+        } => {}
+    }
+    let ten = join_all((0..10).map(|_| list(&harness, CONFIG_MAPS, json!({}))));
+    let (pages, ()) = tokio::join!(ten, async {
+        sleep(Duration::from_millis(50)).await;
+        open.store(true, Ordering::Relaxed);
+    });
+
+    assert_eq!(pages.len(), 10);
+    assert!(pages.iter().all(|page| page["total"] == json!(750)));
+    assert_eq!(paths(&fake), [PATH, PATH]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_section_that_cannot_be_read_says_why() {
+    let harness = seeded().await;
+    let refused = async |function: &str, params: Value, reason: &str, facts: Value| {
+        let page = list(&harness, function, params).await;
+        let key = |part: &str| format!("kube.object.refusal.{reason}.{part}");
+        let expected = ["title", "text"].map(|part| words(&harness, &key(part), &facts));
+        assert_eq!(page["notes"], json!(expected), "{reason}");
+        assert_eq!((rows(&page).len(), &page["total"]), (0, &json!(0)));
+    };
+    let answer = |status: u16| Fake::start(move |_| Answer::Json(status, json!({})));
+
+    let denied = answer(403);
+    attach(&harness, &denied, "view", "null").await;
+    let right = json!({ "verb": "list", "resource": "ingresses", "group": "networking.k8s.io" });
+    refused(INGRESSES, json!({}), "foreign", right).await;
+    execute(&harness, "UPDATE kube_cluster SET own_account = true").await;
+    refused(INGRESSES, json!({}), "outdated", json!({})).await;
+
+    let empty = answer(404);
+    attach(&harness, &empty, "view", "null").await;
+    refused(CONFIG_MAPS, json!({}), "absent", json!({})).await;
+
+    let torn = Fake::start(|_| Answer::Torn);
+    attach(&harness, &torn, "view", "null").await;
+    let reason = words(&harness, "kube.cluster.error.unreachable", &json!({}));
+    refused(
+        CONFIG_MAPS,
+        json!({}),
+        "silent",
+        json!({ "reason": reason }),
+    )
+    .await;
+
+    let unasked = Fake::start(office);
+    attach(&harness, &unasked, "view", "[\"shop\"]").await;
+    let elsewhere = json!({ "filters": [{ "key": "namespace", "value": "bank" }] });
+    refused(CONFIG_MAPS, elsewhere, "outside", json!({})).await;
+    assert!(unasked.seen().is_empty());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn more_rows_than_a_snapshot_holds_are_not_given_out_as_all_of_them() {
+    let fake = Fake::start(|seen| match seen.path.as_str() {
+        PATH => {
+            let rows: Vec<Value> = (0..20_001).map(|_| settings(0)).collect();
+            table(&["Name", "Data"], &rows, "")
+        }
+        _ => office(seen),
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+
+    let said = words(&harness, "kube.object.cut", &json!({ "limit": 20_000 }));
+    let page = list(&harness, CONFIG_MAPS, json!({})).await;
+    assert_eq!(
+        (&page["total"], &page["footer"]),
+        (&json!(20_000), &json!(said))
+    );
+    let nothing = list(&harness, CONFIG_MAPS, json!({ "search": "absent" })).await;
+    assert_eq!(
+        (&nothing["total"], &nothing["notes"]),
+        (&json!(0), &json!([said]))
+    );
+    let shop = json!({ "filters": [{ "key": "namespace", "value": "shop" }] });
+    let whole = list(&harness, CONFIG_MAPS, shop).await;
+    assert_eq!(
+        (&whole["total"], &whole["footer"]),
+        (&json!(1), &Value::Null)
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn ingresses_show_their_own_columns_and_a_hostile_row_leads_nowhere() {
+    let fake = Fake::start(|_| {
+        let rows = [
+            row(
+                "shop",
+                "web",
+                json!(["web", "nginx", "shop.example.com", "203.0.113.7", "80, 443"]),
+            ),
+            row("shop", "bare", json!(["bare", "<none>", "*", ""])),
+            row(
+                "shop",
+                "a/../b\u{202e}",
+                json!([{ "a": 1 }, ["x"], "\u{202e}y\n"]),
+            ),
+        ];
+        table(&["Name", "Class", "Hosts", "Address", "Ports"], &rows, "")
+    });
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+
+    let page = list(&harness, INGRESSES, json!({})).await;
+    let own = ["name", "class", "hosts", "address", "ports"];
+    let shown: Vec<Value> = rows(&page)
+        .iter()
+        .map(|row| own.iter().map(|key| row[*key].clone()).collect())
+        .collect();
+    assert_eq!(
+        json!(shown),
+        json!([
+            ["a/../b", null, "y", null, null],
+            ["bare", null, "*", null, null],
+            ["web", "nginx", "shop.example.com", "203.0.113.7", "80, 443"],
+        ])
+    );
+    assert_eq!(rows(&page)[0]["object"], Value::Null);
+    assert_eq!(
+        rows(&page)[2]["object"],
+        json!(format!("{PRODUCTION}/ingress/shop/web"))
+    );
+    let found = list(&harness, INGRESSES, json!({ "search": "shop.example" })).await;
+    assert_eq!(names(rows(&found)), ["web"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_namespaces_of_one_cluster_are_offered_for_the_filter() {
+    let fake = Fake::start(office);
+    let harness = seeded().await;
+    attach(&harness, &fake, "work", "[\"shop\"]").await;
+    let values = |choices: &Value| -> Vec<String> {
+        rows(choices)
+            .iter()
+            .map(|choice| serde_json::from_value(choice["value"].clone()).expect("a value"))
+            .collect()
+    };
+
+    let named = list(
+        &harness,
+        NAMESPACES,
+        json!({ "values": ["shop", "Not one"] }),
+    )
+    .await;
+    assert_eq!(values(&named), ["shop"]);
+    assert!(fake.seen().is_empty());
+    let first = list(&harness, NAMESPACES, json!({ "limit": 2 })).await;
+    assert_eq!(values(&first), ["back", "front"]);
+    assert_eq!(first["more"], json!(true));
+    let next = json!({ "limit": 2, "cursor": "front" });
+    let next = list(&harness, NAMESPACES, next).await;
+    assert_eq!(values(&next), ["kube-system", "shop"]);
+    assert_eq!(next["more"], json!(false));
+    let found = list(&harness, NAMESPACES, json!({ "search": "SYS" })).await;
+    assert_eq!(values(&found), ["kube-system"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_list_needs_an_admin_and_a_cluster_and_closes_with_the_clusters() {
+    let fake = Fake::start(office);
+    let harness = seeded().await;
+    attach(&harness, &fake, "view", "null").await;
+    let code = |reply: &Reply| reply.error().map(|error| error.code);
+
+    for function in [CONFIG_MAPS, INGRESSES, PODS, SERVICES, NAMESPACES] {
+        let bare = harness.call(Who::Admin, function, json!({})).await;
+        assert_eq!(code(&bare), Some(ErrorCode::Validation), "{function}");
+        for unknown in [json!("00000000000000000000000009"), json!("../1"), json!(7)] {
+            let params = json!({ "scope": { "cluster": unknown } });
+            let empty = harness.call(Who::Admin, function, params).await;
+            assert_eq!(data(&empty)["data"], json!([]), "{function} {unknown}");
+            assert_eq!(data(&empty)["notes"], Value::Null, "{function} {unknown}");
+        }
+        let params = json!({ "scope": { "cluster": PRODUCTION } });
+        let reseller = harness.call(Who::Reseller, function, params).await;
+        assert!(reseller.error().is_some(), "{function}");
+    }
+    let off = json!({ "ids": ["kube.cluster"] });
+    data(&harness.call(Who::Admin, "keel.component.off", off).await);
+    for function in [CONFIG_MAPS, INGRESSES, PODS, SERVICES, NAMESPACES] {
+        let closed = asked(&harness, function, json!({})).await;
+        let key = closed.error().map(|error| error.key.as_str());
+        assert_eq!(key, Some("keel.error.component_off"), "{function}");
+    }
+    assert!(fake.seen().is_empty());
+    harness.finish().await;
+}

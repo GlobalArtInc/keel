@@ -1,0 +1,155 @@
+{
+  "keel": 1,
+  "name": "kube.object.delete.preview",
+  "module": "kube",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "kube.object.delete"
+  },
+  "key": "ids",
+  "params": {
+    "title": "KubeObjectDeletePreview",
+    "type": "object",
+    "properties": {
+      "ids": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "maxItems": 50
+      }
+    },
+    "required": [
+      "ids"
+    ]
+  },
+  "result": {
+    "title": "ConfirmPreview",
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "banner": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "banner_status": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/NoteTone"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "text": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "option": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ConfirmOption"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "items"
+    ],
+    "$defs": {
+      "NoteTone": {
+        "type": "string",
+        "enum": [
+          "info",
+          "warning"
+        ]
+      },
+      "ConfirmOption": {
+        "type": "object",
+        "properties": {
+          "param": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "hint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "always": {
+            "type": "boolean"
+          },
+          "content": {
+            "$ref": "#/$defs/ConfirmContent"
+          }
+        },
+        "required": [
+          "param",
+          "label",
+          "content"
+        ]
+      },
+      "ConfirmContent": {
+        "type": "object",
+        "properties": {
+          "banner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "banner_status": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoteTone"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      }
+    }
+  }
+}

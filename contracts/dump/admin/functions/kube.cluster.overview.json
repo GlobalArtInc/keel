@@ -171,12 +171,16 @@
           },
           "secrets": {
             "type": "boolean"
+          },
+          "granted": {
+            "$ref": "#/$defs/ClusterOverviewGranted"
           }
         },
         "required": [
           "own",
           "access",
-          "secrets"
+          "secrets",
+          "granted"
         ]
       },
       "ClusterRights": {
@@ -186,6 +190,29 @@
           "work",
           "full"
         ]
+      },
+      "ClusterOverviewGranted": {
+        "type": "object",
+        "properties": {
+          "see": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "change": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "secrets": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
       },
       "ClusterOverviewNodes": {
         "type": "object",
@@ -438,7 +465,8 @@
           "nodes",
           "metrics",
           "pods",
-          "events"
+          "events",
+          "rights"
         ]
       }
     }

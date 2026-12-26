@@ -1,14 +1,17 @@
+use std::collections::BTreeSet;
 use std::env;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use futures::StreamExt;
+use keel_kube_client::account::{self, CustomKind};
+use keel_kube_client::catalog::{Change, Entry, KINDS};
 use keel_kube_client::ownership::{self, Tool};
 use keel_kube_client::status::{self, Status};
 use keel_kube_client::yaml;
 use keel_kube_client::{
-    Access, Authority, Client, Credential, Error, FIELD_MANAGER, Kind, LogQuery, Name, Namespace,
-    Object, Scope, SecretText, Server, Subject, owners,
+    Access, Authority, Client, Credential, Discovery, Error, FIELD_MANAGER, Kind, LogQuery, Name,
+    Namespace, Object, Scope, SecretText, Server, Subject, owners,
 };
 use serde_json::{Value, json};
 use tokio::time::sleep;
@@ -16,6 +19,22 @@ use tokio::time::sleep;
 const WORKLOAD: &str = "storefront";
 const FLUX: &str = "kustomize-controller";
 const NOTE: &str = "example.com/note";
+const SEE: [&str; 3] = ["get", "list", "watch"];
+const CHANGE: [&str; 4] = ["create", "delete", "patch", "update"];
+const WRITE: [&str; 3] = ["create", "patch", "update"];
+const ABSENT: [&str; 4] = [
+    "gateway.networking.k8s.io",
+    "helm.toolkit.fluxcd.io",
+    "kustomize.toolkit.fluxcd.io",
+    "source.toolkit.fluxcd.io",
+];
+const NEVER: [(&str, &str, &str); 5] = [
+    ("create", "pods", "exec"),
+    ("create", "pods", "attach"),
+    ("create", "pods", "portforward"),
+    ("get", "nodes", "proxy"),
+    ("create", "serviceaccounts", "token"),
+];
 
 fn client() -> Client {
     let read = |key: &str| env::var(key).unwrap_or_else(|_| panic!("{key} is not set"));
@@ -62,6 +81,73 @@ async fn withdrawn(client: &Client, access: Access) {
     panic!("the cluster never took back {access:?}");
 }
 
+async fn answers(
+    client: &Client,
+    expected: bool,
+    verbs: &[&str],
+    place: Option<&Namespace>,
+    kinds: impl Fn(&Entry) -> bool,
+) {
+    let asked: Vec<Access> = KINDS
+        .iter()
+        .filter(|entry| kinds(entry))
+        .flat_map(|entry| verbs.iter().map(move |verb| (*verb, entry)))
+        .map(|(verb, entry)| {
+            let access = Access::new(verb, entry.group, entry.plural);
+            match place {
+                Some(namespace) => access.within(namespace),
+                None => access,
+            }
+        })
+        .collect();
+    let found = client.can_i(&asked).await.unwrap();
+    let other: Vec<_> = asked
+        .iter()
+        .zip(found)
+        .filter(|(_, allowed)| *allowed != expected)
+        .collect();
+    assert!(!asked.is_empty() && other.is_empty(), "{other:?}");
+}
+
+async fn never(client: &Client) {
+    let asked = NEVER.map(|(verb, resource, part)| {
+        Access::new(verb, "", resource)
+            .subresource(part)
+            .within(&namespace("shop"))
+    });
+    assert_eq!(client.can_i(&asked).await, Ok(vec![false; NEVER.len()]));
+}
+
+async fn known(client: &Client) {
+    let Discovery::Known(found) = client.discovery().await.unwrap() else {
+        panic!("the cluster did not list its kinds");
+    };
+    assert_eq!(found.silent, Vec::<String>::new());
+    let served = |group: &str, plural: &str| {
+        found
+            .resources
+            .iter()
+            .find(|served| served.group == group && served.plural == plural)
+    };
+    let mut absent = BTreeSet::new();
+    for entry in KINDS.iter().filter(|entry| !entry.group.is_empty()) {
+        let Some(served) = served(entry.group, entry.plural) else {
+            absent.insert(entry.group);
+            continue;
+        };
+        assert_eq!(served.kind, entry.kind);
+        assert_eq!(served.namespaced, entry.namespaced, "{served:?}");
+        let newest = entry.versions[0];
+        assert!(served.versions.iter().any(|version| version == newest));
+    }
+    assert_eq!(absent, BTreeSet::from(ABSENT));
+    let backup = served("example.com", "backups").unwrap();
+    assert_eq!((backup.kind.as_str(), backup.namespaced), ("Backup", true));
+    assert_eq!(backup.versions, ["v1"]);
+    let custom = CustomKind::new("example.com", "backups").unwrap();
+    assert_eq!(account::custom(&found).kinds, [custom]);
+}
+
 async fn settled(client: &Client) {
     for _ in 0..120 {
         let found = client
@@ -84,6 +170,13 @@ async fn view() {
     withdrawn(&client, Access::new("list", "", "secrets")).await;
     withdrawn(&client, Access::new("patch", "apps", "deployments")).await;
     granted(&client, Access::new("list", "apps", "deployments")).await;
+    granted(&client, Access::new("list", "", "configmaps")).await;
+    let secret = |entry: &Entry| entry.kind == "Secret";
+    answers(&client, true, &SEE, None, |entry| !secret(entry)).await;
+    answers(&client, false, &SEE, None, secret).await;
+    answers(&client, false, &CHANGE, None, |_| true).await;
+    never(&client).await;
+    known(&client).await;
     assert!(client.version().await.unwrap().text.starts_with("1."));
     let certificate = client.certificate().await.unwrap();
     assert_eq!(certificate.name, "kube-apiserver");
@@ -230,6 +323,16 @@ async fn work() {
         Access::new("patch", "apps", "deployments").within(&shop),
     )
     .await;
+    granted(&client, Access::new("list", "", "configmaps")).await;
+    let secret = |entry: &Entry| entry.kind == "Secret";
+    let work = |entry: &Entry| entry.change == Change::Work;
+    answers(&client, true, &SEE, None, |entry| !secret(entry)).await;
+    answers(&client, false, &SEE, Some(&shop), secret).await;
+    answers(&client, true, &CHANGE, Some(&shop), work).await;
+    answers(&client, false, &WRITE, Some(&shop), |entry| !work(entry)).await;
+    answers(&client, false, &CHANGE, Some(&data), |_| true).await;
+    answers(&client, false, &CHANGE, None, |_| true).await;
+    never(&client).await;
     assert!(is_forbidden(&client.secrets(&shop).await));
     assert!(is_forbidden(
         &client.secret(&shop, &Name::parse("db").unwrap()).await

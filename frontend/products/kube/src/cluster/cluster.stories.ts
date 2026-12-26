@@ -19,11 +19,15 @@ import {
   FULL,
   FUNCTIONS,
   HEALTHY,
+  LEFTOVER,
   LOAD,
   NO_METRICS,
   PROBLEM_TEXTS,
+  REFUSED_FILE,
   SILENT,
+  UNCHECKED,
   UNREAD,
+  WAITING,
 } from './cluster.fixtures';
 
 const meta: Meta<KubeClusterComponent> = {
@@ -89,3 +93,11 @@ export const Unread: Story = shown(UNREAD);
 export const NoMetrics: Story = shown(NO_METRICS);
 
 export const NoMeasurements: Story = shown(FULL, EMPTY_LOAD);
+
+export const RightsWaiting: Story = shown(WAITING);
+
+export const RightsLeftOver: Story = shown(LEFTOVER);
+
+export const KubeconfigWithoutRight: Story = shown(REFUSED_FILE);
+
+export const RightsUnchecked: Story = shown(UNCHECKED);

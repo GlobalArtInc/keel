@@ -7,12 +7,11 @@ import type { CallError, Envelope } from '@globalart/keel/meta';
 import { injectKeelViewContext } from '@globalart/keel/renderer';
 import { PhxConfirmService, PhxToastService } from '@globalart/phoenix-ui';
 import { Subject, firstValueFrom } from 'rxjs';
-import { KEYS, LOST_ERROR, MANAGED_ERROR, callErrorOf, type WorkloadDone } from './workload';
+import { KEYS, LOST_ERROR, callErrorOf, type WorkloadDone } from './workload';
 import {
-  WORKLOAD_YAML,
-  WORKLOAD_YAML_APPLY,
-  WORKLOAD_YAML_CHECK,
   YAML_KEYS,
+  YAML_TARGET,
+  workloadYaml,
   type WorkloadYaml,
   type WorkloadYamlChecked,
   type YamlProblem,
@@ -25,7 +24,9 @@ export class KubeYamlStore {
   private readonly confirms = inject(PhxConfirmService);
   private readonly toasts = inject(PhxToastService);
   private readonly clipboard = inject(Clipboard);
-  private readonly id = String(injectKeelViewContext().params['id'] ?? '');
+  private readonly target =
+    inject(YAML_TARGET, { optional: true }) ??
+    workloadYaml(String(injectKeelViewContext().params['id'] ?? ''));
 
   private turn = 0;
   private reads = 0;
@@ -43,6 +44,7 @@ export class KubeYamlStore {
   readonly found = signal<string | null>(null);
   readonly anyway = signal(false);
   readonly sent = new Subject<void>();
+  readonly changedError = this.target.errors.changed;
 
   readonly dirty = computed(() => {
     const opened = this.opened();
@@ -61,6 +63,12 @@ export class KubeYamlStore {
     }
   }
 
+  reread(): void {
+    if (this.opened() !== null && !this.dirty() && !this.applying()) {
+      void this.load();
+    }
+  }
+
   async load(): Promise<void> {
     if (this.reading()) {
       return;
@@ -68,7 +76,7 @@ export class KubeYamlStore {
     this.reading.set(true);
     this.failure.set(null);
     const { turn, reads } = this;
-    const answer = await this.ask<WorkloadYaml>(WORKLOAD_YAML, { id: this.id });
+    const answer = await this.ask<WorkloadYaml>(this.target.get, this.target.read);
     if (this.gone || reads !== this.reads) {
       return;
     }
@@ -95,8 +103,8 @@ export class KubeYamlStore {
     this.anyway.set(false);
     this.problem.set(null);
     const turn = this.turn;
-    const answer = await this.ask<WorkloadYamlChecked>(WORKLOAD_YAML_CHECK, {
-      id: this.id,
+    const answer = await this.ask<WorkloadYamlChecked>(this.target.check, {
+      ...this.target.write,
       version: opened.version,
       text: this.text(),
     });
@@ -128,8 +136,8 @@ export class KubeYamlStore {
     this.applying.set(true);
     this.problem.set(null);
     const answer = await firstValueFrom(
-      this.client.call<WorkloadDone>(WORKLOAD_YAML_APPLY, {
-        id: this.id,
+      this.client.call<WorkloadDone>(this.target.apply, {
+        ...this.target.write,
         version: opened.version,
         text: this.text(),
         managed,
@@ -147,7 +155,7 @@ export class KubeYamlStore {
       this.forget();
       void this.load();
     } else {
-      if (answer.error.key === MANAGED_ERROR) {
+      if (answer.error.key === this.target.errors.managed) {
         this.found.set(String(answer.error.params?.['manager'] ?? ''));
         this.anyway.set(false);
       } else {

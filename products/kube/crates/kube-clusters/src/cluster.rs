@@ -37,3 +37,32 @@ pub struct Model {
 pub enum Relation {}
 
 impl ActiveModelBehavior for ActiveModel {}
+
+#[cfg(test)]
+pub(crate) fn sample(access: &str) -> Model {
+    let now = DateTimeUtc::UNIX_EPOCH;
+    Model {
+        id: "00000000000000000000000001".to_owned(),
+        name: "office".to_owned(),
+        server: "https://10.0.0.7:6443".to_owned(),
+        authority: String::new(),
+        credential_sealed: None,
+        own_account: false,
+        access: access.to_owned(),
+        namespaces: None,
+        secrets: false,
+        state: "connected".to_owned(),
+        error: None,
+        version: None,
+        nodes: None,
+        nodes_ready: None,
+        cpu_total: None,
+        cpu_used: None,
+        memory_total: None,
+        memory_used: None,
+        problems: 0,
+        seen_at: None,
+        created_at: now,
+        updated_at: now,
+    }
+}

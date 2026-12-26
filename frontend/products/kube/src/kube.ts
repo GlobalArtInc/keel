@@ -6,6 +6,10 @@ import { KubeClusterConnectComponent } from './cluster-connect/connect.component
 import { CLUSTER_CREATE } from './cluster-connect/connect';
 import { EDIT_TITLE } from './cluster-edit/edit';
 import { KubeClusterEditComponent } from './cluster-edit/edit.component';
+import { OBJECT_GET, OBJECT_KEYS } from './object/object';
+import { KubeObjectComponent } from './object/object.component';
+import { CLUSTER_RIGHTS, RIGHTS_KEYS } from './rights/rights';
+import { KubeRightsComponent } from './rights/rights.component';
 import { KEYS, WORKLOAD_GET } from './workload/workload';
 import { KubeWorkloadComponent } from './workload/workload.component';
 
@@ -20,6 +24,8 @@ export const KUBE_VIEWS: readonly KeelView[] = [
   { func: CLUSTER_EDIT, component: KubeClusterEditComponent, title: EDIT_TITLE },
   { func: CLUSTER_OVERVIEW, component: KubeClusterComponent, title: CLUSTER_KEYS.title },
   { func: WORKLOAD_GET, component: KubeWorkloadComponent, title: KEYS.title },
+  { func: OBJECT_GET, component: KubeObjectComponent, title: OBJECT_KEYS.title },
+  { func: CLUSTER_RIGHTS, component: KubeRightsComponent, title: RIGHTS_KEYS.title },
 ];
 
 export function provideKeelKube(): EnvironmentProviders {

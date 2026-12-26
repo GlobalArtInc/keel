@@ -17,26 +17,21 @@ use serde_json::{Value, json};
 use tokio::time::{Instant, timeout, timeout_at};
 use zeroize::Zeroizing;
 
-use crate::address::{Namespace, Path, Pinned, Resource, Scope, Server};
+use crate::address::{Namespace, ObjectName, Path, Pinned, Resource, Scope, Server};
 use crate::credential::{Bearer, Credential};
 use crate::error::{Error, clip, refused};
 use crate::model::Page;
+use crate::pages::{GONE, HEAVY_PAGE, MARK_CAP, METADATA, METADATA_KIND, PAGE};
 use crate::tls::{self, Authority, Certificate, Names};
 
 pub(crate) const JSON: &str = "application/json";
 pub(crate) const MERGE_PATCH: &str = "application/merge-patch+json";
 pub(crate) const STRATEGIC_PATCH: &str = "application/strategic-merge-patch+json";
 pub const FIELD_MANAGER: &str = "keel";
-const METADATA: &str = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1";
-const METADATA_KIND: &str = "PartialObjectMetadataList";
 const AGENT: &str = "keel-kube-client";
 const REVIEWS: Resource = Resource::new("authorization.k8s.io", "v1", "selfsubjectaccessreviews");
 const REVIEWS_AT_ONCE: usize = 8;
-const PAGE: usize = 500;
-const HEAVY_PAGE: usize = 50;
-const CONTINUE_CAP: usize = 16 << 10;
 const ERROR_BODY_CAP: usize = 256 << 10;
-const GONE: u16 = 410;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Limits {
@@ -93,6 +88,7 @@ pub struct Access {
     pub resource: String,
     pub subresource: Option<String>,
     pub namespace: Option<Namespace>,
+    pub name: Option<ObjectName>,
 }
 
 impl Access {
@@ -103,6 +99,7 @@ impl Access {
             resource: resource.to_owned(),
             subresource: None,
             namespace: None,
+            name: None,
         }
     }
 
@@ -113,6 +110,11 @@ impl Access {
 
     pub fn within(mut self, namespace: &Namespace) -> Self {
         self.namespace = Some(namespace.clone());
+        self
+    }
+
+    pub fn named(mut self, name: &ObjectName) -> Self {
+        self.name = Some(name.clone());
         self
     }
 }
@@ -255,6 +257,9 @@ fn review(access: &Access) -> Value {
     }
     if let Some(namespace) = &access.namespace {
         attributes["namespace"] = json!(namespace.as_str());
+    }
+    if let Some(name) = &access.name {
+        attributes["name"] = json!(name.as_str());
     }
     json!({
         "apiVersion": "authorization.k8s.io/v1",
@@ -528,7 +533,7 @@ impl Wire {
                 .filter(|next| !next.is_empty());
             match &next {
                 None => return Ok(found),
-                Some(next) if next.len() > CONTINUE_CAP => {
+                Some(next) if next.len() > MARK_CAP => {
                     return Err(Error::broken("the mark of the next page is too long"));
                 }
                 Some(_) => {}

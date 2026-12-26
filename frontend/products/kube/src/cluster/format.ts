@@ -16,10 +16,12 @@ export interface StatusText {
   tone: Tone;
 }
 
+export type AccessState = 'yes' | 'waiting' | 'refused' | 'unchecked' | 'extra' | 'no';
+
 export interface AccessRow {
   id: string;
   label: string;
-  allowed: boolean;
+  state: AccessState;
 }
 
 export interface FactRow {
@@ -96,30 +98,53 @@ export function statusOf(page: ClusterPage, t: Translate): StatusText {
   };
 }
 
+export function accessState(
+  chosen: boolean,
+  granted: boolean | null | undefined,
+  own: boolean,
+): AccessState {
+  if (!chosen) {
+    return granted === true ? 'extra' : 'no';
+  }
+  if (granted === true) {
+    return 'yes';
+  }
+  if (granted === false) {
+    return own ? 'waiting' : 'refused';
+  }
+  return 'unchecked';
+}
+
 export function accessRows(account: AccountView, locale: string, t: Translate): AccessRow[] {
   const names = account.namespaces ?? [];
   const named = names.length > 0;
   const namespaces = new Intl.ListFormat(locale, { type: 'conjunction' }).format(names);
-  const row = (id: string, key: string, allowed: boolean): AccessRow => ({
+  const row = (id: string, key: string, chosen: boolean, granted?: boolean | null): AccessRow => ({
     id,
     label: t(key, { namespaces }),
-    allowed,
+    state: accessState(chosen, granted, account.own),
   });
+  const granted = account.granted;
   const see =
     account.access === 'view' && named
-      ? [row('see', KEYS.seeIn, true), row('seeElsewhere', KEYS.seeElsewhere, false)]
-      : [row('see', KEYS.see, true)];
-  const granted = account.access === 'full' ? [KEYS.all, KEYS.allIn] : [KEYS.change, KEYS.changeIn];
+      ? [row('see', KEYS.seeIn, true, granted?.see), row('seeElsewhere', KEYS.seeElsewhere, false)]
+      : [row('see', KEYS.see, true, granted?.see)];
+  const wide = account.access === 'full' ? [KEYS.all, KEYS.allIn] : [KEYS.change, KEYS.changeIn];
   const change =
     account.access === 'view'
-      ? [row('change', KEYS.change, false)]
+      ? [row('change', KEYS.change, false, granted?.change)]
       : named
-        ? [row('change', granted[1], true), row('changeElsewhere', KEYS.changeElsewhere, false)]
-        : [row('change', granted[0], true)];
+        ? [
+            row('change', wide[1], true, granted?.change),
+            row('changeElsewhere', KEYS.changeElsewhere, false),
+          ]
+        : [row('change', wide[0], true, granted?.change)];
+  const covered = account.access === 'full' && !account.secrets;
   const secrets = row(
     'secrets',
     account.secrets && named ? KEYS.secretsIn : KEYS.secrets,
     account.secrets,
+    covered ? null : granted?.secrets,
   );
   return [...see, ...change, secrets];
 }

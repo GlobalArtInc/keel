@@ -36,11 +36,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(releases::list())
         .function(releases::namespaces())
         .permission("kube.release.read", &[])
-        .menu(
-            MenuNode::new(RELEASES_PATH, "kube.release.list")
-                .icon("package")
-                .order(60),
-        )
+        .menu(MenuNode::new(RELEASES_PATH, "kube.release.list").order(10))
         .contribute(component::definition())
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"));

@@ -1,9 +1,11 @@
 use keel::prelude::*;
 use keel_testkit::{Who, tokio};
 
-use crate::support::{CREDENTIAL, PRODUCTION, data, names, rows, seeded};
+use crate::object_yaml::key;
+use crate::support::{CREDENTIAL, PRODUCTION, data, execute, names, rows, seeded};
 
 const EXPORT: &str = "/api/v1/x/keel/export";
+const DEPLOYMENTS: &str = "kube.deployment.list";
 
 #[tokio::test]
 async fn the_lists_answer_the_stored_rows_in_the_words_of_the_screens() {
@@ -61,6 +63,50 @@ async fn the_name_of_a_workload_opens_its_page() {
         name["to"],
         json!({ "screen": "kube.workload.get", "params": { "id": "$id" } })
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn deployments_are_the_workloads_of_one_kind_in_one_cluster() {
+    let harness = seeded().await;
+    execute(
+        &harness,
+        &format!(
+            "INSERT INTO kube_workload (id, cluster_id, namespace, kind, name, uid, ready, wanted, status,
+                                        image, system, seen_at)
+             VALUES ('00000000000000000000000014', '{PRODUCTION}', 'shop', 'StatefulSet', 'db', 'u4', 1, 1,
+                     'ready', 'postgres:18', false, now())"
+        ),
+    )
+    .await;
+    let http = harness.http().await;
+
+    let chosen = json!({ "scope": { "cluster": PRODUCTION } });
+    let workloads = rows(&harness, "kube.workload.list", chosen.clone()).await;
+    assert_eq!(names(&workloads), ["checkout", "db"]);
+    let deployments = rows(&harness, DEPLOYMENTS, chosen).await;
+    assert_eq!(deployments, workloads[..1]);
+    let bare = harness.call(Who::Admin, DEPLOYMENTS, json!({})).await;
+    assert_eq!(key(&bare), "kube.object.error.cluster");
+
+    let ui = |name: &str| format!("/api/v1/functions/{name}");
+    let own = http.get(Who::Admin, &ui(DEPLOYMENTS)).await.json()["ui"].clone();
+    let all = http.get(Who::Admin, &ui("kube.workload.list")).await.json()["ui"].clone();
+    let columns = |ui: &Value| ui["columns"].as_array().expect("the columns").clone();
+    let mut expected = columns(&all);
+    expected.retain(|column| {
+        !["kind", "clusterId"]
+            .map(Value::from)
+            .contains(&column["key"])
+    });
+    assert_eq!(columns(&own), expected);
+    assert_eq!(
+        own["columns"][0]["to"]["screen"],
+        json!("kube.workload.get")
+    );
+    assert_eq!(own["actions"], all["actions"]);
+    assert_eq!(own["row_actions"], json!(["restart", "scale"]));
+    http.stop().await.expect("the server stops");
     harness.finish().await;
 }
 
@@ -189,8 +235,10 @@ async fn a_reseller_and_a_user_are_refused_every_function() {
             "kube.cluster.edit",
             "kube.cluster.edit.check",
             "kube.cluster.recheck",
+            "kube.cluster.rights",
             "kube.cluster.delete",
             "kube.workload.list",
+            "kube.deployment.list",
             "kube.workload.namespaces",
             "kube.workload.get",
             "kube.workload.restart",

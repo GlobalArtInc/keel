@@ -19,6 +19,7 @@ use keel_kube_client::{
 use crate::access::{Granted, Rights};
 use crate::api::Clusters;
 use crate::load::share;
+use crate::probe::{Held, Judged};
 use crate::workload_page::{LIMIT, clean, covers, label, opened, within};
 use crate::{cluster, probe, workload};
 
@@ -88,6 +89,7 @@ enum Part {
     Metrics,
     Pods,
     Events,
+    Rights,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
@@ -110,6 +112,16 @@ struct AccountView {
     access: Rights,
     namespaces: Option<Vec<String>>,
     secrets: bool,
+    granted: GrantedView,
+}
+
+#[derive(Default, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "ClusterOverviewGranted")]
+struct GrantedView {
+    see: Option<bool>,
+    change: Option<bool>,
+    secrets: Option<bool>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -223,8 +235,8 @@ pub(crate) fn overview() -> FunctionDef {
             let until = Instant::now() + LIMIT;
             let clusters = call.require::<dyn Clusters>()?;
             match reached(clusters.as_ref(), call.db(), &row, until).await? {
-                Ok((client, reading)) => {
-                    shown.look(&client, &reading, &unwell, until, now).await;
+                Ok((client, granted)) => {
+                    shown.look(&client, &granted, &unwell, until, now).await;
                 }
                 Err(key) => {
                     shown.silent = Some(key);
@@ -242,9 +254,9 @@ async fn reached(
     db: &Db,
     row: &cluster::Model,
     until: Instant,
-) -> Result<Result<(Client, Scope), String>> {
-    let reading = match Granted::stored(row) {
-        Ok(granted) => granted.reading(),
+) -> Result<Result<(Client, Granted), String>> {
+    let granted = match Granted::stored(row) {
+        Ok(granted) => granted,
         Err(refused) => return Ok(Err(refused.key().to_owned())),
     };
     let client = match opened(clusters, db, &row.id, until).await? {
@@ -252,7 +264,7 @@ async fn reached(
         Err(key) => return Ok(Err(key)),
     };
     Ok(match within(until, client.version()).await {
-        Ok(_) => Ok((client, reading)),
+        Ok(_) => Ok((client, granted)),
         Err(error) => Err(probe::reason(&error)),
     })
 }
@@ -348,30 +360,38 @@ impl Shown {
             metrics: Metrics::Ok,
             silent: None,
             denied: Vec::new(),
-            unread: vec![Part::Nodes, Part::Metrics, Part::Pods, Part::Events],
+            unread: vec![
+                Part::Nodes,
+                Part::Metrics,
+                Part::Pods,
+                Part::Events,
+                Part::Rights,
+            ],
         }
     }
 
     async fn look(
         &mut self,
         client: &Client,
-        reading: &Scope,
+        granted: &Granted,
         unwell: &[workload::Model],
         until: Instant,
         now: DateTime<Utc>,
     ) {
+        let reading = &granted.reading();
         let pods = async {
             match reading {
                 Scope::All => Some(within(until, client.running_pods()).await),
                 Scope::Named(_) => None,
             }
         };
-        let (nodes, usage, pods, events, causes) = tokio::join!(
+        let (nodes, usage, pods, events, causes, held) = tokio::join!(
             within(until, client.nodes()),
             within(until, client.node_usage()),
             pods,
             recent(client, reading, until),
             causes(client, reading, unwell, until, now),
+            probe::held(client, granted, until),
         );
         self.unread.clear();
         let nodes = self.known(Part::Nodes, nodes);
@@ -390,6 +410,7 @@ impl Shown {
             }
         };
         self.hear(events);
+        self.weigh(held);
         self.pods = pods.as_ref().map(|pods| PodsView {
             running: pods.total,
             capacity: nodes.as_deref().and_then(capacity),
@@ -435,6 +456,27 @@ impl Shown {
             .collect();
     }
 
+    fn weigh(&mut self, held: Held) {
+        let answers = [&held.see, &held.change, &held.secrets];
+        let failed = answers
+            .into_iter()
+            .flatten()
+            .find_map(|answer| answer.as_ref().err());
+        if let Some(error) = failed {
+            self.miss(Part::Rights, error);
+        } else if answers.into_iter().any(Option::is_none) {
+            self.unread.push(Part::Rights);
+        }
+        let told = |answer: Judged| answer.and_then(Result::ok);
+        if let Some(account) = &mut self.account {
+            account.granted = GrantedView {
+                see: told(held.see),
+                change: told(held.change),
+                secrets: told(held.secrets),
+            };
+        }
+    }
+
     fn known<T>(&mut self, part: Part, read: Result<T, Error>) -> Option<T> {
         match read {
             Ok(found) => Some(found),
@@ -474,6 +516,7 @@ impl AccountView {
                 Scope::Named(_) => Some(granted.namespaces()),
             },
             secrets: granted.secrets,
+            granted: GrantedView::default(),
         }
     }
 }

@@ -21,6 +21,7 @@ use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 use crate::access::{self, Granted, Refused};
 use crate::address::{self, Fault};
 use crate::lanes::{Closed, Lanes, Stage};
+use crate::snapshots::Sheets;
 use crate::store::Changed;
 use crate::{cluster, probe, store};
 
@@ -99,6 +100,7 @@ pub(crate) struct Herald {
 pub(crate) struct Poller {
     attached: OnceLock<Arc<Attached>>,
     lanes: Lanes,
+    sheets: Arc<Sheets>,
 }
 
 struct Attached {
@@ -119,7 +121,12 @@ impl Poller {
         Ok(())
     }
 
+    pub(crate) fn sheets(&self) -> Arc<Sheets> {
+        Arc::clone(&self.sheets)
+    }
+
     pub(crate) async fn stop(&self) {
+        self.sheets.stop().await;
         self.lanes.stop().await;
     }
 
@@ -153,6 +160,7 @@ impl Poller {
     }
 
     async fn start(&self, run: JobRun) -> Result<()> {
+        self.sheets.sweep();
         let attached = self.attached()?;
         if !attached.components.shown(JOB) {
             return Ok(());
@@ -442,7 +450,7 @@ fn found(
 ) -> Found {
     let owner = ownership::of(&workload, applications);
     Found {
-        system: workload.namespace.starts_with(SYSTEM_PREFIX),
+        system: is_system(&workload.namespace),
         kind: workload.kind.as_str(),
         uid: plain(&workload.uid),
         ready: workload.ready,
@@ -457,6 +465,10 @@ fn found(
         namespace: workload.namespace,
         name: workload.name,
     }
+}
+
+pub(crate) fn is_system(namespace: &str) -> bool {
+    namespace.starts_with(SYSTEM_PREFIX)
 }
 
 fn plain(text: &str) -> String {
