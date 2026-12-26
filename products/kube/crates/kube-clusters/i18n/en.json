@@ -1,5 +1,51 @@
 {
   "kube": {
+    "autoscaling": {
+      "view": {
+        "attention": {
+          "none": "Nothing needs attention",
+          "object": "Object",
+          "of": "{current} of {max}",
+          "replicas": "Replicas",
+          "state": "State",
+          "target": "Scales",
+          "title": "Needs attention"
+        },
+        "count": {
+          "broken": "Not working: {count}",
+          "limited": "At the limit: {count}",
+          "paused": "Paused: {count}"
+        },
+        "kind": {
+          "horizontal": "Horizontal Pod Autoscalers",
+          "scaled_job": "Scaled Jobs",
+          "scaled_object": "Scaled Objects",
+          "vertical": "Vertical Pod Autoscalers"
+        },
+        "pending": {
+          "all": "All pending pods",
+          "cpu": "CPU asked",
+          "memory": "Memory asked",
+          "none": "No pods are waiting",
+          "pod": "Pod",
+          "reason": "Reason",
+          "summary": "Waiting: {total}. Without a node: {unscheduled}",
+          "title": "Pending pods",
+          "waiting": "Waiting for"
+        },
+        "state": {
+          "broken": "Not working",
+          "limited": "At the limit",
+          "paused": "Paused"
+        },
+        "title": "Autoscaling",
+        "waited": {
+          "days": "{count} d",
+          "hours": "{count} h",
+          "minutes": "{count} min"
+        }
+      }
+    },
     "cluster": {
       "access": "Rights",
       "access.full": "Everything",
@@ -367,6 +413,42 @@
       "saved": "Saved. Finish the change in the cluster",
       "scopeNamed": "In chosen namespaces"
     },
+    "flux": {
+      "view": {
+        "column": {
+          "applied": "Applied",
+          "object": "Object",
+          "reason": "Reason",
+          "revision": "Revision",
+          "since": "Since"
+        },
+        "count": {
+          "failed": "Failing: {count}",
+          "progressing": "In progress: {count}",
+          "suspended": "Suspended: {count}"
+        },
+        "failures": {
+          "none": "Nothing is failing",
+          "title": "Failures"
+        },
+        "kind": {
+          "helm_release": "Helm Releases",
+          "image": "Image Automation",
+          "kustomization": "Kustomizations",
+          "notification": "Notifications",
+          "source": "Sources"
+        },
+        "latest": {
+          "none": "Nothing has been applied yet",
+          "title": "Latest changes"
+        },
+        "suspended": {
+          "none": "Nothing is suspended",
+          "title": "Suspended"
+        },
+        "title": "Flux"
+      }
+    },
     "ingress": {
       "action": {
         "delete": "Delete",
@@ -622,9 +704,11 @@
       "notAnswering": "Not answering",
       "part": {
         "denied": "The account of Keel has no right to read this",
+        "deniedNamed": "No right to see: {parts}",
         "deniedShort": "No right to see",
         "silent": "No data while the cluster does not answer",
-        "unread": "Could not be read just now"
+        "unread": "Could not be read just now",
+        "unreadNamed": "Could not be read just now: {parts}"
       },
       "problems": {
         "none": "No problems",
@@ -634,6 +718,7 @@
       "problemsCount": "{count} problems",
       "problemsOne": "1 problem",
       "recheck": "Check again",
+      "refresh": "Refresh",
       "title": "Overview"
     },
     "pod": {
