@@ -294,8 +294,64 @@
       "way.account": "Service account",
       "way.kubeconfig": "kubeconfig file"
     },
+    "config_map": {
+      "column": {
+        "keys": "Keys",
+        "namespace": "Namespace"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Config Maps"
+      }
+    },
+    "ingress": {
+      "column": {
+        "address": "Address",
+        "class": "Class",
+        "hosts": "Hosts",
+        "namespace": "Namespace",
+        "ports": "Ports"
+      },
+      "empty": "Nothing to show",
+      "list": {
+        "title": "Ingresses"
+      }
+    },
     "menu": {
       "title": "Kubernetes"
+    },
+    "object": {
+      "cut": "Only the first {limit} are read. Choose a namespace to see the rest",
+      "error": {
+        "address": "There is no such object address",
+        "cluster": "Choose a cluster"
+      },
+      "refusal": {
+        "absent": {
+          "text": "This cluster has no objects of this kind",
+          "title": "Nothing of this kind here"
+        },
+        "foreign": {
+          "text": "The account from the kubeconfig file has no right to {verb} {resource} in the API group {group}. Grant it in the cluster and open the section again",
+          "title": "Keel may not look here"
+        },
+        "outdated": {
+          "text": "The account of Keel in this cluster was created before this section and lacks the right to read it. Its rights need an update",
+          "title": "Keel may not look here"
+        },
+        "outside": {
+          "text": "Keel is connected to this cluster with chosen namespaces, and this lies outside them",
+          "title": "Keel does not see this"
+        },
+        "secrets_off": {
+          "text": "Reading Secrets is not allowed for this cluster. Allow it in the settings of the cluster",
+          "title": "Secrets are closed"
+        },
+        "silent": {
+          "text": "{reason}. Refresh the list to try again",
+          "title": "The cluster gave no list"
+        }
+      }
     },
     "overview": {
       "cluster": {

@@ -7,11 +7,11 @@ use crate::client::{Call, Client, FIELD_MANAGER, MERGE_PATCH, STRATEGIC_PATCH};
 use crate::error::Error;
 use crate::history::{NUMBER, REPLICA_SETS};
 use crate::model::{
-    Entry, Event, Kind, Meta, Named, NamespaceEntry, Node, Pod, RUNNING, RawEvent, RawNode,
-    RawPlace, RawPod, RawWorkload, RunningPods, Subject, Workload,
+    Entry, Event, Kind, Meta, Named, NamespaceEntry, Node, Pod, RawEvent, RawNode, RawPod,
+    RawWorkload, RunningPods, Subject, Workload,
 };
 use crate::ownership::{Parent, PodOwners, RawRun, RunOwners};
-use crate::table::Row;
+use crate::table::{Cell, Row, TableQuery};
 
 pub(crate) const PODS: Resource = Resource::new("", "v1", "pods");
 const POD: ObjectKind = ObjectKind::new("", "v1", "pods", "Pod", true);
@@ -19,6 +19,8 @@ const NAMESPACES: Resource = Resource::new("", "v1", "namespaces");
 const NODES: Resource = Resource::new("", "v1", "nodes");
 const EVENTS: Resource = Resource::new("", "v1", "events");
 const HOME: &str = "default";
+const RUNNING: &str = "status.phase=Running";
+const NODE: &str = "Node";
 const RESTARTED: &str = "kubectl.kubernetes.io/restartedAt";
 const REVISION_LABEL: &str = "controller-revision-hash";
 const GENERATION_LABEL: &str = "pod-template-generation";
@@ -85,18 +87,22 @@ impl Client {
     }
 
     pub async fn running_pods(&self) -> Result<RunningPods, Error> {
-        let running = format!("status.phase={RUNNING}");
-        let raw: Vec<RawPlace> = self
-            .wire
-            .list(&Scope::All, |_| {
-                Path::of(PODS, None).query("fieldSelector", running.as_str())
-            })
-            .await?;
+        let query = TableQuery {
+            rows: self.wire.limits.list_items,
+            labels: &[],
+        };
+        let table = self.chosen(&POD, &Scope::All, query, Some(RUNNING)).await?;
+        if table.cut {
+            return Err(Error::TooLarge);
+        }
+        if !table.rows.is_empty() && !table.columns.iter().any(|column| column.name == NODE) {
+            return Err(Error::broken("the table of the pods names no nodes"));
+        }
         let mut found = RunningPods::default();
-        for place in raw.into_iter().filter(RawPlace::is_running) {
+        for row in &table.rows {
             found.total += 1;
-            if let Some(node) = place.node() {
-                *found.by_node.entry(node).or_default() += 1;
+            if let Some(Cell::Text(node)) = table.cell(row, NODE) {
+                *found.by_node.entry(node.clone()).or_default() += 1;
             }
         }
         Ok(found)

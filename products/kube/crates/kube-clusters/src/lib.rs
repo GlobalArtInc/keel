@@ -8,12 +8,17 @@ mod component;
 mod connect;
 mod edit;
 mod given;
+mod kinds;
 mod lanes;
 mod load;
+mod namespaces;
+mod object_list;
+mod object_place;
 mod poll;
 mod probe;
 mod recheck;
 mod snapshot;
+mod snapshots;
 mod store;
 mod workload;
 mod workload_actions;
@@ -47,6 +52,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let stored = Arc::new(api::Stored::default());
     let (polling, stopping) = (Arc::clone(&poller), Arc::clone(&poller));
     let opening = Arc::clone(&stored);
+    let reader = object_list::Reader::new(Arc::clone(&stored), poller.sheets());
     let lanes = Arc::new(workload_actions::Lanes::default());
     r.require::<dyn SecretCipher>()
         .require::<dyn Components>()
@@ -117,5 +123,6 @@ fn init(r: &mut Registrar) -> Result<()> {
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"));
     workload_log::register(r);
+    kinds::register(r, &reader);
     Ok(())
 }

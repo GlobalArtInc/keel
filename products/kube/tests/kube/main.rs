@@ -5,6 +5,7 @@ mod edit;
 mod fake;
 mod lists;
 mod migrations;
+mod objects;
 mod poll;
 mod support;
 mod workload;

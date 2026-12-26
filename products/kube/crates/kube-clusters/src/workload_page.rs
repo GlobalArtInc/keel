@@ -161,31 +161,11 @@ pub(crate) async fn opened(
 }
 
 pub(crate) fn clean(text: &str) -> String {
-    clipped(text, TEXT_CAP)
+    keel_kube_client::clean(text, TEXT_CAP)
 }
 
 pub(crate) fn label(text: &str) -> String {
-    clipped(text, NAME_CAP)
-}
-
-fn clipped(text: &str, cap: usize) -> String {
-    text.trim()
-        .chars()
-        .filter(|sign| !turns_text(*sign))
-        .take(cap)
-        .map(|sign| if sign.is_control() { ' ' } else { sign })
-        .collect()
-}
-
-fn turns_text(sign: char) -> bool {
-    matches!(
-        sign,
-        '\u{061c}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{2069}'
-            | '\u{feff}'
-    )
+    keel_kube_client::clean(text, NAME_CAP)
 }
 
 #[derive(Serialize, JsonSchema)]

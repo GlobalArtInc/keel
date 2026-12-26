@@ -174,11 +174,12 @@ cluster without it shows none, which is not an error.
 The parts of the cluster page are read from the cluster at once, within one limit of 15 seconds. A
 part the account has no right to is named in `denied`, a part that was not read for another reason
 in `unread`, and the rest is shown. When the cluster does not answer, `silent` holds the reason and
-the page shows what is stored. Running pods are counted in the whole cluster, so an account that
-sees only some namespaces has no count, and it reads events only in those namespaces. A problem is a
-workload that failed or has fewer ready pods than it should, a node that is not ready, a node whose
-CPU or memory is more than 85 % full, or an authority that ends within 30 days; at most 20 are
-shown. Every reason is a key of what happened, and the same key with `.advice` says what to do.
+the page shows what is stored. Running pods are counted in the whole cluster by the table of the
+pods, which names the node of each without its whole object, so an account that sees only some
+namespaces has no count, and it reads events only in those namespaces. A problem is a workload that
+failed or has fewer ready pods than it should, a node that is not ready, a node whose CPU or memory
+is more than 85 % full, or an authority that ends within 30 days; at most 20 are shown. Every reason
+is a key of what happened, and the same key with `.advice` says what to do.
 
 Every poll adds its share of CPU and memory to the mean of its five minutes, in the transaction that
 stores the rest. The history is kept for 31 days. `kube.cluster.load` answers it for an hour, a day,
@@ -193,6 +194,28 @@ for without the fallback to whole objects, and a whole list is refused. A table 
 columns, a cell 512 characters and a row 4 KiB; control characters and those that turn the direction
 of text are taken out, and an array or an object in a cell is dropped. A row whose name cannot be
 part of an address is shown without a link and actions.
+
+The panel keeps such a list for a moment instead of asking the cluster for every page, search and
+sort. The key of a snapshot is the cluster, a digest of its stored connection and rights, the section
+and the namespaces that are read, so a change of the cluster takes effect with the next call. Viewers
+of one key share one load; it runs on its own and goes on when the first of them leaves, two at once
+for a cluster and eight in all. A snapshot lives four times as long as its load took, from 5 to 30
+seconds. A load takes at most 15 seconds and 20 000 rows; when there are more, the list says so and
+asks for a namespace. All snapshots together hold at most 48 MiB, the oldest leaves first, and an own
+action drops those of its kind together with the loads begun before it. Refusals are not kept. Chosen
+namespaces are read alone, unless a whole snapshot is at hand; without a choice the namespaces
+`kube-*` are left out.
+
+One gate, `object_place.rs`, stands before every list and object of a cluster. It reads the stored
+rights on every call, asks the cluster nothing and refuses for six reasons, each with its own words:
+`outdated` (the account of Keel lacks a newer right), `foreign` (the same with an account from a
+kubeconfig, naming the verb, the resource and the group), `outside` (beyond the chosen namespaces),
+`secrets_off`, `absent` (the cluster does not serve the kind) and `silent` (no answer, with the
+reason). The address of an object is `<cluster>/<kind>/<namespace or nothing>/<name>`, at most 512
+bytes, where the kind is an id of the catalog or `<plural>.<group>` of a custom resource; groups of
+the catalog and of Kubernetes are refused there, and Secrets have no address in `kube.object.*`. A
+row carries the address as `object`, and as `id` the address with the `uid` of the object, which is
+what a deletion takes.
 
 A pod belongs to the workload a person knows: to the `Deployment` when its `ReplicaSet` ends with the
 `pod-template-hash` of the pod, and to the `CronJob` when the metadata of its `Job` says so. Jobs are
@@ -268,7 +291,7 @@ All clusters are in one list, and one that does not answer does not hinder the o
 
 | Crate | Module | Functions | `requires` |
 |-------|--------|-----------|------------|
-| `kube-clusters` | `kube` | `kube.cluster.*`, `kube.workload.*` | `cron` |
+| `kube-clusters` | `kube` | `kube.cluster.*`, `kube.workload.*`, `kube.config_map.*`, `kube.ingress.*`, `kube.namespace.*` | `cron` |
 | `kube-releases` | `kube_release` | `kube.release.*` | `kube`, `cron` |
 
 `kube-client` is a library without a module. Rows of a cluster go with it (`ON DELETE CASCADE`).
@@ -283,9 +306,12 @@ All clusters are in one list, and one that does not answer does not hinder the o
 The read functions are `kube.cluster.list`, `kube.cluster.options`, `kube.cluster.overview`,
 `kube.cluster.load`, `kube.workload.list` and `kube.release.list`. Lists can be searched, sorted and
 filtered by cluster, namespace, type, state and manager; system namespaces are left out by default.
+`kube.config_map.list`, `kube.ingress.list` and `kube.namespace.options` read one cluster, the one in
+`scope.cluster`. The sections of this sort are one table, `SECTIONS` in `kinds.rs`.
 
 Permissions, all of level `admin`: `kube.cluster.read` and `.manage`, `kube.workload.read`,
-`.operate`, `.edit` and `.logs`, `kube.secret.read`, `kube.release.read`. Components that can be
+`.operate`, `.edit` and `.logs`, `kube.object.read`, `.edit` and `.delete`, `kube.secret.read`,
+`kube.release.read`. Components that can be
 turned off: `kube` and `kube.release`.
 
 Reading the YAML of a workload takes `kube.workload.edit`, not `.read`: the text holds the values of
@@ -293,13 +319,15 @@ Reading the YAML of a workload takes `kube.workload.edit`, not `.read`: the text
 
 The menu has one item, Kubernetes. The tabs are Clusters, Workloads, Pods, Services, Config,
 Releases and Events; Clusters, Workloads and Releases come first, the other four as pieces of their
-own.
+own. Config Maps and Ingresses have their lists and no menu item yet.
 
 | List | Columns, in order |
 |------|-------------------|
 | Clusters | Name, State, Address, Version, Nodes, CPU, Memory |
 | Workloads | Name, Ready, Cluster, Namespace, Type, Image, Managed by, Changed |
 | Releases | Name, State, Cluster, Namespace, Chart, Version, Revision, Changed |
+| Config Maps | Name, Namespace, Keys, Created |
+| Ingresses | Name, Namespace, Class, Hosts, Address, Ports, Created |
 
 ## 11. What is not done, and why
 

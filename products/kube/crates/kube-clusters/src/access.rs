@@ -273,30 +273,10 @@ mod tests {
     }
 
     fn row(sealed: Option<String>) -> cluster::Model {
-        let now = keel::sdk::chrono::DateTime::UNIX_EPOCH;
         cluster::Model {
-            id: "1".to_owned(),
-            name: "office".to_owned(),
-            server: "https://10.0.0.7:6443".to_owned(),
-            authority: String::new(),
             credential_sealed: sealed,
-            own_account: false,
-            access: "work".to_owned(),
             namespaces: Some(json!(["shop"])),
-            secrets: false,
-            state: "connected".to_owned(),
-            error: None,
-            version: None,
-            nodes: None,
-            nodes_ready: None,
-            cpu_total: None,
-            cpu_used: None,
-            memory_total: None,
-            memory_used: None,
-            problems: 0,
-            seen_at: None,
-            created_at: now,
-            updated_at: now,
+            ..cluster::sample("work")
         }
     }
 

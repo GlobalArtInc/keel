@@ -11,7 +11,6 @@ use crate::quantity;
 use crate::status::Facts;
 
 const ROLE_LABEL: &str = "node-role.kubernetes.io/";
-pub(crate) const RUNNING: &str = "Running";
 const TEMPLATE_GENERATION: &str = "deprecated.daemonset.template.generation";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -534,26 +533,6 @@ pub(crate) struct RawPod {
 #[serde(rename_all = "camelCase")]
 struct PodSpec {
     node_name: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct RawPlace {
-    spec: Option<PodSpec>,
-    status: Option<Phase>,
-}
-
-impl RawPlace {
-    pub(crate) fn is_running(&self) -> bool {
-        let phase = self
-            .status
-            .as_ref()
-            .and_then(|status| status.phase.as_deref());
-        phase == Some(RUNNING)
-    }
-
-    pub(crate) fn node(self) -> Option<String> {
-        self.spec?.node_name
-    }
 }
 
 #[derive(Default, Deserialize)]

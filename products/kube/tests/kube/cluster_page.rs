@@ -28,7 +28,14 @@ fn office(seen: &Seen) -> Answer {
             { "metadata": { "name": "eu-1" }, "usage": { "cpu": "1", "memory": "4Gi" } },
             { "metadata": { "name": "eu-3" }, "usage": { "cpu": "2", "memory": "7Gi" } },
         ])),
-        "/api/v1/pods" => list(json!([running("eu-1"), running("eu-1"), running("eu-3")])),
+        "/api/v1/pods" => Answer::Json(
+            200,
+            json!({
+                "kind": "Table",
+                "columnDefinitions": [{ "name": "Name" }, { "name": "Node", "priority": 1 }],
+                "rows": [running("eu-1"), running("eu-1"), running("eu-3")],
+            }),
+        ),
         "/api/v1/events" => list((0..12).map(event).collect()),
         "/apis/apps/v1/namespaces/shop/deployments/checkout" => Answer::Json(
             200,
@@ -73,7 +80,7 @@ fn node(name: &str, ready: &str, role: &str) -> Value {
 }
 
 fn running(node: &str) -> Value {
-    json!({ "spec": { "nodeName": node }, "status": { "phase": "Running" } })
+    json!({ "cells": ["checkout", node], "object": { "metadata": { "name": "checkout" } } })
 }
 
 fn event(number: i32) -> Value {

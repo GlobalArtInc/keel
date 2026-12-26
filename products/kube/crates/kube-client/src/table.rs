@@ -9,14 +9,12 @@ use crate::client::{Client, Wire};
 use crate::error::Error;
 use crate::model::{PageMeta, Texts};
 use crate::ownership::{Parent, RawParent};
-use crate::pages::{Piece, Reader, next, present};
+use crate::pages::{METADATA, METADATA_KIND, Piece, Reader, next, present};
 use crate::text::{Room, clean};
 
 const TABLE: &str = "application/json;as=Table;g=meta.k8s.io;v=v1, application/json";
 const ONLY_TABLE: &str = "application/json;as=Table;g=meta.k8s.io;v=v1";
-const ONLY_NAMES: &str = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1";
 const TABLE_KIND: &str = "Table";
-const NAMES_KIND: &str = "PartialObjectMetadataList";
 const COLUMNS_CAP: usize = 32;
 const COLUMN_NAME_CAP: usize = 64;
 const CELL_CAP: usize = 512;
@@ -141,6 +139,16 @@ impl Client {
         scope: &Scope,
         query: TableQuery<'_>,
     ) -> Result<Table, Error> {
+        self.chosen(kind, scope, query, None).await
+    }
+
+    pub(crate) async fn chosen(
+        &self,
+        kind: &ObjectKind,
+        scope: &Scope,
+        query: TableQuery<'_>,
+        fields: Option<&str>,
+    ) -> Result<Table, Error> {
         let places = if kind.is_namespaced() {
             scope.places()
         } else {
@@ -157,7 +165,13 @@ impl Client {
             .wire
             .capped(
                 &places,
-                |namespace| Path::of(kind, namespace).query("includeObject", "Metadata"),
+                |namespace| {
+                    let path = Path::of(kind, namespace).query("includeObject", "Metadata");
+                    match fields {
+                        Some(fields) => path.query("fieldSelector", fields),
+                        None => path,
+                    }
+                },
                 &mut reader,
                 query.rows,
             )
@@ -175,7 +189,7 @@ impl Reader for TableReader<'_> {
 
     fn accept(&self) -> &'static str {
         match (self.only_names, self.secret) {
-            (true, _) => ONLY_NAMES,
+            (true, _) => METADATA,
             (false, true) => ONLY_TABLE,
             (false, false) => TABLE,
         }
@@ -195,7 +209,7 @@ impl Reader for TableReader<'_> {
                 })
                 .collect()
         } else {
-            if (self.only_names || self.secret) && kind != Some(NAMES_KIND) {
+            if (self.only_names || self.secret) && kind != Some(METADATA_KIND) {
                 return Err(Error::broken(
                     "the cluster sent whole objects instead of a table",
                 ));

@@ -7,10 +7,13 @@ use crate::client::{Call, JSON, Wire};
 use crate::error::Error;
 use crate::model::PageMeta;
 
-const PAGE: usize = 500;
-const HEAVY_PAGE: usize = 50;
-const MARK_CAP: usize = 16 << 10;
-const GONE: u16 = 410;
+pub(crate) const METADATA: &str =
+    "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1";
+pub(crate) const METADATA_KIND: &str = "PartialObjectMetadataList";
+pub(crate) const PAGE: usize = 500;
+pub(crate) const HEAVY_PAGE: usize = 50;
+pub(crate) const MARK_CAP: usize = 16 << 10;
+pub(crate) const GONE: u16 = 410;
 const NOT_ACCEPTABLE: u16 = 406;
 
 pub(crate) struct Piece<T> {
