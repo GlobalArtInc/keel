@@ -165,7 +165,12 @@ pub(crate) fn edit() -> FunctionDef {
             let cleanup = left.cleanup(&call, server)?;
             let same_rights = Granted::stored(&current).is_ok_and(|former| former == granted);
             let manifest = (row.own_account && !same_rights).then(|| {
-                account::manifest(granted.rights.account(), &granted.scope, granted.secrets)
+                account::manifest(
+                    granted.rights.account(),
+                    &granted.scope,
+                    granted.secrets,
+                    &[],
+                )
             });
             Ok(Edited {
                 connection: Connection::of(row, &granted),

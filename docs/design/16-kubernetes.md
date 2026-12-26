@@ -77,8 +77,30 @@ person in Keel.
 | Level | `access` | In the cluster |
 |-------|----------|----------------|
 | Only look (recommended) | `view` | the rights of viewing, listed one by one, with reading the objects of Flux and Argo CD (section 7); no Secrets |
-| Change workloads | `work` | the rights of viewing and of working with workloads, listed one by one, with the same reading; no Secrets |
+| Change workloads and their settings | `work` | the rights of viewing and of changing what a workload is made of, listed one by one, with the same reading; no Secrets |
 | Everything | `full` | `cluster-admin` |
+
+`catalog.rs` of `keel-kube-client` lists every kind the sections of Kubernetes show, with the level
+that may change it, and a test holds the roles to it: `view` may `get`, `list` and `watch` every
+kind except Secrets; `work` may also create, change and delete Deployments, StatefulSets,
+DaemonSets, Jobs, CronJobs, Config Maps, Services, Ingresses, network policies, gateways and their
+routes, autoscalers, disruption budgets and volume claims, and may delete pods and replica sets.
+Nodes, namespaces, volumes, storage classes, quotas, limits, service accounts, roles, custom
+resource definitions, custom objects and the objects of Flux are changed only by `full`.
+
+No role of Keel holds `*`: the rules of Kubernetes only add, so a star would take in Secrets and
+every kind that appears later. The built-in role `view` is not used either, because other operators
+extend it after the administrator has read the YAML. Keel never asks for `pods/exec`, `pods/attach`,
+`pods/portforward`, `nodes/proxy`, `serviceaccounts/token` or `impersonate`, nor for writing the
+objects of Flux and Argo CD: a change of those starts anything under the account of their
+controller, which is usually `cluster-admin`.
+
+The custom kinds of a cluster are listed by name, from what the cluster says it serves. The empty
+group, the groups of the catalog, the other groups of Kubernetes itself and of its metrics, a
+resource called `secrets` and names that are not DNS-1123 names are refused: `events.k8s.io`, say,
+would name the Secrets that events speak of. `snapshot.storage.k8s.io` and `autoscaling.k8s.io` are
+add-ons and stay custom. In a cluster connected for chosen namespaces at `view` the custom kinds are
+read only in those namespaces.
 
 Workloads can be changed in the whole cluster or in the chosen namespaces; elsewhere Keel can only
 look. The cluster page shows what Keel may do, asked from the cluster itself
@@ -94,15 +116,22 @@ alone: `list` on Secrets returns their contents.
 **Whoever can change workloads can also reach the Secrets of the same namespaces through a pod.**
 A pod can also run under any service account of its namespace and, where the namespace has no Pod
 Security restrictions, as a privileged one, which is root on the node. `work` in the whole cluster,
-with `kube-system` in it, is therefore close to `full`, and a list of namespaces is a limit against
-mistakes and not against a break-in. The screen says so and offers the chosen namespaces first.
+with `kube-system` in it, is therefore close to `full`; some clouds even hand out rights on the
+cluster through a Config Map there, as Amazon EKS does with `aws-auth`. A list of namespaces is a
+limit against mistakes and not against a break-in. The screen says so and offers the chosen
+namespaces first.
 
-With a list of namespaces the nodes and the names of all namespaces stay visible at every level.
+With a list of namespaces the nodes, the names of all namespaces, the storage, ingress and gateway
+classes and the custom resource definitions stay visible at every level. At `view` the volumes, the
+cluster roles and their bindings do not, because they tell about other namespaces. **At `work` and
+`full` the whole cluster is read, and that takes in the Config Maps of every namespace**; the form
+says so.
 
 **Another level.** Kubernetes does not let the role of an existing binding change, and a new manifest
 does not remove what the earlier one gave. At every change of the level, up or down, the screen first
 gives the command that removes the roles and bindings of Keel by their label and then the new
-manifest. The account and its token stay.
+manifest. The account and its token stay. A newer manifest of the same level needs no removal: the
+names of the roles are the same, and applying it over the earlier one gives the new rights.
 
 ## 4. The cluster client
 
@@ -120,6 +149,12 @@ description of the whole API, and the binary is limited in size.
 - The credential, a token or a client certificate with its key, is not printed, not copied, erased
   from memory and absent from errors and logs.
 - Names are checked as DNS-1123 names, and request addresses are built from encoded parts.
+- What a cluster serves is read from `/apis` in one summed answer, and only resources with `get` and
+  `list` are kept. A cluster that answers with the bare list of its groups has custom kinds that are
+  not known (`Discovery::Unknown`), which is not the same as having none: a manifest made then would
+  take rights away. A group the cluster itself marks as stale is named in `silent`, and what is
+  missing from it is not taken for gone. An empty list, or more than 1000 groups, 2000 versions or
+  10 000 resources, is an error and not a shorter list.
 - Errors are unreachable, timeout, certificate, unauthorized, forbidden (what and where), not found,
   conflict (with the other field managers), invalid (with fields), too large and broken. Cluster
   text is cut to 500 characters.
@@ -276,7 +311,9 @@ fails, grey while it is new. Without the right to read Secrets its menu has no R
 ## 12. What is proven against a real cluster
 
 CI runs the client against throwaway clusters of version 1.31 and of the latest one, with the
-account manifest of all three levels applied and the token taken from it: viewing cannot change
-anything, working does not see Secrets, a write over a parallel change is a conflict, a
-lower level takes the earlier rights away, an object with a Flux label can be edited, logs are read
-and a rollback works.
+account manifest of all three levels applied and the token taken from it: viewing sees every kind of
+the catalog except Secrets and cannot change anything, working edits a Config Map in its namespaces
+and does not see Secrets, the kinds of the catalog are the ones the cluster serves, a manifest
+applied over an earlier one gives its rights, a custom kind is read once it is listed, a write over a
+parallel change is a conflict, a lower level takes the earlier rights away, an object with a Flux
+label can be edited, logs are read and a rollback works.

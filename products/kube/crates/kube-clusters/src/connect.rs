@@ -271,6 +271,7 @@ pub(crate) fn manifest() -> FunctionDef {
                     granted.rights.account(),
                     &granted.scope,
                     granted.secrets,
+                    &[],
                 ),
                 apply_command: APPLY.to_owned(),
                 token_command: account::TOKEN_COMMAND.to_owned(),

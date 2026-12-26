@@ -1,7 +1,9 @@
 pub mod account;
 mod address;
+pub mod catalog;
 mod client;
 mod credential;
+mod discovery;
 mod document;
 mod error;
 mod history;
@@ -25,6 +27,7 @@ mod tests;
 pub use address::{Name, Namespace, Pinned, Scope, Server};
 pub use client::{Access, Client, FIELD_MANAGER, Version};
 pub use credential::{Credential, SecretBytes, SecretText};
+pub use discovery::{Discovery, Found, Served};
 pub use error::{Error, Field, Outcome};
 pub use history::Revision;
 pub use logs::{LogLine, LogQuery};

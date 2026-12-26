@@ -185,6 +185,7 @@ impl Resource {
 }
 
 pub(crate) struct Path {
+    root: &'static str,
     resource: Option<Resource>,
     namespace: Option<Namespace>,
     name: Option<Name>,
@@ -194,7 +195,16 @@ pub(crate) struct Path {
 
 impl Path {
     pub(crate) fn version() -> Self {
+        Self::root("version")
+    }
+
+    pub(crate) fn groups() -> Self {
+        Self::root("apis")
+    }
+
+    fn root(root: &'static str) -> Self {
         Self {
+            root,
             resource: None,
             namespace: None,
             name: None,
@@ -228,7 +238,7 @@ impl Path {
 
     pub(crate) fn asked(&self, verb: &'static str) -> Asked {
         let resource = match self.resource {
-            None => "version".to_owned(),
+            None => self.root.to_owned(),
             Some(resource) => {
                 let part = self.part.map(|part| format!("/{part}")).unwrap_or_default();
                 let group = if resource.group.is_empty() {
@@ -258,7 +268,7 @@ impl Path {
             segments.pop_if_empty();
             match self.resource {
                 None => {
-                    segments.push("version");
+                    segments.push(self.root);
                 }
                 Some(resource) => {
                     if resource.group.is_empty() {

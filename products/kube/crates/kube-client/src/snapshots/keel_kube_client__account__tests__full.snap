@@ -1,6 +1,6 @@
 ---
 source: products/kube/crates/kube-client/src/account.rs
-expression: "manifest(Level::Full, &Scope::All, false)"
+expression: "manifest(Level::Full, &Scope::All, false, &[])"
 ---
 kind: Namespace
 apiVersion: v1
