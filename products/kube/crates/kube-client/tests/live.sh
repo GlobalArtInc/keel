@@ -85,19 +85,21 @@ manifest() {
 }
 
 cleanup=$(manifest cleanup)
-known=''
-prove() {
-  local level=$1
-  manifest "$@" | kubectl apply -f -
-  local token=''
+token() {
+  local found=''
   for _ in $(seq 30); do
-    token=$(kubectl -n keel-access get secret keel -o jsonpath='{.data.token}' | base64 -d)
-    [ -n "$token" ] && break
+    found=$(kubectl -n keel-access get secret keel -o jsonpath='{.data.token}' | base64 -d)
+    [ -n "$found" ] && break
     sleep 1
   done
-  test -n "$token"
-  test "$token" = "${known:-$token}"
-  known=$token
+  [ -n "$found" ] && printf '%s' "$found"
+}
+
+prove() {
+  local level=$1 token
+  manifest "$@" | kubectl apply -f -
+  token=$(token)
+  test "$token" = "$known"
   KEEL_TEST_KUBE_TOKEN="$token" cargo test -p keel-kube-client --test live -- --ignored --exact "$level" | tee "$work/live.log"
   grep -q '^test result: ok\. 1 passed;' "$work/live.log"
 }
@@ -130,6 +132,7 @@ refused() {
 }
 
 kubectl apply -f products/kube/crates/kube-client/tests/former.yaml
+known=$(token)
 gains list deployments.apps
 refused auth can-i list configmaps
 prove view

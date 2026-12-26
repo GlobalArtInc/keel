@@ -185,7 +185,7 @@ impl Resource {
 }
 
 pub(crate) struct Path {
-    plain: Vec<String>,
+    root: &'static str,
     resource: Option<Resource>,
     namespace: Option<Namespace>,
     name: Option<Name>,
@@ -195,20 +195,16 @@ pub(crate) struct Path {
 
 impl Path {
     pub(crate) fn version() -> Self {
-        Self::plain(&["version"])
+        Self::root("version")
     }
 
     pub(crate) fn groups() -> Self {
-        Self::plain(&["apis"])
+        Self::root("apis")
     }
 
-    pub(crate) fn group(group: &str, version: &str) -> Self {
-        Self::plain(&["apis", group, version])
-    }
-
-    fn plain(steps: &[&str]) -> Self {
+    fn root(root: &'static str) -> Self {
         Self {
-            plain: steps.iter().map(|step| (*step).to_owned()).collect(),
+            root,
             resource: None,
             namespace: None,
             name: None,
@@ -221,7 +217,7 @@ impl Path {
         Self {
             resource: Some(resource),
             namespace: namespace.cloned(),
-            ..Self::plain(&[])
+            ..Self::version()
         }
     }
 
@@ -242,7 +238,7 @@ impl Path {
 
     pub(crate) fn asked(&self, verb: &'static str) -> Asked {
         let resource = match self.resource {
-            None => self.plain.join("/"),
+            None => self.root.to_owned(),
             Some(resource) => {
                 let part = self.part.map(|part| format!("/{part}")).unwrap_or_default();
                 let group = if resource.group.is_empty() {
@@ -272,7 +268,7 @@ impl Path {
             segments.pop_if_empty();
             match self.resource {
                 None => {
-                    segments.extend(&self.plain);
+                    segments.push(self.root);
                 }
                 Some(resource) => {
                     if resource.group.is_empty() {

@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use crate::address::{Name, Scope};
 use crate::catalog;
 use crate::credential::{Bearer, Credential, SecretText};
-use crate::discovery::{Discovery, is_label};
+use crate::discovery::{Found, is_label};
 use crate::document::{self, Fault, Node, decoded};
 use crate::error::Error;
 use crate::tls::Authority;
@@ -201,7 +201,7 @@ impl CustomKind {
         if !is_label(plural) {
             return refused("plural", "the resource is not a valid name");
         }
-        if catalog::has_group(group) || BUILT_IN.contains(&group) {
+        if is_known(group) {
             return refused(
                 "group",
                 "the group belongs to Kubernetes or to a section of Keel",
@@ -217,12 +217,29 @@ impl CustomKind {
     }
 }
 
-pub fn custom(found: &Discovery) -> Vec<CustomKind> {
-    found
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Custom {
+    pub kinds: Vec<CustomKind>,
+    pub silent: Vec<String>,
+}
+
+pub fn custom(found: &Found) -> Custom {
+    let kinds = found
         .resources
         .iter()
         .filter_map(|served| CustomKind::new(&served.group, &served.plural).ok())
-        .collect()
+        .collect();
+    let silent = found
+        .silent
+        .iter()
+        .filter(|group| !is_known(group))
+        .cloned()
+        .collect();
+    Custom { kinds, silent }
+}
+
+fn is_known(group: &str) -> bool {
+    catalog::has_group(group) || BUILT_IN.contains(&group)
 }
 
 pub fn manifest(level: Level, scope: &Scope, secrets: bool, custom: &[CustomKind]) -> String {
@@ -673,7 +690,7 @@ mod tests {
             versions: vec!["v1".to_owned()],
             namespaced: true,
         };
-        let found = Discovery {
+        let found = Found {
             resources: vec![
                 served("apps", "deployments"),
                 served("autoscaling.k8s.io", "verticalpodautoscalers"),
@@ -684,10 +701,14 @@ mod tests {
                 served("metrics.k8s.io", "pods"),
                 served("snapshot.storage.k8s.io", "volumesnapshots"),
             ],
-            silent: Vec::new(),
+            silent: ["apps", "backup.example.com", "metrics.k8s.io"]
+                .map(str::to_owned)
+                .into(),
         };
+        let custom = custom(&found);
+        assert_eq!(custom.silent, ["backup.example.com"]);
         assert_eq!(
-            custom(&found),
+            custom.kinds,
             [
                 ("autoscaling.k8s.io", "verticalpodautoscalers"),
                 ("example.com", "backups"),

@@ -112,8 +112,10 @@ alone: `list` on Secrets returns their contents.
 **Whoever can change workloads can also reach the Secrets of the same namespaces through a pod.**
 A pod can also run under any service account of its namespace and, where the namespace has no Pod
 Security restrictions, as a privileged one, which is root on the node. `work` in the whole cluster,
-with `kube-system` in it, is therefore close to `full`, and a list of namespaces is a limit against
-mistakes and not against a break-in. The screen says so and offers the chosen namespaces first.
+with `kube-system` in it, is therefore close to `full`; some clouds even hand out rights on the
+cluster through a Config Map there, as Amazon EKS does with `aws-auth`. A list of namespaces is a
+limit against mistakes and not against a break-in. The screen says so and offers the chosen
+namespaces first.
 
 With a list of namespaces the nodes, the names of all namespaces, the storage, ingress and gateway
 classes and the custom resource definitions stay visible at every level. At `view` the volumes, the
@@ -143,10 +145,12 @@ description of the whole API, and the binary is limited in size.
 - The credential, a token or a client certificate with its key, is not printed, not copied, erased
   from memory and absent from errors and logs.
 - Names are checked as DNS-1123 names, and request addresses are built from encoded parts.
-- What a cluster serves is read from `/apis` in one summed answer; a cluster that does not give it is
-  asked group by group, for 20 seconds at most. Only resources with `get` and `list` are kept. A
-  group that did not answer is named in `silent` and does not hinder the others; more than 1000
-  groups, 2000 versions or 10 000 resources is an error and not a shortened list.
+- What a cluster serves is read from `/apis` in one summed answer, and only resources with `get` and
+  `list` are kept. A cluster that answers with the bare list of its groups has custom kinds that are
+  not known (`Discovery::Unknown`), which is not the same as having none: a manifest made then would
+  take rights away. A group the cluster itself marks as stale is named in `silent`, and what is
+  missing from it is not taken for gone. An empty list, or more than 1000 groups, 2000 versions or
+  10 000 resources, is an error and not a shorter list.
 - Errors are unreachable, timeout, certificate, unauthorized, forbidden (what and where), not found,
   conflict (with the other field managers), invalid (with fields), too large and broken. Cluster
   text is cut to 500 characters.

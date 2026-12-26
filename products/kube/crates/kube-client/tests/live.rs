@@ -10,8 +10,8 @@ use keel_kube_client::ownership::{self, Tool};
 use keel_kube_client::status::{self, Status};
 use keel_kube_client::yaml;
 use keel_kube_client::{
-    Access, Authority, Client, Credential, Error, FIELD_MANAGER, Kind, LogQuery, Name, Namespace,
-    Object, Scope, SecretText, Server, Subject, owners,
+    Access, Authority, Client, Credential, Discovery, Error, FIELD_MANAGER, Kind, LogQuery, Name,
+    Namespace, Object, Scope, SecretText, Server, Subject, owners,
 };
 use serde_json::{Value, json};
 use tokio::time::sleep;
@@ -119,7 +119,9 @@ async fn never(client: &Client) {
 }
 
 async fn known(client: &Client) {
-    let found = client.discovery().await.unwrap();
+    let Discovery::Known(found) = client.discovery().await.unwrap() else {
+        panic!("the cluster did not list its kinds");
+    };
     assert_eq!(found.silent, Vec::<String>::new());
     let served = |group: &str, plural: &str| {
         found
@@ -143,7 +145,7 @@ async fn known(client: &Client) {
     assert_eq!((backup.kind.as_str(), backup.namespaced), ("Backup", true));
     assert_eq!(backup.versions, ["v1"]);
     let custom = CustomKind::new("example.com", "backups").unwrap();
-    assert_eq!(account::custom(&found), [custom]);
+    assert_eq!(account::custom(&found).kinds, [custom]);
 }
 
 async fn settled(client: &Client) {
