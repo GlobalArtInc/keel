@@ -7,6 +7,7 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Quer
 use keel::sdk::system::PermissionCatalogue;
 use keel_kube_clusters::api::CLUSTER_PARAM;
 
+use crate::address::RepositoryKind;
 use crate::change::{CREATE, DELETE, EDIT, MANAGE, REFRESH, RepositoryPick, missing};
 use crate::entity::repository;
 use crate::reason;
@@ -24,7 +25,6 @@ const STATES: [(&str, Tone); 3] = [
     ("ready", Tone::Success),
     (FAILED, Tone::Danger),
 ];
-const KINDS: [&str; 2] = ["index", "oci"];
 
 #[derive(Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -215,8 +215,8 @@ pub(crate) fn list() -> FunctionDef {
             )
             .column(
                 Column::new("kind", ColumnType::Status)
-                    .filter_options(KINDS)
-                    .map(KINDS.map(|kind| (kind, Tone::Neutral))),
+                    .filter_options(RepositoryKind::ALL.map(RepositoryKind::as_str))
+                    .map(RepositoryKind::ALL.map(|kind| (kind.as_str(), Tone::Neutral))),
             )
             .column(Column::new("url", ColumnType::Text).sortable())
             .column(Column::new("login", ColumnType::Text))

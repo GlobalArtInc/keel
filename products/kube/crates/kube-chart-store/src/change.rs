@@ -6,7 +6,7 @@ use keel::sdk::sea_orm::{
 use keel::sdk::system::SecretCipher;
 use keel_registry::{FileFault, Invalid, Login};
 
-use crate::address::{Address, URL_MAX, Unfit};
+use crate::address::{Address, RepositoryKind, URL_MAX, Unfit};
 use crate::api::{ChartFiles, Network};
 use crate::entity::{chart, repository};
 use crate::keep::unsealed;
@@ -31,28 +31,16 @@ const ERROR_LOGIN: &str = "kube.chart.repository.error.login";
 const ERROR_PASSWORD: &str = "kube.chart.repository.error.password";
 const ERROR_RETYPE: &str = "kube.chart.repository.error.retype";
 const ERROR_FULL: &str = "kube.chart.repository.error.full";
+const ERROR_INTERNAL: &str = "keel.error.internal";
 const SERIALISE: &str =
     "SELECT pg_advisory_xact_lock(hashtextextended('kube_chart_repository', 0))";
 const NEW: &str = "new";
-const OCI: &str = "oci";
 const REPOSITORIES: u64 = 20;
 const NAME_MAX: usize = 64;
 const LOGIN_MAX: usize = 255;
 const PASSWORD_MAX: usize = 16 << 10;
 const MAX_BATCH: usize = 100;
 pub(crate) const ID_MAX: usize = 64;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
-#[schemars(
-    crate = "keel::sdk::schemars",
-    rename = "ChartRepositoryKind",
-    rename_all = "lowercase"
-)]
-enum RepositoryKind {
-    Index,
-    Oci,
-}
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
@@ -129,6 +117,7 @@ struct Wanted<'a> {
 impl<'a> Wanted<'a> {
     fn read(
         name: &'a str,
+        kind: RepositoryKind,
         url: &str,
         login: Option<&'a String>,
         password: Option<&'a Secret>,
@@ -137,7 +126,7 @@ impl<'a> Wanted<'a> {
         if name.is_empty() || name.chars().any(char::is_control) {
             return Err(KeelError::validation(ERROR_NAME).field("name"));
         }
-        let address = address_in(url)?;
+        let address = address_in(kind, url)?;
         let login = login
             .map(|login| login.trim())
             .filter(|login| !login.is_empty());
@@ -178,7 +167,7 @@ impl<'a> Wanted<'a> {
         };
         let retype = || KeelError::validation(ERROR_RETYPE).field("password");
         let is_same_place =
-            Address::parse(&row.url).is_ok_and(|former| former.origin() == self.address.origin());
+            Address::parse(&row.url).is_ok_and(|former| former.has_host_of(&self.address));
         if !is_same_place {
             return Err(retype());
         }
@@ -189,15 +178,14 @@ impl<'a> Wanted<'a> {
 }
 
 pub(crate) async fn judge(call: Call<Value>) -> Result<Before> {
-    let given = |name: &str| call.params().get(name).and_then(Value::as_str);
-    if given("kind") == Some(OCI) {
-        return Err(not_yet());
-    }
-    let address = address_in(given("url").unwrap_or_default())?;
-    let index = address.index();
+    let given = call.params().get("url").and_then(Value::as_str);
+    let Ok(address) = Address::parse(given.unwrap_or_default()) else {
+        return Ok(Before::Proceed);
+    };
+    let door = address.door();
     let judged = match call.require::<dyn ChartFiles>() {
-        Ok(files) => files.admits(&index).await,
-        Err(_) => Network.admits(&index).await,
+        Ok(files) => files.admits(&door).await,
+        Err(_) => Network.admits(&door).await,
     };
     match judged {
         Err(FileFault::Address) => Err(KeelError::validation(ERROR_URL).field("url")),
@@ -217,11 +205,9 @@ pub(crate) fn create() -> FunctionDef {
             .page("main", ["name", "kind", "url", "login", "password"]))
         .handler(|call: Call<RepositoryCreate>| async move {
             let params = call.params();
-            if params.kind == RepositoryKind::Oci {
-                return Err(not_yet());
-            }
             let wanted = Wanted::read(
                 &params.name,
+                params.kind,
                 &params.url,
                 params.login.as_ref(),
                 params.password.as_ref(),
@@ -238,8 +224,8 @@ pub(crate) fn create() -> FunctionDef {
             repository::ActiveModel {
                 id: Set(id.clone()),
                 name: Set(wanted.name.to_owned()),
-                kind: Set("index".to_owned()),
-                url: Set(wanted.address.as_str().to_owned()),
+                kind: Set(params.kind.as_str().to_owned()),
+                url: Set(wanted.address.to_string()),
                 login: Set(wanted.login.map(str::to_owned)),
                 password_sealed: Set(sealed),
                 etag: Set(None),
@@ -274,12 +260,6 @@ pub(crate) fn edit() -> FunctionDef {
             .page("main", ["name", "url", "login", "password"]))
         .handler(|call: Call<RepositoryEdit>| async move {
             let params = call.params();
-            let wanted = Wanted::read(
-                &params.name,
-                &params.url,
-                params.login.as_ref(),
-                params.password.as_ref(),
-            )?;
             let tx = call.tx()?;
             tx.execute_unprepared(SERIALISE).await?;
             let current = repository::Entity::find_by_id(params.id.as_str())
@@ -287,10 +267,20 @@ pub(crate) fn edit() -> FunctionDef {
                 .one(tx)
                 .await?
                 .ok_or_else(missing)?;
+            let kind = RepositoryKind::of(&current.kind)
+                .ok_or_else(|| KeelError::internal(ERROR_INTERNAL))?;
+            let wanted = Wanted::read(
+                &params.name,
+                kind,
+                &params.url,
+                params.login.as_ref(),
+                params.password.as_ref(),
+            )?;
             refuse_taken(tx, &wanted, Some(&current.id)).await?;
             let cipher = call.require::<dyn SecretCipher>()?;
             let sealed = wanted.sealed_or_kept(&current, cipher.as_ref())?;
-            let is_elsewhere = current.url != wanted.address.as_str();
+            let url = wanted.address.to_string();
+            let is_elsewhere = current.url != url;
             let is_moved = is_elsewhere
                 || current.login.as_deref() != wanted.login
                 || current.password_sealed != sealed;
@@ -300,7 +290,7 @@ pub(crate) fn edit() -> FunctionDef {
             row.name = Set(wanted.name.to_owned());
             row.updated_at = Set(now);
             if is_moved {
-                row.url = Set(wanted.address.as_str().to_owned());
+                row.url = Set(url);
                 row.login = Set(wanted.login.map(str::to_owned));
                 row.password_sealed = Set(sealed);
                 row.etag = Set(None);
@@ -371,18 +361,16 @@ fn wake_after<P>(call: &Call<P>) -> Result<()> {
     Ok(())
 }
 
-fn address_in(url: &str) -> Result<Address> {
-    Address::parse(url).map_err(|unfit| {
-        let key = match unfit {
-            Unfit::Shape => ERROR_URL,
-            Unfit::Login => ERROR_CREDENTIALS,
-        };
-        KeelError::validation(key).field("url")
-    })
-}
-
-fn not_yet() -> KeelError {
-    KeelError::validation(ERROR_OCI).field("kind")
+fn address_in(kind: RepositoryKind, url: &str) -> Result<Address> {
+    let key = match Address::parse(url) {
+        Ok(address) if address.kind() == kind => return Ok(address),
+        Err(Unfit::Login) => ERROR_CREDENTIALS,
+        Ok(_) | Err(Unfit::Shape) => match kind {
+            RepositoryKind::Index => ERROR_URL,
+            RepositoryKind::Oci => ERROR_OCI,
+        },
+    };
+    Err(KeelError::validation(key).field("url"))
 }
 
 fn unfit(invalid: Invalid) -> KeelError {
@@ -396,7 +384,7 @@ async fn refuse_taken(db: &Db, wanted: &Wanted<'_>, except: Option<&str>) -> Res
     let mut select = repository::Entity::find().filter(
         Condition::any()
             .add(repository::Column::Name.eq(wanted.name))
-            .add(repository::Column::Url.eq(wanted.address.as_str())),
+            .add(repository::Column::Url.eq(wanted.address.to_string())),
     );
     if let Some(except) = except {
         select = select.filter(repository::Column::Id.ne(except));

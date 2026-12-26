@@ -4,7 +4,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use keel::prelude::*;
 use keel::sdk::chrono::TimeDelta;
 use keel::types::Scope;
-use keel_kube_chart_store::api::{ChartFiles, Fetched, FileFault, Login};
+use keel_kube_chart_store::api::{ChartFiles, Fetched, FileFault, Login, Repository};
 use keel_testkit::{Harness, Who, tokio};
 use tokio::sync::Semaphore;
 
@@ -45,6 +45,7 @@ static LIBRARIAN: ModuleDef = ModuleDef {
 #[derive(Clone)]
 enum Kept {
     Index(String),
+    Chart(Vec<String>, Option<String>),
     Held(String),
     HeldSame,
     Same,
@@ -61,6 +62,27 @@ struct Asked {
 struct Shelf {
     kept: Mutex<BTreeMap<String, Kept>>,
     asked: Mutex<Vec<(String, Asked)>>,
+}
+
+impl Shelf {
+    fn asked(&self, place: String, etag: Option<&str>, login: Option<&Login>) {
+        let asked = Asked {
+            etag: etag.map(str::to_owned),
+            login: login.map(|login| (login.user().to_owned(), login.password().to_owned())),
+        };
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((place, asked));
+    }
+
+    fn kept(&self, place: &str) -> Option<Kept> {
+        self.kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(place)
+            .cloned()
+    }
 }
 
 #[async_trait]
@@ -81,21 +103,8 @@ impl ChartFiles for Shelf {
         etag: Option<&str>,
         login: Option<&Login>,
     ) -> Result<Fetched, FileFault> {
-        let asked = Asked {
-            etag: etag.map(str::to_owned),
-            login: login.map(|login| (login.user().to_owned(), login.password().to_owned())),
-        };
-        self.asked
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((url.to_owned(), asked));
-        let kept = self
-            .kept
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(url)
-            .cloned();
-        let text = match kept {
+        self.asked(url.to_owned(), etag, login);
+        let text = match self.kept(url) {
             Some(Kept::Index(text)) => text,
             Some(Kept::Held(text)) => {
                 GATE.acquire().await.expect("the gate").forget();
@@ -107,7 +116,7 @@ impl ChartFiles for Shelf {
             }
             Some(Kept::Same) => return Ok(Fetched::NotModified),
             Some(Kept::Fault(fault)) => return Err(fault),
-            None => return Err(FileFault::NotFound),
+            Some(Kept::Chart(..)) | None => return Err(FileFault::NotFound),
         };
         let path = std::env::temp_dir().join(Id::generate().to_string());
         std::fs::write(&path, text).expect("the index is written");
@@ -118,6 +127,42 @@ impl ChartFiles for Shelf {
             body,
         })
     }
+
+    async fn tags(
+        &self,
+        repository: &Repository,
+        login: Option<&Login>,
+    ) -> Result<Vec<String>, FileFault> {
+        let place = format!("oci://{repository}");
+        self.asked(place.clone(), None, login);
+        match self.kept(&place) {
+            Some(Kept::Chart(tags, _)) => Ok(tags),
+            Some(Kept::Fault(fault)) => Err(fault),
+            _ => Err(FileFault::NotFound),
+        }
+    }
+
+    async fn config(
+        &self,
+        repository: &Repository,
+        tag: &str,
+        login: Option<&Login>,
+    ) -> Result<Option<Vec<u8>>, FileFault> {
+        let place = format!("oci://{repository}");
+        self.asked(format!("{place}:{tag}"), None, login);
+        match self.kept(&place) {
+            Some(Kept::Chart(_, config)) => Ok(config.map(String::into_bytes)),
+            _ => Err(FileFault::NotFound),
+        }
+    }
+}
+
+fn place_of(url: &str) -> String {
+    if url.starts_with("oci://") {
+        url.to_owned()
+    } else {
+        format!("{url}/index.yaml")
+    }
 }
 
 fn keeps(url: &str, kept: Kept) {
@@ -125,11 +170,11 @@ fn keeps(url: &str, kept: Kept) {
         .kept
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .insert(format!("{url}/index.yaml"), kept);
+        .insert(place_of(url), kept);
 }
 
 fn asked(url: &str) -> Vec<Asked> {
-    let url = format!("{url}/index.yaml");
+    let url = place_of(url);
     SHELF
         .asked
         .lock()
@@ -278,8 +323,17 @@ async fn what_a_repository_may_not_be_is_said_by_its_field() {
     };
     for (changes, expected) in [
         (
-            json!({ "kind": "oci", "url": "oci://other.example.com/shop" }),
-            at("kind", "oci"),
+            json!({ "kind": "oci", "url": "oci://other.example.com/shop:1.0.0" }),
+            at("url", "oci"),
+        ),
+        (json!({ "kind": "oci" }), at("url", "oci")),
+        (
+            json!({ "url": "oci://other.example.com/shop" }),
+            at("url", "url"),
+        ),
+        (
+            json!({ "kind": "oci", "url": "oci://closed.example.com/shop" }),
+            at("url", "forbidden"),
         ),
         (json!({ "name": " " }), at("name", "name")),
         (json!({ "name": "known" }), at("name", "name_taken")),
@@ -306,6 +360,7 @@ async fn what_a_repository_may_not_be_is_said_by_its_field() {
         format!("https://ci:{PASSWORD}@other.example.com"),
         format!("https://ci:{PASSWORD}/#@other.example.com"),
         format!("ci:{PASSWORD}@other.example.com"),
+        format!("oci://ci:{PASSWORD}@other.example.com/shop"),
     ] {
         let edited = json!({ "id": known, "name": "known", "url": url });
         for (func, params) in [(CREATE, with(json!({ "url": url }))), (EDIT, edited)] {
@@ -392,6 +447,99 @@ async fn another_host_takes_the_password_anew_and_another_address_forgets_the_et
         login: None,
     };
     assert_eq!(asked(beside)[1], bare);
+    harness.finish().await;
+}
+
+fn chart(tags: &[&str], config: Option<&str>) -> Kept {
+    let tags = tags.iter().map(|tag| (*tag).to_owned()).collect();
+    Kept::Chart(tags, config.map(str::to_owned))
+}
+
+#[tokio::test]
+async fn a_chart_in_a_registry_is_read_by_its_tags_and_its_newest_version_describes_it() {
+    let harness = shelved().await;
+    let url = "oci://registry.example.com/charts/shop";
+    let config = "{\"name\":\"shop\",\"version\":\"9.9.9\",\"appVersion\":\"v3\",\"description\":\"Takes orders\"}";
+    let tags = ["1.0.0", "latest", "1.1.0_build.2", "2.0.0-rc.1"];
+    keeps(url, chart(&tags, Some(config)));
+    let mut given = opened("registry", "oci://Registry.example.com/charts/shop/");
+    given["kind"] = json!("oci");
+    given["login"] = json!("ci");
+    given["password"] = json!(PASSWORD);
+    let id = saved(&harness, CREATE, given).await;
+    settled(&harness).await;
+    assert_eq!(standing(&harness).await, ["registry|ready|-|1"]);
+    assert_eq!(stored(&harness).await, ["shop|1.1.0+build.2|3"]);
+    let known = Asked {
+        etag: None,
+        login: Some(("ci".to_owned(), PASSWORD.to_owned())),
+    };
+    let newest = format!("{url}:1.1.0_build.2");
+    assert_eq!(asked(url), [known.clone()]);
+    assert_eq!(asked(&newest), [known.clone()]);
+
+    let shown = chart_of(&harness, "shop").await;
+    let shown = harness
+        .call(Who::Admin, CHART, json!({ "id": shown }))
+        .await;
+    let shown = data(&shown);
+    assert_eq!(shown["chart"]["appVersion"], json!("v3"));
+    assert_eq!(shown["chart"]["description"], json!("Takes orders"));
+    assert_eq!(shown["chart"]["changedAt"], Value::Null);
+    assert_eq!(shown["versions"][2]["version"], json!("1.0.0"));
+    let command = shown["command"].as_str().expect("a command");
+    let first = format!("helm upgrade --install shop {url} \\\n  --version 1.1.0+build.2 \\\n");
+    assert!(command.starts_with(&first), "{command}");
+
+    harness.clock().advance(TimeDelta::hours(6));
+    run(&harness, JOB).await;
+    settled(&harness).await;
+    assert_eq!(asked(url).len(), 2);
+
+    let edited = |url: &str| json!({ "id": id, "name": "registry", "url": url, "login": "ci" });
+    for (elsewhere, expected) in [
+        (
+            "oci://other.example.com/charts/shop",
+            at("password", "retype"),
+        ),
+        ("https://registry.example.com/charts/shop", at("url", "oci")),
+    ] {
+        assert_eq!(refused(&harness, EDIT, edited(elsewhere)).await, expected);
+    }
+    let beside = "oci://registry.example.com/charts/cart";
+    keeps(beside, chart(&["0.1.0"], Some("{\"name\":\"cart\"}")));
+    saved(&harness, EDIT, edited(beside)).await;
+    settled(&harness).await;
+    assert_eq!(asked(beside), [known]);
+    assert_eq!(stored(&harness).await, ["cart|0.1.0|1"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn what_is_wrong_with_a_chart_in_a_registry_is_said_by_its_code() {
+    let harness = shelved().await;
+    let url = "oci://unread.example.com/charts/shop";
+    keeps(url, chart(&["1.0.0"], Some("{\"name\":\"shop\"}")));
+    let mut given = opened("unread", url);
+    given["kind"] = json!("oci");
+    let id = saved(&harness, CREATE, given).await;
+    settled(&harness).await;
+    for (kept, code) in [
+        (Kept::Fault(FileFault::NotFound), "no_chart"),
+        (Kept::Fault(FileFault::NotFile), "not_registry"),
+        (Kept::Fault(FileFault::TooManyTags), "too_many_tags"),
+        (Kept::Fault(FileFault::LoginWrong), "login_wrong"),
+        (chart(&["latest"], None), "no_versions"),
+        (chart(&["1.0.0"], None), "not_chart"),
+        (chart(&["1.0.0"], Some("[]")), "not_chart"),
+        (chart(&["1.0.0"], Some("{\"name\":\"--set\"}")), "not_chart"),
+    ] {
+        keeps(url, kept);
+        saved(&harness, REFRESH, json!({ "id": id })).await;
+        settled(&harness).await;
+        assert_eq!(standing(&harness).await, [format!("unread|error|{code}|1")]);
+        assert_eq!(stored(&harness).await, ["shop|1.0.0|1"]);
+    }
     harness.finish().await;
 }
 

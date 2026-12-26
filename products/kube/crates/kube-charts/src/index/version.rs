@@ -4,6 +4,13 @@ use semver::Version;
 
 use super::TEXT_LIMIT;
 
+pub(super) type Place = (Version, String);
+pub(super) type Rank = (bool, Version, String);
+
+pub(super) fn rank(version: Version, text: String) -> Rank {
+    (version.pre.is_empty(), version, text)
+}
+
 pub(super) fn parse(text: &str) -> Option<Version> {
     if text.len() > TEXT_LIMIT {
         return None;

@@ -148,14 +148,14 @@ async fn a_config_is_taken_only_from_a_chart_and_only_as_the_manifest_names_it()
         ),
         (
             "application/vnd.oci.image.config.v1+json",
-            &own,
+            own.as_str(),
             None,
             Ok(None),
         ),
-        (KIND, &other, None, Err(FileFault::NotFile)),
+        (KIND, other.as_str(), None, Err(FileFault::NotFile)),
         (KIND, "sha256:../../secret", None, Err(FileFault::NotFile)),
-        (KIND, &own, Some(INSIDE), Err(FileFault::Redirect)),
-        (KIND, &own, Some(TRAP), Err(FileFault::Redirect)),
+        (KIND, own.as_str(), Some(INSIDE), Err(FileFault::Redirect)),
+        (KIND, own.as_str(), Some(TRAP), Err(FileFault::Redirect)),
     ] {
         let named = digest.to_owned();
         let fake = Fake::start(move |seen| match (seen.target.as_str(), blob) {
@@ -218,7 +218,8 @@ async fn a_registry_that_refuses_or_keeps_silent_is_told_apart() {
         assert_eq!(answer, Err(expected), "{reply}");
         assert!(started.elapsed() < HASTY * 3);
     }
-    let client = Fake::guarded_client(&[]);
+    let idle = Fake::start(|_| Reply::Silence);
+    let client = Fake::guarded_client(&[&idle]);
     for place in ["127.0.0.2", "169.254.169.254", "100.100.100.200", TRAP] {
         let closed = Repository::parse(&format!("{place}/charts/shop")).unwrap();
         let answer = client.tags(&closed, None, OCI_LIMIT).await;
@@ -228,6 +229,7 @@ async fn a_registry_that_refuses_or_keeps_silent_is_told_apart() {
             Err(FileFault::Forbidden)
         );
     }
+    assert!(idle.seen().is_empty());
 }
 
 #[test]

@@ -4,10 +4,10 @@ use std::io::{Cursor, Read};
 use chrono::{DateTime, Utc};
 use keel_kube_client::clean;
 use saphyr_parser::{BufferedInput, Event, Parser, ScalarStyle};
-use semver::Version;
 use url::Url;
 
 use super::feed::{Capped, Characters, Gauge, Head};
+use super::tags::Facts;
 use super::{
     CHART_LIMIT, Chart, ChartVersion, DEPTH_LIMIT, DESCRIPTION_LIMIT, Error, HOME_LIMIT, Index,
     KEY_LIMIT, NAME_LIMIT, TEXT_LIMIT, TOTAL_VERSION_LIMIT, VERSION_LIMIT, json, version,
@@ -223,12 +223,12 @@ impl Reader {
         if self.names.contains(name) {
             return Err(Error::RepeatedKey { line });
         }
-        if !is_name(name) {
-            self.index.unusable.charts += 1;
-        } else if self.index.charts.len() == CHART_LIMIT {
-            self.index.over_limit.charts += 1;
-        } else {
-            self.chart = Some(ChartDraft::new(name));
+        match ChartDraft::named(name) {
+            None => self.index.unusable.charts += 1,
+            Some(_) if self.index.charts.len() == CHART_LIMIT => {
+                self.index.over_limit.charts += 1;
+            }
+            chart => self.chart = chart,
         }
         Ok(())
     }
@@ -307,7 +307,7 @@ fn is_name(text: &str) -> bool {
 }
 
 #[derive(Default)]
-struct ReleaseDraft {
+pub(super) struct ReleaseDraft {
     app_version: Option<String>,
     created: Option<String>,
     deprecated: Option<String>,
@@ -318,6 +318,27 @@ struct ReleaseDraft {
 }
 
 impl ReleaseDraft {
+    pub(super) fn of(version: &str, facts: Option<&Facts>) -> Self {
+        let cleaned = |text: Option<&str>, limit| text.map(|text| clean(text, limit));
+        let named = Self {
+            version: Some(exact(version)),
+            ..Self::default()
+        };
+        let Some(facts) = facts else {
+            return named;
+        };
+        Self {
+            app_version: cleaned(facts.app_version.as_deref(), TEXT_LIMIT),
+            deprecated: facts
+                .deprecated
+                .map(|is_deprecated| is_deprecated.to_string()),
+            description: cleaned(facts.description.as_deref(), DESCRIPTION_LIMIT),
+            home: facts.home.as_deref().and_then(home),
+            kube_version: cleaned(facts.kube_version.as_deref(), TEXT_LIMIT),
+            ..named
+        }
+    }
+
     fn set(&mut self, field: Field, text: &str, line: usize) -> Result<(), Error> {
         let (kept, text) = match field {
             Field::AppVersion => (&mut self.app_version, clean(text, TEXT_LIMIT)),
@@ -366,14 +387,14 @@ fn moment(text: &str) -> Option<DateTime<Utc>> {
         .map(|moment| moment.to_utc())
 }
 
-enum Added {
+pub(super) enum Added {
     Kept,
     OverLimit,
     Unusable,
 }
 
 struct Newest {
-    rank: (bool, Version, String),
+    rank: version::Rank,
     description: Option<String>,
     home: Option<String>,
     kube_version: Option<String>,
@@ -381,24 +402,24 @@ struct Newest {
     entry: ChartVersion,
 }
 
-struct ChartDraft {
+pub(super) struct ChartDraft {
     name: String,
     newest: Option<Newest>,
-    versions: BTreeMap<(Version, String), ChartVersion>,
+    versions: BTreeMap<version::Place, ChartVersion>,
     cut: bool,
 }
 
 impl ChartDraft {
-    fn new(name: &str) -> Self {
-        Self {
+    pub(super) fn named(name: &str) -> Option<Self> {
+        is_name(name).then(|| Self {
             name: name.to_owned(),
             newest: None,
             versions: BTreeMap::new(),
             cut: false,
-        }
+        })
     }
 
-    fn add(&mut self, release: ReleaseDraft) -> Added {
+    pub(super) fn add(&mut self, release: ReleaseDraft) -> Added {
         let text = release.version.unwrap_or_default();
         let Some(version) = version::parse(&text) else {
             return Added::Unusable;
@@ -412,7 +433,7 @@ impl ChartDraft {
             app_version: filled(release.app_version),
             created_at: release.created.as_deref().and_then(moment),
         };
-        let rank = (version.pre.is_empty(), version, text);
+        let rank = version::rank(version, text);
         if self.newest.as_ref().is_none_or(|known| known.rank < rank) {
             self.newest = Some(Newest {
                 rank,
@@ -434,7 +455,7 @@ impl ChartDraft {
         Added::Kept
     }
 
-    fn finish(self) -> Option<Chart> {
+    pub(super) fn finish(self) -> Option<Chart> {
         let newest = self.newest?;
         let mut versions: Vec<_> = self.versions.into_values().rev().collect();
         if !versions

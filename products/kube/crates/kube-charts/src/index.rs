@@ -2,6 +2,7 @@ mod error;
 mod feed;
 mod json;
 mod reader;
+mod tags;
 mod version;
 
 #[cfg(test)]
@@ -13,6 +14,7 @@ use chrono::{DateTime, Utc};
 
 pub use error::Error;
 pub use feed::{Unpacked, unpack};
+pub use tags::{CONFIG_KIND, newest, of_tags};
 pub use version::newer;
 
 pub const INPUT_LIMIT: u64 = 64 * 1024 * 1024;

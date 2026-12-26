@@ -11,10 +11,10 @@ use keel::sdk::system::{AdvisoryLock, Caller, CallerOptions, ContextExt, SecretC
 use keel::sdk::tokio::sync::Notify;
 use keel::sdk::tokio::task::spawn_blocking;
 use keel_kube_charts::index::{self, Index, LeftOut};
-use keel_registry::Fetched;
+use keel_registry::{Fetched, Login, Repository};
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt, owner};
 
-use crate::address::Address;
+use crate::address::{Address, RepositoryKind};
 use crate::api::{ChartFiles, Network};
 use crate::entity::{chart, repository};
 use crate::keep::login_of;
@@ -31,7 +31,6 @@ const PAUSES: [(i32, TimeDelta); 3] = [
 ];
 const SLACK: TimeDelta = TimeDelta::minutes(30);
 const LOCK_KEY: i64 = i64::from_be_bytes(*b"keelchrt");
-const INDEX: &str = "index";
 const READY: &str = "ready";
 const FAILED: &str = "error";
 const MISSING: &str = "keel.error.service_missing";
@@ -107,7 +106,6 @@ impl Reader {
         let now = run.scheduled_at();
         repository::Entity::update_many()
             .col_expr(repository::Column::QueuedAt, Expr::value(now))
-            .filter(repository::Column::Kind.eq(INDEX))
             .filter(repository::Column::QueuedAt.is_null())
             .filter(is_due(now))
             .exec(&run.db())
@@ -153,19 +151,51 @@ impl Attached {
     }
 
     async fn read(&self, row: &repository::Model) -> Outcome {
-        if row.kind != INDEX {
-            return Outcome::Failed(reason::UNSUPPORTED);
-        }
-        let Ok(address) = Address::parse(&row.url) else {
+        let kind = RepositoryKind::of(&row.kind);
+        let Some(address) = Address::parse(&row.url)
+            .ok()
+            .filter(|address| Some(address.kind()) == kind)
+        else {
             return Outcome::Failed(reason::ADDRESS);
         };
         let Some(login) = login_of(self.cipher.as_ref(), row) else {
             return Outcome::Failed(reason::SEALED);
         };
-        let fetched = self
-            .files
-            .file(&address.index(), row.etag.as_deref(), login.as_ref())
-            .await;
+        match &address {
+            Address::Index(_) => self.listed(row, &address.door(), login.as_ref()).await,
+            Address::Oci(repository) => self.tagged(row, repository, login.as_ref()).await,
+        }
+    }
+
+    async fn tagged(
+        &self,
+        row: &repository::Model,
+        repository: &Repository,
+        login: Option<&Login>,
+    ) -> Outcome {
+        let tags = match self.files.tags(repository, login).await {
+            Ok(tags) => tags,
+            Err(fault) => return Outcome::Failed(reason::of_registry(fault)),
+        };
+        let Some(newest) = index::newest(&tags) else {
+            return Outcome::Failed(reason::NO_VERSIONS);
+        };
+        let config = match self.files.config(repository, newest, login).await {
+            Ok(Some(config)) => config,
+            Ok(None) => return Outcome::Failed(reason::NOT_CHART),
+            Err(fault) => return Outcome::Failed(reason::of_registry(fault)),
+        };
+        match index::of_tags(&tags, &config) {
+            Ok(index) => Outcome::Read { etag: None, index },
+            Err(error) => {
+                tracing::warn!(repository = row.id, error = %error, "a chart in a registry was not understood");
+                Outcome::Failed(reason::of_index(error))
+            }
+        }
+    }
+
+    async fn listed(&self, row: &repository::Model, url: &str, login: Option<&Login>) -> Outcome {
+        let fetched = self.files.file(url, row.etag.as_deref(), login).await;
         let (etag, body) = match fetched {
             Ok(Fetched::NotModified) => return Outcome::Same,
             Ok(Fetched::File { etag, body }) => (etag, body),

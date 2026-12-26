@@ -12,6 +12,8 @@ pub enum Error {
     NotText,
     #[error("the file is not an index of charts")]
     NotAnIndex,
+    #[error("the registry holds something else than a chart")]
+    NotAChart,
     #[error("line {line} is neither valid YAML nor valid JSON")]
     Syntax { line: usize },
     #[error("line {line} uses an anchor or an alias, which an index may not")]

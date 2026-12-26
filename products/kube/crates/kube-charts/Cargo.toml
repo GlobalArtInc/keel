@@ -1,6 +1,6 @@
 [package]
 name = "keel-kube-charts"
-description = "A streaming reader of chart repository indexes: the few fields KeelKube shows, within fixed limits"
+description = "A reader of chart repository indexes and of the tags of a chart in a registry: the few fields KeelKube shows, within fixed limits"
 version.workspace = true
 license.workspace = true
 edition.workspace = true

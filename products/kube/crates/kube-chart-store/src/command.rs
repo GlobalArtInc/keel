@@ -1,11 +1,17 @@
+use crate::address::REGISTRY;
+
 const RELEASE_MAX: usize = 53;
 const NAMELESS: &str = "chart";
 
 pub(crate) fn install(chart: &str, url: &str, version: &str) -> String {
     let release = release_of(chart);
+    let from = if url.starts_with(REGISTRY) {
+        quoted(url)
+    } else {
+        format!("{} \\\n  --repo {}", quoted(chart), quoted(url))
+    };
     [
-        format!("helm upgrade --install {release} {}", quoted(chart)),
-        format!("--repo {}", quoted(url)),
+        format!("helm upgrade --install {release} {from}"),
         format!("--version {}", quoted(version)),
         format!("--namespace {release} --create-namespace"),
     ]
@@ -53,6 +59,19 @@ mod tests {
             [
                 "helm upgrade --install storefront storefront \\",
                 "  --repo https://charts.example.com/shop \\",
+                "  --version 4.2.1+build.7 \\",
+                "  --namespace storefront --create-namespace",
+            ]
+            .join("\n")
+        );
+        assert_eq!(
+            install(
+                "storefront",
+                "oci://registry.example.com/charts/shop",
+                "4.2.1+build.7"
+            ),
+            [
+                "helm upgrade --install storefront oci://registry.example.com/charts/shop \\",
                 "  --version 4.2.1+build.7 \\",
                 "  --namespace storefront --create-namespace",
             ]

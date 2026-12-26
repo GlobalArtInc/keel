@@ -6,7 +6,7 @@ use flate2::write::GzEncoder;
 use super::reader;
 use super::{
     CHART_LIMIT, DESCRIPTION_LIMIT, Error, HELD_LIMIT, Index, LeftOut, TOTAL_VERSION_LIMIT,
-    VALUE_LIMIT, VERSION_LIMIT, newer, read, unpack,
+    VALUE_LIMIT, VERSION_LIMIT, newer, newest, of_tags, read, unpack,
 };
 use crate::index::feed::unpack_within;
 
@@ -495,6 +495,70 @@ fn a_newer_version_is_offered() {
             "{candidate} over {installed}"
         );
     }
+}
+
+fn tags(tags: &[&str]) -> Vec<String> {
+    tags.iter().map(|tag| (*tag).to_owned()).collect()
+}
+
+#[test]
+fn the_tags_of_a_registry_are_the_versions_of_its_chart() {
+    let kept = tags(&[
+        "1.9.0",
+        "sha256-0a.sig",
+        "1.10.0_build.2",
+        "2.0.0-rc.1",
+        "latest",
+        "v1.8.0",
+        "1.9.0",
+    ]);
+    assert_eq!(newest(&kept), Some("1.10.0_build.2"));
+    let config = r#"{ "name": "shop", "version": "7.7.7", "appVersion": "v3", "deprecated": true,
+        "description": "Takes\u0007 orders", "home": "http://shop.example.com",
+        "kubeVersion": ">=1.31.0-0", "maintainers": [{ "name": "a" }] }"#;
+    let index = of_tags(&kept, config.as_bytes()).unwrap();
+    assert_eq!(index.charts.len(), 1);
+    let chart = &index.charts[0];
+    let versions: Vec<&str> = chart
+        .versions
+        .iter()
+        .map(|kept| kept.version.as_str())
+        .collect();
+    assert_eq!(
+        versions,
+        ["2.0.0-rc.1", "1.10.0+build.2", "1.9.0", "v1.8.0"]
+    );
+    assert_eq!(chart.name, "shop");
+    assert_eq!(chart.version, "1.10.0+build.2");
+    assert_eq!(chart.app_version.as_deref(), Some("v3"));
+    assert_eq!(chart.kube_version.as_deref(), Some(">=1.31.0-0"));
+    assert_eq!(chart.home, None);
+    assert!(chart.deprecated);
+    let described = chart.description.as_deref().unwrap();
+    assert!(!described.contains('\u{7}'), "{described:?}");
+    assert!(chart.versions[0].app_version.is_none());
+}
+
+#[test]
+fn a_registry_keeps_the_newest_thousand_versions_and_only_of_a_chart() {
+    let many: Vec<String> = (0..=VERSION_LIMIT)
+        .map(|minor| format!("1.{minor}.0"))
+        .collect();
+    let index = of_tags(&many, br#"{ "name": "shop" }"#).unwrap();
+    assert_eq!(index.over_limit.versions, 1);
+    assert_eq!(index.charts[0].versions.len(), VERSION_LIMIT);
+    assert!(index.charts[0].versions_cut);
+    assert_eq!(newest(&tags(&["latest", "1.0"])), None);
+    let one = tags(&["1.0.0"]);
+    for config in ["", "[]", "{}", r#"{ "name": "--set" }"#, r#"{ "name": 1 }"#] {
+        assert_eq!(
+            of_tags(&one, config.as_bytes()),
+            Err(Error::NotAChart),
+            "{config}"
+        );
+    }
+    let unversioned = of_tags(&tags(&["latest"]), br#"{ "name": "shop" }"#);
+    assert_eq!(unversioned, Err(Error::NotAChart));
 }
 
 #[test]
