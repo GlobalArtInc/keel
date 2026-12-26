@@ -1136,20 +1136,23 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   namespaces of the chosen cluster. Its choices are the `options` function `narrow.func`, called
   with `scope.<switcher.param>` set to the present choice; `total` of the answer is the number the
   chosen are counted against and `tag` of a choice the key of the word beside its label. The value
-  goes into the query parameter `narrow.param`, and only to the entries marked `narrowed`; on any
-  other entry the choice has no effect. It only narrows what is shown and is not a right: nothing
-  is hidden from a caller by it, and what the caller may read is decided by the function of the
-  screen on every call. The value is that of the address, else what the workspace tab had, else that
-  of an earlier tab of its block, else the one remembered for the present choice of the switcher,
-  which only an apply by the person changes. What a tab showed is kept until the page is reloaded,
-  the default included, so the remembered value reaches a tab only when the person goes there
-  through the menu or opens the section in a tab that has no value of its own: a change of the
-  memory, another window or a branch of the menu does not change the address, and after "back" or
-  "forward" the address is taken as it is. An address and the memory are untrusted input, so
-  anything but a DNS-1123 name is dropped. While the address of a narrowed screen holds names, a
-  line above the screen lists up to five of them and the number of the others, with a button that
-  drops the choice from the address and the memory and moves the focus to the second choice in the
-  menu, or to the active workspace tab when the menu is collapsed or hidden.
+  goes into the query parameter `narrow.param`, and only to the entries marked `narrowed` and the
+  screens named in `narrow.also`; on any other screen the choice has no effect. A screen of
+  `narrow.also` opened without the parameter takes, before the rest of the order below, what an
+  earlier tab of its block showed, so a link followed from a screen without the choice keeps it. It
+  only narrows what is shown and is not a right: nothing is hidden from a caller by it, and what the
+  caller may read is decided by the function of the screen on every call. The value is that of the
+  address, else what the workspace tab had, else that of an earlier tab of its block, else the one
+  remembered for the present choice of the switcher, which only an apply by the person changes. What
+  a tab showed is kept until the page is reloaded, the default included, so the remembered value
+  reaches a tab only when the person goes there through the menu or opens the section in a tab that
+  has no value of its own: a change of the memory, another window or a branch of the menu does not
+  change the address, and after "back" or "forward" the address is taken as it is. An address and
+  the memory are untrusted input, so anything but a DNS-1123 name is dropped. While the address of a
+  narrowed screen holds names, a line above the screen lists up to five of them and the number of
+  the others, with a button that drops the choice from the address and the memory and moves the
+  focus to the second choice in the menu, or to the active workspace tab when the menu is collapsed
+  or hidden.
 - The sidebar is compact (`density="compact"`, rows of 32 px, item text of 14 px). With a strip it is
   282 px wide, 82 of the strip and 200 of the menu; without one it is 264 px. The width cannot be
   changed, and only the pin is remembered, in `localStorage['keel-sidebar-collapsed']`. With the pin

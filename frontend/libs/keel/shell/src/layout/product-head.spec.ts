@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { Location } from '@angular/common';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { NavigationStart, Router } from '@angular/router';
 import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
@@ -61,6 +62,20 @@ const NARROWED: BootSwitcher = {
   ...SWITCHER,
   narrow: { label: 'kube.menu.namespaces', func: NAMESPACES, param: 'namespaces' },
 };
+
+const REACHING: BootSwitcher = {
+  ...SWITCHER,
+  narrow: {
+    label: 'kube.menu.namespaces',
+    func: NAMESPACES,
+    param: 'namespaces',
+    also: ['kube.custom.list'],
+  },
+};
+
+const PODS = '/f/kube.pod.list?cluster=c1';
+const NODES = '/f/kube.node.list?cluster=c1';
+const CUSTOM = '/f/kube.custom.list?cluster=c1&kind=widgets';
 
 const NAMES: Choice[] = [
   { value: 'data', label: 'data', hint: '22 pods' },
@@ -185,6 +200,17 @@ async function render(
 
 async function go(fixture: Fixture, url: string): Promise<void> {
   await TestBed.inject(Router).navigateByUrl(url);
+  await settle(fixture);
+}
+
+async function followTo(fixture: Fixture, url: string): Promise<void> {
+  const workspace = TestBed.inject(KeelWorkspace);
+  workspace.expectChild(workspace.activeId());
+  await go(fixture, url);
+}
+
+async function back(fixture: Fixture): Promise<void> {
+  TestBed.inject(Location).back();
   await settle(fixture);
 }
 
@@ -726,5 +752,66 @@ describe('the menu of a product', () => {
       expect(shownLine(fixture)).toBe('');
       expect(showAll(fixture)).toBeNull();
     }
+  });
+
+  it('lets the second choice reach a list of the section that is not in its menu', async () => {
+    const { fixture } = await render(CLUSTERS, REACHING);
+    await go(fixture, `${CUSTOM}&namespaces=data`);
+    expect(narrowButton(fixture)?.classList).not.toContain('dimmed');
+    expect(narrowButton(fixture)?.textContent?.trim()).toBe('data');
+    expect(shownLine(fixture)).toBe('Shown only: data');
+  });
+
+  it('completes such a list with what was in effect where it was followed from', async () => {
+    const { fixture } = await render(CLUSTERS, REACHING);
+    TestBed.inject(Router).setUpLocationChangeListener();
+    await go(fixture, `${PODS}&namespaces=data`);
+    await go(fixture, NODES);
+    const navigate = jest.spyOn(TestBed.inject(Router), 'navigateByUrl');
+    await followTo(fixture, CUSTOM);
+    expect(url()).toBe(`${CUSTOM}&namespaces=data`);
+    expect(navigate).toHaveBeenCalledWith(`${CUSTOM}&namespaces=data`, { replaceUrl: true });
+
+    await back(fixture);
+    expect(url()).toBe(NODES);
+    await back(fixture);
+    expect(url()).toBe(`${PODS}&namespaces=data`);
+  });
+
+  it('completes such a list with the remembered names when the tab has shown nothing', async () => {
+    const boot = clusterBoot(REACHING);
+    const sections = { 'kube/resources': { value: 'c1', narrowed: { c1: 'shop' } } };
+    localStorage.setItem(storageKey(boot), JSON.stringify({ v: 1, sections }));
+    const { fixture } = await render(CLUSTERS, REACHING);
+    await go(fixture, CUSTOM);
+    expect(url()).toBe(`${CUSTOM}&namespaces=shop`);
+  });
+
+  it('leaves the address of such a list alone for the default, whatever another tab shows', async () => {
+    const { fixture } = await render(CLUSTERS, REACHING);
+    await go(fixture, `${PODS}&namespaces=data`);
+    await go(fixture, `${NODES}&_tab=2`);
+    await followTo(fixture, CUSTOM);
+    expect(url()).toBe(CUSTOM);
+    expect(narrowButton(fixture)?.textContent?.trim()).toBe('All but system');
+  });
+
+  it('applies a new choice to the address of a list outside the menu', async () => {
+    const { fixture, boot } = await render(CLUSTERS, REACHING);
+    await go(fixture, `${CUSTOM}&namespaces=data`);
+    await click(fixture, narrowButton(fixture));
+    await click(fixture, popup('[data-value="shop"]'));
+    await click(fixture, popup('[data-action="show"]'));
+    expect(url()).toBe(`${CUSTOM}&namespaces=data,shop`);
+    expect(remembersNarrow(boot)).toEqual({ c1: 'data,shop' });
+  });
+
+  it('keeps the entries of the menu as they were beside a list outside it', async () => {
+    const { fixture } = await render(CLUSTERS, REACHING);
+    await go(fixture, `${PODS}&namespaces=data`);
+    await go(fixture, NODES);
+    expect(url()).toBe(NODES);
+    expect(narrowButton(fixture)?.classList).toContain('dimmed');
+    expect(link(fixture, 'kube.node.list')?.getAttribute('href')).toBe(NODES);
   });
 });

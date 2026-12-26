@@ -237,13 +237,15 @@ export class KeelProductMenu {
   });
   private readonly chosen = computed(() => choiceIn(this.list(), this.value()));
   private readonly narrowing = computed(() => this.switcher()?.narrow ?? null);
+  private readonly offMenuFuncs = computed(() => new Set(this.narrowing()?.also ?? []));
   private readonly narrowedFuncs = computed(
     () =>
-      new Set(
-        itemLeaves(this.section()?.children ?? [])
+      new Set([
+        ...itemLeaves(this.section()?.children ?? [])
           .filter((leaf) => leaf.narrowed === true)
           .map((leaf) => leaf.func),
-      ),
+        ...this.offMenuFuncs(),
+      ]),
   );
   private readonly takesNarrow = computed(() => {
     const data: unknown = this.tabs.activeTab()?.data;
@@ -255,6 +257,25 @@ export class KeelProductMenu {
     return narrow === null || !this.takesNarrow() || !isTabData(data)
       ? null
       : this.narrowIn(data.url, narrow.param);
+  });
+  private readonly narrowCarried = computed(() => {
+    const active = this.tabs.activeId();
+    const data: unknown = this.tabs.activeTab()?.data;
+    if (active === null || !isTabData(data) || data.func === null) {
+      return null;
+    }
+    if (!this.offMenuFuncs().has(data.func)) {
+      return null;
+    }
+    const block = blockOf(this.tabs.tabs(), active);
+    const [nearest] = block
+      .slice(
+        0,
+        block.findIndex((tab) => tab.id === active),
+      )
+      .reverse()
+      .flatMap((tab) => this.keptNarrow(tab.id) ?? []);
+    return nearest ?? null;
   });
   private readonly narrowInherited = computed(() => {
     const narrow = this.narrowing();
@@ -286,10 +307,7 @@ export class KeelProductMenu {
   });
   private readonly narrowHad = computed(() => {
     const active = this.tabs.activeId();
-    const held = active === null ? null : this.shownByTab.narrowOf(active);
-    return held !== null && held.section === this.path() && held.chosen === this.value()
-      ? held.value
-      : null;
+    return active === null ? null : this.keptNarrow(active);
   });
   private readonly narrowValue = computed(() => {
     const path = this.path();
@@ -300,6 +318,7 @@ export class KeelProductMenu {
     return (
       this.narrowAddress() ??
       this.narrowHad() ??
+      this.narrowCarried() ??
       this.narrowInherited() ??
       rememberedNarrow(this.memory(), path, chosen) ??
       NARROW_DEFAULT
@@ -778,6 +797,13 @@ export class KeelProductMenu {
     const open = new Set(this.tabs.tabs().map((item) => item.id));
     const kept = new Map([...this.tabValues()].filter(([id]) => open.has(id)));
     this.tabValues.set(kept.set(tab, { section, value }));
+  }
+
+  private keptNarrow(tab: string): string | null {
+    const held = this.shownByTab.narrowOf(tab);
+    return held !== null && held.section === this.path() && held.chosen === this.value()
+      ? held.value
+      : null;
   }
 
   private keepBlockNarrow(narrow: TabNarrow): void {
