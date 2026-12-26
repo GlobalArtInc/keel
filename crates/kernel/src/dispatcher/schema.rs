@@ -5,6 +5,7 @@ use keel_types::descriptor::KeelAttrs;
 use serde_json::{Map, Value};
 
 const MAX_DEPTH: usize = 8;
+const ADDRESS_FORMAT: &str = "uri";
 const BRANCHES: [&str; 3] = ["anyOf", "oneOf", "allOf"];
 const OPENING: [&str; 10] = [
     "$ref",
@@ -41,6 +42,7 @@ pub struct Node {
     pub attrs: KeelAttrs,
     pub required: bool,
     pub base64: bool,
+    pub address: bool,
     pub nested: Tree,
 }
 
@@ -78,6 +80,7 @@ fn build(schema: &Value, defs: &Map<String, Value>, depth: usize) -> Tree {
                         .get("contentEncoding")
                         .and_then(Value::as_str)
                         .is_some_and(|encoding| encoding.eq_ignore_ascii_case(BASE64_ENCODING)),
+                    address: property.get("format").and_then(Value::as_str) == Some(ADDRESS_FORMAT),
                     nested: build(property, defs, depth + 1),
                 };
                 (name.clone(), node)

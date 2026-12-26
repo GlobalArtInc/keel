@@ -57,7 +57,7 @@ pub fn retain_declared(params: &mut Map<String, Value>, declared: &BTreeSet<Stri
 pub fn mask(plan: &Plan, params: &mut Map<String, Value>) {
     match params.get_mut(FIELDS) {
         None | Some(Value::Null) => {}
-        Some(fields @ Value::Object(_)) => plan.mask(fields),
+        Some(fields @ Value::Object(_)) => plan.mask_sent(fields),
         Some(unreadable) => *unreadable = Value::String(MASKED.to_owned()),
     }
 }
