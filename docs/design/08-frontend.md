@@ -757,7 +757,8 @@ listing it; unsaved input inside a view is not kept.
 
 A list whose descriptor has `ui.detail` and no `ui.layout` (`List::aside`) opens the object of a row
 in a panel over itself. The panel lies over the right part of the working area; the list under it is
-dimmed and does not work, while the menu, the tabs and the right rail stay live. The query parameter
+dimmed and does not work, and so are the tabs of a section and the line of the namespaces shown,
+while the menu, the header with its tabs and the right rail stay live. The query parameter
 `selected` holds the key of the chosen row and `_at` the step shown inside the panel. A shell built
 before the panel does not read a `detail` that comes without a `layout` and opens the object as a
 page.
@@ -802,9 +803,11 @@ Another row makes the content anew, 250 ms after the last turn, and closing dest
 namespaces close the panel as another cluster does; after "Stay" the menu keeps the old choice.
 
 The panel takes 53% of the working area, from 560 to 880 px. Its edge is a separator that the mouse
-drags and the arrow keys move; it keeps the panel at 480 px or more and 440 px of the list in sight,
-and a double click gives the usual width back. The chosen share of the area is stored in the browser
-under `keel.aside.v1.<principal>` as `{ "share": 0.53 }`; anything else there means the usual width.
+drags and the arrow keys move, and Home and End take to its narrowest and widest; it keeps the panel
+at 480 px or more and 440 px of the list in sight, and a double click gives the usual width back. The
+chosen share of the area is one for every panel of a person, in other tabs of the browser too, and is
+stored under `keel.aside.v1.<principal>` as `{ "share": 0.53 }`; anything else there means the usual
+width.
 "Full width", and `KeelAside.widen()`, give the panel the whole area with a link back to the list in
 its header, and do not make the content anew. A working area under 1010 px is taken whole in the same
 way, with nothing to drag; the area is measured, not the window.
