@@ -10,6 +10,7 @@ use crate::object_list::{self, Own, Reader, Reads};
 use crate::pending_pods::{self, PendingPods};
 use crate::pod_list::{self, Pods};
 use crate::service_list::{self, Services};
+use crate::standing::Standing;
 use crate::{namespaces, workloads};
 
 const BRANCHES: [(&str, &str, &str, i32); 10] = [
@@ -56,6 +57,7 @@ pub struct OwnColumn {
     pub from: &'static str,
     pub other: Option<&'static str>,
     pub shape: Shape,
+    pub(crate) standing: Option<Standing>,
 }
 
 pub struct Section {
@@ -67,7 +69,9 @@ pub struct Section {
     pub(crate) own: Option<&'static dyn Own>,
 }
 
-const READY: OwnColumn = column("ready", "Ready", Shape::Flag);
+const SYNCED: OwnColumn = standing("ready", "Ready", Standing::Synced);
+const READY: OwnColumn = standing("ready", "Ready", Standing::Ready);
+const ACTIVE: OwnColumn = standing("active", "Active", Standing::Active);
 const MESSAGE: OwnColumn = column("message", "Status", Shape::Text);
 
 pub static SECTIONS: &[Section] = &[
@@ -268,8 +272,7 @@ pub static SECTIONS: &[Section] = &[
             column("min", "Min", Shape::Number),
             column("max", "Max", Shape::Number),
             READY,
-            column("active", "Active", Shape::Flag),
-            column("paused", "Paused", Shape::Flag),
+            ACTIVE,
         ],
         own: None,
     },
@@ -282,8 +285,7 @@ pub static SECTIONS: &[Section] = &[
             column("min", "Min", Shape::Number),
             column("max", "Max", Shape::Number),
             READY,
-            column("active", "Active", Shape::Flag),
-            column("paused", "Paused", Shape::Flag),
+            ACTIVE,
         ],
         own: None,
     },
@@ -359,7 +361,7 @@ pub static SECTIONS: &[Section] = &[
         kinds: &["gateway_class"],
         columns: &[
             column("controller", "Controller", Shape::Text),
-            column("accepted", "Accepted", Shape::Flag),
+            standing("accepted", "Accepted", Standing::Settled),
         ],
         own: None,
     },
@@ -371,7 +373,7 @@ pub static SECTIONS: &[Section] = &[
         columns: &[
             column("class", "Class", Shape::Text),
             column("address", "Address", Shape::Text),
-            column("programmed", "Programmed", Shape::Flag),
+            standing("programmed", "Programmed", Standing::Settled),
         ],
         own: None,
     },
@@ -522,7 +524,7 @@ pub static SECTIONS: &[Section] = &[
         path: "kube/resources/flux/kustomizations",
         order: 20,
         kinds: &["kustomization"],
-        columns: &[READY, MESSAGE],
+        columns: &[SYNCED, MESSAGE],
         own: None,
     },
     Section {
@@ -530,7 +532,7 @@ pub static SECTIONS: &[Section] = &[
         path: "kube/resources/flux/helm-releases",
         order: 30,
         kinds: &["helm_release"],
-        columns: &[READY, MESSAGE],
+        columns: &[SYNCED, MESSAGE],
         own: None,
     },
     Section {
@@ -546,7 +548,7 @@ pub static SECTIONS: &[Section] = &[
         ],
         columns: &[
             either("url", ["URL", "Endpoint"], Shape::Address),
-            READY,
+            SYNCED,
             MESSAGE,
         ],
         own: None,
@@ -560,7 +562,7 @@ pub static SECTIONS: &[Section] = &[
             "image_policy",
             "image_update_automation",
         ],
-        columns: &[READY, MESSAGE],
+        columns: &[SYNCED, MESSAGE],
         own: None,
     },
     Section {
@@ -568,7 +570,7 @@ pub static SECTIONS: &[Section] = &[
         path: "kube/resources/flux/notifications",
         order: 60,
         kinds: &["alert", "provider", "receiver"],
-        columns: &[READY],
+        columns: &[SYNCED],
         own: None,
     },
     Section {
@@ -619,6 +621,14 @@ const fn column(key: &'static str, from: &'static str, shape: Shape) -> OwnColum
         from,
         other: None,
         shape,
+        standing: None,
+    }
+}
+
+const fn standing(key: &'static str, from: &'static str, standing: Standing) -> OwnColumn {
+    OwnColumn {
+        standing: Some(standing),
+        ..column(key, from, Shape::Text)
     }
 }
 
