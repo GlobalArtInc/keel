@@ -151,13 +151,13 @@ fn nothing(
     call: &Call<ListQuery>,
     standing: &[Standing],
     words: &Words,
-) -> Option<(Notice, Vec<String>)> {
+) -> Result<Option<(Notice, Vec<String>)>> {
     if standing.is_empty() || standing.iter().any(|one| one.charts > 0) {
-        return None;
+        return Ok(None);
     }
-    if let Some((failed, notice)) = unread(standing, words) {
+    if let Some((failed, notice)) = unread(call, standing, words)? {
         let others = standing.iter().filter(|one| one.id != failed.id);
-        return Some((notice, said(call, others, words)));
+        return Ok(Some((notice, said(call, others, words))));
     }
     let waiting = said(call, standing, words);
     let notice = if waiting.is_empty() {
@@ -165,7 +165,7 @@ fn nothing(
     } else {
         Notice::new(words.say("kube.chart.notice.waiting", json!({}))).text(waiting.join(" "))
     };
-    Some((notice.tone(NoticeTone::Info), Vec::new()))
+    Ok(Some((notice.tone(NoticeTone::Info), Vec::new())))
 }
 
 struct Listing;
@@ -204,7 +204,7 @@ impl ListSource for Listing {
             .collect();
         let shown = Page::new(data, page.total);
         if page.total == 0 {
-            return Ok(match nothing(call, &standing, &words) {
+            return Ok(match nothing(call, &standing, &words)? {
                 Some((notice, notes)) => shown.notice(notice).notes(notes),
                 None => shown.notes(said(call, &standing, &words)),
             });

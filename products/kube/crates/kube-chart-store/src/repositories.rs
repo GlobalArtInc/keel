@@ -4,6 +4,7 @@ use keel::sdk::escape_like;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use keel::sdk::system::PermissionCatalogue;
 use keel_kube_clusters::api::CLUSTER_PARAM;
 
 use crate::change::{CREATE, DELETE, EDIT, MANAGE, REFRESH, RepositoryPick, missing};
@@ -89,24 +90,40 @@ impl Standing {
     }
 }
 
+fn may_edit(call: &Call<ListQuery>) -> Result<bool> {
+    let principal = call.principal();
+    Ok(principal.scope.admits_write()
+        && principal.scope.admits(EDIT)
+        && call
+            .require::<dyn PermissionCatalogue>()?
+            .holds(principal, MANAGE))
+}
+
 pub(crate) fn unread<'a>(
+    call: &Call<ListQuery>,
     standing: &'a [Standing],
     words: &Words,
-) -> Option<(&'a Standing, Notice)> {
-    let (one, reason) = standing
+) -> Result<Option<(&'a Standing, Notice)>> {
+    let Some((one, reason)) = standing
         .iter()
-        .find_map(|one| one.reason.as_ref().map(|reason| (one, reason)))?;
+        .find_map(|one| one.reason.as_ref().map(|reason| (one, reason)))
+    else {
+        return Ok(None);
+    };
     let notice = Notice::new(words.say(
         "kube.chart.repository.notice.title",
         json!({ "name": one.name }),
     ))
-    .text(reason.as_str())
-    .open(
+    .text(reason.as_str());
+    if !may_edit(call)? {
+        return Ok(Some((one, notice)));
+    }
+    let notice = notice.open(
         words.say("kube.chart.repository.notice.open", json!({})),
         EDIT,
         [("id".to_owned(), json!(one.id))],
     );
-    Some((one, notice))
+    Ok(Some((one, notice)))
 }
 
 fn told(words: &Words, code: &str) -> String {
@@ -168,7 +185,7 @@ impl ListSource for Listing {
         } else {
             shown.footer(footer(&standing, &words))
         };
-        Ok(match unread(&standing, &words) {
+        Ok(match unread(call, &standing, &words)? {
             Some((_, notice)) => shown.notice(notice),
             None => shown,
         })

@@ -3,6 +3,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 
 use keel::prelude::*;
 use keel::sdk::chrono::TimeDelta;
+use keel::types::Scope;
 use keel_kube_chart_store::api::{ChartFiles, Fetched, FileFault, Login};
 use keel_testkit::{Harness, Who, tokio};
 use tokio::sync::Semaphore;
@@ -626,6 +627,32 @@ async fn a_chart_says_that_some_of_its_versions_were_left_out() {
         stored(&harness).await,
         ["few|1.0.0|1", "many|1.1000.0|1000|cut"]
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_way_to_the_form_is_shown_only_to_who_may_change_the_repository() {
+    let harness = shelved().await;
+    let url = "https://closed-to-me.example.com";
+    added(&harness, "mine", url, Kept::Fault(FileFault::LoginWrong)).await;
+    let mut reader = harness.principal(Who::Admin).clone();
+    for (reach, is_shown) in [
+        (Scope::Full, true),
+        (Scope::ReadOnly, false),
+        (Scope::Functions(vec!["kube.chart.*".to_owned()]), true),
+        (
+            Scope::Functions(vec![CHARTS.to_owned(), REPOSITORIES.to_owned()]),
+            false,
+        ),
+    ] {
+        reader.scope = reach;
+        for list in [CHARTS, REPOSITORIES] {
+            let reply = harness.call_as_principal(&reader, list, json!({})).await;
+            let notice = &data(&reply)["notice"];
+            assert_eq!(notice["title"], json!("mine was not read"));
+            assert_eq!(notice["open"].is_object(), is_shown, "{list}");
+        }
+    }
     harness.finish().await;
 }
 
