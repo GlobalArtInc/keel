@@ -342,6 +342,7 @@ pub(crate) fn list() -> FunctionDef {
         .access(Level::Admin, READ)
         .unowned()
         .ui(List::new("kube.release.list.title")
+            .continuous()
             .scope([CLUSTER_PARAM, NAMESPACES_PARAM])
             .search(["name", "chart", "namespace", "status"])
             .column(Column::new("name", ColumnType::Text).sortable().primary())

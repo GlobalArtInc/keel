@@ -1261,6 +1261,7 @@ pub(crate) fn listed(
     let (first, others): (Vec<&OwnColumn>, Vec<&OwnColumn>) =
         section.columns.iter().partition(|own| own.key == STATUS);
     let mut screen = List::new(&format!("{}.title", section.function))
+        .continuous()
         .scope([CLUSTER_PARAM].into_iter().chain(narrowed))
         .search(
             [NAME]
