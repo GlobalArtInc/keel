@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use keel::prelude::*;
 use keel::sdk::sea_orm::sea_query::OnConflict;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
@@ -5,21 +7,33 @@ use keel::sdk::serde_json;
 use keel::sdk::system::SecretCipher;
 use keel_containers_compose::Variable;
 
-use crate::entity::{file, variable};
+use crate::check::Text;
+use crate::entity::{file, stack, variable};
 use crate::given::{Fate, SET_LIMIT, Taken};
 
 pub(crate) const ERROR_STORED: &str = "containers.stack.error.stored";
 const SEALED_LIMIT: usize = 16 * SET_LIMIT;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(crate = "keel::sdk::serde")]
 pub(crate) struct Snapshot {
     pub(crate) file: String,
     pub(crate) variables: Vec<SnapshotVariable>,
     pub(crate) files: Vec<SnapshotFile>,
+    #[serde(default)]
+    pub(crate) services: BTreeMap<String, Placed>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct Placed {
+    pub(crate) mark: String,
+    pub(crate) engine_id: Option<String>,
+    #[serde(default)]
+    pub(crate) is_in_doubt: bool,
+}
+
+#[derive(Deserialize, PartialEq, Eq, Serialize)]
 #[serde(crate = "keel::sdk::serde")]
 pub(crate) struct SnapshotVariable {
     pub(crate) name: String,
@@ -27,7 +41,7 @@ pub(crate) struct SnapshotVariable {
     pub(crate) secret: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq, Serialize)]
 #[serde(crate = "keel::sdk::serde")]
 pub(crate) struct SnapshotFile {
     pub(crate) name: String,
@@ -37,6 +51,35 @@ pub(crate) struct SnapshotFile {
 }
 
 impl Snapshot {
+    pub(crate) fn opened(cipher: &dyn SecretCipher, sealed: &str) -> Result<Self> {
+        if sealed.len() > SEALED_LIMIT {
+            return Err(KeelError::internal(ERROR_STORED));
+        }
+        let snapshot: Self = serde_json::from_slice(&cipher.open(sealed)?)
+            .map_err(|_| KeelError::internal(ERROR_STORED))?;
+        if snapshot.size() > SET_LIMIT {
+            return Err(KeelError::internal(ERROR_STORED));
+        }
+        Ok(snapshot)
+    }
+
+    pub(crate) fn sealed(&self, cipher: &dyn SecretCipher) -> Result<String> {
+        cipher.seal(&serde_json::to_vec(self)?)
+    }
+
+    pub(crate) fn is_like(&self, other: &Self) -> bool {
+        let marks = |snapshot: &Self| -> Vec<(String, String)> {
+            let services = snapshot.services.iter();
+            services
+                .map(|(service, placed)| (service.clone(), placed.mark.clone()))
+                .collect()
+        };
+        self.file == other.file
+            && self.variables == other.variables
+            && self.files == other.files
+            && marks(self) == marks(other)
+    }
+
     fn size(&self) -> usize {
         let values = self.variables.iter().map(|variable| variable.value.len());
         let contents = self.files.iter().filter_map(|file| file.content.as_ref());
@@ -107,16 +150,33 @@ impl Stored {
         }
     }
 
-    pub(crate) fn snapshot(&self, sealed: &str) -> Result<Snapshot> {
-        if sealed.len() > SEALED_LIMIT {
-            return Err(KeelError::internal(ERROR_STORED));
-        }
-        let snapshot: Snapshot = serde_json::from_slice(&self.cipher.open(sealed)?)
-            .map_err(|_| KeelError::internal(ERROR_STORED))?;
-        if snapshot.size() > SET_LIMIT {
-            return Err(KeelError::internal(ERROR_STORED));
-        }
-        Ok(snapshot)
+    pub(crate) fn applied(&self, row: &stack::Model) -> Result<Option<Snapshot>> {
+        let sealed = row.applied_sealed.as_deref();
+        let opened = sealed.map(|sealed| Snapshot::opened(self.cipher.as_ref(), sealed));
+        opened.transpose()
+    }
+
+    pub(crate) fn text(&self, row: &stack::Model) -> Result<Text> {
+        let variables = self.variables.iter().map(|variable| {
+            Ok(Variable {
+                name: variable.name.clone(),
+                value: self.value(variable)?,
+                secret: variable.sealed.is_some(),
+            })
+        });
+        let files = self.files.iter().map(|file| {
+            Ok(HeldFile {
+                name: file.name.clone(),
+                content: self.content(file)?,
+                secret: file.secret,
+            })
+        });
+        Ok(Text {
+            name: row.name.clone(),
+            text: row.file.clone(),
+            variables: variables.collect::<Result<_>>()?,
+            files: files.collect::<Result<_>>()?,
+        })
     }
 }
 

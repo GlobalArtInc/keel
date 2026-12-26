@@ -69,6 +69,12 @@
           "state": {
             "type": "string"
           },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "serverId": {
             "type": "string"
           },
@@ -103,24 +109,21 @@
       {
         "key": "state",
         "type": "status",
-        "sortable": true,
         "map": {
           "draft": "neutral",
           "error": "danger",
           "partial": "warning",
           "running": "success",
-          "stopped": "neutral"
-        },
-        "filter": {
-          "options": [
-            "draft",
-            "running",
-            "partial",
-            "stopped",
-            "error"
-          ]
+          "stopped": "neutral",
+          "unknown": "warning",
+          "working": "info"
         },
         "beside": true
+      },
+      {
+        "key": "note",
+        "type": "text",
+        "message": true
       },
       {
         "key": "serverId",
@@ -134,11 +137,21 @@
         "type": "number"
       }
     ],
+    "actions": [
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "containers.stack.save",
+        "icon": "plus"
+      }
+    ],
     "empty": {
-      "title": "containers.stack.empty"
+      "title": "containers.stack.empty",
+      "action": "create"
     },
     "invalidate_on": [
-      "containers.stack.*"
+      "containers.stack.*",
+      "containers.container.*"
     ]
   }
 }

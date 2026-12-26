@@ -122,7 +122,7 @@ fn on_container(
                 Order {
                     server,
                     function: name,
-                    objects: vec![of_container(&row)],
+                    objects: of_container(&row),
                     name: row.name,
                     op,
                     args: json!({}),
@@ -149,7 +149,7 @@ fn update() -> FunctionDef {
                 Order {
                     server,
                     function: UPDATE,
-                    objects: vec![of_container(&row)],
+                    objects: of_container(&row),
                     name: row.name,
                     op: ops::UPDATE_START,
                     args: json!({
@@ -177,7 +177,7 @@ fn remove() -> FunctionDef {
                 Order {
                     server,
                     function: REMOVE,
-                    objects: vec![of_container(&row)],
+                    objects: of_container(&row),
                     name: row.name,
                     op: ops::REMOVE,
                     args: json!({}),

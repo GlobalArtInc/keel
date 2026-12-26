@@ -2,13 +2,12 @@
   "keel": 1,
   "name": "containers.stack.save",
   "module": "containers_stack",
-  "kind": "action",
+  "kind": "form",
   "mode": "write",
   "access": {
     "level": "admin",
     "permission": "containers.stack.manage"
   },
-  "key": "stack",
   "params": {
     "title": "ContainersStackSave",
     "type": "object",
@@ -167,6 +166,12 @@
               "$ref": "#/$defs/ContainersStackRefusal"
             }
           },
+          "blocked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ContainersStackMessage"
+            }
+          },
           "services": {
             "type": "array",
             "items": {
@@ -191,6 +196,12 @@
               "$ref": "#/$defs/ContainersStackNote"
             }
           },
+          "folders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ContainersStackFolder"
+            }
+          },
           "changes": {
             "type": [
               "array",
@@ -202,16 +213,22 @@
           },
           "changesUnknown": {
             "type": "boolean"
+          },
+          "unrecorded": {
+            "type": "boolean"
           }
         },
         "required": [
           "applicable",
           "refusals",
+          "blocked",
           "services",
           "missingVariables",
           "missingFiles",
           "notes",
-          "changesUnknown"
+          "folders",
+          "changesUnknown",
+          "unrecorded"
         ]
       },
       "ContainersStackRefusal": {
@@ -246,6 +263,22 @@
         "required": [
           "line",
           "column",
+          "key",
+          "params"
+        ]
+      },
+      "ContainersStackMessage": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
           "key",
           "params"
         ]
@@ -362,6 +395,31 @@
           "column"
         ]
       },
+      "ContainersStackFolder": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "uid": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "gid": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          }
+        },
+        "required": [
+          "name",
+          "uid",
+          "gid"
+        ]
+      },
       "ContainersStackChange": {
         "type": "object",
         "properties": {
@@ -375,6 +433,12 @@
             "type": "string"
           },
           "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "why": {
             "type": [
               "string",
               "null"
@@ -436,5 +500,8 @@
         ]
       }
     }
+  },
+  "ui": {
+    "title": "containers.stack.save.title"
   }
 }

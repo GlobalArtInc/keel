@@ -8,7 +8,6 @@ use crate::value::Value;
 
 const KEPT_IN_PLACE: &[&str] = &["depends_on", "platform", "env_file"];
 const FILE_CHANGED: &str = "file_content";
-const CONTENTS: &[&str] = &[FILE_CHANGED, "configs", "secrets"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -50,6 +49,7 @@ pub struct Reason {
 struct Fact {
     value: Value,
     quiet: bool,
+    mounted: bool,
     line: usize,
 }
 
@@ -147,10 +147,12 @@ fn compare(old: &Facts, new: &Facts) -> Vec<Reason> {
     keys.into_iter()
         .filter_map(|key| {
             let (was, now) = (old.get(key), new.get(key));
-            if was.map(|fact| fact.value.expose()) == now.map(|fact| fact.value.expose()) {
+            if was.map(|fact| &fact.value) == now.map(|fact| &fact.value) {
                 return None;
             }
-            if CONTENTS.contains(&key.0) && (was.is_none() || now.is_none()) {
+            if let (Some(alone), None) | (None, Some(alone)) = (was, now)
+                && alone.mounted
+            {
                 return None;
             }
             let hidden = [was, now]
@@ -189,12 +191,69 @@ impl Collector<'_> {
     }
 
     fn put(&mut self, field: &'static str, name: &str, value: Value, line: usize) {
-        self.fact(field, name, value, false, line);
+        let fact = Fact {
+            value,
+            quiet: false,
+            mounted: false,
+            line,
+        };
+        self.fact(field, name, fact);
     }
 
-    fn fact(&mut self, field: &'static str, name: &str, value: Value, quiet: bool, line: usize) {
-        self.facts
-            .insert((field, name.to_owned()), Fact { value, quiet, line });
+    fn fact(&mut self, field: &'static str, name: &str, fact: Fact) {
+        self.facts.insert((field, name.to_owned()), fact);
+    }
+
+    fn content(&mut self, field: &'static str, name: &str, value: &Value, line: usize) {
+        let quiet = field == FILE_CHANGED;
+        let settings = self.facts.get(&(field, name.to_owned()));
+        let settings = settings.filter(|fact| !fact.mounted);
+        let (value, mounted) = match settings {
+            Some(fact) => {
+                let both = format!("{}\0{}", fact.value.expose(), value.expose());
+                (Value::secret(both), false)
+            }
+            None => (value.clone(), true),
+        };
+        let fact = Fact {
+            value,
+            quiet,
+            mounted,
+            line,
+        };
+        self.fact(field, name, fact);
+    }
+
+    fn variables(&mut self) {
+        let service = self.service;
+        let secret = service.env_files.iter().filter(|file| file.secret);
+        let secret: BTreeMap<&str, usize> =
+            secret.map(|file| (file.name.as_str(), file.line)).collect();
+        let mut closed: BTreeMap<&str, String> = BTreeMap::new();
+        for variable in &service.variables {
+            let file = variable.file.as_deref();
+            if let Some(file) = file.filter(|file| secret.contains_key(file)) {
+                let written = format!("{}\0{}\0", variable.name, variable.value.expose());
+                closed.entry(file).or_default().push_str(&written);
+                continue;
+            }
+            let fact = Fact {
+                value: variable.value.clone(),
+                quiet: file.is_some(),
+                mounted: false,
+                line: variable.line,
+            };
+            self.fact("environment", &variable.name, fact);
+        }
+        for (file, written) in closed {
+            let fact = Fact {
+                value: Value::secret(written),
+                quiet: true,
+                mounted: false,
+                line: secret.get(file).copied().unwrap_or(service.line),
+            };
+            self.fact(FILE_CHANGED, file, fact);
+        }
     }
 
     fn one(&mut self, field: &'static str, name: &str, value: Option<impl ToString>) {
@@ -266,15 +325,7 @@ fn facts(service: &Service, contents: &Contents<'_>) -> Facts {
     c.put("image", "", Value::plain(image.given.as_str()), line);
     c.words("command", "", service.command.as_ref());
     c.words("entrypoint", "", service.entrypoint.as_ref());
-    for variable in &service.variables {
-        c.fact(
-            "environment",
-            &variable.name,
-            variable.value.clone(),
-            variable.file.is_some(),
-            variable.line,
-        );
-    }
+    c.variables();
     let files: Vec<&str> = service.env_files.iter().map(|f| f.name.as_str()).collect();
     c.one(
         "env_file",
@@ -305,12 +356,12 @@ fn facts(service: &Service, contents: &Contents<'_>) -> Facts {
             mount.line,
         );
         if let Source::File { name, sha256, .. } = &mount.source {
-            c.fact(FILE_CHANGED, name, sha256.clone(), true, mount.line);
+            c.content(FILE_CHANGED, name, sha256, mount.line);
         }
         if let Source::Content { section, key } = &mount.source
             && let Some(value) = contents.get(&(*section, key.as_str()))
         {
-            c.put(section.as_str(), key, Value::clone(value), mount.line);
+            c.content(section.as_str(), key, value, mount.line);
         }
         let mode = if mount.read_only { "ro" } else { "rw" };
         c.put("volume_mode", &mount.target, Value::plain(mode), mount.line);

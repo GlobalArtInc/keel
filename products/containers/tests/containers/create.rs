@@ -23,7 +23,7 @@ const PASSWORD: &str = "hunter2-of-the-registry";
 const OPEN_VALUE: &str = "https-of-the-magazine";
 const SECRET: &str = "correct-horse-battery";
 const LOGIN_HOST: &str = "auth.example.net";
-const SEALED: &str = "SELECT coalesce(values_sealed, '-') FROM containers_operation";
+pub(crate) const SEALED: &str = "SELECT coalesce(values_sealed, '-') FROM containers_operation";
 const LAST: &str =
     "SELECT concat_ws('|', function, state) FROM containers_operation ORDER BY id DESC LIMIT 1";
 const REASON: &str = "SELECT error FROM containers_operation ORDER BY id DESC LIMIT 1";
@@ -88,7 +88,7 @@ async fn keep_login(harness: &Harness, host: &str) {
         .expect("the registry");
 }
 
-async fn ended(harness: &Harness, function: &str, state: &str) {
+pub(crate) async fn ended(harness: &Harness, function: &str, state: &str) {
     eventually("the operation ends", async || {
         let tasks = rows(harness, "SELECT state FROM task_job").await;
         !tasks.is_empty()
@@ -105,7 +105,7 @@ async fn ended(harness: &Harness, function: &str, state: &str) {
     );
 }
 
-async fn nowhere(harness: &Harness, values: &[&str]) {
+pub(crate) async fn nowhere(harness: &Harness, values: &[&str]) {
     harness
         .registry()
         .services()
@@ -131,7 +131,7 @@ async fn nowhere(harness: &Harness, values: &[&str]) {
     }
 }
 
-async fn reason(harness: &Harness) -> Value {
+pub(crate) async fn reason(harness: &Harness) -> Value {
     let found = rows(harness, REASON).await;
     serde_json::from_str(&found[0]).expect("a reason")
 }
@@ -148,7 +148,7 @@ fn on_field<'a>(error: &'a CallError, path: &str) -> &'a str {
     error.fields[0].key.as_deref().expect("a key")
 }
 
-async fn stopped_halfway(harness: Harness) -> TestDatabase {
+pub(crate) async fn stopped_halfway(harness: Harness) -> TestDatabase {
     let drain = harness.registry().services().get::<Drain>();
     let drain = drain.expect("the tasks module provides the drain");
     drain.quiesce(Id::generate()).await.expect("a quiet panel");
@@ -161,7 +161,7 @@ fn many(prefix: &str, number: usize) -> Value {
         .collect()
 }
 
-fn new_digest() -> String {
+pub(crate) fn new_digest() -> String {
     format!("sha256:{}", hex('9'))
 }
 
@@ -533,7 +533,7 @@ async fn a_creation_cut_short_while_the_image_is_pulled_still_gives_its_values()
 }
 
 #[tokio::test]
-async fn the_values_of_a_creation_are_forgotten_an_hour_after_it_was_asked_for() {
+async fn the_values_of_a_creation_are_forgotten_an_hour_after_it_last_moved() {
     let agent = Agent::start();
     let harness = booted(&agent).await;
     ready(&agent);
@@ -549,7 +549,7 @@ async fn the_values_of_a_creation_are_forgotten_an_hour_after_it_was_asked_for()
     harness
         .db()
         .execute_unprepared(
-            "UPDATE containers_operation SET created_at = created_at - interval '61 minutes'",
+            "UPDATE containers_operation SET updated_at = updated_at - interval '61 minutes'",
         )
         .await
         .expect("an older operation");

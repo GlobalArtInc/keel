@@ -1,7 +1,7 @@
 use crate::entity::{container, image, network, volume};
 use crate::store::UNKNOWN;
 
-const OWN: &str = "own";
+pub(crate) const OWN: &str = "own";
 pub(crate) const FOREIGN: &str = "foreign";
 pub(crate) const VIOLATOR: &str = "violator";
 const UNUSED: &str = "unused";

@@ -13,10 +13,10 @@ const KEYS_INSIDE: [&str; 3] = ["why", "denied", "cause"];
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars", rename = "ContainersReason")]
-pub(crate) struct Reason {
-    pub(crate) key: String,
+pub struct Reason {
+    pub key: String,
     #[serde(default)]
-    pub(crate) params: Map<String, Value>,
+    pub params: Map<String, Value>,
 }
 
 impl Reason {
@@ -70,7 +70,7 @@ impl Reason {
         }
     }
 
-    pub(crate) fn spoken(&self, texts: &dyn Texts, lang: &str) -> String {
+    pub fn spoken(&self, texts: &dyn Texts, lang: &str) -> String {
         let told = Told {
             key: self.key.clone(),
             params: self.params.clone(),

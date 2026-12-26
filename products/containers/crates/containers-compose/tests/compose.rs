@@ -640,6 +640,33 @@ fn waiting_for_another_service_recreates_nothing() {
     assert_eq!(found[0].reasons[0].field, "depends_on");
 }
 
+#[test]
+fn a_value_that_becomes_secret_or_open_is_a_change_without_the_value() {
+    let with = |secret: bool| {
+        let text = app("    environment:\n      KEY: ${KEY}\n");
+        read(&Input {
+            text: &text,
+            name: "shop",
+            variables: &[variable("KEY", PASSWORD, secret)],
+            files: &[],
+            adopting: false,
+        })
+        .unwrap()
+    };
+    for (old, new) in [(false, true), (true, false)] {
+        let found = changes(&with(old), &with(new));
+        assert_eq!(found[0].action, Action::Recreate);
+        let reason = &found[0].reasons[0];
+        assert_eq!(
+            (reason.field, reason.name.as_deref()),
+            ("environment", Some("KEY"))
+        );
+        assert!(reason.hidden && reason.was.is_none() && reason.now.is_none());
+        assert!(!format!("{found:?}").contains(PASSWORD));
+    }
+    assert_eq!(changes(&with(true), &with(true))[0].action, Action::Keep);
+}
+
 fn running_wiki() -> Vec<Running> {
     let given = |name: &str, value: &str| RunningVariable {
         name: name.into(),
@@ -1104,6 +1131,15 @@ fn a_broken_secret_file_shows_nothing_of_itself() {
     assert!(!format!("{refusals:?}").contains("sword"));
     assert!(!format!("{:?}", read_env(text).unwrap_err()).contains("sword"));
     assert!(!format!("{:?}", stored("s.env", text, true)).contains("sword"));
+
+    let bare = "PUBLIC_URL\nNOWHERE\n";
+    let refusals = read_files(&compose, &[stored("s.env", bare, true)]).unwrap_err();
+    let refusals: Vec<_> = refusals
+        .iter()
+        .map(|refusal| (refusal.key, refusal.line, refusal.params.is_empty()))
+        .collect();
+    let key = "containers.compose.bad_env_line";
+    assert_eq!(refusals, [(key, 1, true), (key, 2, true)]);
 }
 
 fn values(stack: &Stack) -> Vec<(&str, &str, bool)> {
@@ -1179,6 +1215,49 @@ fn new_content_of_a_file_recreates_its_container() {
             .all(|reason| reason.hidden && reason.was.is_none() && reason.now.is_none())
     );
     assert_eq!(changes(&old, &old)[0].action, Action::Keep);
+}
+
+#[test]
+fn a_secret_env_file_is_one_reason_without_its_names() {
+    let read = |rest: &str, env: &str| {
+        let files = [stored("s.env", env, true)];
+        read_files(&app(rest), &files).unwrap()
+    };
+    let with = "    env_file: s.env\n    environment: { OWN: a }\n";
+    let both = format!("{with}    volumes: [\"./s.env:/run/s.env:ro\"]\n");
+    let without = "    environment: { OWN: a }\n";
+    let old = read(with, "HIDDEN_NAME=old\n");
+    for (rest, env, reasons) in [
+        (with, "HIDDEN_NAME=old\n", vec![]),
+        (
+            with,
+            "HIDDEN_NAME=new\nMORE=1\n",
+            vec![("file_content", "s.env")],
+        ),
+        (
+            without,
+            "",
+            vec![("env_file", ""), ("file_content", "s.env")],
+        ),
+    ] {
+        let found = changes(&old, &read(rest, env)).remove(0);
+        let told: Vec<_> = found
+            .reasons
+            .iter()
+            .map(|reason| (reason.field, reason.name.as_deref().unwrap_or_default()))
+            .collect();
+        assert_eq!(told, reasons);
+        let action = if reasons.is_empty() {
+            Action::Keep
+        } else {
+            Action::Recreate
+        };
+        assert_eq!(found.action, action);
+        assert!(!format!("{found:?}").contains("HIDDEN_NAME"));
+    }
+    let old = read(&both, "HIDDEN_NAME=old\n");
+    let found = changes(&old, &read(&both, "HIDDEN_NAME=new\n")).remove(0);
+    assert_eq!(found.reasons.len(), 1, "{found:?}");
 }
 
 proptest! {

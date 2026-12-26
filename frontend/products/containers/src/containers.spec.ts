@@ -22,7 +22,12 @@ describe('@globalart/keel-containers', () => {
 
   it('carries the containers id and registers the views views.json names', () => {
     const listed = JSON.parse(readFileSync(VIEWS, 'utf8')) as string[];
-    expect(listed).toEqual(['containers.container.create', 'containers.container.get']);
+    expect(listed).toEqual([
+      'containers.container.create',
+      'containers.container.get',
+      'containers.stack.save',
+      'containers.stack.get',
+    ]);
     expect(CONTAINERS_VIEWS.map((view) => view.func)).toEqual(listed);
     TestBed.configureTestingModule({ providers: [provideKeelContainers()] });
     const views = TestBed.runInInjectionContext(injectKeelViews);

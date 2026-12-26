@@ -226,11 +226,6 @@ pub(crate) fn create() -> FunctionDef {
         })
 }
 
-pub(crate) fn opened(cipher: &dyn SecretCipher, sealed: Option<&str>) -> Option<Vec<Variable>> {
-    let plain = cipher.open(sealed?).ok()?;
-    serde_json::from_slice(&plain).ok()
-}
-
 async fn is_taken(tx: &Db, server: &str, name: &Name) -> Result<bool> {
     let row = container::Entity::find()
         .filter(container::Column::ServerId.eq(server))

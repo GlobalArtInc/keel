@@ -6,7 +6,7 @@ use keel::sdk::system::Texts;
 
 use crate::actions::{REMOVE, RESTART, REVERT, START, STOP, UPDATE};
 use crate::api::Projects;
-use crate::busy::{Busy, of_container};
+use crate::busy::Busy;
 use crate::create::CREATE;
 use crate::entity::{Reasons, container};
 use crate::offers::{self, Offers};
@@ -58,7 +58,7 @@ impl ListSource for Containers {
         let lang = call.principal().lang.as_str();
         let busy = Busy::now(call).await?;
         let offered = |row: &container::Model| {
-            if busy.holds(&row.server_id, &of_container(row)) {
+            if busy.holds_container(row) {
                 Offers::default()
             } else {
                 offers::container(row)

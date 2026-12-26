@@ -7,6 +7,7 @@ mod create;
 mod entity;
 mod image;
 mod jobs;
+mod known;
 mod logs;
 mod network;
 mod offers;

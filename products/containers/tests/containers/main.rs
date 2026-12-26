@@ -3,7 +3,9 @@ mod page;
 mod panel;
 mod poll;
 mod registries;
+mod stack_steps;
 mod stacks;
+mod stacks_apply;
 mod support;
 
 use keel::prelude::*;
@@ -41,7 +43,7 @@ const TABLES: [&str; 10] = [
 const PANEL_SERVER: &str = "SELECT id FROM containers_server WHERE node IS NULL";
 const REMOTE: &str = "INSERT INTO containers_server (id, name, node, address, engine, engine_version, state, memory_total, memory_used, disk_total, disk_used, cpu, containers_total, seen_at, created_at, updated_at) VALUES ('zz-silent', 'build-01', 'node-1', '192.0.2.10', 'podman', '5.7.0', 'silent', 17179869184, 6549825126, 214748364800, 88046829568, 14, 2, '2026-01-02T03:04:00Z', now(), now())";
 const ROWS: [&str; 6] = [
-    "INSERT INTO containers_container (id, server_id, name, project, image, kind, shared_ids, status, cpu, memory_used, created_at, updated_at) VALUES ('c1', 'zz-silent', 'web', 'site', 'nginx:1.29', 'own', false, 'running', 2, 1048576, now(), now()), ('c2', (SELECT id FROM containers_server WHERE node IS NULL), 'db', NULL, 'postgres:17', 'own', false, 'stopped', NULL, 2097152, now(), now())",
+    "INSERT INTO containers_container (id, server_id, name, project, image, kind, shared_ids, status, running, cpu, memory_used, created_at, updated_at) VALUES ('c1', 'zz-silent', 'web', 'site', 'nginx:1.29', 'own', false, 'running', true, 2, 1048576, now(), now()), ('c2', (SELECT id FROM containers_server WHERE node IS NULL), 'db', NULL, 'postgres:17', 'own', false, 'stopped', false, NULL, 2097152, now(), now())",
     "INSERT INTO containers_image (id, server_id, engine_id, repository, tag, size, state, used_by, seen_at) VALUES ('i1', 'zz-silent', 'sha256:1', 'nginx', '1.29', 100, 'used', '[\"web\"]', now()), ('i2', (SELECT id FROM containers_server WHERE node IS NULL), 'sha256:2', '', NULL, 50, 'unused', '[]', now())",
     "INSERT INTO containers_volume (id, server_id, name, driver, own, seen_at) VALUES ('v1', 'zz-silent', 'data', 'local', true, now())",
     "INSERT INTO containers_network (id, server_id, engine_id, name, driver, own, seen_at) VALUES ('n1', 'zz-silent', 'abc', 'site_default', 'bridge', true, now())",
@@ -50,8 +52,12 @@ const ROWS: [&str; 6] = [
 ];
 
 fn composed() -> Builder {
+    composed_of(&MANIFEST)
+}
+
+fn composed_of(product: &'static ProductManifest) -> Builder {
     Harness::new()
-        .product(&MANIFEST)
+        .product(product)
         .module(&keel_system::audit::MODULE)
         .module(&keel_system::cron::MODULE)
         .module(&keel_system::tasks::MODULE)
@@ -210,6 +216,7 @@ async fn the_lists_show_what_is_recorded_and_narrow_to_a_server() {
     assert_eq!(images["data"][1]["containers"], json!(["web"]));
     let stacks = data(&harness, "containers.stack.list", json!({})).await;
     assert_eq!(stacks["data"][0]["containers"], json!(1));
+    assert_eq!(stacks["data"][0]["state"], json!("running"));
     let registries = data(&harness, "containers.registry.list", json!({})).await;
     assert_eq!(registries["data"][0]["host"], json!("registry.example.net"));
     assert!(!registries.to_string().contains("sealed"), "{registries}");

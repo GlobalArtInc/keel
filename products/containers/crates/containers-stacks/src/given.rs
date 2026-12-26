@@ -146,6 +146,33 @@ impl Draft {
         Ok(given)
     }
 
+    pub(crate) fn secrets_given(&self, stored: &Stored) -> (Vec<&str>, Vec<&str>) {
+        let variables = self.variables.iter().filter(|given| {
+            let was_secret = || {
+                stored
+                    .variable(&given.name)
+                    .is_some_and(|row| row.sealed.is_some())
+            };
+            given.value.is_some() && (given.secret || was_secret())
+        });
+        let files = self.files.iter().filter(|given| {
+            let was_secret = || stored.file(&given.name).is_some_and(|row| row.secret);
+            given.content.is_some() && (given.secret || was_secret())
+        });
+        (
+            variables.map(|given| given.name.as_str()).collect(),
+            files.map(|given| given.name.as_str()).collect(),
+        )
+    }
+
+    pub(crate) fn secret_files_kept(&self, stored: &Stored) -> Vec<&str> {
+        let kept = self.files.iter().filter(|given| {
+            let row = stored.file(&given.name);
+            given.content.is_none() && row.is_some_and(|row| row.secret)
+        });
+        kept.map(|given| given.name.as_str()).collect()
+    }
+
     fn fits(&self, given: &Given) -> Result<()> {
         let values = self.variables.iter().zip(&given.variables).enumerate();
         let values = values.map(|(index, (asked, taken))| {

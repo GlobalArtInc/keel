@@ -729,8 +729,79 @@ Services start in the order of `depends_on`; a cycle is refused. Volumes are nam
 applied the screen shows what is recreated and why, what stays, and which volumes and networks
 appear or are no longer needed. Volumes are never removed by themselves.
 
-**A stack that already runs** is taken under management: paste the file, read the differences in
-image, ports, volumes and variables (names, not secret values), confirm. The project name and the
+**Applying.** A stack is applied by one operation of `containers` with one task. The module of the
+stacks turns the saved text into a list of steps, and the runner that already carries out single
+operations goes through them: every step has a number written down beforehand, the outcome of a step
+is written down before the next one begins, and after a restart of the panel the finished steps are
+skipped. The values of variables and the contents of files wait sealed beside the operation and are
+erased when it ends or when it has not moved for an hour. The arguments, the task, the events and
+the audit log hold names only.
+
+The steps go in this order: all images; missing volumes, networks and folders of the stack; services
+that are gone from the file but hold a port or a name that is needed; the services in the order of
+`depends_on`, each after the conditions it names; a look at everything that was started; the other
+services that are gone. So nothing stops until every image is there. Settings files travel inside
+`create` and `recreate` and belong to the container: the agent knows a stack only once it has a
+container. One service with its variables and files therefore has to fit into 900 KiB. A folder of
+the stack belongs to the number in `user`, or to 0.
+
+**What was shown is what is applied.** `containers.stack.plan` answers the changes and a mark made of
+them, of the revision of the stack and of the containers it has. `containers.stack.apply` counts the
+mark again under the lock of the server and refuses when it differs. A save during an apply is
+allowed and does not reach it. An apply without work, after a change of a comment or of
+`depends_on`, ends at once and writes the new text down as applied. `unrecorded` in the answer tells
+that there is something to apply although no container changes: the text, the values, the files or the
+services differ from the applied ones, a failed apply left another number of expected services, or a
+volume or a network is missing. Without steps and without it an apply is refused.
+
+**What counts as applied.** With the applied text Keel keeps, sealed, a mark of every service, made
+of its whole description with its values and files, and the engine number of the container made from
+it. A service stays when both agree. It is recreated when the mark differs, when the container was
+replaced on its own page, or when the last apply did not reach it. The same value that has become
+secret is a change.
+
+**A failure half way** stops the list. The agent brings back the one container it was recreating;
+the services before it keep their new version, the ones after it are not touched, a new container
+that does not get up stays to be looked at, and volumes and networks made on the way stay. The
+applied text remains the former one, only the marks of the finished services are new, so the next
+look shows exactly what is left and another apply finishes it. A whole stack is not rolled back: the
+data behind it could not be. When no container was touched, only the reason is kept.
+
+**Start, stop, restart, remove** are the same kind of operation over the containers the stack has.
+Stop and remove go backwards. Removing a stack takes away its containers, its own networks and what
+Keel keeps about it; volumes and folders stay on the server, and so does a network with a `name` of
+its own, which another stack may share.
+
+**Refused for now, in words and with the line:** a folder of the server by its absolute path, a port
+without a number on the server, a port below 1024 or another closed one, an address other than the
+server itself, a user that is not a number, and a secret in `command`, `entrypoint`, `labels` or
+`healthcheck`, which the agent keeps in the open. A stack whose name already runs on the server
+without Keel is not applied. Taking it under management and publishing on a domain come later.
+The rules of a description that are the same on every server are checked with the text: the numbers
+of variables and files, the ranges of the limits, the capabilities, the labels of the engine. What
+only the policy of a server decides, its open labels, the extra capabilities and the ceiling of
+memory, is checked by its agent, so such a refusal comes during the apply.
+
+A port that moves between two services of one stack is refused before the apply when the service that
+holds it lets it go later than the other one needs it, or keeps it: `depends_on` sets the order, and
+Keel does not stop a service ahead of its turn. Two services of one stack cannot publish one number of
+one protocol, even on different addresses, because the agent counts a taken port by its number alone.
+One service may publish it on several addresses.
+
+Two sources never share one name of a mounted file, whatever they hold: an answer that depended on
+the content would tell a guess at a secret file from a miss. A secret `env_file` shows in the changes
+as one reason under its own name, without the names of its variables.
+
+**Known limits.** Networks made by a later apply that failed may stay on the server when the stack is
+removed, because only the networks of the applied text are taken away. The length of a secret can be
+measured by an administrator of stacks through the refusal of a value that is too long. A `$word` in
+a value of a secret `env_file` is looked up among the variables of the request, so a refusal that
+goes away confirms a guess at the word. A check or a save that attaches a kept secret file as an
+`env_file` for the first time, compared with the saved text, therefore names the file in the audit
+log.
+
+**A stack that already runs.** Later: it is taken under management: paste the file, read the
+differences in image, ports, volumes and variables (names, not secret values), confirm. The project name and the
 volumes are kept, and nothing is recreated before the confirmation. The previous containers are kept
 until the new ones pass their check and come back by themselves otherwise. A folder such as
 `/opt/app/data` is first named by root in `agent.yaml`; until then the stack counts as a violator,
@@ -781,11 +852,16 @@ KeelPanel is part of the product; `containers_account` comes with the second rel
 `containers.container.create` is one task: it downloads the image, makes the missing volumes, the
 network if there is none yet, then the container. The values of variables and secrets wait for it in
 `containers_operation.values_sealed`, sealed, and are erased when the operation ends, however it
-ends, or an hour after it was asked for. The login of a registry is put into `image.pull` only when
+ends, or an hour after it last moved. The login of a registry is put into `image.pull` only when
 it is sent to the agent, after the same check as `containers.registry.check`. If the panel cannot
 reach the registry, the image is asked for without the login. The right
 `containers.container.manage` is enough for all of it, the kept login, the new volumes and the new
 network included.
+
+The functions of `containers_stack` are `containers.stack.list`, `.get`, `.check`, `.save`,
+`.delete` (a draft that was never applied), `.plan`, `.apply`, `.start`, `.stop`, `.restart` and
+`.remove`. `.check` changes nothing, but a new value for a secret of a saved stack goes to the audit
+log by its name: otherwise a secret could be guessed without a trace.
 
 Every table that belongs to a server has `server_id` from the first day, so remote servers arrive
 without rebuilding tables. Rows of a server go with it (`ON DELETE CASCADE`). Migrations only add.
@@ -798,7 +874,7 @@ without rebuilding tables. Rows of a server go with it (`ON DELETE CASCADE`). Mi
 | `containers_volume` | `server_id`, `name` (unique per server), `driver`, `size`, `own`, `used_by` |
 | `containers_network` | `server_id`, `engine_id` (unique per server), `name`, `driver`, `subnet`, `own`, `used_by` |
 | `containers_registry` | `name`, unique `host`, `login`, `login_host` (another host that may be given the password), `password_sealed` (never returned), `checked_at`, `error` |
-| `containers_stack` | `server_id`, `name` (unique per server), `file`, `applied_sealed` (the file and the values that were applied last, sealed whole), `state` (`draft`, `running`, `partial`, `stopped`, `error`), `error`, `revision` (a save names the one it started from, so two windows do not overwrite each other) |
+| `containers_stack` | `server_id`, `name` (unique per server), `file`, `applied_sealed` (the file and the values that were applied last with the marks of the services, sealed whole), `applying_sealed` (the same for an apply that is under way), `expected` (how many services have to run: those of the applied text, and after a failed apply those that stayed together with those it was to make), `state` (what was asked for last: `draft`, `running` or `stopped`; the shown state is counted from the containers when it is read, and is `unknown` while the server does not answer), `error` (why the last operation failed), `revision` (a save names the one it started from, so two windows do not overwrite each other) |
 | `containers_stack_variable` | `stack_id`, `name` (unique per stack), exactly one of `value` and `sealed` |
 | `containers_stack_file` | `stack_id`, `name` (unique per stack), `content` (sealed when `secret`), `size`, `mark` (given by the agent, section 8), `secret` |
 
@@ -814,13 +890,12 @@ Components that can be turned off: `containers` (everything except stacks and re
 `containers.stack` and `containers.registry`.
 
 The menu has one item, Containers, with the tabs Containers, Stacks, Images, Volumes, Networks,
-Registries and Servers. The tab Stacks comes with the screen that makes and applies a stack; until
-then its list has no place in the menu.
+Registries and Servers.
 
 | List | Columns, in order |
 |------|-------------------|
 | Containers | Name, State, Note, Server, Stack, Image, CPU, Memory, Address, Update |
-| Stacks | Name, State, Server, Containers |
+| Stacks | Name, State, Note, Server, Containers |
 | Images | Image, Server, State, Container, Size, Update |
 | Volumes | Name, Server, Used by, Size |
 | Networks | Name, Server, Driver, Subnet, Used by |

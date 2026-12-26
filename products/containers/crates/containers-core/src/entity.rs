@@ -71,6 +71,8 @@ pub(crate) mod operation {
     use keel::sdk::sea_orm;
     use keel::sdk::sea_orm::entity::prelude::*;
 
+    use super::Names;
+
     #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
     #[sea_orm(table_name = "containers_operation")]
     pub struct Model {
@@ -89,6 +91,8 @@ pub(crate) mod operation {
         pub object: Option<String>,
         pub task: Option<String>,
         pub values_sealed: Option<String>,
+        #[sea_orm(column_type = "JsonBinary")]
+        pub also: Names,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

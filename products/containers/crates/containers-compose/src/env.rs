@@ -162,7 +162,8 @@ impl<'t> Reading<'t, '_> {
         };
         let name = name.trim_end_matches(is_blank);
         let name_at = after(at, &line[..skipped]);
-        if !variable_name(name) {
+        let may_be_a_secret = self.secret && assigned.is_none();
+        if may_be_a_secret || !variable_name(name) {
             self.refusals.push(Refusal::new(name_at, Why::BadEnvLine));
             return Some((None, None, line.len()));
         }

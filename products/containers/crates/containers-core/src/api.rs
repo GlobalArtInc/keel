@@ -1,8 +1,17 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
 
 use keel::prelude::*;
+use keel_containers_rules::names::{AdoptedName, ContainerId, ImageRef, Name, NetworkId};
+use keel_containers_rules::spec::{Spec, Variable};
+use keel_containers_servers::api::Server;
 
 pub use keel_containers_registry::{Fault, Host, Login, Refused};
+
+pub use crate::known::{known, stacks_underway};
+pub use crate::operation::Accepted;
+pub use crate::operation::stack::start_stack;
+pub use crate::words::Reason;
 
 #[derive(Clone, Debug)]
 pub struct RegistryLogin {
@@ -32,4 +41,191 @@ pub trait RegistryProbe: Send + Sync {
         login_host: Option<&Host>,
         login: Option<&Login>,
     ) -> Result<(), Fault>;
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "snake_case")]
+pub enum StackStep {
+    Pull {
+        reference: ImageRef,
+    },
+    Volume {
+        name: Name,
+    },
+    Network {
+        name: Name,
+    },
+    Folder {
+        folder: Name,
+        uid: u16,
+        gid: u16,
+    },
+    Create {
+        service: AdoptedName,
+        spec: Spec,
+    },
+    Recreate {
+        service: AdoptedName,
+        id: ContainerId,
+        spec: Spec,
+    },
+    Start {
+        service: String,
+        name: String,
+        id: ContainerId,
+    },
+    Stop {
+        service: String,
+        name: String,
+        id: ContainerId,
+        grace: Option<u32>,
+    },
+    Restart {
+        service: String,
+        name: String,
+        id: ContainerId,
+        grace: Option<u32>,
+    },
+    Remove {
+        service: String,
+        name: String,
+        container: Gone,
+    },
+    RemoveNetwork {
+        name: String,
+        id: NetworkId,
+    },
+    Wait {
+        service: String,
+        name: String,
+        id: Option<ContainerId>,
+        until: Until,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "snake_case")]
+pub enum Gone {
+    Id(ContainerId),
+    Number(i64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "snake_case")]
+pub enum Until {
+    Up,
+    Healthy,
+    Completed,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub struct StackFile {
+    pub content: String,
+    pub secret: bool,
+}
+
+impl fmt::Debug for StackFile {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("StackFile")
+            .field("secret", &self.secret)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub struct StackValues {
+    pub variables: BTreeMap<String, Vec<Variable>>,
+    pub files: BTreeMap<String, StackFile>,
+}
+
+impl fmt::Debug for StackValues {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let variables: BTreeMap<&str, Vec<&str>> = self
+            .variables
+            .iter()
+            .map(|(service, variables)| {
+                let names = variables.iter().map(|one| one.name.as_str());
+                (service.as_str(), names.collect())
+            })
+            .collect();
+        formatter
+            .debug_struct("StackValues")
+            .field("variables", &variables)
+            .field("files", &self.files.keys())
+            .finish()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct StackOrder {
+    pub server: Server,
+    pub stack: String,
+    pub name: String,
+    pub function: &'static str,
+    pub steps: Vec<StackStep>,
+    pub values: StackValues,
+    pub containers: Vec<String>,
+    pub new_containers: Vec<String>,
+    pub volumes: Vec<String>,
+    pub networks: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StackOutcome {
+    Done,
+    Failed,
+    Cancelled,
+    Lost,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StackEnd {
+    pub stack: String,
+    pub function: String,
+    pub outcome: StackOutcome,
+    pub reason: Option<Reason>,
+    pub made: BTreeMap<String, String>,
+    pub removed: Vec<String>,
+    pub touched: bool,
+}
+
+#[async_trait]
+pub trait StackLedger: Send + Sync {
+    async fn closed(&self, tx: &Db, end: &StackEnd) -> Result<()>;
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Present {
+    pub id: String,
+    pub name: String,
+    pub project: Option<String>,
+    pub service: Option<String>,
+    pub engine_id: Option<String>,
+    pub number: Option<i64>,
+    pub is_own: bool,
+    pub is_running: bool,
+    pub want: Option<String>,
+    pub status: String,
+    pub health: Option<String>,
+    pub exit_code: Option<i32>,
+    pub cpu: Option<f32>,
+    pub memory_used: Option<i64>,
+    pub is_busy: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Known {
+    pub containers: Vec<Present>,
+    pub volumes: BTreeSet<String>,
+    pub networks: Vec<(String, String, bool)>,
+    pub busy: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Underway {
+    pub task: String,
+    pub function: String,
 }

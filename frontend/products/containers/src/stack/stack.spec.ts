@@ -1,0 +1,429 @@
+import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { KeelClient, KeelEvents } from '@globalart/keel/client';
+import type { Envelope, Event as KeelEvent } from '@globalart/keel/meta';
+import { KEEL_VIEW_CONTEXT, KeelNavigation, KeelTasks } from '@globalart/keel/renderer';
+import { KeelMockClient } from '@globalart/keel/testing';
+import {
+  PhxConfirmService,
+  PhxToastService,
+  providePhoenixIcons,
+  type PhxConfirmOptions,
+} from '@globalart/phoenix-ui';
+import { Subject } from 'rxjs';
+import {
+  CHECK_DELAY_MS,
+  SERVER_OPTIONS,
+  STACK_APPLY,
+  STACK_CHECK,
+  STACK_DELETE,
+  STACK_GET,
+  STACK_PLAN,
+  STACK_REMOVE,
+  STACK_SAVE,
+  changeItems,
+  draftOf,
+  givenOf,
+  looksSecret,
+  type StackDetail,
+} from './stack';
+import { ContainersStackComponent } from './stack.component';
+import { CLEAN, FILE, MISSING, PLAN, REFUSED, SHOP } from './stack.fixtures';
+
+const TASK = { task: { id: 't1' }, operation: 'o1', name: 'shop', server: 'app-1' };
+const SAVED = { id: SHOP.id, revision: 4, checked: CLEAN };
+
+function ok(data: unknown): Envelope {
+  return { ok: true, data, meta: { requestId: 'req-stack' } };
+}
+
+function failed(key: string): Envelope {
+  return { ok: false, error: { code: 'conflict', key } };
+}
+
+async function settle(fixture: ComponentFixture<unknown>, wait = 0): Promise<void> {
+  await jest.advanceTimersByTimeAsync(wait);
+  for (let round = 0; round < 6; round++) {
+    await jest.advanceTimersByTimeAsync(0);
+    fixture.detectChanges();
+  }
+}
+
+interface Options {
+  answers?: Record<string, Envelope | Envelope[]>;
+  params?: Record<string, unknown>;
+  confirmed?: boolean;
+}
+
+async function render(options: Options = {}) {
+  const client = new KeelMockClient({
+    answers: {
+      [STACK_GET]: ok(SHOP),
+      [STACK_PLAN]: ok(PLAN),
+      [STACK_CHECK]: ok(CLEAN),
+      [STACK_SAVE]: ok(SAVED),
+      [STACK_APPLY]: ok(TASK),
+      ...options.answers,
+    },
+  });
+  const events = new Subject<KeelEvent>();
+  const follow = jest.fn(() => Promise.resolve(ok({})));
+  const navigation = {
+    leave: jest.fn(),
+    screen: jest.fn(),
+    object: jest.fn(),
+    url: () => '/f/containers.container.get',
+  };
+  TestBed.configureTestingModule({
+    providers: [
+      providePhoenixIcons(),
+      provideRouter([]),
+      { provide: KeelClient, useValue: client },
+      { provide: KeelEvents, useValue: { dataInvalidate$: events } },
+      { provide: KeelTasks, useValue: { follow } },
+      { provide: KeelNavigation, useValue: navigation },
+      { provide: KEEL_VIEW_CONTEXT, useValue: { params: options.params ?? { id: SHOP.id } } },
+    ],
+  });
+  const confirmed = options.confirmed ?? true;
+  const open = jest
+    .spyOn(TestBed.inject(PhxConfirmService), 'open')
+    .mockReturnValue({ afterClosed: Promise.resolve({ confirmed }) } as never);
+  const asked = (at: number) => open.mock.calls[at][0] as PhxConfirmOptions;
+  jest.spyOn(TestBed.inject(PhxConfirmService), 'confirm').mockResolvedValue(confirmed);
+  const fixture = TestBed.createComponent(ContainersStackComponent);
+  await settle(fixture);
+  const component = fixture.componentInstance;
+  const element: HTMLElement = fixture.nativeElement;
+  const find = <T extends HTMLElement = HTMLElement>(selector: string) =>
+    element.querySelector<T>(selector);
+  const press = async (selector: string) => {
+    find(selector)?.click();
+    await settle(fixture);
+  };
+  const type = async (text: string) => {
+    component.form.file.setValue(text);
+    await settle(fixture, CHECK_DELAY_MS);
+  };
+  const paramsOf = (func: string) => client.callsOf(func).map((call) => call.params);
+  return {
+    asked,
+    client,
+    component,
+    element,
+    events,
+    find,
+    fixture,
+    follow,
+    navigation,
+    open,
+    paramsOf,
+    press,
+    type,
+  };
+}
+
+describe('what the screen of a stack sends', () => {
+  it('keeps a stored secret and an unchanged file unsent, and asks a value to reveal', () => {
+    const draft = draftOf(SHOP);
+    expect(givenOf(draft, SHOP, false).given.variables[0]).toEqual({
+      name: 'DB_PASSWORD',
+      secret: true,
+    });
+    expect(givenOf(draft, SHOP, false).given.files).toEqual([
+      { name: 'nginx.conf', secret: false },
+    ]);
+    draft.variables[0].secret = false;
+    draft.files[0].content = 'worker_processes 2;\n';
+    const sent = givenOf(draft, SHOP, false).given;
+    expect(sent.variables[0]).toEqual({ name: 'DB_PASSWORD', secret: false });
+    expect(sent.files[0].content).toBe('worker_processes 2;\n');
+  });
+
+  it('withholds a new value of a stored secret from a check but not from a save', () => {
+    const draft = draftOf(SHOP);
+    draft.variables[0].value = 'fresh';
+    draft.variables.push({ name: 'PAYMENT_KEY', value: 'typed', secret: true });
+    const check = givenOf(draft, SHOP, true);
+    expect(check.given.variables[0]).toEqual({ name: 'DB_PASSWORD', secret: true });
+    expect(check.given.variables[2].value).toBe('typed');
+    expect(check.unchecked).toBe(true);
+    expect(givenOf(draft, SHOP, false).given.variables[0].value).toBe('fresh');
+  });
+
+  it('takes a variable for a secret by the words of its name', () => {
+    const secret = ['API_KEY', 'key', 'db_password', 'GithubToken', 'KEY_ID'];
+    expect(secret.filter((name) => !looksSecret(name))).toEqual([]);
+    expect(['KEYBOARD', 'MONKEY', 'PUBLIC_URL'].filter((name) => looksSecret(name))).toEqual([]);
+  });
+
+  it('words recreations, what stays and folder data', () => {
+    const t = (key: string, params?: Record<string, unknown>) =>
+      `${key.split('.screen.')[1]}${params ? ` ${Object.values(params).join(' ')}` : ''}`;
+    const items = changeItems({ ...CLEAN, folders: [{ name: 'data', uid: 0, gid: 0 }] }, t, 'en');
+    expect(items.map((item) => item.title)).toEqual([
+      'item.container.recreate shop-web',
+      'item.keep shop-api',
+      'item.volumes_stay',
+      'item.folder data 0',
+    ]);
+    expect(items[0].text).toBe('item.field.image nginx:1.29.2 → nginx:1.29.4');
+    const hidden = changeItems(
+      {
+        ...CLEAN,
+        changes: [
+          {
+            thing: 'container',
+            action: 'recreate',
+            name: 'shop-web',
+            service: 'web',
+            why: 'again',
+            reasons: [
+              { field: 'environment', name: 'KEY', was: 'a', now: 'b', hidden: true, line: null },
+            ],
+          },
+        ],
+      },
+      t,
+      'en',
+    );
+    expect(hidden[0].text).toBe('item.field.environment KEY. item.why.again');
+  });
+});
+
+describe('the screen of a stack', () => {
+  beforeEach(() => jest.useFakeTimers());
+
+  afterEach(() => {
+    TestBed.inject(PhxToastService).closeAll();
+    TestBed.resetTestingModule();
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it('checks 800 ms after the last edit and drops the answer to an older text', async () => {
+    const { client, component, fixture, paramsOf } = await render();
+    const held: Subject<Envelope>[] = [];
+    const call = client.call.bind(client);
+    jest.spyOn(client, 'call').mockImplementation(((func: string, params: unknown) => {
+      if (func !== STACK_CHECK) {
+        return call(func, params);
+      }
+      client.calls.push({ func, params, options: {} });
+      const answer = new Subject<Envelope>();
+      held.push(answer);
+      return answer;
+    }) as never);
+
+    component.form.file.setValue('one');
+    await settle(fixture, CHECK_DELAY_MS - 100);
+    expect(paramsOf(STACK_CHECK)).toEqual([]);
+    await settle(fixture, 100);
+    component.form.file.setValue('two');
+    await settle(fixture, CHECK_DELAY_MS);
+    expect(held).toHaveLength(2);
+
+    held[1].next(ok(CLEAN));
+    held[1].complete();
+    held[0].next(ok(REFUSED));
+    held[0].complete();
+    await settle(fixture);
+    expect(component.result()?.checked).toEqual(CLEAN);
+  });
+
+  it('never puts a new value of a stored secret into a check', async () => {
+    const { component, fixture, paramsOf, element } = await render();
+    component.form.variables()[0].value.setValue('fresh');
+    await settle(fixture, CHECK_DELAY_MS);
+    expect(JSON.stringify(paramsOf(STACK_CHECK))).not.toContain('fresh');
+    expect(element.querySelector('.checked')?.textContent).toContain('check.on_save');
+  });
+
+  it('adds a missing variable and moves the cursor to its value', async () => {
+    const { component, find, press } = await render({
+      answers: { [STACK_PLAN]: ok({ ...PLAN, plan: null, checked: MISSING }) },
+    });
+    await press('.add-missing');
+    expect(component.form.variables().at(-1)?.name.value).toBe('PAYMENT_KEY');
+    expect(component.form.variables().at(-1)?.secret()).toBe(true);
+    expect(document.activeElement).toBe(find('.row:last-of-type .value input'));
+  });
+
+  it('shows refusals with their line, holds apply back and still saves the draft', async () => {
+    const { client, element, find, press, type } = await render({
+      answers: { [STACK_CHECK]: ok(REFUSED) },
+    });
+    await type(`${FILE}    build: .\n`);
+    expect(find('.refusal')?.textContent).toContain('screen.refusal.line');
+    expect(find('.goto')?.textContent).toContain('screen.refusal.go');
+    expect(element.querySelectorAll('.others li')).toHaveLength(1);
+    expect(element.textContent).toContain('screen.changes.refused');
+    expect(find<HTMLButtonElement>('.apply')?.disabled).toBe(true);
+    await press('.save');
+    expect(client.callsOf(STACK_SAVE)).toHaveLength(1);
+    expect(client.callsOf(STACK_APPLY)).toEqual([]);
+  });
+
+  it('applies with the revision and plan of the last plan and lists its changes', async () => {
+    const { asked, paramsOf, press, follow } = await render();
+    await press('.apply');
+    expect(asked(0).items).toEqual([
+      expect.stringContaining('item.container.recreate'),
+      expect.stringContaining('item.keep'),
+      expect.stringContaining('item.volumes_stay'),
+    ]);
+    expect(paramsOf(STACK_APPLY)).toEqual([{ id: SHOP.id, revision: 3, plan: 'plan-one' }]);
+    expect(paramsOf(STACK_SAVE)).toEqual([]);
+    expect(follow).toHaveBeenCalledWith(TASK, expect.anything());
+  });
+
+  it('saves a changed text before the plan', async () => {
+    const { client, press, type } = await render({
+      answers: {
+        [STACK_GET]: [ok(SHOP), ok({ ...SHOP, revision: 4, file: 'services: {}\n' })],
+        [STACK_PLAN]: ok({ ...PLAN, revision: 4 }),
+      },
+    });
+    await type('services: {}\n');
+    client.calls.length = 0;
+    await press('.apply');
+    const order = client.calls.map((call) => call.func).filter((func) => func !== STACK_GET);
+    expect(order.slice(0, 3)).toEqual([STACK_SAVE, STACK_PLAN, STACK_APPLY]);
+    expect(client.callsOf(STACK_SAVE)[0].params).toEqual(
+      expect.objectContaining({ stack: SHOP.id, revision: 3 }),
+    );
+  });
+
+  it('asks for the plan again when the server changed and confirms the new one', async () => {
+    const { asked, open, paramsOf, press } = await render({
+      answers: {
+        [STACK_PLAN]: [ok(PLAN), ok(PLAN), ok({ ...PLAN, plan: 'plan-two' })],
+        [STACK_APPLY]: [failed('containers.stack.error.plan_changed'), ok(TASK)],
+      },
+    });
+    await press('.apply');
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(asked(1).banner).toContain('screen.apply.moved');
+    expect(paramsOf(STACK_APPLY).at(-1)).toEqual({ id: SHOP.id, revision: 3, plan: 'plan-two' });
+  });
+
+  it('applies what is only unrecorded without asking', async () => {
+    const checked = { ...CLEAN, changes: [], unrecorded: true };
+    const { open, paramsOf, find, press, follow } = await render({
+      answers: { [STACK_PLAN]: ok({ ...PLAN, checked }) },
+    });
+    expect(find('.apply')?.textContent).toContain('screen.apply.button');
+    await press('.apply');
+    expect(open).not.toHaveBeenCalled();
+    expect(paramsOf(STACK_APPLY)).toEqual([{ id: SHOP.id, revision: 3, plan: 'plan-one' }]);
+    expect(follow).toHaveBeenCalledWith(TASK, expect.anything());
+  });
+
+  it('says there is nothing to apply when the server says so', async () => {
+    const checked = { ...CLEAN, changes: [], unrecorded: true };
+    const { press, follow } = await render({
+      answers: {
+        [STACK_PLAN]: ok({ ...PLAN, checked }),
+        [STACK_APPLY]: failed('containers.stack.error.nothing_to_do'),
+      },
+    });
+    const success = jest.spyOn(TestBed.inject(PhxToastService), 'success');
+    await press('.apply');
+    expect(success).toHaveBeenCalledWith(expect.stringContaining('screen.apply.nothing'));
+    expect(follow).not.toHaveBeenCalled();
+  });
+
+  it('holds actions while an operation runs and leaves the typed text alone', async () => {
+    const running = { ...SHOP, operation: { task: 't1', function: STACK_APPLY } };
+    const { component, events, find, fixture, type } = await render({
+      answers: { [STACK_GET]: [ok(running), ok(SHOP)] },
+    });
+    expect(find('.status')?.textContent).toContain('screen.working');
+    expect(find<HTMLButtonElement>('.apply')?.disabled).toBe(true);
+    expect(find<HTMLButtonElement>('.stop')?.disabled).toBe(true);
+    await type('mine');
+    expect(find<HTMLButtonElement>('.save')?.disabled).toBe(false);
+
+    events.next({ type: 'containers.stack.applied' } as KeelEvent);
+    await settle(fixture, 2000);
+    expect(component.detail()?.operation).toBeNull();
+    expect(component.form.file.value).toBe('mine');
+  });
+
+  it('shows the words of a failure beside what is still to change', async () => {
+    const error = 'shop-api did not start. No container changed';
+    const broken: StackDetail = { ...SHOP, state: 'error', error };
+    const { find } = await render({ answers: { [STACK_GET]: ok(broken) } });
+    expect(find('.failed')?.textContent).toContain(error);
+    expect(find('.apply')?.textContent).toContain('screen.apply.one');
+  });
+
+  it('removes an applied stack only with its name typed', async () => {
+    const { asked, paramsOf, press, navigation } = await render({
+      answers: { [STACK_REMOVE]: ok(TASK) },
+    });
+    await press('.buttons .remove');
+    expect(asked(0).input?.expected).toBe('shop');
+    expect(asked(0).items).toHaveLength(4);
+    expect(paramsOf(STACK_REMOVE)).toEqual([{ id: SHOP.id }]);
+    expect(navigation.leave).toHaveBeenCalled();
+  });
+
+  it('deletes a draft, and discards typed text back to the saved one', async () => {
+    const draft: StackDetail = {
+      ...SHOP,
+      applied: false,
+      appliedFile: null,
+      canRemove: false,
+      canDelete: true,
+    };
+    const { component, find, paramsOf, press, type } = await render({
+      answers: { [STACK_GET]: ok(draft), [STACK_DELETE]: ok({ deleted: 1 }) },
+    });
+    expect(find('.mode')).toBeNull();
+    await type('mine');
+    await press('.discard');
+    expect(component.form.file.value).toBe(FILE);
+    await press('.buttons .delete');
+    expect(paramsOf(STACK_DELETE)).toEqual([{ id: SHOP.id }]);
+  });
+
+  it('offers the changes view once the stack was applied', async () => {
+    const { component, find, fixture } = await render();
+    expect(find('.mode')).not.toBeNull();
+    component.mode.set('changes');
+    await settle(fixture);
+    expect(find('keel-diff')).not.toBeNull();
+    expect(find('phx-code-editor')).toBeNull();
+  });
+
+  it('opens the page of a new stack once, after the confirmation was answered', async () => {
+    const { client, component, fixture, navigation, press } = await render({
+      params: {},
+      confirmed: false,
+      answers: { [SERVER_OPTIONS]: ok({ data: [{ value: 'S1', label: 'app-1' }], more: false }) },
+    });
+    component.form.name.setValue('shop');
+    await settle(fixture, CHECK_DELAY_MS);
+    await press('.apply');
+    expect(client.callsOf(STACK_SAVE)).toHaveLength(1);
+    expect(client.callsOf(STACK_APPLY)).toEqual([]);
+    expect(navigation.screen.mock.calls).toEqual([
+      [{ screen: STACK_GET, params: { id: SHOP.id } }],
+    ]);
+  });
+
+  it('says what a new stack cannot do yet and checks it once it has a server and a name', async () => {
+    const { component, find, fixture, paramsOf } = await render({
+      params: {},
+      answers: { [SERVER_OPTIONS]: ok({ data: [{ value: 'S1', label: 'app-1' }], more: false }) },
+    });
+    expect(find('.new-hint')).not.toBeNull();
+    expect(paramsOf(STACK_CHECK)).toEqual([]);
+    component.form.name.setValue('shop');
+    await settle(fixture, CHECK_DELAY_MS);
+    expect(paramsOf(STACK_CHECK)).toEqual([
+      { server: 'S1', name: 'shop', file: '', variables: [], files: [] },
+    ]);
+  });
+});

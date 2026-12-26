@@ -83,7 +83,7 @@ wants_nothing() {
     /var/lib/keel-containers/containers/*.json)
   [ "$want" = stopped ]
 }
-is_kept() { [ -n "$(once)" ] && "$engine" ps --all --format '{{.Names}}' | grep -q '^wanted-'; }
+is_kept() { [ -n "$(once)" ] && grep -q '^wanted-' <<<"$("$engine" ps --all --format '{{.Names}}')"; }
 units_are_gone() {
   local unit
   for unit in keel-containers.service keel-podman.service keel-containers.slice; do

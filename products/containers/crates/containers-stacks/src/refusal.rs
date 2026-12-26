@@ -1,9 +1,19 @@
 use std::collections::BTreeMap;
 
 use keel::prelude::*;
-use keel_containers_compose::{Refusal, Stack};
+use keel_containers_compose::{REFUSAL_LIMIT, Refusal, Stack};
 
 const OTHER_NAME: &str = "containers.stack.refusal.other_name";
+pub(crate) const FILE_NAME: &str = "containers.stack.refusal.file_name";
+pub(crate) const PORT_AUTO: &str = "containers.stack.refusal.port_auto";
+pub(crate) const PORT_CLOSED: &str = "containers.stack.refusal.port_closed";
+pub(crate) const PORT_OUTSIDE: &str = "containers.stack.refusal.port_outside";
+pub(crate) const SECRET_PLACE: &str = "containers.stack.refusal.secret_place";
+pub(crate) const SERVER_FOLDER: &str = "containers.stack.refusal.server_folder";
+pub(crate) const SERVICE_LARGE: &str = "containers.stack.refusal.service_large";
+pub(crate) const TOO_SMALL: &str = "containers.stack.refusal.too_small";
+pub(crate) const USER_NAME: &str = "containers.stack.refusal.user_name";
+pub(crate) const VALUE: &str = "containers.stack.refusal.value";
 const SECRET_IN_TEXT: &str = "containers.compose.secret_in_text";
 const UNKNOWN_VARIABLE: &str = "containers.compose.unknown_variable";
 const REQUIRED_VARIABLE: &str = "containers.compose.required_variable";
@@ -76,6 +86,24 @@ impl Refused {
         }
     }
 
+    pub(crate) fn own(
+        line: usize,
+        key: &'static str,
+        params: impl IntoIterator<Item = (&'static str, String)>,
+    ) -> Self {
+        Self {
+            file: None,
+            line,
+            column: 1,
+            key,
+            params: params.into_iter().collect(),
+        }
+    }
+
+    pub(crate) fn place(&self) -> (Option<String>, usize, usize) {
+        (self.file.clone(), self.line, self.column)
+    }
+
     pub(crate) fn unsaved(&self) -> Option<KeelError> {
         if self.key != SECRET_IN_TEXT {
             return None;
@@ -102,10 +130,19 @@ impl Refused {
     }
 }
 
+#[derive(Default)]
 pub(crate) struct Refusals {
     pub(crate) list: Vec<Refused>,
     pub(crate) variables: Vec<String>,
     pub(crate) files: Vec<String>,
+}
+
+impl Refusals {
+    pub(crate) fn add(&mut self, own: Vec<Refused>) {
+        let room = REFUSAL_LIMIT.saturating_sub(self.list.len());
+        self.list.extend(own.into_iter().take(room));
+        self.list.sort_by_cached_key(Refused::place);
+    }
 }
 
 pub(crate) fn told(refusals: Vec<Refusal>) -> Refusals {
@@ -140,6 +177,25 @@ mod tests {
 
     const EN: &str = include_str!("../i18n/en.json");
     const RU: &str = include_str!("../i18n/ru.json");
+    const OWN: &[&str] = &[
+        FILE_NAME,
+        PORT_AUTO,
+        PORT_CLOSED,
+        PORT_OUTSIDE,
+        SECRET_PLACE,
+        SERVER_FOLDER,
+        SERVICE_LARGE,
+        TOO_SMALL,
+        USER_NAME,
+        VALUE,
+        "containers.stack.error.applied",
+        "containers.stack.error.changed",
+        "containers.stack.error.foreign",
+        "containers.stack.error.not_applicable",
+        "containers.stack.error.nothing_to_do",
+        "containers.stack.error.plan_changed",
+        "containers.stack.error.port_moves",
+    ];
 
     fn message<'d>(dictionary: &'d Value, key: &str) -> &'d str {
         let found = key.split('.').try_fold(dictionary, |at, part| at.get(part));
@@ -177,6 +233,7 @@ mod tests {
             .chain(NOTE_KEYS)
             .chain(without)
             .chain([&OTHER_NAME])
+            .chain(OWN)
         {
             let (en, ru) = (message(&en, key), message(&ru, key));
             assert!(!en.is_empty() && !ru.is_empty(), "{key}");

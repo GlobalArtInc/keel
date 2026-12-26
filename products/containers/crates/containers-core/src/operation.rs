@@ -1,3 +1,5 @@
+pub(crate) mod stack;
+
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -12,14 +14,16 @@ use keel::sdk::system::{Caller, SecretCipher, TaskRunner, TaskSpec, Texts};
 use keel::sdk::tokio::time::{Instant, sleep};
 use keel::types::{ErrorCode, Scope, TaskLink};
 use keel_containers_rules::names::{Digest, ImageRef, Name};
+use keel_containers_rules::spec::{Spec, Variable};
 use keel_containers_servers::api::{STATE_CONNECTED, Server, Servers, is_agent_answering};
 use keel_host::api::{Host, HostExecutor, Origin};
 use keel_system::tasks::api::Drain;
 
 use crate::actions::{ERROR_ID as NO_CONTAINER, ERROR_OFFER, ERROR_SERVER};
+use crate::api::StackLedger;
 use crate::busy::{self, FRESH};
-use crate::create::{Creation, opened};
-use crate::entity::{container, operation};
+use crate::create::Creation;
+use crate::entity::{Names, container, operation};
 use crate::jobs::{BUSY, OTHER};
 use crate::ops;
 use crate::poll::{NOT_STARTED, POLLED, PRODUCT, Poller, Voice};
@@ -28,6 +32,7 @@ use crate::registry::login::{Access, credentials};
 use crate::text::say;
 use crate::wire::{Outcome, Told, Underway, Work};
 use crate::words::{Reason, SEVERAL};
+use stack::Trail;
 
 pub(crate) const RUN: &str = "containers.container.operation.run";
 pub(crate) const CLOSE: &str = "containers.container.operation.close";
@@ -46,6 +51,7 @@ const NOT_REVERTED: &str = "containers.container.error.not_reverted";
 const NONE_RUNS: &str = "containers.container.error.none_runs";
 const LOGIN_CHANGED: &str = "containers.container.error.login_changed";
 const NO_VALUES: &str = "containers.container.error.no_values";
+const NO_STACK_VALUES: &str = "containers.container.error.stack_no_values";
 const LEFT: &str = "containers.container.error.left";
 const LEFT_VOLUME: &str = "containers.container.left.volume";
 const LEFT_NETWORK: &str = "containers.container.left.network";
@@ -59,12 +65,15 @@ const SAME: &str = "containers.container.progress.same";
 const UNDOING: &str = "containers.container.progress.undo";
 const NOT_UNDONE: &str = "containers.container.progress.stuck";
 const NOT_RECORDED: &str = "containers.container.progress.unrecorded";
+const SERVICE: &str = "containers.container.progress.service";
+const OF_CONTAINERS: &str = "containers.container.operation";
 const NOT_FOUND: &str = "containers.failed.not_found";
 const EXISTS: &str = "containers.failed.exists";
 const ENGINE_REFUSED: &str = "containers.failed.engine_refused";
 const NAME_SERVER: &str = "containers.failed.name_server";
 const FAILED: &str = "containers.failed.";
-const BEFORE_MADE: [&str; 7] = [
+const BEFORE_MADE: [&str; 8] = [
+    BUSY,
     EXISTS,
     SEVERAL,
     "containers.failed.image_volume",
@@ -150,7 +159,7 @@ pub(crate) struct Order {
 #[derive(Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars", rename = "ContainersAccepted")]
-pub(crate) struct Accepted {
+pub struct Accepted {
     task: TaskLink,
     operation: String,
     name: String,
@@ -180,6 +189,8 @@ struct Closing {
     outcome: State,
     reason: Option<Reason>,
     made: Option<Made>,
+    #[serde(default)]
+    begun: bool,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -221,6 +232,7 @@ enum Ending {
     Done(Value),
     Same,
     Refused(Told),
+    Doubtful(Told),
     Lost,
     Stalled,
     Stuck(&'static str, Box<Told>),
@@ -232,6 +244,11 @@ enum Hidden<'a> {
     Nothing,
     Login(&'a ImageRef, &'a OnceLock<Access>),
     Values(Option<&'a str>),
+    OfService {
+        sealed: Option<&'a str>,
+        service: &'a str,
+        spec: &'a Spec,
+    },
 }
 
 struct Errand<'a> {
@@ -242,9 +259,10 @@ struct Errand<'a> {
     hidden: Hidden<'a>,
 }
 
+#[derive(Clone, Copy)]
 struct Courier<'a> {
     call: &'a Call<Chosen>,
-    host: Host<'a>,
+    host: &'a Host<'a>,
     task: Option<&'a TaskHandle>,
     drain: &'a Drain,
     clock: &'a dyn Clock,
@@ -252,6 +270,13 @@ struct Courier<'a> {
     lang: &'a str,
     is_sent: bool,
     is_fresh: bool,
+    service: Option<Place>,
+}
+
+#[derive(Clone, Copy)]
+struct Place {
+    number: usize,
+    count: usize,
 }
 
 #[derive(Default, PartialEq)]
@@ -300,7 +325,10 @@ pub(crate) async fn start_with<P>(
     if !call.require::<dyn Servers>()?.lock(tx, server).await? {
         return Err(KeelError::not_found(ERROR_SERVER));
     }
-    busy::freed(tx, server, &order.objects, runner.as_ref(), now).await?;
+    let freed = busy::freed(tx, server, &order.objects, runner.as_ref(), now).await?;
+    for (row, state) in freed.iter().filter(|(row, _)| row.op == stack::OP) {
+        stack::told_of(call, row, *state).await?;
+    }
     operation::Entity::delete_many()
         .filter(operation::Column::CreatedAt.lt(now - KEPT_FOR))
         .exec(tx)
@@ -324,6 +352,7 @@ pub(crate) async fn start_with<P>(
         .await?;
     let mut args = order.args;
     args["op"] = json!(id);
+    let mut objects = order.objects.into_iter();
     operation::ActiveModel {
         id: Set(id.clone()),
         server_id: Set(server.to_owned()),
@@ -335,13 +364,14 @@ pub(crate) async fn start_with<P>(
         error: Set(None),
         created_at: Set(now),
         updated_at: Set(now),
-        object: Set(order.objects.into_iter().next()),
+        object: Set(objects.next()),
         task: Set(Some(task.to_string())),
         values_sealed: Set(values_sealed),
+        also: Set(Names(objects.collect())),
     }
     .insert(tx)
     .await?;
-    call.emit(&event_of(order.function), &json!({}))?;
+    announce(call, order.function, order.op)?;
     call.after_commit(move |_| async move { runner.wake(task).await });
     Ok(Accepted {
         task: TaskLink { id: task },
@@ -358,7 +388,7 @@ pub(crate) async fn forget_values(db: &Db, now: DateTime<Utc>) -> Result<()> {
             Expr::value(Option::<String>::None),
         )
         .filter(operation::Column::ValuesSealed.is_not_null())
-        .filter(operation::Column::CreatedAt.lt(now - FRESH))
+        .filter(operation::Column::UpdatedAt.lt(now - FRESH))
         .exec(db)
         .await?;
     Ok(())
@@ -369,6 +399,14 @@ fn event_of(function: &str) -> String {
         .rsplit_once('.')
         .map_or(function, |(about, _)| about);
     format!("{about}.operation")
+}
+
+fn announce<P>(call: &Call<P>, function: &str, op: &str) -> Result<()> {
+    call.emit(&event_of(function), &json!({}))?;
+    if op == stack::OP {
+        call.emit(OF_CONTAINERS, &json!({}))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn run(poller: &Arc<Poller>) -> FunctionDef {
@@ -415,34 +453,39 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
     let texts = call.require::<dyn Texts>()?;
     let lang = &call.principal().lang;
     let is_sent = row.state == State::Sent.as_str();
-    let is_fresh = clock.now() - row.created_at < FRESH;
+    let is_fresh = clock.now() - row.updated_at < FRESH;
     if !is_sent {
         if let Some(task) = call.task().filter(|task| task.is_cancelled()) {
             if drain.is_quiesced()? {
                 return Err(task.cancelled());
             }
             let reason = Reason::plain(CANCELLED);
-            close(&voice, &row, State::Cancelled, Some(reason), None).await?;
+            close(&voice, Closing::of(&row, State::Cancelled, Some(reason))).await?;
             return Err(task.cancelled());
         }
         if !is_fresh {
             let reason = Reason::plain(EXPIRED);
-            close(&voice, &row, State::Cancelled, Some(reason.clone()), None).await?;
+            let closing = Closing::of(&row, State::Cancelled, Some(reason.clone()));
+            close(&voice, closing).await?;
             return Err(reason.error());
         }
         row.args = match addressed(db, &row).await? {
             Ok(args) => args,
             Err(reason) => {
-                close(&voice, &row, State::Failed, Some(reason.clone()), None).await?;
+                let closing = Closing::of(&row, State::Failed, Some(reason.clone()));
+                close(&voice, closing).await?;
                 return Err(reason.error());
             }
         };
         sent(db, &row, clock.now()).await?;
+    } else if is_fresh {
+        gone_on(db, &row, clock.now()).await?;
     }
     let executor = call.require::<dyn HostExecutor>()?;
+    let host = executor.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
     let courier = Courier {
         call,
-        host: executor.on(Origin::new(PRODUCT, call.principal(), call.request_id())),
+        host: &host,
         task: call.task(),
         drain: &drain,
         clock: clock.as_ref(),
@@ -450,11 +493,20 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
         lang,
         is_sent,
         is_fresh,
+        service: None,
     };
     let mut left = Vec::new();
-    let ending = courier.fulfil(&row, &mut left).await;
+    let mut trail = None;
+    let ending = if row.op == stack::OP {
+        let (ending, passed) = courier.go_through(&row, &mut left).await?;
+        trail = Some(passed);
+        ending
+    } else {
+        courier.fulfil(&row, &mut left).await
+    };
+    let subject = trail.as_ref().map_or(row.name.as_str(), Trail::name);
     let named = |key: &str, more: &[(&str, &str)]| {
-        let params = [("name", row.name.as_str())].into_iter();
+        let params = [("name", subject)].into_iter();
         let params = params.chain(more.iter().copied());
         Some(Reason {
             key: key.to_owned(),
@@ -475,7 +527,7 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
         }
         Ending::Left => return Err(cut_short(call)),
         Ending::Stopped => (State::Cancelled, Some(Reason::plain(STOPPED))),
-        Ending::Refused(told) => {
+        Ending::Refused(told) | Ending::Doubtful(told) => {
             let told = if row.op == ops::UPDATE_REVERT {
                 of_revert(told, &row)
             } else {
@@ -493,6 +545,10 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
         }
     };
     let reason = reason.map(|reason| {
+        let reason = match &trail {
+            Some(trail) => trail.told(&reason, texts.as_ref(), lang),
+            None => reason,
+        };
         if left.is_empty() {
             return reason;
         }
@@ -505,20 +561,27 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
             key: LEFT.to_owned(),
             params: Map::from_iter([
                 ("cause".to_owned(), json!(cause)),
-                ("left".to_owned(), json!(left.join(", "))),
+                (
+                    "left".to_owned(),
+                    json!(stack::some_of(&left, texts.as_ref(), lang)),
+                ),
             ]),
         }
     });
-    close(&voice, &row, state, reason.clone(), made).await?;
+    if trail.is_some() {
+        read_again(poller, db, &server, &voice).await;
+    }
+    let closing = Closing {
+        made,
+        begun: trail.as_ref().is_some_and(Trail::is_begun),
+        ..Closing::of(&row, state, reason.clone())
+    };
+    close(&voice, closing).await?;
     if state == State::Cancelled {
         return Err(cut_short(call));
     }
-    if let Err(error) = poller.refresh(db, &server, &voice).await {
-        tracing::warn!(
-            server = server.name,
-            error = %error,
-            "the containers were not read again after an operation"
-        );
+    if trail.is_none() {
+        read_again(poller, db, &server, &voice).await;
     }
     match reason {
         None => Ok(Done {
@@ -526,6 +589,16 @@ async fn perform(call: &Call<Chosen>, poller: &Poller) -> Result<Done> {
             name: row.name,
         }),
         Some(reason) => Err(reason.error()),
+    }
+}
+
+async fn read_again(poller: &Poller, db: &Db, server: &Server, voice: &Voice) {
+    if let Err(error) = poller.refresh(db, server, voice).await {
+        tracing::warn!(
+            server = server.name,
+            error = %error,
+            "the containers were not read again after an operation"
+        );
     }
 }
 
@@ -761,17 +834,19 @@ impl Courier<'_> {
     }
 
     async fn change(&self, errand: &Errand<'_>) -> Ending {
-        match self.carry(errand).await {
-            Ok(_) | Err(Ending::Lost) => self.settle(errand.number).await,
-            Err(Ending::Refused(told)) => match self.settle(errand.number).await {
-                Ending::Lost => Ending::Refused(told),
-                ending => ending,
-            },
-            Err(ending) => ending,
+        let refused = match self.carry(errand).await {
+            Ok(_) | Err(Ending::Lost) => None,
+            Err(Ending::Refused(told)) => Some(told),
+            Err(ending) => return ending,
+        };
+        match (self.settle(errand.number).await, refused) {
+            (None, Some(told)) => Ending::Refused(told),
+            (Some(Ending::Lost), Some(told)) => Ending::Doubtful(told),
+            (settled, _) => settled.unwrap_or(Ending::Lost),
         }
     }
 
-    async fn settle(&self, number: &str) -> Ending {
+    async fn settle(&self, number: &str) -> Option<Ending> {
         let until = Instant::now() + CHANGE_PATIENCE;
         let mut shown = Shown::default();
         let mut unreached = 0;
@@ -781,14 +856,14 @@ impl Courier<'_> {
         };
         loop {
             if self.is_left() {
-                return Ending::Left;
+                return Some(Ending::Left);
             }
             let asked = json!({ "op": number });
-            let pause = match ask::<Underway>(&self.host, ops::UPDATE_STATE, asked).await {
+            let pause = match ask::<Underway>(self.host, ops::UPDATE_STATE, asked).await {
                 Ok(Underway {
                     outcome: Some(outcome),
                     ..
-                }) => return settled(outcome),
+                }) => return Some(settled(outcome)),
                 Ok(Underway { step, stuck, .. }) => {
                     unreached = 0;
                     if still.is_over(step.as_ref(), self.clock.now()) {
@@ -797,8 +872,10 @@ impl Courier<'_> {
                         } else {
                             STUCK
                         };
-                        return stuck
-                            .map_or(Ending::Stalled, |told| Ending::Stuck(key, Box::new(told)));
+                        return Some(
+                            stuck
+                                .map_or(Ending::Stalled, |told| Ending::Stuck(key, Box::new(told))),
+                        );
                     }
                     let sight = Sight {
                         step,
@@ -811,7 +888,7 @@ impl Courier<'_> {
                 Err(error) => {
                     let told = Told::by_the_agent(&error);
                     if told.is_some_and(|told| told.key == NOT_A_CHANGE) {
-                        return Ending::Lost;
+                        return None;
                     }
                     tracing::warn!(operation = number, %error, "the state of an update is not known yet");
                     unreached = counted(&error, unreached);
@@ -819,7 +896,7 @@ impl Courier<'_> {
                 }
             };
             if unreached >= TRIES_TO_REACH || Instant::now() >= until {
-                return Ending::Lost;
+                return Some(Ending::Lost);
             }
             sleep(pause).await;
         }
@@ -829,6 +906,7 @@ impl Courier<'_> {
         let until = Instant::now() + errand.patience;
         let in_the_background = ops::is_in_the_background(errand.op);
         let mut is_sent = self.is_sent;
+        let mut is_begun = false;
         let mut is_told_to_stop = false;
         let mut shown = Shown::default();
         let mut refused = 0;
@@ -839,13 +917,16 @@ impl Courier<'_> {
                 return Err(Ending::Left);
             }
             if is_cancelled && !is_sent {
-                return Err(Ending::Stopped);
+                if !is_begun {
+                    return Err(Ending::Stopped);
+                }
+                is_sent = true;
             }
             if is_cancelled && !is_told_to_stop && errand.op == ops::IMAGE_PULL {
                 is_told_to_stop = self.tell_to_stop(errand.number).await;
             }
             let answer = if is_sent {
-                ask::<Work>(&self.host, ops::OP_WAIT, json!({ "op": errand.number })).await
+                ask::<Work>(self.host, ops::OP_WAIT, json!({ "op": errand.number })).await
             } else {
                 let args = self.filled(errand).await.map_err(Ending::Refused)?;
                 self.send(errand.op, args).await
@@ -872,8 +953,10 @@ impl Courier<'_> {
                     if is_told_to_stop && failure.key == INTERRUPTED {
                         return Err(Ending::Stopped);
                     }
+                    is_begun |= errand.op != ops::IMAGE_PULL && failure.key != BUSY;
                     refused += 1;
-                    if !is_passing(&failure) || refused >= TRIES || is_over {
+                    let is_enough = refused >= TRIES || is_over || (is_cancelled && is_begun);
+                    if is_enough || !is_passing(&failure) {
                         return Err(Ending::Refused(failure));
                     }
                     is_sent = false;
@@ -881,7 +964,7 @@ impl Courier<'_> {
                 }
                 Err(error) => match Told::by_the_agent(&error) {
                     Some(told) if is_sent && told.key == NOT_FOUND => {
-                        if !self.is_fresh || is_over {
+                        if !self.is_fresh || is_over || (is_cancelled && is_begun) {
                             return Err(Ending::Lost);
                         }
                         is_sent = false;
@@ -935,34 +1018,49 @@ impl Courier<'_> {
                 args[CREDENTIALS] = access.credentials.clone();
             }
             Hidden::Values(sealed) => {
-                let cipher = self.call.require::<dyn SecretCipher>();
-                let values = cipher
-                    .ok()
-                    .and_then(|cipher| opened(cipher.as_ref(), sealed));
-                let Some(values) = values else {
-                    tracing::warn!(
-                        operation = errand.number,
-                        "the values of the variables are not opened"
-                    );
-                    return Err(Told::plain(NO_VALUES));
-                };
+                let values: Option<Vec<Variable>> = self.opened(errand.number, sealed);
+                let values = values.ok_or_else(|| Told::plain(NO_VALUES))?;
                 args["spec"]["variables"] = json!(values);
+            }
+            Hidden::OfService {
+                sealed,
+                service,
+                spec,
+            } => {
+                let given = self
+                    .opened(errand.number, sealed)
+                    .and_then(|values| stack::given(values, service, spec));
+                let given = given.ok_or_else(|| Told::plain(NO_STACK_VALUES))?;
+                args["spec"]["variables"] = given.variables;
+                args["files"] = given.files;
             }
         }
         Ok(args)
     }
 
+    fn opened<T: DeserializeOwned>(&self, number: &str, sealed: Option<&str>) -> Option<T> {
+        let cipher = self.call.require::<dyn SecretCipher>().ok();
+        let values = cipher
+            .zip(sealed)
+            .and_then(|(cipher, sealed)| cipher.open(sealed).ok())
+            .and_then(|plain| serde_json::from_slice(&plain).ok());
+        if values.is_none() {
+            tracing::warn!(operation = number, "the kept values are not opened");
+        }
+        values
+    }
+
     async fn send(&self, op: &str, args: Value) -> Result<Work> {
         if ops::is_in_the_background(op) {
-            ask::<Work>(&self.host, op, args).await
+            ask::<Work>(self.host, op, args).await
         } else {
-            let answer = ask::<Value>(&self.host, op, args).await?;
+            let answer = ask::<Value>(self.host, op, args).await?;
             Ok(Work::Done { answer })
         }
     }
 
     async fn tell_to_stop(&self, number: &str) -> bool {
-        match ask::<Work>(&self.host, ops::OP_CANCEL, json!({ "op": number })).await {
+        match ask::<Work>(self.host, ops::OP_CANCEL, json!({ "op": number })).await {
             Ok(_) => true,
             Err(error) => {
                 tracing::warn!(operation = number, %error, "an operation is not told to stop");
@@ -980,6 +1078,14 @@ impl Courier<'_> {
             tracing::warn!(%error, "it is not known whether the tasks are being stopped");
             false
         })
+    }
+
+    fn halted(&self) -> Option<Ending> {
+        let is_cancelled = self.is_cancelled();
+        if self.is_left() {
+            return Some(Ending::Left);
+        }
+        is_cancelled.then_some(Ending::Stopped)
     }
 
     fn words_of(&self, told: Told) -> String {
@@ -1017,6 +1123,12 @@ impl Courier<'_> {
         let Some(task) = self.task else {
             return;
         };
+        let of_service = self.service.map(|Place { number, count }| {
+            let step = say(self.texts, self.lang, words, json!({}));
+            let told = json!({ "place": number, "count": count, "step": step });
+            say(self.texts, self.lang, SERVICE, told)
+        });
+        let words = of_service.as_deref().unwrap_or(words);
         if let Err(error) = task.progress(done, total, Some(words)).await {
             tracing::warn!(%error, "the progress of an operation is not shown");
         }
@@ -1112,23 +1224,41 @@ async fn sent(db: &Db, row: &operation::Model, now: DateTime<Utc>) -> Result<()>
     Ok(())
 }
 
-async fn close(
-    voice: &Voice,
-    row: &operation::Model,
-    outcome: State,
-    reason: Option<Reason>,
-    made: Option<Made>,
-) -> Result<()> {
-    let closing = Closing {
-        id: row.id.clone(),
-        outcome,
-        reason,
-        made,
-    };
-    voice
-        .tell(CLOSE, serde_json::to_value(closing)?)
-        .await
-        .map(drop)
+async fn gone_on(db: &Db, row: &operation::Model, now: DateTime<Utc>) -> Result<()> {
+    operation::ActiveModel {
+        id: Set(row.id.clone()),
+        updated_at: Set(now),
+        ..Default::default()
+    }
+    .update(db)
+    .await?;
+    Ok(())
+}
+
+impl Closing {
+    fn of(row: &operation::Model, outcome: State, reason: Option<Reason>) -> Self {
+        Self {
+            id: row.id.clone(),
+            outcome,
+            reason,
+            made: None,
+            begun: false,
+        }
+    }
+}
+
+async fn close(voice: &Voice, closing: Closing) -> Result<()> {
+    let id = closing.id.clone();
+    let told = voice.tell(CLOSE, serde_json::to_value(closing)?).await;
+    if let Err(error) = &told {
+        tracing::error!(
+            operation = id,
+            %error,
+            source = ?std::error::Error::source(error),
+            "the end of an operation is not recorded"
+        );
+    }
+    told.map(drop)
 }
 
 pub(crate) fn closed() -> FunctionDef {
@@ -1169,7 +1299,11 @@ pub(crate) fn closed() -> FunctionDef {
             {
                 renumber(tx, id, made).await?;
             }
-            call.emit(&event_of(&row.function), &json!({}))?;
+            if row.op == stack::OP {
+                let ledger = call.require::<dyn StackLedger>()?;
+                ledger.closed(tx, &stack::end_of(&row, params)?).await?;
+            }
+            announce(&call, &row.function, &row.op)?;
             Ok(Closed {
                 id: row.id,
                 function: row.function,
