@@ -245,14 +245,16 @@ impl ListSource for Listing {
         }
         let is_narrowed = !query.search.trim().is_empty() || !query.filters.is_empty();
         let is_bare = page.total == 0 && !is_narrowed;
-        let row = match (&cluster, showing.names()) {
-            (Some(cluster), Some(_)) => snapshot(call.db(), cluster).await?,
+        let row = match &cluster {
+            Some(cluster) if is_bare || showing.names().is_some() => {
+                snapshot(call.db(), cluster).await?
+            }
             _ => None,
         };
         let reading = row.as_ref().and_then(Snapshot::reading);
         let wanted = reading
             .map(|reading| reading.common(showing.scope()))
-            .filter(|_| is_bare);
+            .filter(|_| is_bare && hidden == 0);
         let poller = call.require::<poll::Poller>()?;
         let mut notes = poller
             .notes(

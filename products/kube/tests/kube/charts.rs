@@ -1160,11 +1160,17 @@ async fn a_chart_is_unread_and_not_absent_until_the_releases_of_a_new_cluster_ar
     let told = async || {
         let shown = page(&harness, &spare, PRODUCTION).await;
         let footer = footer(&harness, json!({ "cluster": PRODUCTION })).await;
-        (shown["refusal"]["reason"].clone(), footer.contains(&unread))
+        let params = json!({ "scope": { "cluster": PRODUCTION } });
+        let releases = harness.call(Who::Admin, RELEASES, params).await;
+        (
+            shown["refusal"]["reason"].clone(),
+            footer.contains(&unread),
+            data(&releases)["notice"]["text"].clone(),
+        )
     };
-    assert_eq!(told().await, (json!("silent"), true));
+    assert_eq!(told().await, (json!("silent"), true, json!(unread)));
     let _fake = polled(&harness).await;
-    assert_eq!(told().await, (Value::Null, false));
+    assert_eq!(told().await, (Value::Null, false, Value::Null));
     harness.finish().await;
 }
 
