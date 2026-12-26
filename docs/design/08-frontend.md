@@ -779,8 +779,8 @@ listing it; unsaved input inside a view is not kept.
 
 A list whose descriptor has `ui.detail` and no `ui.layout` (`List::aside`) opens the object of a row
 in a panel over itself. The panel stands at the right edge of the window, from its top to its bottom,
-and the whole window behind it is dimmed and does not work: the list, the tabs of a section, the
-line of the namespaces shown, the menu, the header with its tabs, the right rail, the banner of
+and the whole window behind it is dimmed and does not work: the list, the line of the namespaces
+shown, the menu with its strip of areas, the header with its tabs, the right rail, the banner of
 acting as and the top bar of a phone. Menus, confirmations, toasts and tooltips open over the panel.
 The query parameter `selected` holds the key of the chosen row and `_at` the step shown inside the
 panel. A shell built before the panel does not read a `detail` that comes without a `layout` and
@@ -929,29 +929,38 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   among the enabled products that are not a `companion`, or among all of them when every one is: the
   only candidate, or else the one of several whose `bridges` name every other candidate
   (`Bridge::to`); with several and no such product, the effective brand is the platform brand; with
-  none, the shell shows the platform brand and the platform groups only. `phx-layout` and `phx-sidebar` are
-  built from `menu` by `sidebarOf`, which merges the groups into at most three blocks whatever the
-  number of products: the main block holds the items of every enabled product, with no line
-  between products, sorted by the item's `order` (a missing one counts as 0), then by the position
-  of the product in `/boot.products`, then by the position in the group; the `monitor` block;
-  and the system block, the items of the group `access` followed by those of the group `system`
-  (a platform group of another id follows them, so no item is lost). A block without a visible
-  item is not shown, so a user with neither monitor nor system items sees the main block and the
-  access item with one line between them. No caption is printed at any width: the blocks keep
-  accessible names (`ariaLabel`: the effective brand for the main block, the group's label for
-  the others) and are separated by the line of `phx-sidebar-group` (`divided`). A `badge` on a menu
-  item is bound to a problem key and shows the count of open problems with that key from
-  `KeelProblems`. The level label is `product.<id>.level.<level>` while one product
-  is enabled and `keel.level.<level>` otherwise, a product key without a translation falling back
-  to the platform key.
+  none, the shell shows the platform brand and the platform groups only. `phx-layout` and
+  `phx-sidebar` are built from `menu` by `areasOf`, which cuts it into areas: the menu of the shell is
+  a strip of areas and, beside it, the menu of the one that is open. An area is a menu group the
+  server already declares, so `/boot` carries nothing new for it. The group of a product is one area,
+  and a section with `own_menu` is an area of its own that lists the children of the section, so the
+  DNS section `dns/zones` is the area "DNS" and Containers and Kubernetes are areas too; a group that
+  holds nothing besides such sections gives no other area. The areas of the products come first, in
+  the order of their groups in `/boot` (`MenuGroup.order`, one scale across the products: `panel` 10,
+  `dns` 20, `containers` 30, `kube` 40, `demo` 90), the plain items of a group before the areas of its
+  sections. The platform comes last. For `admin` and `owner` the group `monitor` is the area Server,
+  and the groups `access` and `system` are the one area Settings, `access` first; the ids and the menu
+  paths stay `access/…` and `system/…`, and a platform group of another id goes to Settings, so no
+  item is lost. Below `admin` the whole platform menu is one area Account
+  (`keel.shell.areas.account`), what would be Server above what would be Settings with a line between
+  them, and when there is exactly one area of a product the entries of Account are appended to it
+  below a line. With one area there is no strip. An area without a visible item is not there. Inside
+  an area the items keep the order the server gives them, a line stands where an item is `divided`,
+  and no caption is printed at any width. A `badge` on a menu item is bound to a problem key and shows
+  the count of open problems with that key from `KeelProblems`, a branch the sum over its entries. The
+  item that opens the list of problems (`notify.problem.list`) and the area that holds it show all
+  open problems instead: the number of an area is not summed from the badges of its items, which would
+  count the problem of a service twice, and no other area has a number. The level label is
+  `product.<id>.level.<level>` while one product is enabled and `keel.level.<level>` otherwise, a
+  product key without a translation falling back to the platform key.
 - The workspace of open pages is `KeelWorkspace` over `PhxTabsService`, the source of truth of the
   tab strip (`phx-tab-bar`). Every `NavigationEnd` on `/f/:func` opens or activates a tab whose id
   is the path and the query parameters sorted by key, without `selected` and `_at` (the choice of a
   row and the step beside it, not another page); the full last URL, both included, is the tab's
   `url`. The root
   `/` with widgets is a pinned `home` tab, and the login, logout and unknown routes, the modals and
-  the drawers create none. A tab is titled by its menu entry; a function of a menu section, a tab of
-  it, an entry at any depth of its own menu or the `all` list of its switcher, lives in one workspace
+  the drawers create none. A tab is titled by its menu entry; a function of a menu section, an entry
+  of it at any depth or the `all` list of its switcher, lives in one workspace
   tab whose id is the section's
   path (with its `_tab` number, below) and whose title is the section's label, so moving inside the
   section replaces the route of that workspace tab, and the saved list state of such a screen is
@@ -1001,7 +1010,7 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   the smallest free number from 2 (`TAB_PARAM` of the renderer). It is part of the tab id and stays
   while the user moves inside the section: `KeelWorkspaceHost.address` adds it to the address of a
   screen of the section that the active tab, or a tab before it in its block, belongs to, and the
-  section strip, the menu of a product, `KeelNavigation`, the `redirect` of an action and the link of a notification
+  menu of an area, `KeelNavigation`, the `redirect` of an action and the link of a notification
   navigate to that address. It never becomes a screen parameter,
   so no function receives it, and "Copy link" drops it; a change of it alone resolves the screen
   again, so each tab keeps its own search, page, sort and filters. A value that is not a number
@@ -1043,52 +1052,63 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   none while its screen is not shown, as Apply of a stack does; the person presses it again. While
   any open or kept screen holds unsaved input, `beforeunload` holds the browser tab.
 - On a wide screen a page starts right where the strip ends, so every screen begins with a surface
-  block and none carries a top margin of its own. The strip of a menu section with tabs is the top of that
-  block: it has the surface colour and the rounded top corners, and its background reaches under the
-  header of the screen below. Below 640 px the strip is hidden, the navigation goes through the
-  menu, and 16 px stay between the top of the page and its first element. The refresh button stands
-  at the end of the strip; only the list renderer is refreshed by it for now; `tree`, `report` and
-  `object` follow later. The strip, its context menu and the list of the tabs that do not fit close
-  tabs by the rules above.
-- A menu section is one item of the general menu, active while the open function is its own or one
-  of those under it at any depth; opened from there it goes, in the tab of the section that was
-  active last, to the section's first entry, keeping the same address and selected row if that tab
-  is already on it (a section with `own_menu` brings back what was left, below); its badge is the count of open problems summed over everything under it. A section
-  comes in one of two kinds. Over the screen of a section without `own_menu` that has two or more
-  tabs the shell draws a strip of tabs, `phx-tab-group` used as navigation with empty tabs, each tab
-  keeping its natural width: the strip scrolls sideways inside the screen and brings the selected
-  tab into view; with one tab there is no strip. A section with `own_menu` (the product menus of
-  DNS, Containers and Kubernetes) draws no strip: opening it replaces the left menu with its own.
-- The menu of a product is, from the top, "All sections" (`keel.shell.menu.all`), the icon and name
-  of the section, the switcher if `/boot` names one, then the entries and branches, a line standing
-  above an entry that is `divided`. Which menu is shown: that of the section the active workspace
-  tab's function belongs to; else that of the nearest earlier tab of its block that does; else that
-  of the section with `own_menu` in a group whose `product` is the first segment of the function
-  name; else the general menu. "All sections" shows the general menu without leaving the screen,
-  until the next navigation; a click on another item keeps it up while that screen opens. A click on
-  the item of a product goes to the address, as it is, of the tab of its section that was active
-  last; when the open screen already belongs to that product, a card or a form opened from it
-  included, only the menu changes; without such a tab it opens the first entry, with the value of
-  the switcher. "Open in a new tab" on the item always opens the
-  first entry. When "All sections" is activated from the keyboard the focus goes to the item of the
-  product, and when the menu of a product is opened that way, to the highlighted entry, else to
-  "All sections"; a pointer click moves no focus. The highlighted entry is that of the active function, else of the
-  nearest earlier tab of the block. Branches are closed by default and at most one is open: opening
-  another closes it. Arriving at a screen opens the branch of its highlighted entry, and a screen
-  outside the branches closes them all. The branch of the current screen may be closed by hand, and
-  its header then stays marked as the current section. Which branch is open is not remembered, so
-  after a reload it is the one of the current screen. When a branch above the clicked header closes,
-  the menu is scrolled by the difference, as far as it can scroll, so that the header stays where it
-  was. `localStorage['keel.menu.v1.' + principal.id]` keeps per principal and section the choices of
-  the two switchers, read as defensively as the workspace; it is read again right before a write,
-  which changes the own section only, so two browser tabs do not undo each other, and drops what an
-  older version kept there about branches. An entry that is `divided` and hidden hands its line to
-  the next one shown. The search text of the sidebar is cleared whenever the shown menu changes. A
-  branch shows the problem count of its entries. In the collapsed rail the arrow, the icon of the
-  product, the dot of the switcher and the entries with icons stay; the entries of a branch show
-  once the sidebar is expanded by hover or focus, and the branch of the highlighted entry looks
-  active meanwhile. On a narrow screen the item of a product in the general menu, "All sections", a
-  branch and the switcher leave the sliding menu open and an entry of the product closes it.
+  block and none carries a top margin of its own. Below 640 px the strip is hidden, the navigation
+  goes through the menu, and 16 px stay between the top of the page and its first element. The refresh
+  button stands at the end of the strip; only the list renderer is refreshed by it for now; `tree`,
+  `report` and `object` follow later. The strip, its context menu and the list of the tabs that do not
+  fit close tabs by the rules above.
+- The menu of the shell is, from the left, the strip of areas and the menu of the open area. The
+  strip, `keel-areas`, is a column of keel's own inside the sidebar slot of `phx-layout`, beside
+  `phx-sidebar` and under one wrapper with it: the sign of the panel on top, then the areas as links
+  with an icon and a short name, a line above the first area of the platform. The menu of an area is,
+  from the top, its name and the search, the switcher if the section of the area has one, then the
+  entries and branches, a line standing above an entry that is `divided`.
+- The open area is that of the function of the active workspace tab; else that of the nearest earlier
+  tab of its block; else the one whose functions share the longest beginning of the name with the
+  active one, so `hosting.site.edit` stands in the area of `hosting.site.list`. When nothing says so,
+  on the home screen above all, the area shown last stays, and after a reload it is the first. An area
+  is a link to its first screen, with the remembered value of its switcher, so Ctrl, Cmd, Shift and
+  the middle button open it in a browser tab, and an item keeps "Open in a new tab". A plain click
+  does nothing when the area is open and the screen belongs to it. Otherwise it goes to the workspace
+  tab of the area that was active last, a child such as the records of a zone included, as that tab
+  stands, and without one opens the first entry, with the value of the switcher. The highlighted entry
+  is that of the active function, else of the nearest earlier tab of the block. The sign, or the name
+  in the header when there is no strip, is a link to `/`. On the home screen the sign has
+  `aria-current="page"`, and the area whose menu is shown is marked by its background alone, without
+  `aria-current`.
+- A section without `own_menu` of which the caller sees two or more entries is a branch of the menu of
+  its area, and so is a section of a section with `own_menu`; `/boot` serves a section without
+  `own_menu` that has one visible entry as that entry. A branch header opens and closes the branch and
+  opens no screen. Branches are closed by default and at most one is open: opening another closes it.
+  Arriving at a screen opens the branch of its highlighted entry, and a screen outside the branches
+  closes them all. The branch of the current screen may be closed by hand, and its header then stays
+  marked as the current section. Which branch is open is not remembered, so after a reload it is the
+  one of the current screen. When a branch above the clicked header closes, the menu is scrolled by
+  the difference, as far as it can scroll, so that the header stays where it was.
+  `localStorage['keel.menu.v1.' + principal.id]` keeps per principal and section the choices of the
+  two switchers, read as defensively as the workspace; it is read again right before a write, which
+  changes the own section only, so two browser tabs do not undo each other, and drops what an older
+  version kept there about branches. An entry that is `divided` and hidden hands its line to the next
+  one shown.
+- The search of the menu looks through every area at once, and through nothing but `/boot`, so the
+  server has applied the rights already: the leaves of every area and the `all` list of every
+  switcher. Every word of the query must be found in the name, the branch or the area. Names that
+  begin with the query come first, then names that hold it, then the matches of the place alone, in
+  the order of the menu inside each. Under the name stands the place, such as "Hosting, Databases",
+  without the area when there is one area, and the icon is that of the branch, else of the entry.
+  While there is a query the found entries (`keel.shell.menu.found`) stand in place of the menu; Enter
+  opens the first and the down arrow moves to it. An entry that needs a cluster is found and not
+  disabled while none is chosen: following it takes the remembered cluster or the first, else goes to
+  `all` or `create`, by the same code that opens the area. What the chosen cluster lacks (`absent`) is
+  not found, and the lists of clusters are read when the first text is typed. Following a result
+  clears the query, closes the sliding menu of a phone and, from the keyboard, puts the focus on the
+  highlighted entry. The query is also cleared whenever the shown area changes.
+- The strip is a `nav` named "Sections" (`keel.shell.areas.label`) with links in it: the open area
+  that holds the screen has `aria-current="true"`, the entry of the screen `aria-current="page"`, and
+  the `nav` of the menu is named after the area. The number of open problems on an area is read out in
+  words (`keel.shell.areas.problems`) and shown as "99+" above 99. Tab goes from the sign through the
+  areas, the search and the pin to the menu and the workspace tabs; the arrows, Home and End walk the
+  areas as they walk the menu. An area pressed from the keyboard keeps the focus.
 - The switcher names the thing the entries work on, a cluster or a server. Its choices are the
   `options` function `switcher.func`, every page of them up to ten, read when the menu is first
   shown, again when the list opens and on a `data.invalidate` of the entity of that function. A
@@ -1102,8 +1122,8 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   rest of the query. An entry is `scoped` when its function has the parameter or its list names it
   in `ui.scope`. A link of a `scoped` entry carries `param=<value>`, so a
   second tab of the section keeps its own value; without any choice the scoped entries are disabled
-  and opening the product opens `all`, or `create`, which it also does when the choices cannot be
-  read and nothing is remembered. With a remembered value the product opens at once, without waiting
+  and opening its area opens `all`, or `create`, which it also does when the choices cannot be
+  read and nothing is remembered. With a remembered value the area opens at once, without waiting
   for the choices. Choosing another value reopens the highlighted
   entry with it, or else the first scoped one, replacing the address in the same workspace tab.
   The `all` list belongs to the section: it opens in the workspace tab of the product, highlights no
@@ -1128,25 +1148,34 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   line above the screen lists up to five of them and the number of the others, with a button that
   drops the choice from the address and the memory and moves the focus to the second choice in the
   menu, or to the active workspace tab when the menu is collapsed or hidden.
-- The sidebar is compact (`density="compact"`, 264 px wide, the rail 56 px, rows of 32 px, item
-  text of 14 px). At this width the list of a switcher is as wide as its button.
-  The header is one row of 56 px: the brand on the left, the search and
-  the pin on the right as 32 px buttons. The brand is the 19 px sign, painted through a CSS mask
-  in the accent colour, 5 px from the name in semibold 14 px; without a sign it is the logo picture,
-  and without either the name alone. A long name is cut with an ellipsis and its full text is
-  its `title`, and the opened search field takes the row and hides the name while it is open. In
-  the rail the header is a column, an accent square with the sign, or the initial of the name
-  without one, above the pin and no search. The same holds on a narrow
-  screen, where the menu slides over the page. The header belongs to `phx-sidebar`, whose sources
-  are not here, so `KeelLayoutComponent` restyles it with `::ng-deep` on `phx-sidebar.dense`;
-  in phoenix-ui this is to become a variant of `density="compact"` (a one-row header with 32 px
-  controls, a name that shrinks, a search that fills the row), after which the styles go. The
-  menu says one thing once: the section of `access/users` is "Access" (`keel.menu.access`, icon
-  `key`) with the tab Users inside, the system backups are "Panel backups" (`backup.menu.title`,
-  icon `save`) beside the hosting "Backups", the group `monitor` is Server (icon `server`) and
-  `activity` belongs to Services while Health has `gauge`, and the DNS section `dns/zones` is the
-  single item "DNS" (icon `network`, order 45, between Databases and Mail), a section with a menu of its own where Zones, the zone
-  report and Templates (`dns/zones/templates`) are entries.
+- The sidebar is compact (`density="compact"`, rows of 32 px, item text of 14 px). With a strip it is
+  278 px wide, 78 of the strip and 200 of the menu; without one it is 264 px. The width cannot be
+  changed, and only the pin is remembered, in `localStorage['keel-sidebar-collapsed']`. With the pin
+  taken out, as on a screen of 900 px, the strip stands alone at 78 px and the menu takes no width: it
+  slides over the page while the pointer is on the strip or on the menu, or the focus comes into it
+  with Tab, and a press outside closes it, a tablet having no hover. Without a strip the collapsed
+  sidebar is the rail of 56 px. On a phone both columns are in the sliding menu, 80 and 242 px: a tap
+  on an area keeps it open, a tap on an entry, a result, the sign or the name closes it, a branch and
+  the switcher leave it open. While a card covers the page the wrapper of the two columns is `inert`.
+  At this width the list of a switcher is as wide as its button.
+- The header of the menu is one row of 56 px, drawn by `keel-menu-head` in the logo slot of
+  `phx-sidebar`: the name of the area, or the brand when there is no strip, then the search, then the
+  pin of `phx-sidebar`, the last two as 32 px buttons; on a phone the name, the search and a button
+  that closes the menu. The brand is the 19 px sign, painted through a CSS mask in the accent colour,
+  5 px from the name in semibold 14 px; without a sign it is the logo picture, and without either the
+  name alone. A long name is cut with an ellipsis and its full text is its `title`, and the opened
+  search field takes the row and hides the name while it is open. In the rail the header is a column,
+  an accent square with the sign, or the initial of the name without one, above the pin and no search.
+  The header belongs to `phx-sidebar`, whose sources are not here, so `KeelLayoutComponent` restyles
+  it with `::ng-deep` on `phx-sidebar.dense`; in phoenix-ui this is to become a variant of
+  `density="compact"` (a one-row header with 32 px controls, a name that shrinks, a search that fills
+  the row), after which the styles go. The menu says one thing once: the section of `access/users` is
+  the branch "Access" (`keel.menu.access`, icon `key`) of Settings with Users inside,
+  `system/settings` is the branch "General" (`keel.menu.settings`) with Parameters
+  (`settings.menu.general`) inside, the system backups are "Panel backups" (`backup.menu.title`, icon
+  `save`) beside the hosting "Backups", the group `monitor` is Server (icon `server`) and `activity`
+  belongs to Services while Health has `gauge`, and the DNS section `dns/zones` is the area "DNS"
+  (icon `network`), where Zones, the zone report and Templates (`dns/zones/templates`) are entries.
 - The rail carries notifications, tasks, help and the user menu: the login and level, the language
   switch between the languages the catalogue serves, writing `settings.pref.set { key: "lang" }`
   and reloading the catalogue in place; the theme switch on `phx-theme-settings`, writing

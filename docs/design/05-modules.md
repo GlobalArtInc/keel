@@ -205,19 +205,21 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   into its own group, as the hosting modules do with `monitor/services` and `monitor/config`. `access`
   and `system` together are Settings. `.level(Level::Reseller)` hides the node from the menu of a
   lower level and changes nothing about who may call its function. A node of three segments,
-  `system/settings/webhooks`, is a tab of the menu section `system/settings` declared with
+  `system/settings/webhooks`, belongs to the menu section `system/settings` declared with
   `r.section(MenuSection::new("system/settings", "keel.menu.settings", "sliders-horizontal").order(10))`;
-  the shell shows a section as one sidebar item and its nodes as the tabs of one screen. A section
-  without `own_menu()` of which the caller may see a single node is served as that node, with the
-  label, icon and path of the node and the `order` of the section, so a customer whose
-  `system/settings` holds only Webhooks finds Webhooks in the menu. The label
-  key of a section and the labels of its switcher carry the declaring module's prefix. The `order` of
-  a node or a section travels in `/boot` and the shell sorts the main block of the sidebar by it across the
-  products ([08-frontend.md](08-frontend.md)), so the orders of one installation's products share one
-  scale: the sections of `panel` take 10 to 70 and the `dns/zones` section 45.
-- The menu of a product, `MenuSection::own_menu()`: the section stays one item of the general menu,
-  and opening it replaces the left menu with its children instead of drawing tabs. Only such a
-  section has branches and a switcher:
+  the shell shows a section without `own_menu()` as a branch of the menu of its area, its nodes the
+  entries of the branch, which share one workspace tab. A section without `own_menu()` of which the
+  caller may see a single node is served as that node, with the label, icon and path of the node and
+  the `order` of the section, so a customer whose `system/settings` holds only Webhooks finds
+  Webhooks in the menu. The label key of a section and the labels of its switcher carry the
+  declaring module's prefix. The `order` of a node or a section travels in `/boot` and places it
+  among the items of its menu group; across the products it is the `order` of the groups that places
+  the areas of the menu ([08-frontend.md](08-frontend.md)).
+- The menu of a product, `MenuSection::own_menu()`: the section is an area of the menu of its own
+  ([08-frontend.md](08-frontend.md)) that lists its children, and it stands where its menu group
+  does. Its label is the name under its icon in the strip of areas, 78 px wide, so it is short, 10
+  or 11 letters at most; the label of a menu group, which names the area of the plain items of the
+  group, keeps to the same length. Only such a section has branches of its own and a switcher:
 
   ```rust
   r.section(MenuSection::new("dock/yard", "dock.menu.title", "boxes").order(10)
