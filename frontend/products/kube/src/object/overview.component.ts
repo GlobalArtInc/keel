@@ -95,7 +95,7 @@ const EVENTFUL_KINDS: readonly string[] = ['Pod', 'Service'];
           }
           @if (section.id === 'ports' && forward(); as command) {
             <div class="forward">
-              <h3>{{ t(keys.forward) }}</h3>
+              <p class="forward-title">{{ t(keys.forward) }}</p>
               <keel-kube-command
                 [text]="command"
                 [label]="t(keys.forward)"
@@ -145,7 +145,7 @@ const EVENTFUL_KINDS: readonly string[] = ['Pod', 'Service'];
       align-self: stretch;
       min-width: 0;
     }
-    .forward h3 {
+    .forward-title {
       margin: 0;
       font: var(--phx-heading-14);
       color: var(--phx-ink);
