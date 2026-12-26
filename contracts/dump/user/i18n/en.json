@@ -3500,7 +3500,13 @@
         "column": {
           "accountId": "Account",
           "name": "Name",
-          "updatedAt": "Updated"
+          "port": "Port",
+          "priority": "Priority",
+          "ttl": "TTL",
+          "type": "Type",
+          "updatedAt": "Updated",
+          "value": "Value",
+          "weight": "Weight"
         },
         "create": {
           "title": "New template"

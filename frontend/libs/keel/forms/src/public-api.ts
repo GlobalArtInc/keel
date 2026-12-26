@@ -17,7 +17,7 @@ export type {
   MatrixRowFinding,
   MatrixShape,
 } from './matrix';
-export type { ControlMapping, FieldSchema, InputType, PhxControl } from './mapping';
+export type { ControlMapping, FieldSchema, InputType, ListColumn, PhxControl } from './mapping';
 export { applyConditions, contextOf, holds } from './conditions';
 export type { ConditionScope } from './conditions';
 export {
