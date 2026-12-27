@@ -263,6 +263,33 @@ fn a_file_that_cannot_stay_as_it_was_is_refused_before_anything_stops() {
 }
 
 #[test]
+fn a_file_mounted_as_a_secret_is_not_given_out_even_when_its_record_calls_it_open() {
+    let room = shop();
+    let server = room.server();
+    let files = json!([
+        { "name": "app.conf", "content": "first of them" },
+        { "name": "key.pem", "content": KEY },
+    ]);
+    let request = json!({ "op": op(1), "spec": with_files(), "files": files, "start": true });
+    let old = server.create(&asked(request)).unwrap().id.unwrap();
+    let detail = server.get(&asked(json!({ "id": old }))).unwrap();
+    let mut kept = detail.files.iter();
+    assert!(kept.any(|file| file.name == "key.pem" && !file.secret));
+    room.fake.calls();
+
+    let refused = read(&server, &old, "key.pem").unwrap_err();
+    assert_eq!(refused.key(), "containers.denied.file_secret");
+    for (number, content) in [(2, None), (3, Some("unwanted"))] {
+        let mut open = key_file(content);
+        open["secret"] = json!(false);
+        let refused = change(&server, number, &old, json!({ "files": [open] }));
+        assert_eq!(key(refused), "denied.file_secret");
+    }
+    assert!(room.fake.calls().is_empty());
+    assert_eq!(only_running(&room), OLD);
+}
+
+#[test]
 fn a_change_that_does_not_come_up_gives_the_old_ports_and_files_back() {
     let room = shop();
     let server = room.server();
