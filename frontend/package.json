@@ -1,6 +1,6 @@
 {
   "name": "keel-frontend",
-  "version": "0.8.0-rc.42",
+  "version": "0.8.0-rc.43",
   "private": true,
   "packageManager": "pnpm@11.1.1",
   "engines": {
@@ -28,6 +28,7 @@
     "@angular/platform-browser": "~19.2.25",
     "@angular/platform-browser-dynamic": "~19.2.25",
     "@angular/router": "~19.2.25",
+    "@fontsource/albert-sans": "^5.3.1",
     "@fontsource/ibm-plex-mono": "^5.2.0",
     "@fontsource/ibm-plex-sans": "^5.2.0",
     "@globalart/phoenix-ui": "0.6.9",

@@ -484,7 +484,6 @@ export class KeelProductMenu {
       icon: area.icon,
       url: this.leaves(area, this.scopeOf(area))[0]?.url ?? HOME_URL,
       badge: null,
-      shown: area.id === shown,
       current: area.id === shown && belongs,
       divided: index > 0 && index === platform,
     }));
