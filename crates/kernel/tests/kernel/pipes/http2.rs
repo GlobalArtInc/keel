@@ -157,6 +157,27 @@ async fn a_stream_over_http2_that_holds_too_much_input_fails_without_its_neighbo
 }
 
 #[keel_testkit::tokio::test]
+async fn a_body_nobody_reads_leaves_room_for_the_other_requests_of_its_connection() {
+    let harness = Harness::new().module(&DESK).module(&WARDEN).boot().await;
+    let card = card_of(&harness, Who::A1).await;
+    let panel = Panel::start(&harness, HttpOptions::default()).await;
+    let url = format!("{ORIGIN}{}", route(OPEN));
+    let cookie = format!("{SESSION_COOKIE}={UNREAD}");
+    let headers = [("cookie", cookie.as_str())];
+    let body = " ".repeat(2 * MEGABYTE);
+    let unread = panel
+        .http
+        .request(Method::POST, &url, &headers, Some(&body));
+    let other = tokio::time::timeout(SOON, panel.offer(card, "h2-roomy", BEARER));
+    tokio::select! {
+        biased;
+        answer = unread => panic!("its body was not read: {}", answer.status),
+        offered = other => drop(offered.expect("room for the other request")),
+    }
+    harness.finish().await;
+}
+
+#[keel_testkit::tokio::test]
 async fn a_handshake_over_http2_is_refused_for_all_that_refuses_one_over_http1() {
     let harness = Harness::new().module(&DESK).module(&WARDEN).boot().await;
     let card = card_of(&harness, Who::A1).await;

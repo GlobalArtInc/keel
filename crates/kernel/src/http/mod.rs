@@ -69,6 +69,7 @@ pub(crate) const API_PREFIX: &str = "/api/v1";
 pub const BODY_LIMIT: usize = 1024 * 1024;
 pub const TLS_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 pub const PIPE_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+const CONNECTION_WINDOW: u32 = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct HttpOptions {
@@ -313,8 +314,13 @@ impl Http {
             .map_err(HttpError::Serve)?
             .map(prompt_tls)
             .handle(handle.clone());
-        // https://www.rfc-editor.org/rfc/rfc8441#section-3
-        server.http_builder().http2().enable_connect_protocol();
+        server
+            .http_builder()
+            .http2()
+            // https://www.rfc-editor.org/rfc/rfc8441#section-3
+            .enable_connect_protocol()
+            // https://www.rfc-editor.org/rfc/rfc9113#section-6.9.2
+            .initial_connection_window_size(CONNECTION_WINDOW);
         let service = self
             .router()
             .into_make_service_with_connect_info::<SocketAddr>();

@@ -55,6 +55,7 @@ const THROUGH: &str = "desk.card.through";
 const SOON: Duration = Duration::from_secs(5);
 const HELD: &str = "hold-";
 const BRIEF: &str = "brief";
+const UNREAD: &str = "unread";
 const TORN: &str = "torn";
 const DEAF: &str = "deaf";
 const SITE: &str = "keel.test";
@@ -197,6 +198,9 @@ impl Authenticator for Warden {
         let Credential::Session(secret) = credential else {
             return Ok(None);
         };
+        if secret.expose() == UNREAD {
+            std::future::pending::<()>().await;
+        }
         let principal = locked(&SESSIONS).get(secret.expose()).cloned();
         if secret.expose() == BRIEF && BRIEFLY.fetch_add(1, Ordering::SeqCst) == 1 {
             locked(&SESSIONS).remove(BRIEF);

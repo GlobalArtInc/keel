@@ -507,8 +507,10 @@ a message naming the file and the key. An empty file is the same as no file. The
 port of the installation is open ([11-decisions.md](11-decisions.md)); the value above is only an
 example, and M0 keeps the provisional default `127.0.0.1:1500` while the port is undecided. The
 body limit of a request is a kernel constant, 1 MiB, not a key of this file; the multipart body
-of an `upload` is bounded by its file fields instead ([10-contracts.md](10-contracts.md)). The
-runtime binds
+of an `upload` is bounded by its file fields instead ([10-contracts.md](10-contracts.md)). Two more
+constants bound what an HTTP/2 connection takes in before anybody reads it: 1 MiB for a stream and
+16 MiB for the connection, so a request that is read slowly holds up no other that a proxy sends
+through the same connection. The runtime binds
 the listener before the kernel boots and attaches the dispatcher after it, so `/healthz` answers
 `{ "status": "ok" }` from the first moment, `/readyz` reports `migrating` (and later `draining`,
 or `database` when `SELECT 1` fails) with `503` until it reports `ready`, and `/api/v1/*`
