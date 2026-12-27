@@ -411,6 +411,7 @@ describe('the screen of a new container', () => {
 
   it('forgets what was typed and goes to the list once the server accepts', async () => {
     const { screen, click, named, follow, leave } = await render();
+    const success = jest.spyOn(TestBed.inject(PhxToastService), 'success');
     await named();
     await click('.add-secret');
     const [row] = screen.secrets();
@@ -418,7 +419,11 @@ describe('the screen of a new container', () => {
     row.value.setValue('hush');
     await click('.create');
     expect(leave).toHaveBeenCalledTimes(1);
-    expect(follow).toHaveBeenCalledWith(ACCEPTED, expect.anything());
+    expect(follow).toHaveBeenCalledWith(ACCEPTED, {
+      title: expect.stringMatching(/: magazine$/),
+      func: CONTAINER_CREATE,
+    });
+    expect(success).not.toHaveBeenCalled();
     expect(screen.secrets()).toEqual([]);
     expect(row.value.value).toBe('');
     expect(screen.image.value).toBe('');

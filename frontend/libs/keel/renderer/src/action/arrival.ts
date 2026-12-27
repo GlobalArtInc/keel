@@ -1,5 +1,6 @@
 import { Injectable } from '@angular/core';
 import { PRIMARY_OUTLET, type Navigation, type Router } from '@angular/router';
+import { Subject } from 'rxjs';
 import { SCREEN_PATH } from '../navigation';
 
 export const RETURN_STATE = 'keelReturn';
@@ -8,17 +9,33 @@ export type Arrival = 'run' | 'wait' | 'leave';
 
 @Injectable({ providedIn: 'root' })
 export class KeelFollowedActions {
-  private readonly funcs = new Set<string>();
+  private readonly funcs = new Map<string, number>();
+  private readonly ended = new Subject<string>();
+
+  readonly ended$ = this.ended.asObservable();
+
+  finished(func: string): void {
+    this.ended.next(func);
+  }
 
   running(func: string): boolean {
     return this.funcs.has(func);
   }
 
   async during<T>(func: string, followed: Promise<T>): Promise<T> {
-    this.funcs.add(func);
+    this.count(func, 1);
     try {
       return await followed;
     } finally {
+      this.count(func, -1);
+    }
+  }
+
+  private count(func: string, step: number): void {
+    const left = (this.funcs.get(func) ?? 0) + step;
+    if (left > 0) {
+      this.funcs.set(func, left);
+    } else {
       this.funcs.delete(func);
     }
   }

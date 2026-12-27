@@ -27,8 +27,7 @@ export interface ExportRequest {
   format: ExportFormat;
 }
 
-export type ExportOutcome =
-  { kind: 'file' } | { kind: 'task'; done: boolean } | { kind: 'error' } | { kind: 'cancelled' };
+export type ExportOutcome = { kind: 'file' } | { kind: 'task' } | { kind: 'error' };
 
 export function formatsOf(action: Action): readonly ExportFormat[] {
   const formats = action.formats ?? [];
@@ -73,8 +72,8 @@ export class KeelExports {
       return { kind: 'error' };
     }
     if ('task' in result) {
-      const outcome = await this.tasks.follow(result.task, { title });
-      return outcome === null ? { kind: 'cancelled' } : { kind: 'task', done: outcome.ok };
+      void this.tasks.follow(result.task, { title, func: EXPORT_FUNCTION });
+      return { kind: 'task' };
     }
     saveFile(result.file, this.document);
     return { kind: 'file' };

@@ -878,9 +878,9 @@ one file field and exactly one other required field, a string, whose name is als
 the result; that property becomes the value of the select. The projection drops the attribute for a
 caller who may not call the upload function (level or permission).
 
-`ui.result = task` opens the progress modal driven by `task.progress` events
-([08-frontend.md](08-frontend.md)). `recompute` returns a patch, not the whole value set, so the
-client merges it over what the user has typed; `options` in its response refreshes the choices of
+With `ui.result = task` the job runs in the background, shown in the task drawer and driven by
+`task.progress` events ([08-frontend.md](08-frontend.md)). `recompute` returns a patch, not the
+whole value set, so the client merges it over what the user has typed; `options` in its response refreshes the choices of
 dependent fields; `errors` uses the same `fields[]` shape as the envelope.
 
 ## Module, bundle and composition

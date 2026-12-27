@@ -14,6 +14,7 @@ import {
   KEEL_WORKSPACE,
   KeelNavigation,
   KeelScreenComponent,
+  KeelTasks,
   paramsOf,
   provideKeelViews,
   typedParams,
@@ -480,6 +481,21 @@ describe('keel-screen', () => {
       await settle(fixture);
       expect(toast).toHaveBeenCalledWith('Done: Zone');
       expect(leave).toHaveBeenCalledTimes(1);
+    });
+
+    it('saved with a task leaves at once without a toast of success while the task runs', async () => {
+      const { element, leave, toast, fixture } = await open(EDIT, ok({ task: { id: 'task-1' } }));
+      const follow = jest
+        .spyOn(TestBed.inject(KeelTasks), 'follow')
+        .mockReturnValue(new Promise<never>(() => undefined));
+      element.querySelector<HTMLButtonElement>('button.save')?.click();
+      await settle(fixture);
+      expect(follow).toHaveBeenCalledWith(
+        { task: { id: 'task-1' } },
+        { title: 'Zone', func: 'dns.zone.edit' },
+      );
+      expect(leave).toHaveBeenCalledTimes(1);
+      expect(toast).not.toHaveBeenCalled();
     });
 
     it('saved with a one-time value shows the toast and stays', async () => {

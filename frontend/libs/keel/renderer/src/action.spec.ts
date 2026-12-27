@@ -819,21 +819,25 @@ describe('the action runner', () => {
     expect(expected).toHaveBeenCalledTimes(1);
   });
 
-  it('the result of a followed task with restart true, as an update answers, tells the restart watch to expect it', async () => {
+  it('an answer that starts a task is handed back at once, and the task is followed under the name of the row', async () => {
+    const accepted = ok({ task: { id: 'task-1' } });
     const client = new KeelMockClient({
       boot: BOOT,
       catalogue: { lang: 'en', messages: MESSAGES },
-      answers: { 'update.apply': ok({ task: { id: 'task-1' } }) },
+      answers: { 'dns.zone.suspend': accepted },
     });
-    const apply: Action = { id: 'apply', role: 'button', function: 'update.apply' };
     const run = await runner(client);
-    const finished = ok({ kind: 'apply', to: '0.6.0', restart: true });
-    jest.spyOn(TestBed.inject(KeelTasks), 'follow').mockResolvedValue(finished);
-    const expected = jest
-      .spyOn(TestBed.inject(KeelRestart), 'expect')
-      .mockImplementation(() => undefined);
-    expect(await run.run({ descriptor: LIST, action: apply, rows: [] })).toBe(finished);
-    expect(expected).toHaveBeenCalledTimes(1);
+    const follow = jest
+      .spyOn(TestBed.inject(KeelTasks), 'follow')
+      .mockReturnValue(new Promise<never>(() => undefined));
+    const suspend: Action = { id: 'suspend', role: 'button', function: 'dns.zone.suspend' };
+    expect(await run.run({ descriptor: LIST, action: suspend, rows: [ZONES[0]] })).toEqual(
+      accepted,
+    );
+    expect(follow).toHaveBeenCalledWith(
+      { task: { id: 'task-1' } },
+      { title: 'Suspend: a.org', func: 'dns.zone.suspend' },
+    );
   });
 
   it('the route /f/<func> of a kind: action descriptor runs the same runner with $id from the route parameters', async () => {

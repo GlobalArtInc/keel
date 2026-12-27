@@ -22,6 +22,7 @@ import {
   KeelClient,
   KeelDescriptors,
   KeelI18n,
+  isTaskRef,
 } from '@globalart/keel/client';
 import {
   defsOf,
@@ -314,6 +315,7 @@ function nestedDepth(): number {
               [params]="typedParams()"
               [arrival]="arrival"
               (done)="succeed($event)"
+              (started)="begun($event)"
               (skipped)="goAfter()"
               (closed)="closed.emit()"
             />
@@ -612,6 +614,10 @@ export class KeelScreenComponent {
     if (!this.routed() && !this.inside()) {
       return;
     }
+    if (isTaskRef(envelope.data)) {
+      this.viewNavigation.leave();
+      return;
+    }
     const descriptor = this.descriptor();
     if (noticeOf(descriptor, envelope.data).length === 0) {
       const action = this.i18n.t(descriptor.ui?.title ?? descriptor.name);
@@ -640,6 +646,15 @@ export class KeelScreenComponent {
     }
     if (onceOf(descriptor, envelope.data).length === 0) {
       this.goAfter();
+    }
+  }
+
+  protected begun(envelope: Saved): void {
+    this.done.emit(envelope);
+    if (this.afterScreen() !== null) {
+      this.goAfter();
+    } else if (this.routed() || this.inside()) {
+      this.viewNavigation.leave();
     }
   }
 

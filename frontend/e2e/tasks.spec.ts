@@ -9,8 +9,8 @@ const LOG_PREFIX = 'exported';
 const EXPORT_TITLE = 'Export notes';
 const JOBS = 3;
 
-function modal(page: Page): Locator {
-  return page.locator('keel-progress');
+function toast(page: Page): Locator {
+  return page.locator('phx-toast');
 }
 
 function drawer(page: Page): Locator {
@@ -39,7 +39,7 @@ async function readDownload(page: Page, start: () => Promise<void>): Promise<str
 keelTest.describe('tasks', () => {
   keelTest.describe.configure({ mode: 'serial' });
 
-  keelTest('alice exports the notes through the progress modal', async ({ page, keel }) => {
+  keelTest('alice exports the notes in the background', async ({ page, keel }) => {
     await keel.asUser();
     await page.goto(NOTE_LIST);
     const list = page.locator('keel-list[data-list="note.list"]');
@@ -48,26 +48,20 @@ keelTest.describe('tasks', () => {
     const lines = csv.trim().split('\n');
     expect(lines[0]).toBe(CSV_HEADER);
     expect(lines.length).toBeGreaterThan(1);
-    await expect(modal(page)).toHaveCount(0);
+    await expect(page.locator('.cdk-overlay-container [aria-modal="true"]')).toHaveCount(0);
   });
 
   keelTest(
-    'the paced export shows the titles, opens the details and cancels',
+    'the paced export leaves the screen free, opens the details and cancels',
     async ({ page, keel }) => {
       await keel.asUser();
       await page.goto(PACED_EXPORT);
       await confirmExport(page);
-      const progress = modal(page);
-      await expect(progress).toBeVisible();
-      await expect(progress.locator('.status')).not.toHaveText('');
-      const status = await progress.locator('.status').textContent();
-      expect(status?.trim()).toMatch(/\S/);
-      await progress.locator('button.open').click();
-      await expect(progress).toHaveCount(0);
+      await toast(page).getByRole('button', { name: 'Details', exact: true }).click();
       const details = drawer(page);
       await expect(details).toHaveAttribute('data-job', /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/);
       await expect(details.locator('phx-code-field textarea')).toHaveValue(
-        new RegExp(`${LOG_PREFIX} ${status?.trim() ?? ''}`),
+        new RegExp(`${LOG_PREFIX} `),
       );
       await details.locator('button.cancel').click();
       await expect(details.locator('button.cancel')).toHaveCount(0);
@@ -82,7 +76,6 @@ keelTest.describe('tasks', () => {
       await page.goto(PACED_EXPORT);
       const csv = await readDownload(page, () => confirmExport(page));
       expect(csv.trim().split('\n')[0]).toBe(CSV_HEADER);
-      await expect(modal(page)).toHaveCount(0);
       await page.locator('keel-rail [data-rail="tasks"] button').click();
       const jobs = drawer(page).locator('button.job');
       await expect(jobs).toHaveCount(JOBS);

@@ -1455,8 +1455,8 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
 - Functions: `task.list`, owned under `task.read`, `task.get` with the prop list, the progress,
   the log tail and the checkpoint, `task.cancel` under `task.manage`, and `task.download`, the
   `download` function that serves a job's stored file to its owner; the menu node `monitor/tasks`.
-- `ui.result = task` opens the progress modal in the frontend; progress travels as the
-  `task.progress` SSE event ([08-frontend.md](08-frontend.md)), a `TaskProgress` frame the
+- With `ui.result = task` the frontend follows the job in the background and shows it in the task
+  drawer; progress travels as the `task.progress` SSE event ([08-frontend.md](08-frontend.md)), a `TaskProgress` frame the
   worker publishes on `LiveEvents` for every report and state change.
 - A batch above `batch_threshold` becomes a task; so does `keel.export` above its row threshold,
   with a `download` result; `keel.account.delete` runs as a task with a checkpoint

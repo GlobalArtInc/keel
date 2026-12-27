@@ -3,7 +3,7 @@ import { Router, provideRouter, withComponentInputBinding } from '@angular/route
 import { RouterTestingHarness } from '@angular/router/testing';
 import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
 import type { Boot, Descriptor, Envelope } from '@globalart/keel/meta';
-import { KeelScreenComponent } from '@globalart/keel/renderer';
+import { KeelScreenComponent, KeelTasks } from '@globalart/keel/renderer';
 import { KeelMockClient } from '@globalart/keel/testing';
 import { PhxConfirmService, PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
 import { readFileSync } from 'node:fs';
@@ -107,6 +107,22 @@ describe('the screen of an action that names the screen after it', () => {
     expect(TestBed.inject(Router).url).toBe('/f/update.check');
   });
 
+  it('goes there as soon as the task of the action is accepted, while the task still runs', async () => {
+    const { client, harness } = await setup({ task: { id: 'task-1' } });
+    const told = successes();
+    const follow = jest
+      .spyOn(TestBed.inject(KeelTasks), 'follow')
+      .mockReturnValue(new Promise<never>(() => undefined));
+    await press(harness, 0);
+    expect(applied(client)).toBe(1);
+    expect(follow).toHaveBeenCalledWith(
+      { task: { id: 'task-1' } },
+      { title: 'Update', func: 'update.apply' },
+    );
+    expect(TestBed.inject(Router).url).toBe('/f/update.check');
+    expect(told).not.toHaveBeenCalled();
+  });
+
   it('words the success with the members of the result', async () => {
     const { harness } = await setup({ to: '0.2.0' });
     const told = successes();
@@ -143,7 +159,12 @@ describe('the screen of an action that names the screen after it', () => {
     expect(document.querySelector('phx-confirm')).toBeNull();
     expect(element.querySelector('keel-action')?.getAttribute('data-phase')).toBe('refused');
 
-    void TestBed.inject(KeelFollowedActions).during('update.apply', new Promise(() => undefined));
+    const followed = TestBed.inject(KeelFollowedActions);
+    let end: () => void = () => undefined;
+    const first = followed.during('update.apply', new Promise<void>((resolve) => (end = resolve)));
+    void followed.during('update.apply', new Promise(() => undefined));
+    end();
+    await first;
     await back();
     expect(applied(client)).toBe(0);
     expect(TestBed.inject(Router).url).toBe('/f/update.check');
