@@ -234,9 +234,19 @@ async fn nothing_is_published_or_moved_while_an_operation_on_the_stack_is_under_
     let harness = booted(&agent, with_panel(transfer.path())).await;
     let mut wanted = published(&harness).await;
     let stack = json!({ "id": saved(&harness).await });
+    let rights = [[false, true, true], [true, false, false]];
+    let before = of_stack(&harness, "site").await;
+    assert_eq!([&before[0], &before[1]].map(can), rights);
     agent.answers("containers.restart", running());
     agent.answers("containers.op.wait", running());
     data(&harness, RESTART, stack).await;
+    let busy = of_stack(&harness, "site").await;
+    assert_eq!(
+        [&busy[0], &busy[1]].map(can),
+        [[false, false, true], [false; 3]]
+    );
+    assert_eq!(busy[0]["state"], before[0]["state"]);
+    assert_eq!(busy[0]["note"], before[0]["note"]);
 
     wanted["port"] = json!("81/tcp");
     wanted["domain"] = json!("next.example");
@@ -253,6 +263,8 @@ async fn nothing_is_published_or_moved_while_an_operation_on_the_stack_is_under_
 
     agent.answers("containers.op.wait", done(json!({ "container": 1 })));
     ended(&harness, RESTART, "done").await;
+    let after = of_stack(&harness, "site").await;
+    assert_eq!([&after[0], &after[1]].map(can), rights);
     data(&harness, EDIT, moved).await;
     assert_eq!(
         rows(&harness, PUBLISHED).await,

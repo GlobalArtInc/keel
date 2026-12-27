@@ -132,7 +132,7 @@ async fn rows_of(
         is_here: websites.is_here(),
         is_on: websites.is_on(asker.components()),
     };
-    let mut open = if websites.may(asker, Deed::Publish) {
+    let mut open = if !found.is_busy && websites.may(asker, Deed::Publish) {
         ways.fit.clone()
     } else {
         BTreeSet::new()

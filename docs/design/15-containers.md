@@ -1036,7 +1036,8 @@ with its field renamed to the one of the form (`target` is `port`).
 - While an operation on the container is under way, one on its stack included, `create` and `edit` are
   refused with `containers.failed.in_progress`: an apply has already checked its ports, and a new
   publication would pass that check by. An operation on the container alone that did not succeed counts
-  too until the server is read again.
+  too until the server is read again. The list offers neither Publish nor Edit meanwhile; the notes and
+  Unpublish stay as they are.
 - The key is the server, the name of the container and the port inside, so an update, which makes the
   container again under the same name, keeps the publication. If the container was changed outside
   Keel, or the name now belongs to a container Keel did not make, or the port is gone or its address

@@ -1374,10 +1374,16 @@ async fn a_website_does_not_follow_until_the_operation_on_its_container_ends() {
     api_on(&agent, 8090);
     polled(&harness).await;
     stays_on(&harness, 8081).await;
+    let told = note(&harness).await;
+    assert!(told.starts_with("Port 80/tcp moved to another"), "{told}");
+    let row = ports(&harness, "api").await.remove(0);
+    assert_eq!(can(&row), [false, false, true]);
 
     agent.answers("containers.op.wait", done(json!({ "container": 1 })));
     ended(&harness, RESTART, "done").await;
     leads_to(&harness, 8090).await;
+    let row = ports(&harness, "api").await.remove(0);
+    assert_eq!(can(&row), [false, true, true]);
     harness.finish().await;
 }
 
