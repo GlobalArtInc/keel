@@ -1691,7 +1691,8 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   deletion says how many copies stay in the bucket and lists what sends copies there. A module that
   names storages in its own tables tells that through the contribution `StorageUse` of the `api`, and
   clears its rows in a `within` hook on `backup.storage.delete`, in the same transaction. The `api`
-  also gives it `choices`, the storages with their names and states, `held`, which locks storages so that they
+  also gives it `choices`, the storages with their names, their states and whether they have a password,
+  `held`, which locks storages so that they
   cannot be disconnected before the transaction ends, and `leaving`, the lock for the hook. A foreign
   key to `backup_storage` is not possible, since the table belongs to another module.
 - A check of a storage may take 75 seconds, far more than a `before` hook has, and no transaction
