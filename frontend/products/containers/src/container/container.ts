@@ -117,6 +117,7 @@ export interface PublicationRow {
   id: string;
   container: string;
   port: string;
+  address: string | null;
   publication: string | null;
   domain: string | null;
   url: string | null;
