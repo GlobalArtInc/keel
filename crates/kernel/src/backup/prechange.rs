@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use keel_sdk::sea_orm::DatabaseConnection;
 use serde::Serialize;
 
-use super::{BackupError, dump};
+use super::{BackupError, dump, files};
 
 pub const MANIFEST: &str = "manifest.json";
 const FORMAT: &str = "copy-text";
@@ -55,12 +55,7 @@ pub(super) async fn write(
         what: "the dump manifest",
         source,
     })?;
-    tokio::fs::write(&manifest, text)
-        .await
-        .map_err(|source| BackupError::Write {
-            path: manifest.clone(),
-            source,
-        })?;
+    files::write_whole(&manifest, &text, files::PRIVATE_MODE)?;
     Ok(PreChange {
         dir: dir.to_owned(),
         schema: dumped.schema,

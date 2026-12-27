@@ -680,9 +680,10 @@ The backup of the installation, `keel backup`, does not hold the PostgreSQL data
 ## A storage for copies
 
 Copies that lie only on this server are lost together with it. The panel can be connected to an S3
-storage in another place and sends the backups of sites there. The backups of the panel itself are not
-sent yet, so keep copying those archives off the host yourself. An
-administrator opens the storages from the menu, or at `/f/backup.storage.list` of the panel.
+storage in another place and sends there the backups of sites and the scheduled copies of the panel
+itself (see "Copies of the panel on a schedule" below). A backup of the panel made by hand stays on this
+server, so copy such an archive off the host yourself. An administrator opens the storages from the menu,
+or at `/f/backup.storage.list` of the panel.
 
 Prepare at the provider of the storage:
 
@@ -793,13 +794,128 @@ password of the key file:
 age -d -i keel-copies-<id>.age copy.age > copy
 ```
 
+## Copies of the panel on a schedule
+
+The panel can take a copy of itself at a set time and send it to a storage with a password. It is set
+on the screen Settings, Panel backups, behind the button Schedule. The list there says above the copies
+what the schedule does, warns when it is off or its last copy failed, and names why a copy did not reach
+the storage. When a storage is chosen, the form also shows the command that brings the copy back on a
+new server, see [When the server is gone](#when-the-server-is-gone). The same from the command line, as root:
+
+```
+runuser -u keel -- keel ctl backup.schedule.edit enabled=true schedule='0 2 * * *' keepLocal=3 storage=<id> keepRemote=30
+runuser -u keel -- keel ctl backup.schedule.run
+runuser -u keel -- keel ctl backup.list
+```
+
+- `schedule` is minute, hour, day, month and weekday in UTC. The screen asks how often and at what hour
+  instead, and the command takes that too: `every=day at=02:00`. The panel looks once an hour, so the copy
+  starts within an hour after that time. When the server was off, one copy is made for all it missed.
+- `keepLocal` is how many copies stay on this server and `keepRemote` how many in the storage. Without
+  `storage` the copies stay here only. `backup.schedule.storages` lists the storages that fit: the copy
+  holds the keys of the panel, so it goes only to a storage with a password.
+- **What is in it.** The database and the settings of the panel, but neither the databases of the
+  customers nor their letters: take those from the backups of the sites. `customerData=true` takes the
+  MariaDB databases and the letters along, and the copy grows by their size. A restore does not load them:
+  they stay in the archive for you to take out by hand.
+- **The secret key** of the panel is in a copy that goes to a storage, sealed. The text of the opened key
+  file of the storage opens it. Restore with the flag `--with-secret-key`: without it the command looks
+  neither at the key in the archive nor at `KEEL_BACKUP_PASSPHRASE`. A copy taken without a storage has
+  no secret key. `keel backup fetch` does the opening for you, see
+  [When the server is gone](#when-the-server-is-gone). By hand, with the service stopped:
+
+  ```
+  KEEL_BACKUP_PASSPHRASE="$(age -d keel-copies-<id>.age)" runuser -u keel -- keel restore <archive> --with-secret-key
+  ```
+
+- **After a restore** of a copy without the data of customers the accounts, sites and mailboxes are in
+  the panel, the mailboxes are empty, and a database this server does not have gets the state `error`.
+- **When a storage is disconnected**, the schedule keeps its copies on this server only, at least one.
+- **When a copy fails or does not arrive**, it stands among the problems of the panel until the next one
+  is good. While the storage does not answer, no more than two copies stay here beyond `keepLocal`.
+  A copy you stop yourself is no problem.
+- **A copy back.** The screen Panel backups downloads, restores and deletes the copies, also those that are only
+  in a storage. A restore fetches such a copy to this server first and needs twice its size and 1 GiB more
+  free on the disk. It takes effect at the next start of the service. A deletion takes the copy from
+  this server and from the storage.
+- The schedule never sends or removes archives you make yourself. An archive that waits for its restore
+  at the next start is not removed either, and cannot be deleted.
+
+## When the server is gone
+
+The scheduled copies of the panel in the storage bring the panel back on another server. You need the
+address of the storage, the bucket and the folder, the two parts of the access key and the password of
+the copies. The databases, letters and files of the customers are in the backups of their sites.
+
+1. Turn the old server off, or make sure that it stays off. Two servers with the same installation send to
+   the same place in the storage and delete the copies of each other.
+2. Install Keel on the new server with the same products, in the version of the old one or a newer one.
+   Neither an account nor a storage has to be set up there.
+3. Fetch the newest copy. The command asks for what it is not told, and shows neither the key nor the
+   password while you type:
+
+   ```
+   runuser -u keel -- keel backup fetch --url https://s3.example.com --bucket copies --folder server1
+   ```
+
+   It works without the database and the service and changes nothing in the storage. The archive gets into
+   `/var/lib/keel/backups/`, and beside it lies a file with `.passphrase` at the end that holds the
+   passphrase of the secret key. Whoever has this file can also read the copies in the storage.
+4. Run the commands it prints at the end, as root and in this order:
+
+   ```
+   systemctl stop keel.service
+   runuser -u keel -- keel restore <archive> --with-secret-key --passphrase-file <archive>.passphrase
+   rm <archive>.passphrase
+   systemctl start keel.service
+   ```
+
+   When `keel restore` names a tree with `agent.yaml`, copy that file to `/etc/keel` as root and restart
+   `keel-privileged.service` before the start.
+
+### The hosting after that
+
+The panel now knows its users, sites, databases and mailboxes, but the new server has none of them yet,
+and this version does not bring them back by itself. The backups of the sites are still in the storage:
+download them from the list of the backups and take the files and dumps out by hand.
+
+### Other ways to call `keel backup fetch`
+
+- `--list` shows the copies: the time, the server, the version of Keel, the size, whether the data of
+  customers is in it, the key and the id. Copies with the same number of the key are under one key. A copy that
+  cannot be read is shown with the reason, and the others stay usable. `--id <id>` fetches one of them.
+- **After a new key**, that is, after "Strangers learned it", choose the copy yourself with `--id` as long as copies
+  under both keys lie in the storage. The command then lists them and fetches nothing. A stranger with the
+  earlier key file, its password and access to the bucket can put a copy of his own there and give it any time, so the
+  latest time does not prove that a copy is yours. Take one you know: made after the change, at the time of
+  your schedule, under the same key as the others of those days. The command also leaves the choice to
+  you when a copy is left out because of its key, the password or its signature. It cannot notice
+  one thing: when the new key and all copies under it were deleted, it sees only the earlier ones and takes
+  the newest of them. Look at its time and compare it with your schedule before you restore it.
+- When several servers send to one folder, `--server` with the name or the id of the installation is always
+  needed: without it the command names the servers, also one that has nothing readable there, and
+  fetches nothing.
+- When there are too many servers, copies or keys to go through, name the server with `--server` and the id of
+  its installation, or the copy with `--id`. Both are in the names in the bucket:
+  `v1/<installation>/panel/<id>.age`. Over 200 servers only `--server` helps.
+- `--out` and `--passphrase-file` name other places for the two files. Nothing is ever overwritten.
+- `--region` is needed only when the storage does not tell its region, and `--ca <file>` for a storage whose
+  certificate comes from an authority of your own.
+- Without a terminal the address, the bucket and the folder have to be given, and the secrets come from
+  `KEEL_STORAGE_ACCESS_KEY`, `KEEL_STORAGE_SECRET_KEY` and `KEEL_STORAGE_PASSWORD`. They are not taken as
+  arguments, because others on the server can see those.
+
+The disk needs room for two archives and 1 GiB more. A copy made by a newer version of Keel is refused
+before it is fetched: update Keel on the new server first.
+
 ## Run it
 
 | Task | How |
 |---|---|
 | See the health of the host | the screen Health, or `runuser -u keel -- keel doctor` |
 | Take a backup | `runuser -u keel -- keel backup`; add `--with-secret-key` to include the data key, sealed under a passphrase from `KEEL_BACKUP_PASSPHRASE` |
-| Restore a backup | stop the service, `runuser -u keel -- keel restore <archive>`, copy `agent.yaml` from the tree the command names to `/etc/keel` as root, restart `keel-privileged.service`, start the service; the archive is checked against the binary first |
+| Restore a backup | stop the service, `runuser -u keel -- keel restore <archive>`, with `--with-secret-key` when the archive has the key, whose passphrase comes from `--passphrase-file`, `KEEL_BACKUP_PASSPHRASE` or the terminal, copy `agent.yaml` from the tree the command names to `/etc/keel` as root, restart `keel-privileged.service`, start the service; the archive is checked against the binary first |
+| Bring the panel back on another server | `runuser -u keel -- keel backup fetch`, see [When the server is gone](#when-the-server-is-gone) |
 | Update | the screen Updates, or `runuser -u keel -- keel update check` and `keel update apply --wait`; `keel update rollback` returns to the previous version |
 | Change what is enabled | `runuser -u keel -- keel product list`, `keel product enable <id>`, `keel product disable <id>` |
 | Collect what support needs | `runuser -u keel -- keel support-bundle`; secrets are redacted |
@@ -807,7 +923,7 @@ age -d -i keel-copies-<id>.age copy.age > copy
 
 The commands marked `keel` run as the unix user `keel`: the control socket admits that user and no
 other, root included. Backups stay in `/var/lib/keel/backups/` until you copy them off the host.
-Keel never removes the archives of `keel backup`. The copies of the database it takes itself before
+Keel removes the archives of `keel backup` only when you delete them, and those of the schedule by its numbers. The copies of the database it takes itself before
 an update and before a restart it also removes itself, each kind on its own: the newest copy of the
 version just updated from or restarted stays, and the newest one of each of the two highest of the
 other versions.
@@ -839,6 +955,7 @@ keel --version
 keel product --help
 keel doctor --help
 keel backup --help
+keel backup fetch --help
 keel restore --help
 keel update --help
 keel support-bundle --help

@@ -58,11 +58,27 @@ pub struct StorageChoice {
     pub id: String,
     pub name: String,
     pub state: StorageState,
+    pub sealed: bool,
 }
 
 pub async fn choices(db: &Db) -> Result<Vec<StorageChoice>> {
     let rows = named().order_by_asc(Column::Name);
     chosen(rows.into_tuple().all(db).await?)
+}
+
+pub(in crate::backup) struct Health {
+    pub name: String,
+    pub is_working: bool,
+    pub error: Option<String>,
+}
+
+pub(in crate::backup) async fn health(db: &Db, id: &str) -> Result<Option<Health>> {
+    let row = Entity::find_by_id(id).one(db).await?;
+    Ok(row.map(|row| Health {
+        name: row.name,
+        is_working: row.state == WORKS,
+        error: row.error,
+    }))
 }
 
 pub async fn held(tx: &Db, ids: &[String]) -> Result<Vec<StorageChoice>> {
@@ -87,15 +103,17 @@ fn named() -> Select<Entity> {
         .column(Column::Id)
         .column(Column::Name)
         .column(Column::State)
+        .column(Column::Encrypt)
 }
 
-fn chosen(rows: Vec<(String, String, String)>) -> Result<Vec<StorageChoice>> {
+fn chosen(rows: Vec<(String, String, String, bool)>) -> Result<Vec<StorageChoice>> {
     rows.into_iter()
-        .map(|(id, name, state)| {
+        .map(|(id, name, state, sealed)| {
             Ok(StorageChoice {
                 id,
                 name,
                 state: StorageState::of(&state)?,
+                sealed,
             })
         })
         .collect()

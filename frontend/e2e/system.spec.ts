@@ -20,6 +20,7 @@ const MIN_LENGTH = '10';
 const TOKEN_NAME = 'browser suite';
 const TOKEN_PREFIX = 'kat_';
 const PRINCIPALS = 3;
+const LISTED = /^(Total: \d+$|Copies of the panel are not taken by themselves)/;
 
 function field(scope: Locator | Page, label: string): Locator {
   return scope.getByRole('group', { name: label, exact: true });
@@ -60,7 +61,7 @@ keelTest.describe('system', () => {
         await expect(view.getByRole('tree', { name: screen.title })).toBeVisible();
       }
       if (screen.view === 'list') {
-        await expect(view.getByText(/^Total: \d+$/)).toBeVisible();
+        await expect(view.getByText(LISTED).filter({ visible: true }).first()).toBeVisible();
       }
     }
   });

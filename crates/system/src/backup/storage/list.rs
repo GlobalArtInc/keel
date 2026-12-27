@@ -104,7 +104,7 @@ fn listed(row: Model) -> Listed {
 
 async fn of_the_panel(backups: &dyn Backups) -> Result<Held> {
     let mut held = Held::default();
-    for archive in archives::rows(backups).await? {
+    for archive in archives::here(backups, "").await? {
         held.add(Held {
             copies: 1,
             bytes: archive.bytes,

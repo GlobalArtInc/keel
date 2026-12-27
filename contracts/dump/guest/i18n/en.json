@@ -8296,19 +8296,26 @@
     "backup": {
       "action": {
         "create": "Take a backup",
+        "delete": "Delete",
+        "download": "Download",
         "refresh": "Refresh",
-        "restore": "Restore"
+        "restore": "Restore",
+        "schedule": "Schedule"
       },
       "archive": "Archive",
       "column": {
         "at": "Taken",
         "bytes": "Size",
+        "customerData": "What is in it",
         "file": "Archive",
         "keel": "Keel version",
-        "products": "Products",
-        "secretKey": "Secret key",
-        "sources": "Sources",
-        "tables": "Tables"
+        "places": "Where",
+        "reason": "Reason",
+        "secretKey": "Panel key",
+        "state": "State"
+      },
+      "confirm": {
+        "restore": "At the next start of the service the settings, the users and the databases of the panel return to the time of this copy. What changed since then is lost. A copy that is only in a storage is fetched from there first."
       },
       "copy": {
         "clean": {
@@ -8339,13 +8346,41 @@
       "create": {
         "title": "Take a backup"
       },
+      "customerData": {
+        "false": "Settings of the panel",
+        "true": "Settings and data of customers"
+      },
+      "delete": {
+        "confirm": {
+          "here": "Copies deleted from this server: {count}.",
+          "none_left": "No whole copy of the panel is left after this.",
+          "there": "Copies deleted from the storages ({storage}): {count}."
+        },
+        "error": {
+          "awaited": "The copy {archive} waits to be restored at the next start of the panel, so nothing was deleted. Leave it out",
+          "request": "The panel could not read which copy waits to be restored, so nothing was deleted. The journal of the panel names the reason",
+          "used": "The copy {archive} is being restored or downloaded right now, so nothing was deleted. Try again when that ends"
+        }
+      },
       "empty": "No backup has been taken yet",
       "error": {
         "directory": "The backup directory {path} could not be read",
         "inline": "The backup runs as a task; call it through the task runner",
         "link": "The archive {archive} could not be offered for download at {output}",
         "name": "{archive} is not the name of an archive under the backup directory",
-        "not_found": "There is no archive named {archive} under the backup directory"
+        "not_found": "There is no copy named {archive}, neither on this server nor in a storage"
+      },
+      "found": {
+        "error": {
+          "ca": "The file of the authority holds no certificate in PEM",
+          "exists": "There is already a file at {path}, and it is not overwritten",
+          "missing": "There is no copy of the panel with the id {id} in this folder of the bucket. Check the id and the folder",
+          "nothing": "There is no copy of the panel in the storage at {place}. Check the bucket, the folder and the server",
+          "too_many_copies": "There are more copies of the panel than are read at once. Name one copy with --id, or one server with --server and the id of its installation",
+          "too_many_keys": "The copies are under more than {limit} keys, and the password is not tried on so many. Name one copy with --id, or one server with --server and the id of its installation",
+          "too_many_servers": "There are copies of more than {limit} servers. Name one with --server and the id of its installation: copies of each server lie in the folder v1 under this id",
+          "unplaced": "The archive could not be put into its place: {reason}"
+        }
       },
       "list": {
         "title": "Backups"
@@ -8353,17 +8388,148 @@
       "menu": {
         "title": "Panel backups"
       },
+      "place": {
+        "here": "Server"
+      },
       "progress": {
         "archive": "Dumping the database and packing the archive",
         "check": "Reading the archive manifest",
+        "fetch": "Fetching the archive from the storage",
         "link": "Offering the archive for download",
         "request": "Writing the restore request"
       },
       "restore": {
+        "apply": {
+          "title": "Restore a backup"
+        },
+        "error": {
+          "covered": "Another file with the name of this copy is in the backup directory, and it is not overwritten. Move it away and try again",
+          "unplaced": "The copy from the storage could not be put into the backup directory. The journal of the panel names the reason"
+        },
         "title": "Restore a backup"
+      },
+      "schedule": {
+        "at": "Time",
+        "at.00:00": "00:00",
+        "at.01:00": "01:00",
+        "at.02:00": "02:00",
+        "at.03:00": "03:00",
+        "at.04:00": "04:00",
+        "at.05:00": "05:00",
+        "at.06:00": "06:00",
+        "at.07:00": "07:00",
+        "at.08:00": "08:00",
+        "at.09:00": "09:00",
+        "at.10:00": "10:00",
+        "at.11:00": "11:00",
+        "at.12:00": "12:00",
+        "at.13:00": "13:00",
+        "at.14:00": "14:00",
+        "at.15:00": "15:00",
+        "at.16:00": "16:00",
+        "at.17:00": "17:00",
+        "at.18:00": "18:00",
+        "at.19:00": "19:00",
+        "at.20:00": "20:00",
+        "at.21:00": "21:00",
+        "at.22:00": "22:00",
+        "at.23:00": "23:00",
+        "caption": {
+          "customerData": "Add the data of the customers, such as databases and mail"
+        },
+        "customerData": "Data of customers",
+        "day": "Day of the month",
+        "edit": {
+          "title": "Schedule of the panel copies"
+        },
+        "enabled": "Copy on a schedule",
+        "error": {
+          "denied": "The panel has too few rights: it could not read its own settings or could not write into its backup directory. The journal of the panel names the file",
+          "exists": "There is already an archive with this name, and it is not overwritten. Take the copy again",
+          "expression": "The schedule {schedule} is not a time: five fields are needed, as in 0 2 * * *",
+          "failed": "The archive could not be made. The journal of the panel names the reason",
+          "no_number": "Say how many copies to keep in this storage, or choose no storage",
+          "no_place": "The copies need a place: keep at least one on this server or in a storage",
+          "no_room": "There is no room left on the disk for the archive",
+          "no_storage": "Choose the storage the copies go to, or keep none there",
+          "stopped": "The panel was stopped before the copy was whole",
+          "storage_gone": "This storage is not connected any more. Choose another one",
+          "unanswered": "The storage does not answer",
+          "untended": "The copy is made, but the older ones could not be gone through. The journal of the panel names the reason"
+        },
+        "every": "How often",
+        "every.day": "Every day",
+        "every.hour": "Every hour",
+        "every.month": "Every month",
+        "every.own": "Own expression",
+        "every.sixHours": "Every 6 hours",
+        "every.twelveHours": "Every 12 hours",
+        "every.week": "Every week",
+        "help": {
+          "customerData": "Where this server has sites, their backups already hold it. With it a copy of the panel grows many times.",
+          "storage": "Only a storage with a password: the copy holds the keys and the settings of the whole panel."
+        },
+        "hint": {
+          "no_storage": "Only a storage with a password: the copy holds the keys and the settings of the whole panel. There is none yet: connect one on the screen “Storages of copies” and give it a password."
+        },
+        "keepLocal": "Copies kept on the server",
+        "keepRemote": "Copies kept in the storage",
+        "note": {
+          "return": "On a new server install Keel and run this command as root: it asks for the address of the storage, its keys and the password, fetches the newest copy of the panel and tells how to bring it back. The old server has to be turned off by then."
+        },
+        "notice": {
+          "both": "{when}. Copies kept on this server: {local}, in the storage “{storage}”: {remote}.",
+          "failed": "The last scheduled copy of the panel did not end well",
+          "here": "{when}. Copies kept on this server: {local}.",
+          "next": "Next: {next}.",
+          "off": {
+            "open": "Set the schedule",
+            "text": "If the server breaks, the settings are lost with it.",
+            "title": "Copies of the panel are not taken by themselves"
+          }
+        },
+        "page": {
+          "keeping": "Where and how many",
+          "what": "What to copy",
+          "when": "When"
+        },
+        "panel": "Scheduled copies of the panel",
+        "placeholder": {
+          "storage": "Only on this server"
+        },
+        "problem": {
+          "failed": "The last scheduled copy of the panel did not end well. {error}",
+          "unsent": "The last copy of the panel is not in the storage {storage} yet. {error}. Copies that wait: {waiting}. No more than two of them are kept on this server beyond the chosen number"
+        },
+        "progress": {
+          "keep": "Going through the older copies",
+          "place": "Writing the archive down"
+        },
+        "schedule": "Expression",
+        "storage": "Send to a storage",
+        "take": {
+          "title": "Copy of the panel on the schedule"
+        },
+        "weekday": "Day of the week",
+        "weekday.friday": "Friday",
+        "weekday.monday": "Monday",
+        "weekday.saturday": "Saturday",
+        "weekday.sunday": "Sunday",
+        "weekday.thursday": "Thursday",
+        "weekday.tuesday": "Tuesday",
+        "weekday.wednesday": "Wednesday"
+      },
+      "secretKey": {
+        "false": "No",
+        "true": "Yes"
       },
       "shortcut": {
         "create": "Back up the panel"
+      },
+      "state": {
+        "ready": "Ready",
+        "sending": "Being sent",
+        "unsent": "Not sent"
       },
       "storage": {
         "accessKey": "Access key (Key ID)",

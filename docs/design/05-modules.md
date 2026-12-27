@@ -1653,7 +1653,9 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   provides `dyn Backups` as a platform service, so the module reaches the archive writer without
   depending on the kernel. The archive has one target, the local directory
   `<data_dir>/backups/`. Copies of archives can be sent to storages in other places, see below:
-  `hosting-backup` hands over the archives of sites, this module does not hand over its own yet.
+  `hosting-backup` hands over the archives of sites, this module the archives made on its schedule. A
+  source with the data of customers is marked with `.customer_data()` and is left out of a copy without
+  it (`Backups::create_with`, [09-operations.md](09-operations.md#backup-and-restore)).
 - The home page reads the last channel check from the table `update_check`, written by every
   check, manual or the daily poll, and never from the channel: `update.about` (version, channel,
   newest version with a tone, `null` without an answer about the running version, time of the
@@ -1664,8 +1666,19 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   All three are admin only; the tile opens `update.check`, the screen that offers the update when
   the channel allows one.
 - The module carries `backup.create` (a task whose archive `task.download` serves),
-  `backup.list` (the screen "Backups", the archives with their manifests) and `backup.restore`
-  (a task that checks the archive and writes the restore request the next start consumes).
+  `backup.list` (the screen "Backups", the archives with their manifests, the schedule said above
+  them and the button to its form) and `backup.restore`
+  (it finds the archive and starts the internal task `backup.restore.apply`, which fetches the archive
+  when it is only in a storage, checks it and writes the restore request the next start consumes).
+  `backup.download` streams an archive from the disk or from a storage and refuses a token that may
+  only read. `backup.delete` removes archives with their copies in the storages and emits
+  `backup.deleted`; `backup.delete.preview` words the question before it. All are for the level `admin`.
+- The schedule of the panel copies is in the tables `backup_schedule` and `backup_archive`
+  ([04-storage.md](04-storage.md#scheduled-copies-of-the-panel)). `backup.schedule.get`, `.edit`
+  (the screen of the schedule), `.run` and `.storages` are for the level `admin`; `.due`, `.take` and `.tend` are internal and belong
+  to the job `backup.schedule.hourly`. The decision what to remove is `surplus` in the `api`, without
+  a table or a disk behind it, so another module can use it for its own copies. `Backups::pending_restore`
+  names the archive a restore waits for, and the schedule does not remove it.
 - The module keeps the storages of copies in the tables `backup_storage` and `backup_storage_key`
   ([04-storage.md](04-storage.md#storages-of-copies)). All functions `backup.storage.*` are for the
   level `admin` with the permission `backup.storage.manage`. The menu node `system/backup-storages`
@@ -1684,7 +1697,8 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   deletion says how many copies stay in the bucket and lists what sends copies there. A module that
   names storages in its own tables tells that through the contribution `StorageUse` of the `api`, and
   clears its rows in a `within` hook on `backup.storage.delete`, in the same transaction. The `api`
-  also gives it `choices`, the storages with their names and states, `held`, which locks storages so that they
+  also gives it `choices`, the storages with their names, their states and whether they have a password,
+  `held`, which locks storages so that they
   cannot be disconnected before the transaction ends, and `leaving`, the lock for the hook. A foreign
   key to `backup_storage` is not possible, since the table belongs to another module.
 - A check of a storage may take 75 seconds, far more than a `before` hook has, and no transaction

@@ -524,6 +524,7 @@ mod tests {
                 id: id.to_owned(),
                 name: id.to_owned(),
                 state,
+                sealed: true,
             })
             .into()
     }

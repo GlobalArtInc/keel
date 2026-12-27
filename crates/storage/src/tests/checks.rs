@@ -180,11 +180,21 @@ async fn a_storage_that_wants_the_bucket_in_the_name_is_asked_that_way() {
             .starts_with("copies.storage.example.com");
         (!is_hosted).then(|| refusal(403, "SecondLevelDomainForbidden"))
     });
+    let reached = fake.client().reached().await.unwrap();
+    assert_eq!(reached.place.style(), Style::Host);
+    assert_eq!(reached.pauses, fake.client().pauses);
+    assert_eq!(fake.count("GET", "list-type=2"), fake.seen().len());
+    let before = fake.seen().len();
     let checked = fake.client().check().await;
     assert_eq!((checked.failed, checked.style), (None, Style::Host));
-    assert!(fake.seen()[2].path.starts_with("/keel/site/check/"));
+    assert!(
+        fake.seen()[before + 2]
+            .path
+            .starts_with("/keel/site/check/")
+    );
 
     let neither = stand(|_| Some(refusal(403, "SecondLevelDomainForbidden")));
+    assert_eq!(neither.client().reached().await.unwrap_err().0, Step::List);
     let checked = neither.client().check().await;
     let fault = Fault::Refused {
         status: 403,

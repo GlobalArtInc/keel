@@ -110,6 +110,43 @@
           },
           "secretKey": {
             "type": "boolean"
+          },
+          "here": {
+            "type": "boolean"
+          },
+          "places": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sending": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Delivery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scheduled": {
+            "type": "boolean"
+          },
+          "customerData": {
+            "type": "boolean"
+          },
+          "state": {
+            "$ref": "#/$defs/ArchiveState"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "taken": {
+            "type": "string"
           }
         },
         "required": [
@@ -120,7 +157,29 @@
           "products",
           "tables",
           "sources",
-          "secretKey"
+          "secretKey",
+          "here",
+          "places",
+          "scheduled",
+          "customerData",
+          "state",
+          "taken"
+        ]
+      },
+      "Delivery": {
+        "type": "string",
+        "enum": [
+          "waiting",
+          "sending",
+          "failed"
+        ]
+      },
+      "ArchiveState": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "sending",
+          "unsent"
         ]
       },
       "Notice": {
@@ -247,40 +306,50 @@
     ],
     "columns": [
       {
-        "key": "file",
-        "type": "text",
+        "key": "at",
+        "type": "datetime",
         "sortable": true,
         "primary": true
       },
       {
-        "key": "at",
-        "type": "datetime",
-        "sortable": true
+        "key": "state",
+        "type": "status",
+        "map": {
+          "ready": "success",
+          "sending": "info",
+          "unsent": "warning"
+        }
+      },
+      {
+        "key": "customerData",
+        "type": "boolean"
+      },
+      {
+        "key": "secretKey",
+        "type": "boolean"
       },
       {
         "key": "bytes",
-        "type": "number",
+        "type": "bytes",
+        "sortable": true
+      },
+      {
+        "key": "places",
+        "type": "tags"
+      },
+      {
+        "key": "reason",
+        "type": "text",
+        "message": true
+      },
+      {
+        "key": "file",
+        "type": "text",
         "sortable": true
       },
       {
         "key": "keel",
         "type": "text"
-      },
-      {
-        "key": "products",
-        "type": "text"
-      },
-      {
-        "key": "tables",
-        "type": "number"
-      },
-      {
-        "key": "sources",
-        "type": "number"
-      },
-      {
-        "key": "secretKey",
-        "type": "boolean"
       }
     ],
     "actions": [
@@ -291,13 +360,72 @@
         "icon": "save"
       },
       {
+        "id": "download",
+        "role": "download",
+        "function": "backup.download",
+        "params": {
+          "archive": "$id"
+        },
+        "hidden_if": {
+          "and": [
+            {
+              "not": {
+                "truthy": "here"
+              }
+            },
+            {
+              "ne": [
+                "state",
+                "ready"
+              ]
+            }
+          ]
+        }
+      },
+      {
         "id": "restore",
         "role": "button",
-        "screen": "backup.restore",
+        "function": "backup.restore",
         "icon": "history",
         "params": {
           "archive": "$id"
+        },
+        "confirm": {
+          "destructive": true,
+          "items": "taken"
+        },
+        "hidden_if": {
+          "and": [
+            {
+              "not": {
+                "truthy": "here"
+              }
+            },
+            {
+              "ne": [
+                "state",
+                "ready"
+              ]
+            }
+          ]
         }
+      },
+      {
+        "id": "delete",
+        "role": "delete",
+        "function": "backup.delete",
+        "confirm": {
+          "destructive": true,
+          "items": "taken",
+          "input": "count",
+          "from": "backup.delete.preview"
+        }
+      },
+      {
+        "id": "schedule",
+        "role": "button",
+        "screen": "backup.schedule.edit",
+        "icon": "calendar"
       },
       {
         "id": "refresh",
@@ -305,7 +433,9 @@
       }
     ],
     "row_actions": [
-      "restore"
+      "download",
+      "restore",
+      "delete"
     ],
     "empty": {
       "title": "backup.empty",

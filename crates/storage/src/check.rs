@@ -60,11 +60,23 @@ pub struct Checked {
 }
 
 impl Client {
+    pub async fn reached(&self) -> Result<Self, (Step, Fault)> {
+        let mut walk = Walk::of(self.hurried());
+        let found = timeout(self.span, walk.found())
+            .await
+            .unwrap_or(Err(Fault::Slow));
+        match found {
+            Ok(()) => {
+                let mut client = walk.client;
+                (client.limit, client.pauses) = (self.limit, self.pauses);
+                Ok(client)
+            }
+            Err(fault) => Err((walk.step, fault)),
+        }
+    }
+
     pub async fn check(&self) -> Checked {
-        let mut client = self.clone();
-        client.limit = client.limit.min(LIMIT);
-        client.pauses = &client.pauses[..client.pauses.len().min(1)];
-        match tokio::spawn(client.checked()).await {
+        match tokio::spawn(self.hurried().checked()).await {
             Ok(checked) => checked,
             Err(error) if error.is_panic() => panic::resume_unwind(error.into_panic()),
             Err(_) => Checked {
@@ -76,15 +88,16 @@ impl Client {
         }
     }
 
+    fn hurried(&self) -> Self {
+        let mut client = self.clone();
+        client.limit = client.limit.min(LIMIT);
+        client.pauses = &client.pauses[..client.pauses.len().min(1)];
+        client
+    }
+
     async fn checked(self) -> Checked {
         let span = self.span;
-        let mut walk = Walk {
-            client: self,
-            step: Step::Address,
-            key: format!("{FOLDER}/{}", Id::generate()),
-            wrote: Wrote::Nothing,
-            upload: None,
-        };
+        let mut walk = Walk::of(self);
         let fault = match timeout(span, walk.steps()).await {
             Ok(walked) => walked.err(),
             Err(_) => Some(Fault::Slow),
@@ -166,6 +179,16 @@ struct Walk {
 }
 
 impl Walk {
+    fn of(client: Client) -> Self {
+        Self {
+            client,
+            step: Step::Address,
+            key: format!("{FOLDER}/{}", Id::generate()),
+            wrote: Wrote::Nothing,
+            upload: None,
+        }
+    }
+
     async fn steps(&mut self) -> Result<(), Fault> {
         self.found().await?;
         self.step = Step::Write;

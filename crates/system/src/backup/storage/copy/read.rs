@@ -13,6 +13,7 @@ use tokio::time::{Instant, sleep};
 use super::STORED;
 use super::archive::hex;
 use super::entity::Entity;
+use super::found::{Found, Now};
 use super::service::Parts;
 use crate::backup::storage::given::Reached;
 use crate::backup::storage::reason::Reason;
@@ -65,6 +66,20 @@ impl Held {
             place,
             clock: parts.clock.clone(),
         })
+    }
+
+    pub(super) fn found(found: &Found, identity: Identity, client: Client, place: Place) -> Self {
+        Self {
+            copy: found.copy.id.to_string(),
+            size: found.copy.size,
+            digest: found.digest.clone(),
+            object: found.object.clone(),
+            bytes: found.bytes,
+            identity: Some(identity),
+            client,
+            place,
+            clock: Arc::new(Now),
+        }
     }
 
     pub(super) async fn begun(&self) -> Result<Source, Fault> {

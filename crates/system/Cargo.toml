@@ -33,6 +33,7 @@ backup = [
   "dep:keel-storage",
   "dep:ring",
   "dep:rustix",
+  "dep:thiserror",
   "dep:tokio",
   "dep:tracing",
   "dep:zeroize",

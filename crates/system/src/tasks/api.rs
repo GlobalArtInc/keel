@@ -19,8 +19,23 @@ pub struct Quiesced {
 }
 
 pub async fn waiting(db: &Db, class: &str, function: &str) -> Result<Vec<Value>> {
+    params_in(db, class, function, &[TaskState::Queued]).await
+}
+
+pub async fn unfinished(db: &Db, class: &str, function: &str) -> Result<Vec<Value>> {
+    let states = [TaskState::Queued, TaskState::Running];
+    params_in(db, class, function, &states).await
+}
+
+async fn params_in(
+    db: &Db,
+    class: &str,
+    function: &str,
+    states: &[TaskState],
+) -> Result<Vec<Value>> {
+    let states = states.iter().map(|state| state.as_str());
     let tasks = job::Entity::find()
-        .filter(job::Column::State.eq(TaskState::Queued.as_str()))
+        .filter(job::Column::State.is_in(states))
         .filter(job::Column::Class.eq(class))
         .filter(job::Column::Function.eq(function))
         .all(db)

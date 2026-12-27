@@ -4,6 +4,7 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use rand::TryRng;
 use rand::rngs::SysRng;
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use super::BackupError;
 use crate::secret::{Key, KeyError, Sealed};
@@ -18,15 +19,21 @@ const ITERATIONS: u32 = 3;
 const PARALLELISM: u32 = 1;
 
 #[derive(Clone, PartialEq, Eq)]
-pub struct Passphrase(String);
+pub struct Passphrase(Zeroizing<String>);
 
 impl Passphrase {
     pub fn new(text: impl Into<String>) -> Self {
-        Self(text.into())
+        Self(Zeroizing::new(text.into()))
     }
 
     fn as_bytes(&self) -> &[u8] {
         self.0.as_bytes()
+    }
+}
+
+impl From<Zeroizing<String>> for Passphrase {
+    fn from(text: Zeroizing<String>) -> Self {
+        Self(text)
     }
 }
 
@@ -78,6 +85,7 @@ impl SealedKey {
         )?;
         let bytes = derived
             .open(&self.sealed)
+            .map(Zeroizing::new)
             .map_err(|_| BackupError::Passphrase)?;
         Key::from_slice(&bytes).map_err(|_| BackupError::Passphrase)
     }
@@ -92,11 +100,11 @@ fn derive(
 ) -> Result<Key, BackupError> {
     let params = Params::new(memory, iterations, parallelism, Some(KEY_LEN))
         .map_err(|error| BackupError::Seal(KeyError::Entropy(error.to_string())))?;
-    let mut derived = [0u8; KEY_LEN];
+    let mut derived = Zeroizing::new([0u8; KEY_LEN]);
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
-        .hash_password_into(passphrase.as_bytes(), salt, &mut derived)
+        .hash_password_into(passphrase.as_bytes(), salt, derived.as_mut_slice())
         .map_err(|error| BackupError::Seal(KeyError::Entropy(error.to_string())))?;
-    Key::from_slice(&derived).map_err(BackupError::Seal)
+    Key::from_slice(derived.as_slice()).map_err(BackupError::Seal)
 }
 
 fn decode_hex(text: &str) -> Option<Vec<u8>> {

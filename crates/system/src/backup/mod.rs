@@ -1,21 +1,31 @@
 pub mod api;
+mod back;
 mod create;
+mod delete;
+mod download;
+mod keep;
 mod list;
 mod restore;
+pub mod schedule;
 pub mod storage;
 
 use keel_sdk::prelude::*;
 use keel_sdk::system::{Backups, TaskRunner};
 use keel_sdk::types::Platform;
 
+pub use back::{ERROR_NAME, ERROR_NOT_FOUND};
 pub use create::{CLASS, ERROR_INLINE, ERROR_LINK, PROGRESS_ARCHIVE, PROGRESS_LINK};
 pub use list::{ARCHIVE_SUFFIX, ERROR_DIRECTORY};
-pub use restore::{ERROR_NAME, ERROR_NOT_FOUND, PROGRESS_CHECK, PROGRESS_REQUEST};
+pub use restore::{PROGRESS_CHECK, PROGRESS_REQUEST};
 
 pub const LIST: &str = "backup.list";
 pub const CREATE: &str = "backup.create";
 pub const RESTORE: &str = "backup.restore";
-pub const FUNCTIONS: [&str; 3] = [LIST, CREATE, RESTORE];
+pub const APPLY: &str = "backup.restore.apply";
+pub const DOWNLOAD: &str = "backup.download";
+pub const DELETE: &str = "backup.delete";
+pub const PREVIEW: &str = "backup.delete.preview";
+pub const FUNCTIONS: [&str; 7] = [LIST, CREATE, RESTORE, APPLY, DOWNLOAD, DELETE, PREVIEW];
 pub const MENU_PATH: &str = "system/backups";
 pub const MENU_ICON: &str = "save";
 pub const STORAGES_MENU_PATH: &str = "system/backup-storages";
@@ -39,6 +49,10 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(list::list())
         .function(create::create())
         .function(restore::restore())
+        .function(restore::apply())
+        .function(download::download())
+        .function(delete::delete())
+        .function(delete::preview())
         .contribute(DashboardShortcut::new(CREATE, "backup.shortcut.create", "save").order(50))
         .menu(
             MenuNode::new(MENU_PATH, LIST)
@@ -55,6 +69,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .i18n("en", include_str!("../../i18n/backup/en.json"))
         .i18n("ru", include_str!("../../i18n/backup/ru.json"));
     storage::register(r);
+    schedule::register(r);
     Ok(())
 }
 
@@ -70,6 +85,7 @@ mod tests {
             .into_iter()
             .chain(storage::FUNCTIONS)
             .chain(storage::copy::FUNCTIONS)
+            .chain(schedule::FUNCTIONS)
             .collect();
         names.sort_unstable();
         assert_eq!(

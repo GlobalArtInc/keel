@@ -2,7 +2,7 @@
   "keel": 1,
   "name": "backup.restore",
   "module": "backup",
-  "kind": "form",
+  "kind": "action",
   "mode": "write",
   "access": {
     "level": "admin"
@@ -23,56 +23,37 @@
     ]
   },
   "result": {
-    "title": "Requested",
+    "title": "TaskRef",
     "type": "object",
     "properties": {
-      "archive": {
-        "type": "string"
-      },
-      "keel": {
-        "type": "string"
-      },
-      "products": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        }
-      },
-      "tables": {
-        "type": "integer",
-        "format": "uint32",
-        "minimum": 0
-      },
-      "secretKey": {
-        "type": "boolean"
-      },
-      "request": {
-        "type": "string"
-      },
-      "requestedBy": {
-        "type": "string"
+      "task": {
+        "$ref": "#/$defs/TaskLink"
       }
     },
     "required": [
-      "archive",
-      "keel",
-      "products",
-      "tables",
-      "secretKey",
-      "request",
-      "requestedBy"
-    ]
+      "task"
+    ],
+    "$defs": {
+      "TaskLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
   },
   "ui": {
-    "title": "backup.restore.title",
-    "pages": [
-      {
-        "id": "main",
-        "fields": [
-          "archive"
-        ]
-      }
-    ],
-    "result": "task"
+    "title": "backup.restore.title"
   }
 }

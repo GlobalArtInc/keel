@@ -5949,6 +5949,354 @@
         }
       }
     },
+    "/api/v1/call/backup.delete": {
+      "post": {
+        "operationId": "backup.delete",
+        "tags": [
+          "backup"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "BackupBatch",
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*\\.tar\\.zst$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  }
+                },
+                "required": [
+                  "ids"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "BackupDeleted",
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/backup.delete.preview": {
+      "post": {
+        "operationId": "backup.delete.preview",
+        "tags": [
+          "backup"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "BackupBatch",
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*\\.tar\\.zst$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  }
+                },
+                "required": [
+                  "ids"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ConfirmPreview",
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "banner": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "banner_status": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/NoteTone"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "text": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "option": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/ConfirmOption"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/x/backup/download": {
+      "get": {
+        "tags": [
+          "backup"
+        ],
+        "x-keel": {
+          "kind": "download",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          },
+          "result": {
+            "title": "DownloadFile",
+            "type": "object",
+            "properties": {
+              "filename": {
+                "type": "string"
+              },
+              "contentType": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "filename",
+              "contentType"
+            ]
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The file is streamed under Content-Type and Content-Disposition; the metadata of the result schema names it.",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "operationId": "backup.download.get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "The parameters as one JSON object; bare pairs of the query are accepted instead.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Pick",
+                  "type": "object",
+                  "properties": {
+                    "archive": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*\\.tar\\.zst$"
+                    }
+                  },
+                  "required": [
+                    "archive"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "backup"
+        ],
+        "x-keel": {
+          "kind": "download",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          },
+          "result": {
+            "title": "DownloadFile",
+            "type": "object",
+            "properties": {
+              "filename": {
+                "type": "string"
+              },
+              "contentType": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "filename",
+              "contentType"
+            ]
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The file is streamed under Content-Type and Content-Disposition; the metadata of the result schema names it.",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "operationId": "backup.download",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Pick",
+                "type": "object",
+                "properties": {
+                  "archive": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*\\.tar\\.zst$"
+                  }
+                },
+                "required": [
+                  "archive"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/call/backup.list": {
       "post": {
         "operationId": "backup.list",
@@ -6075,7 +6423,7 @@
           "backup"
         ],
         "x-keel": {
-          "kind": "form",
+          "kind": "action",
           "mode": "write",
           "access": {
             "level": "admin"
@@ -6115,44 +6463,610 @@
                       "const": true
                     },
                     "data": {
-                      "title": "Requested",
+                      "title": "TaskRef",
                       "type": "object",
                       "properties": {
-                        "archive": {
-                          "type": "string"
-                        },
-                        "keel": {
-                          "type": "string"
-                        },
-                        "products": {
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          }
-                        },
-                        "tables": {
-                          "type": "integer",
-                          "format": "uint32",
-                          "minimum": 0
-                        },
-                        "secretKey": {
-                          "type": "boolean"
-                        },
-                        "request": {
-                          "type": "string"
-                        },
-                        "requestedBy": {
-                          "type": "string"
+                        "task": {
+                          "$ref": "#/components/schemas/TaskLink"
                         }
                       },
                       "required": [
-                        "archive",
-                        "keel",
-                        "products",
-                        "tables",
-                        "secretKey",
-                        "request",
-                        "requestedBy"
+                        "task"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/backup.schedule.edit": {
+      "post": {
+        "operationId": "backup.schedule.edit",
+        "tags": [
+          "backup"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "BackupScheduleEdit",
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "every": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/CronEvery"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "day"
+                  },
+                  "at": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/CronHour"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "03:00",
+                    "x-ui": {
+                      "help": "cron.pace.help.at"
+                    }
+                  },
+                  "weekday": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/CronWeekday"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "monday"
+                  },
+                  "day": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint8",
+                    "minimum": 1,
+                    "maximum": 28,
+                    "default": 1,
+                    "x-ui": {
+                      "unlimited": false
+                    }
+                  },
+                  "schedule": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 100,
+                    "default": null,
+                    "x-ui": {
+                      "help": "cron.pace.help.schedule"
+                    }
+                  },
+                  "customerData": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "caption": "backup.schedule.caption.customerData",
+                      "help": "backup.schedule.help.customerData"
+                    }
+                  },
+                  "keepLocal": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "maximum": 30
+                  },
+                  "storage": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "default": null,
+                    "x-keel": {
+                      "options": "backup.schedule.storages"
+                    },
+                    "x-ui": {
+                      "help": "backup.schedule.help.storage",
+                      "helpFrom": "storageHint",
+                      "placeholder": "backup.schedule.placeholder.storage",
+                      "clearable": true
+                    }
+                  },
+                  "keepRemote": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "maximum": 365,
+                    "default": 0
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "keepLocal"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "BackupSchedule",
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "schedule": {
+                          "type": "string"
+                        },
+                        "every": {
+                          "$ref": "#/components/schemas/CronEvery"
+                        },
+                        "at": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/CronHour"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "weekday": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/CronWeekday"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "day": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 255
+                        },
+                        "customerData": {
+                          "type": "boolean"
+                        },
+                        "keepLocal": {
+                          "type": "integer",
+                          "format": "int32"
+                        },
+                        "storage": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "storageName": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "storageHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "keepRemote": {
+                          "type": "integer",
+                          "format": "int32"
+                        },
+                        "nextAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "lastAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "schedule",
+                        "every",
+                        "customerData",
+                        "keepLocal",
+                        "keepRemote"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/backup.schedule.get": {
+      "post": {
+        "operationId": "backup.schedule.get",
+        "tags": [
+          "backup"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Nothing",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "BackupSchedule",
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "schedule": {
+                          "type": "string"
+                        },
+                        "every": {
+                          "$ref": "#/components/schemas/CronEvery"
+                        },
+                        "at": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/CronHour"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "weekday": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/CronWeekday"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "day": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 255
+                        },
+                        "customerData": {
+                          "type": "boolean"
+                        },
+                        "keepLocal": {
+                          "type": "integer",
+                          "format": "int32"
+                        },
+                        "storage": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "storageName": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "storageHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "keepRemote": {
+                          "type": "integer",
+                          "format": "int32"
+                        },
+                        "nextAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "lastAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "schedule",
+                        "every",
+                        "customerData",
+                        "keepLocal",
+                        "keepRemote"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/backup.schedule.run": {
+      "post": {
+        "operationId": "backup.schedule.run",
+        "tags": [
+          "backup"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Nothing",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "TaskRef",
+                      "type": "object",
+                      "properties": {
+                        "task": {
+                          "$ref": "#/components/schemas/TaskLink"
+                        }
+                      },
+                      "required": [
+                        "task"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/backup.schedule.storages": {
+      "post": {
+        "operationId": "backup.schedule.storages",
+        "tags": [
+          "backup"
+        ],
+        "x-keel": {
+          "kind": "options",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "OptionsQuery",
+                "type": "object",
+                "properties": {
+                  "search": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "default": 20
+                  },
+                  "cursor": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Choices",
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Choice"
+                          }
+                        },
+                        "more": {
+                          "type": "boolean"
+                        },
+                        "total": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "more"
                       ]
                     },
                     "meta": {
@@ -65988,6 +66902,43 @@
           },
           "secretKey": {
             "type": "boolean"
+          },
+          "here": {
+            "type": "boolean"
+          },
+          "places": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/backup.list.result.Delivery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scheduled": {
+            "type": "boolean"
+          },
+          "customerData": {
+            "type": "boolean"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ArchiveState"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "taken": {
+            "type": "string"
           }
         },
         "required": [
@@ -65998,7 +66949,21 @@
           "products",
           "tables",
           "sources",
-          "secretKey"
+          "secretKey",
+          "here",
+          "places",
+          "scheduled",
+          "customerData",
+          "state",
+          "taken"
+        ]
+      },
+      "ArchiveState": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "sending",
+          "unsent"
         ]
       },
       "AuditCall": {
@@ -76042,6 +77007,14 @@
             ],
             "additionalProperties": false
           }
+        ]
+      },
+      "backup.list.result.Delivery": {
+        "type": "string",
+        "enum": [
+          "waiting",
+          "sending",
+          "failed"
         ]
       },
       "keel.logs.tail.result.Entry": {

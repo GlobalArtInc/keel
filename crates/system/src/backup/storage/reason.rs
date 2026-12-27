@@ -122,7 +122,7 @@ impl Reason {
     }
 }
 
-pub(super) fn kept(error: &KeelError) -> String {
+pub(in crate::backup) fn kept(error: &KeelError) -> String {
     if error.params().is_empty() {
         format!("{CODE}{}", error.key())
     } else {
@@ -131,7 +131,7 @@ pub(super) fn kept(error: &KeelError) -> String {
     }
 }
 
-pub(super) fn parted(stored: &str) -> (&str, Value) {
+pub(in crate::backup) fn parted(stored: &str) -> (&str, Value) {
     let text = stored.strip_prefix(CODE).unwrap_or(stored);
     match text.split_once(' ') {
         Some((key, params)) => (key, serde_json::from_str(params).unwrap_or(Value::Null)),

@@ -14,7 +14,7 @@ use crate::backup::storage::seal::ERROR_KEY_SEALED;
 use crate::backup::storage::{FULL, WORKS, entity as storage};
 
 const ERROR_FULL: &str = "backup.storage.error.full";
-const ERROR_OPEN: &str = "backup.copy.error.open";
+pub(in crate::backup) const ERROR_OPEN: &str = "backup.copy.error.open";
 const TENTH: i64 = (1 << 30) / 10;
 
 pub(super) struct Plan {

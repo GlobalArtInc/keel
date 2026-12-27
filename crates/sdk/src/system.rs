@@ -17,6 +17,7 @@ use keel_types::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::watch;
+use zeroize::Zeroizing;
 
 use crate::access::AccountScope;
 use crate::call::Call;
@@ -598,6 +599,8 @@ pub struct BackupManifest {
     pub modules: Vec<BackupModule>,
     pub tables: Vec<BackupTable>,
     pub sources: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub omitted: Vec<String>,
     pub config: Vec<String>,
     pub data: Vec<String>,
     pub secret_key: bool,
@@ -634,14 +637,141 @@ pub struct BackupCreated {
     pub manifest: BackupManifest,
 }
 
+pub struct BackupPlan {
+    pub customer_data: bool,
+    pub passphrase: Option<Zeroizing<String>>,
+}
+
+impl Default for BackupPlan {
+    fn default() -> Self {
+        Self {
+            customer_data: true,
+            passphrase: None,
+        }
+    }
+}
+
+impl fmt::Debug for BackupPlan {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BackupPlan")
+            .field("customer_data", &self.customer_data)
+            .field("passphrase", &self.passphrase.as_ref().map(|_| "***"))
+            .finish()
+    }
+}
+
 #[async_trait]
 pub trait Backups: Send + Sync {
     fn directory(&self) -> PathBuf;
     async fn create(&self, archive: &Path) -> Result<BackupCreated>;
+    async fn create_with(&self, archive: &Path, plan: BackupPlan) -> Result<BackupCreated>;
     async fn inspect(&self, archive: &Path) -> Result<BackupManifest>;
     fn admits(&self, manifest: &BackupManifest) -> Result<()>;
     async fn request_restore(&self, archive: &Path, requested_by: &str) -> Result<PathBuf>;
+    async fn pending_restore(&self) -> Result<Option<PathBuf>>;
     async fn prune_dumps(&self, written: &Path) -> Result<Vec<String>>;
+}
+
+#[derive(Clone)]
+pub struct StorageAccess {
+    pub endpoint: String,
+    pub bucket: String,
+    pub folder: String,
+    pub region: Option<String>,
+    pub ca: Option<String>,
+    pub access_key: Zeroizing<String>,
+    pub secret_key: Zeroizing<String>,
+}
+
+impl fmt::Debug for StorageAccess {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StorageAccess")
+            .field("endpoint", &self.endpoint)
+            .field("bucket", &self.bucket)
+            .field("folder", &self.folder)
+            .field("region", &self.region)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sought {
+    All,
+    Server(Id),
+    Copy(Id),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoundCopy {
+    pub id: Id,
+    pub instance: Id,
+    pub server: String,
+    pub at: DateTime<Utc>,
+    pub taken_at: DateTime<Utc>,
+    pub keel: String,
+    pub products: Vec<String>,
+    pub file: String,
+    pub size: u64,
+    pub customer_data: bool,
+    pub secret_key: bool,
+    pub key: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadCopy {
+    pub instance: Id,
+    pub object: String,
+    pub why: Unreadable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Unreadable {
+    #[error("it has a name copies do not have")]
+    Name,
+    #[error("it has no description")]
+    NotDescribed,
+    #[error("the object it describes is not there")]
+    Gone,
+    #[error("its description is too long")]
+    Long,
+    #[error("the storage does not give it back at once")]
+    Archived,
+    #[error("its description has a format this version of keel does not know")]
+    Format,
+    #[error("its description cannot be read")]
+    Fields,
+    #[error("it is not encrypted, and the panel never sends such a copy of itself")]
+    Open,
+    #[error("the file of its key is not in the storage or is damaged")]
+    Key,
+    #[error("the password does not open the file of its key")]
+    Password,
+    #[error("the signature of its description does not fit")]
+    Signature,
+    #[error("its description belongs to another copy")]
+    Place,
+    #[error("the object has another length than its description tells")]
+    Length,
+}
+
+#[async_trait]
+pub trait PanelCopies: Send + Sync {
+    async fn look(&self, access: StorageAccess, sought: Sought) -> Result<Box<dyn FoundCopies>>;
+}
+
+#[async_trait]
+pub trait FoundCopies: Send + Sync {
+    fn is_locked(&self) -> bool;
+    async fn unlock(&mut self, password: &Zeroizing<String>) -> Result<bool>;
+    fn copies(&self) -> Vec<FoundCopy>;
+    fn unread(&self) -> Vec<UnreadCopy>;
+    fn passphrase(&self, id: Id) -> Option<Zeroizing<String>>;
+    async fn fetch(
+        &self,
+        id: Id,
+        into: &Path,
+        stopped: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<()>;
 }
 
 #[async_trait]

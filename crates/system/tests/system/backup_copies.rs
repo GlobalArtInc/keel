@@ -30,7 +30,8 @@ use keel_sdk::system::{Caller, CallerOptions, SecretCipher, TaskRunner};
 use keel_sdk::types::TaskState;
 use keel_system::backup::MODULE;
 use keel_system::backup::api::{
-    Checked, Copies, CopyKind, Fault, Fetched, Keys, Opened, Parcel, Place, StorageProbe, Style,
+    Checked, Copies, CopyKind, Fault, Fetched, Keys, Opened, Parcel, Place, StorageAccess,
+    StorageProbe, Style,
 };
 use keel_system::backup::storage::copy::{CLEAN, PASS, SEND};
 use keel_system::backup::storage::{CHECK, CREATE, DELETE, PASSWORD as REPLACE, PREVIEW, UPDATE};
@@ -40,10 +41,11 @@ use keel_system::tasks::api::Drain;
 use keel_testkit::{Builder, Harness, Who, tokio};
 use ring::digest::{SHA256, digest};
 use tokio::net::TcpListener;
+use zeroize::Zeroizing;
 
 use crate::backup_storages::{data, given, lock, refused, with};
 
-const PASSWORD: &str = "correct horse battery";
+pub const PASSWORD: &str = "correct horse battery";
 const DOMAIN: &str = "shop.example.com";
 const SOURCE: &str = "site.copy";
 const FOLDER: &str = "server1";
@@ -53,13 +55,15 @@ const TRIES: usize = 600;
 const LIMIT: Duration = Duration::from_secs(120);
 const LONG: usize = 17 << 20;
 const TAIL: usize = 64 << 10;
+const PAGE: usize = 3;
 const STATES: &str = "SELECT concat_ws('|', source_id, state, split_part(error, ' ', 2)) FROM backup_copy ORDER BY source_id";
 const BEGUN: &str = "SELECT (upload IS NOT NULL)::text FROM backup_copy WHERE state = 'sending'";
 const STORAGE: &str = "SELECT state FROM backup_storage";
 const SETTLED: &str = "SELECT concat_ws('|', subject_json->>'accountId', data_json->>'sourceId', data_json->>'state', (SELECT string_agg(member, ' ' ORDER BY member) FROM jsonb_object_keys(data_json) AS member)) FROM keel_outbox WHERE type = 'backup.copy.settled' ORDER BY seq";
+const TASKS: &str = "SELECT concat_ws('|', function, state, error_json::text) FROM task_job ORDER BY created_at, id";
 const TRIED: &str = "SELECT sum(attempts)::text FROM backup_copy";
 const WAITING: &str = "SELECT concat_ws('|', function, count(*)) FROM task_job WHERE state = 'queued' GROUP BY function ORDER BY function";
-const BLOCKED: &str = "SELECT count(*)::text FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+pub const BLOCKED: &str = "SELECT count(*)::text FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Errand {
@@ -121,7 +125,7 @@ impl Shelf {
             .strip_prefix("bytes=")
             .and_then(|range| range.strip_suffix('-'))
             .and_then(|from| from.parse().ok());
-        let is_copy = key.contains("/site/");
+        let is_copy = key.contains("/site/") || key.contains("/panel/");
         if is_copy {
             lock(&self.asked).push(range);
         }
@@ -180,6 +184,21 @@ impl Shelf {
             ..Upload::default()
         };
         lock(&self.uploads).insert(id.to_owned(), upload);
+    }
+
+    fn contents(&self, within: &str, after: &str) -> String {
+        let mut names = self.names(within);
+        names.retain(|name| name.as_str() > after);
+        let is_cut = names.len() > PAGE;
+        names.truncate(PAGE);
+        let entries: String = names
+            .iter()
+            .map(|name| {
+                let size = self.object(name).len();
+                format!("<Contents><Key>{name}</Key><Size>{size}</Size></Contents>")
+            })
+            .collect();
+        format!("<ListBucketResult><IsTruncated>{is_cut}</IsTruncated>{entries}</ListBucketResult>")
     }
 
     fn listed(&self, within: &str) -> String {
@@ -268,7 +287,9 @@ async fn answered(
         ("GET", None) if key.is_empty() && asked("uploads").is_some() => {
             shelf.listed(&within).into_response()
         }
-        ("GET", None) if key.is_empty() => "<ListBucketResult/>".into_response(),
+        ("GET", None) if key.is_empty() => shelf
+            .contents(&within, &asked("start-after").unwrap_or_default())
+            .into_response(),
         ("GET", None) => shelf.given(&key, &headers),
         ("HEAD", None) => lock(&shelf.objects).get(&key).map_or_else(lost, |object| {
             [(CONTENT_LENGTH, object.len().to_string())].into_response()
@@ -364,7 +385,7 @@ static QUIET: ModuleDef = ModuleDef {
     },
 };
 
-fn modules() -> Builder {
+pub fn modules() -> Builder {
     Harness::new()
         .module(&keel_system::cron::MODULE)
         .module(&keel_system::notify::MODULE)
@@ -372,15 +393,15 @@ fn modules() -> Builder {
         .module(&MODULE)
 }
 
-struct Stand {
-    harness: Harness,
+pub struct Stand {
+    pub harness: Harness,
     shelf: Arc<Shelf>,
     form: Value,
-    id: Value,
+    pub id: Value,
 }
 
 impl Stand {
-    async fn of(builder: Builder, changes: Value) -> Self {
+    pub async fn of(builder: Builder, changes: Value) -> Self {
         let harness = builder.boot().await;
         let shelf = Arc::<Shelf>::default();
         let place = json!({
@@ -397,7 +418,13 @@ impl Stand {
         }
     }
 
-    fn service<T: ?Sized + Send + Sync + 'static>(&self) -> Arc<T> {
+    pub async fn another(&self, name: &str) -> Value {
+        let place = json!({ "name": name, "folder": name });
+        let form = with(self.form.clone(), place);
+        data(&self.harness, CREATE, form).await["id"].clone()
+    }
+
+    pub fn service<T: ?Sized + Send + Sync + 'static>(&self) -> Arc<T> {
         self.harness
             .registry()
             .services()
@@ -405,11 +432,11 @@ impl Stand {
             .expect("the service")
     }
 
-    async fn rows(&self, sql: &str) -> Vec<String> {
+    pub async fn rows(&self, sql: &str) -> Vec<String> {
         self.harness.database().rows(sql).await
     }
 
-    async fn run(&self, sql: &str) {
+    pub async fn run(&self, sql: &str) {
         self.harness
             .db()
             .execute_unprepared(sql)
@@ -417,7 +444,7 @@ impl Stand {
             .expect("the statement runs");
     }
 
-    async fn until(&self, sql: &str, wanted: &[&str]) {
+    pub async fn until(&self, sql: &str, wanted: &[&str]) {
         let mut found = Vec::new();
         for _ in 0..TRIES {
             found = self.rows(sql).await;
@@ -426,14 +453,15 @@ impl Stand {
             }
             tokio::time::sleep(PAUSE).await;
         }
-        panic!("{wanted:?} did not come, there is {found:?}");
+        let tasks = self.rows(TASKS).await;
+        panic!("{wanted:?} did not come, there is {found:?}; the tasks are {tasks:#?}");
     }
 
-    async fn begin(&self) -> Db {
+    pub async fn begin(&self) -> Db {
         Db::from_transaction(self.harness.db().begin().await.expect("a transaction"))
     }
 
-    async fn queue(&self, parcel: Parcel) -> Result<Id> {
+    pub async fn queue(&self, parcel: Parcel) -> Result<Id> {
         let storage = self.id.as_str().expect("the id of the storage");
         let tx = self.begin().await;
         let id = self
@@ -448,6 +476,9 @@ impl Stand {
         let parcel = parcel(self.harness.data_dir(), "first", text);
         let id = self.queue(parcel).await.expect("is queued");
         self.until(STATES, &["first|stored"]).await;
+        let sending = "state IN ('queued', 'running')";
+        let left = format!("SELECT id FROM task_job WHERE function = '{SEND}' AND {sending}");
+        self.until(&left, &[]).await;
         id
     }
 
@@ -479,7 +510,7 @@ impl Stand {
         panic!("the copy is not being read");
     }
 
-    fn refusal<T: Debug>(&self, answer: Result<T>) -> String {
+    pub fn refusal<T: Debug>(&self, answer: Result<T>) -> String {
         let error = answer.expect_err("is refused");
         let said = format!("{error:?} {error}");
         let secret = self.form["secretKey"].as_str().expect("a secret");
@@ -513,7 +544,7 @@ impl Stand {
         hurried
     }
 
-    async fn pass(&self, is_daily: bool) {
+    pub async fn pass(&self, is_daily: bool) {
         let passed = self.call(PASS, json!({ "daily": is_daily })).await;
         passed.expect("the pass ends");
     }
@@ -525,7 +556,7 @@ impl Stand {
         drain
     }
 
-    async fn call(&self, func: &str, params: Value) -> Result<Value> {
+    pub async fn call(&self, func: &str, params: Value) -> Result<Value> {
         self.service::<dyn Caller>()
             .call(owner(), func, params, CallerOptions::default())
             .await
@@ -535,8 +566,63 @@ impl Stand {
         format!("{FOLDER}/v1/{}/", self.harness.instance())
     }
 
-    fn copies(&self) -> Vec<String> {
+    pub fn copies(&self) -> Vec<String> {
         self.shelf.names(&self.within())
+    }
+
+    pub fn access(&self) -> StorageAccess {
+        let told = |name: &str| self.form[name].as_str().expect("a text").to_owned();
+        StorageAccess {
+            endpoint: told("endpoint"),
+            bucket: told("bucket"),
+            folder: told("folder"),
+            region: None,
+            ca: None,
+            access_key: Zeroizing::new(told("accessKey")),
+            secret_key: Zeroizing::new(told("secretKey")),
+        }
+    }
+
+    pub fn shelved(&self) -> BTreeMap<String, Vec<u8>> {
+        let objects = lock(&self.shelf.objects);
+        let own = |name: &String| {
+            name.strip_prefix(FOLDER)?
+                .strip_prefix('/')
+                .map(str::to_owned)
+        };
+        objects
+            .iter()
+            .filter_map(|(name, object)| Some((own(name)?, object.clone())))
+            .collect()
+    }
+
+    pub fn shelve(&self, name: &str, object: Option<Vec<u8>>) {
+        let name = format!("{FOLDER}/{name}");
+        let mut objects = lock(&self.shelf.objects);
+        match object {
+            Some(object) => objects.insert(name, object),
+            None => objects.remove(&name),
+        };
+    }
+
+    pub fn damage(&self) {
+        let (name, mut object) = self.object();
+        let middle = object.len() / 2;
+        object[middle] ^= 1;
+        lock(&self.shelf.objects).insert(name, object);
+    }
+
+    pub async fn silenced<T>(&self, asked: impl Future<Output = T>) -> T {
+        self.shelf.cuts(0, Cut::Silent);
+        self.shelf.asked();
+        let answer = asked.await;
+        for _ in 0..TRIES {
+            if !self.shelf.asked().is_empty() {
+                return answer;
+            }
+            tokio::time::sleep(PAUSE).await;
+        }
+        panic!("the copy is not being read");
     }
 
     fn object(&self) -> (String, Vec<u8>) {
@@ -558,13 +644,13 @@ impl Stand {
         panic!("{:?} stays in the storage", self.copies());
     }
 
-    async fn problems(&self, wanted: &[&str]) {
+    pub async fn problems(&self, wanted: &[&str]) {
         let scheduler = self.service::<Scheduler>();
         for _ in 0..TRIES {
             if let Ok(started) = scheduler.run_now(POLL_JOB).await {
                 scheduler.wait(started.run).await.expect("an outcome");
             }
-            let open = "SELECT concat_ws('|', key, params_json->>'name', params_json->>'waiting') FROM notify_problem WHERE cleared_at IS NULL";
+            let open = "SELECT concat_ws('|', key, params_json->>'name', params_json->>'waiting') FROM notify_problem WHERE cleared_at IS NULL ORDER BY key";
             if self.rows(open).await == wanted {
                 return;
             }
@@ -598,7 +684,7 @@ impl Stand {
     }
 }
 
-async fn commit(tx: Db) {
+pub async fn commit(tx: Db) {
     tx.into_transaction()
         .expect("nobody else holds it")
         .expect("a transaction")
@@ -607,7 +693,7 @@ async fn commit(tx: Db) {
         .expect("commits");
 }
 
-fn limited(test: impl AsyncFnOnce() + Send + 'static) {
+pub fn limited(test: impl AsyncFnOnce() + Send + 'static) {
     let (ended, end) = channel::<()>();
     let name = thread::current().name().unwrap_or_default().to_owned();
     let running = thread::Builder::new()
@@ -640,7 +726,7 @@ fn noise(length: usize) -> Vec<u8> {
     std::iter::repeat_with(next).take(length).collect()
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -1231,7 +1317,7 @@ fn the_daily_pass_removes_what_expired_and_aborts_what_nobody_sends() {
     });
 }
 
-fn sealing() -> Value {
+pub fn sealing() -> Value {
     json!({ "encrypt": true, "password": PASSWORD, "saved": true })
 }
 
