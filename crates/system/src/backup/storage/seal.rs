@@ -13,11 +13,12 @@ use tokio::task;
 use zeroize::Zeroizing;
 
 use super::ID_MAX;
-use super::key::{ActiveModel, Model};
+use super::key::ActiveModel;
 
 pub(super) const PASSWORD_MIN: usize = 12;
 pub(super) const PASSWORD_MAX: usize = 1 << 10;
 const ERROR_PASSWORD: &str = "backup.storage.error.password";
+const ERROR_EDGES: &str = "backup.storage.error.edges";
 const ERROR_UNSAVED: &str = "backup.storage.error.unsaved";
 const ERROR_KEY_SEALED: &str = "backup.storage.error.key_sealed";
 
@@ -32,27 +33,9 @@ pub(super) struct Sealed {
 impl Sealed {
     pub(super) async fn fresh(cipher: &dyn SecretCipher, password: &Secret) -> Result<Self> {
         let identity = Identity::generate().map_err(internal)?;
-        Self::under(Id::generate().to_string(), &identity, cipher, password).await
-    }
-
-    pub(super) async fn again(
-        key: &Model,
-        cipher: &dyn SecretCipher,
-        password: &Secret,
-    ) -> Result<Self> {
-        let identity = opened(cipher, &key.identity_sealed)?;
-        Self::under(key.key_id.clone(), &identity, cipher, password).await
-    }
-
-    async fn under(
-        key_id: String,
-        identity: &Identity,
-        cipher: &dyn SecretCipher,
-        password: &Secret,
-    ) -> Result<Self> {
         Ok(Self {
-            key_id,
-            file: wrapped(identity, password).await?,
+            key_id: Id::generate().to_string(),
+            file: wrapped(&identity, password).await?,
             identity: cipher.seal(identity.to_text().as_bytes())?,
         })
     }
@@ -61,7 +44,7 @@ impl Sealed {
         json!({
             "keyId": self.key_id,
             "identity": self.identity,
-            "file": STANDARD.encode(&self.file),
+            "file": written(&self.file),
         })
     }
 }
@@ -83,16 +66,12 @@ pub(super) struct Told {
 }
 
 impl Told {
-    pub(super) fn file(&self) -> Result<Vec<u8>> {
-        STANDARD.decode(self.file.expose()).map_err(internal)
-    }
-
     pub(super) async fn insert(&self, tx: &Db, storage_id: &str, now: DateTime<Utc>) -> Result<()> {
         ActiveModel {
             key_id: Set(self.key_id.clone()),
             storage_id: Set(storage_id.to_owned()),
             identity_sealed: Set(self.identity.expose().to_owned()),
-            file: Set(self.file()?),
+            file: Set(read(&self.file)?),
             created_at: Set(now),
             retired_at: Set(None),
         }
@@ -103,6 +82,12 @@ impl Told {
 }
 
 pub(super) fn accepted(password: Option<&Secret>, saved: bool) -> Result<&Secret> {
+    if password.is_some_and(|password| {
+        password.expose().starts_with(char::is_whitespace)
+            || password.expose().ends_with(char::is_whitespace)
+    }) {
+        return Err(KeelError::validation(ERROR_EDGES).field("password"));
+    }
     let password = password
         .filter(|password| {
             let text = password.expose();
@@ -118,7 +103,15 @@ pub(super) fn accepted(password: Option<&Secret>, saved: bool) -> Result<&Secret
     }
 }
 
-async fn wrapped(identity: &Identity, password: &Secret) -> Result<Vec<u8>> {
+pub(super) fn written(file: &[u8]) -> String {
+    STANDARD.encode(file)
+}
+
+pub(super) fn read(file: &Secret) -> Result<Vec<u8>> {
+    STANDARD.decode(file.expose()).map_err(internal)
+}
+
+pub(super) async fn wrapped(identity: &Identity, password: &Secret) -> Result<Vec<u8>> {
     let turn = SCRYPT.lock().await;
     let text = identity.to_text();
     let password = Zeroizing::new(password.expose().to_owned());
@@ -131,7 +124,7 @@ async fn wrapped(identity: &Identity, password: &Secret) -> Result<Vec<u8>> {
     .map_err(internal)
 }
 
-fn opened(cipher: &dyn SecretCipher, sealed: &str) -> Result<Identity> {
+pub(super) fn opened(cipher: &dyn SecretCipher, sealed: &str) -> Result<Identity> {
     let text = cipher.open(sealed).map(Zeroizing::new).map_err(unread)?;
     str::from_utf8(&text)
         .map_err(unread)?
@@ -168,9 +161,12 @@ mod tests {
             &"д".repeat(11),
             &"д".repeat(513),
             &"d".repeat((1 << 10) + 1),
-            "a line that breaks\n",
+            "a line\nthat breaks",
         ] {
             assert_eq!(told(bad, true), Err(ERROR_PASSWORD.to_owned()), "{bad:?}");
+        }
+        for edged in [" twelve signs", "twelve signs\n", "twelve signs\u{a0}"] {
+            assert_eq!(told(edged, true), Err(ERROR_EDGES.to_owned()), "{edged:?}");
         }
         assert!(accepted(None, true).is_err());
     }

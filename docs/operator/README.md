@@ -685,26 +685,33 @@ The secret key is kept sealed and is never shown again. When you change the addr
 access key, enter it again: the panel does not send a kept secret to a new place. "Check the
 connection" in the menu of a row shows each step and what is wrong with it. "Disconnect" forgets the
 address and the keys and leaves the files in the bucket. After that only the password opens the
-encrypted copies there.
+encrypted copies there, so change it first if you forgot it.
 
 ### The password for the copies
 
-The copies are encrypted on this server before they are sent, unless you turn "Encrypt the copies" off.
-Without encryption everyone with access to the bucket can read them. The password has at least 12
-characters. Keep it somewhere else than on this server and confirm that you did.
+Once the panel sends copies, it encrypts them on this server first, unless you turn "Encrypt the
+copies" off. Without encryption everyone with access to the bucket can read them. The password is set
+now, while you connect the storage. It has at least 12 characters and no space at the beginning or the
+end. Keep it somewhere else than on this server and confirm that you did.
 
 - **The panel does not keep the password.** It keeps the key that the password protects, so this server
   opens the copies by itself. After a reinstall, or on another server, the password is needed.
 - **The key file** is that key under your password. It lies in the bucket twice, in the folder
   `v1/keys`, and "Download the key file" in the menu of a row gives you one more. Keep it with your
   papers: it helps when the files in the bucket are lost, and without the password it opens nothing.
+  After every change of the password download it again, the earlier file still asks for the earlier
+  password.
+- **A change of the password** covers all copies in the storage: the new password opens the earlier ones
+  too, and nothing is sent again.
 - **A forgotten password.** Nobody can bring it back. While this server lives, press "Change the
-  password": the old one is not asked, and "Just change it" makes the earlier copies open with the new
-  one. When the server is gone too, the copies are lost.
+  password": the old one is not asked. When the server is gone too, or the storage is disconnected, the
+  copies are lost.
 - **When strangers learned the password**, choose "Strangers learned it". New copies go under a new
-  key. The earlier copies still open with the earlier password, so delete them in the bucket if they
-  must not be read, and change the access key at the provider. "Just change it" is not enough here: a
-  stranger may have kept the earlier key file.
+  key. A stranger may have kept the earlier key file and can read the earlier copies with it, so delete
+  them in the bucket if they must not be read, and change the access key at the provider. "Just change
+  it" is not enough here, because the new copies would stay under the same key. From then on
+  `v1/keys` holds the files of several keys. A copy opens with the file of the key it was made under,
+  and the last password fits them all.
 
 A copy opens without Keel too, with the utility [`age`](https://age-encryption.org). It asks for the
 password of the key file:

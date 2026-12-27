@@ -646,6 +646,7 @@ async fn only_an_administrator_who_may_write_reaches_a_storage() {
             PASSWORD,
             json!({ "id": created["id"], "password": "a password unread", "saved": true }),
         ),
+        (KEY, json!({ "id": created["id"] })),
     ] {
         let reply = harness.call_as_principal(&reader, func, params).await;
         let error = reply.error().expect("a refusal");

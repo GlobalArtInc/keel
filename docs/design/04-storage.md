@@ -404,40 +404,49 @@ to open the copies when this server is gone. The panel keeps the key and the key
 | `file` | the key file, byte for byte as it lies in the bucket |
 | `created_at`, `retired_at` | `retired_at` is `NULL` for the current key |
 
-**First the bucket, then the row.** The password has at least 12 characters, and the administrator
-confirms that it is kept somewhere else; both are looked at before anything is sent. After the check
-of the storage the key file is made and written, first the `.copy.age`, then the `.age`, and after
-that the storage and the key are written in one transaction. When a file does not get there, nothing
-is kept. A key file that stays in the bucket after a failure does no harm.
+**First the bucket, then the row.** The password has at least 12 characters and no space at its edges,
+and the administrator confirms that it is kept somewhere else; all of it is looked at before anything
+is sent. After the check of the storage the key file is made and written, first the `.copy.age`, then
+the `.age`, and after that the storage and the key are written in one transaction. When a file does
+not get there, nothing is kept. The file of a key that was never kept does no harm in the bucket.
 
 **On and off.** The encryption can be turned off and on again. The key stays when it is off, so no
 password is asked the second time, and a key file that went missing in the meantime is written again.
-When the address, the bucket or the folder changes, the files of all keys, the retired ones too, are
-written to the new place before the change is kept. They replace what lies there, because an earlier
-stay in the same folder may have left a file under an older password.
+Only a missing file, or one of another size, is written: a panel restored from an old copy of itself
+must not write its old key file over one under a newer password. When the address, the bucket or the
+folder changes, the files of all keys, the retired ones too, are written to the new place before the
+change is kept. They replace what lies there, because an earlier stay in the same folder may have left
+a file under an older password.
 
-**A new password.** There are two ways, and neither sends a copy again:
+**A new password.** After every change the last password opens every copy of the storage. The files of
+all its keys, the retired ones too, are made again under the new password; the copies stay as they are
+and nothing is sent again. There are two ways:
 
-- *Just change it*: the same key is sealed with the new password, and the new key file takes the place
-  of the old one. Every copy opens with the new password. This does not help against somebody who saw
-  the old password: he may have kept the earlier key file, and a storage with versions of files keeps
-  it by itself. The key in it is the same one.
-- *Strangers learned it*: a new key is made for the new copies and the earlier one is retired. The
-  files of the earlier key stay, and so the earlier copies open with the earlier password, for the
-  stranger too, until they are deleted.
+- *Just change it*: the keys stay the same. This does not help against somebody who knows the old
+  password: he may have kept an earlier key file, and a storage with versions of files keeps it by
+  itself. The key in it is the same one.
+- *Strangers learned it*: besides that, a new key is made for the new copies and the current one is
+  retired. A stranger who kept an earlier key file can still read the earlier copies with it, until they
+  are deleted.
+
+A kept key that cannot be read, for example under another data key, stops the first way. The second way
+passes over it, and the copies under it open with the password they had.
 
 **One at a time.** Everything that writes key files stands in one queue of the process. The row is
-read in the queue and its `updated_at` compared again when it is written, so the bucket and the
-panel do not end up with different files. A storage that does not answer is found out before
-anything is written to it. When the new key file is in the bucket but the change is not kept, the
-earlier file is put back from the database; if that fails too, the form says so and asks to keep
-both passwords. A process that dies between the bucket and the row can leave the new file in the
-bucket and the earlier one in the panel. The key is the same, and changing the password once more
-brings both together.
+read in the queue and its `updated_at` compared again when it is written, so the bucket and the panel
+do not end up with different files. A storage that does not answer is found out before anything is
+written to it. A change of the password makes all files first, then writes them key by key, and then
+changes the rows of all keys in one transaction. When a file does not get there or the transaction
+fails, the earlier files of every key that was reached are put back from the database, the one that
+failed included, for a refusal does not prove that nothing was written. One file that cannot be put
+back does not stop the others; the form then says so and asks to keep both passwords. A process that
+dies between the bucket and the rows can leave new files in the bucket and the earlier ones in the
+panel. The keys are the same, and changing the password once more brings both together.
 
 **What is not told.** The password and the open key do not leave the function of the form. The internal
-functions get the key sealed, and both it and the key file are masked in the journal. The key file can
-be downloaded with `backup.storage.key`; it is worth as much as the password on it is hard to guess.
+functions get the keys sealed, and both they and the key files are masked in the journal. The file of
+the current key can be downloaded with `backup.storage.key`, but not with a token that only reads: with
+the file a password can be guessed at leisure.
 
 ## Kernel tables
 

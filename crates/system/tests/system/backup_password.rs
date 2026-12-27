@@ -6,7 +6,9 @@ use keel_sdk::sea_orm::ConnectionTrait;
 use keel_sdk::system::SecretCipher;
 use keel_system::backup::MODULE;
 use keel_system::backup::api::{Fault, Step};
-use keel_system::backup::storage::{CONNECTED, CREATE, GET, KEY, LIST, PASSWORD, REKEYED, UPDATE};
+use keel_system::backup::storage::{
+    CHANGED, CONNECTED, CREATE, GET, KEY, LIST, PASSWORD, PREVIEW, REKEYED, UPDATE,
+};
 use keel_testkit::{Harness, Who, tokio};
 
 use crate::backup_storages::{
@@ -16,6 +18,7 @@ use crate::backup_storages::{
 
 const FIRST: &str = "correct horse battery";
 const SECOND: &str = "staple of the second kind";
+const THIRD: &str = "the third and last one";
 const FOLDER: &str = "server1";
 
 fn locked(bucket: &str) -> Value {
@@ -79,10 +82,12 @@ async fn agreed(harness: &Harness, bucket: &str, folder: &str) -> Vec<String> {
         .collect()
 }
 
-async fn identity(harness: &Harness) -> String {
+async fn identity(harness: &Harness, key_id: &str) -> String {
     let sealed = harness
         .database()
-        .rows("SELECT k.identity_sealed FROM backup_storage_key k JOIN backup_storage s ON s.key_id = k.key_id")
+        .rows(&format!(
+            "SELECT identity_sealed FROM backup_storage_key WHERE key_id = '{key_id}'"
+        ))
         .await;
     let cipher = harness
         .registry()
@@ -92,68 +97,61 @@ async fn identity(harness: &Harness) -> String {
     String::from_utf8(cipher.open(&sealed[0]).expect("opens")).expect("a text")
 }
 
-#[tokio::test]
-async fn the_key_file_opens_with_the_password_and_nothing_tells_either() {
-    let harness = boot().await;
-    let bucket = "sealed-copies";
-    let created = data(&harness, CREATE, locked(bucket)).await;
-    let id = &created["id"];
-    let first = agreed(&harness, bucket, FOLDER).await;
-    assert_eq!(puts(bucket), names(FOLDER, &first[0]));
-    let identity = identity(&harness).await;
-    identity.parse::<Identity>().expect("a key of age");
-    let opened = |password: &str| {
-        let file = &files(bucket)[&names(FOLDER, &first[0])[1]];
-        open_with_passphrase(file, password).map(|text| text.to_vec())
-    };
-    assert_eq!(opened(FIRST).expect("opens"), identity.as_bytes());
+fn opened(bucket: &str, key_id: &str, password: &str) -> Option<String> {
+    let files = files(bucket);
+    let text = open_with_passphrase(&files[&names(FOLDER, key_id)[1]], password).ok()?;
+    Some(String::from_utf8(text.to_vec()).expect("a text"))
+}
 
-    let changed = data(&harness, PASSWORD, renewed(id, "change", SECOND)).await;
-    assert_eq!(agreed(&harness, bucket, FOLDER).await, first);
-    assert_eq!(opened(SECOND).expect("opens"), identity.as_bytes());
-
-    let pick = json!({ "id": id });
-    let mut reply = harness.call(Who::Admin, KEY, pick.clone()).await;
-    let download = reply.download.take().expect("a file");
-    assert_eq!(
-        download.info().filename,
-        format!("keel-copies-{}.age", first[0])
-    );
-    let file = download.collect().await.expect("bytes");
-    assert_eq!(file, files(bucket)[&names(FOLDER, &first[0])[0]]);
-
-    let form = data(&harness, GET, pick).await;
-    let listed = data(&harness, LIST, json!({})).await;
-    assert_eq!(listed["data"][0]["seal"], json!("local"));
-    assert_eq!(listed["data"][1]["seal"], json!("on"));
-    let mut said: Vec<String> = [created.clone(), changed, form, listed]
-        .iter()
-        .map(Value::to_string)
-        .collect();
-    for (function, field, value) in [
-        (CONNECTED, "name", json!(bucket)),
-        (REKEYED, "id", id.clone()),
-        (KEY, "id", id.clone()),
-    ] {
-        let event =
-            journaled(|event| event.function == function && event.params[field] == value).await;
-        said.push(format!("{event:?}"));
-    }
+async fn told_nothing(harness: &Harness, functions: &[&str], id: &Value, said: &[&Value]) {
+    let kept = "SELECT unnest(ARRAY[identity_sealed, translate(encode(file, 'base64'), E'\\n', '')]) FROM backup_storage_key";
+    let mut secrets = harness.database().rows(kept).await;
+    assert!(!secrets.is_empty());
+    secrets.extend([FIRST, SECOND, THIRD, "AGE-SECRET-KEY"].map(str::to_owned));
     let outbox = "SELECT data_json::text FROM keel_outbox";
-    said.extend(harness.database().rows(outbox).await);
-    let sealed = "SELECT identity_sealed FROM backup_storage_key";
-    let secrets = [
-        vec![FIRST.to_owned(), SECOND.to_owned(), identity],
-        vec!["AGE-SECRET-KEY".to_owned()],
-        harness.database().rows(sealed).await,
-    ]
-    .concat();
-    for text in said {
+    let mut texts = harness.database().rows(outbox).await;
+    texts.extend(said.iter().map(|told| told.to_string()));
+    for function in functions {
+        let event = journaled(|event| {
+            event.function == *function
+                && (event.params["id"] == *id || event.params["name"] == *id)
+        })
+        .await;
+        texts.push(format!("{event:?}"));
+    }
+    for text in texts {
         assert!(
             !secrets.iter().any(|secret| text.contains(secret)),
             "{text}"
         );
     }
+}
+
+#[tokio::test]
+async fn the_key_file_opens_with_the_password_and_nothing_tells_either() {
+    let harness = boot().await;
+    let bucket = "sealed-copies";
+    let created = data(&harness, CREATE, locked(bucket)).await;
+    let key = agreed(&harness, bucket, FOLDER).await.remove(0);
+    assert_eq!(puts(bucket), names(FOLDER, &key));
+    let identity = identity(&harness, &key).await;
+    identity.parse::<Identity>().expect("a key of age");
+    assert_eq!(opened(bucket, &key, FIRST), Some(identity));
+
+    let pick = json!({ "id": created["id"] });
+    let mut reply = harness.call(Who::Admin, KEY, pick.clone()).await;
+    let download = reply.download.take().expect("a file");
+    assert_eq!(download.info().filename, format!("keel-copies-{key}.age"));
+    let file = download.collect().await.expect("bytes");
+    assert_eq!(file, files(bucket)[&names(FOLDER, &key)[0]]);
+
+    let form = data(&harness, GET, pick).await;
+    let listed = data(&harness, LIST, json!({})).await;
+    assert_eq!(listed["data"][0]["seal"], json!("local"));
+    assert_eq!(listed["data"][1]["seal"], json!("on"));
+    let said = [&created, &form, &listed];
+    told_nothing(&harness, &[CONNECTED], &json!(bucket), &said).await;
+    told_nothing(&harness, &[KEY], &created["id"], &said).await;
     harness.finish().await;
 }
 
@@ -169,11 +167,21 @@ async fn a_storage_is_not_kept_without_its_password_or_both_key_files() {
         let wanted = with(locked(bucket), json!({ "password": password }));
         assert_eq!(refused(&harness, CREATE, wanted).await.0, "password");
     }
-    let unsaved = with(locked(bucket), json!({ "saved": false }));
+    let edged = with(locked(bucket), json!({ "password": "a space at the end " }));
     assert_eq!(
-        refused(&harness, CREATE, unsaved).await,
-        at("saved", "unsaved")
+        refused(&harness, CREATE, edged).await,
+        at("password", "edges")
     );
+    let unsaved = json!({ "saved": false });
+    for (func, params) in [
+        (CREATE, locked(bucket)),
+        (PASSWORD, renewed(&json!("none"), "change", SECOND)),
+    ] {
+        assert_eq!(
+            refused(&harness, func, with(params, unsaved.clone())).await,
+            at("saved", "unsaved")
+        );
+    }
     assert!(asked(bucket).is_empty());
 
     refuses(bucket, 1, 1, Fault::Denied);
@@ -189,32 +197,47 @@ async fn a_storage_is_not_kept_without_its_password_or_both_key_files() {
 }
 
 #[tokio::test]
-async fn a_leaked_password_brings_a_new_key_and_a_move_takes_every_key_along() {
+async fn the_last_password_opens_every_key_of_a_storage() {
     let harness = boot().await;
-    let bucket = "moved-copies";
+    let bucket = "leaked-copies";
     let created = data(&harness, CREATE, locked(bucket)).await;
+    let id = &created["id"];
     let first = agreed(&harness, bucket, FOLDER).await;
     let before = files(bucket);
-    data(
-        &harness,
-        PASSWORD,
-        renewed(&created["id"], "leaked", SECOND),
-    )
-    .await;
+    let leaked = data(&harness, PASSWORD, renewed(id, "leaked", SECOND)).await;
     let both = agreed(&harness, bucket, FOLDER).await;
     assert_eq!((both.len(), &both[0]), (2, &first[0]));
     for (name, file) in &before {
-        assert_eq!(files(bucket).get(name), Some(file));
+        assert_ne!(files(bucket).get(name), Some(file));
     }
     let current = "SELECT s.key_id || '|' || (k.retired_at IS NULL)::text FROM backup_storage s JOIN backup_storage_key k ON k.key_id = s.key_id";
     assert_eq!(
         harness.database().rows(current).await,
         [format!("{}|true", both[1])]
     );
+    told_nothing(&harness, &[REKEYED], id, &[&leaked]).await;
+
+    let before = files(bucket);
+    refuses(bucket, 3, 1, Fault::Denied);
+    let wanted = renewed(id, "change", THIRD);
+    assert_eq!(
+        refused(&harness, PASSWORD, wanted.clone()).await,
+        at("", "denied")
+    );
+    assert_eq!(files(bucket), before);
+    assert_eq!(agreed(&harness, bucket, FOLDER).await, both);
+
+    data(&harness, PASSWORD, wanted).await;
+    assert_eq!(agreed(&harness, bucket, FOLDER).await, both);
+    for key in &both {
+        let identity = identity(&harness, key).await;
+        assert_eq!(opened(bucket, key, THIRD), Some(identity));
+        assert_eq!(opened(bucket, key, SECOND), None);
+    }
 
     let moved = |folder: &str| {
         with(
-            kept(&created["id"], bucket),
+            kept(id, bucket),
             json!({ "folder": folder, "encrypt": true }),
         )
     };
@@ -244,10 +267,10 @@ async fn a_password_that_was_not_changed_leaves_the_earlier_key_file() {
     assert_eq!(puts(bucket).len(), 2);
     breaks(bucket, None);
 
-    refuses(bucket, 1, 1, Fault::Denied);
+    refuses(bucket, 1, 2, Fault::Denied);
     let error = refused(&harness, PASSWORD, wanted.clone()).await;
     assert_eq!(error, at("", "denied"));
-    assert_eq!(puts(bucket).len(), 5);
+    assert_eq!(puts(bucket).len(), 6);
     assert_eq!(agreed(&harness, bucket, FOLDER).await, first);
 
     let frozen =
@@ -258,7 +281,7 @@ async fn a_password_that_was_not_changed_leaves_the_earlier_key_file() {
         .await
         .expect("frozen");
     refused(&harness, PASSWORD, wanted.clone()).await;
-    assert_eq!(puts(bucket).len(), 9);
+    assert_eq!(puts(bucket).len(), 10);
     assert_eq!(agreed(&harness, bucket, FOLDER).await, first);
 
     refuses(bucket, 1, 2, Fault::Slow);
@@ -276,11 +299,20 @@ async fn encryption_goes_off_and_on_again_under_the_same_password() {
     let off = kept(id, bucket);
     let on = with(off.clone(), json!({ "encrypt": true }));
     let typed = with(on.clone(), json!({ "password": FIRST, "saved": true }));
+    let chosen = json!({ "ids": [id] });
+    let plain = data(&harness, PREVIEW, chosen.clone()).await["text"].clone();
     assert_eq!(
         refused(&harness, UPDATE, on.clone()).await,
         at("password", "password")
     );
-    data(&harness, UPDATE, typed.clone()).await;
+    let sealed = data(&harness, UPDATE, typed.clone()).await;
+    told_nothing(&harness, &[CHANGED], id, &[&sealed]).await;
+    let warned = data(&harness, PREVIEW, chosen).await["text"].clone();
+    let [plain, warned] = [&plain, &warned].map(|text| text.as_str().expect("a text"));
+    assert!(
+        warned.starts_with(plain) && warned.len() > plain.len(),
+        "{warned}"
+    );
     let key = agreed(&harness, bucket, FOLDER).await;
     assert_eq!(key.len(), 1);
     assert_eq!(

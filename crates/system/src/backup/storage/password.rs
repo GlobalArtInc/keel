@@ -5,14 +5,14 @@ use keel_sdk::system::SecretCipher;
 
 use super::connect::{Saved, saved, told};
 use super::entity::{ActiveModel, Entity, Model};
-use super::files::{self, FILES, Present, answers, lay, put_back};
+use super::files::{self, Present, Unlaid, answers, lay, put_back};
 use super::given::Reached;
 use super::key;
 use super::probe::Reach;
-use super::seal::{self, PASSWORD_MAX, PASSWORD_MIN, Sealed, accepted};
+use super::seal::{self, PASSWORD_MAX, PASSWORD_MIN, Sealed, accepted, opened, wrapped};
 use super::{
     ID_MAX, KEY, MANAGE, PASSWORD, Pick, REKEYED, changed_since, continuation, found, missing,
-    record, whole,
+    record, whole, writable,
 };
 
 const ERROR_NO_KEY: &str = "backup.storage.error.no_key";
@@ -63,7 +63,33 @@ struct Rekeyed {
     #[schemars(length(min = 1, max = ID_MAX))]
     id: String,
     seen: DateTime<Utc>,
-    key: seal::Told,
+    files: Vec<Relocked>,
+    key: Option<seal::Told>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel_sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel_sdk::schemars",
+    rename = "BackupStorageKeyFile",
+    rename_all = "camelCase"
+)]
+struct Relocked {
+    #[schemars(length(min = 1, max = ID_MAX))]
+    key_id: String,
+    #[schemars(extend("x-keel" = json!({ "secret": true })))]
+    file: Secret,
+}
+
+struct Renewed {
+    before: key::Model,
+    file: Vec<u8>,
+}
+
+impl Renewed {
+    fn told(&self) -> Value {
+        json!({ "keyId": self.before.key_id, "file": seal::written(&self.file) })
+    }
 }
 
 pub(super) fn password() -> FunctionDef {
@@ -92,55 +118,115 @@ pub(super) fn password() -> FunctionDef {
 
 async fn changing(call: Call<Wanted>, principal: Principal) -> Result<Saved> {
     let params = call.params();
+    let db = call.db();
     let password = accepted(Some(&params.password), params.saved)?;
-    current(call.db(), &found(call.db(), &params.id).await?).await?;
+    current(db, &found(db, &params.id).await?).await?;
     let cipher = call.require::<dyn SecretCipher>()?;
     let _turn = files::turn().await;
-    let row = found(call.db(), &params.id).await?;
-    let before = current(call.db(), &row).await?;
+    let row = found(db, &params.id).await?;
+    let serving = current(db, &row).await?;
     let reach = Reach::of(&call, Reached::kept(&row, cipher.as_ref())?);
     let now = call.require::<dyn Clock>()?.now();
-    answers(&reach, &before.key_id)
+    answers(&reach, &serving.key_id)
         .await
         .map_err(|unlaid| unlaid.reason(reach.place(), now).error())?;
-    let key = match params.mode {
-        Why::Change => Sealed::again(&before, cipher.as_ref(), password).await?,
-        Why::Leaked => Sealed::fresh(cipher.as_ref(), password).await?,
+    let keys = key::all_of(db, &row.id).await?;
+    let renewed = renewed(keys, params.mode, cipher.as_ref(), password).await?;
+    let fresh = match params.mode {
+        Why::Change => None,
+        Why::Leaked => Some(Sealed::fresh(cipher.as_ref(), password).await?),
     };
-    let laid = lay(&reach, &key.key_id, &key.file, Present::Replaced).await;
-    let (error, touched) = match laid {
-        Ok(()) => {
-            let given = json!({ "id": row.id, "seen": row.updated_at, "key": key.told() });
+    if let Some(key) = &fresh {
+        lay(&reach, &key.key_id, &key.file, Present::Replaced)
+            .await
+            .map_err(|unlaid| unlaid.reason(reach.place(), now).error())?;
+    }
+    let broken = relaid(&reach, &renewed).await.err();
+    let error = match &broken {
+        Some((_, unlaid)) => unlaid.reason(reach.place(), now).error(),
+        None => {
+            let given = json!({
+                "id": row.id,
+                "seen": row.updated_at,
+                "files": renewed.iter().map(Renewed::told).collect::<Vec<_>>(),
+                "key": fresh.as_ref().map(Sealed::told),
+            });
             match record(&call, principal, REKEYED, given).await {
                 Ok(answer) => return saved(answer),
-                Err(error) => (error, FILES),
+                Err(error) => error,
             }
         }
-        Err(unlaid) => (unlaid.reason(reach.place(), now).error(), unlaid.touched),
     };
-    if params.mode == Why::Change {
-        restored(call.db(), &reach, &before, touched).await?;
+    if restored(db, &reach, &row.id, &renewed, broken.as_ref()).await {
+        Err(error)
+    } else {
+        Err(KeelError::unavailable(ERROR_UNRESTORED).source(error))
     }
-    Err(error)
 }
 
-async fn restored(db: &Db, reach: &Reach, before: &key::Model, touched: usize) -> Result<()> {
-    let kept = key::found(db, &before.key_id).await.unwrap_or_else(|error| {
-        tracing::warn!(key = %before.key_id, error = %error, "reading the key file to put back");
-        None
+async fn renewed(
+    keys: Vec<key::Model>,
+    mode: Why,
+    cipher: &dyn SecretCipher,
+    password: &Secret,
+) -> Result<Vec<Renewed>> {
+    let mut renewed = Vec::with_capacity(keys.len());
+    for before in keys {
+        match opened(cipher, &before.identity_sealed) {
+            Ok(identity) => {
+                let file = wrapped(&identity, password).await?;
+                renewed.push(Renewed { before, file });
+            }
+            Err(error) if mode == Why::Leaked => {
+                tracing::warn!(key = %before.key_id, error = %error, "an unreadable key keeps its password");
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(renewed)
+}
+
+async fn relaid(reach: &Reach, renewed: &[Renewed]) -> Result<(), (usize, Unlaid)> {
+    for (index, key) in renewed.iter().enumerate() {
+        lay(reach, &key.before.key_id, &key.file, Present::Replaced)
+            .await
+            .map_err(|unlaid| (index, unlaid))?;
+    }
+    Ok(())
+}
+
+async fn restored(
+    db: &Db,
+    reach: &Reach,
+    storage_id: &str,
+    renewed: &[Renewed],
+    broken: Option<&(usize, Unlaid)>,
+) -> bool {
+    let kept = key::all_of(db, storage_id).await.unwrap_or_else(|error| {
+        tracing::warn!(storage = storage_id, error = %error, "reading the key files to put back");
+        Vec::new()
     });
-    let file = kept.map_or_else(|| before.file.clone(), |kept| kept.file);
-    put_back(reach, &before.key_id, &file, touched)
-        .await
-        .map_err(|fault| {
+    let begun = broken.map_or(renewed.len(), |(index, _)| index + 1);
+    let mut is_restored = true;
+    for (index, Renewed { before, .. }) in renewed.iter().enumerate().take(begun) {
+        let unlaid = broken
+            .filter(|(at, _)| *at == index)
+            .map(|(_, unlaid)| unlaid);
+        let file = kept
+            .iter()
+            .find(|key| key.key_id == before.key_id)
+            .map_or(&before.file, |key| &key.file);
+        if let Err(fault) = put_back(reach, &before.key_id, file, unlaid).await {
             tracing::error!(
-                storage = %before.storage_id,
+                storage = storage_id,
                 key = %before.key_id,
                 error = %fault,
                 "the storage may hold a key file under a password that was not kept"
             );
-            KeelError::unavailable(ERROR_UNRESTORED).source(fault)
-        })
+            is_restored = false;
+        }
+    }
+    is_restored
 }
 
 async fn current(db: &Db, row: &Model) -> Result<key::Model> {
@@ -173,18 +259,21 @@ pub(super) fn rekeyed() -> FunctionDef {
             }
             let now = call.require::<dyn Clock>()?.now();
             let later = now.max(row.updated_at + Duration::microseconds(1));
-            let before = current(tx, &row).await?;
-            let is_same = before.key_id == params.key.key_id;
-            let mut key: key::ActiveModel = before.into();
-            if is_same {
-                key.file = Set(params.key.file()?);
-            } else {
-                key.retired_at = Set(Some(now));
-                params.key.insert(tx, &row.id, now).await?;
+            let serving = current(tx, &row).await?;
+            for relocked in &params.files {
+                let file = seal::read(&relocked.file)?;
+                if !key::relock(tx, &row.id, &relocked.key_id, file).await? {
+                    return Err(changed_since());
+                }
             }
-            key.update(tx).await?;
             let mut row: ActiveModel = row.into();
-            row.key_id = Set(Some(params.key.key_id.clone()));
+            if let Some(key) = &params.key {
+                key.insert(tx, &params.id, now).await?;
+                let mut retired: key::ActiveModel = serving.into();
+                retired.retired_at = Set(Some(now));
+                retired.update(tx).await?;
+                row.key_id = Set(Some(key.key_id.clone()));
+            }
             row.updated_at = Set(later);
             told(&call, row.update(tx).await?)
         })
@@ -196,6 +285,7 @@ pub(super) fn key() -> FunctionDef {
         .key("id")
         .unowned()
         .download(|call: Call<Pick>| async move {
+            writable(call.principal(), KEY)?;
             let row = found(call.db(), &call.params().id).await?;
             let key = current(call.db(), &row).await?;
             let name = format!("keel-copies-{}.age", key.key_id);

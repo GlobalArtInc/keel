@@ -57,7 +57,7 @@
         "refresh": "Check again"
       },
       "addressing": "Address of the bucket",
-      "addressing.auto": "Find out",
+      "addressing.auto": "Automatic",
       "addressing.path": "Path",
       "addressing.subdomain": "Subdomain",
       "bucket": "Bucket",
@@ -84,7 +84,8 @@
         "used": "Used"
       },
       "confirm": {
-        "delete": "The panel forgets the address and the keys. The files in the bucket stay where they are."
+        "delete": "The panel forgets the address and the keys. The files in the bucket stay where they are.",
+        "keyed": "The panel forgets the key of the copies too: after that only the password opens the encrypted copies. If you forgot it, change the password first."
       },
       "create": {
         "title": "Connect a storage"
@@ -111,6 +112,7 @@
         "clock": "The clocks of this server and of the storage differ too much. Set the time of the server",
         "clock_times": "The clocks differ too much: this server has {here}, the storage has {there}. Set the time of the server",
         "denied": "The key is accepted but has too few rights: it needs {right}. A storage of copies needs the rights to list, write, read and delete",
+        "edges": "Remove the space at the beginning or the end of the password: it is easily lost when the password is written down",
         "endpoint": "This is not an address of a storage. Give a name such as s3.example.com, without a login and without anything after a question mark",
         "exists": "There is already a storage named {name}",
         "folder": "This is not a folder in a bucket: names separated by single slashes, without dots alone",
@@ -192,8 +194,8 @@
       },
       "password": "Password",
       "password.caption.saved": "I keep the new password somewhere else than on this server",
-      "password.note.change": "The earlier copies open with the new password, nothing is sent again.",
-      "password.note.leaked": "New copies go with a new key. The earlier ones stay under the old one: a stranger with access to the bucket can read them until they go by the rules of keeping or you delete them yourself.",
+      "password.note.change": "All earlier copies open with the new password, nothing is sent again.",
+      "password.note.leaked": "New copies go with a new key. You open the earlier ones with the new password too, but a stranger may have kept the old key file: with access to the bucket he can read them until they go by the rules of keeping or you delete them yourself.",
       "password.submit": "Change the password",
       "password.title": "Change the password",
       "placeholder": {

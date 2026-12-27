@@ -24,6 +24,16 @@ pub(super) async fn found(db: &Db, key_id: &str) -> Result<Option<Model>> {
     Ok(Entity::find_by_id(key_id).one(db).await?)
 }
 
+pub(super) async fn relock(db: &Db, storage_id: &str, key_id: &str, file: Vec<u8>) -> Result<bool> {
+    let relocked = Entity::update_many()
+        .col_expr(Column::File, Expr::value(file))
+        .filter(Column::StorageId.eq(storage_id))
+        .filter(Column::KeyId.eq(key_id))
+        .exec(db)
+        .await?;
+    Ok(relocked.rows_affected == 1)
+}
+
 pub(super) async fn all_of(db: &Db, storage_id: &str) -> Result<Vec<Model>> {
     Ok(Entity::find()
         .filter(Column::StorageId.eq(storage_id))

@@ -99,10 +99,16 @@ pub(super) fn register(r: &mut Registrar) {
         .function(delete::delete());
 }
 
-fn continuation(principal: &Principal, function: &str) -> Result<Principal> {
-    if !principal.scope.admits_write() {
-        return Err(KeelError::forbidden(TOKEN_READ_ONLY).param("function", function));
+fn writable(principal: &Principal, function: &str) -> Result<()> {
+    if principal.scope.admits_write() {
+        Ok(())
+    } else {
+        Err(KeelError::forbidden(TOKEN_READ_ONLY).param("function", function))
     }
+}
+
+fn continuation(principal: &Principal, function: &str) -> Result<Principal> {
+    writable(principal, function)?;
     let mut principal = principal.clone();
     principal.scope = Scope::Full;
     Ok(principal)

@@ -5,7 +5,7 @@ use tokio::sync::{Mutex, MutexGuard};
 use super::probe::Reach;
 use super::reason::Reason;
 
-pub(super) const FILES: usize = 2;
+const FILES: usize = 2;
 
 static QUEUE: Mutex<()> = Mutex::const_new(());
 
@@ -18,7 +18,7 @@ pub(super) enum Present {
 pub(super) struct Unlaid {
     step: Step,
     fault: Fault,
-    pub touched: usize,
+    begun: usize,
 }
 
 impl Unlaid {
@@ -38,7 +38,7 @@ pub(super) async fn answers(reach: &Reach, key_id: &str) -> Result<(), Unlaid> {
         Err(fault) => Err(Unlaid {
             step: Step::Read,
             fault,
-            touched: 0,
+            begun: 0,
         }),
     }
 }
@@ -49,12 +49,12 @@ pub(super) async fn lay(
     file: &[u8],
     present: Present,
 ) -> Result<(), Unlaid> {
-    for (touched, name) in names(key_id).iter().enumerate() {
+    for (done, name) in names(key_id).iter().enumerate() {
         if present == Present::Kept {
             let size = reach.head(name).await.map_err(|fault| Unlaid {
                 step: Step::Read,
                 fault,
-                touched,
+                begun: done,
             })?;
             if size == Some(file.len() as u64) {
                 continue;
@@ -62,8 +62,8 @@ pub(super) async fn lay(
         }
         reach.put(name, file).await.map_err(|fault| Unlaid {
             step: Step::Write,
-            touched: touched + usize::from(is_unsure(&fault)),
             fault,
+            begun: done + 1,
         })?;
     }
     Ok(())
@@ -73,17 +73,25 @@ pub(super) async fn put_back(
     reach: &Reach,
     key_id: &str,
     file: &[u8],
-    touched: usize,
+    unlaid: Option<&Unlaid>,
 ) -> Result<(), Fault> {
+    let begun = unlaid.map_or(FILES, |unlaid| unlaid.begun);
     let mut put = Ok(());
-    for name in names(key_id).iter().take(touched) {
-        put = put.and(reach.put(name, file).await);
+    for (index, name) in names(key_id).iter().enumerate().take(begun).rev() {
+        let was_refused =
+            index + 1 == begun && unlaid.is_some_and(|unlaid| is_refusal(&unlaid.fault));
+        match reach.put(name, file).await {
+            Err(fault) if was_refused && is_refusal(&fault) => {
+                tracing::warn!(key = key_id, error = %fault, "a key file was refused both ways");
+            }
+            back => put = put.and(back),
+        }
     }
     put
 }
 
-fn is_unsure(fault: &Fault) -> bool {
-    fault.is_passing() || *fault == Fault::NotStorage
+fn is_refusal(fault: &Fault) -> bool {
+    !fault.is_passing() && *fault != Fault::NotStorage
 }
 
 fn names(key_id: &str) -> [String; FILES] {

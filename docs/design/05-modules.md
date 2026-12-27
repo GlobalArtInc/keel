@@ -1580,14 +1580,15 @@ function attribute ([06-host.md](06-host.md)).
 - The module keeps the storages of copies in the tables `backup_storage` and `backup_storage_key`
   ([04-storage.md](04-storage.md#storages-of-copies)). All functions `backup.storage.*` are for the
   level `admin` with the permission `backup.storage.manage`, and no menu node leads to their screens
-  yet. `backup.storage.list` starts with a fixed row for this server; above the rows it says that all
-  copies are on this server, or names the first storage that is not available.
+  yet. `backup.storage.list` starts with a fixed row for this server; above the rows it says that
+  all copies are on this server, or names the first storage that is not available.
   `backup.storage.create` and `backup.storage.update` are the forms, `backup.storage.get` reads one
-  for the form and never gives the secret key, `backup.storage.password` changes the password on the
-  copies, `backup.storage.key` hands over the file of the current key,
-  `backup.storage.options` offers the storages to other forms, and `backup.storage.delete` with `backup.storage.preview` disconnects them. A storage that
-  has copies or rules is refused with their numbers; the question is asked in one place, `Held`,
-  and is always answered with zero until there are such tables.
+  for the form and never gives the secret key, `backup.storage.password` puts all keys of a storage
+  under a new password, `backup.storage.key` hands over the file of the current key,
+  `backup.storage.options` offers the storages to other forms, and `backup.storage.delete` with
+  `backup.storage.preview` disconnects them. A storage that has copies or rules is refused with
+  their numbers; the question is asked in one place, `Held`, and is always answered with zero until
+  there are such tables.
 - A check of a storage may take 75 seconds, far more than a `before` hook has, and no transaction
   may wait for it. So the three forms and the screen `backup.storage.check` are functions of the mode
   `read` that ask the storage first and then write through internal functions:
