@@ -3,7 +3,7 @@ use std::os::unix::net::UnixStream;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use keel_containers_engine::{Engine, Error as EngineError, TerminalSize};
+use keel_containers_engine::{Engine, Error as EngineError, TerminalSize, Timeouts};
 use keel_containers_rules::gate::{self, Operation};
 use keel_containers_rules::kind::Kind;
 use keel_containers_rules::names::{ContainerId, Shell};
@@ -12,15 +12,17 @@ use serde::{Deserialize, Serialize};
 use crate::look::Look;
 use crate::process::Process;
 use crate::refused::Refused;
-use crate::server::{AT_ONCE, CHANGING, READING, Server};
+use crate::server::{AT_ONCE, READING, Server};
 
+const STARTING: Timeouts = Timeouts::new(Duration::from_secs(5), Duration::from_secs(10));
 const PATIENCE: Duration = Duration::from_secs(5);
-const LOOKS: u32 = 50;
 const PAUSE: Duration = Duration::from_millis(100);
 const MOST_CELLS: u16 = 500;
 const LEAVE: &[u8] = b"exit\n";
 const KILLED: i64 = 137;
 const SETTLED: Duration = Duration::from_secs(2);
+const LATE: &str = "containers.failed.shell_late";
+const NO_SHELL: &str = "containers.failed.no_shell";
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -150,11 +152,13 @@ impl Server {
             .add(&held.guard, &container.seen.uses)?;
         let id = container.seen.id.clone();
         let started = container.inspect.typed.state.started_at.clone();
-        let sessions = look.client.exec(CHANGING);
+        let sessions = look.client.exec(STARTING);
         let exec = sessions.create(&id, request.shell.path(), size)?;
         let mut terminal = sessions.start(&exec, size)?;
-        let shell = self.shell(look, &exec, &id).inspect_err(|_| {
-            if let Err(error) = terminal.write_all(LEAVE) {
+        let shell = self.shell(look, &exec, &id).inspect_err(|refused| {
+            if refused.key() != NO_SHELL
+                && let Err(error) = terminal.write_all(LEAVE)
+            {
                 tracing::warn!(container = id, %error, "a shell is left in a container");
             }
         })?;
@@ -199,22 +203,23 @@ impl Server {
     }
 
     fn shell(&self, look: &Look, exec: &str, container: &str) -> Result<Process, Refused> {
-        for _ in 0..LOOKS {
-            let state = look.client.exec(READING).inspect(exec)?;
+        let started = Instant::now();
+        while started.elapsed() < PATIENCE {
+            let state = look.client.exec(AT_ONCE).inspect(exec)?;
             if state.container != container {
-                return Err(Refused::new("containers.failed.no_shell"));
+                break;
             }
             if let Some(code) = state.exit_code.filter(|_| !state.running) {
-                return Err(Refused::new("containers.failed.no_shell").with("code", code));
+                return Err(Refused::new(NO_SHELL).with("code", code));
             }
             if let Some(pid) = state.pid {
                 let (base, owner) = (&self.paths.base, self.paths.owner);
                 return Process::inside(base, owner, container, pid)?
-                    .ok_or_else(|| Refused::new("containers.failed.no_shell"));
+                    .ok_or_else(|| Refused::new(LATE));
             }
             thread::sleep(PAUSE);
         }
-        Err(Refused::new("containers.failed.no_shell"))
+        Err(Refused::new(LATE))
     }
 }
 

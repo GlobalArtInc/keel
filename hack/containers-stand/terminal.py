@@ -1,4 +1,6 @@
 import json
+import os
+import pwd
 import select
 import socket
 import struct
@@ -8,6 +10,7 @@ import time
 
 PATIENCE = 30
 AGAIN = 2
+PANEL = "keel"
 COLUMNS = 80
 ROWS = 24
 ENDS = {2: "stopped", 3: "lost", 4: "misused"}
@@ -111,7 +114,9 @@ class Terminal:
 def opened(path, container, shell):
     agent = socket.socket(socket.AF_UNIX)
     agent.settimeout(PATIENCE)
+    os.seteuid(pwd.getpwnam(PANEL).pw_uid)
     agent.connect(path)
+    os.seteuid(0)
     request = {
         "id": 1,
         "op": "containers.terminal",
