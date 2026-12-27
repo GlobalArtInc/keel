@@ -5020,6 +5020,7 @@
         "source": {
           "partial": "Keel may not read every source: Flux or Argo CD may still manage this workload"
         },
+        "stale": "{reason}. The list shows what was read before",
         "status": {
           "failed": "Failed",
           "progress": "In progress",
