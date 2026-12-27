@@ -38,10 +38,7 @@ pub(crate) async fn panel(site: &Site, at: Option<DateTime<Utc>>) -> Harness {
 pub(crate) async fn panel_of(site: &Site, base: Builder, at: Option<DateTime<Utc>>) -> Harness {
     let builder = mail(site, base).section(
         "hosting_backup",
-        json!({
-            "archives_dir": site.path("backups").display().to_string(),
-            "transfer_dir": site.path("transfer").display().to_string(),
-        }),
+        json!({ "archives_dir": site.path("backups").display().to_string() }),
     );
     match at {
         Some(at) => builder.clock(at),

@@ -1,10 +1,11 @@
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use keel::prelude::*;
 use keel_host::api::{HostExecutor, Origin};
 
 use super::agent::Home;
-use crate::api::{HostingHomes, Prepared, StarterPage};
+use crate::api::{HostingHomes, HostingTransfer, Prepared, StarterPage};
 use crate::config::HostingConfig;
 
 const DETACHED: &str = "hosting.file.error.detached";
@@ -30,6 +31,18 @@ impl Homes {
         }
         Ok(())
     }
+
+    fn attached(&self) -> Result<&Attached> {
+        self.attached
+            .get()
+            .ok_or_else(|| KeelError::internal(DETACHED))
+    }
+}
+
+impl HostingTransfer for Homes {
+    fn path(&self, name: &str) -> Result<PathBuf> {
+        Ok(self.attached()?.config.transfer_path(name))
+    }
 }
 
 #[async_trait]
@@ -41,10 +54,7 @@ impl HostingHomes for Homes {
         path: &str,
         page: &StarterPage,
     ) -> Result<Prepared> {
-        let Attached { host, config } = self
-            .attached
-            .get()
-            .ok_or_else(|| KeelError::internal(DETACHED))?;
+        let Attached { host, config } = self.attached()?;
         Home::new(Arc::clone(host), origin, user)
             .prepare(config, path, page)
             .await

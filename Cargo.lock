@@ -2694,6 +2694,7 @@ dependencies = [
  "keel-host",
  "keel-hosting-db",
  "keel-hosting-mail",
+ "keel-hosting-users",
  "keel-hosting-web",
  "keel-system",
  "nix",

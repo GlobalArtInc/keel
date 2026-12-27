@@ -30,6 +30,8 @@ const MISSING: &str = "hosting.backup.error.id";
 const NOT_READY: &str = "hosting.backup.error.not_ready";
 pub(crate) const APPLY: &str = "hosting.backup.apply";
 
+type RunOf = fn(&str) -> Option<Id>;
+
 const SETTLE_PAUSE: Duration = Duration::from_secs(1);
 const STAYS: &str = "the archive stays on this server and did not go to the storage";
 const SITE_GET: &str = "hosting.site.get";
@@ -39,7 +41,7 @@ const POSTGRES_IMPORT: &str = "host.postgres.import";
 const DUMPS_ROOT: &str = "dumps";
 const ARCHIVES_ROOT: &str = "backups";
 const TRANSFER_ROOT: &str = "transfer";
-pub(crate) const LEFT_BEHIND: [(&str, fn(&str) -> Option<Id>); 2] = [
+pub(crate) const LEFT_BEHIND: [(&str, RunOf); 2] = [
     (DUMPS_ROOT, names::run_of_dump),
     (TRANSFER_ROOT, names::run_of_archive),
 ];
@@ -319,7 +321,7 @@ pub(crate) async fn interrupt(db: &Db, now: DateTime<Utc>, taking: &Taking) -> R
 pub(crate) async fn sweep(
     host: &Host<'_>,
     root: &str,
-    run_of: fn(&str) -> Option<Id>,
+    run_of: RunOf,
     started: &Id,
 ) -> Result<usize> {
     let mut removed = 0;
@@ -432,17 +434,22 @@ pub(crate) async fn restore<P>(call: &Call<P>, id: &Id) -> Result<Restored> {
         return put_back(call, &row, &site, aim, None).await;
     };
     let landed = coming.fetched(call, &row).await?;
-    let aim = match aimed(call, &row, &site).await {
-        Ok(aim) => Aim {
-            request: landed.instead_of(aim.request),
-            ..aim
-        },
+    match aimed_again(call, id, &site, &landed).await {
+        Ok(aim) => put_back(call, &row, &site, aim, Some(landed)).await,
         Err(refused) => {
             landed.clear().await;
-            return Err(refused);
+            Err(refused)
         }
-    };
-    put_back(call, &row, &site, aim, Some(landed)).await
+    }
+}
+
+async fn aimed_again<P>(call: &Call<P>, id: &Id, site: &Id, landed: &Landed) -> Result<Aim> {
+    let row = finished(call.db(), id).await?;
+    let aim = aimed(call, &row, site).await?;
+    Ok(Aim {
+        request: landed.instead_of(aim.request),
+        ..aim
+    })
 }
 
 async fn put_back<P>(
