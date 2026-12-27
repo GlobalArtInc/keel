@@ -110,6 +110,6 @@ export const DeletePublished: Story = {
   ...shown(HEALTHY, [], [PUBLISHED_ROW], REMOVE_PUBLISHED),
   play: async ({ canvasElement }) => {
     (await found(canvasElement, '[data-action="remove"]')).click();
-    await found(canvasElement.ownerDocument.body, '[role="dialog"]');
+    await found(canvasElement.ownerDocument.body, '[role="alertdialog"]');
   },
 };
