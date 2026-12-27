@@ -1,0 +1,67 @@
+#!/bin/sh
+set -e
+. /usr/share/debconf/confmodule
+. /usr/lib/keel-setup/answers.sh
+
+refuse() {
+  trap - EXIT
+  logger -t keel-disks "the answers about the disk are not used: $1"
+  forget "$HELD"
+  rm -f "$HELD"
+  db_subst keel-disks/not-used REASON "$1"
+  db_fset keel-disks/not-used seen false
+  db_input critical keel-disks/not-used || true
+  db_go || true
+  exit 0
+}
+
+undo() {
+  forget "$HELD"
+  rm -f "$HELD"
+}
+
+db_x_loadtemplatefile /usr/share/keel-setup/keel-disks.templates keel-disks
+
+if [ ! -s "$HELD" ]; then
+  exit 0
+fi
+trap undo EXIT
+update-dev --settle || logger -t keel-disks "waiting for the disks returned an error"
+
+disks=$(writable_disks)
+if [ -z "$disks" ]; then
+  refuse "No disk was found"
+fi
+reasons=""
+for disk in $disks; do
+  if reason=$(not_blank "$disk"); then
+    reasons="${reasons:+$reasons, }$reason"
+  fi
+done
+if [ -n "$reasons" ]; then
+  refuse "On this server $reasons"
+fi
+
+named=$(values_of partman-auto/disk "$HELD")
+if [ -z "$(printf '%s\n' "$named" | tr -d ' ')" ]; then
+  refuse "The answers do not name a disk in partman-auto/disk"
+fi
+for device in $named $(values_of grub-installer/bootdev "$HELD"); do
+  node=$(readlink -f "$device") || node=$device
+  known=0
+  for disk in $disks; do
+    if [ "$node" = "$(node_of "$disk")" ]; then
+      known=1
+    fi
+  done
+  if [ "$known" -eq 0 ]; then
+    refuse "The answers name $device, which is not one of the empty disks: $(printf '%s\n' "$disks" | tr '\n' ' ')"
+  fi
+done
+
+if ! debconf-set-selections "$HELD"; then
+  refuse "The answers about the disk have a line the installer does not understand"
+fi
+trap - EXIT
+rm -f "$HELD"
+logger -t keel-disks "every disk is empty; the answers about the disk are loaded"

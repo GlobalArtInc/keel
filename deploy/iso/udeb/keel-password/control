@@ -1,0 +1,8 @@
+Package: keel-password
+Version: @VERSION@
+Architecture: all
+Section: debian-installer
+Priority: standard
+Installer-Menu-Item: 2390
+Maintainer: The Keel project
+Description: Set the password of root

@@ -1,0 +1,123 @@
+name: Installation ISO
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - 'deploy/iso/**'
+      - 'hack/iso/**'
+      - 'hack/check-iso.sh'
+      - '.github/workflows/iso.yml'
+  pull_request:
+    paths:
+      - 'deploy/iso/**'
+      - 'hack/iso/**'
+      - 'hack/check-iso.sh'
+      - '.github/workflows/iso.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iso-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build the ISO
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check the scripts and the questions
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck xorriso cpio gnupg gpgv
+          hack/check-iso.sh
+
+      - name: Cache the netinst image of Debian
+        uses: actions/cache@v4
+        with:
+          path: .iso-cache
+          key: debian-netinst-${{ hashFiles('deploy/iso/base.env') }}
+
+      - name: Verify Debian and make the ISO
+        run: deploy/iso/build.sh out/keel-installer-amd64.iso --cache .iso-cache
+
+      - name: Upload the ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: keel-installer-iso
+          path: out/keel-installer-amd64.iso*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  try:
+    name: ${{ matrix.name }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: install-uefi-beta
+            arguments: install --firmware uefi --version beta --products panel,dns,containers,kube
+          - name: install-bios-beta
+            arguments: install --firmware bios --version beta --products panel --memory 2048 --medium usb --again
+          - name: disk-with-data
+            arguments: kept --firmware bios --disk with-data.raw
+          - name: install-stable
+            arguments: install --firmware bios --version stable --products dns,containers --refused --ssh-password
+          - name: screens-uefi
+            arguments: screens --firmware uefi
+          - name: screens-bios
+            arguments: screens --firmware bios
+          - name: serial
+            arguments: serial --firmware bios
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install QEMU and open /dev/kvm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-utils ovmf xorriso openssh-client sshpass dosfstools mtools lvm2
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -e /dev/kvm
+
+      - name: Download the ISO
+        uses: actions/download-artifact@v4
+        with:
+          name: keel-installer-iso
+          path: iso
+
+      - name: Run the machine
+        run: |
+          (cd iso && sha256sum -c keel-installer-amd64.iso.sha256)
+          case '${{ matrix.name }}' in
+            disk-with-data)
+              sudo hack/iso/lvm-disk.sh with-data.raw
+              sudo chown "$USER" with-data.raw
+              ;;
+          esac
+          python3 hack/iso/vm.py ${{ matrix.arguments }} --iso iso/keel-installer-amd64.iso --out out
+
+      - name: Upload the screenshots and the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out
+          if-no-files-found: warn
+          retention-days: 14

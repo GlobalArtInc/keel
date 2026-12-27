@@ -1,0 +1,12 @@
+Template: debian-installer/keel-disks/title
+Type: text
+Description: Check that the answers write to empty disks only
+
+Template: keel-disks/not-used
+Type: error
+Description: The answers about the disk were not used
+ ${REASON}.
+ .
+ An answer file writes only when every disk of the server is empty. Nothing was
+ written. The installer now asks how to partition the disk, and it writes only
+ after you confirm that.

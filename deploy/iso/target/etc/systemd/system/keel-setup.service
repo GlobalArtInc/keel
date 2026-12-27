@@ -1,0 +1,17 @@
+[Unit]
+Description=Install Keel on the first start
+Documentation=https://github.com/GlobalArtInc/keel
+Wants=network-online.target
+After=network-online.target time-sync.target
+Before=apt-daily.service apt-daily-upgrade.service
+ConditionPathExists=!/var/lib/keel-setup/done
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/keel-setup run
+TimeoutStartSec=infinity
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

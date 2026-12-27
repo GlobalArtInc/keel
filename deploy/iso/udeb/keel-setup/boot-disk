@@ -1,0 +1,27 @@
+#!/bin/sh
+set -e
+. /usr/share/debconf/confmodule
+. /usr/lib/keel-setup/answers.sh
+
+log() {
+  logger -t keel-setup "$@"
+}
+
+if [ -d /sys/firmware/efi ]; then
+  exit 0
+fi
+db_fget grub-installer/bootdev seen
+if [ "$RET" = true ]; then
+  log "the place of the boot loader is chosen already"
+  exit 0
+fi
+disks=$(writable_disks)
+root=$(awk '$2 == "/target" { print $1 }' /proc/mounts | tail -n 1)
+if [ "$(printf '%s\n' "$disks" | wc -l)" -ne 1 ] || [ "$(disk_of "$root")" != "$disks" ]; then
+  log "there is more than one disk, or the root file system is not on it directly; the installer asks where the boot loader goes"
+  exit 0
+fi
+disk=$(node_of "$disks")
+db_set grub-installer/bootdev "$disk"
+db_fset grub-installer/bootdev seen true
+log "the boot loader goes to $disk, the only disk"

@@ -1,0 +1,82 @@
+#!/bin/sh
+set -e
+. /usr/share/debconf/confmodule
+
+ASKED=/var/lib/keel-password-asked
+
+complain() {
+  db_fset "$1" seen false
+  db_input critical "$1" || true
+  db_go || true
+}
+
+answered() {
+  if [ -e "$ASKED" ]; then
+    return 1
+  fi
+  if db_get passwd/root-password-crypted; then
+    case $RET in
+      '$'?*'$'?*) return 0 ;;
+    esac
+  fi
+  db_fget passwd/root-password seen || return 1
+  if [ "$RET" != true ]; then
+    return 1
+  fi
+  db_get passwd/root-password || return 1
+  first=$RET
+  db_get passwd/root-password-again || return 1
+  [ -n "$first" ] && [ "$first" = "$RET" ]
+}
+
+db_x_loadtemplatefile /usr/share/keel-setup/keel-password.templates keel-password
+db_settitle debian-installer/keel-password/title
+db_capb backup
+
+db_set passwd/root-login true
+db_fset passwd/root-login seen true
+db_set passwd/make-user false
+db_fset passwd/make-user seen true
+
+if answered; then
+  exit 0
+fi
+touch "$ASKED"
+
+while :; do
+  db_set keel-password/password ""
+  db_set keel-password/again ""
+  db_fset keel-password/password seen false
+  db_fset keel-password/again seen false
+  db_input critical keel-password/password || true
+  db_input critical keel-password/again || true
+  if ! db_go; then
+    exit 10
+  fi
+  db_get keel-password/password
+  first=$RET
+  db_get keel-password/again
+  if [ -z "$first" ]; then
+    complain keel-password/empty
+    continue
+  fi
+  if [ "$first" != "$RET" ]; then
+    complain keel-password/mismatch
+    continue
+  fi
+  db_set passwd/root-password "$first"
+  db_get passwd/root-password
+  if [ "$first" != "$RET" ]; then
+    db_set passwd/root-password ""
+    complain keel-password/unusable
+    continue
+  fi
+  break
+done
+
+db_set passwd/root-password-again "$first"
+db_fset passwd/root-password seen true
+db_fset passwd/root-password-again seen true
+db_set passwd/root-password-crypted "" || logger -t keel-password "there is no earlier hash to clear"
+db_set keel-password/password ""
+db_set keel-password/again ""
