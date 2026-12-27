@@ -85,8 +85,8 @@ jobs:
         working-directory: frontend
         run: pnpm build
 
-      - name: The installer is the one the newest release published
-        run: git fetch --depth 1 origin main && git diff --exit-code FETCH_HEAD -- deploy/install.sh
+      - name: The installer is the one the channel serves
+        run: curl -fsSL https://dl.globalart.hu/keel/install.sh | cmp - deploy/install.sh
 
       - name: Build
         run: cargo build --release --target x86_64-unknown-linux-musl -p keel-bin --no-default-features --features dns,panel

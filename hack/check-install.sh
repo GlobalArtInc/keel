@@ -229,11 +229,11 @@ check "update-vm.sh --help prints the usage and exits 0" prints_usage hack/updat
 check "backup-vm.sh --help prints the usage and exits 0" prints_usage hack/backup-vm.sh
 check "install-vm.sh --help prints the usage and exits 0" prints_usage hack/install-vm.sh
 check "dns-vm.sh --help prints the usage and exits 0" prints_usage hack/dns-vm.sh
-check "dns-vm.sh installs through install.sh with dns from a local archive" grep -qF 'bash deploy/install.sh --product dns --binary "$archive" --yes' hack/dns-vm.sh
+check "dns-vm.sh installs through install.sh with dns from a local archive" grep -qF 'bash deploy/install.sh --product dns --listen 127.0.0.1:1500 --binary "$archive" --yes' hack/dns-vm.sh
 check "dns-vm.sh asks named for the zones with dig" grep -qF 'check "named answers $CLI_ZONE authoritatively" served "$CLI_ZONE"' hack/dns-vm.sh
 check "dns-vm.sh proves the rollback of a broken template without downtime" grep -qF 'check "named answered every poll during the broken apply"' hack/dns-vm.sh
 check "panel-vm.sh --help prints the usage and exits 0" prints_usage hack/panel-vm.sh
-check "panel-vm.sh installs through install.sh with panel from a local archive" grep -qF 'bash deploy/install.sh --product panel --binary "$archive" --yes' hack/panel-vm.sh
+check "panel-vm.sh installs through install.sh with panel from a local archive" grep -qF 'bash deploy/install.sh --product panel --listen 127.0.0.1:1500 --binary "$archive" --yes' hack/panel-vm.sh
 check "panel-vm.sh proves the lock of a suspended account" grep -qF 'check "the operating-system account is locked and expired while its account is suspended"' hack/panel-vm.sh
 check "panel-vm.sh proves the removal with the account" grep -qF 'check "$USER_NAME and its home are gone"' hack/panel-vm.sh
 check "panel-vm.sh proves nginx serving an issued certificate" grep -qF 'check "nginx serves the issued certificate"' hack/panel-vm.sh

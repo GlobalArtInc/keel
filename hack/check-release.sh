@@ -67,6 +67,7 @@ check "bash -n hack/check-release.sh" bash -n hack/check-release.sh
 check "hack/release.py is executable" test -x hack/release.py
 check "hack/release.py parses" python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' hack/release.py
 check "hack/release.py --help prints the usage" bash -c 'python3 hack/release.py --help | grep -q "^usage: hack/release.py"'
+check "hack/release.py repeats a transfer that a network error cut and no refused one" python3 hack/check-release-retry.py
 if command -v shellcheck >/dev/null 2>&1; then
   check "shellcheck" shellcheck -s bash -S warning hack/check-release.sh
 else

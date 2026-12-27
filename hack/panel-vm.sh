@@ -247,7 +247,7 @@ install_keel() {
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${PROOF_TOOLS[@]}"
   local log
   log=$(mktemp)
-  if ! bash deploy/install.sh --product panel --binary "$archive" --yes 2>&1 | tee "$log"; then
+  if ! bash deploy/install.sh --product panel --listen 127.0.0.1:1500 --binary "$archive" --yes 2>&1 | tee "$log"; then
     fail "deploy/install.sh failed; its output is in $log"
   fi
   check "$UNIT is active" systemctl is-active --quiet "$UNIT"

@@ -95,7 +95,7 @@ install_keel() {
   [ -f deploy/install.sh ] || fail "deploy/install.sh is missing; run from a checkout of the repository"
   local log
   log=$(mktemp)
-  if ! bash deploy/install.sh --product dns --binary "$archive" --yes 2>&1 | tee "$log"; then
+  if ! bash deploy/install.sh --product dns --listen 127.0.0.1:1500 --binary "$archive" --yes 2>&1 | tee "$log"; then
     fail "deploy/install.sh failed; its output is in $log"
   fi
   check "$UNIT is active" systemctl is-active --quiet "$UNIT"
