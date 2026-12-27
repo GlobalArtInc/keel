@@ -73,8 +73,8 @@ fn knows(agent: &Agent, digit: char, ports: &[Place], previous: Option<&[Place]>
             "ports": described(ports),
         })
     };
-    api["spec"] = spec(ports);
     api["previous"] = previous.map(spec).into();
+    api["spec"] = spec(ports);
     api["mounts"] = json!([]);
     agent.answers(OP_GET, Answer::Gives(api));
 }
