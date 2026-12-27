@@ -25,6 +25,7 @@ const RESTORE: &str = "hosting.backup.restore";
 const DOWNLOAD: &str = "hosting.backup.download";
 const UNFETCHED: &str = "hosting.backup.error.unfetched";
 const INDEX: &str = "<?php echo 'shop';";
+const DETAILS: [&str; 4] = ["127.0.0.1", "Cellar", "copies", "backup.storage"];
 const RESTORES: &str =
     "SELECT count(*)::text FROM task_job WHERE function = 'hosting.backup.apply'";
 
@@ -64,7 +65,7 @@ impl Storage {
             Some(object) => ("200 OK", object),
             None => (
                 "404 Not Found",
-                b"<Error><Code>NoSuchKey</Code></Error>".to_vec(),
+                b"<Error><Code>NoSuchBucket</Code></Error>".to_vec(),
             ),
         };
         let head = format!(
@@ -134,6 +135,12 @@ async fn ended(harness: &Harness, reply: &Reply) -> String {
     seen
 }
 
+async fn detail(harness: &Harness, who: Who, reply: &Reply) -> String {
+    let task = json!({ "id": task_of(reply) });
+    let task = harness.call(who, "task.get", task).await;
+    data(&task).to_string()
+}
+
 async fn landing(site: &Site) -> String {
     eventually("the copy begins to arrive", async || {
         leftovers(site, "transfer").len() == 1
@@ -171,6 +178,7 @@ async fn a_backup_that_is_only_in_the_storage_is_downloaded_and_put_back_from_th
     let body = reply.download.expect("a body").collect().await;
     assert!(body.expect("the whole archive") == packed);
 
+    execute(&harness, "UPDATE hosting_backup SET local = true").await;
     fs::write(root.join("index.php"), "defaced").expect("a changed index");
     storage.hold(true);
     let reply = harness.call(Who::A1, RESTORE, pick).await;
@@ -184,9 +192,7 @@ async fn a_backup_that_is_only_in_the_storage_is_downloaded_and_put_back_from_th
     let index = fs::read_to_string(root.join("index.php")).expect("the index");
     assert_eq!(index, INDEX);
     assert!(leftovers(&site, "transfer").is_empty());
-    let task = json!({ "id": task_of(&reply) });
-    let task = harness.call(Who::A1, "task.get", task).await;
-    let journal = data(&task)["logTail"].to_string();
+    let journal = detail(&harness, Who::A1, &reply).await;
     for line in ["is taken from the storage", "has arrived from the storage"] {
         assert!(journal.contains(line), "{journal}");
     }
@@ -207,18 +213,46 @@ async fn a_copy_that_does_not_come_back_or_is_not_vouched_for_changes_nothing_an
         assert!(leftovers(&site, "transfer").is_empty(), "{end}");
         let index = fs::read_to_string(root.join("index.php")).expect("the index");
         assert_eq!(index, "defaced", "{end}");
-        end
+        (end, detail(&harness, who, &reply).await)
     };
 
     let packed = storage.put(None);
-    assert_eq!(restored(Who::A1).await, format!("failed {UNFETCHED}"));
-    assert_eq!(restored(Who::Admin).await, "failed backup.copy.error.gone");
-    let (_, key) = refused(&harness, Who::A1, DOWNLOAD, pick.clone()).await;
-    assert_eq!(key, UNFETCHED);
+    let (end, task) = restored(Who::A1).await;
+    assert_eq!(end, format!("failed {UNFETCHED}"));
+    let download = harness.call(Who::A1, DOWNLOAD, pick.clone()).await;
+    let error = download.error().expect("a storage without the copy");
+    assert_eq!(error.key, UNFETCHED);
+    for told in [task, format!("{error:?}")] {
+        for detail in DETAILS {
+            assert!(!told.contains(detail), "{detail}: {told}");
+        }
+    }
+    let (end, task) = restored(Who::Admin).await;
+    assert_eq!(end, "failed backup.storage.error.no_bucket");
+    assert!(task.contains("copies"), "{task}");
 
     storage.put(packed);
+    let huge = "UPDATE backup_copy SET size = bytes + 1125899906842624";
+    execute(&harness, huge).await;
+    let (end, _) = restored(Who::A1).await;
+    assert_eq!(end, "failed backup.copy.error.space");
+    execute(&harness, "UPDATE backup_copy SET size = bytes").await;
     execute(&harness, "UPDATE hosting_backup SET tag = digest").await;
-    assert_eq!(restored(Who::A1).await, "failed host.error.policy");
+    let (end, _) = restored(Who::A1).await;
+    assert_eq!(end, "failed host.error.policy");
+
+    storage.hold(true);
+    let reply = harness.call(Who::A1, RESTORE, pick.clone()).await;
+    landing(&site).await;
+    let everywhere = json!({ "ids": [id], "everywhere": true });
+    let deleted = harness.call(Who::A1, "hosting.backup.delete", everywhere);
+    assert_eq!(data(&deleted.await)["deleted"], 1);
+    storage.hold(false);
+    let end = ended(&harness, &reply).await;
+    assert_eq!(end, "failed hosting.backup.error.id");
+    assert!(leftovers(&site, "transfer").is_empty());
+    let index = fs::read_to_string(root.join("index.php")).expect("the index");
+    assert_eq!(index, "defaced");
     harness.finish().await;
 }
 
@@ -238,13 +272,18 @@ async fn a_backup_without_a_tag_and_one_that_is_nowhere_are_refused_before_a_tas
     execute(&harness, "UPDATE hosting_backup SET tag = NULL").await;
     let untagged = "hosting.backup.error.untagged";
     refusals(&[PREVIEW, RESTORE], untagged).await;
+    assert_eq!(storage.asked(), 0);
+    let reply = harness.call(Who::A1, DOWNLOAD, json!({ "id": id })).await;
+    let body = reply.download.expect("a body").collect().await;
+    assert!(body.ok() == storage.object());
+    let asked = storage.asked();
 
     let ids = json!({ "ids": [STORAGE] });
     let gone = harness.call(Who::Admin, "backup.storage.delete", ids).await;
     assert_eq!(data(&gone)["deleted"], 1);
     let nowhere = "hosting.backup.error.not_here";
     refusals(&[PREVIEW, RESTORE, DOWNLOAD], nowhere).await;
-    assert_eq!(storage.asked(), 0);
+    assert_eq!(storage.asked(), asked);
     assert_eq!(rows(&harness, RESTORES).await, ["0"]);
     harness.finish().await;
 }

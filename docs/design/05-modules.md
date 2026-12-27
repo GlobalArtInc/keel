@@ -2089,6 +2089,10 @@ that is not `active`, which is its retry. On a site whose root is prepared a cer
 suspension, a change of PHP or of the overrides never touches the files of the customer. A new root
 is at most 16 directories deep; a site that already has a deeper one keeps it.
 
+`HostingTransfer::path(name)` of `hosting-users` names a file in `hosting.transfer_dir`, the directory
+that is the root `transfer` of the agent. `hosting-backup` puts a copy that comes back from a storage
+there, so the directory is set in one place.
+
 A root that could not be prepared does not keep the pool and the server block from being written, so
 a certificate, its renewal and a suspension work on such a site. After them the row goes into `error`
 with `hosting.site.error.root`, when a file or a link that leads out of the home is in the way, or

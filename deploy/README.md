@@ -536,8 +536,8 @@ dump. A schedule per site is five cron fields in UTC checked at the top of every
 site, seven or the count of its schedule. Deleting a site or its account removes its archives. The
 archive root is `hosting_backup.archives_dir` of `config.yaml`; `hack/panel-vm.sh backup` proves a
 backup, a restore and the retention on a machine. Copies go to a storage when the rule of the backups
-names one. A copy that comes back lands in `hosting_backup.transfer_dir`, which has to name the same
-directory as `hosting.transfer_dir` and the root `transfer` of the agent.
+names one. A copy that comes back lands in `hosting.transfer_dir`, the directory of the file manager,
+which has to be the root `transfer` of the agent.
 
 Every site has at most one certificate, requested from an ACME directory over HTTP-01 or uploaded
 as a PEM chain and key. The directory is the setting `hosting.certificate.directory`, Let's

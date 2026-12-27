@@ -7,6 +7,7 @@ use keel::prelude::*;
 use keel::sdk::TaskHandle;
 use keel::sdk::tokio::runtime::Handle;
 use keel::sdk::tokio::{self, task};
+use keel_hosting_users::api::HostingTransfer;
 use keel_system::backup::api::{Copies, CopyState, Opened};
 
 use crate::away::SOURCE;
@@ -18,6 +19,7 @@ use crate::{backup, names};
 const NOT_HERE: &str = "hosting.backup.error.not_here";
 const UNTAGGED: &str = "hosting.backup.error.untagged";
 const UNFETCHED: &str = "hosting.backup.error.unfetched";
+const NO_SPACE: &str = "backup.copy.error.space";
 
 pub(crate) enum Found {
     Here(PathBuf),
@@ -66,7 +68,7 @@ pub(crate) struct Coming {
 impl Coming {
     pub(crate) async fn fetched<P>(self, call: &Call<P>, row: &backup::Model) -> Result<Landed> {
         let file = names::archive_of(&Id::generate().to_string());
-        let path = call.config::<BackupConfig>()?.transfer_path(&file);
+        let path = call.require::<dyn HostingTransfer>()?.path(&file)?;
         let copies = call.require::<dyn Copies>()?;
         note(
             call,
@@ -158,11 +160,11 @@ pub(crate) async fn opened<P>(call: &Call<P>, row: &backup::Model, copy: Id) -> 
 
 async fn unfetched<P>(call: &Call<P>, row: &backup::Model, error: KeelError) -> KeelError {
     let told = told(call, row, error);
-    let line = if sees_the_storage(call) {
-        format!("the copy did not come back from the storage: {told}")
-    } else {
+    let line = if told.key() == UNFETCHED {
         "the copy did not come back from the storage, and nothing of the site has changed"
             .to_owned()
+    } else {
+        format!("the copy did not come back from the storage: {told}")
     };
     if let Err(error) = note(call, &line).await {
         tracing::warn!(error = %error, "a line of the journal of a restore could not be written");
@@ -174,31 +176,26 @@ fn told<P>(call: &Call<P>, row: &backup::Model, error: KeelError) -> KeelError {
     tracing::error!(
         backup = %row.id,
         error = %error,
-        "a site backup could not be read from its storage"
+        "a site backup could not be brought back from its storage"
     );
-    if sees_the_storage(call) {
+    if error.key() == NO_SPACE || call.principal().level >= Level::Admin {
         error
     } else {
         KeelError::unavailable(UNFETCHED).param("id", row.id.as_str())
     }
 }
 
-fn sees_the_storage<P>(call: &Call<P>) -> bool {
-    call.principal().level >= Level::Admin
-}
-
 async fn is_there(path: &Path) -> bool {
     match tokio::fs::symlink_metadata(path).await {
         Ok(_) => true,
+        Err(error) if error.kind() == ErrorKind::NotFound => false,
         Err(error) => {
-            if error.kind() != ErrorKind::NotFound {
-                tracing::warn!(
-                    path = %path.display(),
-                    error = %error,
-                    "the archive of a site backup could not be looked at and counts as missing"
-                );
-            }
-            false
+            tracing::warn!(
+                path = %path.display(),
+                error = %error,
+                "the archive of a site backup could not be looked at and counts as being there"
+            );
+            true
         }
     }
 }
@@ -210,5 +207,20 @@ fn remove(path: &Path) {
             error = %error,
             "a copy that came back from a storage could not be removed; the next start tries again"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(crate = "keel::sdk::tokio")]
+    async fn only_an_archive_that_was_not_found_counts_as_missing() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let archive = dir.path().join("archive");
+        fs::write(&archive, "whole").expect("an archive");
+        assert!(is_there(&archive).await);
+        assert!(!is_there(&dir.path().join("another")).await);
+        assert!(is_there(&archive.join("below")).await);
     }
 }

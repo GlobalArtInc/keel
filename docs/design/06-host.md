@@ -1299,30 +1299,37 @@ extra. The row lives as long as one of the two places has the copy, `local` says
 does.
 
 **Back from the storage.** A restore and a download look for the archive on this server first. When it is
-not there, they take the copy of this backup in the state `stored`, also when the row still says
-`local`, because the file can be gone before the row changes. When there is no such copy either, or its
-storage was disconnected, `hosting.backup.preview`, `.restore` and `.download` refuse at once with
-`hosting.backup.error.not_here`, and no task is made. `Copies` does not look at rights, so it is asked
-only after the kernel has checked who owns the backup. The preview says where the copy is taken from,
-and its size when that is the storage.
+not there, they take the copy of this backup in the state `stored`, also when the row still says `local`,
+because the file can be gone before the row changes. Only a file that was not found is missing; one that
+cannot be looked at for another reason counts as there, and the agent or the download says what is wrong
+with it. When there is no such copy either, or its storage was disconnected, `hosting.backup.preview`,
+`.restore` and `.download` refuse at once with `hosting.backup.error.not_here`, and no task is made.
+`Copies` does not look at rights, so it is asked only after the kernel has checked who owns the backup.
+The preview says where the copy is taken from, and its size when that is the storage.
 
-The task of a restore does everything first that can fail without the archive: the site, its user and
-the parts that are turned off. The copy needs the digest and the tag in the row, since the agent takes
-an archive from outside only with them; a row without them is refused with
-`hosting.backup.error.untagged` before anything is fetched, and such a backup can still be downloaded.
-Then `Copies::fetch` writes a file in `hosting_backup.transfer_dir`, which has to be the root `transfer`
-of the agent and the same directory as `hosting.transfer_dir`. The file has the form of an archive,
-`keel-panel-<id>.tar.zst`, with a new id for every attempt, so an attempt never meets the file of the
-one before. The site, its lists and the paused parts are read again after that, because the download can
-take hours. The file goes as soon as the agent has unpacked it, and after every refusal, every error, a
-cancelled task and a stop of the panel as well. What a crash leaves there goes at the next start, like
-the dumps: only files of exactly this form with an id from before the start, so the `keel-panel-upload-*`
-of the file manager stay.
+The task of a restore does everything first that can fail without the archive: the site, its user and the
+parts that are turned off. The copy needs the digest and the tag in the row, since the agent takes an
+archive from outside only with them; a row without them is refused with `hosting.backup.error.untagged`
+before anything is fetched, and such a backup can still be downloaded. The panel cannot check the tag,
+only the agent can, and it does so once the archive is here. So a copy that was signed with an earlier
+key of the agent is fetched as a whole and then refused with `host.error.policy`. `Copies::fetch` writes
+a file in the root `transfer` of the agent, at the path `HostingTransfer` of `hosting-users` gives out of
+`hosting.transfer_dir`. The file has the form of an archive, `keel-panel-<id>.tar.zst`, with a new id for
+every attempt, so an attempt never meets the file of the one before. The row of the backup, the site, its
+lists and the paused parts are read again after that, because the download can take hours: when the
+backup was deleted meanwhile, the restore ends and nothing of the site has changed. The file goes as soon
+as the agent has unpacked it, and after every refusal, every error, a cancelled task and a stop of the
+panel as well. What a crash leaves there goes at the next start, like the dumps: only files of exactly
+this form with an id from before the start, so the `keel-panel-upload-*` of the file manager stay.
 
 The journal of the task has a line before the copy is fetched and one after it, and no steps in between,
-since `fetch` does not report any. When the storage fails, an administrator reads the reason. Everyone
-else gets `hosting.backup.error.unfetched` without the name of the storage or its address, and the
-reason is in the log of the panel. A download gives the stream of `Copies::open` with its size.
+since `fetch` does not report any. When the storage fails, the task names the reason only if an
+administrator started the restore. In a task of anyone else the error is
+`hosting.backup.error.unfetched`, without the name of the storage, its address or the reason, also when
+an administrator opens that task; the reason is in the log of the panel, `journalctl -u keel`, beside the
+id of the backup. A download tells the same to the same people. Only too little room on this server,
+`backup.copy.error.space`, reaches everyone as it is, since it says nothing about the storage and trying
+again does not help. A download gives the stream of `Copies::open` with its size.
 
 At most one copy comes back at a time, because the free space is counted for one. No lock of its own is
 needed for that: making a backup and restoring one are tasks of the one class `hosting.backup`, and only

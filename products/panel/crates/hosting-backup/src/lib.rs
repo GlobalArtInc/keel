@@ -31,6 +31,7 @@ use keel::sdk::system::{Caller, Texts};
 use keel_host::api::HostExecutor;
 use keel_hosting_db::api::Databases;
 use keel_hosting_mail::api::Mailboxes;
+use keel_hosting_users::api::HostingTransfer;
 use keel_hosting_web::api::Sites;
 use keel_system::backup::api::Copies;
 use keel_system::cron::api::CronJob;
@@ -61,6 +62,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     sdk: VERSION,
     requires: &[
         "host",
+        "hosting",
         "hosting_site",
         "hosting_database",
         "hosting_mail",
@@ -78,6 +80,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn Sites>()
         .require::<dyn Databases>()
         .require::<dyn Mailboxes>()
+        .require::<dyn HostingTransfer>()
         .require::<dyn Texts>()
         .require::<dyn Caller>()
         .require::<dyn Copies>()
