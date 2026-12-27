@@ -13,13 +13,13 @@
     "$ref": "keel://ListQuery"
   },
   "result": {
-    "title": "Page_HostingBackupSchedule",
+    "title": "Page_HostingBackupScheduleRow",
     "type": "object",
     "properties": {
       "data": {
         "type": "array",
         "items": {
-          "$ref": "#/$defs/HostingBackupSchedule"
+          "$ref": "#/$defs/HostingBackupScheduleRow"
         }
       },
       "total": {
@@ -78,7 +78,7 @@
       "total"
     ],
     "$defs": {
-      "HostingBackupSchedule": {
+      "HostingBackupScheduleRow": {
         "type": "object",
         "properties": {
           "id": {
@@ -101,7 +101,10 @@
             "format": "int32"
           },
           "nextAt": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           },
           "mode": {
@@ -112,14 +115,20 @@
               "integer",
               "null"
             ],
-            "format": "int32"
+            "format": "int32",
+            "x-keel": {
+              "level": "admin"
+            }
           },
           "keepRemote": {
             "type": [
               "integer",
               "null"
             ],
-            "format": "int32"
+            "format": "int32",
+            "x-keel": {
+              "level": "admin"
+            }
           },
           "storage": {
             "type": [
@@ -137,6 +146,9 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "when": {
+            "type": "string"
           }
         },
         "required": [
@@ -146,10 +158,10 @@
           "domain",
           "schedule",
           "keep",
-          "nextAt",
           "mode",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "when"
         ]
       },
       "Notice": {
@@ -288,7 +300,7 @@
         "primary": true
       },
       {
-        "key": "schedule",
+        "key": "when",
         "type": "text"
       },
       {

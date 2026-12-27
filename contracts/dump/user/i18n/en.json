@@ -2813,6 +2813,29 @@
       "menu": {
         "schedule": "Schedule"
       },
+      "pace": {
+        "day": "Every day at {at} UTC",
+        "error": {
+          "missing": "Fill this in"
+        },
+        "help": {
+          "at": "UTC, to the hour.",
+          "schedule": "Five fields: minute, hour, day of month, month, day of week. UTC; checked at the top of every hour."
+        },
+        "hour": "Every hour",
+        "month": "Every month on day {day} at {at} UTC",
+        "sixHours": "Every 6 hours",
+        "twelveHours": "Every 12 hours",
+        "week": {
+          "friday": "Every Friday at {at} UTC",
+          "monday": "Every Monday at {at} UTC",
+          "saturday": "Every Saturday at {at} UTC",
+          "sunday": "Every Sunday at {at} UTC",
+          "thursday": "Every Thursday at {at} UTC",
+          "tuesday": "Every Tuesday at {at} UTC",
+          "wednesday": "Every Wednesday at {at} UTC"
+        }
+      },
       "run": {
         "column": {
           "error": "Error",
@@ -7749,22 +7772,41 @@
       },
       "backup": {
         "action": {
+          "copies": "Backups of the site",
+          "copy": "Back up",
           "create": "Back up a site",
+          "dates": "All backups by date",
           "delete": "Delete",
           "download": "Download",
-          "restore": "Restore"
+          "edit": "Edit",
+          "own": "A rule of its own for a site",
+          "restore": "Restore",
+          "rule": "Edit",
+          "run": "Back up now",
+          "run_all": "Back up now",
+          "send": "Send to the storage"
         },
         "apply": {
           "title": "Restore a site"
         },
         "column": {
           "accountId": "Account",
-          "bytes": "Size, bytes",
-          "createdAt": "Taken",
-          "domain": "Site",
-          "error": "Error",
-          "scheduled": "Scheduled",
-          "state": "State"
+          "bytes": "Size",
+          "copies": "Copies",
+          "createdAt": "Created",
+          "domain": "Site or database",
+          "keeps": "Copies kept",
+          "lastAt": "Last backup",
+          "nextAt": "Next",
+          "places": "Where",
+          "reason": "Reason",
+          "scheduled": "How made",
+          "scope": "How many",
+          "size": "Size",
+          "stage": "State",
+          "state": "State",
+          "subject": "For what",
+          "when": "When"
         },
         "component": {
           "backups": "{count} backups",
@@ -7787,10 +7829,30 @@
           "from_storage_gib": "The backup is not on this server any more: it is fetched from the storage first, {size} GiB. This can take a while.",
           "from_storage_mib": "The backup is not on this server any more: it is fetched from the storage first, {size} MiB. This can take a while.",
           "postgres": "In PostgreSQL databases the rights given in the panel come back; rights granted or revoked with SQL inside a database do not.",
-          "restore": "The files, databases and mailboxes of the site are put back as they were in this backup; changes made since are overwritten."
+          "restore": "The files, databases and mailboxes of the site are put back as they were in this backup; changes made since are overwritten.",
+          "run": "Back up the chosen sites now, even those set to not be backed up? A site whose backup is already being made or waits for it is left out.",
+          "run_all": "Back up now every site that has no rule of its own? A site that already waits or is being backed up is left out."
         },
         "create": {
           "title": "Back up a site"
+        },
+        "deleting": {
+          "all": "Deleted for good from this server and from the storage: {count}.",
+          "both": "Deleted from this server, stays in the storage: {count}.",
+          "both_named": "Deleted from this server, stays in the storage “{storage}”: {count}.",
+          "here": "Only on this server, deleted for good: {count}.",
+          "hint": "After that it cannot be brought back",
+          "only_there": "Only in the storage, deleted there for good: {count}.",
+          "only_there_named": "Only in the storage “{storage}”, deleted there for good: {count}.",
+          "option": "Delete from the storage too",
+          "option_named": "Delete from the storage “{storage}” too",
+          "there": "Only in the storage, so tick the box or leave it out: {count}.",
+          "there_named": "Only in the storage “{storage}”, so tick the box or leave it out: {count}."
+        },
+        "done": {
+          "run": "Copies started: {started}",
+          "run_all": "Copies started: {started}",
+          "send": "Queued for sending: {sent}"
         },
         "empty": "No site backups yet",
         "error": {
@@ -7800,35 +7862,152 @@
           "interrupted": "The panel stopped while this backup was being made; make it again",
           "not_here": "Backup {id} is neither on this server nor in a storage any more, so it can be neither downloaded nor restored. Choose another backup",
           "not_ready": "Backup {id} has not completed",
+          "nothing_to_send": "There is nothing to send: these copies are in the storage already or not on this server",
+          "only_there": "The backup of {site} is only in the storage. Tick “Delete from the storage too”, or leave it out",
+          "plan_without_storage": "The copies of {site} are sent to no storage. Choose a storage in the rule for all sites or in the exception of this site first",
           "site": "The site is not one of yours",
           "site_gone": "The site {site} of the backup is gone",
           "site_row": "The site {site} could not be read",
+          "surplus": "The rule would delete this copy of {site} as soon as it arrives: it keeps {count} in the storage. Raise this number first",
           "unfetched": "Backup {id} could not be read from the storage. Try again later; if that does not help, tell the administrator of the server",
           "untagged": "Backup {id} is only in the storage, and nothing proves that this server made it, so it cannot be restored here. It can still be downloaded"
         },
+        "help": {
+          "keepLocal": "Zero: removed from the server as soon as it is sent.",
+          "keepRemote": "Extra ones are removed only after a new copy succeeded.",
+          "storage": "Empty: the copies stay on the server only."
+        },
         "list": {
-          "title": "Site backups"
+          "heading": "Backups of {domain}",
+          "only_here": "The backup of {date} is only on the server",
+          "only_here_many": "Backups that are only on the server: {count}",
+          "send_by_hand": "{why}. Choose the backup and press “Send to the storage”.",
+          "title": "Backups by date"
         },
         "menu": {
-          "backup": "Backups"
+          "backup": "Backups",
+          "copies": "Copies",
+          "rules": "Rules",
+          "schedules": "Schedules",
+          "storages": "Storages"
+        },
+        "overview": {
+          "every_state": "all",
+          "never": "none yet",
+          "no_sites": {
+            "open": "Create a site",
+            "text": "Each site gets a line here with its backups.",
+            "title": "No sites yet"
+          },
+          "notice": {
+            "open": "Turn on the rule",
+            "text": "Turn on the rule “All sites”: every site will be backed up on schedule, and new sites come under it by themselves.",
+            "title": "Sites are not backed up"
+          },
+          "title": "Backups",
+          "total": "Sites: {all}. In order: {well}, need attention: {attention}, not backed up: {off}",
+          "total_first": "Sites: {all}. In order: {well}, need attention: {attention}, not backed up yet: {first}, not backed up: {off}",
+          "total_off": "Sites: {all}, none of them is backed up"
         },
         "page": {
           "main": "Site backup"
         },
+        "place": {
+          "here": "Server",
+          "storage": "Storage"
+        },
         "problem": {
           "unsent": "Backups of {domain} do not reach their storage. The oldest one that waited was deleted from this server, so that the disk does not fill up. Look at the state of the storage"
+        },
+        "reason": {
+          "failed": "The backup could not be made",
+          "missing": "The file of this backup is no longer on the server, and it never reached the storage",
+          "storage_down": "The storage “{storage}” is not available",
+          "storage_full": "The storage “{storage}” is full",
+          "unsent": "The copy did not reach the storage and is only on this server",
+          "waiting": "The copy waits to be sent and is only on this server for now"
         },
         "restore": {
           "title": "Restore a site"
         },
         "rule": {
+          "at": "Time",
+          "at.00:00": "00:00",
+          "at.01:00": "01:00",
+          "at.02:00": "02:00",
+          "at.03:00": "03:00",
+          "at.04:00": "04:00",
+          "at.05:00": "05:00",
+          "at.06:00": "06:00",
+          "at.07:00": "07:00",
+          "at.08:00": "08:00",
+          "at.09:00": "09:00",
+          "at.10:00": "10:00",
+          "at.11:00": "11:00",
+          "at.12:00": "12:00",
+          "at.13:00": "13:00",
+          "at.14:00": "14:00",
+          "at.15:00": "15:00",
+          "at.16:00": "16:00",
+          "at.17:00": "17:00",
+          "at.18:00": "18:00",
+          "at.19:00": "19:00",
+          "at.20:00": "20:00",
+          "at.21:00": "21:00",
+          "at.22:00": "22:00",
+          "at.23:00": "23:00",
+          "day": "Day of the month",
+          "edit": {
+            "title": "The rule “All sites”"
+          },
+          "enabled": "Back up all sites",
           "error": {
             "no_number": "Say how many copies to keep in this storage, or 0 to send none",
             "no_place": "With 0 copies on the server every copy has to go to a storage: choose one and keep at least 1 copy there",
             "no_storage": "Choose the storage the copies go to, or keep 0 copies there",
             "storage_gone": "This storage is not connected any more. Choose another one"
           },
-          "sites": "All sites"
+          "every": "How often",
+          "every.day": "Every day",
+          "every.hour": "Every hour",
+          "every.month": "Every month",
+          "every.own": "Own expression",
+          "every.sixHours": "Every 6 hours",
+          "every.twelveHours": "Every 12 hours",
+          "every.week": "Every week",
+          "keepLocal": "Copies kept on the server",
+          "keepRemote": "Copies kept in the storage",
+          "page": {
+            "keeping": "Where and how many",
+            "when": "When"
+          },
+          "schedule": "Expression",
+          "sites": "All sites",
+          "storage": "Send to a storage",
+          "weekday": "Day of the week",
+          "weekday.friday": "Friday",
+          "weekday.monday": "Monday",
+          "weekday.saturday": "Saturday",
+          "weekday.sunday": "Sunday",
+          "weekday.thursday": "Thursday",
+          "weekday.tuesday": "Tuesday",
+          "weekday.wednesday": "Wednesday"
+        },
+        "rules": {
+          "keeps": {
+            "both": "{local} on the server, {remote} in “{storage}”",
+            "here": "{local} on the server",
+            "there": "{remote} in “{storage}”"
+          },
+          "notice": "A new site is backed up by the rule “All sites” at once.",
+          "scope": {
+            "none": "not backed up",
+            "off": "turned off",
+            "own": "own settings",
+            "sites": "Sites: {count}"
+          },
+          "title": "Backup rules",
+          "none_started": "No new copies started: there is nothing to copy, or the copies are already being made"
         },
         "run": {
           "title": "Site backup"
@@ -7839,42 +8018,132 @@
             "delete": "Delete",
             "edit": "Edit"
           },
+          "at": "Time",
+          "at.00:00": "00:00",
+          "at.01:00": "01:00",
+          "at.02:00": "02:00",
+          "at.03:00": "03:00",
+          "at.04:00": "04:00",
+          "at.05:00": "05:00",
+          "at.06:00": "06:00",
+          "at.07:00": "07:00",
+          "at.08:00": "08:00",
+          "at.09:00": "09:00",
+          "at.10:00": "10:00",
+          "at.11:00": "11:00",
+          "at.12:00": "12:00",
+          "at.13:00": "13:00",
+          "at.14:00": "14:00",
+          "at.15:00": "15:00",
+          "at.16:00": "16:00",
+          "at.17:00": "17:00",
+          "at.18:00": "18:00",
+          "at.19:00": "19:00",
+          "at.20:00": "20:00",
+          "at.21:00": "21:00",
+          "at.22:00": "22:00",
+          "at.23:00": "23:00",
           "column": {
             "accountId": "Account",
             "domain": "Site",
             "keep": "Keep",
             "nextAt": "Next run",
-            "schedule": "Schedule"
+            "when": "Schedule"
           },
           "create": {
-            "title": "New backup schedule"
+            "title": "A rule of its own for a site"
           },
+          "day": "Day of the month",
           "edit": {
-            "title": "Backup schedule"
+            "title": "A rule of its own for a site"
           },
           "empty": "No backup schedules yet",
           "error": {
             "exists": "The site {site} already has a backup schedule",
-            "expression": "{schedule} is not a schedule: five cron fields, minute hour day month weekday",
+            "expression": "{schedule} is not a schedule: five fields, minute hour day month weekday",
             "id": "There is no backup schedule {id}",
             "ruled": "The administrator decides how the backups of {site} are kept, so only an administrator can delete this schedule",
             "turned_off": "The administrator turned off the scheduled backups of {site}"
           },
-          "keep": "Archives kept, the newest first",
+          "every": "How often",
+          "every.day": "Every day",
+          "every.hour": "Every hour",
+          "every.month": "Every month",
+          "every.own": "Own expression",
+          "every.sixHours": "Every 6 hours",
+          "every.twelveHours": "Every 12 hours",
+          "every.week": "Every week",
+          "keep": "Copies kept",
+          "keepLocal": "Copies kept on the server",
+          "keepRemote": "Copies kept in the storage",
           "list": {
             "title": "Backup schedules"
           },
-          "page": {
-            "main": "Backup schedule"
-          },
-          "schedule": "Schedule in UTC as five cron fields, such as 0 3 * * * for every night at 03:00; checked at the top of every hour",
-          "site": "Site"
+          "mode": "What to do",
+          "mode.off": "Do not back up",
+          "mode.own": "Back up its own way",
+          "page.keeping": "Where and how many",
+          "page.site": "Site",
+          "page.when": "When",
+          "schedule": "Expression",
+          "site": "Site",
+          "storage": "Send to a storage",
+          "weekday": "Day of the week",
+          "weekday.friday": "Friday",
+          "weekday.monday": "Monday",
+          "weekday.saturday": "Saturday",
+          "weekday.sunday": "Sunday",
+          "weekday.thursday": "Thursday",
+          "weekday.tuesday": "Tuesday",
+          "weekday.wednesday": "Wednesday"
+        },
+        "scheduled": {
+          "false": "By hand",
+          "true": "By a rule"
         },
         "site": "Site",
+        "site.action.create": "Back up a site",
+        "site.action.delete": "Delete",
+        "site.action.download": "Download",
+        "site.action.restore": "Restore",
+        "site.action.send": "Send to the storage",
+        "site.column.bytes": "Size",
+        "site.column.createdAt": "Created",
+        "site.column.places": "Where",
+        "site.column.reason": "Reason",
+        "site.column.scheduled": "How made",
+        "site.column.stage": "State",
+        "site.done.send": "Queued for sending: {sent}",
+        "site.list.title": "Backups of a site",
+        "site.scheduled.false": "By hand",
+        "site.scheduled.true": "By a rule",
+        "site.stage.failed": "Failed",
+        "site.stage.pending": "Being made",
+        "site.stage.ready": "Ready",
+        "site.stage.sending": "Being sent",
+        "site.stage.unsent": "Not sent",
+        "site.stage.waiting": "Waits to be sent",
+        "stage": {
+          "failed": "Failed",
+          "pending": "Being made",
+          "ready": "Ready",
+          "sending": "Being sent",
+          "unsent": "Not sent",
+          "waiting": "Waits to be sent"
+        },
         "state": {
-          "active": "Ready",
-          "error": "Error",
-          "pending": "In progress"
+          "attention": "Need attention",
+          "failed": "Failed",
+          "first": "Not backed up yet",
+          "off": "Not backed up",
+          "ok": "In order",
+          "running": "Being made",
+          "sending": "Being sent",
+          "unsent": "Not sent",
+          "waiting": "Waits to be sent"
+        },
+        "tend": {
+          "title": "Sending site backups to the storage"
         }
       }
     },
@@ -8049,13 +8318,6 @@
         "create": {
           "title": "Connect a storage"
         },
-        "done": {
-          "delete": "The trial file is deleted",
-          "key": "Accepted, region {region}",
-          "parts": "A large file can be sent in parts",
-          "read": "The same file was read back",
-          "write": "A trial file is written"
-        },
         "empty": "The copies are only on this server. If it breaks, they are lost too: connect an S3 storage in another place",
         "encrypt": "Encrypt the copies",
         "endpoint": "Address",
@@ -8153,6 +8415,13 @@
           "connection": "Connection",
           "keeping": "How to keep",
           "password": "Password for the copies"
+        },
+        "passed": {
+          "delete": "The trial file is deleted",
+          "key": "Accepted, region {region}",
+          "parts": "A large file can be sent in parts",
+          "read": "The same file was read back",
+          "write": "A trial file is written"
         },
         "password": "Password",
         "password.caption.saved": "I keep the new password somewhere else than on this server",

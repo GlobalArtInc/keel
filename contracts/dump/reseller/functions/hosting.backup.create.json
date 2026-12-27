@@ -78,18 +78,12 @@
       "state": {
         "type": "string"
       },
-      "error": {
-        "type": [
-          "string",
-          "null"
-        ]
-      },
-      "local": {
-        "type": "boolean"
-      },
       "updatedAt": {
         "type": "string",
         "format": "date-time"
+      },
+      "local": {
+        "type": "boolean"
       },
       "createdAt": {
         "type": "string",

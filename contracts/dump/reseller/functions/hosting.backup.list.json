@@ -13,13 +13,13 @@
     "$ref": "keel://ListQuery"
   },
   "result": {
-    "title": "Page_HostingBackup",
+    "title": "Page_HostingBackupRow",
     "type": "object",
     "properties": {
       "data": {
         "type": "array",
         "items": {
-          "$ref": "#/$defs/HostingBackup"
+          "$ref": "#/$defs/HostingBackupRow"
         }
       },
       "total": {
@@ -78,7 +78,7 @@
       "total"
     ],
     "$defs": {
-      "HostingBackup": {
+      "HostingBackupRow": {
         "type": "object",
         "properties": {
           "id": {
@@ -124,22 +124,50 @@
           "state": {
             "type": "string"
           },
-          "error": {
-            "type": [
-              "string",
-              "null"
-            ]
+          "icon": {
+            "type": "string"
           },
           "local": {
             "type": "boolean"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "sendable": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
           },
           "updatedAt": {
             "type": "string",
             "format": "date-time"
           },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
+          "stage": {
+            "$ref": "#/$defs/HostingBackupStage"
+          },
+          "places": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sending": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/HostingBackupSending"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -154,7 +182,32 @@
           "state",
           "local",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "stage",
+          "places",
+          "sendable",
+          "available",
+          "icon"
+        ]
+      },
+      "HostingBackupStage": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "failed",
+          "unsent",
+          "waiting",
+          "sending",
+          "ready"
+        ]
+      },
+      "HostingBackupSending": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "sending",
+          "waiting",
+          "failed"
         ]
       },
       "Notice": {
@@ -284,7 +337,8 @@
         "key": "domain",
         "type": "text",
         "sortable": true,
-        "primary": true
+        "primary": true,
+        "icon_from": "icon"
       },
       {
         "key": "createdAt",
@@ -292,34 +346,34 @@
         "sortable": true
       },
       {
+        "key": "stage",
+        "type": "status",
+        "map": {
+          "failed": "danger",
+          "pending": "info",
+          "ready": "success",
+          "sending": "info",
+          "unsent": "warning",
+          "waiting": "warning"
+        }
+      },
+      {
+        "key": "places",
+        "type": "tags"
+      },
+      {
+        "key": "reason",
+        "type": "text",
+        "message": true
+      },
+      {
         "key": "bytes",
-        "type": "number",
+        "type": "bytes",
         "sortable": true
       },
       {
         "key": "scheduled",
         "type": "boolean"
-      },
-      {
-        "key": "state",
-        "type": "status",
-        "map": {
-          "active": "success",
-          "error": "danger",
-          "pending": "neutral"
-        },
-        "filter": {
-          "options": [
-            "pending",
-            "active",
-            "error"
-          ]
-        }
-      },
-      {
-        "key": "error",
-        "type": "text",
-        "message": true
       },
       {
         "key": "accountId",
@@ -337,7 +391,10 @@
         "id": "create",
         "role": "new",
         "screen": "hosting.backup.create",
-        "icon": "plus"
+        "icon": "plus",
+        "params": {
+          "site": "$screen.params.site"
+        }
       },
       {
         "id": "download",
@@ -345,6 +402,11 @@
         "function": "hosting.backup.download",
         "params": {
           "id": "$id"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "available"
+          }
         }
       },
       {
@@ -359,6 +421,11 @@
           "destructive": true,
           "items": "domain",
           "from": "hosting.backup.preview"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "available"
+          }
         }
       },
       {
@@ -368,7 +435,8 @@
         "confirm": {
           "destructive": true,
           "items": "domain",
-          "input": "count"
+          "input": "count",
+          "from": "hosting.backup.delete.preview"
         }
       },
       {
@@ -386,7 +454,8 @@
       "action": "create"
     },
     "invalidate_on": [
-      "hosting.backup.*"
+      "hosting.backup.*",
+      "backup.copy.settled"
     ]
   }
 }

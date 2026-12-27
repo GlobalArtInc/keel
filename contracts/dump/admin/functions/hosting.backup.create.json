@@ -82,7 +82,10 @@
         "type": [
           "string",
           "null"
-        ]
+        ],
+        "x-keel": {
+          "level": "admin"
+        }
       },
       "local": {
         "type": "boolean"
