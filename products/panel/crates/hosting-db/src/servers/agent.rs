@@ -13,7 +13,7 @@ use crate::server::{
 };
 
 const NAME: &str = "This server";
-const ERROR_IN_USE: &str = "hosting.database.engine.mariadb.in_use";
+const ERROR_IN_USE: &str = "hosting.database.mariadb.error.in_use";
 const ERROR_OFF: &str = "hosting.database.mariadb.error.off";
 
 pub(crate) struct LocalRow {

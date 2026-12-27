@@ -445,8 +445,9 @@ removed, and installed again later, in the row of MariaDB in Components. An upda
 neither by itself.
 
 `Remove`, or `runuser -u keel -- keel ctl hosting.database.mariadb.remove id=local`, takes away the
-program and the server "This server" from Databases → Servers. **The data in `/var/lib/mysql` and the
-settings in `/etc/mysql` stay on the disk**: the panel never deletes them. The removal is refused
+program and the server "MariaDB on this server" from Databases → Servers. **The data in
+`/var/lib/mysql` and the settings in `/etc/mysql` stay on the disk**: the panel never deletes them. The
+removal is refused
 
 - while a database or a database user of the panel is on this MariaDB;
 - when the host agent finds other databases or accounts there. It names them: they are not in the panel,
@@ -464,10 +465,12 @@ or settings that let others in from outside, it is stopped again and the error n
 While MariaDB is not there, the forms propose another server, and a call that names no server is refused
 with the advice to install MariaDB or to name one.
 
-An installation or a removal that broke off leaves "Partly installed" in the row, with both buttons:
-`Install` goes on or keeps the server, `Remove` clears what is left. When only the `mysql` module is
-missing, MariaDB already works: add the module in the modules of PHP. A MariaDB that root removed by
-hand leaves the list of servers within an hour, when the panel has nothing on it.
+When an installation or a removal broke off, the row of MariaDB says what is there now. "Partly
+installed" comes with both buttons: `Install` goes on or keeps the server, `Remove` clears what is left.
+"Not installed" comes with `Install` alone. When it was a removal that broke off, the package is already
+gone, and "MariaDB on this server" leaves the list of servers by itself within an hour. So does the
+server of a MariaDB that root removed by hand, when the panel has nothing on it. When only the `mysql`
+module is missing, MariaDB already works: add the module in the modules of PHP.
 
 ## PostgreSQL for clients
 

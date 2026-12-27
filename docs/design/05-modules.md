@@ -2126,9 +2126,10 @@ different:
 - The removal has a dialog of its own, `hosting.database.mariadb.removal`, which says that the data in
   `/var/lib/mysql` and the settings in `/etc/mysql` stay on the disk. Nothing in the panel or in the
   agent deletes them. While the panel has a database or a database user there, the dialog and the
-  removal are refused with `hosting.database.engine.mariadb.in_use`. Databases and accounts the panel
-  does not know are looked for by the agent, `host.error.held`
-  ([06-host.md](06-host.md#installing-and-removing-mariadb)).
+  removal are refused with `hosting.database.mariadb.error.in_use`, which says to delete them. The
+  refusal of Turn off has a key of its own, since it also advises to turn off Databases as a whole, and
+  that would take Remove away. Databases and accounts the panel does not know are looked for by the
+  agent, `host.error.held` ([06-host.md](06-host.md#installing-and-removing-mariadb)).
 - A MariaDB that is turned off, alone or with Databases, is neither installed nor removed
   (`hosting.database.mariadb.error.off`): a server that does not run cannot be asked what it holds. The
   removal takes the lock of the table and `FOR UPDATE` on the row, counts, and only then asks
@@ -2137,11 +2138,13 @@ different:
   it. Without the row a call that names `local`, or no server, gets
   `hosting.database.error.engine_absent` at `server`, never another server.
 
-The row of a host that has lost its MariaDB behind the back of the panel is erased by the hourly job
-alone, and only when all of this holds: the agent answers within 15 s that `mariadb` is `absent`, no job
-of the software is running, no database and no database user of the panel is on the row, and
-`updated_at` is what it was before the question. The last two are looked at under the locks a
-registration takes. An agent that does not answer or does not list the program, `partial` and `foreign`
+A row whose MariaDB is gone, since root removed it or a removal broke off after the packages went, is
+erased by the hourly job, with the mark of a removal or without it. For a removal that broke off there,
+the list of components says `Absent` and offers Install alone, which puts MariaDB back and takes the
+mark off. The job erases the row only when all of this holds: the agent answers within 15 s that
+`mariadb` is `absent`, no job of the software is running, no database and no database user of the panel
+is on the row, and `updated_at` is what it was before the question. The last two are looked at under the
+locks a registration takes. An agent that does not answer or does not list the program, `partial` and `foreign`
 erase nothing, and while MariaDB or Databases is turned off nobody is asked. So nothing changes on a
 host where the installer of the panel put MariaDB: the server is there, and an empty row stays until
 somebody presses Remove.

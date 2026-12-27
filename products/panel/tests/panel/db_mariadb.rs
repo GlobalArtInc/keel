@@ -22,7 +22,7 @@ const INSTALL: &str = "hosting.database.mariadb.install";
 const REMOVAL: &str = "hosting.database.mariadb.removal";
 const REMOVE: &str = "hosting.database.mariadb.remove";
 const LEAVING: &str = "hosting.database.mariadb.error.leaving";
-const IN_USE: &str = "hosting.database.engine.mariadb.in_use";
+const IN_USE: &str = "hosting.database.mariadb.error.in_use";
 const CREATE: &str = "hosting.database.create";
 const ENGINE_ABSENT: &str = "hosting.database.error.engine_absent";
 const ENGINE: &str = "hosting.database:mariadb";
@@ -401,7 +401,7 @@ async fn the_server_leaves_with_mariadb_and_never_while_it_holds_a_database_of_t
         *data(&proposed),
         json!({
             "server": null,
-            "serverHint": "No database server is available. Turn one on in Components or add one in Servers",
+            "serverHint": "No database server is available. Turn on or install one in Components, or add one in Servers",
         })
     );
     let login = json!({ "name": "hp_alice_app", "password": PASSWORD });
@@ -470,6 +470,20 @@ async fn a_refused_removal_takes_back_its_mark_and_a_broken_one_is_finished_or_g
     assert_eq!(rows(&harness, STORED).await, [STANDING]);
     broken().await;
     assert_eq!(asked(&harness, REMOVE, local.clone()).await, "done");
+    assert!(rows(&harness, STORED).await.is_empty());
+
+    assert_eq!(asked(&harness, INSTALL, json!({})).await, "done");
+    fake.breaks("mariadb", "host.error.exec_failed", "packages", "absent");
+    assert_eq!(
+        asked(&harness, REMOVE, local.clone()).await,
+        "failed host.error.exec_failed"
+    );
+    assert_eq!(rows(&harness, STORED).await, [marked.as_str()]);
+    let row = program_row(&harness).await;
+    assert_eq!(row["state"], "absent");
+    assert_eq!(row["openScreen"], INSTALL);
+    assert_eq!(row["removeId"], Value::Null);
+    run_job(&harness, SIZES).await;
     assert!(rows(&harness, STORED).await.is_empty());
     harness.finish().await;
 }
