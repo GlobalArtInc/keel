@@ -745,6 +745,7 @@ function mountOf(row: VolumeRow): Mount {
   `,
   host: {
     'data-view': 'containers.container.create',
+    '(window:beforeunload)': 'warnUnsaved($event)',
   },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -858,7 +859,7 @@ export class ContainersCreateComponent {
   });
 
   readonly canClose = (): boolean | Promise<boolean> =>
-    !this.filled() ||
+    !this.unsaved() ||
     this.confirms.confirm({
       title: this.t(KEYS.leaveTitle),
       text: this.t(KEYS.leaveText),
@@ -1306,7 +1307,7 @@ export class ContainersCreateComponent {
     this.refused.set(next);
   }
 
-  private filled(): boolean {
+  unsaved(): boolean {
     return (
       [this.image.value, this.name.value, this.network.value].some((value) => value !== '') ||
       [this.port, this.serverPort, this.memory, this.cpu].some(
@@ -1316,6 +1317,12 @@ export class ContainersCreateComponent {
       [...this.variables(), ...this.secrets()].some(filledPair) ||
       this.volumes().some(filledVolume)
     );
+  }
+
+  protected warnUnsaved(event: Event): void {
+    if (this.unsaved()) {
+      event.preventDefault();
+    }
   }
 
   private wipe(): void {
