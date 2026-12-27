@@ -483,6 +483,24 @@ pub(crate) fn data(reply: &Reply) -> &Value {
         .unwrap_or_else(|| panic!("a result was expected, got {:?}", reply.error()))
 }
 
+pub(crate) async fn chosen(
+    harness: &Harness,
+    who: Who,
+    function: &str,
+    values: &[&str],
+) -> Vec<String> {
+    let query = json!({ "values": values, "search": "no-such-name", "cursor": "zzzz", "limit": 1 });
+    let reply = harness.call(who, function, query).await;
+    let mut found: Vec<String> = data(&reply)["data"]
+        .as_array()
+        .expect("choices")
+        .iter()
+        .map(|choice| choice["value"].as_str().expect("a value").to_owned())
+        .collect();
+    found.sort();
+    found
+}
+
 pub(crate) async fn create(harness: &Harness, who: Who, name: &str) -> String {
     let reply = harness
         .call(who, "hosting.user.create", json!({ "name": name }))

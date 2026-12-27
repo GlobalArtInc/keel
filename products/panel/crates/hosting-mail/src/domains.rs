@@ -177,15 +177,20 @@ pub(crate) fn options() -> FunctionDef {
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();
-            let limit = query.limit.clamp(1, MAX_OPTIONS);
             let mut select = call.account_scope().apply(domain::Entity::find());
-            if !query.search.is_empty() {
-                let pattern = format!("%{}%", escape_like(&query.search));
-                select = select.filter(Expr::col(domain::Column::Name).ilike(pattern.as_str()));
-            }
-            if let Some(cursor) = &query.cursor {
-                select = select.filter(domain::Column::Id.gt(cursor.as_str()));
-            }
+            let limit = if query.values.is_empty() {
+                if !query.search.is_empty() {
+                    let pattern = format!("%{}%", escape_like(&query.search));
+                    select = select.filter(Expr::col(domain::Column::Name).ilike(pattern.as_str()));
+                }
+                if let Some(cursor) = &query.cursor {
+                    select = select.filter(domain::Column::Id.gt(cursor.as_str()));
+                }
+                query.limit.clamp(1, MAX_OPTIONS)
+            } else {
+                select = select.filter(domain::Column::Id.is_in(query.values.iter().cloned()));
+                MAX_OPTIONS
+            };
             let mut rows = select
                 .order_by_asc(domain::Column::Id)
                 .limit(u64::from(limit) + 1)

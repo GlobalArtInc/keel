@@ -8,7 +8,7 @@ use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Who, tokio};
 
 use crate::support::{
-    PATIENCE, Site, composed_ftp, create, data, eventually, panel, rows, state_becomes,
+    PATIENCE, Site, chosen, composed_ftp, create, data, eventually, panel, rows, state_becomes,
 };
 
 const CREATE: &str = "hosting.ftp.create";
@@ -512,5 +512,21 @@ async fn turning_ftp_off_stops_vsftpd_in_a_task_until_it_is_turned_on_again() {
     let kept = format!("{off} [\"vsftpd\"]");
     let offs = rows(&harness, audited).await;
     assert_eq!(offs.iter().filter(|row| **row == kept).count(), 4);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_site_asked_for_by_value_is_offered_whatever_its_name() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = user(&harness, Who::A1, "alice").await;
+    site_of(&harness, Who::A1, &alice, "first.example.org").await;
+    let second = site_of(&harness, Who::A1, &alice, "second.example.org").await;
+    for function in ["hosting.ftp.sites", "hosting.certificate.sites"] {
+        let own = chosen(&harness, Who::A1, function, &[&second]).await;
+        assert_eq!(own, [second.as_str()], "{function}");
+        let foreign = chosen(&harness, Who::A2, function, &[&second]).await;
+        assert!(foreign.is_empty(), "{function}: {foreign:?}");
+    }
     harness.finish().await;
 }

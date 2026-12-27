@@ -6,6 +6,7 @@ use keel::sdk::sea_orm::{
 use keel::sdk::serde_json;
 use keel::types::ErrorCode;
 use keel_hosting_users::api::HostNaming;
+use keel_hosting_web::api::Sites;
 
 use crate::host::{Changed, Ftp};
 use crate::names::{self, DIRECTORY, DIRECTORY_MAX, NAME, NAME_MAX, PASSWORD_MAX, PASSWORD_MIN};
@@ -289,6 +290,9 @@ pub(crate) fn sites() -> FunctionDef {
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();
+            if !query.values.is_empty() {
+                return sites_named(&call, &query.values).await;
+            }
             let limit = if query.limit == 0 {
                 CHOICES
             } else {
@@ -310,6 +314,22 @@ pub(crate) fn sites() -> FunctionDef {
                 total: None,
             })
         })
+}
+
+async fn sites_named(call: &Call<OptionsQuery>, ids: &[String]) -> Result<Choices> {
+    let standing = call
+        .require::<dyn Sites>()?
+        .standing_in(call.db(), call.account_scope())
+        .await?;
+    Ok(Choices {
+        data: standing
+            .into_iter()
+            .filter(|site| ids.contains(&site.id))
+            .map(|site| Choice::new(site.id, site.domain))
+            .collect(),
+        more: false,
+        total: None,
+    })
 }
 
 pub(crate) fn apply_after_commit<P>(call: &Call<P>, ftp: Arc<Ftp>, changed: Changed) {

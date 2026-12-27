@@ -436,7 +436,6 @@ pub(crate) fn options() -> FunctionDef {
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();
-            let limit = query.limit.clamp(1, MAX_OPTIONS);
             let mut select = call.account_scope().apply(database::Entity::find());
             let server = query.scope.get(SCOPE_SERVER).and_then(Value::as_str);
             if let Some(server) = server {
@@ -447,16 +446,20 @@ pub(crate) fn options() -> FunctionDef {
                 Some(login) => choices::owners_databases(call.db(), login).await?,
                 None => database::ready(),
             });
-            if !query.values.is_empty() {
+            let limit = if query.values.is_empty() {
+                if !query.search.is_empty() {
+                    let pattern = format!("%{}%", escape_like(&query.search));
+                    select =
+                        select.filter(Expr::col(database::Column::Name).ilike(pattern.as_str()));
+                }
+                if let Some(cursor) = &query.cursor {
+                    select = select.filter(database::Column::Id.gt(cursor.as_str()));
+                }
+                query.limit.clamp(1, MAX_OPTIONS)
+            } else {
                 select = select.filter(database::Column::Id.is_in(query.values.iter().cloned()));
-            }
-            if !query.search.is_empty() {
-                let pattern = format!("%{}%", escape_like(&query.search));
-                select = select.filter(Expr::col(database::Column::Name).ilike(pattern.as_str()));
-            }
-            if let Some(cursor) = &query.cursor {
-                select = select.filter(database::Column::Id.gt(cursor.as_str()));
-            }
+                MAX_OPTIONS
+            };
             let mut rows = select
                 .order_by_asc(database::Column::Id)
                 .limit(u64::from(limit) + 1)

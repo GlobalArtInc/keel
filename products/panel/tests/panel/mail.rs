@@ -7,7 +7,7 @@ use keel_testkit::{Builder, Harness, Reply, Who, tokio};
 
 use crate::bridge::with_dns;
 use crate::stops::{preview, switch};
-use crate::support::{Site, composed, data, eventually, rows};
+use crate::support::{Site, chosen, composed, data, eventually, rows};
 
 const DOMAIN_CREATE: &str = "hosting.mail.domain.create";
 const MAILBOX_CREATE: &str = "hosting.mail.mailbox.create";
@@ -578,5 +578,19 @@ async fn the_mail_server_stops_receiving_first_and_starts_with_what_was_written_
             "systemctl enable --now postfix",
         ]
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_mail_domain_asked_for_by_value_is_found_whatever_its_name() {
+    let site = Site::new();
+    let harness = mail(&site, with_dns(&site)).boot().await;
+    domain_of_a1(&harness, "first.example").await;
+    let second = domain_of_a1(&harness, "second.example").await;
+    let function = "hosting.mail.domain.options";
+    let own = chosen(&harness, Who::A1, function, &[&second]).await;
+    assert_eq!(own, [second.as_str()]);
+    let foreign = chosen(&harness, Who::A2, function, &[&second]).await;
+    assert!(foreign.is_empty(), "{foreign:?}");
     harness.finish().await;
 }
