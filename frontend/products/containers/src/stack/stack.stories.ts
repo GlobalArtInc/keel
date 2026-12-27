@@ -1,20 +1,37 @@
 import { KEEL_VIEW_CONTEXT } from '@globalart/keel/renderer';
-import { mergeMessages, okEnvelope, withKeel } from '@globalart/keel/testing';
+import { mergeMessages, okEnvelope, pageEnvelope, withKeel } from '@globalart/keel/testing';
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
 import core from '../../../../../products/containers/crates/containers-core/i18n/en.json';
+import publish from '../../../../../products/containers/crates/containers-publish/i18n/en.json';
 import stacks from '../../../../../products/containers/crates/containers-stacks/i18n/en.json';
+import { PUBLICATION_LIST, type PublicationRow } from '../container/container';
 import {
   SERVER_OPTIONS,
   STACK_CHECK,
   STACK_GET,
   STACK_PLAN,
+  STACK_REMOVE_PREVIEW,
   type Checked,
   type StackDetail,
 } from './stack';
 import { ContainersStackComponent } from './stack.component';
-import { CLEAN, FOREIGN, PLAN, REFUSED, SHOP, SHOP_WITH_ENV } from './stack.fixtures';
+import {
+  API_ADDRESS,
+  CLEAN,
+  FOREIGN,
+  LONG_ADDRESS,
+  MOVED,
+  PLAN,
+  REFUSED,
+  REMOVE_PLAIN,
+  REMOVE_PUBLISHED,
+  SHOP,
+  SHOP_WITH_ENV,
+  SHOP_WITH_PORTS,
+  WEB_ADDRESS,
+} from './stack.fixtures';
 
-const en = mergeMessages(core, stacks);
+const en = mergeMessages(mergeMessages(core, stacks), publish);
 
 const meta: Meta<ContainersStackComponent> = {
   title: 'Containers/Stack',
@@ -24,7 +41,12 @@ const meta: Meta<ContainersStackComponent> = {
 export default meta;
 type Story = StoryObj<ContainersStackComponent>;
 
-function shown(detail: StackDetail, checked: Checked): Story {
+function shown(
+  detail: StackDetail,
+  checked: Checked,
+  rows: PublicationRow[] = [],
+  removal = REMOVE_PLAIN,
+): Story {
   const plan = { ...PLAN, plan: checked.applicable ? PLAN.plan : null, checked };
   return {
     decorators: [
@@ -37,6 +59,8 @@ function shown(detail: StackDetail, checked: Checked): Story {
           [STACK_GET]: okEnvelope(detail),
           [STACK_PLAN]: okEnvelope(plan),
           [STACK_CHECK]: okEnvelope(checked),
+          [STACK_REMOVE_PREVIEW]: okEnvelope(removal),
+          [PUBLICATION_LIST]: pageEnvelope(rows),
         },
       }),
     ],
@@ -81,3 +105,34 @@ export const RunningUnchanged: Story = shown(
 );
 
 export const TakenByAnotherStack: Story = shown(SHOP, FOREIGN);
+
+export const StackPublished: Story = shown(SHOP_WITH_PORTS, MOVED, [API_ADDRESS, WEB_ADDRESS]);
+
+async function found(root: HTMLElement, selector: string): Promise<HTMLElement> {
+  for (let round = 0; round < 100; round++) {
+    const element = root.querySelector<HTMLElement>(selector);
+    if (element !== null) {
+      return element;
+    }
+    await new Promise((done) => setTimeout(done, 50));
+  }
+  throw new Error(`${selector} did not appear`);
+}
+
+export const StackRemovePublished: Story = {
+  ...shown(SHOP_WITH_PORTS, CLEAN, [API_ADDRESS, WEB_ADDRESS], REMOVE_PUBLISHED),
+  play: async ({ canvasElement }) => {
+    (await found(canvasElement, '.buttons .remove')).click();
+    await found(canvasElement.ownerDocument.body, '[role="dialog"]');
+  },
+};
+
+export const StackLongDomain: Story = {
+  ...shown(SHOP_WITH_PORTS, MOVED, [API_ADDRESS, LONG_ADDRESS]),
+  globals: { viewport: { value: 'phone' } },
+  parameters: {
+    viewport: {
+      options: { phone: { name: 'Phone', styles: { width: '390px', height: '844px' } } },
+    },
+  },
+};

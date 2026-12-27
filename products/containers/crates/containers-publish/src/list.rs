@@ -3,20 +3,23 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-use keel::sdk::system::Caller;
-use keel_containers_core::api::{Subject, subject};
+use keel::sdk::system::{Caller, PermissionCatalogue};
+use keel_containers_core::api::{Subject, subject, subjects_in};
 
 use crate::api::{
-    Certificate, Condition, Deed, Look, Place, SITE_PENDING, SITE_SUSPENDED, SITE_TROUBLE, Websites,
+    Asking, Certificate, Condition, Deed, Look, Place, SITE_PENDING, SITE_SUSPENDED, SITE_TROUBLE,
+    Websites,
 };
 use crate::asker::Asker;
-use crate::change::{CREATE, DELETE, EDIT, is_local};
+use crate::change::{CREATE, DELETE, EDIT, NOT_FOUND, is_local};
 use crate::entity::{ACTIVE, ERROR, WAITING, publication};
 use crate::keeper::confirmed_gone;
 use crate::{MANAGE, READ, port};
 
 const LIST: &str = "containers.publication.list";
-const SCOPE: &str = "container";
+const SCOPE_CONTAINER: &str = "container";
+const SCOPE_SERVER: &str = "server";
+const SCOPE_PROJECT: &str = "project";
 const NOTE_CHANGED: &str = "containers.publication.note.changed";
 const NOTE_NAME_TAKEN: &str = "containers.publication.note.name_taken";
 const NOTE_PORT_GONE: &str = "containers.publication.note.port_gone";
@@ -34,7 +37,9 @@ const NOTE_PORT_APART: &str = "containers.publication.note.port_apart";
 struct Listed {
     id: String,
     container: String,
+    container_name: String,
     port: String,
+    address: Option<String>,
     publication: Option<String>,
     domain: Option<String>,
     url: Option<String>,
@@ -72,56 +77,22 @@ impl ListSource for Publications {
                 .field("filters[0].key")
                 .param("field", filter.key.as_str()));
         }
-        let id = query.scope.get(SCOPE).and_then(Value::as_str);
-        let id = id.ok_or_else(|| KeelError::not_found("keel.error.not_found"))?;
-        let found = subject(call, id).await?;
         let websites = call.require::<dyn Websites>()?;
         let asker = Asker::of(call)?;
-        let rows = publication::Entity::find()
-            .filter(publication::Column::ServerId.eq(found.server.as_str()))
-            .filter(publication::Column::Container.eq(found.name.as_str()))
-            .all(call.db())
-            .await?;
-        let gone = confirmed_gone(websites.as_ref(), &asker, &rows).await?;
-        let (leaving, rows): (Vec<_>, Vec<_>) =
-            rows.into_iter().partition(publication::Model::is_leaving);
-        let places: Vec<Place> = rows
-            .iter()
-            .map(|row| Place {
-                site: row.site_id.clone(),
-                domain: row.domain.clone(),
-            })
-            .collect();
-        let mut looks = websites.look(&asker, &places).await?;
-        let is_local = is_local(call, &found).await?;
-        let caller = call.require::<dyn Caller>()?;
-        let ways = Ways {
-            fit: port::fit(websites.as_ref(), caller.as_ref(), is_local, &found).await?,
-            is_here: websites.is_here(),
-            is_on: websites.is_on(&asker),
-        };
-        let mut open = if websites.may(&asker, Deed::Publish) {
-            ways.fit.clone()
+        let named = |name: &str| query.scope.get(name).and_then(Value::as_str);
+        let listed = if let Some(id) = named(SCOPE_CONTAINER) {
+            let found = subject(call, id).await?;
+            rows_of(call, &found, websites.as_ref(), &asker).await?
         } else {
-            BTreeSet::new()
+            let (Some(server), Some(project)) = (named(SCOPE_SERVER), named(SCOPE_PROJECT)) else {
+                return Err(KeelError::not_found(NOT_FOUND));
+            };
+            let mut listed = Vec::new();
+            for found in subjects_in(call, server, project).await? {
+                listed.extend(rows_of(call, &found, websites.as_ref(), &asker).await?);
+            }
+            listed
         };
-        for row in leaving.iter().filter(|row| !gone.contains(&row.site_id)) {
-            open.remove(&port::number(row.port));
-        }
-        let can_edit = !open.is_empty()
-            && asker.may_call(EDIT, MANAGE)
-            && websites.may(&asker, Deed::Retarget);
-        if !asker.may_call(CREATE, MANAGE) {
-            open.clear();
-        }
-        let rights = Rights {
-            open,
-            can_edit,
-            can_unpublish: asker.may_call(DELETE, MANAGE) && websites.may(&asker, Deed::Unpublish),
-        };
-        let listed = listed(&found, rows, &mut looks, &ways, &rights, &|key, params| {
-            asker.say(key, params)
-        });
         let total = listed.len() as u64;
         let size = query.page_size as usize;
         let start = (query.page as usize - 1).saturating_mul(size);
@@ -132,6 +103,63 @@ impl ListSource for Publications {
     }
 }
 
+async fn rows_of(
+    call: &Call<ListQuery>,
+    found: &Subject,
+    websites: &dyn Websites,
+    asker: &Asker<'_, ListQuery>,
+) -> Result<Vec<Listed>> {
+    let rows = publication::Entity::find()
+        .filter(publication::Column::ServerId.eq(found.server.as_str()))
+        .filter(publication::Column::Container.eq(found.name.as_str()))
+        .all(call.db())
+        .await?;
+    let gone = confirmed_gone(websites, asker, &rows).await?;
+    let (leaving, rows): (Vec<_>, Vec<_>) =
+        rows.into_iter().partition(publication::Model::is_leaving);
+    let places: Vec<Place> = rows
+        .iter()
+        .map(|row| Place {
+            site: row.site_id.clone(),
+            domain: row.domain.clone(),
+        })
+        .collect();
+    let mut looks = websites.look(asker, &places).await?;
+    let is_local = is_local(call, found).await?;
+    let caller = call.require::<dyn Caller>()?;
+    let ways = Ways {
+        fit: port::fit(websites, caller.as_ref(), is_local, found).await?,
+        is_here: websites.is_here(),
+        is_on: websites.is_on(asker.components()),
+    };
+    let mut open = if !found.is_busy && websites.may(asker, Deed::Publish) {
+        ways.fit.clone()
+    } else {
+        BTreeSet::new()
+    };
+    for row in leaving.iter().filter(|row| !gone.contains(&row.site_id)) {
+        open.remove(&port::number(row.port));
+    }
+    let can_edit =
+        !open.is_empty() && asker.may_call(EDIT, MANAGE) && websites.may(asker, Deed::Retarget);
+    if !asker.may_call(CREATE, MANAGE) {
+        open.clear();
+    }
+    let rights = Rights {
+        open,
+        can_edit,
+        can_unpublish: asker.may_call(DELETE, MANAGE) && websites.may(asker, Deed::Unpublish),
+    };
+    Ok(listed(
+        found,
+        rows,
+        &mut looks,
+        &ways,
+        &rights,
+        &|key, params| asker.say(key, params),
+    ))
+}
+
 fn listed(
     found: &Subject,
     rows: Vec<publication::Model>,
@@ -140,7 +168,7 @@ fn listed(
     rights: &Rights,
     say: &(dyn Fn(&str, Value) -> String + Send + Sync),
 ) -> Vec<Listed> {
-    let ports = port::tcp(found);
+    let ports = port::tcp(&found.ports);
     let mut published: BTreeMap<u16, publication::Model> = rows
         .into_iter()
         .map(|row| (port::number(row.port), row))
@@ -168,11 +196,13 @@ fn listed(
 }
 
 fn bare(found: &Subject, port: u16) -> Listed {
-    let port = port::shown(port);
+    let shown = port::shown(port);
     Listed {
-        id: format!("{}:{port}", found.id),
+        id: format!("{}:{shown}", found.id),
         container: found.id.clone(),
-        port,
+        container_name: found.name.clone(),
+        port: shown,
+        address: port::address(found, port),
         publication: None,
         domain: None,
         url: None,
@@ -196,7 +226,7 @@ fn waits(
     let inside = port::number(row.port);
     let port = port::shown(inside);
     let on_server = row.target.rsplit(':').next();
-    if !found.stands_alone {
+    if !found.is_own {
         let key = if found.is_changed {
             NOTE_CHANGED
         } else {
@@ -206,7 +236,7 @@ fn waits(
     }
     match target {
         None => Some(say(NOTE_PORT_GONE, json!({ "port": port }))),
-        Some(_) if port::leads(found, inside, &row.target) => None,
+        Some(_) if port::leads(&found.ports, inside, &row.target) => None,
         Some(target) if target.is_none() || (ways.is_here && !ways.fit.contains(&inside)) => {
             let params = json!({ "port": port, "former": on_server });
             Some(say(NOTE_PORT_APART, params))
@@ -261,13 +291,17 @@ fn shown(
     }
 }
 
+pub(crate) fn may_list(principal: &Principal, permissions: &dyn PermissionCatalogue) -> bool {
+    principal.scope.admits(LIST) && permissions.holds(principal, READ)
+}
+
 pub(crate) fn list() -> FunctionDef {
     function::<ListQuery, Page<Listed>>(LIST)
         .kind(Kind::List)
         .access(Level::Admin, READ)
         .unowned()
         .ui(List::new("containers.publication.list.title")
-            .scope([SCOPE])
+            .scope([SCOPE_CONTAINER, SCOPE_SERVER, SCOPE_PROJECT])
             .column(Column::new("port", ColumnType::Text).primary())
             .column(
                 Column::new("domain", ColumnType::Text)

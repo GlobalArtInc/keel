@@ -32,7 +32,7 @@ impl Websites for Off {
         false
     }
 
-    fn is_on(&self, _: &dyn Asking) -> bool {
+    fn is_on(&self, _: &dyn Components) -> bool {
         false
     }
 

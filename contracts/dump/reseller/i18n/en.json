@@ -1566,6 +1566,7 @@
         },
         "confirm": {
           "remove": "The container is deleted, a running one is stopped first. Everything written inside it outside volumes and folders is lost. Volumes, folders and images are kept.",
+          "remove_published": "Published on {domain}. What is published there is deleted from KeelPanel too, together with its certificates, FTP accounts and backups. The container is deleted about a minute later.",
           "restart": "The container stops and starts again. It does not answer for a short time.",
           "revert": "The previous version starts instead of the present one. It does not answer while it is being replaced. Volumes and folders stay as they are now: a rollback does not bring their data back.",
           "stop": "The container stops and stays stopped until it is started again.",
@@ -1599,6 +1600,7 @@
           "operation": "There is no operation {id}",
           "other": "The server refused for a reason without a description: {key}",
           "port_inside": "Enter the port inside the container",
+          "recreated": "While the deletion waited, {name} was created again outside Keel. The new container was not deleted. If it is not needed either, delete it too.",
           "repeated": "{name} is given twice",
           "rolled_back": "The new version was not kept, the former one is put back. The reason: {cause}",
           "server": "The server is no longer in the list",
@@ -1733,6 +1735,7 @@
           "stopping": "Stopping the container",
           "stuck": "The former version is not back yet, it is being tried again. The reason: {cause}",
           "undo": "Putting the former version back",
+          "unpublish": "Waiting for the domain to stop leading to the container",
           "unrecorded": "The chosen version is in place, but the outcome could not be written down yet, it is being tried again. The reason: {cause}",
           "volumes": "Creating the volumes",
           "waiting": "Waiting for the container"
@@ -2250,10 +2253,11 @@
           "server_port_rests": "{domain} led to port {port} of the server until recently, and its last requests may still come there. Choose another port or try again in 10 minutes. If that does not help, look at the website in KeelPanel",
           "server_port_rests_off": "{domain} led to port {port} of the server, and while KeelPanel is off it is not known whether the website let the port go. Choose another port, or turn KeelPanel on and try again in 10 minutes",
           "server_port_taken": "{domain} leads to port {port} of the server. Choose another port",
-          "still_leaving": "{domain} is still being unpublished from {name}. Try again in a minute. If that does not help, look at the website in KeelPanel",
+          "still_leaving": "{domain} still leads to {name}, so the container is kept. Look at the website in KeelPanel to see why it is not deleted, then delete the container again",
           "still_leaving_off": "{domain} is still being unpublished from {name}, and KeelPanel is off. Turn KeelPanel on and try again in a minute",
-          "unpublish_first": "{name} is published on {domain}. Unpublish first",
+          "unpublish_first": "{name} is published on {domain}. Confirm that what is published there is deleted too, or unpublish first",
           "unpublish_first_off": "{name} is published on {domain}, and KeelPanel is off. Turn KeelPanel on and unpublish first",
+          "unpublish_first_web_off": "{name} is published on {domain}, and the component Web server of KeelPanel is off. Turn it on, or unpublish first",
           "user": "There is no such hosting user"
         },
         "follow": {

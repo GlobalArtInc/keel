@@ -29,6 +29,7 @@
       },
       "confirm": {
         "remove": "The container is deleted, a running one is stopped first. Everything written inside it outside volumes and folders is lost. Volumes, folders and images are kept.",
+        "remove_published": "Published on {domain}. What is published there is deleted from KeelPanel too, together with its certificates, FTP accounts and backups. The container is deleted about a minute later.",
         "restart": "The container stops and starts again. It does not answer for a short time.",
         "revert": "The previous version starts instead of the present one. It does not answer while it is being replaced. Volumes and folders stay as they are now: a rollback does not bring their data back.",
         "stop": "The container stops and stays stopped until it is started again.",
@@ -62,6 +63,8 @@
         "operation": "There is no operation {id}",
         "other": "The server refused for a reason without a description: {key}",
         "port_inside": "Enter the port inside the container",
+        "ports_changed": "{name} was changed meanwhile. Open its page again and repeat",
+        "recreated": "While the deletion waited, {name} was created again outside Keel. The new container was not deleted. If it is not needed either, delete it too.",
         "repeated": "{name} is given twice",
         "rolled_back": "The new version was not kept, the former one is put back. The reason: {cause}",
         "server": "The server is no longer in the list",
@@ -196,6 +199,7 @@
         "stopping": "Stopping the container",
         "stuck": "The former version is not back yet, it is being tried again. The reason: {cause}",
         "undo": "Putting the former version back",
+        "unpublish": "Waiting for the domain to stop leading to the container",
         "unrecorded": "The chosen version is in place, but the outcome could not be written down yet, it is being tried again. The reason: {cause}",
         "volumes": "Creating the volumes",
         "waiting": "Waiting for the container"

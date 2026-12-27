@@ -4,6 +4,7 @@ mod panel;
 mod poll;
 mod publications;
 mod registries;
+mod stack_publications;
 mod stack_steps;
 mod stacks;
 mod stacks_apply;

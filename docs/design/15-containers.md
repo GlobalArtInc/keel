@@ -938,6 +938,22 @@ that there is something to apply although no container changes: the text, the va
 services differ from the applied ones, a failed apply left another number of expected services, or a
 volume or a network is missing. Without steps and without it an apply is refused.
 
+**Domains.** Checking, saving, planning and applying ask the module of publications about every service
+that would be made or made again and about every container whose name the file no longer has, by the
+rules of section 18. What it refuses joins `blocked` with the domain in it. Such a file can be saved, but
+it has no plan and is not applied: when it asks for a port another domain leads to or has just left, and
+when a published port of the stack itself would disappear with its service, with another
+`container_name` or with another port inside. A service that takes the container name of another one
+does not take its domain: the former container counts as going away, whatever ports the new one has.
+The website is not withdrawn by itself, since a slip in the file would cost its certificate. A published port that only gets another number on the server is applied,
+and `websites` in the answer lists it: `service`, `domain`, `from` and `to`. The website moves after the
+end of the operation; if the apply fails and the former container is back, it has not moved. The rows are
+part of the mark, so if a port that the apply moves or drops is published or unpublished after the look,
+the mark is another one or there is no plan any more, and the apply is refused. A caller who may not read
+`containers.publication.list` gets no rows, neither in the answer nor in the mark, but the refusals name
+the domain to whoever may read the stack. An error while the publications are read is an error of the
+call and never a permission.
+
 **What counts as applied.** With the applied text Keel keeps, sealed, a mark of every service, made
 of its whole description with its values and files, and the engine number of the container made from
 it. A service stays when both agree. It is recreated when the mark differs, when the container was
@@ -954,13 +970,15 @@ data behind it could not be. When no container was touched, only the reason is k
 **Start, stop, restart, remove** are the same kind of operation over the containers the stack has.
 Stop and remove go backwards. Removing a stack takes away its containers, its own networks and what
 Keel keeps about it; volumes and folders stay on the server, and so does a network with a `name` of
-its own, which another stack may share.
+its own, which another stack may share. A stack with services published on domains is removed only
+together with their websites. They are withdrawn at once, and the first step waits until all of them
+are gone and the ports have rested, as section 18 says.
 
 **Refused for now, in words and with the line:** a folder of the server by its absolute path, a port
 without a number on the server, a port below 1024 or another closed one, an address other than the
 server itself, a user that is not a number, and a secret in `command`, `entrypoint`, `labels` or
 `healthcheck`, which the agent keeps in the open. A stack whose name already runs on the server
-without Keel is not applied. Taking it under management and publishing on a domain come later.
+without Keel is not applied. Taking it under management comes later.
 The rules of a description that are the same on every server are checked with the text: the numbers
 of variables and files, the ranges of the limits, the capabilities, the labels of the engine. What
 only the policy of a server decides, its open labels, the extra capabilities and the ceiling of
@@ -1028,21 +1046,25 @@ are written in one transaction, and an error of KeelPanel undoes both. A website
 without its row or the other way round, so an error of a nested call is always passed on, at most
 with its field renamed to the one of the form (`target` is `port`).
 
-- Only a container Keel made itself, outside a stack and on the server of the panel, is published,
+- Only a container Keel made itself, in a stack or not, on the server of the panel is published,
   and only a port with the address `127.0.0.1`. Ports the server needs itself are refused by
   KeelPanel, which `hosting.site.admitted` answers beforehand.
+- While an operation on the container is under way, one on its stack included, `create` and `edit` are
+  refused with `containers.failed.in_progress`: an apply has already checked its ports, and a new
+  publication would pass that check by. An operation of either kind that did not succeed
+  counts too until the server is read again. The list offers neither Publish nor Edit meanwhile; the
+  notes and Unpublish stay as they are.
 - The key is the server, the name of the container and the port inside, so an update, which makes the
   container again under the same name, keeps the publication. If the container was changed outside
-  Keel, or the name now belongs to a container Keel did not make or to a service of a stack, or the
-  port is gone or its address cannot be published, the row is `waiting`: the domain goes on leading to
-  the same port of the server, whoever listens there once the 10 minutes of section 9 are over, and the
-  note says so. A container of another kind is offered nothing but Unpublish.
+  Keel, or the name now belongs to a container Keel did not make, or the port is gone or its address
+  cannot be published, the row is `waiting`: the domain goes on leading to the same port of the
+  server, whoever listens there once the 10 minutes of section 9 are over, and the note says so. A container of another kind is offered nothing but Unpublish.
 - If the port inside only got another port of the server, the website follows it. The internal
   function `containers.publication.follow` locks the server, the publication and the website, compares
   the port in the last reading of the server with `target` and calls `Websites::retarget` only when
   they differ, so a repeat does nothing and of two checks at once one moves the website. The row and the
   website change in one transaction. It moves only to what may be published anew: a running, unchanged
-  container of Keel outside a stack, a port at `127.0.0.1` which `hosting.site.admitted` allows. A
+  container of Keel, a port at `127.0.0.1` which `hosting.site.admitted` allows. A
   stopped container does not hold its port, so another may listen there. While an operation on the
   container is under way, or one that failed is newer than the last reading, nothing moves. While
   `target` is still one of the addresses of the port inside, nothing moves either. The new port must be
@@ -1069,22 +1091,76 @@ with its field renamed to the one of the form (`target` is `port`).
   It is refused on `serverPort`, with the domain, while a live publication of another container leads to
   that port, a `leaving` one has not rested its 60 seconds, or the port is held for another container.
   With KeelPanel off a website that is not known to be gone keeps the port, and the answer says to turn
-  KeelPanel on. The container itself gets its own port back at once. Stacks do not ask yet.
+  KeelPanel on. The container itself gets its own port back at once. A stack asks the same for every TCP
+  port at `127.0.0.1` of every service it is to make, under the same lock.
+- Whoever is to change the ports of a container asks `Publications::may_change` first, with all the ports
+  the container will have, or with none if it goes away or its name passes to another service of the
+  stack. A port without an address is one at `127.0.0.1`.
+  The answer is a refusal or the list of the websites that will follow. A live publication refuses when
+  its port inside is gone or has no address at `127.0.0.1` (`port_published`), when the number on the
+  server changes while KeelPanel or its component Web server is off (`follow_off`), and when a website may
+  not lead to the new number (`follow_closed`). A `leaving` one refuses until it has rested, unless the
+  container keeps the port of the server the website leads to (`port_leaving`, or `still_leaving_off`
+  while KeelPanel is off and the website is not known to be gone). Like the creation of a container, the
+  question may write a missing `gone_at` on a connection of its own, so whoever asks holds the row of the
+  server and no row of a publication.
+- `containers.container.revert` brings the previous version back with the ports it had, so it asks the
+  same as an apply: `may_change` with all those ports, then `may_take` for every TCP port at `127.0.0.1`,
+  under the lock of the server. The ports come from the agent (`containers.get`), which is asked before
+  the transaction; what a caller sends in their place is overwritten. When the agent does not answer, its
+  refusal is passed on and no operation is put. When it knows no previous version, or the container is not
+  the one it told of, the answer is `containers.container.error.ports_changed`; the operation compares the
+  container once more before the server is told to change it. The containers are read before the operation
+  is closed and again after it: between its end and the reading nobody can publish a port that is gone.
 - A repeat with the same container, port, domain and user answers the publication there is. Another
   domain on the same port is refused on `port`.
-- Deleting a container, whoever made or changed it, is refused while its name on that server is
-  published. The module of containers asks through the trait `Publications` and knows nothing of
-  websites. Creating a publication and deleting a container both lock the row of the server first, so
-  neither passes the other. The order of locks is server, publication, website, zone. The deletion of
-  a website in KeelPanel keeps to it: a `within` hook runs before the handler, so it takes the
-  publication before the handler takes the website.
+- Deleting a container, whoever made or changed it, while its name on that server is published is
+  refused with the domains (`containers.publication.error.unpublish_first`) unless the call has
+  `unpublish: true`. With it every website of the container is withdrawn in the transaction of that
+  call and with the rights of the caller: all of them or none, and a refusal of the deletion itself
+  undoes the withdrawal too. A `within` hook of `containers.container.remove` does this; the module of
+  containers knows the trait `Publications` and nothing of websites. The confirmation is filled by
+  `containers.container.remove.preview`: it names the domains, says what goes with them and adds the
+  parameter by itself. A caller who may not read `containers.publication.list`, for want of the mask or
+  of the right, gets the preview of a container that is not published.
+- The hook and the creation of a publication both lock the row of the server first, so neither passes
+  the other. The order of locks is server, publication, website, zone; the hook takes all publications
+  of the container at once, in the order of their ids. The deletion of a website in KeelPanel keeps to
+  it: a `within` hook runs before the handler, so it takes the publication before the handler takes the
+  website. The hook of a deletion never asks for missing websites as the task below does: that writes on
+  a connection of its own, to rows the hook has locked.
+- The deletion begins at once and its operation stays `waiting` until every website is gone and 60
+  seconds have passed since ([07-ecosystem.md](07-ecosystem.md)). Only then is the server asked to
+  delete the container. Until that moment the container is left as it is and keeps its port, so the
+  domain never leads to a port another program could take; the rule of section 9 for a port just left
+  stays the second line. The task looks every second. A restart of Keel does not end the wait, it begins
+  anew. A cancel ends it: the container stays, the domains do not come back. While it waits, no other
+  operation on the container begins and nothing is published on it.
+- The operation keeps which container was asked to be deleted and compares it with the one there is
+  before the server is asked. If another one, made outside Keel, has the name by then, the operation
+  fails with `containers.container.error.recreated` and nothing is deleted. A container the engine no
+  longer has is recognised by the number of its record.
+- After 10 minutes of waiting the operation fails with the last reason, as a rule
+  `containers.publication.error.still_leaving`, and the container stays as it was. KeelPanel goes on
+  deleting the website by itself, and another deletion of the container waits again, without `unpublish`
+  since nothing is published any more. An error while the rows are read is not a permission: it counts
+  as "not yet".
+- Removing a stack follows the same rules for all containers of the stack at once: refused with all
+  their domains and the name of the stack, or, with `unpublish: true`, every website is withdrawn in
+  the transaction of that call or none is. `containers.stack.remove` does it in its own handler, by
+  `withdraw_all` of the module of publications, after it has checked what there is to remove and
+  before it puts the operation. The order of locks is server, stack, publications by their ids,
+  website, zone. The names of the containers are kept in the plan of the operation, and it stays
+  `waiting` until the ports of all of them are free. Before that no step is begun, so after a cancel
+  or 10 minutes of waiting the stack is whole, only without its domains.
 - Unpublishing does not delete the row. It becomes `leaving`, and `gone_at` is written when KeelPanel
   deletes the row of the website, which it does after nginx has let the port go. A website that is
-  already missing when it is unpublished gives `gone_at` at once. A container is deleted no sooner than
-  60 seconds after `gone_at` ([07-ecosystem.md](07-ecosystem.md)), and its `leaving` rows go in the
-  same transaction; before that the answer is `containers.publication.error.still_leaving`. If a
-  `leaving` row has no `gone_at`, the deletion asks KeelPanel for the website by `hosting.site.get`, and
-  when there is none writes `gone_at` on a connection of its own, since the refused call is rolled back.
+  already missing when it is unpublished gives `gone_at` at once. If a `leaving` row has no `gone_at`,
+  the waiting task and the job `containers.publication.catch_up` ask KeelPanel for the website by
+  `hosting.site.get`, and when there is none write `gone_at`.
+- A `leaving` row is deleted 60 seconds after `gone_at` by the task that waits for it or by the job,
+  whether its container is still there or not. The statement checks the state and the time itself, so
+  a row published again meanwhile stays.
 - A container whose deletion is done and whose row the server was not read for again counts as being
   deleted, so nothing is published on it.
 - A `leaving` row is not a publication: the list shows its port as an ordinary one, and the port can be
@@ -1106,9 +1182,9 @@ with its field renamed to the one of the form (`target` is `port`).
 The modules are three. `containers_publication` is always loaded and owns the table, the functions
 and the words. The bridge to `panel` loads `containers_publication_local` beside it when KeelPanel is
 enabled and `containers_publication_off` when it is not. With KeelPanel off the rows are listed with
-their domains and without links or actions, nothing can be published, and a container that is published,
-or whose website is not known to be gone, cannot be deleted: KeelPanel has to be turned on and the port
-unpublished first.
+their domains and without links or actions, nothing can be published, and the deletion of a container
+that is published, or whose website is not known to be gone, is refused at once, with `unpublish` too
+(`unpublish_first_off`, `still_leaving_off`): KeelPanel has to be turned on first.
 
 The websites are reached inside the call, where neither the switch of the component nor the scope of
 a token is looked at for ordinary functions, so the local side does it itself before anything is
@@ -1116,12 +1192,16 @@ written:
 
 - A token needs a mask for the function of KeelPanel too: `hosting.site.publish`, `.retarget` or
   `.unpublish`. With `containers.*` alone the answer is `keel.error.token_scope`. The record needs a
-  mask for `dns.record.create` besides.
+  mask for `dns.record.create` besides. Deleting a published container with `unpublish` needs the masks
+  `containers.publication.delete` and `hosting.site.unpublish` besides its own, and so does removing a
+  published stack.
 - While the component Web server is off, publishing and moving are refused with
   `keel.error.component_off`, and so is publishing with a record while the component of KeelDNS is
   off. Unpublishing is allowed: the website goes to `removing`, and KeelPanel repeats the deletion of
-  its files until it succeeds. A server where nginx is not installed is not told apart: the website is
-  made and its row says that it does not work.
+  its files until it succeeds. Deleting a published container is refused then with
+  `containers.publication.error.unpublish_first_web_off`, also with `unpublish`: the port is unpublished
+  on its own first. A server where nginx is not installed is not told apart: the website is made and its
+  row says that it does not work.
 
 ## 19. Modules, tables, functions, permissions
 
@@ -1129,7 +1209,7 @@ written:
 |-------|--------|-----------|------------|
 | `containers-servers` | `containers_server` | `containers.server.*` | — |
 | `containers-core` | `containers` | `containers.container.*`, `containers.image.*`, `containers.volume.*`, `containers.network.*`, `containers.registry.*` | `containers_server` |
-| `containers-stacks` | `containers_stack` | `containers.stack.*` | `containers_server`, `containers` |
+| `containers-stacks` | `containers_stack` | `containers.stack.*` | `containers_server`, `containers`, `containers_publication` |
 | `containers-publish` | `containers_publication` | `containers.publication.*` | `containers_server`, `containers`, `cron` |
 | `containers-publish-local` | `containers_publication_local` | none: the websites through KeelPanel of this installation | `containers_publication`, `hosting`, `hosting_certificate`, `hosting_site` |
 | `containers-publish-off` | `containers_publication_off` | none: the same trait while KeelPanel is off | `containers_publication` |
@@ -1149,19 +1229,31 @@ reach the registry, the image is asked for without the login. The right
 `containers.container.manage` is enough for all of it, the kept login, the new volumes and the new
 network included.
 
+`containers.container.remove` takes `unpublish`, which has to be `true` when the container is published
+(section 18). `containers.container.remove.preview` is what its confirmation is filled with: the usual
+words and, for a published container, a warning with the domains and the option `unpublish`, which the
+confirmation always sends. A caller of the API sends it by itself.
+
 The functions of `containers_stack` are `containers.stack.list`, `.get`, `.check`, `.save`,
-`.delete` (a draft that was never applied), `.plan`, `.apply`, `.start`, `.stop`, `.restart` and
-`.remove`. `.check` changes nothing, but a new value for a secret of a saved stack goes to the audit
-log by its name: otherwise a secret could be guessed without a trace.
+`.delete` (a draft that was never applied), `.plan`, `.apply`, `.start`, `.stop`, `.restart`,
+`.remove` and `.remove.preview`. `.check` changes nothing, but a new value for a secret of a saved
+stack goes to the audit log by its name: otherwise a secret could be guessed without a trace.
+`.remove` takes `unpublish` as the deletion of a container does, and `.remove.preview` answers a
+warning with the domains of all services and that option, or nothing when none is published.
 
 The functions of `containers_publication` are `containers.publication.list`, `.create`, `.edit` (the
 port inside), `.get`, `.delete` (Unpublish), `.defaults` (what the form opens with) and the choices
-`.containers`, `.ports` and `.users`; `.behind` and `.follow` are internal (section 18). The list takes the container in `scope.container` and answers a
-row for each of its TCP ports, published or not, then the publications whose port is gone:
+`.containers`, `.ports` and `.users`; `.behind` and `.follow` are internal (section 18). The list
+takes the container in `scope.container`, or a stack in `scope.server` and `scope.project`, the name
+of the stack, and then goes through the containers of the stack Keel has a record of, by name: its own
+and the ones changed outside Keel, which still hold their domains. A stack nobody knows has an empty
+list. For each container it answers a row for each of its TCP ports, published or not, then the
+publications whose port is gone:
 
 | Member | Meaning |
 |--------|---------|
 | `id`, `container`, `port` | `<container>:<port>`, the container, the port inside such as `8080/tcp` |
+| `address` | where the port comes out on the server, such as `127.0.0.1:8080` or `[::1]:8080`: the one at `127.0.0.1` if there are several, null when the port is gone |
 | `publication`, `domain`, `url` | null while the port is not published; `url` is null too when the website cannot be opened |
 | `state` | `active`, `waiting` or `error` |
 | `note` | why it waits or does not work, or why there is no certificate, in the language of the caller |
@@ -1182,7 +1274,7 @@ without rebuilding tables. Rows of a server go with it (`ON DELETE CASCADE`). Mi
 | `containers_stack` | `server_id`, `name` (unique per server), `file`, `applied_sealed` (the file and the values that were applied last with the marks of the services, sealed whole), `applying_sealed` (the same for an apply that is under way), `expected` (how many services have to run: those of the applied text, and after a failed apply those that stayed together with those it was to make), `state` (what was asked for last: `draft`, `running` or `stopped`; the shown state is counted from the containers when it is read, and is `unknown` while the server does not answer), `error` (why the last operation failed), `revision` (a save names the one it started from, so two windows do not overwrite each other) |
 | `containers_stack_variable` | `stack_id`, `name` (unique per stack), exactly one of `value` and `sealed` |
 | `containers_stack_file` | `stack_id`, `name` (unique per stack), `content` (sealed when `secret`), `size`, `mark` (given by the agent, section 8), `secret` |
-| `containers_publication` | `server_id`, `container` (the name) and `port` (inside; unique together), `container_id` (for reference), `stack_id` and `service` (for services of stacks, not used yet), `domain`, unique `site_id`, `account_id`, `user_id`, `target`, `state` (`active`, `waiting`, `error`, `leaving`), `reason`, `gone_at` (when the website of a `leaving` row was gone) |
+| `containers_publication` | `server_id`, `container` (the name) and `port` (inside; unique together), `container_id` (for reference), `stack_id` and `service` (always empty and not needed: a service is known by the name of its container, which stays when it is made again), `domain`, unique `site_id`, `account_id`, `user_id`, `target`, `state` (`active`, `waiting`, `error`, `leaving`), `reason`, `gone_at` (when the website of a `leaving` row was gone) |
 | `containers_publication_port` | `server_id`, `port` (of the server) and `site_id` (the three are the key), `container` (the name it is held for), `domain` it led from, `until` (when the port is free for others, unless the website still has to leave it) |
 
 Permissions, all of level `admin`: `containers.server.read` and `.manage`,
