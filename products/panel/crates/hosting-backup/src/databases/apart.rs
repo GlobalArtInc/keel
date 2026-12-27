@@ -1,16 +1,18 @@
 use std::collections::BTreeSet;
 
 use keel::prelude::*;
-use keel::sdk::sea_orm::sea_query::IntoCondition;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Set};
-use keel::sdk::serde_json;
+use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::sea_orm::{
+    ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+};
+use keel_hosting_db::api::RemotePostgres;
 use keel_system::backup::api::Copies;
 
-use super::row::{ActiveModel, Column, Entity};
+use super::row::{ActiveModel, Column, Entity, Model};
 use super::shelf::{change, locked};
 use super::vault::Vault;
 use super::{MISSING, SOURCE};
-use crate::away::settled;
+use crate::away::{begin, commit, settled};
 use crate::count::{Change, Files, Standing};
 use crate::part::KEPT_AFTERWARDS;
 
@@ -79,37 +81,93 @@ fn remove_after_commit<P>(call: &Call<P>, files: Vec<String>) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn forget_databases(call: Call<Value>) -> Result<()> {
-    let ids: Vec<Id> = serde_json::from_value(call.params()["ids"].clone())?;
-    let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
-    leave_behind(&call, Column::DatabaseId.is_in(ids)).await?;
-    Ok(())
-}
-
-pub(crate) async fn forget_accounts(call: &Call<Id>) -> Result<usize> {
-    let account = call.params().to_string();
-    let left = leave_behind(call, Column::AccountId.eq(account.as_str())).await?;
+pub(crate) async fn forget_account(tx: &Db, account: &str) -> Result<usize> {
+    let rows = locked(tx, Column::AccountId.eq(account)).await?;
+    if rows.is_empty() {
+        return Ok(0);
+    }
     Entity::update_many()
         .set(ActiveModel {
             account_id: Set(None),
             ..Default::default()
         })
-        .filter(Column::AccountId.eq(account))
-        .exec(call.tx()?)
+        .filter(Column::Id.is_in(ids_of(&rows)))
+        .exec(tx)
         .await?;
-    Ok(left)
+    Ok(rows.len())
 }
 
-async fn leave_behind<P>(call: &Call<P>, theirs: impl IntoCondition) -> Result<usize> {
-    let tx = call.tx()?;
-    let rows = locked(tx, theirs).await?;
-    if rows.is_empty() {
-        return Ok(0);
+pub(super) async fn let_go_of_the_gone<P>(call: &Call<P>) -> Result<()> {
+    let db = call.db();
+    let remote = call.require::<dyn RemotePostgres>()?;
+    let seen = Entity::find().filter(bound()).all(db).await?;
+    let gone = without_a_database(db, remote.as_ref(), &seen).await?;
+    if gone.is_empty() {
+        return Ok(());
     }
     let copies = call.require::<dyn Copies>()?;
     let now = call.require::<dyn Clock>()?.now();
-    let ids = ids_of(&rows);
-    let places = settled(tx, copies.as_ref(), SOURCE, &ids).await?;
+    let tx = begin(db).await?;
+    let rows = Entity::find()
+        .filter(bound())
+        .filter(Column::Id.is_in(gone))
+        .order_by_asc(Column::Id)
+        .lock_exclusive()
+        .all(&tx)
+        .await?;
+    let gone = without_a_database(&tx, remote.as_ref(), &rows).await?;
+    if gone.is_empty() {
+        return Ok(());
+    }
+    leave_behind(&tx, copies.as_ref(), now, gone).await?;
+    commit(tx).await
+}
+
+fn bound() -> Condition {
+    Condition::all()
+        .add(Column::StorageId.is_not_null())
+        .add(Column::DatabaseId.is_not_null())
+}
+
+async fn without_a_database(
+    db: &Db,
+    remote: &dyn RemotePostgres,
+    rows: &[Model],
+) -> Result<Vec<String>> {
+    let named: BTreeSet<String> = rows
+        .iter()
+        .filter_map(|row| row.database_id.clone())
+        .collect();
+    let named: Vec<String> = named.into_iter().collect();
+    let known = remote.known(db, &named).await?;
+    let mut gone: Vec<&Model> = rows
+        .iter()
+        .filter(|row| {
+            row.database_id
+                .as_ref()
+                .is_some_and(|id| !known.contains(id))
+        })
+        .collect();
+    if gone.is_empty() {
+        return Ok(Vec::new());
+    }
+    let servers: BTreeSet<String> = remote
+        .servers(db)
+        .await?
+        .into_iter()
+        .map(|server| server.id)
+        .collect();
+    gone.retain(|row| servers.contains(&row.server_id));
+    Ok(gone.into_iter().map(|row| row.id.clone()).collect())
+}
+
+async fn leave_behind(
+    tx: &Db,
+    copies: &dyn Copies,
+    now: DateTime<Utc>,
+    ids: Vec<String>,
+) -> Result<()> {
+    let places = settled(tx, copies, SOURCE, &ids).await?;
     let (mut stored, unsent): (Vec<String>, Vec<String>) =
         ids.iter().cloned().partition(|id| places.is_stored(id));
     stored.retain(|id| !places.is_parting(id));
@@ -121,6 +179,5 @@ async fn leave_behind<P>(call: &Call<P>, theirs: impl IntoCondition) -> Result<u
         only_here: ids,
         ..Change::default()
     };
-    change(tx, left).await?;
-    Ok(rows.len())
+    change(tx, left).await
 }

@@ -58,7 +58,7 @@ async fn ruled(harness: &Harness, server: &str, local: u32, remote: u32) {
     execute(harness, &format!("INSERT INTO hosting_backup_rule (id, scope, server_id, enabled, schedule, keep_local, keep_remote, storage_id, next_at, created_at, updated_at) VALUES ('{}', 'databases', '{server}', true, '0 3 * * *', {local}, {remote}, '{STORAGE}', '9999-01-01', now(), now())", Id::generate())).await;
 }
 
-async fn kept(harness: &Harness, database: &str, hour: u32, state: &str) -> String {
+async fn kept(harness: &Harness, server: &str, database: &str, hour: u32, state: &str) -> String {
     let id = Id::generate().to_string();
     fs::create_dir_all(dumps(harness)).expect("the directory");
     fs::write(dumps(harness).join(format!("{id}.dump")), DUMP).expect("a dump");
@@ -68,7 +68,7 @@ async fn kept(harness: &Harness, database: &str, hour: u32, state: &str) -> Stri
     } else {
         "NULL, NULL, NULL".to_owned()
     };
-    execute(harness, &format!("INSERT INTO hosting_backup_database (id, server_id, server_name, database, file, state, bytes, digest, major, storage_id, keep_remote, created_at) VALUES ('{id}', '{SERVER}', 'Remote', '{database}', '{id}.dump', '{state}', {made}, (SELECT id FROM backup_storage), 5, '2026-09-26T0{hour}:00:00Z')")).await;
+    execute(harness, &format!("INSERT INTO hosting_backup_database (id, server_id, server_name, database, file, state, bytes, digest, major, storage_id, keep_remote, created_at) VALUES ('{id}', '{server}', 'Remote', '{database}', '{id}.dump', '{state}', {made}, (SELECT id FROM backup_storage), 5, '2026-09-26T0{hour}:00:00Z')")).await;
     id
 }
 
@@ -96,15 +96,17 @@ async fn what_a_stop_cut_short_is_cleared_at_the_start_and_every_hour() {
     fs::create_dir(&place).expect("the data directory");
     let at = Some(instant("2026-09-26T02:30:00Z"));
     let harness = panel_of(&site, composed(&site).data_dir(&place), at).await;
-    let whole = kept(&harness, "shop", 0, "active").await;
-    let cut = kept(&harness, "shop", 1, "running").await;
+    let whole = kept(&harness, SERVER, "shop", 0, "active").await;
+    let cut = kept(&harness, SERVER, "shop", 1, "running").await;
     fs::write(dumps(&harness).join("notes.txt"), "x").expect("a file of somebody else");
+    let unknown = format!("{}.dump", Id::generate());
+    fs::write(dumps(&harness).join(&unknown), DUMP).expect("a file without a row");
     let database = harness.stop().await;
 
     let base = composed(&site).data_dir(&place).database(database);
     let harness = panel_of(&site, base, at).await;
     let mut left = files_of(&[&whole]);
-    left.insert("notes.txt".to_owned());
+    left.extend(["notes.txt".to_owned(), unknown]);
     assert_eq!(files(&harness), left);
     let interrupted = "hosting.backup.error.interrupted";
     let mut states = vec![
@@ -113,9 +115,7 @@ async fn what_a_stop_cut_short_is_cleared_at_the_start_and_every_hour() {
     ];
     assert_eq!(rows(&harness, STATES).await, states);
 
-    let later = kept(&harness, "shop", 2, "running").await;
-    let orphan = format!("{}.dump", Id::generate());
-    fs::write(dumps(&harness).join(orphan), DUMP).expect("a file without a row");
+    let later = kept(&harness, SERVER, "shop", 2, "running").await;
     run_job(&harness, SCHEDULED_JOB).await;
     states.push(format!("{later} error {interrupted}"));
     assert_eq!(rows(&harness, STATES).await, states);
@@ -127,30 +127,39 @@ async fn what_a_stop_cut_short_is_cleared_at_the_start_and_every_hour() {
 async fn copies_are_counted_apart_on_the_server_and_in_the_storage() {
     let site = Site::new();
     let harness = started(&site).await;
-    execute(&harness, REMOTE).await;
     execute(&harness, CONNECTED).await;
     ruled(&harness, SERVER, 1, 2).await;
-    let blog = kept(&harness, "blog", 0, "active").await;
-    let one = kept(&harness, "shop", 0, "active").await;
-    let two = kept(&harness, "shop", 1, "active").await;
-    let three = kept(&harness, "shop", 2, "active").await;
+    let blog = kept(&harness, SERVER, "blog", 0, "active").await;
+    let before = kept(&harness, SERVER, "shop", 0, "active").await;
     execute(
         &harness,
-        "UPDATE hosting_backup_database SET keep_remote = 2",
+        "UPDATE hosting_backup_database SET database_id = 'before' WHERE database = 'shop'",
+    )
+    .await;
+    let one = kept(&harness, SERVER, "shop", 0, "active").await;
+    let two = kept(&harness, SERVER, "shop", 1, "active").await;
+    let three = kept(&harness, SERVER, "shop", 2, "active").await;
+    execute(
+        &harness,
+        "UPDATE hosting_backup_database SET keep_remote = 2, database_id = CASE database WHEN 'shop' THEN coalesce(database_id, 'after') END",
     )
     .await;
     run_job(&harness, SCHEDULED_JOB).await;
-    assert_eq!(files(&harness), files_of(&[&blog, &one, &two, &three]));
-    for id in [&blog, &one, &two, &three] {
+    assert_eq!(
+        files(&harness),
+        files_of(&[&blog, &before, &one, &two, &three])
+    );
+    for id in [&blog, &before, &one, &two, &three] {
         arrived(&harness, id).await;
     }
 
     run_job(&harness, SCHEDULED_JOB).await;
-    assert_eq!(files(&harness), files_of(&[&blog, &three]));
+    assert_eq!(files(&harness), files_of(&[&blog, &before, &three]));
     assert_eq!(
         rows(&harness, KEPT).await,
         [
             format!("{blog} true"),
+            format!("{before} true"),
             format!("{two} false"),
             format!("{three} true")
         ]
@@ -158,6 +167,7 @@ async fn copies_are_counted_apart_on_the_server_and_in_the_storage() {
     let stored: BTreeSet<String> = rows(&harness, COPIES).await.into_iter().collect();
     let expected = [
         format!("{blog} stored"),
+        format!("{before} stored"),
         format!("{one} deleting"),
         format!("{two} stored"),
         format!("{three} stored"),
@@ -172,7 +182,7 @@ async fn copies_are_counted_apart_on_the_server_and_in_the_storage() {
     run_job(&harness, SCHEDULED_JOB).await;
     let named = "SELECT id FROM hosting_backup_database WHERE storage_id IS NOT NULL";
     assert!(rows(&harness, named).await.is_empty());
-    assert_eq!(files(&harness), files_of(&[&blog, &three]));
+    assert_eq!(files(&harness), files_of(&[&blog, &before, &three]));
     harness.finish().await;
 }
 
@@ -183,8 +193,8 @@ async fn a_copy_is_deleted_here_or_everywhere_and_only_by_an_administrator() {
     execute(&harness, REMOTE).await;
     execute(&harness, CONNECTED).await;
     ruled(&harness, SERVER, 5, 5).await;
-    let one = kept(&harness, "shop", 0, "active").await;
-    let two = kept(&harness, "shop", 1, "active").await;
+    let one = kept(&harness, SERVER, "shop", 0, "active").await;
+    let two = kept(&harness, SERVER, "shop", 1, "active").await;
     run_job(&harness, SCHEDULED_JOB).await;
     arrived(&harness, &one).await;
     let chosen = json!({ "ids": [one, two] });
@@ -244,49 +254,64 @@ async fn copies_outlive_their_database_their_account_and_their_server() {
     let site = Site::new();
     let harness = started(&site).await;
     let remote = ready(&harness).await;
+    let server = remote.server.as_str();
     execute(&harness, CONNECTED).await;
-    ruled(&harness, SERVER, 5, 5).await;
-    let shop = json!({ "name": remote.name("shop"), "server": remote.server });
+    ruled(&harness, server, 5, 5).await;
+    let shop = json!({ "name": remote.name("shop"), "server": server });
     let shop = made(&harness, Who::A1, "hosting.database.create", shop).await;
     state_of(&harness, "hosting_database", &shop, "active").await;
-    let one = kept(&harness, "shop", 0, "active").await;
-    let two = kept(&harness, "shop", 1, "active").await;
-    let other = kept(&harness, "blog", 2, "active").await;
+    let one = kept(&harness, server, "shop", 0, "active").await;
+    let two = kept(&harness, server, "shop", 1, "active").await;
+    let other = kept(&harness, server, "blog", 2, "active").await;
     let account = harness.fixtures().accounts.a1;
     execute(&harness, &format!("UPDATE hosting_backup_database SET account_id = '{account}', database_id = CASE database WHEN 'shop' THEN '{shop}' END")).await;
     run_job(&harness, SCHEDULED_JOB).await;
     arrived(&harness, &one).await;
     arrived(&harness, &other).await;
 
+    let in_state =
+        |state: &str| format!("UPDATE hosting_database SET state = '{state}' WHERE id = '{shop}'");
+    execute(&harness, &in_state("error")).await;
+    run_job(&harness, SCHEDULED_JOB).await;
+    let bound = |id: &String| format!("{id} false -");
+    let copies: BTreeSet<String> = rows(&harness, LEFT).await.into_iter().collect();
+    assert_eq!(copies, BTreeSet::from([&one, &two, &other].map(bound)));
+    execute(&harness, &in_state("active")).await;
+
     let gone = json!({ "ids": [shop] });
     data(&harness.call(Who::A1, "hosting.database.delete", gone).await);
-    let left = |id: &String| format!("{id} true 2026-10-26");
-    eventually("the copies of the database are let go", async || {
-        rows(&harness, LEFT).await.contains(&left(&one))
-    })
-    .await;
-    let copies: BTreeSet<String> = rows(&harness, COPIES).await.into_iter().collect();
-    let stored = [format!("{one} stored"), format!("{other} stored")];
-    assert_eq!(copies, stored.into_iter().collect());
     eventually("the database leaves the panel", async || {
         rows(&harness, "SELECT id FROM hosting_database")
             .await
             .is_empty()
     })
     .await;
+    run_job(&harness, SCHEDULED_JOB).await;
+    let leaving = format!("{one} true 2026-10-26");
+    let copies: BTreeSet<String> = rows(&harness, LEFT).await.into_iter().collect();
+    assert_eq!(copies, BTreeSet::from([leaving.clone(), bound(&other)]));
 
     assert_eq!(account_deleted(&harness).await, TaskState::Done);
-    let copies: BTreeSet<String> = rows(&harness, LEFT).await.into_iter().collect();
-    assert_eq!(copies, [left(&one), left(&other)].into_iter().collect());
-    let ids = json!({ "ids": [remote.server] });
-    let server = harness
+    let owned = "SELECT id FROM hosting_backup_database WHERE account_id IS NOT NULL";
+    assert!(rows(&harness, owned).await.is_empty());
+    let ids = json!({ "ids": [server] });
+    let deleted = harness
         .call(Who::Admin, "hosting.database.server.delete", ids)
         .await;
-    assert_eq!(data(&server)["deleted"], 1);
+    assert_eq!(data(&deleted)["deleted"], 1);
+    let last = kept(&harness, server, "wiki", 3, "active").await;
+    execute(
+        &harness,
+        &format!("UPDATE hosting_backup_database SET database_id = '{shop}' WHERE id = '{last}'"),
+    )
+    .await;
     run_job(&harness, SCHEDULED_JOB).await;
-    let all = [&other, &one, &two].map(|id| format!("{id} true"));
+    let copies: BTreeSet<String> = rows(&harness, LEFT).await.into_iter().collect();
+    let expected = [leaving, bound(&other), format!("{last} true -")];
+    assert_eq!(copies, BTreeSet::from(expected));
+    let all = [&other, &one, &two, &last].map(|id| format!("{id} true"));
     assert_eq!(rows(&harness, KEPT).await, all);
-    assert_eq!(files(&harness), files_of(&[&one, &two, &other]));
+    assert_eq!(files(&harness), files_of(&[&one, &two, &other, &last]));
     clean(&harness, &remote).await;
     harness.finish().await;
 }

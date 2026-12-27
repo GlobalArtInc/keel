@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;
 
 use keel::prelude::*;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Select};
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select};
 use keel::sdk::system::SecretCipher;
 use keel_dbclient::api::{Database, DbClient, Server};
 
@@ -130,6 +130,17 @@ impl RemotePostgres for Reach {
             .all(db)
             .await?;
         Ok(listed(&Place::of(row)?, &own, on_server, kept))
+    }
+
+    async fn known(&self, db: &Db, databases: &[String]) -> Result<BTreeSet<String>> {
+        let known: Vec<String> = database::Entity::find()
+            .select_only()
+            .column(database::Column::Id)
+            .filter(database::Column::Id.is_in(databases))
+            .into_tuple()
+            .all(db)
+            .await?;
+        Ok(known.into_iter().collect())
     }
 
     async fn target(&self, db: &Db, server: &str) -> Result<Server> {

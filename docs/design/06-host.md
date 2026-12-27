@@ -1512,10 +1512,11 @@ leaves the other fields as they are. It can neither change a row in the mode `of
 which the administrator set something.
 
 **Databases on other PostgreSQL servers.** A server connected over the network belongs to no site, so
-the panel copies its databases one by one, without the agent. `RemotePostgres` of
-`keel_hosting_db::api` gives the servers, their databases with those the panel does not know, and the
-means to connect; the server of this machine and the clusters reached through the agent are not among
-them. Every function is for administrators.
+the panel copies its databases one by one, without the agent. `RemotePostgres` of `keel_hosting_db::api`
+gives the servers, their databases with those the panel does not know, and the means to connect; the
+server of this machine and the clusters reached through the agent are not among them. It also tells
+which of some databases the panel still has, from its own table alone. Every function is for
+administrators.
 
 | Function | What it does |
 |---|---|
@@ -1532,19 +1533,32 @@ line to the journal. The dump goes to `/var/lib/keel/backups/databases/<row id>.
 databases of the same call go on after a refusal.
 
 The row in `hosting_backup_database` keeps the names of the server and the database, the owner, the
-version of PostgreSQL, the size and the SHA-256 that `DbDumps` counted. The copy goes to the storage with
-the source `hosting.backup.database`, and its `details` say the same, so that it can be told without the
-panel. The password of the server is in none of them. Sending and counting are those of the sites, apart
-for every database of a server. Until a server has a rule, a copy stays on this server and 7 are kept.
+version of PostgreSQL, the size and the SHA-256 that `DbDumps` counted. The copy goes to the storage
+with the source `hosting.backup.database`, and its `details` say the same, so that it can be told
+without the panel. The password of the server is in none of them. Sending and counting are those of the
+sites, apart for every database of a server. A database is the row the panel has for it, not its name:
+one that was deleted and made again under the same name counts anew, and its copies do not push out the
+earlier ones. Copies of a database the panel does not know are counted by its name. Until a server has a
+rule, a copy stays on this server and 7 are kept.
 
-At the start and every hour a row still `running` without a live task becomes an error, and a dump
-without a row is removed. A copy outlives its server, which it names by itself. When its database or its
-account is deleted in the panel, what arrived in the storage stays there for 30 more days, what had not
-arrived is no longer sent, and the file on this server stays.
+At the start and every hour a row still `running` without a live task becomes an error, and the dump of
+a row in `error` is removed. A dump without a row is never removed: after the panel came back from an
+older copy of itself, such files are the newer copies and the only ones. At the start the journal names
+their number and the directory, and the administrator deletes them by hand.
+
+A copy outlives its server, which it names by itself, and then stays without a term. When the panel no
+longer has its database, while it still has the server, the next hourly pass lets the copy go: what
+arrived in the storage stays there for 30 more days, what had not arrived is no longer sent, and the
+file on this server stays. The deletion itself gives no term, because the server may refuse to drop the
+database; a database whose row is there in any state, also in `error`, keeps its copies. A database that
+was released has no row either, so its earlier copies get the term too. The pass reads the databases
+first and the servers after them, so a server that is forgotten together with its databases in between
+gives no term, and it asks again under the locks of the copies before it writes. The deletion of an
+account only takes the account out of the rows.
 
 The locks are taken in one order: the rows of `hosting_backup` by id, the rows of
 `hosting_backup_database` by id, the storages by id, the rows of `backup_copy`, the rule, the exceptions
-by id.
+by id. The deletion of an account takes the first two before it changes anything.
 
 A server block override is a list of lines of a grammar checked on save and again at every render:
 listed directives that name no file, socket or host name, `location` and `if` blocks two deep, comments, quotes only at the start of a word, no escape

@@ -22,8 +22,7 @@ CREATE TABLE hosting_backup_database (
     CHECK (state <> 'active' OR (bytes IS NOT NULL AND digest IS NOT NULL AND major IS NOT NULL))
 );
 
-CREATE INDEX hosting_backup_database_of ON hosting_backup_database (server_id, database, created_at DESC);
-CREATE INDEX hosting_backup_database_database_id ON hosting_backup_database (database_id);
+CREATE INDEX hosting_backup_database_of ON hosting_backup_database (server_id, database, database_id, created_at DESC);
 CREATE INDEX hosting_backup_database_account_id ON hosting_backup_database (account_id);
 
 ALTER TABLE hosting_backup_rule

@@ -8,12 +8,11 @@ mod shelf;
 mod tend;
 mod vault;
 
-pub(crate) use apart::{forget_accounts, forget_databases};
+pub(crate) use apart::forget_account;
 pub(crate) use functions::{delete, download, list, preview, run, take};
-pub(crate) use tend::{come_home, interrupted, storages, tended};
+pub(crate) use tend::{come_home, interrupted, storages, tended, total, unknown};
 pub(crate) use vault::Vault;
 
-pub(crate) const DATABASE_DELETE: &str = "hosting.database.delete";
 const SOURCE: &str = "hosting.backup.database";
 const PROBLEM: &str = "hosting.backup.database.problem.unsent";
 const MISSING: &str = "hosting.backup.database.error.id";

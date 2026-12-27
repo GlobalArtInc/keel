@@ -10,10 +10,13 @@ use crate::STATE_ACTIVE;
 use crate::count::{Change, Look, Shelf, Standing};
 use crate::plan::Plan;
 
+const UNKNOWN: &str = "-";
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct OfADatabase {
     pub(crate) server: String,
     pub(crate) database: String,
+    pub(crate) database_id: Option<String>,
 }
 
 impl OfADatabase {
@@ -21,11 +24,13 @@ impl OfADatabase {
         Self {
             server: row.server_id.clone(),
             database: row.database.clone(),
+            database_id: row.database_id.clone(),
         }
     }
 
     pub(crate) fn subject(&self) -> String {
-        format!("{}/{}", self.server, self.database)
+        let id = self.database_id.as_deref().unwrap_or(UNKNOWN);
+        format!("{}/{id}/{}", self.server, self.database)
     }
 }
 
@@ -92,9 +97,14 @@ impl Shelf for OfADatabase {
     }
 
     async fn rows(&self, db: &Db, look: Look) -> Result<Vec<Standing>> {
+        let itself = match self.database_id.as_deref() {
+            Some(id) => Column::DatabaseId.eq(id),
+            None => Column::DatabaseId.is_null(),
+        };
         let ours = Column::ServerId
             .eq(self.server.as_str())
-            .and(Column::Database.eq(self.database.as_str()));
+            .and(Column::Database.eq(self.database.as_str()))
+            .and(itself);
         match look {
             Look::Free => {
                 let rows = Entity::find().filter(ours).all(db).await?;

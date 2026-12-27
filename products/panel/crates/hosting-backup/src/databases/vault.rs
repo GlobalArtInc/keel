@@ -38,7 +38,7 @@ impl Vault {
             .map_err(|_| KeelError::internal(DETACHED))
     }
 
-    fn directory(&self) -> Result<&Path> {
+    pub(super) fn directory(&self) -> Result<&Path> {
         self.directory
             .get()
             .map(PathBuf::as_path)
@@ -134,6 +134,8 @@ impl Files for Vault {
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::symlink;
+
+    use keel::sdk::tokio;
 
     use super::*;
 

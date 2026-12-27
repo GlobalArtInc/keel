@@ -167,7 +167,6 @@ fn init(r: &mut Registrar) -> Result<()> {
         )
         .before(functions::CREATE, run::refuse_early)
         .within(SITE_DELETE, lifecycle::forget_sites)
-        .within(databases::DATABASE_DELETE, databases::forget_databases)
         .within(STORAGE_DELETE, rules::let_go)
         .start(|ctx| async move { lifecycle::interrupted(&ctx).await })
         .contribute(component::definition())

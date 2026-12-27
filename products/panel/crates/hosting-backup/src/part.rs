@@ -15,7 +15,7 @@ pub(crate) struct Parted {
     pub(crate) files: Vec<String>,
 }
 
-async fn locked(tx: &Db, filter: impl IntoCondition) -> Result<Vec<backup::Model>> {
+pub(crate) async fn locked(tx: &Db, filter: impl IntoCondition) -> Result<Vec<backup::Model>> {
     Ok(backup::Entity::find()
         .filter(filter.into_condition())
         .order_by_asc(backup::Column::Id)

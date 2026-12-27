@@ -26,6 +26,12 @@ pub(crate) async fn interrupted(ctx: &Context) -> Result<()> {
             "what copies of databases cut short by the last stop had left was not all cleared; the hourly job tries again"
         );
     }
+    if let Err(error) = databases::unknown(&ctx.db(), &vault).await {
+        tracing::error!(
+            error = %error,
+            "whether there are copies of databases the panel has no record of could not be found out"
+        );
+    }
     let started = Id::generate();
     let executor = ctx.require::<dyn HostExecutor>()?;
     ctx.spawn(async move {
@@ -56,12 +62,13 @@ pub(crate) fn contribution() -> AccountLifecycle {
         let copies = call.require::<dyn Copies>()?;
         let now = call.require::<dyn Clock>()?.now();
         let theirs = backup::Column::AccountId.eq(account.as_str());
+        part::locked(tx, theirs.clone()).await?;
+        let left = databases::forget_account(tx, &account).await?;
         let parted = part::with_the_site(tx, copies.as_ref(), now, theirs).await?;
         schedule::Entity::delete_many()
             .filter(schedule::Column::AccountId.eq(account.as_str()))
             .exec(tx)
             .await?;
-        let left = databases::forget_accounts(&call).await?;
         if let Some(task) = call.task() {
             task.log(&format!(
                 "removed {} site backup(s) of account {account}, {left} database copy(ies) stay",

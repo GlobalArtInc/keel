@@ -3,10 +3,11 @@ use std::collections::BTreeSet;
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{
-    ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    ColumnTrait, Condition, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use keel_system::backup::api::Copies;
 
+use super::apart::let_go_of_the_gone;
 use super::row::{ActiveModel, Column, Entity, Model, RUNNING};
 use super::send::{send, stay};
 use super::shelf::OfADatabase;
@@ -69,25 +70,51 @@ async fn interrupt(db: &Db, now: DateTime<Utc>, taking: &Taking) -> Result<u64> 
 }
 
 async fn sweep(db: &Db, vault: &Vault) -> Result<usize> {
-    let mut left = vault.files().await?;
-    if left.is_empty() {
+    let files = vault.files().await?;
+    if files.is_empty() {
         return Ok(0);
     }
-    let kept: Vec<String> = Entity::find()
+    let mut cut: Vec<String> = Entity::find()
         .select_only()
         .column(Column::File)
-        .filter(Column::Local.eq(true))
-        .filter(Column::State.ne(STATE_ERROR))
+        .filter(Column::State.eq(STATE_ERROR))
         .into_tuple()
         .all(db)
         .await?;
-    for file in &kept {
-        left.remove(file);
-    }
-    for file in &left {
+    cut.retain(|file| files.contains(file));
+    for file in &cut {
         vault.remove(file).await?;
     }
-    Ok(left.len())
+    Ok(cut.len())
+}
+
+pub(crate) async fn unknown(db: &Db, vault: &Vault) -> Result<()> {
+    let mut files = vault.files().await?;
+    if files.is_empty() {
+        return Ok(());
+    }
+    let named: Vec<String> = Entity::find()
+        .select_only()
+        .column(Column::File)
+        .into_tuple()
+        .all(db)
+        .await?;
+    for file in &named {
+        files.remove(file);
+    }
+    if !files.is_empty() {
+        let directory = vault.directory()?;
+        tracing::warn!(
+            files = files.len(),
+            directory = %directory.display(),
+            "copies of databases the panel has no record of stay in their directory; when none of them is needed, delete them by hand"
+        );
+    }
+    Ok(())
+}
+
+pub(crate) async fn total(db: &Db) -> Result<u64> {
+    Ok(Entity::find().count(db).await?)
 }
 
 pub(crate) async fn storages(db: &Db) -> Result<Vec<String>> {
@@ -132,6 +159,7 @@ pub(crate) async fn tended<P>(call: &Call<P>, done: &mut Tended) -> Result<()> {
     let taking = call.require::<Taking>()?;
     let now = call.require::<dyn Clock>()?.now();
     let mut outcome = interrupted(db, now, &taking, &vault).await;
+    outcome = outcome.and(let_go_of_the_gone(call).await);
     for row in unsent(call).await? {
         match offered(call, &row).await {
             Ok(Sent::Queued) => done.queued += 1,
@@ -174,10 +202,11 @@ async fn offered<P>(call: &Call<P>, row: &Model) -> Result<Sent> {
 }
 
 async fn shelves(db: &Db) -> Result<Vec<OfADatabase>> {
-    let shelves: Vec<(String, String)> = Entity::find()
+    let shelves: Vec<(String, String, Option<String>)> = Entity::find()
         .select_only()
         .column(Column::ServerId)
         .column(Column::Database)
+        .column(Column::DatabaseId)
         .distinct()
         .filter(Column::State.eq(STATE_ACTIVE))
         .filter(
@@ -190,7 +219,11 @@ async fn shelves(db: &Db) -> Result<Vec<OfADatabase>> {
         .await?;
     Ok(shelves
         .into_iter()
-        .map(|(server, database)| OfADatabase { server, database })
+        .map(|(server, database, database_id)| OfADatabase {
+            server,
+            database,
+            database_id,
+        })
         .collect())
 }
 
