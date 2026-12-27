@@ -2797,6 +2797,7 @@ dependencies = [
  "subtle",
  "tar",
  "tempfile",
+ "testcontainers",
  "thiserror",
  "tokio",
  "tokio-rustls",

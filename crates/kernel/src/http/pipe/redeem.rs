@@ -3,14 +3,15 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
-use axum::http::header::ORIGIN;
-use axum::http::{HeaderMap, HeaderValue};
+use axum::http::header::{ORIGIN, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY};
+use axum::http::{HeaderMap, HeaderValue, Version};
 use axum::response::Response;
 use keel_sdk::KeelError;
 use keel_sdk::system::Credential;
 use keel_types::Level;
 use tokio::sync::{oneshot, watch};
 use tokio::time::timeout;
+use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 
 use super::tickets::{Holder, Parked, is_ticket};
 use super::warrant::{Lapse, Warrant};
@@ -25,16 +26,18 @@ const FRAME_LIMIT: usize = 64 * 1024;
 const WRITE_LIMIT: usize = 256 * 1024;
 const ERROR_UPGRADE: &str = "keel.error.pipe_upgrade";
 const ERROR_CROSS_SITE: &str = "keel.error.cross_site";
+const ERROR_INTERNAL: &str = "keel.error.internal";
 
 pub(in crate::http) async fn serve(
     State(state): State<Arc<Shared>>,
     live: Live,
     caller: Caller,
+    version: Version,
     headers: HeaderMap,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
     let request_id = caller.request_id.clone();
-    match redeem(&state, live, caller, &headers, upgrade).await {
+    match redeem(&state, live, caller, version, &headers, upgrade).await {
         Ok(response) => response,
         Err(error) => reply::error(error, &request_id),
     }
@@ -44,6 +47,7 @@ async fn redeem(
     state: &Shared,
     live: Live,
     caller: Caller,
+    version: Version,
     headers: &HeaderMap,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Result<Response, KeelError> {
@@ -75,6 +79,7 @@ async fn redeem(
         KeelError::forbidden(ERROR_TICKET)
     };
     let ticket = offered(upgrade.requested_protocols()).ok_or_else(|| refused("malformed"))?;
+    let proof = proof_over_http2(version, headers)?;
     let ip = client.ip.map(tracing::field::display);
     let mut warrant =
         Warrant::of(state, live, headers, principal.clone(), client).ok_or_else(unauthenticated)?;
@@ -112,7 +117,11 @@ async fn redeem(
         return Err(error);
     }
     let options = state.options.pipes.clone();
-    Ok(accept(upgrade, parked, warrant, drained, options))
+    let mut response = accept(upgrade, parked, warrant, drained, options);
+    if let Some(proof) = proof {
+        response.headers_mut().insert(SEC_WEBSOCKET_ACCEPT, proof);
+    }
+    Ok(response)
 }
 
 fn accept(
@@ -153,6 +162,21 @@ fn accept(
         .write_buffer_size(0)
         .max_write_buffer_size(WRITE_LIMIT)
         .on_upgrade(async move |socket| drop(arrive.send(socket)))
+}
+
+fn proof_over_http2(
+    version: Version,
+    headers: &HeaderMap,
+) -> Result<Option<HeaderValue>, KeelError> {
+    if version != Version::HTTP_2 {
+        return Ok(None);
+    }
+    // https://www.rfc-editor.org/rfc/rfc6455#section-4.2.2
+    headers
+        .get(SEC_WEBSOCKET_KEY)
+        .map(|key| HeaderValue::try_from(derive_accept_key(key.as_bytes())))
+        .transpose()
+        .map_err(|error| KeelError::internal(ERROR_INTERNAL).source(error))
 }
 
 fn by_cookie(headers: &HeaderMap) -> bool {

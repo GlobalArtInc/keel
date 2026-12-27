@@ -1,91 +1,6 @@
-use std::net::{Ipv4Addr, SocketAddr};
-
-use axum::http::Method;
-use keel_kernel::http::Served;
-use keel_kernel::tls::{Names, TlsMaterial};
-use keel_testkit::TestHttp2;
-use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, ServerName};
-use rustls::{ClientConfig, RootCertStore};
-use tokio_rustls::TlsConnector;
-
 use super::*;
 
-const URL: &str = "https://keel.test/api/v1/pipe";
-const BEARER: (&str, &str) = ("authorization", "Bearer a1");
-
-struct Panel {
-    served: Served,
-    http: TestHttp2,
-}
-
-impl Panel {
-    async fn start(harness: &Harness, options: HttpOptions) -> Self {
-        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
-        let material = TlsMaterial::generate(&Names::for_host(Some(SITE), addr)).expect("a pair");
-        let http = Http::new(harness.db().clone(), harness.readiness().clone(), options);
-        let dispatcher = harness.dispatcher().clone();
-        http.attach(dispatcher).expect("the kernel attaches once");
-        let served = http.bind_tls(addr, &material).await.expect("a server");
-
-        let wire = TcpStream::connect(served.addr()).await.expect("connected");
-        let name = ServerName::try_from(SITE).expect("a name");
-        let wire = TlsConnector::from(trusting(&material)).connect(name, wire);
-        let wire = wire.await.expect("a TLS handshake");
-        assert_eq!(wire.get_ref().1.alpn_protocol(), Some(&b"h2"[..]));
-        let http = TestHttp2::over(wire).await;
-        Self { served, http }
-    }
-
-    async fn offer(&self, card: Id, request_id: &str, holder: (&str, &str)) -> String {
-        let id_header = REQUEST_ID;
-        let headers = [(id_header.as_str(), request_id), holder];
-        let url = format!("{ORIGIN}{}", route(OPEN));
-        let body = json!({ "id": card }).to_string();
-        let asked = self
-            .http
-            .request(Method::POST, &url, &headers, Some(&body))
-            .await;
-        offer_in(&asked)
-    }
-
-    async fn connect(
-        &self,
-        url: &str,
-        offered: &str,
-        headers: &[(&str, &str)],
-    ) -> std::result::Result<TestPipe, Answer> {
-        let headers = [&[("sec-websocket-protocol", offered)][..], headers].concat();
-        self.http.pipe_with(url, "websocket", &headers).await
-    }
-
-    async fn opened(&self, card: Id, request_id: &str) -> (TestPipe, DuplexStream) {
-        let offered = self.offer(card, request_id, BEARER).await;
-        let pipe = self.connect(URL, &offered, &[BEARER]).await;
-        let pipe = pipe.expect("a stream");
-        (pipe, machine(card).expect("the handler ran"))
-    }
-}
-
-fn trusting(material: &TlsMaterial) -> Arc<ClientConfig> {
-    let mut roots = RootCertStore::empty();
-    for certificate in CertificateDer::pem_slice_iter(material.certificate_pem().as_bytes()) {
-        let certificate = certificate.expect("a certificate");
-        roots.add(certificate).expect("a trust anchor");
-    }
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let mut config = ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .expect("the protocol versions")
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    Arc::new(config)
-}
-
-fn refusal(status: u16, key: &str) -> (u16, String) {
-    (status, format!("keel.error.{key}"))
-}
+const KEY: (&str, &str) = ("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==");
 
 #[keel_testkit::tokio::test]
 async fn a_stream_over_http2_carries_every_byte_and_its_end_leaves_its_neighbour_alone() {
@@ -110,7 +25,7 @@ async fn a_stream_over_http2_carries_every_byte_and_its_end_leaves_its_neighbour
 
 #[keel_testkit::tokio::test]
 async fn keys_a_machine_does_not_read_yet_are_kept_and_leave_the_connection_to_the_others() {
-    const KEYS: usize = 3000;
+    const KEYS: usize = 40_000;
     let harness = Harness::new().module(&DESK).boot().await;
     let first = card_of(&harness, Who::A1).await;
     let second = card_of(&harness, Who::A1).await;
@@ -220,6 +135,32 @@ async fn a_handshake_over_http2_is_refused_for_all_that_refuses_one_over_http1()
 }
 
 #[keel_testkit::tokio::test]
+async fn a_key_that_a_proxy_left_in_the_handshake_over_http2_is_answered_once_it_is_accepted() {
+    const ACCEPT: &str = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
+    const LATER: (&str, &str) = ("sec-websocket-key", "x3JJHMbDL1EzLkh9GBhXDw==");
+    let harness = Harness::new().module(&DESK).boot().await;
+    let card = card_of(&harness, Who::A1).await;
+    let panel = Panel::start(&harness, HttpOptions::default()).await;
+    for (order, headers, expected) in [
+        ("h2-key", vec![BEARER, KEY], Some(ACCEPT)),
+        ("h2-key-first", vec![BEARER, KEY, LATER], Some(ACCEPT)),
+        ("h2-key-none", vec![BEARER], None),
+    ] {
+        let offered = panel.offer(card, order, BEARER).await;
+        let pipe = panel.connect(URL, &offered, &headers).await;
+        let pipe = pipe.expect(order);
+        assert_eq!(pipe.accept(), expected, "{order}");
+        pipe.close().await;
+        ends_unused(card, order, "left").await;
+        let spent = panel.connect(URL, &offered, &headers).await;
+        let spent = spent.expect_err(order);
+        assert_eq!(declined(&spent), invalid(), "{order}");
+        assert_eq!(spent.header("sec-websocket-accept"), None, "{order}");
+    }
+    harness.finish().await;
+}
+
+#[keel_testkit::tokio::test]
 async fn an_origin_over_http2_is_held_against_the_forwarded_host_of_a_trusted_proxy_alone() {
     const UPSTREAM: &str = "https://upstream.test:1500";
     let harness = Harness::new().module(&DESK).module(&WARDEN).boot().await;
@@ -280,14 +221,14 @@ async fn a_server_that_stops_ends_a_stream_over_http2_as_one_over_http1_and_as_s
 }
 
 #[keel_testkit::tokio::test]
-async fn neither_the_ticket_nor_the_bytes_of_a_stream_over_http2_reach_a_log() {
+async fn neither_the_ticket_nor_the_key_nor_the_bytes_of_a_stream_over_http2_reach_a_log() {
     let harness = Harness::new().module(&DESK).boot().await;
     let card = card_of(&harness, Who::A1).await;
     let panel = Panel::start(&harness, HttpOptions::default()).await;
     let (journal, logging) = journalled("trace");
     let offered = async {
         let offered = panel.offer(card, "h2-hushed", BEARER).await;
-        let pipe = panel.connect(URL, &offered, &[BEARER]).await;
+        let pipe = panel.connect(URL, &offered, &[BEARER, KEY]).await;
         let mut pipe = pipe.expect("a stream");
         let mut machine = machine(card).expect("the handler ran");
         pipe.send(b"typed-by-hand").await;
@@ -306,7 +247,7 @@ async fn neither_the_ticket_nor_the_bytes_of_a_stream_over_http2_reach_a_log() {
     let journal = journal.text();
     assert!(journal.contains("a byte stream ended"), "{journal}");
     let ticket = offered.rsplit(' ').next().expect("a ticket");
-    for content in [ticket, "typed-by-hand"] {
+    for content in [ticket, KEY.1, "typed-by-hand"] {
         assert!(!journal.contains(content), "{content}");
     }
 }

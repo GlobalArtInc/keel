@@ -1,9 +1,11 @@
+mod envoy;
 mod http2;
 
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::poll_fn;
 use std::io;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
@@ -11,13 +13,14 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use axum::body::{Body, to_bytes};
-use axum::http::Request;
+use axum::http::{Method, Request};
 use axum::serve::Listener;
 use futures::{SinkExt, StreamExt, stream};
 use keel_kernel::dispatcher::{PIPE_CLOSE, PIPE_ROUTE_KEY, PipeClosed};
 use keel_kernel::http::{
-    ON_BEHALF_OF, PIPE_PATH, PIPE_SHUTDOWN_GRACE, PipeOptions, REQUEST_ID, SESSION_COOKIE,
+    ON_BEHALF_OF, PIPE_PATH, PIPE_SHUTDOWN_GRACE, PipeOptions, REQUEST_ID, SESSION_COOKIE, Served,
 };
+use keel_kernel::tls::{Names, TlsMaterial};
 use keel_kernel::{CallOptions, Http, HttpOptions, Log, LogFormat, Reply, logging};
 use keel_sdk::chrono::Utc;
 use keel_sdk::prelude::*;
@@ -27,13 +30,17 @@ use keel_sdk::system::{
 };
 use keel_sdk::{Guard, Registrar, migrator};
 use keel_testkit::{
-    Answer, Harness, PIPE_PROTOCOL, PRINCIPAL_HEADER, PipeFrame, TestHttp, TestPipe, Who,
+    Answer, Harness, PIPE_PROTOCOL, PRINCIPAL_HEADER, PipeFrame, TestHttp, TestHttp2, TestPipe, Who,
 };
 use keel_types::{Envelope, ErrorCode, Principal, Scope};
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, ServerName};
+use rustls::{ClientConfig, RootCertStore};
 use sea_orm::{ActiveModelTrait, Set};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::sync::Notify;
+use tokio_rustls::TlsConnector;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::Role;
@@ -60,6 +67,8 @@ const TORN: &str = "torn";
 const DEAF: &str = "deaf";
 const SITE: &str = "keel.test";
 const ORIGIN: &str = "https://keel.test";
+const URL: &str = "https://keel.test/api/v1/pipe";
+const BEARER: (&str, &str) = ("authorization", "Bearer a1");
 const FRAME: usize = 64 * 1024;
 const MEGABYTE: usize = 1024 * 1024;
 
@@ -1068,6 +1077,85 @@ async fn echoes(pipe: &mut TestPipe, machine: &mut DuplexStream) {
     };
     tokio::join!(echo, talk);
     assert!(heard == said, "the echo differs");
+}
+
+struct Panel {
+    served: Served,
+    http: TestHttp2,
+    certificate: String,
+}
+
+impl Panel {
+    async fn start(harness: &Harness, options: HttpOptions) -> Self {
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        let material = TlsMaterial::generate(&Names::for_host(Some(SITE), addr)).expect("a pair");
+        let http = Http::new(harness.db().clone(), harness.readiness().clone(), options);
+        let dispatcher = harness.dispatcher().clone();
+        http.attach(dispatcher).expect("the kernel attaches once");
+        let served = http.bind_tls(addr, &material).await.expect("a server");
+
+        let wire = TcpStream::connect(served.addr()).await.expect("connected");
+        let name = ServerName::try_from(SITE).expect("a name");
+        let wire = TlsConnector::from(trusting(&material)).connect(name, wire);
+        let wire = wire.await.expect("a TLS handshake");
+        assert_eq!(wire.get_ref().1.alpn_protocol(), Some(&b"h2"[..]));
+        let http = TestHttp2::over(wire).await;
+        let certificate = material.certificate_pem().to_owned();
+        Self {
+            served,
+            http,
+            certificate,
+        }
+    }
+
+    async fn offer(&self, card: Id, request_id: &str, holder: (&str, &str)) -> String {
+        let id_header = REQUEST_ID;
+        let headers = [(id_header.as_str(), request_id), holder];
+        let url = format!("{ORIGIN}{}", route(OPEN));
+        let body = json!({ "id": card }).to_string();
+        let asked = self
+            .http
+            .request(Method::POST, &url, &headers, Some(&body))
+            .await;
+        offer_in(&asked)
+    }
+
+    async fn connect(
+        &self,
+        url: &str,
+        offered: &str,
+        headers: &[(&str, &str)],
+    ) -> std::result::Result<TestPipe, Answer> {
+        let headers = [&[("sec-websocket-protocol", offered)][..], headers].concat();
+        self.http.pipe_with(url, "websocket", &headers).await
+    }
+
+    async fn opened(&self, card: Id, request_id: &str) -> (TestPipe, DuplexStream) {
+        let offered = self.offer(card, request_id, BEARER).await;
+        let pipe = self.connect(URL, &offered, &[BEARER]).await;
+        let pipe = pipe.expect("a stream");
+        (pipe, machine(card).expect("the handler ran"))
+    }
+}
+
+fn trusting(material: &TlsMaterial) -> Arc<ClientConfig> {
+    let mut roots = RootCertStore::empty();
+    for certificate in CertificateDer::pem_slice_iter(material.certificate_pem().as_bytes()) {
+        let certificate = certificate.expect("a certificate");
+        roots.add(certificate).expect("a trust anchor");
+    }
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("the protocol versions")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Arc::new(config)
+}
+
+fn refusal(status: u16, key: &str) -> (u16, String) {
+    (status, format!("keel.error.{key}"))
 }
 
 #[keel_testkit::tokio::test]

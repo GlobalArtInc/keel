@@ -39,7 +39,7 @@ subtle = { workspace = true }
 tar = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
-tokio-tungstenite = { workspace = true }
+tokio-tungstenite = { workspace = true, features = ["handshake"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 zeroize = { workspace = true }
@@ -49,6 +49,7 @@ zstd = { workspace = true }
 keel-testkit = { workspace = true }
 reqwest = { workspace = true }
 tempfile = { workspace = true }
+testcontainers = { workspace = true }
 tokio-rustls = { workspace = true }
 tower = { workspace = true, features = ["util"] }
 ulid = { workspace = true }
