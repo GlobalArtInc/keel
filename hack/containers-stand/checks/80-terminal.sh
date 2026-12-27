@@ -18,8 +18,8 @@ EOT
 engine=${1:-}
 engine=${engine%-bind}
 case "$engine" in
-  podman) engine_socket=/run/keel-containers/podman.sock after_a_kill=stays ;;
-  docker) engine_socket=/run/docker.sock after_a_kill=stays ;;
+  podman) engine_socket=/run/keel-containers/podman.sock ;;
+  docker) engine_socket=/run/docker.sock ;;
   *) usage >&2; exit 2 ;;
 esac
 
@@ -69,16 +69,22 @@ shells() {
   grep -c '/bin/sh$' <<<"$processes" || true
 }
 has_no_shell() { [ "$(shells)" = 0 ]; }
-fate_of_the_shell() {
-  if eventually 10 has_no_shell; then
-    printf gone
-  elif [ "$(shells)" = 1 ]; then
-    printf stays
-  else
-    printf unknown
-  fi
+shells_on_the_server() {
+  local place
+  for place in /proc/[0-9]*; do
+    if [ "$(tr '\0' ' ' 2>/dev/null <"$place/cmdline")" = "/bin/sh " ] \
+      && grep -qsF "$own" "$place/cgroup"; then
+      printf '%s\n' "${place#/proc/}"
+    fi
+  done
 }
-meets_its_fate() { [ "$(fate_of_the_shell)" = "$after_a_kill" ]; }
+stays() {
+  ! eventually 10 has_no_shell || return 1
+  left=$(shells_on_the_server)
+  log "the shell that is left: $left"
+  [[ $left =~ ^[0-9]+$ ]]
+}
+left_is_gone() { [ -n "$left" ] && [ ! -e "/proc/$left" ]; }
 
 is_not_in_the_journal() {
   local journal
@@ -132,8 +138,12 @@ verdict T2 "the agent after that" "it opens a terminal" "it does not" \
   eventually 30 ends "exited 0" "$own" sh say exit
 verdict T2 "a kill of $AGENT under a terminal" "the terminal breaks off" "it does not" \
   ends gone "$own" sh "${ANSWERS[@]}" run "systemctl kill --signal=KILL $AGENT"
-verdict T2 "the shell after that" "$after_a_kill" "not $after_a_kill" meets_its_fate
+left=
+verdict T2 "the shell after that" "it stays, as the design says" \
+  "it is gone: the engine ends it now, so the design has to say so" stays
 restart_own
+verdict T2 "that shell after a stop of the container" "it is gone" "it still runs" \
+  eventually 10 left_is_gone
 verdict T2 "the agent after that" "it opens a terminal" "it does not" \
   eventually 30 ends "exited 0" "$own" sh say exit
 
