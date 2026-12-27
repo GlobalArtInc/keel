@@ -7226,7 +7226,8 @@
           "user_busy": "The user still serves {sites} site(s); delete them first{note}",
           "user_gone": "The hosting user {user} of the site does not exist on the host",
           "user_pending": "The hosting user {user} is not ready yet",
-          "zone_and_address": "Ask for a new DNS zone or for a record in a zone that is there, not for both"
+          "zone_and_address": "Ask for a new DNS zone or for a record in a zone that is there, not for both",
+          "zone_of_account": "{name} lies in the zone {zone} of the account {account}. Choose a hosting user of that account or move the zone in KeelDNS"
         },
         "hint": {
           "root": "Inside the user's home directory"
