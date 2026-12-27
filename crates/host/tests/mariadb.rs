@@ -290,6 +290,23 @@ async fn an_installation_over_an_interrupted_removal_treats_the_server_as_one_th
 }
 
 #[tokio::test]
+async fn a_package_another_program_repaired_meanwhile_is_not_unpacked_again() {
+    let site = Site::standing().await;
+    site.server
+        .package("mariadb-server", "rH ", VERSION)
+        .unwrap();
+    site.server.unit(UNIT, "inactive").unwrap();
+    site.server.left_mark("mariadb.removing").unwrap();
+    site.server.another_program_mends("mariadb-server").unwrap();
+    assert_eq!(site.install().await, None);
+    assert_eq!(site.unit(), "active");
+    assert_eq!(site.presence().await, SoftwarePresence::Installed);
+    let changes = site.changes();
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    site.harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_new_server_is_not_taken_at_its_word_about_the_network() {
     let site = Site::standing().await;
     let unchecked = || {

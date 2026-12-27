@@ -4,9 +4,7 @@ on:
   push:
     branches: ['**']
     paths:
-      - 'crates/host-agent/src/software/**'
-      - 'crates/host-agent/src/ops/mariadb/**'
-      - 'crates/host-agent/src/ops/service.rs'
+      - 'crates/host-agent/**'
       - 'deploy/agent.yaml'
       - 'deploy/systemd/keel-privileged.service'
       - 'hack/mariadb-stand/**'

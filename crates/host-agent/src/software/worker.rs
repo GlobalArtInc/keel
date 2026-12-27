@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
-use std::process::Output;
+use std::process::{ExitStatus, Output};
 use std::thread;
 use std::time::Duration;
 
@@ -192,8 +192,7 @@ impl<'p> Run<'p> {
         let found = inventory(self.policy)?;
         let request = request(self.job.action, &order, &found);
         let kept = order.program.kind == Kind::Cluster && self.job.action == Action::Remove;
-        let needed =
-            !kept && (!request.packages.is_empty() || !found.broken(order.program).is_empty());
+        let needed = !kept && unfinished(&order, &request, &found);
         if needed && self.job.action == Action::Install {
             self.update()?;
         }
@@ -211,7 +210,7 @@ impl<'p> Run<'p> {
             self.open_mariadb(&found)?;
         }
         if needed {
-            self.change(&order, &request)?;
+            self.change(&order)?;
         } else if kept {
             self.log.say(&format!(
                 "the packages of {} are never removed",
@@ -317,14 +316,24 @@ impl<'p> Run<'p> {
         Ok(())
     }
 
-    fn change(&mut self, order: &Order, request: &Request) -> Result<(), Failure> {
+    fn change(&mut self, order: &Order) -> Result<(), Failure> {
         let apt_get = &self.policy.tools().apt_get;
-        let argv = apt::real(self.job.action, request);
         let output = self.patiently(|run| {
-            run.plan(order, request)?;
+            let found = inventory(run.policy)?;
+            let request = request(run.job.action, order, &found);
+            if !unfinished(order, &request, &found) {
+                run.log.say("another program has finished the packages");
+                return Ok(Output {
+                    status: ExitStatus::default(),
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                });
+            }
+            run.plan(order, &request)?;
             if order.program.kind == Kind::Mariadb {
                 run.begin_mariadb()?;
             }
+            let argv = apt::real(run.job.action, &request);
             run.attempt(apt_get, &argv, apt_limit(run.policy))
         })?;
         succeeded(&output)
@@ -781,6 +790,10 @@ fn request(action: Action, order: &Order, inventory: &Inventory) -> Request {
         }
     }
     Request { packages, anew }
+}
+
+fn unfinished(order: &Order, request: &Request, found: &Inventory) -> bool {
+    !request.packages.is_empty() || !found.broken(order.program).is_empty()
 }
 
 fn verified(action: Action, order: &Order, after: &Inventory) -> Result<(), Failure> {

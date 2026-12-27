@@ -474,8 +474,31 @@ cut_removal() {
   state_is partial
 }
 
+make_newer_flag() {
+  local candidate
+  candidate=$(apt-cache policy mariadb-server | awk '$1 == "Candidate:" { print $2 }')
+  OFFERED=${candidate#*:}
+  expect "apt offers no version of mariadb-server: '$candidate'" \
+    grep -qE '^[0-9]+\.[0-9]+\.' <<<"$OFFERED"
+  NEWER=$((${OFFERED%%.*} + 1)).0
+  OFFERED=$(cut -d . -f 1,2 <<<"$OFFERED")
+  FLAG=$DATA/debian-$NEWER.flag
+  expect "the flag $FLAG could not be written" touch "$FLAG"
+}
+
+newer_data_refused() {
+  local data_file=$1 data_directory=$2 beside=$3
+  job_failed host.error.foreign
+  detail_names "version $NEWER"
+  detail_names "offers $OFFERED"
+  expect "$DATA is another directory" test "$(inode "$DATA")" = "$data_directory"
+  expect "$DATA/ibdata1 is gone or new" test "$(inode "$DATA/ibdata1")" = "$data_file"
+  expect "something appeared or left beside $DATA: $(ls -d /var/lib/mysql* | tr '\n' ' ')" \
+    test "$(ls -di /var/lib/mysql*)" = "$beside"
+}
+
 cut_removal_then_install() {
-  local data_file data_directory cut down started=dpkg
+  local data_file data_directory beside packages cut down started=dpkg
   fresh_server
   data_file=$(inode "$DATA/ibdata1")
   data_directory=$(inode "$DATA")
@@ -483,6 +506,17 @@ cut_removal_then_install() {
   cut_removal postrm 'exit 1' rH
   cut=$DPKG_STATUS
   down=$(systemctl is-active mariadb.service)
+  make_newer_flag
+  beside=$(ls -di /var/lib/mysql*)
+  packages=$(all_versions)
+  run_job host.software.install
+  newer_data_refused "$data_file" "$data_directory" "$beside"
+  unpacked_in_job ''
+  dpkg_says rH
+  expect "the packages of the machine changed" test "$(all_versions)" = "$packages"
+  expect "the refusal took the mark mariadb.removing" test -e "$MARKS/mariadb.removing"
+  state_is partial
+  rm -f "$FLAG"
   start_watch
   run_job host.software.install
   stop_watch repair
@@ -500,7 +534,7 @@ cut_removal_then_install() {
   expect "$DATA/ibdata1 is another file" test "$(inode "$DATA/ibdata1")" = "$data_file"
   expect "$DATA is another directory" test "$(inode "$DATA")" = "$data_directory"
   no_marks
-  report 9 "an installation over a removal that was cut brings the server back" \
+  report 9 "an installation over a removal that was cut refuses newer data and then brings the server back" \
     "dpkg-query said '$cut', the service was $down, started by $started"
 }
 
@@ -521,40 +555,31 @@ cut_removal_then_removal() {
     "dpkg-query said '$DPKG_STATUS', the service was $down"
 }
 
+all_versions() {
+  dpkg-query -W -f='${Package} ${Version}\n' | sort
+}
+
 all_packages() {
   dpkg-query -W -f='${Package} ${db:Status-Abbrev} ${Version}\n' | sort
 }
 
 newer_data() {
-  local candidate version newer flag data_file data_directory beside packages refusal
+  local data_file data_directory beside packages refusal
   fresh_server
   run_job host.software.remove
   job_done
-  candidate=$(apt-cache policy mariadb-server | awk '$1 == "Candidate:" { print $2 }')
-  version=${candidate#*:}
-  expect "apt offers no version of mariadb-server: '$candidate'" \
-    grep -qE '^[0-9]+\.[0-9]+\.' <<<"$version"
-  newer=$((${version%%.*} + 1)).0
-  version=$(cut -d . -f 1,2 <<<"$version")
-  flag=$DATA/debian-$newer.flag
-  expect "the flag $flag could not be written" touch "$flag"
+  make_newer_flag
   data_file=$(inode "$DATA/ibdata1")
   data_directory=$(inode "$DATA")
   beside=$(ls -di /var/lib/mysql*)
   packages=$(all_packages)
   run_job host.software.install
-  job_failed host.error.foreign
-  detail_names "version $newer"
-  detail_names "offers $version"
+  newer_data_refused "$data_file" "$data_directory" "$beside"
   refusal=$JOB_DETAIL
-  expect "$DATA is another directory" test "$(inode "$DATA")" = "$data_directory"
-  expect "$DATA/ibdata1 is gone or new" test "$(inode "$DATA/ibdata1")" = "$data_file"
-  expect "something appeared or left beside $DATA: $(ls -d /var/lib/mysql* | tr '\n' ' ')" \
-    test "$(ls -di /var/lib/mysql*)" = "$beside"
   expect "the packages of the machine changed" test "$(all_packages)" = "$packages"
   state_is absent
   no_marks
-  rm -f "$flag"
+  rm -f "$FLAG"
   run_job host.software.install
   job_done
   state_is installed

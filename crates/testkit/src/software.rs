@@ -45,6 +45,7 @@ const MARIADB_LISTENS: &str = "mariadb-listens";
 const MARIADB_BREAKS: &str = "mariadb-breaks";
 const MARIADB_WAKES: &str = "mariadb-wakes";
 const MARIADB_SLEEPS: &str = "mariadb-sleeps";
+const MENDED: &str = "mended";
 const MARIADB_STARTED_WITH: &str = "mariadb-started-with";
 
 const LOCKED: &str = r#"if [ -s ROOT/busy ]; then
@@ -87,6 +88,13 @@ if [ $mode = plan ]; then
   exit 0
 fi
 if [ $mode = size ]; then cat ROOT/sizes; exit 0; fi
+if [ -f ROOT/mended ]; then
+  awk -F'\t' -v OFS='\t' -v name="$(cat ROOT/mended)" '$1 == name { $2 = "ii " } { print }' ROOT/packages > ROOT/packages.new
+  mv ROOT/packages.new ROOT/packages
+  rm ROOT/mended
+  echo "E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 4242 (unattended-upgr)" >&2
+  exit 100
+fi
 LOCKED
 cp ROOT/left ROOT/units/php8.4-fpm.service
 cp ROOT/left-file ROOT/files/php8.4-fpm.service
@@ -446,6 +454,10 @@ impl SoftwareHost {
 
     pub fn stays_busy(&self, attempts: u32) -> io::Result<()> {
         self.set(BUSY, &attempts.to_string())
+    }
+
+    pub fn another_program_mends(&self, package: &str) -> io::Result<()> {
+        self.set(MENDED, package)
     }
 
     pub fn refuses(&self, stderr: &str) -> io::Result<()> {
