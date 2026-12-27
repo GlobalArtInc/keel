@@ -248,7 +248,7 @@ function homeOf(ports: PortView[], inside: string): number {
         color: var(--phx-ink-muted);
       }
       .detail.warned {
-        color: var(--phx-warning);
+        color: color-mix(in srgb, var(--phx-warning) 65%, var(--phx-ink));
       }
       .actions {
         width: 1%;
@@ -267,7 +267,7 @@ function homeOf(ports: PortView[], inside: string): number {
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        color: var(--phx-warning);
+        color: color-mix(in srgb, var(--phx-warning) 65%, var(--phx-ink));
       }
     `,
   ],
