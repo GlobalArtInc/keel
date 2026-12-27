@@ -11,6 +11,9 @@ export const PORT_LIST = 'containers.container.port.list';
 export const PORT_ADD = 'add';
 export const PORT_CHANGES: readonly string[] = ['edit', 'open', 'close'];
 export const PORT_REMOVAL: readonly string[] = ['remove'];
+export const FILE_LIST = 'containers.container.file.list';
+export const FILE_ADD = 'add';
+export const FILE_ACTIONS: readonly string[] = ['edit', 'remove'];
 
 export const PUBLICATION_ACTIONS = [
   { id: 'publish', allowed: 'canPublish' },
@@ -87,6 +90,10 @@ export const KEYS = {
   secretName: `${VIEW}.secrets.name`,
   secretValue: `${VIEW}.secrets.value`,
   hidden: `${VIEW}.secrets.hidden`,
+  files: `${VIEW}.files.title`,
+  noFiles: `${VIEW}.files.none`,
+  fileActions: `${VIEW}.files.actions`,
+  filesInStack: `${VIEW}.files.in_stack`,
 } as const;
 
 export type ContainerStatus =
@@ -148,6 +155,16 @@ export interface PortRow {
   canClose: boolean;
 }
 
+export interface FileRow {
+  id: string;
+  container: string;
+  name: string;
+  target: string;
+  size: number | null;
+  secret: boolean;
+  canChange: boolean;
+}
+
 export interface HealthView {
   result: string | null;
   command: string | null;
@@ -183,6 +200,7 @@ export interface ContainerPage {
   canUpdate: boolean;
   canRevert: boolean;
   canChangePorts: boolean;
+  canChangeFiles: boolean;
   image: {
     name: string;
     tag: string | null;

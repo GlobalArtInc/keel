@@ -18,6 +18,7 @@ import { ContainersAddressComponent } from './address.component';
 import {
   CONTAINER_GET,
   CONTAINER_LOGS,
+  FILE_LIST,
   PORT_LIST,
   PUBLICATION_LIST,
   type ContainerPage,
@@ -29,17 +30,20 @@ import {
   EXPOSED,
   EXPOSED_PORT_ROW,
   EXPOSED_ROW,
+  FILED,
   FOREIGN,
   HEALTHY,
   HOSTING_OFF_ROWS,
   LOCAL_PORT_ROW,
   NO_PORTS,
+  OPEN_FILE_ROW,
   OWNED,
   PENDING_ROW,
   PUBLISHED_PORT_ROW,
   PUBLISHED_ROW,
   REMOVE_PUBLISHED,
   REMOVE_UNPUBLISHED,
+  SECRET_FILE_ROW,
   SHOP,
   SILENT,
   UNPUBLISHED_ROW,
@@ -56,6 +60,9 @@ const REMOVE_PREVIEW = 'containers.container.remove.preview';
 const PORT_ADD = 'containers.container.port.add';
 const PORT_CLOSE = 'containers.container.port.close';
 const PORT_REMOVE = 'containers.container.port.remove';
+const FILE_ADD = 'containers.container.file.add';
+const FILE_EDIT = 'containers.container.file.edit';
+const FILE_REMOVE = 'containers.container.file.remove';
 const TASK = { task: { id: 't1' }, operation: 'o1', name: 'shop-api', server: 'app-1' };
 
 function ok(data: unknown): Envelope {
@@ -74,6 +81,11 @@ interface Published {
   ports?: CannedAnswer;
 }
 
+interface Filed {
+  list: CannedAnswer;
+  readOnly?: boolean;
+}
+
 interface CertificateCase {
   change: Partial<PublicationRow>;
   text: string;
@@ -86,9 +98,16 @@ async function render(
   later: ContainerPage[] = [],
   publications: Published | null = null,
   removal = REMOVE_UNPUBLISHED,
+  files: Filed = { list: pageEnvelope([]) },
 ) {
   const dumped = readDump(DUMP, 'admin').descriptors;
-  const described = dumped.filter((entry) => entry.name.startsWith('containers.container.'));
+  const described = dumped
+    .filter((entry) => entry.name.startsWith('containers.container.'))
+    .map((entry) =>
+      files.readOnly && entry.name === FILE_LIST && entry.ui
+        ? { ...entry, ui: { ...entry.ui, actions: [] } }
+        : entry,
+    );
   const listed = dumped.filter((entry) => entry.name === PUBLICATION_LIST);
   const logs = { ...described[0], name: CONTAINER_LOGS, ui: null };
   const client = new KeelMockClient({
@@ -102,6 +121,8 @@ async function render(
       ...(publications?.ports && { [PORT_LIST]: publications.ports }),
       [PORT_CLOSE]: ok(TASK),
       [PORT_REMOVE]: ok(TASK),
+      [FILE_LIST]: files.list,
+      [FILE_REMOVE]: ok(TASK),
     },
     descriptors: [...described, logs, ...(publications ? listed : [])],
   });
@@ -145,6 +166,22 @@ function renderPorts(page: ContainerPage, ports: PortRow[], publications: Public
     list: pageEnvelope(publications),
     ports: pageEnvelope(ports),
   });
+}
+
+function renderFiles(page: ContainerPage, list: CannedAnswer, readOnly = false) {
+  return render(page, true, [], null, REMOVE_UNPUBLISHED, { list, readOnly });
+}
+
+async function fileMenuOf(
+  fixture: ComponentFixture<unknown>,
+  element: HTMLElement,
+  name: string,
+): Promise<(string | null)[]> {
+  element.querySelector<HTMLElement>(`.files tr[data-file="${name}"] button.more`)?.click();
+  await settle(fixture);
+  return [...document.querySelectorAll('.cdk-overlay-container phx-dropdown-item')].map((item) =>
+    item.getAttribute('data-action'),
+  );
 }
 
 async function menuOf(
@@ -728,5 +765,97 @@ describe('the page of a container', () => {
     await settle(fixture);
     expect(find('.address .ports-unread')).toBeNull();
     expect(portRow(element, '9090/tcp').querySelector('button.more')).not.toBeNull();
+  });
+
+  it('shows an open and a secret file and changes them from their menu', async () => {
+    const { client, confirm, element, find, fixture, screen } = await renderFiles(
+      FILED,
+      pageEnvelope([OPEN_FILE_ROW, SECRET_FILE_ROW]),
+    );
+    expect(client.callsOf(FILE_LIST).map((call) => call.params)).toEqual([
+      { page: 1, pageSize: 200, scope: { container: FILED.id } },
+    ]);
+    const open = find('.files tr[data-file="app.conf"]');
+    expect(open?.querySelector('.path')?.textContent).toBe(OPEN_FILE_ROW.target);
+    expect(open?.querySelector('.size')?.textContent?.trim()).toBe('1.8 KiB');
+    expect(find('.files tr[data-file="signing.key"] .size')?.textContent?.trim()).toBe(
+      'containers.container.view.secrets.hidden',
+    );
+    expect(find('.files .in-stack')).toBeNull();
+
+    find('.files [data-action="add"]')?.click();
+    expect(screen).toHaveBeenLastCalledWith({ screen: FILE_ADD, params: { id: FILED.id } });
+    expect(await fileMenuOf(fixture, element, 'signing.key')).toEqual(['edit', 'remove']);
+    menuItem('edit')?.click();
+    expect(screen).toHaveBeenLastCalledWith({
+      screen: FILE_EDIT,
+      params: { id: SECRET_FILE_ROW.id },
+    });
+    await settle(fixture);
+    await fileMenuOf(fixture, element, 'app.conf');
+    menuItem('remove')?.click();
+    await settle(fixture);
+
+    expect(confirm).toHaveBeenLastCalledWith(expect.objectContaining({ destructive: true }));
+    expect(client.callsOf(FILE_REMOVE).map((call) => call.params)).toEqual([
+      { id: OPEN_FILE_ROW.id },
+    ]);
+    expect(client.callsOf(FILE_LIST)).toHaveLength(2);
+  });
+
+  it('shows the files of a container of a stack without actions', async () => {
+    const list = pageEnvelope([{ ...OPEN_FILE_ROW, canChange: false }]);
+    const { find } = await renderFiles(HEALTHY, list);
+    expect(find('.files .path')?.textContent).toBe(OPEN_FILE_ROW.target);
+    expect(find('.files .in-stack')?.textContent).toContain(
+      'containers.container.view.files.in_stack',
+    );
+    expect(find('.files button.more')).toBeNull();
+    expect(find('.files [data-action="add"]')).toBeNull();
+  });
+
+  it('offers no menu and no button when the description gives no actions', async () => {
+    const { find } = await renderFiles(FILED, pageEnvelope([OPEN_FILE_ROW]), true);
+    expect(find('.files .path')).not.toBeNull();
+    expect(find('.files button.more')).toBeNull();
+    expect(find('.files [data-action="add"]')).toBeNull();
+  });
+
+  it('says that there are no files only where one can be added', async () => {
+    const owned = await renderFiles(FILED, pageEnvelope([]));
+    expect(owned.find('.files .none')?.textContent).toContain(
+      'containers.container.view.files.none',
+    );
+    expect(owned.find('.files table')).toBeNull();
+    TestBed.resetTestingModule();
+
+    const other = await renderFiles(HEALTHY, pageEnvelope([]));
+    expect(other.find('.files')).toBeNull();
+  });
+
+  it('reads files that could not be read again on demand and hides the card without a right', async () => {
+    const failed = errorEnvelope({ code: 'unavailable', key: 'keel.error.unavailable' });
+    const owned = await renderFiles(FILED, [failed, pageEnvelope([OPEN_FILE_ROW])]);
+    expect(owned.find('.files .none')).toBeNull();
+    owned.find('.files .unread button')?.click();
+    await settle(owned.fixture);
+    expect(owned.find('.files .unread')).toBeNull();
+    expect(owned.find('.files .path')).not.toBeNull();
+    TestBed.resetTestingModule();
+
+    const other = await renderFiles(HEALTHY, failed);
+    expect(other.find('.files')).toBeNull();
+  });
+
+  it('does not repeat a secret file among the secrets', async () => {
+    const { find } = await render({
+      ...HEALTHY,
+      secrets: [
+        { name: 'DB_PASSWORD', path: null },
+        { name: 'signing.key', path: '/etc/shop/keys/signing.key' },
+      ],
+    });
+    expect(find('.secrets')?.textContent).toContain('DB_PASSWORD');
+    expect(find('.secrets')?.textContent).not.toContain('signing.key');
   });
 });
