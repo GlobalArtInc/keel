@@ -80,7 +80,7 @@
         "outside_lost": "Databases on this server that are not in the panel stop too",
         "program": {
           "mariadb": "Databases of the clients",
-          "postgresql": "Databases of the clients, on a server of its own"
+          "postgresql": "Databases of the clients. The panel keeps its own data in another PostgreSQL"
         },
         "servers": "{count} servers",
         "servers_one": "1 server",
