@@ -2245,11 +2245,17 @@
           "port_tcp": "{port} is not a TCP port such as 8080/tcp",
           "published": "Port {port} is already published on {domain}. Unpublish it first",
           "remote": "{name} runs on another server. Only containers of this server can be published",
+          "server_port_rests": "{domain} led to port {port} of the server until recently, and its last requests may still come there. Choose another port or try again in 10 minutes. If that does not help, look at the website in KeelPanel",
+          "server_port_rests_off": "{domain} led to port {port} of the server, and while KeelPanel is off it is not known whether the website let the port go. Choose another port, or turn KeelPanel on and try again in 10 minutes",
+          "server_port_taken": "{domain} leads to port {port} of the server. Choose another port",
           "still_leaving": "{domain} is still being unpublished from {name}. Try again in a minute. If that does not help, look at the website in KeelPanel",
           "still_leaving_off": "{domain} is still being unpublished from {name}, and KeelPanel is off. Turn KeelPanel on and try again in a minute",
           "unpublish_first": "{name} is published on {domain}. Unpublish first",
           "unpublish_first_off": "{name} is published on {domain}, and KeelPanel is off. Turn KeelPanel on and unpublish first",
           "user": "There is no such hosting user"
+        },
+        "follow": {
+          "title": "Website following its container"
         },
         "hint": {
           "aliases": "Names that open the same app",
@@ -2273,8 +2279,10 @@
           "edit": "The domain stays the same. To change it, unpublish the port and publish it again",
           "name_taken": "Another container now has the name {name}. The domain still leads to port {port} of the server. If you do not need that, unpublish it",
           "pending": "The website is being set up",
+          "port_apart": "Port {port} moved to an address a domain cannot lead to, so the domain still leads to port {former} of the server. If you do not need that, unpublish it",
           "port_gone": "Waits for port {port}",
-          "port_moved": "Port {port} moved to another port of the server. Choose it again",
+          "port_moved": "Port {port} moved to another port of the server. The domain follows it by itself while the container is running",
+          "port_moved_off": "Port {port} moved to another port of the server. The domain follows it by itself once KeelPanel and its component Web server are on",
           "site": "The website does not work. KeelPanel shows why on its page",
           "suspended": "The website is suspended together with its account"
         },

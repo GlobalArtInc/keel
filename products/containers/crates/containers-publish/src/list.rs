@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use keel::sdk::system::Caller;
 use keel_containers_core::api::{Subject, subject};
 
 use crate::api::{
@@ -20,6 +21,8 @@ const NOTE_CHANGED: &str = "containers.publication.note.changed";
 const NOTE_NAME_TAKEN: &str = "containers.publication.note.name_taken";
 const NOTE_PORT_GONE: &str = "containers.publication.note.port_gone";
 const NOTE_PORT_MOVED: &str = "containers.publication.note.port_moved";
+const NOTE_PORT_MOVED_OFF: &str = "containers.publication.note.port_moved_off";
+const NOTE_PORT_APART: &str = "containers.publication.note.port_apart";
 
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -42,6 +45,12 @@ struct Listed {
     can_publish: bool,
     can_edit: bool,
     can_unpublish: bool,
+}
+
+struct Ways {
+    fit: BTreeSet<u16>,
+    is_here: bool,
+    is_on: bool,
 }
 
 struct Rights {
@@ -85,7 +94,17 @@ impl ListSource for Publications {
             .collect();
         let mut looks = websites.look(&asker, &places).await?;
         let is_local = is_local(call, &found).await?;
-        let mut open = port::open(websites.as_ref(), &asker, is_local, &found).await?;
+        let caller = call.require::<dyn Caller>()?;
+        let ways = Ways {
+            fit: port::fit(websites.as_ref(), caller.as_ref(), is_local, &found).await?,
+            is_here: websites.is_here(),
+            is_on: websites.is_on(&asker),
+        };
+        let mut open = if websites.may(&asker, Deed::Publish) {
+            ways.fit.clone()
+        } else {
+            BTreeSet::new()
+        };
         for row in leaving.iter().filter(|row| !gone.contains(&row.site_id)) {
             open.remove(&port::number(row.port));
         }
@@ -100,7 +119,7 @@ impl ListSource for Publications {
             can_edit,
             can_unpublish: asker.may_call(DELETE, MANAGE) && websites.may(&asker, Deed::Unpublish),
         };
-        let listed = listed(&found, rows, &mut looks, &rights, &|key, params| {
+        let listed = listed(&found, rows, &mut looks, &ways, &rights, &|key, params| {
             asker.say(key, params)
         });
         let total = listed.len() as u64;
@@ -117,6 +136,7 @@ fn listed(
     found: &Subject,
     rows: Vec<publication::Model>,
     looks: &mut HashMap<String, Look>,
+    ways: &Ways,
     rights: &Rights,
     say: &(dyn Fn(&str, Value) -> String + Send + Sync),
 ) -> Vec<Listed> {
@@ -130,7 +150,7 @@ fn listed(
         listed.push(match published.remove(port) {
             Some(row) => {
                 let look = looks.remove(&row.site_id);
-                let waits = waits(found, &row, Some(target.as_deref()), say);
+                let waits = waits(found, &row, Some(target.as_deref()), ways, say);
                 shown(found, row, look, waits, rights, say)
             }
             None => Listed {
@@ -141,7 +161,7 @@ fn listed(
     }
     for row in published.into_values() {
         let look = looks.remove(&row.site_id);
-        let waits = waits(found, &row, None, say);
+        let waits = waits(found, &row, None, ways, say);
         listed.push(shown(found, row, look, waits, rights, say));
     }
     listed
@@ -170,24 +190,35 @@ fn waits(
     found: &Subject,
     row: &publication::Model,
     target: Option<Option<&str>>,
+    ways: &Ways,
     say: &(dyn Fn(&str, Value) -> String + Send + Sync),
 ) -> Option<String> {
-    let port = port::shown(port::number(row.port));
+    let inside = port::number(row.port);
+    let port = port::shown(inside);
+    let on_server = row.target.rsplit(':').next();
     if !found.stands_alone {
         let key = if found.is_changed {
             NOTE_CHANGED
         } else {
             NOTE_NAME_TAKEN
         };
-        let on_server = row.target.rsplit(':').next();
         return Some(say(key, json!({ "name": found.name, "port": on_server })));
     }
     match target {
         None => Some(say(NOTE_PORT_GONE, json!({ "port": port }))),
-        Some(target) if target != Some(row.target.as_str()) => {
-            Some(say(NOTE_PORT_MOVED, json!({ "port": port })))
+        Some(_) if port::leads(found, inside, &row.target) => None,
+        Some(target) if target.is_none() || (ways.is_here && !ways.fit.contains(&inside)) => {
+            let params = json!({ "port": port, "former": on_server });
+            Some(say(NOTE_PORT_APART, params))
         }
-        Some(_) => None,
+        Some(_) => {
+            let key = if ways.is_on {
+                NOTE_PORT_MOVED
+            } else {
+                NOTE_PORT_MOVED_OFF
+            };
+            Some(say(key, json!({ "port": port })))
+        }
     }
 }
 

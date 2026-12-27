@@ -11,7 +11,7 @@ pub use keel_registry::{Fault, Host, Login, Refused};
 pub use crate::known::{known, stacks_underway};
 pub use crate::operation::Accepted;
 pub use crate::operation::stack::start_stack;
-pub use crate::subject::{subject, subject_named};
+pub use crate::subject::{subject, subject_named, subjects_named};
 pub use crate::words::Reason;
 
 #[derive(Clone, Debug)]
@@ -37,6 +37,15 @@ pub trait Registries: Send + Sync {
 #[async_trait]
 pub trait Publications: Send + Sync {
     async fn free(&self, tx: &Db, server: &str, container: &str) -> Result<()>;
+
+    async fn may_take(
+        &self,
+        tx: &Db,
+        server: &str,
+        container: &str,
+        port: u16,
+        field: &str,
+    ) -> Result<()>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +64,8 @@ pub struct Subject {
     pub is_changed: bool,
     pub stands_alone: bool,
     pub is_leaving: bool,
+    pub is_busy: bool,
+    pub is_running: bool,
     pub ports: Vec<HostPort>,
 }
 

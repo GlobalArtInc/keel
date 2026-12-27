@@ -8,8 +8,8 @@ use keel::sdk::serde_json;
 use keel::sdk::system::{Caller, CallerOptions, Installation};
 use keel::types::{ErrorCode, FieldError};
 use keel_containers_publish::api::{
-    Asking, Certificate, Condition, DELETED, Deed, Forgetting, Look, Place, USER_GONE, Wanted,
-    Website, Websites, Withdrawn,
+    Asking, Certificate, Condition, DELETED, Deed, Forgetting, Look, Place, Standing, USER_GONE,
+    Wanted, Website, Websites, Withdrawn,
 };
 use keel_system::cron::api::owner;
 
@@ -37,6 +37,7 @@ const COMPONENT_OFF: &str = "keel.error.component_off";
 const NOT_FOUND: &str = "keel.error.not_found";
 const TOKEN_SCOPE: &str = "keel.error.token_scope";
 const TOKEN_READ_ONLY: &str = "keel.error.token_read_only";
+const SERVING: &str = "active";
 const NOT_STARTED: &str = "containers.publication.error.not_started";
 const ANSWER: &str = "containers.publication.error.answer";
 const PLACES_AT_ONCE: usize = 100;
@@ -127,6 +128,7 @@ struct Site {
     domain: String,
     suspended: bool,
     state: String,
+    target: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -156,6 +158,10 @@ impl Websites for Local {
         true
     }
 
+    fn is_on(&self, asking: &dyn Asking) -> bool {
+        serves(asking)
+    }
+
     fn may(&self, asking: &dyn Asking, deed: Deed) -> bool {
         match deed {
             Deed::Publish => {
@@ -176,11 +182,16 @@ impl Websites for Local {
 
     async fn admitted(
         &self,
-        asking: &dyn Asking,
+        caller: &dyn Caller,
         targets: Vec<String>,
     ) -> Result<BTreeSet<String>> {
-        let answer = asking
-            .invoke_internal(ADMITTED, json!({ "targets": targets }))
+        let answer = caller
+            .call(
+                owner(),
+                ADMITTED,
+                json!({ "targets": targets }),
+                CallerOptions::default(),
+            )
             .await?;
         Ok(read::<Targets>(answer)?.targets)
     }
@@ -286,23 +297,34 @@ impl Websites for Local {
     async fn missing(&self, caller: &dyn Caller, sites: &[String]) -> Result<BTreeSet<String>> {
         let mut missing = BTreeSet::new();
         for site in sites {
-            let answer = caller
-                .call(
-                    owner(),
-                    SITE_GET,
-                    json!({ "id": site }),
-                    CallerOptions::default(),
-                )
-                .await;
-            match answer {
-                Ok(_) => {}
-                Err(error) if error.key() == NOT_FOUND => {
-                    missing.insert(site.clone());
-                }
-                Err(error) => return Err(error),
+            if self.standing(caller, site).await? == Standing::Gone {
+                missing.insert(site.clone());
             }
         }
         Ok(missing)
+    }
+
+    async fn standing(&self, caller: &dyn Caller, site: &str) -> Result<Standing> {
+        let answer = caller
+            .call(
+                owner(),
+                SITE_GET,
+                json!({ "id": site }),
+                CallerOptions::default(),
+            )
+            .await;
+        match answer {
+            Ok(answer) => {
+                let site: Site = read(answer)?;
+                Ok(if site.state == SERVING {
+                    Standing::Serving(site.target)
+                } else {
+                    Standing::Unsettled
+                })
+            }
+            Err(error) if error.key() == NOT_FOUND => Ok(Standing::Gone),
+            Err(error) => Err(error),
+        }
     }
 
     async fn look(&self, asking: &dyn Asking, places: &[Place]) -> Result<HashMap<String, Look>> {
@@ -389,7 +411,7 @@ fn seen(asking: &dyn Asking, site: &Site, certificates: &[Issued]) -> Look {
     let condition = match site.state.as_str() {
         "error" => Condition::Failed,
         _ if site.suspended => Condition::Suspended,
-        "active" => Condition::Serving,
+        SERVING => Condition::Serving,
         _ => Condition::Pending,
     };
     let own: Vec<&Issued> = certificates
