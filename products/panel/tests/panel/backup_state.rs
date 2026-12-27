@@ -121,7 +121,8 @@ async fn the_overview_tells_the_reason_and_the_storage_to_the_administrator_alon
     ruled(&harness, 5, 0).await;
     for who in [Who::Admin, Who::A1] {
         let page = seen(&harness, who, OVERVIEW, json!({})).await;
-        assert_eq!(page["data"][0]["state"], "ok");
+        let states = json!([page["data"][0]["state"], page["data"][1]["state"]]);
+        assert_eq!(states, json!(["first", "ok"]));
         let page = seen(&harness, who, SITE_COPIES, by_site.clone()).await;
         let row = &page["data"][0];
         assert_eq!(
