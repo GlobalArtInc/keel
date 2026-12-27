@@ -1647,7 +1647,8 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   ([04-storage.md](04-storage.md#scheduled-copies-of-the-panel)). `backup.schedule.get`, `.edit`,
   `.run` and `.storages` are for the level `admin`; `.due`, `.take` and `.tend` are internal and belong
   to the job `backup.schedule.hourly`. The decision what to remove is `surplus` in the `api`, without
-  a table or a disk behind it, so another module can use it for its own copies.
+  a table or a disk behind it, so another module can use it for its own copies. `Backups::pending_restore`
+  names the archive a restore waits for, and the schedule does not remove it.
 - The module keeps the storages of copies in the tables `backup_storage` and `backup_storage_key`
   ([04-storage.md](04-storage.md#storages-of-copies)). All functions `backup.storage.*` are for the
   level `admin` with the permission `backup.storage.manage`. The menu node `system/backup-storages`

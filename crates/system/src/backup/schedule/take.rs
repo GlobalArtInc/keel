@@ -16,7 +16,7 @@ use ring::digest::{Context as Hash, SHA256};
 use tokio::task::spawn_blocking;
 
 use super::archive::{self, Details};
-use super::entity::{self, Model, Plan, begun, ended, found};
+use super::entity::{self, Model, Plan, begun, ended, found, undone};
 use super::form::{EXPRESSION, ensured};
 use super::problem::STOPPED;
 use super::tend::Keeper;
@@ -27,7 +27,7 @@ use crate::backup::storage::copy::{Copies, Parcel, begin, commit, hex};
 use crate::backup::storage::uses::held;
 use crate::backup::storage::{ERROR_KEY_SEALED, PanelKey, kept, panel_key};
 use crate::cron::api::{next_run, owner};
-use crate::tasks::api::waiting;
+use crate::tasks::api::{Drain, waiting};
 
 const LEFTOVER: &str = ".staging-";
 const LEFTOVER_AGE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -143,12 +143,19 @@ pub(super) fn take() -> FunctionDef {
                 .ok_or_else(|| KeelError::internal(ERROR_INLINE))?;
             let working = call.require::<Working>()?;
             let clock = call.require::<dyn Clock>()?;
+            let drain = call.require::<Drain>()?;
             let _taking = working.taking.lock().await;
             let now = clock.now();
-            let row = found(call.db()).await?;
-            let plan = row.unwrap_or_else(|| Model::unset(now)).plan();
+            let before = found(call.db()).await?;
+            let before = before.unwrap_or_else(|| Model::unset(now));
             begun(call.db(), now, STOPPED).await?;
-            let taken = taken(&call, task, &plan, now).await;
+            let taken = taken(&call, task, &before.plan(), now).await;
+            if taken.as_ref().is_err_and(|error| is_by_hand(error, &drain)) {
+                if let Err(error) = undone(call.db(), clock.now(), &before).await {
+                    tracing::error!(error = %error, "a copy of the panel was stopped by hand, and its schedule could not be put back");
+                }
+                return taken;
+            }
             let failure = taken.as_ref().err().map(told);
             let noted = ended(call.db(), clock.now(), failure.as_ref()).await;
             if let (Err(error), Some(_)) = (&noted, &failure) {
@@ -165,6 +172,10 @@ pub(super) fn take() -> FunctionDef {
                 }
             }
         })
+}
+
+fn is_by_hand(error: &KeelError, drain: &Drain) -> bool {
+    error.key() == CANCELLED_KEY && drain.is_quiesced().is_ok_and(|is_quiesced| !is_quiesced)
 }
 
 fn told(error: &KeelError) -> KeelError {
@@ -237,6 +248,7 @@ async fn taken<P>(
 ) -> Result<Taken> {
     let backups = call.require::<dyn Backups>()?;
     let copies = call.require::<dyn Copies>()?;
+    let working = call.require::<Working>()?;
     let directory = backups.directory();
     let place = directory.clone();
     blocking(move || swept(&place, SystemTime::now())).await?;
@@ -258,10 +270,12 @@ async fn taken<P>(
         db: call.db(),
         copies: copies.as_ref(),
         directory: &directory,
+        backups: backups.as_ref(),
+        working: &working,
         now,
     };
     keeper
-        .tended(plan, KeepMoment::NewCopy)
+        .tended(KeepMoment::NewCopy)
         .await
         .map_err(|error| KeelError::unavailable(UNTENDED).source(error))?;
     task.progress(STEPS, Some(STEPS), Some(PROGRESS_KEEP))
@@ -339,6 +353,11 @@ async fn placed(
     let tx = begin(db).await?;
     let wanted: Vec<String> = plan.storage.iter().cloned().collect();
     let storage = held(&tx, &wanted).await?.pop().map(|storage| storage.id);
+    let there = entity::locked(&tx)
+        .await?
+        .map(|schedule| schedule.plan())
+        .filter(|present| present.storage == plan.storage)
+        .map_or(plan.keep.there, |present| present.keep.there);
     let details = Details::of(&made.manifest, made.customer_data, made.key_id);
     let mut row = archive::Model {
         id: Id::generate().to_string(),
@@ -349,7 +368,7 @@ async fn placed(
         customer_data: made.customer_data,
         keep_remote: storage
             .as_ref()
-            .and(plan.keep.there)
+            .and(there)
             .and_then(|there| i32::try_from(there).ok()),
         storage_id: storage,
         unsent: None,

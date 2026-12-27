@@ -228,9 +228,12 @@ Two backups carry `secret.key`, and only sealed under a passphrase with Argon2id
 `keel backup --with-secret-key`, and a scheduled copy of the panel that goes to a storage
 ([09-operations.md](09-operations.md#backup-and-restore)). The passphrase of the scheduled one is the
 text of the open key of the storage, the key new copies are sealed with at that moment, so the key file
-of the storage and its password open it. One function inside the module `backup` hands this text over.
-It is wiped from the memory after use and is in no answer, error, task or log. A copy that goes to no
-storage has no key in it, and neither has one whose storage key cannot be read.
+of the storage and its password open it, and `keel restore --with-secret-key` takes that text as its
+passphrase. Without the flag the restore looks at neither. One function inside the module `backup` hands this text over.
+It is wiped from the memory after use and is in no answer, error, task or log. A copy taken for no
+storage has no key in it, and neither has one whose storage key cannot be read. When the storage is
+disconnected while the copy is being taken, the archive stays on this server with the key in it, sealed
+under the same passphrase.
 
 The data key also yields the key of the request fingerprints in `keel_idempotency`: HMAC-SHA-256 of
 the fixed label `keel idempotency fingerprint v1` under the data key. The derived key lives only in
@@ -634,7 +637,9 @@ stay there, the next and the last run, and the error of the last one as a key wi
 key and the data of customers are in it, the storage, `keep_remote` as it was agreed on when the archive
 was made, `unsent` with the reason the storage refused it before the sending, and `details`. An archive
 made by hand has no row, is sent nowhere and is never removed by the schedule. When a storage is
-disconnected, both tables lose it and keep the rest.
+disconnected, both tables lose it. In the same transaction `keep_remote` of the schedule becomes 0 and
+`keep_local` at least 1, so the schedule goes on with copies on this server. A schedule with a storage
+always keeps at least one copy there: `backup.schedule.edit` refuses 0 on the field `keepRemote`.
 
 **The file decides.** No column says whether an archive is on this server. After a restore on another
 machine the table would name files that are not there, so the panel looks for a plain file of the right
@@ -645,10 +650,21 @@ length each time.
 whose text is the passphrase of `secret.key`. When the password was changed because strangers learned it
 while a copy waited, the copy itself is sealed to the new key, and only `keyId` names the earlier one.
 
+**The error of the last run.** Before a copy is taken the row gets the error `stopped`, so that a panel
+that dies in the middle leaves a trace. The dump is made after that, so the mark is in every scheduled
+copy. The backup source `backup.schedule.state` writes nothing and only names `error` and `error_params`
+as columns a restore forgets. When a person stops the task, `last_at` and the error are put back as they
+were before the copy; when the panel is stopped, the error stays.
+
 **Taking a copy.** The archive is written under a hidden name and its SHA-256 is counted from the disk.
 Then one transaction locks the storage, hands the archive over with `Copies::queue`, writes the row and
 gives the archive its name with a hard link. A name that is taken is an error and nothing is
-overwritten. An archive the storage refuses stays on this server and is offered again every hour.
+overwritten. An archive the storage refuses stays on this server and is offered again every hour. The
+schedule as it was before the dump decides only what goes into the archive and to which storage. The
+numbers of copies are read again under the lock of the schedule, when the row is written and when the
+older copies are gone through, so a number changed during a long dump counts at once. When the storage
+itself was changed during the dump, the copy still goes to the earlier one and its row keeps the number
+agreed on for that one, so the number of the new storage removes nothing from the earlier one.
 
 **What is kept** is decided by the function `surplus` in the `api` of the module, from the places of the
 copies, the numbers and the moment. It touches neither the database nor the disk:
@@ -658,7 +674,13 @@ copies, the numbers and the moment. It touches neither the database nor the disk
 - a smaller number for the storage counts from the first copy that arrives after the change;
 - while the storage does not take copies, at most two that did not arrive stay beyond the number.
 
-Locks are taken in the order of the module: storages, then `backup_archive`, then `backup_copy`.
+An archive that `<data_dir>/restore.request` names is not removed while the request is there: the next
+start needs it. The writing of the request and the removal of the archives take turns inside the
+process, so a request never names an archive that is just being removed. A request that cannot be read
+stops the removal.
+
+Locks are taken in the order of the module: storages, then `backup_schedule`, then `backup_archive`,
+then `backup_copy`, and only then the turn of the archives.
 
 ## Reading a copy back
 

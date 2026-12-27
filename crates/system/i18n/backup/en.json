@@ -11,6 +11,7 @@
       "bytes": "Size",
       "file": "Archive",
       "keel": "Keel version",
+      "places": "Where",
       "products": "Products",
       "secretKey": "Secret key",
       "sources": "Sources",
@@ -59,6 +60,9 @@
     "menu": {
       "title": "Panel backups"
     },
+    "place": {
+      "here": "Server"
+    },
     "progress": {
       "archive": "Dumping the database and packing the archive",
       "check": "Reading the archive manifest",
@@ -70,10 +74,11 @@
     },
     "schedule": {
       "error": {
-        "denied": "The panel may not write into its backup directory",
+        "denied": "The panel has too few rights: it could not read its own settings or could not write into its backup directory. The journal of the panel names the file",
         "exists": "There is already an archive with this name, and it is not overwritten. Take the copy again",
         "expression": "The schedule {schedule} is not a time: five fields are needed, as in 0 2 * * *",
         "failed": "The archive could not be made. The journal of the panel names the reason",
+        "no_number": "Say how many copies to keep in this storage, or choose no storage",
         "no_place": "The copies need a place: keep at least one on this server or in a storage",
         "no_room": "There is no room left on the disk for the archive",
         "no_storage": "Choose the storage the copies go to, or keep none there",

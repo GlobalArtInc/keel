@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -13,7 +14,7 @@ use keel_sdk::system::Backups;
 use super::archive::{ActiveModel, Column, Entity, Model, ids_of, newest_first};
 use super::entity::{self, Plan};
 use super::take::offered;
-use super::{SOURCE, TEND};
+use super::{SOURCE, TEND, Working};
 use crate::backup::create::Nothing;
 use crate::backup::keep::{Away, KeepMoment, KeptCopy, surplus};
 use crate::backup::list::ERROR_DIRECTORY;
@@ -36,18 +37,19 @@ pub(super) fn tend() -> FunctionDef {
         .unowned()
         .internal()
         .handler(|call: Call<Nothing>| async move {
-            let Some(row) = entity::found(call.db()).await? else {
-                return Ok(Tended::default());
-            };
             let copies = call.require::<dyn Copies>()?;
-            let directory = call.require::<dyn Backups>()?.directory();
+            let backups = call.require::<dyn Backups>()?;
+            let working = call.require::<Working>()?;
+            let directory = backups.directory();
             let keeper = Keeper {
                 db: call.db(),
                 copies: copies.as_ref(),
                 directory: &directory,
+                backups: backups.as_ref(),
+                working: &working,
                 now: call.require::<dyn Clock>()?.now(),
             };
-            keeper.tended(&row.plan(), KeepMoment::Hour).await
+            keeper.tended(KeepMoment::Hour).await
         })
 }
 
@@ -55,11 +57,13 @@ pub(super) struct Keeper<'a> {
     pub db: &'a Db,
     pub copies: &'a dyn Copies,
     pub directory: &'a Path,
+    pub backups: &'a dyn Backups,
+    pub working: &'a Working,
     pub now: DateTime<Utc>,
 }
 
 impl Keeper<'_> {
-    pub(super) async fn tended(&self, plan: &Plan, moment: KeepMoment) -> Result<Tended> {
+    pub(super) async fn tended(&self, moment: KeepMoment) -> Result<Tended> {
         let tx = begin(self.db).await?;
         let storages: Vec<String> = Entity::find()
             .select_only()
@@ -74,6 +78,10 @@ impl Keeper<'_> {
             .into_iter()
             .map(|storage| storage.id)
             .collect();
+        let Some(schedule) = entity::locked(&tx).await? else {
+            return Ok(Tended::default());
+        };
+        let plan = schedule.plan();
         let mut rows = newest_first().lock_exclusive().all(&tx).await?;
         rows.retain(|row| {
             row.storage_id
@@ -97,7 +105,7 @@ impl Keeper<'_> {
             .map(|copy| copy.source_id)
             .collect();
         for row in rows.iter_mut().filter(|row| !offered.contains(&row.id)) {
-            self.offered_again(&tx, row, plan).await?;
+            self.offered_again(&tx, row, &plan).await?;
         }
         let copies = self.copies.of(&tx, SOURCE, &ids).await?;
         let mut stand = Vec::new();
@@ -109,7 +117,12 @@ impl Keeper<'_> {
                 keep: row.keep_remote.and_then(|keep| usize::try_from(keep).ok()),
             });
         }
-        let surplus = surplus(&stand, plan.keep, moment);
+        let mut surplus = surplus(&stand, plan.keep, moment);
+        let _files = self.working.files().await;
+        if let Some(row) = self.awaited(&rows).await? {
+            surplus.here.remove(row.id.as_str());
+            surplus.unsent.remove(row.id.as_str());
+        }
         let gone: BTreeSet<&str> = surplus.there.union(&surplus.unsent).copied().collect();
         let (mut lost, mut home) = (Vec::new(), Vec::new());
         for (row, copy) in rows.iter().zip(&stand) {
@@ -154,6 +167,15 @@ impl Keeper<'_> {
         };
         commit(tx).await?;
         Ok(tended)
+    }
+
+    async fn awaited<'r>(&self, rows: &'r [Model]) -> Result<Option<&'r Model>> {
+        let Some(archive) = self.backups.pending_restore().await? else {
+            return Ok(None);
+        };
+        Ok(rows
+            .iter()
+            .find(|row| archive.file_name() == Some(OsStr::new(&row.file))))
     }
 
     async fn offered_again(&self, tx: &Db, row: &mut Model, plan: &Plan) -> Result<()> {

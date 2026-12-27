@@ -9,7 +9,7 @@ use super::{EDIT, GET, STORAGES, Working};
 use crate::backup::create::Nothing;
 use crate::backup::storage::Words;
 use crate::backup::storage::copy::ERROR_OPEN;
-use crate::backup::storage::uses::{StorageUse, StorageUser, choices, held};
+use crate::backup::storage::uses::{StorageUse, StorageUser, choices, health, held};
 use crate::cron::api::next_run;
 
 const SCHEDULE_MAX: usize = 100;
@@ -19,6 +19,7 @@ const STORAGE_MAX: usize = 64;
 const PANEL_COPIES: &str = "backup.schedule.panel";
 pub(super) const EXPRESSION: &str = "backup.schedule.error.expression";
 const NO_PLACE: &str = "backup.schedule.error.no_place";
+const NO_NUMBER: &str = "backup.schedule.error.no_number";
 const NO_STORAGE: &str = "backup.schedule.error.no_storage";
 const STORAGE_GONE: &str = "backup.schedule.error.storage_gone";
 
@@ -58,21 +59,27 @@ struct View {
     customer_data: bool,
     keep_local: i32,
     storage: Option<String>,
+    storage_name: Option<String>,
     keep_remote: i32,
     next_at: Option<DateTime<Utc>>,
     last_at: Option<DateTime<Utc>>,
     error: Option<String>,
 }
 
-fn viewed<P>(call: &Call<P>, row: Model) -> Result<View> {
+async fn viewed<P>(call: &Call<P>, db: &Db, row: Model) -> Result<View> {
     let is_taking = call.require::<Working>()?.is_taking();
     let words = Words::of(call)?;
+    let storage_name = match &row.storage_id {
+        Some(storage) => health(db, storage).await?.map(|storage| storage.name),
+        None => None,
+    };
     Ok(View {
         enabled: row.enabled,
         schedule: row.schedule,
         customer_data: row.customer_data,
         keep_local: row.keep_local,
         storage: row.storage_id,
+        storage_name,
         keep_remote: row.keep_remote,
         next_at: row.next_at,
         last_at: row.last_at,
@@ -91,7 +98,8 @@ pub(super) fn get() -> FunctionDef {
         .handler(|call: Call<Nothing>| async move {
             let now = call.require::<dyn Clock>()?.now();
             let row = found(call.db()).await?;
-            viewed(&call, row.unwrap_or_else(|| Model::unset(now)))
+            let row = row.unwrap_or_else(|| Model::unset(now));
+            viewed(&call, call.db(), row).await
         })
 }
 
@@ -124,7 +132,7 @@ pub(super) fn edit() -> FunctionDef {
             row.next_at = Set(params.enabled.then_some(next_at));
             row.updated_at = Set(now);
             let row = row.update(tx).await?;
-            viewed(&call, row)
+            viewed(&call, tx, row).await
         })
 }
 
@@ -186,6 +194,9 @@ fn sound(params: &Edited) -> Result<()> {
     if params.keep_remote > 0 && params.storage.is_none() {
         return Err(KeelError::validation(NO_STORAGE).field("storage"));
     }
+    if params.keep_remote == 0 && params.storage.is_some() {
+        return Err(KeelError::validation(NO_NUMBER).field("keepRemote"));
+    }
     if params.keep_local == 0 && params.keep_remote == 0 {
         return Err(KeelError::validation(NO_PLACE).field("keepLocal"));
     }
@@ -218,13 +229,14 @@ mod tests {
             storage: storage.map(str::to_owned),
             keep_remote,
         };
-        for (here, storage, there) in [(1, None, 0), (0, Some("main"), 1), (3, Some("main"), 0)] {
+        for (here, storage, there) in [(1, None, 0), (0, Some("main"), 1), (3, Some("main"), 30)] {
             assert!(sound(&asked(here, storage, there)).is_ok());
         }
         for (here, storage, there, key, field) in [
             (3, None, 1, NO_STORAGE, "storage"),
             (0, None, 0, NO_PLACE, "keepLocal"),
-            (0, Some("main"), 0, NO_PLACE, "keepLocal"),
+            (0, Some("main"), 0, NO_NUMBER, "keepRemote"),
+            (3, Some("main"), 0, NO_NUMBER, "keepRemote"),
         ] {
             let refusal = sound(&asked(here, storage, there)).expect_err("a refusal");
             assert_eq!((refusal.key(), refusal.field_path()), (key, Some(field)));

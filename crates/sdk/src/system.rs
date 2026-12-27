@@ -665,6 +665,7 @@ pub trait Backups: Send + Sync {
     async fn inspect(&self, archive: &Path) -> Result<BackupManifest>;
     fn admits(&self, manifest: &BackupManifest) -> Result<()>;
     async fn request_restore(&self, archive: &Path, requested_by: &str) -> Result<PathBuf>;
+    async fn pending_restore(&self) -> Result<Option<PathBuf>>;
     async fn prune_dumps(&self, written: &Path) -> Result<Vec<String>>;
 }
 

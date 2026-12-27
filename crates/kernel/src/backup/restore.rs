@@ -47,22 +47,41 @@ impl Request {
         Ok(path)
     }
 
+    pub fn pending(data_dir: &Path) -> Result<Option<Self>, BackupError> {
+        let path = data_dir.join(REQUEST_FILE);
+        Self::text(&path)?
+            .map(|text| Self::parsed(&path, &text))
+            .transpose()
+    }
+
     pub fn consume(data_dir: &Path) -> Result<Option<Self>, BackupError> {
         let path = data_dir.join(REQUEST_FILE);
-        let text = match fs::read(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(source) => return Err(BackupError::Read { path, source }),
+        let Some(text) = Self::text(&path)? else {
+            return Ok(None);
         };
         fs::remove_file(&path).map_err(|source| BackupError::Write {
             path: path.clone(),
             source,
         })?;
-        let request = serde_json::from_slice(&text).map_err(|error| BackupError::Archive {
-            path: path.clone(),
+        Self::parsed(&path, &text).map(Some)
+    }
+
+    fn text(path: &Path) -> Result<Option<Vec<u8>>, BackupError> {
+        match fs::read(path) {
+            Ok(text) => Ok(Some(text)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(source) => Err(BackupError::Read {
+                path: path.to_owned(),
+                source,
+            }),
+        }
+    }
+
+    fn parsed(path: &Path, text: &[u8]) -> Result<Self, BackupError> {
+        serde_json::from_slice(text).map_err(|error| BackupError::Archive {
+            path: path.to_owned(),
             reason: format!("the restore request does not parse: {error}"),
-        })?;
-        Ok(Some(request))
+        })
     }
 }
 
@@ -145,9 +164,9 @@ pub struct Restore {
 
 impl Restore {
     pub fn open(archive: &Path, data_dir: &Path) -> Result<Self, BackupError> {
-        let staging = data_dir
-            .join(service::DIRECTORY)
-            .join(format!("{STAGING_PREFIX}{}", Id::generate()));
+        let own = data_dir.join(service::DIRECTORY);
+        files::private_dir(&own)?;
+        let staging = own.join(format!("{STAGING_PREFIX}{}", Id::generate()));
         files::private_dir(&staging)?;
         let unpacked = archive::unpack(archive, &staging).and_then(|()| {
             let path = staging.join(archive::MANIFEST);
@@ -307,6 +326,7 @@ mod tests {
     #[test]
     fn a_request_is_written_read_once_and_gone_afterwards() {
         let dir = tempfile::tempdir().unwrap();
+        assert_eq!(Request::pending(dir.path()).unwrap(), None);
         assert_eq!(Request::consume(dir.path()).unwrap(), None);
         let request = Request {
             archive: PathBuf::from("/var/lib/keel/backups/keel-0.1.0-20260921T101530Z.tar.zst"),
@@ -314,10 +334,17 @@ mod tests {
         };
         let path = request.write(dir.path()).unwrap();
         assert_eq!(path, dir.path().join(REQUEST_FILE));
+        assert_eq!(
+            Request::pending(dir.path()).unwrap().as_ref(),
+            Some(&request)
+        );
+        assert!(path.exists());
         assert_eq!(Request::consume(dir.path()).unwrap(), Some(request));
         assert!(!path.exists());
         assert_eq!(Request::consume(dir.path()).unwrap(), None);
         fs::write(&path, "not json").unwrap();
+        let error = Request::pending(dir.path()).unwrap_err();
+        assert!(matches!(error, BackupError::Archive { .. }), "{error}");
         let error = Request::consume(dir.path()).unwrap_err();
         assert!(matches!(error, BackupError::Archive { .. }), "{error}");
         assert!(!path.exists());
@@ -436,12 +463,16 @@ mod tests {
 
     #[test]
     fn opening_something_that_is_not_an_archive_leaves_no_staging_behind() {
+        use std::os::unix::fs::PermissionsExt;
+
         let dir = tempfile::tempdir().unwrap();
         let plain = dir.path().join("plain.txt");
         fs::write(&plain, "hello").unwrap();
         let error = Restore::open(&plain, dir.path()).unwrap_err();
         assert!(matches!(error, BackupError::Archive { .. }), "{error}");
         let backups = dir.path().join(service::DIRECTORY);
+        let mode = fs::metadata(&backups).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
         let leftovers: Vec<_> = fs::read_dir(&backups)
             .unwrap()
             .filter_map(|entry| entry.ok())

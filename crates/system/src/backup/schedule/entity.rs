@@ -10,6 +10,7 @@ use crate::backup::keep::Keep;
 pub(super) const PANEL: &str = "panel";
 const EVERY_NIGHT: &str = "0 2 * * *";
 const KEEP_LOCAL: i32 = 3;
+const AT_LEAST_ONE: &str = "GREATEST(keep_local, 1)";
 
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
 #[sea_orm(table_name = "backup_schedule")]
@@ -112,6 +113,37 @@ pub(super) async fn ended(db: &Db, now: DateTime<Utc>, failure: Option<&KeelErro
         })
         .filter(Column::Id.eq(PANEL))
         .exec(db)
+        .await?;
+    Ok(())
+}
+
+pub(super) async fn undone(db: &Db, now: DateTime<Utc>, before: &Model) -> Result<()> {
+    Entity::update_many()
+        .set(ActiveModel {
+            last_at: Set(before.last_at),
+            error: Set(before.error.clone()),
+            error_params: Set(before.error_params.clone()),
+            updated_at: Set(now),
+            ..Default::default()
+        })
+        .filter(Column::Id.eq(PANEL))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+pub(in crate::backup) async fn without(
+    tx: &Db,
+    now: DateTime<Utc>,
+    storages: &[&str],
+) -> Result<()> {
+    Entity::update_many()
+        .col_expr(Column::StorageId, Expr::value(Option::<String>::None))
+        .col_expr(Column::KeepRemote, Expr::value(0))
+        .col_expr(Column::KeepLocal, Expr::cust(AT_LEAST_ONE))
+        .col_expr(Column::UpdatedAt, Expr::value(now))
+        .filter(Column::StorageId.is_in(storages.iter().copied()))
+        .exec(tx)
         .await?;
     Ok(())
 }

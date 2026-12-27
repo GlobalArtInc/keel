@@ -57,9 +57,10 @@ const STATES: &str = "SELECT concat_ws('|', source_id, state, split_part(error, 
 const BEGUN: &str = "SELECT (upload IS NOT NULL)::text FROM backup_copy WHERE state = 'sending'";
 const STORAGE: &str = "SELECT state FROM backup_storage";
 const SETTLED: &str = "SELECT concat_ws('|', subject_json->>'accountId', data_json->>'sourceId', data_json->>'state', (SELECT string_agg(member, ' ' ORDER BY member) FROM jsonb_object_keys(data_json) AS member)) FROM keel_outbox WHERE type = 'backup.copy.settled' ORDER BY seq";
+const TASKS: &str = "SELECT concat_ws('|', function, state, error_json::text) FROM task_job ORDER BY created_at, id";
 const TRIED: &str = "SELECT sum(attempts)::text FROM backup_copy";
 const WAITING: &str = "SELECT concat_ws('|', function, count(*)) FROM task_job WHERE state = 'queued' GROUP BY function ORDER BY function";
-const BLOCKED: &str = "SELECT count(*)::text FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+pub const BLOCKED: &str = "SELECT count(*)::text FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Errand {
@@ -397,6 +398,12 @@ impl Stand {
         }
     }
 
+    pub async fn another(&self, name: &str) -> Value {
+        let place = json!({ "name": name, "folder": name });
+        let form = with(self.form.clone(), place);
+        data(&self.harness, CREATE, form).await["id"].clone()
+    }
+
     pub fn service<T: ?Sized + Send + Sync + 'static>(&self) -> Arc<T> {
         self.harness
             .registry()
@@ -426,10 +433,11 @@ impl Stand {
             }
             tokio::time::sleep(PAUSE).await;
         }
-        panic!("{wanted:?} did not come, there is {found:?}");
+        let tasks = self.rows(TASKS).await;
+        panic!("{wanted:?} did not come, there is {found:?}; the tasks are {tasks:#?}");
     }
 
-    async fn begin(&self) -> Db {
+    pub async fn begin(&self) -> Db {
         Db::from_transaction(self.harness.db().begin().await.expect("a transaction"))
     }
 
@@ -598,7 +606,7 @@ impl Stand {
     }
 }
 
-async fn commit(tx: Db) {
+pub async fn commit(tx: Db) {
     tx.into_transaction()
         .expect("nobody else holds it")
         .expect("a transaction")

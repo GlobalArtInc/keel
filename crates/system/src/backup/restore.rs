@@ -5,6 +5,7 @@ use keel_sdk::types::ScreenResult;
 use super::RESTORE;
 use super::create::{CLASS, ERROR_INLINE};
 use super::list::archive_path;
+use super::schedule::Working;
 
 pub const ERROR_NAME: &str = "backup.error.name";
 pub const ERROR_NOT_FOUND: &str = "backup.error.not_found";
@@ -54,10 +55,13 @@ pub(super) fn restore() -> FunctionDef {
                     .field("archive")
                     .param("archive", name.clone())
             })?;
-            if !path.is_file() {
-                return Err(KeelError::not_found(ERROR_NOT_FOUND)
+            let missing = || {
+                KeelError::not_found(ERROR_NOT_FOUND)
                     .field("archive")
-                    .param("archive", name.clone()));
+                    .param("archive", name.as_str())
+            };
+            if !path.is_file() {
+                return Err(missing());
             }
             task.progress(0, Some(STEPS), Some(PROGRESS_CHECK)).await?;
             let manifest = backups.inspect(&path).await?;
@@ -78,7 +82,14 @@ pub(super) fn restore() -> FunctionDef {
             task.progress(1, Some(STEPS), Some(PROGRESS_REQUEST))
                 .await?;
             let requested_by = call.principal().login.clone();
-            let request = backups.request_restore(&path, &requested_by).await?;
+            let working = call.require::<Working>()?;
+            let request = {
+                let _files = working.files().await;
+                if !path.is_file() {
+                    return Err(missing());
+                }
+                backups.request_restore(&path, &requested_by).await?
+            };
             task.log(&format!(
                 "the restore request is written to {}; the service restores the archive before it opens its port at the next start, which the operator triggers with a restart",
                 request.display()

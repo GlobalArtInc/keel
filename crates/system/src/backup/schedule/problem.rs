@@ -2,14 +2,13 @@ use keel_sdk::prelude::*;
 
 use super::archive::{Model, all, ids_of};
 use super::entity::found;
-use super::{SOURCE, Working};
+use super::{SOURCE, STATE, Working};
 use crate::backup::keep::Away;
 use crate::backup::storage::copy::{CopyView, copies_of};
 use crate::backup::storage::parted;
 use crate::backup::storage::uses::health;
 use crate::notify::api::{ProblemSource, Raise, Severity};
 
-pub(super) const STATE: &str = "backup.schedule.state";
 pub(super) const STOPPED: &str = "backup.schedule.error.stopped";
 const UNANSWERED: &str = "backup.schedule.error.unanswered";
 const PROBLEM_FAILED: &str = "backup.schedule.problem.failed";

@@ -782,13 +782,22 @@ runuser -u keel -- keel ctl backup.list
   customers nor their letters: take those from the backups of the sites. `customerData=true` takes the
   MariaDB databases and the letters along, and the copy grows by their size.
 - **The secret key** of the panel is in a copy that goes to a storage, sealed. The text of the opened key
-  file of the storage opens it (`age -d keel-copies-<id>.age`): give it to `keel restore` in
-  `KEEL_BACKUP_PASSPHRASE`. A copy that stays here only has no secret key.
+  file of the storage opens it. Restore with the flag `--with-secret-key`: without it the command looks
+  neither at the key in the archive nor at `KEEL_BACKUP_PASSPHRASE`. A copy taken without a storage has
+  no secret key. With the service stopped:
+
+  ```
+  KEEL_BACKUP_PASSPHRASE="$(age -d keel-copies-<id>.age)" runuser -u keel -- keel restore <archive> --with-secret-key
+  ```
+
 - **After a restore** of a copy without the data of customers the accounts, sites and mailboxes are in
   the panel, the mailboxes are empty, and a database this server does not have gets the state `error`.
+- **When a storage is disconnected**, the schedule keeps its copies on this server only, at least one.
 - **When a copy fails or does not arrive**, it stands among the problems of the panel until the next one
   is good. While the storage does not answer, no more than two copies stay here beyond `keepLocal`.
-- Archives you make yourself are never sent and never removed.
+  A copy you stop yourself is no problem.
+- Archives you make yourself are never sent and never removed. An archive that waits for its restore at
+  the next start is not removed either.
 
 ## Run it
 
@@ -796,7 +805,7 @@ runuser -u keel -- keel ctl backup.list
 |---|---|
 | See the health of the host | the screen Health, or `runuser -u keel -- keel doctor` |
 | Take a backup | `runuser -u keel -- keel backup`; add `--with-secret-key` to include the data key, sealed under a passphrase from `KEEL_BACKUP_PASSPHRASE` |
-| Restore a backup | stop the service, `runuser -u keel -- keel restore <archive>`, copy `agent.yaml` from the tree the command names to `/etc/keel` as root, restart `keel-privileged.service`, start the service; the archive is checked against the binary first |
+| Restore a backup | stop the service, `runuser -u keel -- keel restore <archive>`, with `--with-secret-key` when the archive has the key, copy `agent.yaml` from the tree the command names to `/etc/keel` as root, restart `keel-privileged.service`, start the service; the archive is checked against the binary first |
 | Update | the screen Updates, or `runuser -u keel -- keel update check` and `keel update apply --wait`; `keel update rollback` returns to the previous version |
 | Change what is enabled | `runuser -u keel -- keel product list`, `keel product enable <id>`, `keel product disable <id>` |
 | Collect what support needs | `runuser -u keel -- keel support-bundle`; secrets are redacted |

@@ -17,7 +17,19 @@ pub struct Restored {
     pub kept: Vec<String>,
 }
 
+pub fn plain_dir(path: &Path) -> Result<(), BackupError> {
+    fs::create_dir_all(path).map_err(|source| BackupError::Create {
+        path: path.to_owned(),
+        source,
+    })
+}
+
 pub fn private_dir(path: &Path) -> Result<(), BackupError> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        plain_dir(parent)?;
+    }
     DirBuilder::new()
         .recursive(true)
         .mode(PRIVATE_DIR_MODE)
@@ -204,6 +216,21 @@ pub fn write_whole(path: &Path, content: &[u8], mode: u32) -> Result<(), BackupE
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_named_directory_is_private_and_the_ones_above_it_are_as_usual() {
+        let dir = tempfile::tempdir().unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let usual = dir.path().join("usual");
+        fs::create_dir(&usual).unwrap();
+        let place = dir.path().join("srv").join("copies");
+        private_dir(&place.join(".staging-a")).unwrap();
+        private_dir(&place.join(".staging-a")).unwrap();
+        assert_eq!(mode(&place.join(".staging-a")), PRIVATE_DIR_MODE);
+        for above in [place.as_path(), &dir.path().join("srv")] {
+            assert_eq!(mode(above), mode(&usual), "{}", above.display());
+        }
+    }
 
     #[test]
     fn a_snapshot_copies_regular_files_and_skips_links_and_the_named_trees() {
