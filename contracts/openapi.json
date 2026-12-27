@@ -21000,6 +21000,73 @@
         }
       }
     },
+    "/api/v1/call/hosting.database.defaults": {
+      "post": {
+        "operationId": "hosting.database.defaults",
+        "tags": [
+          "hosting_database"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "hosting.database.manage"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Nothing",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingDatabaseDefaults",
+                      "type": "object",
+                      "properties": {
+                        "server": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/hosting.database.delete": {
       "post": {
         "operationId": "hosting.database.delete",
@@ -61986,6 +62053,12 @@
             ]
           },
           "removeId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "removeWith": {
             "type": [
               "string",
               "null"

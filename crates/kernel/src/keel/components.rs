@@ -27,7 +27,7 @@ pub(crate) const LIST: &str = "keel.component.list";
 pub(super) const ON: &str = "keel.component.on";
 pub(super) const OFF: &str = "keel.component.off";
 pub(super) const PREVIEW: &str = "keel.component.preview";
-pub(super) const REMOVAL: &str = "keel.component.removal";
+pub(crate) const REMOVAL: &str = "keel.component.removal";
 pub(super) const SETTLE: &str = "keel.component.settle";
 const CHANGED: &str = "keel.component.changed";
 const SETTLED: &str = "keel.component.settled";
@@ -39,6 +39,7 @@ const OPEN: &str = "openScreen";
 const STATE: &str = "state";
 const PROGRAM: &str = "program";
 const REMOVE_ID: &str = "removeId";
+const REMOVE_WITH: &str = "removeWith";
 const HIDE: &str = "hide";
 const INSTALL: &str = "install";
 const MODULES: &str = "modules";
@@ -79,6 +80,8 @@ struct ComponentRow {
     open_screen: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     remove_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remove_with: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -174,9 +177,9 @@ pub(super) fn list() -> FunctionDef {
 
 #[derive(Debug, Default)]
 pub(crate) struct ProgramLinks {
-    pub install: Option<String>,
+    pub install: BTreeSet<String>,
     pub modules: Option<String>,
-    pub remove: Option<String>,
+    pub remove: BTreeMap<String, String>,
     pub switches: bool,
 }
 
@@ -208,32 +211,51 @@ pub(crate) fn link_programs(ui: &mut ScreenUi, links: &ProgramLinks) {
             ..opens(MODULES, screen, absent)
         });
     }
-    if let Some(screen) = &links.install {
+    for (nth, screen) in links.install.iter().enumerate() {
         let there = Expr::And(vec![
-            Expr::Ne(STATE.to_owned(), absent),
+            Expr::Ne(STATE.to_owned(), absent.clone()),
             Expr::Ne(STATE.to_owned(), json!(Standing::Partial)),
         ]);
-        actions.push(opens(INSTALL, screen, there));
+        actions.push(numbered(nth, opens(INSTALL, screen, there)));
     }
-    if let Some(function) = &links.remove {
-        actions.push(WireAction {
+    for (nth, (function, window)) in links.remove.iter().enumerate() {
+        let unoffered = Expr::Empty(REMOVE_ID.to_owned());
+        let hidden_if = if links.remove.len() > 1 {
+            let others = Expr::Ne(REMOVE_WITH.to_owned(), json!(function));
+            Expr::Or(vec![unoffered, others])
+        } else {
+            unoffered
+        };
+        let remove = WireAction {
             function: Some(function.clone()),
             params: Map::from_iter([("id".to_owned(), json!(format!("${REMOVE_ID}")))]),
-            hidden_if: Some(Expr::Empty(REMOVE_ID.to_owned())),
+            hidden_if: Some(hidden_if),
             confirm: Some(Confirm::Detailed(ConfirmDetails {
                 destructive: true,
                 input: Some(ConfirmInput::Name),
-                from: Some(REMOVAL.to_owned()),
+                from: Some(window.clone()),
                 ..ConfirmDetails::default()
             })),
             ..button(REMOVE)
-        });
+        };
+        actions.push(numbered(nth, remove));
     }
-    ui.fixed_if = (links.install.is_none() && links.remove.is_none() && !links.switches)
+    ui.fixed_if = (links.install.is_empty() && links.remove.is_empty() && !links.switches)
         .then(|| Expr::Truthy(PROGRAM.to_owned()));
     ui.row_actions
         .extend(actions.iter().map(|action| action.id.clone()));
     ui.actions.extend(actions);
+}
+
+fn numbered(nth: usize, action: WireAction) -> WireAction {
+    if nth == 0 {
+        return action;
+    }
+    WireAction {
+        id: format!("{}_{}", action.id, nth + 1),
+        label: Some(format!("keel.component.action.{}", action.id)),
+        ..action
+    }
 }
 
 fn button(id: &str) -> WireAction {
@@ -251,6 +273,7 @@ fn button(id: &str) -> WireAction {
         disabled: None,
         count_from: None,
         row_only: false,
+        label: None,
     }
 }
 
@@ -296,7 +319,7 @@ pub(super) fn removal() -> FunctionDef {
         .handler(|call: Call<Removing>| async move {
             let registry = registry_of(&call)?;
             let switches = call.require::<Switches>()?;
-            let removal = Linked::of(&registry).remove.and_then(|function| {
+            let removal = Linked::of(&registry).asked.and_then(|function| {
                 let sources = switches.definitions().iter();
                 sources
                     .filter_map(ComponentDef::program_source)
@@ -589,7 +612,8 @@ async fn surveyed<P>(call: &Call<P>, registry: &Registry, def: &ComponentDef) ->
 #[derive(Default)]
 struct Linked<'a> {
     screens: BTreeSet<&'a str>,
-    remove: Option<&'a str>,
+    removes: BTreeSet<&'a str>,
+    asked: Option<&'a str>,
 }
 
 impl<'a> Linked<'a> {
@@ -599,10 +623,20 @@ impl<'a> Linked<'a> {
             return Self::default();
         };
         let links = ui.columns.iter().flat_map(|column| &column.links);
-        let remove = ui.actions.iter().find(|action| action.id == REMOVE);
+        let removals = || {
+            let actions = ui.actions.iter();
+            actions.filter(|action| action.id.starts_with(REMOVE))
+        };
+        let asking = removals().find(|action| {
+            matches!(&action.confirm, Some(Confirm::Detailed(details))
+                if details.from.as_deref() == Some(REMOVAL))
+        });
         Self {
             screens: links.filter_map(|link| link.screen.as_deref()).collect(),
-            remove: remove.and_then(|action| action.function.as_deref()),
+            removes: removals()
+                .filter_map(|action| action.function.as_deref())
+                .collect(),
+            asked: asking.and_then(|action| action.function.as_deref()),
         }
     }
 }
@@ -624,6 +658,7 @@ fn program_row(
 ) -> ComponentRow {
     let (startable, stoppable) = match &handle {
         Some(handle) if on && !handle.moving => match (handle.off, program.state) {
+            (true, ProgramState::Unknown) => (false, false),
             (true, _) => (true, handle.runs),
             (false, ProgramState::Stopped) => (true, true),
             (false, ProgramState::Running | ProgramState::Installed) => (false, true),
@@ -637,10 +672,11 @@ fn program_row(
     let open = program
         .open
         .filter(|open| free && linked.screens.contains(open.screen.as_str()));
-    let remove_id = program
+    let (remove_id, remove_with) = program
         .removal
-        .filter(|removal| free && linked.remove == Some(removal.function.as_str()))
-        .map(|removal| removal.id);
+        .filter(|removal| free && linked.removes.contains(removal.function.as_str()))
+        .map(|removal| (removal.id, removal.function))
+        .unzip();
     let (label, screen) = match open {
         Some(open) => (
             Some(match program.count {
@@ -679,6 +715,7 @@ fn program_row(
         program: true,
         open_screen: screen,
         remove_id,
+        remove_with,
     }
 }
 
@@ -1013,6 +1050,7 @@ async fn listed(call: &Call<ListQuery>) -> Result<Page<ComponentRow>> {
             program: false,
             open_screen: None,
             remove_id: None,
+            remove_with: None,
         });
         let on = *state == ComponentState::On;
         rows.extend(programs.into_iter().map(|program| {
@@ -1716,7 +1754,7 @@ mod tests {
 
     #[test]
     fn a_program_row_is_picked_only_while_a_program_can_be_installed_removed_or_turned_off() {
-        let target = || Some("yard.site.list".to_owned());
+        let target = || "yard.site.list".to_owned();
         let fixed = |links: ProgramLinks| {
             let mut ui = ScreenUi::default();
             link_programs(&mut ui, &links);
@@ -1726,18 +1764,18 @@ mod tests {
         assert_eq!(fixed(ProgramLinks::default()), held);
         assert_eq!(
             fixed(ProgramLinks {
-                modules: target(),
+                modules: Some(target()),
                 ..ProgramLinks::default()
             }),
             held
         );
         for links in [
             ProgramLinks {
-                install: target(),
+                install: BTreeSet::from([target()]),
                 ..ProgramLinks::default()
             },
             ProgramLinks {
-                remove: target(),
+                remove: BTreeMap::from([(target(), REMOVAL.to_owned())]),
                 ..ProgramLinks::default()
             },
             ProgramLinks {

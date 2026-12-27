@@ -486,15 +486,30 @@ r.contribute(
 
   The last argument of `remove` answers the `id` for the call, or `None` when there is nothing to
   remove; it is asked only for a program that is `Running`, `Stopped` or `Installed`, and a failure
-  is logged and leaves the row without a removal. The confirm key is the text of the dialog.
+  is logged and leaves the row without a removal. The confirm key is the text of the dialog that
+  `keel.component.removal` answers.
   `count_modules("php")` hands the number of installed modules of the program to the label of its
   link: the key itself with `{count}`, `<key>_one` for one and `<key>_zero` for none.
 
   At the freeze the kernel adds to the list the actions Install (the screen of a link for `Absent`),
-  Modules (the screen of any other link) and Remove (the function). There is one of each, so a second
-  screen or function for the same action fails the freeze. A screen that opens for `Absent` is Install
-  for `Partial` as well when a link names it for that state, so an installation that broke off is
-  carried on where it was begun. A row gives its link and its removal only while its component is on.
+  Modules (the screen of any other link) and Remove (the function). A screen that opens for `Absent`
+  is Install for `Partial` as well when a link names it for that state, so an installation that broke
+  off is carried on where it was begun. A row gives its link and its removal only while its component
+  is on.
+
+  Several programs may offer Install and Remove. Every screen and every removal function gets an
+  action of its own, taken in the order of their names: `install`, `install_2` and so on, `remove`,
+  `remove_2` and so on. The numbered ones carry the label `keel.component.action.install` or
+  `keel.component.action.remove` ([08-frontend.md](08-frontend.md)). A row shows the Install whose
+  screen is its `openScreen` and the Remove whose function is its `removeWith`. Modules stays one, so
+  a second screen for it fails the freeze.
+
+  `ProgramRemoval.preview` names a `get` function that answers the `ConfirmPreview` of the removal,
+  set by `remove_previewed` of `component_programs`; it is called with the `id` of the removal.
+  Without it the dialog is `keel.component.removal` with the text of the confirm key. That function
+  is told the `id` alone and cannot tell two programs apart, so a second removal without a preview of
+  its own fails the freeze, as does one function declared with two previews or a preview that is not
+  a `get` function. A removal whose function or preview is not registered is left out.
 
   Databases wraps that source for PostgreSQL. A server the panel has no row of, or whose row is
   leaving, is shown as `Partial` whatever the agent says, and every `Partial` one gets both Install and
@@ -512,7 +527,7 @@ r.contribute(
   without a state. A link to a screen, or a removal by a function, that no loaded module registers is
   left out, with a warning at start. The words under "Covers" are the module's, under `<component id>.component.program.<program id>`.
 - `program_switch(switch)` lets a person turn off one program of a component and leave the rest of it
-  on. No bundle declares one yet. A `ProgramSwitch` holds the id of the program, its name as people
+  on. Databases declares one, for MariaDB. A `ProgramSwitch` holds the id of the program, its name as people
   read it, the declared services that stop with it, the `keeps` key of its dialog and `check`, which
   gets the database and either refuses with an error or answers `ComponentFacts`, whose `<key>_lost`
   texts the dialog lists:
@@ -534,7 +549,8 @@ r.contribute(
     and before the record is written, so a refusal writes nothing. It takes a lock on a row only when
     `db.is_transaction()`. A program that is not installed, or only partly, is refused with
     `keel.component.error.program_absent` and one whose state is not known with
-    `keel.error.unavailable`, both before the transaction, since that needs the agent.
+    `keel.error.unavailable`, both before the transaction, since that needs the agent. The row of a
+    program whose state is not known offers neither Turn on nor Turn off, turned off or not.
   - A program has no hidden mode: `hide: true` is `keel.component.error.program_hide`. Turned off
     together with its component, it is left out, and only the component gets a record. Turned on
     together with it, both records go and one task brings the services. A program does not turn on
@@ -615,6 +631,24 @@ that:
   rows the server never made (`on_host = false`) do not count. The backup of the panel is taken
   without the dumps of this server and names what it left out
   ([09-operations.md](09-operations.md#backup-and-restore)).
+- `hosting.database:mariadb` stops `mariadb` alone. Turned off as a whole, Databases hides every
+  database and so may keep rows on a server that rests; turned off alone, MariaDB leaves the section on
+  the screen, and dead databases would stand among living ones. So the `check` refuses with
+  `hosting.database.engine.mariadb.in_use` and both numbers while a row of a database or of a database
+  user has the server `local`, and nothing else has to handle a row whose engine rests: suspension,
+  limits, backups of sites and the deletion of accounts ask the component alone. Databases the panel does
+  not know are only named in the dialog. The press takes `FOR UPDATE` on the row of `local` and counts
+  after it; a new database, a new database user and an edit of one take `FOR SHARE` on the row of their
+  server and ask `recorded_off` after it, so of the two the second sees the first. The order is the lock
+  of the record first and the row second, so a transaction that holds the row takes no lock of the record.
+  While MariaDB is off the row stays and is passed over: it is not in the list of servers, in their
+  options, in their number, in the databases outside the panel nor in the problems, and the hourly job
+  measures nothing there and only sends again the locks and unlocks that are still owed. A call that names `local`, or no server, gets
+  `hosting.database.error.engine_off` at `server`, never another server. An earlier version ignores the
+  record and may start the service and put databases and their users there, which is how a lock can be
+  owed on a server that is off. The version after it finds the record again
+  and shows "Off, mariadb is still running": it stops nothing by itself, since only the task of the
+  program does that, and Turn off then goes by the same `check`.
 - `hosting.backup` asks `paused("hosting.database")`: a schedule that came due moves on and takes no
   backup when the user of the site has databases on this server, since an archive without them would
   push a whole one out. The other sites are backed up. A backup by hand and a restore of such a site
@@ -1494,8 +1528,8 @@ function attribute ([06-host.md](06-host.md)).
   table that does not carry the module's prefix (`dns_zone` for `dns`). The kernel
   provides `dyn Backups` as a platform service, so the module reaches the archive writer without
   depending on the kernel. The archive has one target, the local directory
-  `<data_dir>/backups/`. The S3 target and the crate `keel-storage` were moved to M5 with
-  `hosting-backup`, which M5 built with local archives only; remote targets wait for a later
+  `<data_dir>/backups/`. The crate `keel-storage` is a client of S3 storages
+  ([04-storage.md](04-storage.md)), but no module uses it yet; remote targets wait for a later
   milestone, for this module and for `hosting-backup` alike.
 - The home page reads the last channel check from the table `update_check`, written by every
   check, manual or the daily poll, and never from the channel: `update.about` (version, channel,
@@ -1945,10 +1979,11 @@ listen. A php-fpm that was stopped stays stopped. When both are asked PHP restar
 server `local`; a name stays unique across the panel as well as on its server, so a binary of the
 previous version keeps writing. The functions
 `hosting.database.server.{list,get,create,edit,check,delete,forget}` are `Level::Admin`;
-`hosting.database.server.options` gives the id and the name of every server to whoever may create
-databases. Create, edit and check ask the server in a `before` hook on the pool, so no transaction
-is open while the panel waits on another server; the hook has four seconds of the five a hook may
-take, puts its findings into a parameter the schema hides, and the handler refuses to run without
+`hosting.database.server.options` gives the id and the name of every server, except a MariaDB that is
+turned off alone, to whoever may create databases. Create, edit and check ask the server in a
+`before` hook on the pool, so no transaction is open while the panel waits on another server; the hook
+has four seconds of the five a hook may take, puts its findings into a parameter the
+schema hides, and the handler refuses to run without
 them or when they were found for another address. A server that cannot be reached, refuses the
 login, runs a version below the minimum or lets the login create neither databases nor logins is not
 saved, and the refusal stands at its field. The password is sealed with `SecretCipher` and sent to
@@ -2051,8 +2086,9 @@ user has databases there is neither backed up nor restored.
 
 **Databases already on a server.** `hosting.database.unassigned.list`, for administrators, asks
 every server, the network ones through `DbClient` and `local` through the agent's `database.list`,
-outside of any transaction, and lists the databases no row of that server names, with the owner on
-the server, the size and the encoding; reserved and system databases, templates and the database of
+outside of any transaction, except a MariaDB that is turned off alone, and lists the databases no row
+of that server names, with the owner on the server, the size and the encoding; reserved and system
+databases, templates and the database of
 the panel itself never appear (when the panel or the server cannot tell its identity, a database of
 the panel's name is hidden on every PostgreSQL), and a server that does not answer becomes a note.
 At most four servers are asked at a time.
@@ -2232,6 +2268,15 @@ server still lists it under the owner role the panel expects, and a login gets i
 again; with `NULL` or `false` a taken name stays a refusal, so a retry takes over nothing the
 server did not confirm. A login that was never confirmed asks for its password once more, since the
 panel does not keep it.
+
+The forms of a new database and of a new database user read `hosting.database.defaults`, which fills
+in `server`: `local` while MariaDB is on, otherwise the first server, in the order of the options, that
+is `connected` and is not being removed. It takes the rights and the servers of
+`hosting.database.server.options`, so it never names one the options do not offer, and those options
+find a server by its id too, so the field shows a name at once. With no such server the field is empty
+and has to be filled in. A value that is read wins over a parameter of the screen
+([08-frontend.md](08-frontend.md)), so a form that needs to open with a given server has to settle that
+order first.
 
 A deletion sends the drop only for what the server confirmed: `on_host = true`, or `NULL` in a
 working state, the rows made before the column. A row with `false` or still `pending` sends none,

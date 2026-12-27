@@ -14,6 +14,7 @@ import {
   KeelTasks,
   bodyOf,
   isLocalPath,
+  labelKeyOf,
   lacksScreenParams,
   routeAction,
   substitute,
@@ -140,6 +141,16 @@ function type(value: string): void {
 async function settle(): Promise<void> {
   await new Promise((done) => setTimeout(done, 0));
 }
+
+describe('the label of an action', () => {
+  it('is the key the action names, and the key of its id when it names none', () => {
+    const second: Action = { id: 'install_2', role: 'button' };
+    expect(labelKeyOf(LIST, second)).toBe('dns.zone.action.install_2');
+    expect(labelKeyOf(LIST, { ...second, label: 'dns.zone.action.install' })).toBe(
+      'dns.zone.action.install',
+    );
+  });
+});
 
 describe('the action runner', () => {
   afterEach(() => {

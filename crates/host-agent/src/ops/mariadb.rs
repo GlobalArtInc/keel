@@ -11,11 +11,13 @@ use self::address::LOCALHOST;
 use self::journal::{Block, DATABASE, END, Journal, MISSING, NOT_OURS, ROW, TAKEN, USER, account};
 use super::turns::{Object, Turns};
 use super::{Call, Dest, seal};
+use crate::policy::Policy;
 use crate::process;
 use crate::protocol::{ERROR_EXEC_FAILED, ERROR_EXISTS, ERROR_NOT_FOUND, ERROR_POLICY, Failure};
 
 mod address;
 mod journal;
+pub(crate) mod server;
 
 const CLIENT: &str = "mariadb";
 const DUMP: &str = "mariadb-dump";
@@ -759,8 +761,11 @@ fn pinned(base: &[String], flags: &[&str]) -> Vec<String> {
 }
 
 fn entry<'a>(call: &'a Call<'_>, name: &str) -> Result<(&'a Path, &'a [String]), Failure> {
-    let argv = call
-        .policy
+    command(call.policy, name)
+}
+
+fn command<'p>(policy: &'p Policy, name: &str) -> Result<(&'p Path, &'p [String]), Failure> {
+    let argv = policy
         .exec(name)
         .ok_or_else(|| Failure::policy(format!("{name} is not an entry of exec_allow")))?;
     let (program, rest) = argv

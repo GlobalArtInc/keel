@@ -1,5 +1,5 @@
 use keel::prelude::*;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Select};
 use keel::sdk::{ComponentServices, ServiceNow, ServiceOutcome, ServiceTarget};
 use keel_host::api::{
     HostExecutor, Origin, ServiceUnit, component_programs, component_services, package_fact,
@@ -9,12 +9,13 @@ use keel_host::api::{
 use crate::api::local_postgres;
 use crate::host::{Effects, Errand};
 use crate::postgresql::{self, POSTGRESQL, Underway};
-use crate::servers::local;
+use crate::servers::{local, unused};
 use crate::{PRODUCT, database, login, server};
 
 pub(crate) const ID: &str = "hosting.database";
 pub(crate) const TITLE: &str = "hosting.database.component.title";
 pub(crate) const MARIADB: &str = "mariadb";
+const MARIADB_TITLE: &str = "MariaDB";
 const CLIENTS: &str = "postgresql@*-clients";
 
 pub(crate) fn definition() -> ComponentDef {
@@ -52,6 +53,54 @@ pub(crate) fn definition() -> ComponentDef {
                     |db| async move { local_postgres(&db).await },
                 ),
         ))
+        .program_switch(ProgramSwitch::new(
+            MARIADB,
+            MARIADB_TITLE,
+            [MARIADB],
+            "hosting.database.engine.mariadb.keeps",
+            |db| async move {
+                let local = server::Entity::find_by_id(server::LOCAL);
+                spared(&db, MARIADB, local).await
+            },
+        ))
+}
+
+async fn spared(db: &Db, program: &str, server: Select<server::Entity>) -> Result<ComponentFacts> {
+    let engine = format!("hosting.database.engine.{program}");
+    let outside = unused(db, server, &format!("{engine}.in_use"))
+        .await?
+        .and_then(|row| row.unassigned_count)
+        .is_some_and(|count| count > 0);
+    Ok(ComponentFacts::new()
+        .affects(&format!("{engine}.create"), 1)
+        .affects(&format!("{engine}.choice"), 1)
+        .affects("hosting.database.component.outside", u64::from(outside)))
+}
+
+fn engine_of(row: &server::Model) -> Option<(&'static str, &'static str)> {
+    (row.id == server::LOCAL).then_some((MARIADB, MARIADB_TITLE))
+}
+
+pub(crate) async fn engine_off(
+    parts: &dyn Components,
+    db: &Db,
+    row: &server::Model,
+) -> Result<Option<&'static str>> {
+    let Some((program, title)) = engine_of(row) else {
+        return Ok(None);
+    };
+    let off = parts.recorded_off(db, &format!("{ID}:{program}")).await?;
+    Ok(off.then_some(title))
+}
+
+pub(crate) async fn servers_off(parts: &dyn Components, db: &Db) -> Result<Vec<String>> {
+    let mut off = Vec::new();
+    for row in server::Entity::find().all(db).await? {
+        if engine_off(parts, db, &row).await?.is_some() {
+            off.push(row.id);
+        }
+    }
+    Ok(off)
 }
 
 struct LocalPrograms<P>(P);
@@ -213,13 +262,17 @@ async fn facts(call: Call<()>) -> Result<ComponentFacts> {
     let local = server::Entity::find_by_id(server::LOCAL)
         .one(call.db())
         .await?;
-    let outside =
-        !matches!(mariadb, Ok(None)) && local.is_some_and(|row| row.unassigned_count != Some(0));
-    let mut servers = server::Entity::find();
+    let parts = call.require::<dyn Components>()?;
+    let mut resting = servers_off(parts.as_ref(), call.db()).await?;
     if matches!(mariadb, Ok(None)) {
-        servers = servers.filter(server::Column::Id.ne(server::LOCAL));
+        resting.push(server::LOCAL.to_owned());
     }
-    let servers = servers.count(call.db()).await?;
+    let outside = !resting.iter().any(|id| id == server::LOCAL)
+        && local.is_some_and(|row| row.unassigned_count != Some(0));
+    let servers = server::Entity::find()
+        .filter(server::Column::Id.is_not_in(resting))
+        .count(call.db())
+        .await?;
     let databases = database::Entity::find().count(call.db()).await?;
     let here = database::Entity::find()
         .filter(database::Column::ServerId.is_in(server::ids_on_this_host(call.db()).await?))

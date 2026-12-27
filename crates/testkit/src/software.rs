@@ -37,6 +37,15 @@ const POSTGRES: &str = "postgres-release";
 const POSTGRES_RELEASE: &str = "17";
 const SPOOL: &str = "spool";
 const PROCESSES: &str = "proc/self";
+const LISTENERS: &str = "proc/net/tcp";
+const NO_LISTENERS: &str = "  sl  local_address rem_address   st\n";
+const MARIADB: &str = "mariadb";
+const MARIADB_HOLDS: &str = "mariadb-holds";
+const MARIADB_LISTENS: &str = "mariadb-listens";
+const MARIADB_BREAKS: &str = "mariadb-breaks";
+const MARIADB_WAKES: &str = "mariadb-wakes";
+const MARIADB_SLEEPS: &str = "mariadb-sleeps";
+const MARIADB_STARTED_WITH: &str = "mariadb-started-with";
 
 const LOCKED: &str = r#"if [ -s ROOT/busy ]; then
   left=$(($(cat ROOT/busy) - 1))
@@ -63,7 +72,8 @@ if [ "$verb" = install ]; then
 fi
 if [ $mode = plan ]; then
   for name in $names; do
-    if [ "$verb" = remove ]; then echo "Remv $name [1]"; else echo "Inst $name (1 Debian:13 [all])"; fi
+    case $name in mariadb-*) version=1:11.8.9+ds-0+deb13u1 ;; *) version=1 ;; esac
+    if [ "$verb" = remove ]; then echo "Remv $name [$version]"; else echo "Inst $name ($version Debian:13 [all])"; fi
   done
   [ -f ROOT/foreign ] && cat ROOT/foreign
   exit 0
@@ -78,7 +88,29 @@ for name in $names; do
   awk -F'\t' -v name="$name" '$1 != name' ROOT/packages > ROOT/packages.new
   [ "$verb" = install ] && printf '%s\tii \t%s\n' "$name" 8.4.29-1~deb13u1 >> ROOT/packages.new
   mv ROOT/packages.new ROOT/packages
+  case "$verb $name" in
+    'install mariadb-server')
+      if [ -e ROOT/mariadb-breaks ]; then
+        rm ROOT/mariadb-breaks
+        awk -F'\t' '$1 != "mariadb-server"' ROOT/packages > ROOT/packages.new
+        printf '%s\tiF \t%s\n' "$name" 8.4.29-1~deb13u1 >> ROOT/packages.new
+        mv ROOT/packages.new ROOT/packages
+        echo "E: Sub-process /usr/bin/dpkg returned an error code (1)" >&2
+        exit 100
+      fi
+      mkdir -p ROOT/system/var/lib/mysql
+      grep -q '^mysql:' ROOT/passwd || echo "mysql:x:$(id -u):$(id -g)::/nonexistent:/bin/false" >> ROOT/passwd
+      cat ROOT/system/etc/mysql/mariadb.conf.d/*.cnf > ROOT/mariadb-started-with 2>/dev/null
+      [ -e ROOT/mariadb-sleeps ] || echo active > ROOT/units/mariadb.service
+      echo enabled > ROOT/files/mariadb.service
+      ;;
+    'remove mariadb-server') echo inactive > ROOT/units/mariadb.service ;;
+  esac
 done
+exit 0
+"#;
+const DPKG: &str = r#"LOCKED
+if [ -e ROOT/mariadb-wakes ]; then rm ROOT/mariadb-wakes; echo active > ROOT/units/mariadb.service; fi
 exit 0
 "#;
 const DPKG_QUERY: &str = r#"shift 2
@@ -89,9 +121,10 @@ exit $missing
 "#;
 const SYSTEMCTL: &str = r#"verb=$1
 shift
+case " $* " in *' --now '*) now=1 ;; *) now= ;; esac
 for unit; do
   case $unit in -*) continue ;; esac
-  file=${unit%.service}.service
+  case $unit in *.socket) file=$unit ;; *) file=${unit%.service}.service ;; esac
   state=inactive
   [ -f "ROOT/units/$file" ] && state=$(cat "ROOT/units/$file")
   case $verb in
@@ -106,6 +139,14 @@ for unit; do
       echo active > "ROOT/units/$file"
       ;;
     stop) echo inactive > "ROOT/units/$file" ;;
+    enable)
+      echo enabled > "ROOT/files/$file"
+      [ -z "$now" ] || echo active > "ROOT/units/$file"
+      ;;
+    disable)
+      echo disabled > "ROOT/files/$file"
+      [ -z "$now" ] || echo inactive > "ROOT/units/$file"
+      ;;
     reset-failed) [ "$state" = failed ] && echo inactive > "ROOT/units/$file" ;;
   esac
 done
@@ -160,6 +201,14 @@ case $input in
   *) echo 1 ;;
 esac
 "#;
+const MARIADB_CLIENT: &str = r#"input=$(cat)
+if ! grep -qx active ROOT/units/mariadb.service; then echo "ERROR 2002 (HY000): Can't connect to local server through socket" >&2; exit 1; fi
+case $input in
+  *SCHEMATA*) cat ROOT/mariadb-holds ;;
+  *bind_address*) cat ROOT/mariadb-listens ;;
+esac
+echo keel-end
+"#;
 const PHP_FPM: &str = r#"if [ -f ROOT/wrong ]; then cat ROOT/wrong >&2; exit 78; fi
 "#;
 const SYSTEMD_RUN: &str = r#"if [ -f ROOT/job ]; then echo "Failed to start transient service unit: Unit keel-software.service was already loaded" >&2; exit 1; fi
@@ -195,19 +244,22 @@ impl SoftwareHost {
             root.join(UNIT_FILES),
             root.join(SPOOL),
             host.system(PROCESSES),
+            host.system("proc/net"),
         ] {
             fs::create_dir_all(folder)?;
         }
         host.set(CALLS, "")?;
         host.set(POSTGRES, POSTGRES_RELEASE)?;
-        for name in [PACKAGES, PASSWD, GROUP, HELD, SQL] {
+        for name in [PACKAGES, PASSWD, GROUP, HELD, SQL, MARIADB_HOLDS] {
             host.set(name, "")?;
         }
+        host.listeners("")?;
+        host.mariadb_listens("127.0.0.1")?;
         host.needs("1000 kB", "3000 kB")?;
         host.leaves_fpm("active", "enabled")?;
         for (name, body) in [
             ("apt-get", APT_GET),
-            ("dpkg", LOCKED),
+            ("dpkg", DPKG),
             ("dpkg-query", DPKG_QUERY),
             ("systemctl", SYSTEMCTL),
             ("systemd-run", SYSTEMD_RUN),
@@ -220,6 +272,7 @@ impl SoftwareHost {
             ("pg_lsclusters", PG_LSCLUSTERS),
             ("runuser", RUNUSER),
             ("psql", PSQL),
+            (MARIADB, MARIADB_CLIENT),
         ] {
             host.tool(name, body)?;
         }
@@ -303,6 +356,57 @@ impl SoftwareHost {
 
     pub fn postgres_listing_fails(&self, stderr: &str) -> io::Result<()> {
         self.set(LISTING_FAILS, stderr)
+    }
+
+    pub fn mariadb_client(&self) -> String {
+        format!(
+            "{MARIADB}: [{}, --batch]",
+            self.root.join(MARIADB).display()
+        )
+    }
+
+    pub fn mariadb_holds(&self, rows: &[(&str, &str, &str)]) -> io::Result<()> {
+        let rows: String = rows
+            .iter()
+            .map(|(kind, name, host)| format!("keel-row\t{kind}\t{}\t{}\n", hex(name), hex(host)))
+            .collect();
+        self.set(MARIADB_HOLDS, &rows)
+    }
+
+    pub fn mariadb_listens(&self, address: &str) -> io::Result<()> {
+        self.set(
+            MARIADB_LISTENS,
+            &format!("keel-row\topen\t{}\t\n", hex(address)),
+        )
+    }
+
+    pub fn mariadb_installation_breaks(&self) -> io::Result<()> {
+        self.set(MARIADB_BREAKS, "")
+    }
+
+    pub fn mariadb_wakes_with_dpkg(&self) -> io::Result<()> {
+        self.set(MARIADB_WAKES, "")
+    }
+
+    pub fn mariadb_stays_down_after_apt(&self) -> io::Result<()> {
+        self.set(MARIADB_SLEEPS, "")
+    }
+
+    pub fn mariadb_started_with(&self) -> io::Result<String> {
+        self.get(MARIADB_STARTED_WITH)
+    }
+
+    pub fn listeners(&self, lines: &str) -> io::Result<()> {
+        fs::write(self.system(LISTENERS), format!("{NO_LISTENERS}{lines}"))
+    }
+
+    pub fn left_mark(&self, name: &str) -> io::Result<()> {
+        let folder = self.root.join(JOBS);
+        fs::create_dir_all(&folder)?;
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))?;
+        let mark = folder.join(name);
+        fs::write(&mark, "true")?;
+        fs::set_permissions(&mark, fs::Permissions::from_mode(0o600))
     }
 
     pub fn crontab(&self, user: &str) -> PathBuf {
@@ -440,4 +544,8 @@ impl SoftwareHost {
         }
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
     }
+}
+
+fn hex(text: &str) -> String {
+    text.bytes().map(|byte| format!("{byte:02X}")).collect()
 }

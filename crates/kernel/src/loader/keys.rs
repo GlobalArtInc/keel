@@ -72,10 +72,11 @@ pub fn of(descriptor: &Descriptor, patched: &BTreeMap<String, String>) -> Vec<De
         }
     }
     for action in &ui.actions {
-        keys.push(
-            &format!("action {}", action.id),
-            &format!("action.{}", action.id),
-        );
+        let member = format!("action {}", action.id);
+        match &action.label {
+            Some(label) => keys.explicit(&member, label),
+            None => keys.push(&member, &format!("action.{}", action.id)),
+        }
     }
     for column in &ui.columns {
         keys.column(column);
@@ -438,6 +439,29 @@ mod tests {
         assert_eq!(
             listed,
             ["base.item.title", "base.item.kind", "base.item.weight"]
+        );
+    }
+
+    #[test]
+    fn an_action_with_a_label_of_its_own_asks_for_that_key_alone() {
+        let mut descriptor = function::<ListQuery, Page<Item>>("base.item.list")
+            .kind(Kind::List)
+            .unowned()
+            .ui(List::new("base.item.list.title")
+                .action(Action::new("drop_2", ActionRole::Button).function("base.item.delete")))
+            .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) })
+            .descriptor()
+            .unwrap();
+        for action in descriptor.ui.iter_mut().flat_map(|ui| &mut ui.actions) {
+            action.label = Some("base.item.action.drop".to_owned());
+        }
+        assert_eq!(
+            of(&descriptor, &BTreeMap::new()),
+            [DerivedKey {
+                member: "action drop_2".to_owned(),
+                key: "base.item.action.drop".to_owned(),
+                shared: Vec::new(),
+            }]
         );
     }
 

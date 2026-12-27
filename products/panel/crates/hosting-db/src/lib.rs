@@ -67,6 +67,8 @@ fn init(r: &mut Registrar) -> Result<()> {
     let measuring = Arc::clone(&sizes);
     let lookup = Arc::new(Lookup::default());
     let catching_up = Arc::clone(&lookup);
+    let watch = Arc::new(servers::Watch::default());
+    let watching = Arc::clone(&watch);
     r.require::<dyn HostExecutor>()
         .require::<dyn HostingUsers>()
         .require::<dyn HostNaming>()
@@ -105,6 +107,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(servers::delete())
         .function(servers::forget())
         .function(servers::options())
+        .function(servers::defaults())
         .function(postgresql::defaults())
         .function(postgresql::install())
         .function(postgresql::setup())
@@ -166,7 +169,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(widget::shortcut())
         .contribute(ConfigSection::new::<DatabaseConfig>(SECTION))
         .contribute(lifecycle::contribution())
-        .contribute(servers::problems())
+        .contribute(servers::problems(watch))
         .contribute(sizes.job())
         .contribute(
             BackupSource::new(undumped::SOURCE, |_| async { Ok(()) })
@@ -181,6 +184,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .i18n("ru", include_str!("../i18n/ru.json"))
         .attach(move |ctx| async move {
             attached.attach(&ctx)?;
+            watching.attach(&ctx)?;
             measuring.attach(&ctx)
         })
         .start(move |ctx| async move {

@@ -226,7 +226,7 @@ and a policy that constrains it. There is no "run this command" operation with f
 | `host.fs.*` | files and directories | path policy from `file_roots`; writes go through a temporary file and rename |
 | `host.template.apply` | render a configuration file from a `ConfigTemplate` | render → swap → validate → reload → rollback, the check running with the file in place; see "Configuration templates" |
 | `host.service.*` | reload, restart, list, and since M5 start, stop and status | only units named in `services`, an entry carrying at most one `*` that stands for a version of digits and dots (`php*-fpm`), expanded over `systemctl list-unit-files`; `systemctl` is executed as a process, without D-Bus, so the binary stays a musl static build; start and reload take an optional check; a reload of a unit that is `inactive` and `disabled` or masked is left out and answers `reload: false`, and any other unit that does not reload is an error; stop and start take an optional `boot`, false by default, which makes them `systemctl disable --now` and `enable --now`, so the service also stays away from or comes back at the next start of the host, and a unit that such a stop leaves `failed` is cleared with `systemctl reset-failed`, so that a unit stopped on purpose never reads as one that broke; `keel-host` sends `boot` only when it is asked for, since an agent before 0.8 refuses it with `host.error.args`; status runs one `systemctl show --timestamp=unix` for `LoadState`, `ActiveState`, `MemoryCurrent`, `ActiveEnterTimestamp` and `UnitFileState` and answers `name`, `state`, `installed`, `memory` in bytes (`null` without accounting), `since`, the start in unix seconds (`null` unless active), and `enabled`, whether the unit starts with the host (`null` when it is neither enabled nor disabled, as a static one, or from an older agent). Whatever `services` lists, no unit of PostgreSQL is ever accepted or listed but `postgresql@17-clients`, the server for clients, which follows the program `postgresql` instead of `services`; see "PostgreSQL for clients" |
-| `host.pkg.*` | packages: install, remove, get, refresh | `apt-get` with a fixed argument vector and `APT::Cmd::Pattern-Only=true`, each name taken as that package and never as a pattern or a trailing `+` or `-` action, and only a package of `packages.allow`; `changes` lists every requested package whose installed version moved, read from `dpkg-query` before and after; a removal is simulated first and refused with `host.error.policy` when it would take a package `postgresql*` along, since the database of the panel may run on it; install, remove and refresh answer `host.error.busy` while a software job is not finished |
+| `host.pkg.*` | packages: install, remove, get, refresh | `apt-get` with a fixed argument vector and `APT::Cmd::Pattern-Only=true`, each name taken as that package and never as a pattern or a trailing `+` or `-` action, and only a package of `packages.allow`; `changes` lists every requested package whose installed version moved, read from `dpkg-query` before and after; a removal is simulated first and refused with `host.error.policy` when it would take a package `postgresql*` along, since the database of the panel may run on it, or a package `mariadb-server*`, which an installation may not name either, since only `host.software.*` asks that server first; what an installation brings as a dependency is not looked at; install, remove and refresh answer `host.error.busy` while a software job is not finished |
 | `host.software.*` | programs of a catalogue built into the agent: `list`, `install`, `remove` and `progress`, the work done by a job in a unit of its own | the request carries ids of the catalogue only, never a package, a path or a command; `software.allow` names the programs; `install` takes the optional `port`, 1024 to 65535, for `postgresql` alone; see "The software catalogue" |
 | `host.postgres.*` | the server for clients: `cluster` and `login`, both without arguments | `cluster` answers `{ cluster }`, `null` when there is none, else `version`, `name`, `port`, `running`, `enabled`, `service` and `data_bytes`; `login` needs the program `postgresql` in the policy, sets a new random password for the role `keel` of that server and answers `host`, `port`, `socket` (the directory of the socket), `user` and `password`; see "PostgreSQL for clients" |
 | `host.cron.*` | scheduled jobs on the host | drop-ins in `/etc/cron.d` under the product's `drop_in_prefix`, mode `0644`, written through a temporary file and a rename; a job runs an entry of `exec_allow`, never a command, as `keel` or as one of the product's own users, never as root; five fields or a nickname |
@@ -253,8 +253,9 @@ its progress.
 The catalogue is code (`crates/host-agent/src/software/catalogue.rs`), not configuration: `nginx`,
 `php`, `vsftpd`, `mariadb`, `postgresql`, `bind`, `postfix` and `dovecot`, each with the release of
 Debian 13, its packages, its services, the modules it has and whether the agent installs and removes
-it. This revision installs and removes the server for clients of `postgresql` (see "PostgreSQL for
-clients") and modules of PHP: `bcmath`, `curl`, `gd`, `imagick`, `intl`, `mbstring`, `mysql`,
+it. This revision installs and removes `mariadb` (see "Installing and removing MariaDB"), the server
+for clients of `postgresql` (see "PostgreSQL for clients") and modules of PHP: `bcmath`, `curl`, `gd`,
+`imagick`, `intl`, `mbstring`, `mysql`,
 `pgsql`, `redis`, `soap`, `xml` and `zip`, each through its default package `php-<id>`, which brings
 `php<version>-<id>`. `opcache` is `php<version>-opcache`, which PHP-FPM depends on, so it is never
 removed. The version is that of the installed `php-fpm`, and without that package the newest
@@ -266,13 +267,16 @@ removed. The version is that of the installed `php-fpm`, and without that packag
 | `host.software.install`, `remove` | `{ program, modules }`, and `port` for the installation of `postgresql` | `{ job }` at once |
 | `host.software.progress` | `{ job, from }` | `action`, `program`, `modules`, `state` (`running`, `done`, `failed`, `interrupted`), `started`, `elapsed`, `steps` (`check`, `packages`, `configure`, `start`, each `pending`, `running`, `done` or `failed`), `waiting` (`{ pid, name }` of the program that holds the package system), `space` (`{ needed, free }` in bytes), `error` (`{ key, detail }`) and `log`, whole lines from the byte `from` on, at most 64 KiB, with `next`, the offset to ask from, and `more` |
 
-`missing` is `{ key, add }`: the key of `agent.yaml` and what it lacks. A package that dpkg left
+`missing` is `{ key, add }`: the key of `agent.yaml` and what it lacks, `software.allow` or
+`packages.allow`, and for `mariadb` after those `services` or `exec_allow`. A package that dpkg left
 half-installed or not configured makes its program `partial`. The packages of `postgresql` alone,
 which `packages` shows, leave it `absent`: the panel keeps its own database in a cluster of that
 package, so only the cluster for clients (`17/clients`, the service `postgresql@17-clients`) makes
 the program `installed`. A cluster in its place that the agent did not make or that was changed by
 hand is `foreign`, and `reason`, `null` in every other state, says what is wrong with it: files are
-there, so the panel must not take the program for a removed one.
+there, so the panel must not take the program for a removed one. `mariadb` goes by its server: the
+client alone leaves it `absent`, and a server without the client, or one whose installation or removal
+is not finished, is `partial`.
 
 These operations need the section of the product as every other one does, but take no part in the
 lock of the agent; a lock of their own keeps two requests from starting two jobs. A request that
@@ -320,8 +324,9 @@ job twice.
    allowed); and the space from `--print-uris` against what is free
    for `/var/cache/apt/archives` and `/usr`, with 100 MB to spare, else `host.error.no_space`.
 2. `packages`: `apt-get install` with `DEBIAN_FRONTEND=noninteractive`, `--no-install-recommends`,
-   `--no-remove`, `--fix-broken` and `--force-confdef --force-confold`, or `apt-get remove` without a
-   purge; then dpkg is asked whether the result is there.
+   `--no-remove`, `--fix-broken` and `--force-confdef --force-confold`, or `apt-get remove` with
+   `APT::Get::Purge` and `APT::Get::AutomaticRemove` off, whatever the configuration of apt says;
+   then dpkg is asked whether the result is there.
 3. `configure`: for PHP the check `php<version>-fpm.test` of the policy, or `php-fpm<version> -t`, of
    the version the job changes and of those that run. Another installed version with a wrong
    configuration is a line of the log.
@@ -1102,6 +1107,73 @@ request can name another cluster, user or path.
   and `template1` is taken from `PUBLIC`; the databases of clients are closed by the panel as it makes
   them.
 
+### Installing and removing MariaDB
+
+The program `mariadb` is the server of the distribution, `mariadb-server` with `mariadb-client`, and
+the service `mariadb`. The agent makes no second server and takes no port. No branch of the code
+deletes or overwrites anything in `/var/lib/mysql` or `/etc/mysql`; the one file the agent adds there
+is its own.
+
+- **A server that was there before is not touched.** When `mariadb-server` is installed and no mark of
+  an unfinished installation says otherwise, an installation only adds a missing package or finishes
+  a broken one. It writes no settings, asks the server nothing and starts nothing but a server whose
+  removal was cut short (see "Repeats").
+- **Before the packages.** Both operations need `mariadb` in `services` of the policy and the entry
+  `mariadb` in `exec_allow`, since without them the agent could neither stop the server nor ask it;
+  else the program is not `allowed` and a request answers `host.error.policy`. An installation is
+  refused with `host.error.foreign` when another MySQL server is installed, or when `/var/lib/mysql`
+  is a link, not a directory, or does not belong to the user `mysql`, and with `host.error.port` when
+  any address of the host listens on 3306, by `/proc/net/tcp` and `/proc/net/tcp6`. A list that cannot
+  be read ends the job.
+- **Data the package would move.** When `/var/lib/mysql` holds data of a version it cannot take over,
+  `mariadb-server.preinst` of Debian renames that directory and `/etc/mysql/debian.cnf` and starts an
+  empty server. The agent asks the same questions first and answers `host.error.foreign`, saying what
+  it found. The newest `debian-<version>.flag` counts, `5.7` next to the file `undo_001` being 8.0. It
+  may not be newer than the first two numbers of the version apt offers, nor lie between 5.7 and 10.0,
+  and `undo_001` without any flag is refused as data of MySQL 8.0. A flag or an offered version that
+  cannot be read is refused too. The script does not look at `mysql_upgrade_info`, nor does the agent.
+- **Closed from the first start.** The Debian package starts the service inside apt. So right before
+  apt, and only while `mariadb-server` is not installed, the agent writes
+  `/etc/mysql/mariadb.conf.d/70-keel-panel.cnf` with `bind-address = 127.0.0.1`, `root:root` and
+  `0644`, through directory descriptors, without following a link and by a rename. A file of that name
+  that is already there, a link included, stays as it is.
+- **The server is asked.** After `systemctl enable --now` root signs in over the socket and reads
+  `@@bind_address`, `@@skip_networking` and the accounts. Every address has to be a loopback one,
+  unless networking is off, and there may be no nameless account and no `root` of another host. Files
+  in `/etc/mysql` that come later in the alphabet are stronger than the one of the agent, and accounts
+  may come with data an earlier server left, so this is what decides. The agent does not stop at the
+  words of the server: by `/proc/net/tcp` and `/proc/net/tcp6` nobody may listen on 3306 outside the
+  loopback, and `mariadb.socket` has to be off, since systemd would open the port for it at the next
+  start of the host. That unit is named in the reason and left as it is. When something else is found,
+  or the server cannot be asked, the service is stopped and taken out of the start of the host, and
+  the job ends with `host.error.foreign` and the reason. The agent changes no settings and no accounts
+  to get past it.
+- **Remove** takes a running server that holds nothing. The agent asks it for databases besides the
+  system ones and `keel_agent`, and for accounts and roles besides `root`, `mysql`, `mariadb.sys` and
+  `debian-sys-maint` of `localhost`. What is found is `host.error.held` with at most 10 names of each
+  kind, each cut to 64 characters; no password or hash is read. A server that does not run is
+  `host.error.stopped`, except when the mark of an unfinished installation is there: the panel never
+  took that server for its own, so one that is down is removed unasked, while a running one is asked
+  with the mark as without it. apt may remove `mariadb-server` and packages
+  `mariadb-plugin-provider-*` that hang on it; any other one, such as `default-mysql-server`, is
+  `host.error.conflict` with its name. The server is asked once more right before `apt-get remove`.
+- **Not started unchecked.** While the mark `mariadb.installing` is there, during the job and after a
+  failed one, `host.service.start` with and without `boot` and `host.service.restart` answer
+  `host.error.interrupted` for `mariadb` and its aliases `mysql` and `mysqld`, and a mark that cannot
+  be read refuses them too. `stop`, `reload` and `status` work as before.
+- **What stays.** `/var/lib/mysql`, `/etc/mysql` with the file of the agent, `mariadb-client` and the
+  module `mysql` of PHP. A later installation starts on that data.
+- **Repeats.** The marks `mariadb.installing` and `mariadb.removing` in `software_dir` are written
+  before the first change, the first one before the settings and the second one right before
+  `apt-get remove`. The first goes when the server has passed the questions above, the second when the
+  package is gone; both go when a failed job left no server behind. While one is there the program is
+  `partial`. A repeated installation goes through all the checks again; a repeated removal asks a
+  server that runs, and goes on without asking one that is down when the mark of the removal is there
+  and dpkg says that the package is already half removed; a package broken in another way is
+  `host.error.stopped`. An installation over an interrupted removal repairs the package and treats the
+  server as one that was there before: a failure does not stop it or take it out of the start of the
+  host, and a server that starts with the host and is still down after dpkg is started again.
+
 ## Audit
 
 Every operation — accepted or refused — is written to journald with the `actor` and the
@@ -1331,12 +1403,25 @@ record of every operation.
 What a compromised panel gains from `host.software.*` is a choice among the modules the catalogue
 lists and the policy allows: it can install and remove those modules of PHP, each time restarting
 PHP-FPM, and so slow down or break sites that need them, and it can install the server for clients
-and remove it while it is empty. It cannot name a package, a version, a source
+and MariaDB, and remove each while it is empty. Through the other operations it can drop the
+databases and logins of its own product first, so emptiness guards what an administrator made by hand,
+and the data directory stays in any case. It cannot name a package, a version, a source
 or an option, reach a program the catalogue does not install, remove a package that depends on a
 module, start a service an administrator stopped, or write what the worker reads, since the jobs are
 the agent's and the worker checks them against the catalogue and the policy again. What it can fill
 is bounded: one job at a time, 20 kept, a log of at most 4 MiB each. The packages themselves are
 trusted as far as apt trusts the sources of the host, and their scripts run as root.
+
+Three things about MariaDB are left open and known. Its package starts the server inside apt, and the
+agent can ask it only when apt is done. Settings an administrator left in `/etc/mysql` that are
+stronger than those of the agent can therefore open port 3306 for that time, and a worker killed in it
+leaves the server running, `partial` in the list, until the installation is repeated. An
+installation takes over a data directory that belongs to `mysql` with every account in it: the agent
+refuses nameless ones and a `root` of another host, while any other login works again with the
+password it had. And a mark an interrupted installation left counts for a MariaDB an administrator
+installs by hand afterwards as well: until the installation is repeated the panel does not start that
+server, the repeat stops it when it answers the network, and a removal takes it unasked while it is
+down, though its data stays.
 
 The review of M4 went over the agent, the root half of the update and the release verifier as an
 adversary would, and every finding it fixed carries a named test in the crate it concerns: the

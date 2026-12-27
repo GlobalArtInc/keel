@@ -3,6 +3,7 @@ use std::io;
 use std::net::IpAddr;
 use std::time::Duration;
 
+use keel_types::net;
 use reqwest::header::{
     ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, ETAG, HeaderMap, HeaderValue, IF_NONE_MATCH, LOCATION,
 };
@@ -11,7 +12,6 @@ use tokio::io::{AsyncSeekExt as _, AsyncWriteExt as _};
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
-use crate::address;
 use crate::challenge;
 use crate::client::{ANY, Client, odd};
 use crate::fault::{Fault, FileFault};
@@ -183,8 +183,8 @@ impl Client {
 }
 
 pub(crate) fn enters_private(from: &[IpAddr], to: &[IpAddr]) -> bool {
-    from.iter().any(|place| !address::is_private(*place))
-        && to.iter().any(|place| address::is_private(*place))
+    from.iter().any(|place| !net::is_private(*place))
+        && to.iter().any(|place| net::is_private(*place))
 }
 
 fn is_usable(url: &Url) -> bool {

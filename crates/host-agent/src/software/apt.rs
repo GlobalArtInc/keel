@@ -29,6 +29,12 @@ const COMMON: [&str; 11] = [
 ];
 const NO_RECOMMENDS: &str = "--no-install-recommends";
 const NO_REMOVE: &str = "--no-remove";
+const REMOVE_ALONE: [&str; 4] = [
+    "-o",
+    "APT::Get::Purge=false",
+    "-o",
+    "APT::Get::AutomaticRemove=false",
+];
 
 const HELD_BY: &str = "held by process ";
 const WITH_PID: &str = "with pid ";
@@ -65,7 +71,7 @@ impl Action {
 pub(super) fn change(action: Action, extra: &[&str], packages: &[String]) -> Vec<String> {
     let guard: &[&str] = match action {
         Action::Install => &[NO_RECOMMENDS],
-        Action::Remove => &[],
+        Action::Remove => &REMOVE_ALONE,
     };
     std::iter::once(action.as_str())
         .chain(COMMON)
@@ -428,6 +434,7 @@ mod tests {
         assert!(install.contains(&"--no-remove".to_owned()));
         let remove = real(Action::Remove, &packages);
         assert_eq!(remove[0], "remove");
+        assert!(remove.contains(&"APT::Get::Purge=false".to_owned()));
         assert!(
             !remove
                 .iter()

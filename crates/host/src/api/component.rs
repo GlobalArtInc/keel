@@ -416,10 +416,40 @@ impl HostPrograms {
     }
 
     pub fn remove<F, Fut>(
+        self,
+        program: &'static str,
+        function: &'static str,
+        confirm_key: &'static str,
+        target: F,
+    ) -> Self
+    where
+        F: Fn(Db) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Option<Id>>> + Send + 'static,
+    {
+        self.removing(program, function, confirm_key, None, target)
+    }
+
+    pub fn remove_previewed<F, Fut>(
+        self,
+        program: &'static str,
+        function: &'static str,
+        confirm_key: &'static str,
+        preview: &'static str,
+        target: F,
+    ) -> Self
+    where
+        F: Fn(Db) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Option<Id>>> + Send + 'static,
+    {
+        self.removing(program, function, confirm_key, Some(preview), target)
+    }
+
+    fn removing<F, Fut>(
         mut self,
         program: &'static str,
         function: &'static str,
         confirm_key: &'static str,
+        preview: Option<&'static str>,
         target: F,
     ) -> Self
     where
@@ -431,6 +461,7 @@ impl HostPrograms {
             declared: ProgramRemoval {
                 function: function.to_owned(),
                 confirm_key: confirm_key.to_owned(),
+                preview: preview.map(str::to_owned),
             },
             target: Box::new(move |db| Box::pin(target(db))),
         });

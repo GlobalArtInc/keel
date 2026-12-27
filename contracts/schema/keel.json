@@ -146,6 +146,12 @@
         },
         "row_only": {
           "type": "boolean"
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

@@ -213,7 +213,7 @@ catalogue. `show_if`, `readonly_if`, the error of the server and the reset work 
 errors and help of all of them stand under the row. The named field is a checkbox of the same page
 or section, declared earlier and not beside another itself; the freeze refuses anything else.
 
-A form with a `ui.read` loads its values when it opens: by its key when it has one, and, when it has none, by calling the reader once without parameters (`loadValues` in `forms/src/load.ts`); the form is not shown, and so not savable, until the answer arrives, and a failed read lands on the same error state in both cases. A form without a `ui.read` loads nothing.
+A form with a `ui.read` loads its values when it opens: by its key when its parameters have one, and, when it has none or the key is not among its parameters (a form that only creates), by calling the reader once without parameters (`loadValues` in `forms/src/load.ts`); the form is not shown, and so not savable, until the answer arrives, and a failed read lands on the same error state in both cases. A form without a `ui.read` loads nothing.
 
 A form opened to create something takes the initial value of every field whose name is a parameter
 of its screen, not only the key, unless the form already has a value for it, so a link such as
@@ -382,6 +382,8 @@ read-only; the column order is bound to the preference `columns.<function>`, rea
 `{ order, hidden }`, the older `{ order }` form being read as before, a composition without
 `settings.pref.*` keeping the declared order; `actions` with a `role` from `new`, `edit`,
 `delete`, `group`, `button`, `child`, `external`, `export`, `upload`, `download`, `refresh`,
+whose caption is the key `<entity>.action.<id>` or, when the action has a `label`, the key it names,
+so that several actions of one list can read the same,
 `confirm` (plain or `{ destructive, items, input, from }`, `input` being `count` for the number of rows or
 `name` for the value of the primary column of the one row: the dialog names what to type, the button
 stays off until the typed text equals it, Enter before that sends nothing; an action with the role
@@ -412,7 +414,9 @@ remaining actions (`upload`, `external`, `refresh`) with a label, with a divider
 groups. A single-row action is enabled when exactly one row is selected and its `hidden_if` does
 not hide it for that row; a bulk action is enabled when at least one row is selected, and one of
 the role `group` only while its `hidden_if` hides it for none of them, staying in the bar disabled
-otherwise. The `export`
+otherwise. Actions over a selection whose captions are the same key stand as one button: the first
+of them that is enabled, or the first of them, disabled, when none is, and a press runs the one
+shown, while the menu of a row keeps each of them under its own `hidden_if`. The `export`
 formats, "Refresh" and "Copy link" live in the header's "⋮" menu; each export format is a menu
 item, so the menu carries no `data-format` attributes. The selection bar stays in `tree` only. The
 `data-action` attribute moves onto the pill segment, so the end-to-end specs find an action by it.

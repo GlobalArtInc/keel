@@ -11,13 +11,13 @@ use rustix::path::Arg;
 
 use crate::protocol::{ERROR_IO, Failure};
 
-pub(super) const PUBLIC: Mode = Mode::from_raw_mode(0o644);
+pub(crate) const PUBLIC: Mode = Mode::from_raw_mode(0o644);
 pub(super) const SHARED: Mode = Mode::from_raw_mode(0o640);
 const FOLDER: Mode = Mode::from_raw_mode(0o755);
 const READ_LIMIT: u64 = 64 * 1024;
 const DEEPEST: usize = 64;
 
-pub(super) struct Folder {
+pub(crate) struct Folder {
     path: PathBuf,
     fd: OwnedFd,
 }
@@ -40,7 +40,7 @@ impl Folder {
         }
     }
 
-    pub(super) fn make(path: &Path) -> Result<Self, Failure> {
+    pub(crate) fn make(path: &Path) -> Result<Self, Failure> {
         std::fs::create_dir_all(path).map_err(|error| Failure::io(path.display(), &error))?;
         Self::open(path)?.ok_or_else(|| gone(path))
     }
@@ -54,7 +54,7 @@ impl Folder {
         }
     }
 
-    pub(super) fn make_inner(&self, name: &str) -> Result<Self, Failure> {
+    pub(crate) fn make_inner(&self, name: &str) -> Result<Self, Failure> {
         let path = self.path.join(name);
         match at::mkdirat(&self.fd, name, FOLDER) {
             Ok(()) | Err(Errno::EXIST) => {}
@@ -94,7 +94,7 @@ impl Folder {
         })
     }
 
-    pub(super) fn put(&self, name: &str, text: &str, mode: Mode) -> Result<(), Failure> {
+    pub(crate) fn put(&self, name: &str, text: &str, mode: Mode) -> Result<(), Failure> {
         let temporary = format!(".{name}.tmp");
         self.remove(&temporary)?;
         let path = self.path.join(&temporary);
@@ -122,7 +122,7 @@ impl Folder {
         self.unlink(name, AtFlags::empty())
     }
 
-    pub(super) fn stat<N: Arg + Copy>(&self, name: N) -> Result<Option<Stat>, Failure> {
+    pub(crate) fn stat<N: Arg + Copy>(&self, name: N) -> Result<Option<Stat>, Failure> {
         match at::statat(&self.fd, name, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(stat) => Ok(Some(stat)),
             Err(Errno::NOENT) => Ok(None),
@@ -258,7 +258,7 @@ impl Folder {
     }
 }
 
-pub(super) fn look(path: &Path) -> Result<Option<Stat>, Failure> {
+pub(crate) fn look(path: &Path) -> Result<Option<Stat>, Failure> {
     match at::lstat(path) {
         Ok(stat) => Ok(Some(stat)),
         Err(Errno::NOENT) => Ok(None),
@@ -266,7 +266,7 @@ pub(super) fn look(path: &Path) -> Result<Option<Stat>, Failure> {
     }
 }
 
-pub(super) fn is_directory(stat: &Stat) -> bool {
+pub(crate) fn is_directory(stat: &Stat) -> bool {
     kind(stat) == FileType::Directory
 }
 

@@ -2,7 +2,7 @@ import { KeelCallError, type KeelClient } from '@globalart/keel/client';
 import type { Descriptor } from '@globalart/keel/meta';
 import { firstValueFrom } from 'rxjs';
 import { buildForm, type FormOptions, type KeelForm } from './model';
-import { isObject } from './schema';
+import { isObject, propertiesOf } from './schema';
 import { isEmptyValue } from './validators';
 
 export type LoadOptions = Omit<FormOptions, 'values' | 'client'> & { client: KeelClient };
@@ -13,7 +13,9 @@ export async function loadValues(
   client: KeelClient,
 ): Promise<Record<string, unknown>> {
   const read = descriptor.ui?.read ?? null;
-  const key = descriptor.key ?? null;
+  const named = descriptor.key ?? null;
+  const key =
+    named !== null && Object.hasOwn(propertiesOf(descriptor.params), named) ? named : null;
   if (read === null || (key !== null && isEmptyValue(params[key]))) {
     return {};
   }

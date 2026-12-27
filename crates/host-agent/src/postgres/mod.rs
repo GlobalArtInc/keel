@@ -1,4 +1,4 @@
-mod files;
+pub(crate) mod files;
 #[cfg(test)]
 mod live;
 mod login;

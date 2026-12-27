@@ -6,7 +6,7 @@ mod fs;
 mod group;
 mod home;
 mod homedir;
-mod mariadb;
+pub(crate) mod mariadb;
 mod names;
 mod pgdump;
 mod pkg;

@@ -8,7 +8,7 @@ use crate::policy::{tool, valid_package};
 use crate::postgres;
 use crate::process;
 use crate::protocol::{ERROR_EXEC_FAILED, Failure};
-use crate::software;
+use crate::software::{self, catalogue::MARIADB_SERVER};
 
 const PACKAGE_LIMIT: usize = 64;
 const NONINTERACTIVE: [(&str, &str); 1] = [("DEBIAN_FRONTEND", "noninteractive")];
@@ -90,6 +90,9 @@ fn change(call: &Call<'_>, packages: &[String], action: Action) -> Result<Value,
             "apt-get reads the trailing - of {name} as a removal"
         )));
     }
+    if let Some(name) = names.iter().find(|name| name.starts_with(MARIADB_SERVER)) {
+        return Err(of_the_catalogue(name));
+    }
     let before = query(call, &names)?;
     for name in names
         .iter()
@@ -108,7 +111,7 @@ fn change(call: &Call<'_>, packages: &[String], action: Action) -> Result<Value,
     let verb: &[&str] = match action {
         Action::Install => &INSTALL,
         Action::Remove => {
-            keep_postgresql(call, &names)?;
+            keep_databases(call, &names)?;
             &REMOVE
         }
     };
@@ -138,7 +141,13 @@ fn change(call: &Call<'_>, packages: &[String], action: Action) -> Result<Value,
     Ok(json!({ "changed": !changes.is_empty(), "changes": changes }))
 }
 
-fn keep_postgresql(call: &Call<'_>, names: &[String]) -> Result<(), Failure> {
+fn of_the_catalogue(name: &str) -> Failure {
+    Failure::policy(format!(
+        "{name} is the database server of the clients, which only host.software.install and host.software.remove touch, since they ask it first"
+    ))
+}
+
+fn keep_databases(call: &Call<'_>, names: &[String]) -> Result<(), Failure> {
     let apt_get = &call.policy.tools().apt_get;
     let argv = REMOVE
         .into_iter()
@@ -154,6 +163,9 @@ fn keep_postgresql(call: &Call<'_>, names: &[String]) -> Result<(), Failure> {
         )?,
     )?;
     let planned = software::planned_removals(&process::stdout(&output))?;
+    if let Some(name) = planned.iter().find(|name| name.starts_with(MARIADB_SERVER)) {
+        return Err(of_the_catalogue(name));
+    }
     match names
         .iter()
         .chain(&planned)
