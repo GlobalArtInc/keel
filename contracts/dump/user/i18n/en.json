@@ -7860,6 +7860,19 @@
         "sources": "Sources",
         "tables": "Tables"
       },
+      "copy": {
+        "error": {
+          "changed": "The archive on this server is not the one this copy was made of, so it is not sent",
+          "exists": "The storage already has this copy, with the state {state}",
+          "missing": "The archive is no longer on this server",
+          "open": "A copy of the panel holds its keys, so it goes only to a storage with a password",
+          "parcel": "The copy cannot be sent: its field {field} is not valid",
+          "row": "What is kept about the copy {id} cannot be read: {field}",
+          "stopped": "The sending was stopped. The copy goes again later",
+          "unread": "The archive could not be read: {reason}",
+          "unrecorded": "The start of the sending could not be written down. The copy goes again later"
+        }
+      },
       "create": {
         "title": "Take a backup"
       },
@@ -7929,7 +7942,8 @@
         },
         "confirm": {
           "delete": "The panel forgets the address and the keys. The files in the bucket stay where they are.",
-          "keyed": "The panel forgets the key of the copies too: after that only the password opens the encrypted copies. If you forgot it, change the password first."
+          "keyed": "The panel forgets the key of the copies too: after that only the password opens the encrypted copies. If you forgot it, change the password first.",
+          "left": "Copies that stay in the bucket of {name}: {copies}. The panel does not delete them and does not show them any more."
         },
         "create": {
           "title": "Connect a storage"
@@ -7950,6 +7964,7 @@
           "addressing": "An address without a name cannot have subdomains. Choose Path",
           "archive": "From an archive class a file is given back only after hours, so a copy could not be restored at once. Choose another class, for example GLACIER_IR",
           "bucket": "This is not the name of a bucket: 3 to 63 lowercase letters, digits, dots and hyphens",
+          "busy": "A copy is on its way to this storage. Change the address, the bucket or the folder when the sending is over",
           "certificate": "The certificate of the storage is not trusted. The storage needs a certificate from a known authority for exactly this address",
           "changed": "Someone changed this storage in the meantime. Open it again and repeat your change",
           "class": "This is not the name of a storage class: capital letters, digits and underscores, 32 at most",
@@ -7957,12 +7972,14 @@
           "clock_times": "The clocks differ too much: this server has {here}, the storage has {there}. Set the time of the server",
           "denied": "The key is accepted but has too few rights: it needs {right}. A storage of copies needs the rights to list, write, read and delete",
           "edges": "Remove the space at the beginning or the end of the password: it is easily lost when the password is written down",
+          "elsewhere": "The earlier copies are not at the new place. Connect it as a new storage",
           "endpoint": "This is not an address of a storage. Give a name such as s3.example.com, without a login and without anything after a question mark",
           "exists": "There is already a storage named {name}",
           "folder": "This is not a folder in a bucket: names separated by single slashes, without dots alone",
           "forbidden": "This address is not allowed: it belongs to the insides of a server or a cloud, not to a storage",
+          "full": "The limit of {limit} GiB leaves no room: {used} GiB are taken, and the copy needs {size} GiB",
           "handshake": "No secure connection to the storage comes about. Check the address and the port",
-          "held": "The storage {name} is in use: copies {copies}, rules {rules}. Delete the copies and change the rules first",
+          "held": "The storage {name} is used by rules: {rules}. Change the rules first",
           "key_sealed": "The kept key of the copies cannot be read. Choose that strangers learned the password: a new key is made, and the earlier copies open with the earlier password",
           "keyed": "This storage already has a password, and it is not changed here. Use the action Change the password",
           "mismatch": "The storage gave back something else than was written",
@@ -8044,6 +8061,10 @@
         "password.title": "Change the password",
         "placeholder": {
           "kept": "unchanged"
+        },
+        "problem": {
+          "down": "The storage {name} is not available. Copies that wait: {waiting}",
+          "full": "The storage {name} is full. Copies that wait: {waiting}"
         },
         "region": "Region",
         "result": {
