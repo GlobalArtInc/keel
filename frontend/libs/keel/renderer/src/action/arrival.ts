@@ -1,5 +1,6 @@
 import { Injectable } from '@angular/core';
 import { PRIMARY_OUTLET, type Navigation, type Router } from '@angular/router';
+import { Subject } from 'rxjs';
 import { SCREEN_PATH } from '../navigation';
 
 export const RETURN_STATE = 'keelReturn';
@@ -9,6 +10,13 @@ export type Arrival = 'run' | 'wait' | 'leave';
 @Injectable({ providedIn: 'root' })
 export class KeelFollowedActions {
   private readonly funcs = new Set<string>();
+  private readonly ended = new Subject<string>();
+
+  readonly ended$ = this.ended.asObservable();
+
+  finished(func: string): void {
+    this.ended.next(func);
+  }
 
   running(func: string): boolean {
     return this.funcs.has(func);

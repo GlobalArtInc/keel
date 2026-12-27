@@ -68,6 +68,10 @@ export function filledText(
   return filled ? i18n.t(key, params) : null;
 }
 
+export function ownDoneText(i18n: KeelI18n, func: string, data: unknown): string | null {
+  return filledText(i18n, `${entityPrefix(func)}.done.${actionIdOf(func)}`, factsOf(data));
+}
+
 export function successText(
   i18n: KeelI18n,
   descriptor: Descriptor,
