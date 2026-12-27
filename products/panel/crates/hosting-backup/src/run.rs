@@ -60,6 +60,7 @@ const OWNER_BARRED: &str =
     "it does not belong to an owner role of its own, so a restore could not put it back";
 const DATABASE_GONE: &str = "the user of the site has no database of that name now";
 const DUMP_MISSING: &str = "the archive holds no dump of it";
+const FOREIGN: &str = "the copy was made by another server";
 const MARIADB_KIND: &str = "database";
 const POSTGRES_KIND: &str = "PostgreSQL database";
 pub(crate) const DROPPED: &str = "hosting.backup.error.dropped";
@@ -701,6 +702,9 @@ impl<P> Work<'_, P> {
         }
         let contents = unpacked?;
         self.stands(site).await?;
+        if contents.foreign {
+            self.note(FOREIGN).await?;
+        }
         let mut restored = Restored {
             id: id.to_owned(),
             files: contents.files,
@@ -982,7 +986,7 @@ fn left_out(contents: &Contents) -> Option<String> {
     let files = contents.left_out.filter(|files| *files > 0)?;
     let first = contents.left_out_first.as_deref().unwrap_or_default();
     Some(format!(
-        "left out {files} file(s) of another user of the system, the first of them {first}"
+        "left out {files} file(s) of another user of the system or link(s) among the letters, the first of them {first}"
     ))
 }
 

@@ -58,13 +58,16 @@ impl Found {
         let Self::Stored { copy, bytes } = self else {
             return Ok(None);
         };
-        let (Some(digest), Some(tag)) = (row.digest.clone(), row.tag.clone()) else {
+        let Some(digest) = row.digest.clone() else {
             return Err(KeelError::conflict(UNTAGGED).param("id", row.id.as_str()));
         };
         Ok(Some(Coming {
             copy,
             bytes,
-            outside: Outside { digest, tag },
+            outside: Outside {
+                digest,
+                tag: row.tag.clone(),
+            },
         }))
     }
 }
