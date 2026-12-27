@@ -624,6 +624,7 @@ fn program_row(
 ) -> ComponentRow {
     let (startable, stoppable) = match &handle {
         Some(handle) if on && !handle.moving => match (handle.off, program.state) {
+            (true, ProgramState::Unknown) => (false, false),
             (true, _) => (true, handle.runs),
             (false, ProgramState::Stopped) => (true, true),
             (false, ProgramState::Running | ProgramState::Installed) => (false, true),

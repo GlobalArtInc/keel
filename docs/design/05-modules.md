@@ -534,7 +534,8 @@ r.contribute(
     and before the record is written, so a refusal writes nothing. It takes a lock on a row only when
     `db.is_transaction()`. A program that is not installed, or only partly, is refused with
     `keel.component.error.program_absent` and one whose state is not known with
-    `keel.error.unavailable`, both before the transaction, since that needs the agent.
+    `keel.error.unavailable`, both before the transaction, since that needs the agent. The row of a
+    program whose state is not known offers neither Turn on nor Turn off, turned off or not.
   - A program has no hidden mode: `hide: true` is `keel.component.error.program_hide`. Turned off
     together with its component, it is left out, and only the component gets a record. Turned on
     together with it, both records go and one task brings the services. A program does not turn on
