@@ -1005,6 +1005,13 @@ compares it with the one on the screen before confirming the server.
   Neither engine changes its storage or the separation of user numbers on a reload (`SIGHUP`).
   Both read the insecure registries again on it, so every pull asks the engine for them. The links on
   the way to the storage, the user numbers in `/etc` and the memory are read from the server each time.
+- **What an answer is worth.** A server that was broken into writes its answers itself, so the panel
+  takes them for claims. Between the reading and the tables it takes the control characters out,
+  cuts long strings and lists, counts a kind it does not know for a violator, and keeps the first of
+  two rows with one name. The number of the server and the time of the snapshot are its own. A
+  reason needs a key of `containers.` or `host.error.`, its parameters are short and on one line,
+  and a command to run as root is told only when the panel knows it word for word. Descriptions,
+  settings files, logs and terminals are shown as they came, as the text of a program.
 - **No connection.** Containers keep running. The panel shows the last snapshot marked with its
   time, actions are closed, and commands are not queued for later.
 - **A lost answer** leaves the state "outcome unknown" with no blind retry. When the connection is

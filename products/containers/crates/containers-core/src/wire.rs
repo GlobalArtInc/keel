@@ -7,6 +7,7 @@ use keel_containers_rules::names::Folder;
 use keel_containers_rules::ports::Published;
 use keel_containers_rules::spec::RecordedSpec;
 
+use crate::clean;
 use crate::words::Reason;
 
 const OURS: &str = "containers.";
@@ -63,11 +64,13 @@ impl Told {
                 refusals: Vec::new(),
             }
         });
-        Some(Self {
+        let mut told = Self {
             key: error.key().to_owned(),
             params: detail.params,
             refusals: detail.refusals,
-        })
+        };
+        clean::weighed(&mut told.key, &mut told.params);
+        Some(told)
     }
 }
 

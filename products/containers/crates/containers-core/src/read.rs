@@ -7,6 +7,7 @@ use keel::types::ErrorCode;
 use keel_containers_servers::api::{Cause, Fault, FaultKind, Seen};
 use keel_host::api::{Host, SystemInfo, Ticks};
 
+use crate::clean::{INNER, MOST, Sieve};
 use crate::ops;
 use crate::wire::{
     Container, EngineInfo, Image, Listing, Network, Problem, Sample, Told, Usage, Volume,
@@ -14,6 +15,7 @@ use crate::wire::{
 
 const ENGINES: [&str; 2] = ["docker", "podman"];
 const SAMPLES_AT_ONCE: usize = 256;
+const MOST_LOAD: f32 = 10_000_000.0;
 const NO_ANSWER: &str = "containers.server.error.no_answer";
 const BAD_ANSWER: &str = "containers.server.error.answer";
 const NO_SECTION: &str = "containers.server.error.policy";
@@ -28,6 +30,7 @@ pub(crate) struct Reading {
     pub(crate) problems: Option<Vec<Problem>>,
     pub(crate) load: HashMap<String, Load>,
     pub(crate) seen: Seen,
+    pub(crate) sieve: Sieve,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -48,12 +51,14 @@ pub(crate) async fn read(
     host: &Host<'_>,
     former: &mut Former,
 ) -> std::result::Result<Reading, Fault> {
-    let engine: EngineInfo = ask(host, ops::ENGINE_INFO, json!({}))
+    let mut sieve = Sieve::default();
+    let mut engine: EngineInfo = ask(host, ops::ENGINE_INFO, json!({}))
         .await
         .map_err(|error| fault(&error))?;
     if !ENGINES.contains(&engine.kind.as_str()) {
         return Err(plain(FaultKind::Broken, BAD_ANSWER));
     }
+    sieve.engine(&mut engine);
     if former.problems != engine.problems {
         for problem in &engine.problems {
             let params = Value::Object(problem.params.clone());
@@ -61,9 +66,10 @@ pub(crate) async fn read(
         }
         former.problems.clone_from(&engine.problems);
     }
-    let listing: Listing = ask(host, ops::LIST, json!({}))
+    let mut listing: Listing = ask(host, ops::LIST, json!({}))
         .await
         .map_err(|error| fault(&error))?;
+    sieve.listing(&mut listing);
     for broken in &listing.broken {
         tracing::warn!(
             file = broken.file,
@@ -73,11 +79,16 @@ pub(crate) async fn read(
     }
     let mut rest = Rest { host, lost: false };
     let machine = rest.machine().await;
-    let images = rest.ask(ops::IMAGE_LIST, json!({})).await;
-    let volumes = rest.ask(ops::VOLUME_LIST, json!({})).await;
-    let networks = rest.ask(ops::NETWORK_LIST, json!({})).await;
-    let usage: Option<Usage> = rest.ask(ops::USAGE, json!({})).await;
-    let problems: Option<Vec<Problem>> = rest.ask(ops::PROBLEMS, json!({})).await;
+    let mut images = rest.ask(ops::IMAGE_LIST, json!({})).await;
+    images.iter_mut().for_each(|found| sieve.images(found));
+    let mut volumes = rest.ask(ops::VOLUME_LIST, json!({})).await;
+    volumes.iter_mut().for_each(|found| sieve.volumes(found));
+    let mut networks = rest.ask(ops::NETWORK_LIST, json!({})).await;
+    networks.iter_mut().for_each(|found| sieve.networks(found));
+    let mut usage: Option<Usage> = rest.ask(ops::USAGE, json!({})).await;
+    usage.iter_mut().for_each(|found| sieve.usage(found));
+    let mut problems: Option<Vec<Problem>> = rest.ask(ops::PROBLEMS, json!({})).await;
+    problems.iter_mut().for_each(|found| sieve.problems(found));
     let samples = rest.samples(&listing.containers).await;
     let load = samples
         .iter()
@@ -103,6 +114,7 @@ pub(crate) async fn read(
         problems,
         load,
         seen,
+        sieve,
     })
 }
 
@@ -197,6 +209,7 @@ fn load_of(former: Option<&Sample>, sample: &Sample) -> Load {
             let whole = sample.cpu_system.checked_sub(former.cpu_system)?;
             (whole > 0)
                 .then(|| (busy as f64 / whole as f64 * sample.online_cpus as f64 * 100.0) as f32)
+                .map(|load| load.min(MOST_LOAD))
         }),
         memory: Some(whole(
             sample
@@ -264,6 +277,9 @@ fn of_the_server(engine: &[Told], service: &[Problem]) -> Vec<Cause> {
         .map(|problem| &problem.failure);
     let mut causes = Vec::new();
     for told in engine.iter().chain(service) {
+        if causes.len() == INNER {
+            break;
+        }
         let cause = Cause {
             key: told.key.clone(),
             params: told.params.clone(),
@@ -282,7 +298,7 @@ fn is_inside(path: &str, mount: &str) -> bool {
 }
 
 fn whole(bytes: u64) -> i64 {
-    i64::try_from(bytes).unwrap_or(i64::MAX)
+    i64::try_from(bytes).map_or(MOST, |bytes| bytes.min(MOST))
 }
 
 #[cfg(test)]
@@ -309,6 +325,23 @@ mod tests {
         assert_eq!(
             load_of(Some(&sample(200, 1000)), &sample(1, 2000)).cpu,
             None
+        );
+    }
+
+    #[test]
+    fn a_load_no_server_can_have_is_held_at_what_the_panel_can_add_up() {
+        let sample = |cpu_total, cpu_system| Sample {
+            cpu_total,
+            cpu_system,
+            online_cpus: u64::MAX,
+            memory_usage: u64::MAX,
+            memory_inactive_file: 0,
+            memory_limit: u64::MAX,
+        };
+        let load = load_of(Some(&sample(0, 0)), &sample(u64::MAX, 1));
+        assert_eq!(
+            (load.cpu, load.memory, load.limit),
+            (Some(MOST_LOAD), Some(MOST), Some(MOST))
         );
     }
 

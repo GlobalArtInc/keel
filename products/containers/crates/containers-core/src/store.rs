@@ -8,6 +8,7 @@ use keel::sdk::sea_orm::{
 };
 use keel_containers_servers::api::{Fault, Servers};
 
+use crate::clean::INNER;
 use crate::entity::{Names, Reasons, container, image, network, volume};
 use crate::read::{Load, Reading};
 use crate::wire::{self, Port, Problem, Record};
@@ -22,10 +23,11 @@ const VIOLATES: &str = "violates";
 const VIOLATOR: &str = "violator";
 const OWN: &str = "own";
 const NO_NAME: &str = "<none>";
-const PROJECT: &str = "com.docker.compose.project";
-const SERVICE: &str = "com.docker.compose.service";
+pub(crate) const PROJECT: &str = "com.docker.compose.project";
+pub(crate) const SERVICE: &str = "com.docker.compose.service";
 const USUAL_ENDINGS: [i64; 3] = [0, 137, 143];
 pub(crate) const HEALTH: [&str; 3] = ["starting", "healthy", "unhealthy"];
+const WANTS: [&str; 2] = [RUNNING, STOPPED];
 const FIRST_YEAR: i32 = 1970;
 const BATCH: usize = 500;
 const NO_DATABASE: &str = "keel.error.service_missing";
@@ -80,7 +82,10 @@ pub(crate) async fn write(
         return Ok(Changed::default());
     }
     let changed = match outcome {
-        Ok(reading) => filled(&tx, servers, server, reading, now).await?,
+        Ok(reading) => {
+            reading.sieve.report(server);
+            filled(&tx, servers, server, reading, now).await?
+        }
         Err(fault) => {
             let failed = servers.failed(&tx, server, &fault, now).await?;
             Changed {
@@ -182,9 +187,10 @@ async fn containers(
         }
     }
     let mut changed = !stored.is_empty();
+    let mut problems = reading.problems.as_deref().map(problems_by_number);
     let mut rows = Vec::with_capacity(found.len());
     for (old, mut row) in found {
-        row.problems = problems_of(reading.problems.as_deref(), row.number, old.as_ref());
+        row.problems = problems_of(problems.as_mut(), row.number, old.as_ref());
         let same = old.as_ref().is_some_and(|old| shown(old) == shown(&row));
         row.updated_at = old.filter(|_| same).map_or(now, |old| old.updated_at);
         changed |= !same;
@@ -242,35 +248,44 @@ fn called(containers: &[wire::Container]) -> Called<'_> {
     for one in current() {
         *wanted.entry(own_name(one)).or_default() += 1;
     }
-    current()
-        .map(|one| {
-            let name = match &one.record {
-                Some(record) if wanted.get(&record.name) == Some(&1) => &record.name,
-                _ => &one.name,
-            };
-            (one.name.as_str(), name.as_str())
-        })
-        .collect()
+    let mut called = Called::new();
+    for one in current() {
+        let name = match &one.record {
+            Some(record) if wanted.get(&record.name) == Some(&1) => &record.name,
+            _ => &one.name,
+        };
+        called.entry(&one.name).or_insert(name);
+    }
+    called
+}
+
+fn problems_by_number(found: &[Problem]) -> BTreeMap<i64, Vec<Reason>> {
+    let mut problems: BTreeMap<i64, Vec<Reason>> = BTreeMap::new();
+    for problem in found {
+        let Some(number) = problem.container else {
+            continue;
+        };
+        let own = problems.entry(number).or_default();
+        if own.len() < INNER {
+            own.push(Reason {
+                key: problem.failure.key.clone(),
+                params: problem.failure.params.clone(),
+            });
+        }
+    }
+    problems
 }
 
 fn problems_of(
-    found: Option<&[Problem]>,
+    found: Option<&mut BTreeMap<i64, Vec<Reason>>>,
     number: Option<i64>,
     old: Option<&container::Model>,
 ) -> Reasons {
     let Some(found) = found else {
         return old.map_or_else(|| Reasons(Vec::new()), |old| old.problems.clone());
     };
-    let own = found
-        .iter()
-        .filter(|problem| number.is_some() && problem.container == number);
-    Reasons(
-        own.map(|problem| Reason {
-            key: problem.failure.key.clone(),
-            params: problem.failure.params.clone(),
-        })
-        .collect(),
-    )
+    let own = number.and_then(|number| found.remove(&number));
+    Reasons(own.unwrap_or_default())
 }
 
 fn shown(row: &container::Model) -> container::Model {
@@ -327,7 +342,7 @@ fn running_row(
         exit_code: (!one.running)
             .then(|| i32::try_from(one.exit_code).ok())
             .flatten(),
-        want: want.map(str::to_owned),
+        want: want.filter(|want| WANTS.contains(want)).map(str::to_owned),
         spec: old.and_then(|old| old.spec.clone()),
         cpu: load.map_or_else(|| former.and_then(|old| old.cpu), |load| load.cpu),
         memory_used: load.map_or_else(
@@ -373,7 +388,7 @@ fn missing_row(
         status: FAILED.to_owned(),
         health: None,
         exit_code: None,
-        want: Some(record.want.clone()),
+        want: Some(record.want.clone()).filter(|want| WANTS.contains(&want.as_str())),
         spec: old.and_then(|old| old.spec.clone()),
         cpu: None,
         memory_used: None,
@@ -487,7 +502,9 @@ async fn images(
     let mut named = BTreeMap::new();
     for one in found {
         for (repository, tag) in names_of(one) {
-            named.insert((one.id.clone(), repository, tag), one);
+            named
+                .entry((one.id.clone(), repository, tag))
+                .or_insert(one);
         }
     }
     let mut changed = false;
@@ -588,8 +605,10 @@ async fn volumes(
         .into_iter()
         .map(|row| (row.name.clone(), row))
         .collect();
-    let named: BTreeMap<&str, &wire::Volume> =
-        found.iter().map(|one| (one.name.as_str(), one)).collect();
+    let mut named: BTreeMap<&str, &wire::Volume> = BTreeMap::new();
+    for one in found {
+        named.entry(&one.name).or_insert(one);
+    }
     let mut changed = false;
     let mut rows = Vec::with_capacity(named.len());
     for (name, one) in named {
@@ -654,8 +673,10 @@ async fn networks(
         .into_iter()
         .map(|row| (row.engine_id.clone(), row))
         .collect();
-    let numbered: BTreeMap<&str, &wire::Network> =
-        found.iter().map(|one| (one.id.as_str(), one)).collect();
+    let mut numbered: BTreeMap<&str, &wire::Network> = BTreeMap::new();
+    for one in found {
+        numbered.entry(&one.id).or_insert(one);
+    }
     let mut changed = false;
     let mut rows = Vec::with_capacity(numbered.len());
     for (id, one) in numbered {
