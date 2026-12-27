@@ -5,7 +5,9 @@ use keel_containers_engine::{Kind as EngineKind, Stats, Usage};
 use keel_containers_rules::gate::{self, EngineOperation, Operation as Wanted};
 use keel_containers_rules::images::label_is_open;
 use keel_containers_rules::kind::{Kind, Reason};
-use keel_containers_rules::names::{AdoptedName, ContainerId, Digest, ImageRef, OperationId};
+use keel_containers_rules::names::{
+    AdoptedName, ContainerId, Digest, FileName, ImageRef, OperationId,
+};
 use keel_containers_rules::policy::is_private;
 use keel_containers_rules::ports::Published;
 use keel_containers_rules::spec::RecordedSpec;
@@ -14,7 +16,7 @@ use serde_json::Value;
 
 use crate::containers::{ContainerRecord, Number, Want};
 use crate::error::Error;
-use crate::files::{HeldFile, Owner};
+use crate::files::{FileText, HeldFile, Owner};
 use crate::look::{Look, Watched};
 use crate::mounts::MountView;
 use crate::operations::{Failure, Operation, Outcome};
@@ -130,6 +132,20 @@ pub struct FileView {
     pub name: String,
     pub size: u64,
     pub secret: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileRead {
+    pub id: ContainerId,
+    pub name: FileName,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct FileContent {
+    pub name: FileName,
+    pub size: u64,
+    pub content: FileText,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -361,6 +377,25 @@ impl Server {
             published,
             restart_policy,
             restarts_at_boot: is_left_to_podman.then(|| self.restarts_at_boot()).flatten(),
+        })
+    }
+
+    pub fn file_read(&self, request: &FileRead) -> Result<FileContent, Refused> {
+        let look = self.look()?;
+        let container = look.expect(request.id.as_str())?;
+        self.may_read(&look, container, Wanted::FileRead)?;
+        let recorded = look.recorded(&container.seen.id);
+        let made = recorded.map(|(_, made)| made);
+        if made.is_some_and(|made| made.hides(&request.name)) {
+            return Err(Refused::of_secret_file(&request.name));
+        }
+        let file = made
+            .and_then(|made| made.file(&request.name))
+            .ok_or_else(|| Refused::of_missing_file(&request.name, "name"))?;
+        Ok(FileContent {
+            name: file.name.clone(),
+            size: file.size,
+            content: self.store.files().text(file)?,
         })
     }
 

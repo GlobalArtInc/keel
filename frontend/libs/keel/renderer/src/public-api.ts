@@ -85,10 +85,18 @@ export {
   validateStep,
 } from './wizard/steps';
 export { KeelNavigation, SCREEN_PATH, objectTab } from './navigation';
-export { KeelTasks, TASK_FAILED_KEY, TASK_POLL_MS, TASK_SILENCE_MS, valueOf } from './tasks/follow';
+export {
+  KeelTasks,
+  TASK_BACKGROUND_KEY,
+  TASK_DETAILS_KEY,
+  TASK_FAILED_KEY,
+  TASK_POLL_MS,
+  TASK_QUIET_MS,
+  TASK_STARTED_MS,
+  valueOf,
+} from './tasks/follow';
 export type { Frame, TaskOpener } from './tasks/follow';
 export { KeelDownloads } from './tasks/download';
-export { TASK_DETAILS_KEY } from './tasks/progress.component';
 export type { ScreenTarget } from './navigation';
 export { KEEL_WORKSPACE, TAB_PARAM } from './workspace';
 export type { KeelWorkspaceHost, WorkspaceListState } from './workspace';
@@ -189,4 +197,4 @@ export {
 } from './multi/multi-form.component';
 export type { GroupBody, MultiFormRequest, MultiOutcome } from './multi/multi-form.component';
 
-export const KEEL_RENDERER_VERSION = '0.8.0-rc.43';
+export const KEEL_RENDERER_VERSION = '0.8.0-rc.44';

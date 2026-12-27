@@ -47,7 +47,7 @@ checklist in `docs/plan.md` is green.
 
 - the binary composes `tasks`, `cron`, `notify` and `webhooks`;
 - `note.export` runs as a task with progress, log, cancellation and a checkpoint that survives a
-  restart, watched in the browser through the progress modal and the task drawer;
+  restart, run in the background and watched in the browser through the task drawer;
 - a cron job raises a problem that reaches the dashboard, the notification centre and the mail
   catcher;
 - the event stream at `/api/v1/events` carries `data.invalidate` scoped to the principal's account;

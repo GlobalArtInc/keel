@@ -175,13 +175,16 @@ fn port(number: u16) -> Value {
 }
 
 fn conf(content: &str) -> Value {
-    json!([{ "name": "app.conf", "target": "/etc/app.conf", "content": content }])
+    json!([
+        { "name": "app.conf", "target": "/etc/app.conf", "content": content },
+        { "name": "token", "target": "/etc/token", "content": null, "secret": true },
+    ])
 }
 
 fn the_ports_and_files_of_a_container_are_changed(live: &Live) {
     let server = &live.server;
     let told = |id: &ContainerId| {
-        let script = "echo \"$PASSWORD\"; cat /etc/app.conf";
+        let script = "echo \"$PASSWORD\"; cat /etc/app.conf; echo; cat /etc/token";
         let said = live.cli(&["exec", id.as_str(), "sh", "-c", script]);
         (live.cli(&["port", id.as_str()]), said)
     };
@@ -191,10 +194,14 @@ fn the_ports_and_files_of_a_container_are_changed(live: &Live) {
     wanted["networks"] = json!([{ "name": "shop" }]);
     wanted["ports"] = json!([port(18080)]);
     wanted["files"] = json!([{ "name": "app.conf", "target": "/etc/app.conf" }]);
-    let files = json!([{ "name": "app.conf", "content": "good one" }]);
+    wanted["secrets"] = json!([{ "name": "token", "target": "/etc/token" }]);
+    let files = json!([
+        { "name": "app.conf", "content": "good one" },
+        { "name": "token", "content": "kept", "secret": true },
+    ]);
     let request = json!({ "op": op(30), "spec": wanted, "files": files, "start": true });
     let first = server.create(&asked(request)).unwrap().id.unwrap();
-    assert_eq!(told(&first).1, format!("{SECRET}\ngood one"));
+    assert_eq!(told(&first).1, format!("{SECRET}\ngood one\nkept"));
 
     let another = TcpListener::bind(("127.0.0.1", 18090)).unwrap();
     let busy = json!({ "op": op(31), "id": first, "ports": [port(18090)] });
@@ -212,7 +219,10 @@ fn the_ports_and_files_of_a_container_are_changed(live: &Live) {
     for place in ["127.0.0.1:18080", "127.0.0.1:18081"] {
         assert!(after.0.contains(place), "{}", after.0);
     }
-    assert_eq!(after.1, format!("{SECRET}\ngood two"));
+    assert_eq!(after.1, format!("{SECRET}\ngood two\nkept"));
+    let read = json!({ "id": second, "name": "app.conf" });
+    let read = server.file_read(&asked(read)).unwrap();
+    assert_eq!(read.content.as_str(), "good two");
 
     let broken = json!({
         "op": op(33), "id": second, "ports": [port(18082)], "files": conf("broken"),

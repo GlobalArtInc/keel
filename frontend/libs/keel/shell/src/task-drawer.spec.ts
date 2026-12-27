@@ -13,6 +13,7 @@ import {
   type TaskRow,
 } from '@globalart/keel/client';
 import type { Boot, Descriptor, Envelope, Messages, TaskProgress } from '@globalart/keel/meta';
+import { KeelDownloads } from '@globalart/keel/renderer';
 import { KeelTaskWatch, keelProviders } from '@globalart/keel/shell';
 import { KeelMockClient, QuietEventSource, pageEnvelope } from '@globalart/keel/testing';
 import { PhxDrawerService, PhxToastService } from '@globalart/phoenix-ui';
@@ -286,5 +287,31 @@ describe('the task drawer', () => {
     await settle(harness);
     expect(open?.getAttribute('data-job')).toBe(RUNNING);
     expect(open?.querySelector('button.cancel')).toBeNull();
+  });
+
+  it('offers the file of a finished job and nothing for a job without one', async () => {
+    const mock = client();
+    const link = { function: 'note.export', params: { format: 'csv' } };
+    const finished = detail(row(DONE, 'done', 3, 3), []);
+    mock.answer(TASK_GET, [ok({ ...finished, result: { download: link } }), ok(finished)]);
+    const { harness, element } = await render(mock);
+    const save = jest
+      .spyOn(TestBed.inject(KeelDownloads), 'save')
+      .mockResolvedValue({ ok: true, file: { blob: new Blob(), filename: 'notes.csv' } });
+    element.querySelector<HTMLElement>('phx-rail-item[data-rail="tasks"] button')?.click();
+    await settle(harness);
+    const open = drawer(element);
+    open?.querySelector<HTMLElement>(`button.job[data-job="${DONE}"]`)?.click();
+    await settle(harness);
+    open?.querySelector<HTMLElement>('button.download')?.click();
+    await settle(harness);
+    expect(save).toHaveBeenCalledWith(link, 'Export notes');
+
+    open?.querySelector<HTMLElement>('button.back')?.click();
+    await settle(harness);
+    open?.querySelector<HTMLElement>(`button.job[data-job="${DONE}"]`)?.click();
+    await settle(harness);
+    expect(open?.querySelector('phx-prop-list')).not.toBeNull();
+    expect(open?.querySelector('button.download')).toBeNull();
   });
 });

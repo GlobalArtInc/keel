@@ -47,6 +47,12 @@ import {
   CONTAINER_LIST,
   CPU_MAX,
   CPU_MIN,
+  FILES_MAX,
+  FILE_BYTES_MAX,
+  FILE_LARGE_ERROR,
+  FILE_NAME,
+  FILE_NAME_ERROR,
+  FILE_TOTAL_ERROR,
   KEYS,
   MEMORY_MAX,
   MEMORY_MIN,
@@ -56,15 +62,18 @@ import {
   ROWS_MAX,
   TARGET_ERROR,
   TOO_MANY_ERROR,
+  TOTAL_BYTES_MAX,
   VARIABLE_NAME,
   VOLUMES_PAGE,
   VOLUME_LIST,
   answerOf,
+  bytesOf,
   pastedPairs,
   rowPathOf,
   type Listing,
   type Mount,
   type NewContainer,
+  type NewFile,
   type Pair,
   type PairList,
   type Restart,
@@ -85,6 +94,14 @@ export interface VolumeRow {
   name: FormControl<string>;
   target: FormControl<string>;
   readOnly: FormControl<boolean>;
+}
+
+export interface SettingsFileRow {
+  id: number;
+  name: FormControl<string>;
+  target: FormControl<string>;
+  secret: FormControl<boolean>;
+  content: FormControl<string>;
 }
 
 interface Choice {
@@ -108,6 +125,7 @@ interface Sent {
   variables: PairRow[];
   secrets: PairRow[];
   volumes: VolumeRow[];
+  files: SettingsFileRow[];
 }
 
 const FOCUSABLE = 'input, textarea, [role="combobox"], button';
@@ -136,6 +154,21 @@ function filledVolume(row: VolumeRow): boolean {
   return row.name.value.trim() !== '' || row.target.value.trim() !== '' || row.readOnly.value;
 }
 
+function filledFile(row: SettingsFileRow): boolean {
+  return row.name.value.trim() !== '' || row.target.value.trim() !== '' || row.content.value !== '';
+}
+
+function controlOf(row: SettingsFileRow, part: string | null): AbstractControl {
+  switch (part) {
+    case 'target':
+      return row.target;
+    case 'content':
+      return row.content;
+    default:
+      return row.name;
+  }
+}
+
 function pairOf(row: PairRow): Pair {
   return { name: row.name.value.trim(), value: row.value.value };
 }
@@ -146,6 +179,27 @@ function mountOf(row: VolumeRow): Mount {
     target: row.target.value.trim(),
     readOnly: row.readOnly.value,
   };
+}
+
+function fileOf(row: SettingsFileRow): NewFile {
+  return {
+    name: row.name.value.trim(),
+    target: row.target.value.trim(),
+    secret: row.secret.value,
+    content: row.content.value,
+  };
+}
+
+function totalOf(sent: Sent): number {
+  return bytesOf(
+    JSON.stringify({
+      variables: [
+        ...sent.variables.map((row) => ({ ...pairOf(row), secret: false })),
+        ...sent.secrets.map((row) => ({ ...pairOf(row), secret: true })),
+      ],
+      files: sent.files.map(fileOf).map(({ name, content, secret }) => ({ name, content, secret })),
+    }),
+  );
 }
 
 @Component({
@@ -541,6 +595,97 @@ function mountOf(row: VolumeRow): Mount {
               </div>
             </div>
           </phx-form-row>
+          <phx-form-row [label]="t(keys.files)" data-field="files">
+            <div class="cell">
+              <div class="rows apart">
+                @for (row of files(); track row.id) {
+                  <div class="row" [attr.data-row]="row.id">
+                    <div
+                      class="field key"
+                      spellcheck="false"
+                      autocapitalize="off"
+                      [attr.data-invalid]="invalid(row.name)"
+                    >
+                      <phx-input
+                        class="mono"
+                        [formControl]="row.name"
+                        [label]="t(keys.fileName, { number: $index + 1 })"
+                        autocomplete="off"
+                        [error]="errorOf(row.name)"
+                        width="full"
+                      />
+                    </div>
+                    <div
+                      class="field held"
+                      spellcheck="false"
+                      autocapitalize="off"
+                      [attr.data-invalid]="invalid(row.target)"
+                      (focusout)="nameFrom(row)"
+                    >
+                      <phx-input
+                        class="mono"
+                        [formControl]="row.target"
+                        [label]="t(keys.fileTarget, { number: $index + 1 })"
+                        autocomplete="off"
+                        [error]="errorOf(row.target)"
+                        width="full"
+                      />
+                    </div>
+                    <button
+                      phxIconButton="transparent"
+                      type="button"
+                      class="remove"
+                      icon="x"
+                      [label]="t(keys.removeFile, { number: $index + 1 })"
+                      [title]="t(keys.removeFile, { number: $index + 1 })"
+                      (click)="removeFile(row)"
+                    ></button>
+                    <div class="only">
+                      <phx-checkbox
+                        [formControl]="row.secret"
+                        [label]="t(keys.fileSecretChoice)"
+                        [ariaLabel]="t(keys.fileSecret, { number: $index + 1 })"
+                      />
+                    </div>
+                    <div
+                      class="field only content"
+                      spellcheck="false"
+                      autocapitalize="off"
+                      [attr.data-invalid]="invalid(row.content)"
+                    >
+                      <phx-input
+                        class="mono"
+                        multiline
+                        [rows]="6"
+                        [maxRows]="20"
+                        [formControl]="row.content"
+                        [label]="t(keys.fileContent, { number: $index + 1 })"
+                        autocomplete="off"
+                        [error]="errorOf(row.content)"
+                        width="full"
+                      />
+                    </div>
+                  </div>
+                }
+                <div class="list-end" [attr.data-invalid]="invalid('files')">
+                  <button
+                    phxButton
+                    type="button"
+                    icon="plus"
+                    class="add-file"
+                    [disabled]="filesFull()"
+                    (click)="addFile()"
+                  >
+                    {{ t(keys.addFile) }}
+                  </button>
+                  @if (errorOf('files'); as error) {
+                    <phx-field-error [text]="error" />
+                  }
+                </div>
+              </div>
+              <p class="help">{{ t(keys.filesHint) }}</p>
+            </div>
+          </phx-form-row>
         </phx-form-section>
 
         <phx-form-section
@@ -682,6 +827,12 @@ function mountOf(row: VolumeRow): Mount {
     .only {
       grid-column: 1 / -1;
     }
+    .apart {
+      gap: 24px;
+    }
+    .content {
+      margin-top: 8px;
+    }
     .list-end {
       display: flex;
       flex-direction: column;
@@ -706,7 +857,7 @@ function mountOf(row: VolumeRow): Mount {
       font: var(--phx-text-14);
       color: var(--phx-ink-muted);
     }
-    .mono ::ng-deep input {
+    .mono ::ng-deep .field__control [phxInput] {
       font: var(--phx-mono-14);
     }
     .help {
@@ -786,6 +937,7 @@ export class ContainersCreateComponent {
   private readonly heldVariables = signal<PairRow[]>([]);
   private readonly heldSecrets = signal<PairRow[]>([]);
   private readonly heldVolumes = signal<VolumeRow[]>([]);
+  private readonly heldFiles = signal<SettingsFileRow[]>([]);
 
   private lastRow = 0;
   private idempotencyKey: string | null = null;
@@ -794,6 +946,7 @@ export class ContainersCreateComponent {
   readonly variables = this.heldVariables.asReadonly();
   readonly secrets = this.heldSecrets.asReadonly();
   readonly volumes = this.heldVolumes.asReadonly();
+  readonly files = this.heldFiles.asReadonly();
   readonly volumeNames = this.heldVolumeNames.asReadonly();
   readonly networks = this.heldNetworks.asReadonly();
   readonly general = this.heldGeneral.asReadonly();
@@ -801,6 +954,7 @@ export class ContainersCreateComponent {
 
   readonly pairsFull = computed(() => this.variables().length + this.secrets().length >= ROWS_MAX);
   readonly volumesFull = computed(() => this.volumes().length >= ROWS_MAX);
+  readonly filesFull = computed(() => this.files().length >= FILES_MAX);
   readonly knownVolumes = computed(() => {
     const listing = this.volumeNames();
     return listing.phase === 'ready' ? listing.rows : [];
@@ -951,6 +1105,34 @@ export class ContainersCreateComponent {
     this.focusAfterRemoval(this.volumes().at(at)?.id, '.add-volume');
   }
 
+  addFile(): void {
+    if (this.filesFull()) {
+      return;
+    }
+    const row = this.fileRow();
+    this.heldFiles.update((rows) => [...rows, row]);
+    this.forget('files');
+    this.focusRow(row.id);
+  }
+
+  removeFile(row: SettingsFileRow): void {
+    const at = this.files().indexOf(row);
+    this.heldFiles.update((rows) => rows.filter((held) => held !== row));
+    this.forget('files');
+    this.forget(row.name);
+    this.forget(row.target);
+    this.forget(row.content);
+    this.touch();
+    this.focusAfterRemoval(this.files().at(at)?.id, '.add-file');
+  }
+
+  nameFrom(row: SettingsFileRow): void {
+    const last = row.target.value.trim().split('/').at(-1) ?? '';
+    if (row.name.value.trim() === '' && FILE_NAME.test(last)) {
+      row.name.setValue(last);
+    }
+  }
+
   paste(event: Event, list: PairList, row: PairRow): void {
     const text = droppedText(event);
     const pasted = text ? pastedPairs(text) : null;
@@ -1019,6 +1201,7 @@ export class ContainersCreateComponent {
       variables: this.variables().filter(filledPair),
       secrets: this.secrets().filter(filledPair),
       volumes: this.volumes().filter(filledVolume),
+      files: this.files().filter(filledFile),
     };
     this.refused.set(new Map());
     this.heldGeneral.set([]);
@@ -1054,10 +1237,12 @@ export class ContainersCreateComponent {
       this.goToList();
     }
     if (isTaskRef(data)) {
-      const outcome = await this.tasks.follow(data, { title });
-      if (!outcome?.ok) {
-        return;
-      }
+      const name = 'name' in data ? data.name : null;
+      void this.tasks.follow(data, {
+        title: typeof name === 'string' ? `${title}: ${name}` : title,
+        func: CONTAINER_CREATE,
+      });
+      return;
     }
     this.toasts.success(this.t(DONE_KEY, { action: title }));
   }
@@ -1077,6 +1262,7 @@ export class ContainersCreateComponent {
       variables: sent.variables.map(pairOf),
       secrets: sent.secrets.map(pairOf),
       volumes: sent.volumes.map(mountOf),
+      files: sent.files.map(fileOf),
       restart: this.restart.value,
     };
     if (this.network.value !== '') {
@@ -1122,6 +1308,33 @@ export class ContainersCreateComponent {
           section: 'files',
         });
       }
+    }
+    for (const row of sent.files) {
+      const { name, target, content } = fileOf(row);
+      if (name === '') {
+        findings.set(row.name, {
+          finding: { path: 'name', key: FILE_NAME_ERROR },
+          section: 'files',
+        });
+      }
+      if (target === '') {
+        findings.set(row.target, {
+          finding: { path: 'target', key: TARGET_ERROR },
+          section: 'files',
+        });
+      }
+      if (bytesOf(content) > FILE_BYTES_MAX) {
+        findings.set(row.content, {
+          finding: { path: 'content', key: FILE_LARGE_ERROR },
+          section: 'files',
+        });
+      }
+    }
+    if (totalOf(sent) > TOTAL_BYTES_MAX) {
+      findings.set('files', {
+        finding: { path: 'files', key: FILE_TOTAL_ERROR },
+        section: 'files',
+      });
     }
     if (findings.size === 0) {
       return false;
@@ -1190,6 +1403,16 @@ export class ContainersCreateComponent {
         return null;
       }
       return { spot: row.part === 'target' ? volume.target : volume.name, section: 'files' };
+    }
+    if (row.list === 'files') {
+      if (row.index === null) {
+        return { spot: 'files', section: 'files' };
+      }
+      const file = sent?.files[row.index];
+      if (file === undefined || !this.files().includes(file)) {
+        return null;
+      }
+      return { spot: controlOf(file, row.part), section: 'files' };
     }
     if (row.index === null) {
       return { spot: row.list, section: 'settings' };
@@ -1284,6 +1507,21 @@ export class ContainersCreateComponent {
     return row;
   }
 
+  private fileRow(): SettingsFileRow {
+    const row: SettingsFileRow = {
+      id: ++this.lastRow,
+      name: textControl(),
+      target: textControl(),
+      secret: new FormControl(false, { nonNullable: true }),
+      content: textControl(),
+    };
+    this.watch(row.name);
+    this.watch(row.target);
+    this.watch(row.secret);
+    this.watch(row.content);
+    return row;
+  }
+
   private watch(control: AbstractControl): void {
     control.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
       this.forget(control);
@@ -1315,7 +1553,8 @@ export class ContainersCreateComponent {
       ) ||
       this.restart.value !== 'always' ||
       [...this.variables(), ...this.secrets()].some(filledPair) ||
-      this.volumes().some(filledVolume)
+      this.volumes().some(filledVolume) ||
+      this.files().some(filledFile)
     );
   }
 
@@ -1330,9 +1569,15 @@ export class ContainersCreateComponent {
       row.value.setValue('', { emitEvent: false });
       row.name.setValue('', { emitEvent: false });
     }
+    for (const row of this.files()) {
+      row.content.setValue('', { emitEvent: false });
+      row.target.setValue('', { emitEvent: false });
+      row.name.setValue('', { emitEvent: false });
+    }
     this.heldVariables.set([]);
     this.heldSecrets.set([]);
     this.heldVolumes.set([]);
+    this.heldFiles.set([]);
     for (const control of [this.image, this.name, this.network]) {
       control.setValue('', { emitEvent: false });
     }

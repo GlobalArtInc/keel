@@ -799,7 +799,7 @@ export class ContainersStackComponent {
       }
       const answer = await this.call<Accepted>(action.func, { id: saved.id });
       if (answer.ok) {
-        void this.follow(answer.data, this.t(action.title, params));
+        void this.follow(answer.data, this.t(action.title, params), action.func);
       } else {
         this.report(answer.error);
       }
@@ -885,8 +885,8 @@ export class ContainersStackComponent {
         await this.load();
         return;
       }
-      const outcome = await this.follow(answer.data, this.t(KEYS.removeTitle, params));
-      if (outcome?.ok && !this.gone) {
+      void this.follow(answer.data, this.t(KEYS.removeTitle, params), STACK_REMOVE);
+      if (!this.gone) {
         this.depart();
       }
     } finally {
@@ -897,10 +897,7 @@ export class ContainersStackComponent {
   progress(): void {
     const saved = this.detail();
     if (saved?.operation) {
-      void this.follow(
-        { task: { id: saved.operation.task } },
-        this.t(KEYS.title, { name: saved.name }),
-      );
+      this.tasks.open(saved.operation.task);
     }
   }
 
@@ -1218,7 +1215,7 @@ export class ContainersStackComponent {
       return;
     }
     if (applied.ok) {
-      void this.follow(applied.data, this.t(KEYS.applyTitle, { name: saved.name }));
+      void this.follow(applied.data, this.t(KEYS.applyTitle, { name: saved.name }), STACK_APPLY);
     } else if (hasCode(applied.error, PLAN_CHANGED) && !(silent && moved)) {
       await this.confirmPlan(true);
       return;
@@ -1257,12 +1254,15 @@ export class ContainersStackComponent {
     return answered.confirmed && !this.gone;
   }
 
-  private async follow(accepted: { task: { id: string } }, title: string) {
-    const outcome = await this.tasks.follow(accepted, { title });
+  private async follow(
+    accepted: { task: { id: string } },
+    title: string,
+    func: string,
+  ): Promise<void> {
+    await this.tasks.follow(accepted, { title, func });
     if (!this.gone) {
       void this.load();
     }
-    return outcome;
   }
 
   private show(error: CallError, sent: Outgoing): void {

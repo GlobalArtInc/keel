@@ -62,6 +62,7 @@ interface AreaRow {
           [attr.aria-current]="row.area.current ? 'true' : null"
           [title]="row.area.label"
           (click)="openArea.emit({ event: $event, area: row.area })"
+          (mouseenter)="reachArea.emit()"
           (keydown)="move($event, $index)"
         >
           <phx-icon [name]="row.area.icon ?? 'component'" [size]="24" />
@@ -218,6 +219,7 @@ export class KeelAreasComponent {
   readonly home = input.required<boolean>();
   readonly openArea = output<AreaClick>();
   readonly openHome = output<MouseEvent>();
+  readonly reachArea = output<void>();
 
   private readonly links = viewChildren<ElementRef<HTMLAnchorElement>>('link');
 

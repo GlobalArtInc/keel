@@ -14,7 +14,7 @@ use keel::sdk::tokio::time::{Instant, sleep};
 use keel::sdk::{TaskHandle, TaskStop};
 use keel::types::{ErrorCode, Scope, TaskLink, TaskState};
 use keel_containers_rules::names::{Digest, ImageRef, Name};
-use keel_containers_rules::spec::{Spec, Variable};
+use keel_containers_rules::spec::Spec;
 use keel_containers_servers::api::{STATE_CONNECTED, Server, Servers, is_agent_answering};
 use keel_host::api::{Host, HostExecutor, Origin};
 use keel_system::cron::api::{JobRun, JobRunExt};
@@ -23,7 +23,7 @@ use keel_system::tasks::api::Drain;
 use crate::actions::{ERROR_ID as NO_CONTAINER, ERROR_OFFER, ERROR_SERVER};
 use crate::api::{Publications, StackLedger};
 use crate::busy::{self, FRESH};
-use crate::create::Creation;
+use crate::create::{Creation, Values};
 use crate::entity::{Names, container, operation};
 use crate::jobs::{BUSY, OTHER};
 use crate::ops;
@@ -54,6 +54,7 @@ const NOT_REVERTED: &str = "containers.container.error.not_reverted";
 const NONE_RUNS: &str = "containers.container.error.none_runs";
 const LOGIN_CHANGED: &str = "containers.container.error.login_changed";
 const NO_VALUES: &str = "containers.container.error.no_values";
+const NO_CONTENT: &str = "containers.container.error.no_content";
 const NO_STACK_VALUES: &str = "containers.container.error.stack_no_values";
 const LEFT: &str = "containers.container.error.left";
 const LEFT_VOLUME: &str = "containers.container.left.volume";
@@ -122,6 +123,7 @@ const KEPT_FOR: TimeDelta = TimeDelta::days(30);
 const SHOWN_DIGITS: usize = 12;
 const PRESENT: &str = "present";
 const ASKED: &str = "asked";
+pub(crate) const GIVEN: &str = "given";
 const CREDENTIALS: &str = "credentials";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -252,6 +254,10 @@ enum Hidden<'a> {
     Nothing,
     Login(&'a ImageRef, &'a OnceLock<Access>),
     Values(Option<&'a str>),
+    File {
+        sealed: Option<&'a str>,
+        name: &'a str,
+    },
     OfService {
         sealed: Option<&'a str>,
         service: &'a str,
@@ -826,7 +832,18 @@ impl Courier<'_> {
                     "ports": row.args["ports"],
                     "files": row.args["files"],
                 });
-                Ok(self.change(&errand_of(row, args)).await)
+                let hidden = match row.args.get(GIVEN) {
+                    Some(name) => Hidden::File {
+                        sealed: row.values_sealed.as_deref(),
+                        name: name.as_str().unwrap_or_default(),
+                    },
+                    None => Hidden::Nothing,
+                };
+                let errand = Errand {
+                    hidden,
+                    ..errand_of(row, args)
+                };
+                Ok(self.change(&errand).await)
             }
             _ => {
                 let errand = errand_of(row, row.args.clone());
@@ -1138,9 +1155,22 @@ impl Courier<'_> {
                 args[CREDENTIALS] = access.credentials.clone();
             }
             Hidden::Values(sealed) => {
-                let values: Option<Vec<Variable>> = self.opened(errand.number, sealed);
+                let values: Option<Values> = self.opened(errand.number, sealed);
                 let values = values.ok_or_else(|| Told::plain(NO_VALUES))?;
-                args["spec"]["variables"] = json!(values);
+                args["spec"]["variables"] = json!(values.variables);
+                args["files"] = json!(values.files);
+            }
+            Hidden::File { sealed, name } => {
+                let content: Option<String> = self.opened(errand.number, sealed);
+                let files = args["files"].as_array_mut();
+                let file = files
+                    .into_iter()
+                    .flatten()
+                    .find(|file| file["name"] == name);
+                let (Some(content), Some(file)) = (content, file) else {
+                    return Err(Told::plain(NO_CONTENT));
+                };
+                file["content"] = json!(content);
             }
             Hidden::OfService {
                 sealed,

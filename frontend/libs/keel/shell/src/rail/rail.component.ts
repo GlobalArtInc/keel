@@ -8,7 +8,7 @@ import {
   untracked,
 } from '@angular/core';
 import { Router } from '@angular/router';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import {
   KeelBoot,
   KeelClient,
@@ -32,7 +32,7 @@ import {
   type PhxUserMenuItem,
   type PhxUserMenuLanguage,
 } from '@globalart/phoenix-ui';
-import { firstValueFrom } from 'rxjs';
+import { EMPTY, firstValueFrom, switchMap } from 'rxjs';
 import { KeelAboutComponent } from '../about/about.component';
 import { LOGOUT_PATH, screenUrl } from '../guard';
 import { KeelWorkspace } from '../workspace/workspace';
@@ -209,8 +209,12 @@ export class KeelRailComponent {
         void this.probe();
       });
     });
-    inject(KeelTasks)
-      .details$.pipe(takeUntilDestroyed())
+    const details$ = inject(KeelTasks).details$;
+    toObservable(this.taskable)
+      .pipe(
+        switchMap((on) => (on ? details$ : EMPTY)),
+        takeUntilDestroyed(),
+      )
       .subscribe((id) => this.openTasks(id));
   }
 

@@ -43,6 +43,7 @@ pub enum Operation<'a> {
     Samples,
     Logs,
     EnvRead,
+    FileRead,
     Stop,
     Start,
     Restart,
@@ -90,6 +91,7 @@ impl<'a> Operation<'a> {
             | Self::Samples
             | Self::Logs
             | Self::EnvRead
+            | Self::FileRead
             | Self::Stop
             | Self::Start
             | Self::Restart
@@ -179,7 +181,7 @@ fn rights(operation: Operation<'_>) -> Row {
             VIOLATOR,
             Shared::No,
         ),
-        Operation::UpdateState | Operation::OpState => {
+        Operation::FileRead | Operation::UpdateState | Operation::OpState => {
             row(Cell::Yes, NOT_KEEL, VIOLATOR, Shared::Yes)
         }
         Operation::Remove { stopped } => row(

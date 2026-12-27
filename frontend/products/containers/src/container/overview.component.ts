@@ -11,6 +11,7 @@ import {
   shortDigest,
   type ContainerPage,
 } from './container';
+import { ContainersFilesComponent } from './files.component';
 import { TABLE_STYLES } from './table.styles';
 
 const COUNTING = '…';
@@ -28,7 +29,7 @@ interface Fact {
 
 @Component({
   selector: 'keel-containers-overview',
-  imports: [ContainersAddressComponent, ContainersCardComponent],
+  imports: [ContainersAddressComponent, ContainersCardComponent, ContainersFilesComponent],
   template: `
     <div class="columns">
       <div class="column">
@@ -143,7 +144,8 @@ interface Fact {
             </table>
           </keel-containers-card>
         }
-        @if (page().secrets.length) {
+        <keel-containers-files [page]="page()" />
+        @if (secrets().length) {
           <keel-containers-card class="secrets" [heading]="t(keys.secrets)">
             <table>
               <thead>
@@ -153,7 +155,7 @@ interface Fact {
                 </tr>
               </thead>
               <tbody>
-                @for (secret of page().secrets; track $index) {
+                @for (secret of secrets(); track $index) {
                   <tr>
                     <td>{{ secret.name }}</td>
                     <td class="number muted">{{ t(keys.hidden) }}</td>
@@ -330,6 +332,9 @@ export class ContainersOverviewComponent {
     return facts.flatMap(([key, value]) => (value === null ? [] : [{ label: this.t(key), value }]));
   });
 
+  protected readonly secrets = computed(() =>
+    this.page().secrets.filter((secret) => secret.path === null),
+  );
   protected readonly sized = computed(() =>
     this.page().volumes.some((volume) => volume.size !== null),
   );

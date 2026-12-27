@@ -74,11 +74,43 @@ async function fill(root: HTMLElement): Promise<void> {
   await drawn();
 }
 
+async function attach(
+  root: HTMLElement,
+  at: number,
+  path: string,
+  content: string,
+  secret: boolean,
+): Promise<void> {
+  await press(root, '.add-file');
+  const row = root.querySelectorAll<HTMLElement>('[data-field="files"] [data-row]')[at];
+  type(row, '.held input', path);
+  row.querySelector('.held input')?.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+  type(row, '.content textarea', content);
+  if (secret) {
+    await press(row, 'phx-checkbox input');
+  }
+}
+
 export const Empty: Story = { decorators: answered() };
 
 export const Filled: Story = {
   decorators: answered(),
   play: ({ canvasElement }) => fill(canvasElement),
+};
+
+export const TwoFiles: Story = {
+  decorators: answered(),
+  play: async ({ canvasElement }) => {
+    await fill(canvasElement);
+    await attach(
+      canvasElement,
+      0,
+      '/var/lib/ghost/config.production.json',
+      '{\n  "url": "https://magazine.example.com"\n}\n',
+      false,
+    );
+    await attach(canvasElement, 1, '/var/lib/ghost/keys/signing.key', 'not-a-key\n', true);
+  },
 };
 
 export const RefusedByServer: Story = {

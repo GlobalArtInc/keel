@@ -148,11 +148,27 @@ pub(crate) struct ContainerDetail {
     pub(crate) previous: Option<RecordedSpec>,
     pub(crate) mounts: Vec<Mount>,
     #[serde(default)]
+    pub(crate) files: Vec<File>,
+    #[serde(default)]
     pub(crate) published: Vec<Published>,
     #[serde(default)]
     pub(crate) restart_policy: Option<String>,
     #[serde(default)]
     pub(crate) restarts_at_boot: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct File {
+    pub(crate) name: String,
+    pub(crate) size: u64,
+    pub(crate) secret: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct FileContent {
+    pub(crate) content: String,
 }
 
 #[derive(Debug, Deserialize)]

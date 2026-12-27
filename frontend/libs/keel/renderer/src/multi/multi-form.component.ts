@@ -272,7 +272,10 @@ export class KeelMultiFormComponent {
     this.idempotencyKey = null;
     if (isTaskRef(envelope.data)) {
       this.ref.close({ kind: 'task' });
-      await this.tasks.follow(envelope.data, { title: this.request.title });
+      void this.tasks.follow(envelope.data, {
+        title: this.request.title,
+        func: this.request.descriptor.name,
+      });
       return;
     }
     const updated = isGroupResult(envelope.data) ? envelope.data.updated : this.request.ids.length;

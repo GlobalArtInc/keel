@@ -867,6 +867,7 @@
         "to_login": "Go to the sign-in page"
       },
       "tasks": {
+        "background": "Running in the background. You can keep working.",
         "details": "Details",
         "empty": "No tasks have run yet",
         "failed": "The task {function} failed",
