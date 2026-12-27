@@ -6811,7 +6811,7 @@
           "owned_panel": "created by the panel, owner role {role}",
           "owner": "The user the database belongs to",
           "password": "A generated password is shown once; the panel does not store it",
-          "server": "Every server the administrator connected; This server is the local MariaDB"
+          "server": "Every server the administrator connected; the local ones are called \"on this server\""
         },
         "hosts": "Allowed hosts",
         "list": {
@@ -6966,7 +6966,7 @@
         "server.kind.postgresql": "PostgreSQL",
         "server.list.title": "Database servers",
         "server.local_address": "local socket, through the host agent",
-        "server.local_name": "This server",
+        "server.local_name": "MariaDB on this server",
         "server.login": "Login",
         "server.maintenanceDb": "Maintenance database",
         "server.menu": "Servers",

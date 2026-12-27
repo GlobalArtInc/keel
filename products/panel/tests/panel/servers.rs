@@ -715,7 +715,7 @@ async fn a_mariadb_server_shows_what_its_check_found() {
     assert_eq!(
         rows_of,
         [
-            "This server mariadb agent - 0".to_owned(),
+            "MariaDB on this server mariadb agent - 0".to_owned(),
             format!("mariadb-1 mariadb off {} 0", notice_of(&server)),
         ]
     );

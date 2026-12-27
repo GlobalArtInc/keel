@@ -416,7 +416,7 @@ async fn a_failed_listing_of_this_server_is_told_only_when_it_is_asked_for() {
         .await;
     let notes = data(&asked)["notes"].to_string();
     assert!(
-        notes.contains("This server: its databases could not be listed"),
+        notes.contains("MariaDB on this server: its databases could not be listed"),
         "{notes}"
     );
     harness.finish().await;
