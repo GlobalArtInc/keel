@@ -423,6 +423,14 @@ describe('the page of an object', () => {
     expect(find('keel-kube-object-overview')).toBeNull();
   });
 
+  it('tells the type of an event on the events tab', async () => {
+    const { element } = await render(POD, {}, '/#events');
+
+    const state = element.querySelector('keel-kube-event-table .state');
+    expect(state?.textContent).toContain('kube.event.status.warning');
+    expect(state?.getAttribute('data-tone')).toBe('warning');
+  });
+
   it('says why a tab is closed and asks the cluster for nothing', async () => {
     const { client, text, openTab } = await render(CLOSED_YAML);
 

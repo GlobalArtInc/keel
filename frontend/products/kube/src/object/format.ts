@@ -1,7 +1,7 @@
 import type { KeelDates } from '@globalart/keel/client';
 import { AUTOSCALING_KEYS } from '../autoscaling/autoscaling';
 import { KEYS as CLUSTER_KEYS, type Missing } from '../cluster/cluster';
-import type { EventRow } from '../shared/event-table.component';
+import { eventKind, type EventRow } from '../shared/event-table.component';
 import { moment } from '../shared/time';
 import { bytes } from '../workload/format';
 import { KEYS, type Translate } from '../workload/workload';
@@ -18,6 +18,8 @@ import {
 } from './object';
 
 export interface Column {
+  lead?: boolean;
+  whole?: boolean;
   label: string;
   number?: boolean;
   wide?: boolean;
@@ -260,7 +262,7 @@ export function sectionsOf(
       id: 'containers',
       heading: t(OBJECT_KEYS.containers),
       columns: [
-        { label: t(KEYS.logContainer) },
+        { label: t(KEYS.logContainer), lead: true },
         { label: t(KEYS.state) },
         { label: t(KEYS.restarts), number: true },
         { label: t(OBJECT_KEYS.memoryLimit), number: true },
@@ -291,8 +293,8 @@ export function sectionsOf(
       heading: t(OBJECT_KEYS.ports),
       columns: [
         { label: t(OBJECT_KEYS.name) },
-        { label: t(OBJECT_KEYS.port) },
-        { label: t(OBJECT_KEYS.podPort) },
+        { label: t(OBJECT_KEYS.port), whole: true },
+        { label: t(OBJECT_KEYS.podPort), whole: true },
         { label: t(OBJECT_KEYS.protocol) },
         ...(onNodePort ? [{ label: t(OBJECT_KEYS.nodePort), number: true }] : []),
       ],
@@ -481,6 +483,7 @@ export function eventRows(page: Happened, dates: KeelDates, t: Translate): Event
   return page.events.map((event) => {
     const text = `${event.reason}: ${event.message}`;
     return {
+      ...eventKind(event.type === 'Warning', t),
       when: event.lastAt === null ? '' : moment(event.lastAt, dates),
       what: event.count > 1 ? t(KEYS.repeated, { text, count: event.count }) : text,
     };

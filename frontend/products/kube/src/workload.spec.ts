@@ -417,6 +417,14 @@ describe('the page of a workload', () => {
     expect(find('.ready')?.getAttribute('data-tone')).toBe(tone);
   });
 
+  it('tells the type of an event', async () => {
+    const { element } = await render(TROUBLED);
+
+    const state = element.querySelector('keel-kube-event-table .state');
+    expect(state?.textContent).toContain('kube.event.status.warning');
+    expect(state?.getAttribute('data-tone')).toBe('warning');
+  });
+
   it('holds the actions of a silent cluster until it answers again', async () => {
     const quiet = { ...SILENT, versions: HEALTHY.versions };
     const { fixture, element, find, screen } = await render(quiet, {
