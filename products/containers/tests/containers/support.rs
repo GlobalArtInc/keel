@@ -11,7 +11,7 @@ use keel::prelude::*;
 use keel::sdk::chrono::TimeDelta;
 use keel::sdk::serde_json::{self, Value};
 use keel_system::cron::ERROR_RUNNING;
-use keel_system::cron::api::Scheduler;
+use keel_system::cron::api::{Outcome, Scheduler};
 use keel_testkit::{Builder, Harness, Key, TestDatabase, Who, tokio};
 
 use crate::composed;
@@ -298,6 +298,10 @@ pub(crate) async fn first_polled(harness: &Harness, before: &str) {
 }
 
 pub(crate) async fn polled(harness: &Harness) {
+    ran(harness, POLL).await;
+}
+
+pub(crate) async fn ran(harness: &Harness, job: &str) -> Outcome {
     let scheduler = harness
         .registry()
         .services()
@@ -306,18 +310,18 @@ pub(crate) async fn polled(harness: &Harness) {
     eventually("the leader takes the lock", async || scheduler.is_leader()).await;
     harness.clock().advance(TimeDelta::seconds(1));
     let started = loop {
-        match scheduler.run_now(POLL).await {
+        match scheduler.run_now(job).await {
             Ok(started) => break started,
             Err(error) if error.key() == ERROR_RUNNING => {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            Err(error) => panic!("the poll did not start: {error:?}"),
+            Err(error) => panic!("{job} did not start: {error:?}"),
         }
     };
     tokio::time::timeout(PATIENCE, scheduler.wait(started.run))
         .await
-        .expect("the poll ends in time")
-        .expect("the outcome is read");
+        .expect("the job ends in time")
+        .expect("the outcome is read")
 }
 
 pub(crate) async fn eventually<F>(what: &str, mut done: F)

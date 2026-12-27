@@ -9,13 +9,15 @@ use futures::future::join_all;
 use keel_sdk::prelude::*;
 use keel_sdk::runtime::CallBuilder;
 use keel_sdk::system::{Caller, CallerOptions, TaskRunner, TaskSpec, Texts};
-use keel_sdk::{ComponentDef, ComponentFacts, MenuNode, ServiceNow, ServiceTarget};
+use keel_sdk::{ComponentDef, ComponentFacts, MenuNode, ProgramSwitch, ServiceNow, ServiceTarget};
 use keel_types::ui::{Action as WireAction, ColumnLink, Confirm, ScreenUi};
 use keel_types::{Expr, Scope};
 use serde_json::Map;
 use tokio::time::timeout;
 
-use crate::components::{ComponentState, ComponentsError, Outlook, Switches};
+use crate::components::{
+    Aim, ComponentState, ComponentsError, Outlook, Switches, belongs, declared, program_id,
+};
 use crate::dispatcher::{CallerHandle, Unit};
 use crate::home::reason;
 use crate::menu;
@@ -175,6 +177,7 @@ pub(crate) struct ProgramLinks {
     pub install: Option<String>,
     pub modules: Option<String>,
     pub remove: Option<String>,
+    pub switches: bool,
 }
 
 pub(crate) fn link_programs(ui: &mut ScreenUi, links: &ProgramLinks) {
@@ -226,7 +229,7 @@ pub(crate) fn link_programs(ui: &mut ScreenUi, links: &ProgramLinks) {
             ..button(REMOVE)
         });
     }
-    ui.fixed_if = (links.install.is_none() && links.remove.is_none())
+    ui.fixed_if = (links.install.is_none() && links.remove.is_none() && !links.switches)
         .then(|| Expr::Truthy(PROGRAM.to_owned()));
     ui.row_actions
         .extend(actions.iter().map(|action| action.id.clone()));
@@ -316,15 +319,61 @@ pub(super) fn removal() -> FunctionDef {
 }
 
 pub(super) async fn learn(call: Call<Value>) -> Result<Before> {
+    let Pick { ids } = serde_json::from_value(call.params().clone())?;
+    let switches = call.require::<Switches>()?;
+    let registry = registry_of(&call)?;
+    let touched = switches.touched(&ids);
+    join_all(touched.map(|def| looked(&call, &registry, def))).await;
+    Ok(Before::Proceed)
+}
+
+pub(super) async fn examine(call: Call<Value>) -> Result<Before> {
     let TurnOff { ids, hide } = serde_json::from_value(call.params().clone())?;
     if hide {
         return Ok(Before::Proceed);
     }
     let switches = call.require::<Switches>()?;
     let registry = registry_of(&call)?;
-    let leaning = switches.leaning(&ids);
-    join_all(leaning.map(|def| looked(&call, &registry, def))).await;
-    Ok(Before::Proceed)
+    let chosen = switches.chosen(&ids);
+    let touched = switches.touched(&ids);
+    let (present, _) = tokio::join!(
+        installed(&call, &registry, &switches, &chosen),
+        join_all(touched.map(|def| looked(&call, &registry, def))),
+    );
+    present.map(|()| Before::Proceed)
+}
+
+async fn installed<P>(
+    call: &Call<P>,
+    registry: &Registry,
+    switches: &Switches,
+    ids: &[String],
+) -> Result<()> {
+    let programs: Vec<(&ComponentDef, &ProgramSwitch)> =
+        ids.iter().filter_map(|id| switches.program(id)).collect();
+    let surveys = join_all(
+        programs
+            .iter()
+            .map(|(def, _)| surveyed(call, registry, def)),
+    )
+    .await;
+    for ((_, switch), listed) in programs.iter().zip(surveys) {
+        let found = listed.into_iter().find(|now| now.id == switch.program());
+        match found.as_ref().map(|now| now.state) {
+            Some(ProgramState::Running | ProgramState::Stopped | ProgramState::Installed) => {}
+            Some(ProgramState::Absent | ProgramState::Partial) => {
+                return Err(KeelError::conflict("keel.component.error.program_absent")
+                    .param("name", switch.title()));
+            }
+            Some(ProgramState::Unknown) | None => {
+                let note = found.and_then(|now| now.note);
+                return Err(KeelError::unavailable("keel.error.unavailable")
+                    .param("name", switch.title())
+                    .param("detail", note));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn settle() -> FunctionDef {
@@ -354,6 +403,9 @@ impl Words<'_> {
     }
 
     fn name(&self, switches: &Switches, id: &str) -> String {
+        if let Some((_, switch)) = switches.program(id) {
+            return switch.title().to_owned();
+        }
         match switches.definition(id) {
             Some(def) => self.say(def.title_key(), Value::Null),
             None => id.to_owned(),
@@ -555,20 +607,39 @@ impl<'a> Linked<'a> {
     }
 }
 
+struct Handle {
+    off: bool,
+    moving: bool,
+    text: Option<String>,
+    runs: bool,
+}
+
 fn program_row(
     words: &Words<'_>,
     def: &ComponentDef,
     on: bool,
     linked: &Linked<'_>,
     program: ProgramNow,
+    handle: Option<Handle>,
 ) -> ComponentRow {
+    let (startable, stoppable) = match &handle {
+        Some(handle) if on && !handle.moving => match (handle.off, program.state) {
+            (true, _) => (true, handle.runs),
+            (false, ProgramState::Stopped) => (true, true),
+            (false, ProgramState::Running | ProgramState::Installed) => (false, true),
+            (false, _) => (false, false),
+        },
+        _ => (false, false),
+    };
+    let off = handle.as_ref().is_some_and(|handle| handle.off);
+    let free = on && !off && !handle.as_ref().is_some_and(|handle| handle.moving);
     let covers = format!("{}.component.program.{}", def.id(), program.id);
     let open = program
         .open
-        .filter(|open| on && linked.screens.contains(open.screen.as_str()));
+        .filter(|open| free && linked.screens.contains(open.screen.as_str()));
     let remove_id = program
         .removal
-        .filter(|removal| on && linked.remove == Some(removal.function.as_str()))
+        .filter(|removal| free && linked.remove == Some(removal.function.as_str()))
         .map(|removal| removal.id);
     let (label, screen) = match open {
         Some(open) => (
@@ -585,6 +656,7 @@ fn program_row(
         name: program.title,
         icon: None,
         state: match program.state {
+            _ if off => Some(Standing::Off),
             ProgramState::Running => Some(Standing::Running),
             ProgramState::Stopped => Some(Standing::Stopped),
             ProgramState::Installed => Some(Standing::Installed),
@@ -592,7 +664,7 @@ fn program_row(
             ProgramState::Absent => Some(Standing::Absent),
             ProgramState::Unknown => None,
         },
-        state_text: None,
+        state_text: handle.and_then(|handle| handle.text),
         sections: words.find(&covers, &Value::Null),
         facts: joined(
             [program.version, program.note, label]
@@ -602,8 +674,8 @@ fn program_row(
         ),
         needs: None,
         blocked: false,
-        startable: false,
-        stoppable: false,
+        startable,
+        stoppable,
         program: true,
         open_screen: screen,
         remove_id,
@@ -627,24 +699,46 @@ fn named<'n>(
     labelled(def, services.into_iter().map(|now| &now.name))
 }
 
-fn presumed(switches: &Switches, def: &ComponentDef) -> Vec<String> {
-    let found = switches.services_of(def);
-    if !found.is_empty() {
-        return found;
+fn presumed(switches: &Switches, def: &ComponentDef, only: &[String]) -> Vec<String> {
+    let mut found = switches.services_of(def);
+    found.retain(|name| {
+        def.services()
+            .and_then(|services| services.declared(name))
+            .is_some_and(|declared| only.contains(&declared))
+    });
+    if found.is_empty() {
+        return only.to_vec();
     }
-    def.services()
-        .map(|services| services.names())
-        .unwrap_or_default()
+    found
+}
+
+fn served_by(
+    def: &ComponentDef,
+    switch: &ProgramSwitch,
+    services: Option<&[ServiceNow]>,
+) -> Option<Vec<ServiceNow>> {
+    let of_program = |now: &&ServiceNow| belongs(def, switch, &now.name);
+    Some(services?.iter().filter(of_program).cloned().collect())
+}
+
+struct Expected<'a> {
+    only: &'a [String],
+    services: Option<&'a [ServiceNow]>,
+    heading: Option<ServiceTarget>,
 }
 
 fn mismatch(
     words: &Words<'_>,
     switches: &Switches,
     def: &ComponentDef,
-    services: Option<&[ServiceNow]>,
+    expected: &Expected<'_>,
     target: ServiceTarget,
-    heading: Option<ServiceTarget>,
 ) -> Option<String> {
+    let Expected {
+        only,
+        services,
+        heading,
+    } = *expected;
     let (moving, unknown, wrong, later) = match target {
         ServiceTarget::Stopped => (
             "keel.component.state.stopping",
@@ -662,7 +756,7 @@ fn mismatch(
     let underway = heading == Some(target);
     let Some(services) = services else {
         let key = if underway { moving } else { unknown };
-        return words.told(key, &labelled(def, &presumed(switches, def)));
+        return words.told(key, &labelled(def, &presumed(switches, def, only)));
     };
     let due: Vec<&ServiceNow> = services.iter().filter(|now| !now.is(target)).collect();
     if underway {
@@ -802,6 +896,13 @@ async fn listed(call: &Call<ListQuery>) -> Result<Page<ComponentRow>> {
         .iter()
         .map(|def| switches.heading(def.id(), asked))
         .collect();
+    let programs_heading: BTreeMap<String, ServiceTarget> = switches
+        .program_ids()
+        .filter_map(|id| {
+            let heading = switches.heading(&id, asked)?;
+            Some((id, heading))
+        })
+        .collect();
     let (facts, services, programs) = tokio::join!(
         join_all(defs.iter().map(|def| gathered(call, &registry, def))),
         join_all(defs.iter().map(|def| looked(call, &registry, def))),
@@ -820,11 +921,29 @@ async fn listed(call: &Call<ListQuery>) -> Result<Page<ComponentRow>> {
         {
             notes.extend(missing_note(&words, &name, sections.get(def.id()), facts));
         }
-        let standing =
-            |target| mismatch(&words, &switches, def, services.as_deref(), target, heading);
+        let apart = |name: &str| {
+            *state == ComponentState::On
+                && def.program_switches().iter().any(|switch| {
+                    let id = program_id(def, switch);
+                    let own = states.get(&id) == Some(&ComponentState::Off)
+                        || programs_heading.contains_key(&id);
+                    own && belongs(def, switch, name)
+                })
+        };
+        let mut only = declared(def);
+        only.retain(|name| !apart(name));
+        let mine = services.clone().map(|mut found| {
+            found.retain(|now| !apart(&now.name));
+            found
+        });
+        let expected = Expected {
+            only: &only,
+            services: mine.as_deref(),
+            heading,
+        };
+        let standing = |target| mismatch(&words, &switches, def, &expected, target);
         let reached = |target| {
-            services
-                .as_ref()
+            mine.as_ref()
                 .map(|services| services.iter().all(|now| now.is(target)))
         };
         let blocked = def.needed().iter().any(|needed| {
@@ -896,11 +1015,39 @@ async fn listed(call: &Call<ListQuery>) -> Result<Page<ComponentRow>> {
             remove_id: None,
         });
         let on = *state == ComponentState::On;
-        rows.extend(
-            programs
-                .into_iter()
-                .map(|program| program_row(&words, def, on, &linked, program)),
-        );
+        rows.extend(programs.into_iter().map(|program| {
+            let mut switched = def.program_switches().iter();
+            let switch = switched.find(|switch| switch.program() == program.id);
+            let handle = switch.map(|switch| {
+                let id = program_id(def, switch);
+                let off = states.get(&id) == Some(&ComponentState::Off);
+                let own = programs_heading.get(&id).copied();
+                let heading = own.or(heading.filter(|_| !off));
+                let found = served_by(def, switch, services.as_deref());
+                let expected = Expected {
+                    only: switch.services(),
+                    services: found.as_deref(),
+                    heading,
+                };
+                let target = if off {
+                    ServiceTarget::Stopped
+                } else {
+                    ServiceTarget::Running
+                };
+                let told = off || (on && heading == Some(target));
+                Handle {
+                    off,
+                    moving: heading.is_some(),
+                    text: told
+                        .then(|| mismatch(&words, &switches, def, &expected, target))
+                        .flatten(),
+                    runs: found.is_some_and(|found| {
+                        found.iter().any(|now| !now.is(ServiceTarget::Stopped))
+                    }),
+                }
+            });
+            program_row(&words, def, on, &linked, program, handle)
+        }));
     }
     let total = rows.len() as u64;
     Ok(Page::new(rows, total).notes(notes))
@@ -1005,10 +1152,13 @@ async fn settled(call: &Call<Settle>) -> Result<Settled> {
     let mut running = Vec::new();
     let mut resting = Vec::new();
     let mut cancelled = None;
-    for (def, target) in targets {
+    for Aim { def, target, only } in targets {
         let Some(services) = def.services() else {
             continue;
         };
+        if only.is_empty() {
+            continue;
+        }
         if let Some(task) = call.task()
             && task.is_cancelled()
         {
@@ -1019,7 +1169,7 @@ async fn settled(call: &Call<Settle>) -> Result<Settled> {
             ServiceTarget::Stopped => (&mut settled.stopped, &mut running),
             ServiceTarget::Running => (&mut settled.started, &mut resting),
         };
-        match services.bring(asking(call, &registry), target).await {
+        match services.bring(asking(call, &registry), target, &only).await {
             Ok(outcomes) => {
                 for outcome in outcomes {
                     let done = outcome.is(target);
@@ -1032,7 +1182,7 @@ async fn settled(call: &Call<Settle>) -> Result<Settled> {
                 }
             }
             Err(error) => {
-                let names = presumed(&switches, def);
+                let names = presumed(&switches, def, &only);
                 note(call, def, &names.join(", "), target, false, Some(error)).await?;
                 missed.extend(labelled(def, &names));
             }
@@ -1118,6 +1268,10 @@ fn refused(switches: &Switches, words: &Words<'_>, error: ComponentsError) -> Ke
                 .param("id", id)
                 .param("proxy", proxy.to_string())
         }
+        ComponentsError::ProgramHide { id } => {
+            KeelError::conflict("keel.component.error.program_hide")
+                .param("name", words.name(switches, &id))
+        }
         ComponentsError::Addresses { reason } => {
             KeelError::internal("keel.component.error.addresses").param("reason", reason)
         }
@@ -1146,13 +1300,15 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
         texts: texts.as_ref(),
         lang: &call.principal().lang,
     };
-    if let Some(id) = call
-        .params()
-        .ids
-        .iter()
-        .find(|id| switches.definition(id).is_none())
-    {
+    if let Some(id) = call.params().ids.iter().find(|id| !switches.knows(id)) {
         return Err(unknown(id));
+    }
+    let ids = switches.chosen(&call.params().ids);
+    let mut programs = Vec::new();
+    for id in &ids {
+        if let Some((def, switch)) = switches.program(id) {
+            programs.push((def, switch, switch.check(call.db().clone()).await?));
+        }
     }
     let Outlook {
         before,
@@ -1160,10 +1316,10 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
         settling,
         barred,
     } = switches
-        .outlook(call.db(), &call.params().ids)
+        .outlook(call.db(), &ids)
         .await
         .map_err(|error| refused(&switches, &words, error))?;
-    let picked = |def: &ComponentDef| call.params().ids.iter().any(|id| id == def.id());
+    let picked = |def: &ComponentDef| ids.iter().any(|id| id == def.id());
     let (chosen, followers): (Vec<&ComponentDef>, Vec<&ComponentDef>) = switches
         .definitions()
         .iter()
@@ -1183,22 +1339,36 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
         .filter(|def| def.services().is_some())
         .filter(|def| {
             let mut going = parts.iter().map(|part| part.id());
-            going.any(|id| id == def.id()) || settling.iter().any(|id| id == def.id())
+            going.any(|id| id == def.id())
+                || settling.iter().any(|id| id == def.id())
+                || programs.iter().any(|(part, _, _)| part.id() == def.id())
         })
         .collect();
-    let (facts, looks) = tokio::join!(
+    let (facts, looks, present) = tokio::join!(
         join_all(parts.iter().map(|def| gathered(call, &registry, def))),
         join_all(served.iter().map(|def| looked(call, &registry, def))),
+        installed(call, &registry, &switches, &ids),
     );
+    present?;
     let facts: BTreeMap<&str, ComponentFacts> = parts
         .iter()
         .zip(facts)
         .filter_map(|(def, facts)| Some((def.id(), facts?)))
         .collect();
+    let stopping: Vec<String> = programs
+        .iter()
+        .filter(|(def, _, _)| !settling.iter().any(|id| id == def.id()))
+        .flat_map(|(def, switch, _)| {
+            let mut looks = served.iter().zip(&looks);
+            let look = looks.find(|(part, _)| part.id() == def.id());
+            let found = served_by(def, switch, look.and_then(|(_, found)| found.as_deref()));
+            falling(&switches, def, switch.services(), found)
+        })
+        .collect();
     let falling: BTreeMap<&str, Vec<String>> = served
         .iter()
         .zip(looks)
-        .map(|(def, look)| (def.id(), falling(&switches, def, look)))
+        .map(|(def, look)| (def.id(), falling(&switches, def, &declared(def), look)))
         .collect();
     let resting = |id: &str| falling.get(id).is_some_and(Vec::is_empty);
     let services: BTreeMap<&str, &Vec<String>> = settling
@@ -1206,14 +1376,14 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
         .filter_map(|id| Some((id.as_str(), falling.get(id.as_str())?)))
         .filter(|(_, services)| !services.is_empty())
         .collect();
-    let title = match chosen.as_slice() {
+    let title = match ids.as_slice() {
         [one] => words.say(
             "keel.component.preview.title",
-            json!({ "name": words.name(&switches, one.id()) }),
+            json!({ "name": words.name(&switches, one) }),
         ),
         _ => words.say(
             "keel.component.preview.title_many",
-            json!({ "count": chosen.len() }),
+            json!({ "count": ids.len() }),
         ),
     };
     let off = |states: &BTreeMap<String, ComponentState>, def: &ComponentDef| {
@@ -1270,7 +1440,7 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
         .iter()
         .filter(|def| !off(&after, def) && !resting(def.id()));
     let kept = words.fates(working.filter_map(|def| facts.get(def.id())), "kept");
-    if parts.iter().any(|def| falls(def)) {
+    if !programs.is_empty() || parts.iter().any(|def| falls(def)) {
         let names: Vec<String> = switches
             .definitions()
             .iter()
@@ -1278,11 +1448,13 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
             .copied()
             .flatten()
             .cloned()
+            .chain(stopping)
             .collect();
         let keeps = chosen
             .iter()
             .filter(|def| off(&after, def))
             .filter_map(|def| def.keeps_key())
+            .chain(programs.iter().map(|(_, switch, _)| switch.keeps_key()))
             .map(|key| words.say(key, Value::Null));
         let banner = words
             .told("keel.component.preview.stops", &names)
@@ -1309,6 +1481,9 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
                     json!({ "text": text, "needs": needs(def) }),
                 ));
             }
+        }
+        for (key, count) in programs.iter().flat_map(|(_, _, facts)| facts.affected()) {
+            items.extend(words.fate(key, *count, "lost"));
         }
         let leaving: BTreeSet<&str> = parts
             .iter()
@@ -1341,7 +1516,9 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
         let banner_status = (!names.is_empty()).then_some(NoteTone::Warning);
         let form = if chosen.len() > 1 { "_many" } else { "" };
         let again = chosen.iter().any(|def| off(&before, def));
-        let services = words.listing(names).filter(|_| !again);
+        let services = words
+            .listing(names)
+            .filter(|_| !again && programs.is_empty());
         let option = services.map(|services| ConfirmOption {
             param: HIDE.to_owned(),
             label: words.say(
@@ -1406,7 +1583,12 @@ fn shown(
     }
 }
 
-fn falling(switches: &Switches, def: &ComponentDef, look: Option<Vec<ServiceNow>>) -> Vec<String> {
+fn falling(
+    switches: &Switches,
+    def: &ComponentDef,
+    only: &[String],
+    look: Option<Vec<ServiceNow>>,
+) -> Vec<String> {
     match look {
         Some(services) => named(
             def,
@@ -1414,7 +1596,7 @@ fn falling(switches: &Switches, def: &ComponentDef, look: Option<Vec<ServiceNow>
                 .iter()
                 .filter(|now| !now.is(ServiceTarget::Stopped)),
         ),
-        None => labelled(def, &presumed(switches, def)),
+        None => labelled(def, &presumed(switches, def, only)),
     }
 }
 
@@ -1533,7 +1715,7 @@ mod tests {
     }
 
     #[test]
-    fn a_program_row_is_picked_only_while_a_program_can_be_installed_or_removed() {
+    fn a_program_row_is_picked_only_while_a_program_can_be_installed_removed_or_turned_off() {
         let target = || Some("yard.site.list".to_owned());
         let fixed = |links: ProgramLinks| {
             let mut ui = ScreenUi::default();
@@ -1556,6 +1738,10 @@ mod tests {
             },
             ProgramLinks {
                 remove: target(),
+                ..ProgramLinks::default()
+            },
+            ProgramLinks {
+                switches: true,
                 ..ProgramLinks::default()
             },
         ] {

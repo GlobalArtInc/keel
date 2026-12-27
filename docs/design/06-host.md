@@ -421,6 +421,40 @@ files through the same `file_roots` rules as `host.fs`, and the journal line car
 graph, so the agent has operation and template types of its own and `keel privileged` adapts the
 contributions of the frozen registry of every product the binary carries to them.
 
+A product operation holds the lock of the agent while it runs. One that copies the files of a home
+runs far longer than the client of another request waits, so it is built with `in_home` instead and
+names the home it works in:
+
+```rust
+AgentOp::in_home::<SiteArchive, Contents>(
+    "hosting.backup.unpack",
+    |args| {
+        args.mailboxes.iter().fold(AgentHome::new("homes", &args.home), |home, mailbox| {
+            home.and("maildirs", &mailbox.maildir)
+        })
+    },
+    unpack,
+)
+.policy("backup")
+```
+
+The first word of `AgentHome::new` is the key of the class section that holds the file root,
+`homes: www` here, and the second is the name of the home in that root. `and` names a directory
+beside the home in the same two words, for an operation that also needs that directory to stay: a
+restore writes the mail of a site, so it names the home and every maildir, while a backup names the
+home alone and passes over a maildir that is gone. The agent resolves each pair by the rules of the
+policy, waits until it can have the turn on all of these directories at once and runs the handler
+outside the lock of the agent. The turn keeps out only the operations that take one (see "Policy:
+agent.yaml"); the client's own processes and `host.home.*` go on working in the home. The handler
+must therefore open the directories through the same keys, stand changes in them at any moment and
+rely on nothing the lock of the agent keeps still.
+
+A class the product does not have, arguments that do not parse and a directory the policy refuses
+are answered at once, without a wait. What the handler checks itself, such as the name of the
+archive, it checks when its turn has come. A wait has no limit and no error of its own.
+`AgentOp::access` tells what an operation asks for, and one built with `new` answers
+`AgentAccess::Host`, the lock of the agent.
+
 ## Policy: agent.yaml
 
 The policy lives at `/etc/keel/agent.yaml` and is read by the privileged process. It is one file
@@ -471,12 +505,47 @@ owner are read from one no-follow handle. A mode is octal up to `1777` for a fil
 a directory; nothing carries the setuid bit, a file carries no setgid bit and never the
 other-write bit, and a directory carries the other-write bit only with the sticky bit. A file the
 agent reads for `host.fs.read`, `host.fs.write` or `host.template.apply` is read up to 8 MiB and
-refused beyond. Operations run one at a time behind one lock, except `host.system.info`, the
-operations on software, and `host.postgres.dump` and `host.postgres.import`, which take a lock per
-database (see "PostgreSQL dumps"). Every tool runs with a cleared environment, a fixed `PATH` and a
+refused beyond. Every tool runs with a cleared environment, a fixed `PATH` and a
 process group of its own, which a timeout kills whole, and account lookups go through `getent` as a process, so the static build is not tied to the C
 library's name service. A service name starting with `-` never
 reaches `systemctl`.
+
+Operations run one at a time behind one lock, the lock of the agent. `host.system.info`,
+`host.postgres.cluster` and the operations on software take no part in it. A long copy must not hold
+it either, so what copies a site or a database waits for its turn on that object alone:
+
+| Object | Who takes a turn | The lock of the agent |
+|---|---|---|
+| a database of PostgreSQL | `host.postgres.dump` and `import` (see "PostgreSQL dumps") | not taken |
+| a database of MariaDB | `dump` and `import` of `mariadb.exec` | for the check of the name alone, not for the copy |
+| | `database.create` and `database.drop` | to the end |
+| a directory | a product operation built with `in_home`: `hosting.backup.pack` on the home, `hosting.backup.unpack` on the home and the maildirs it restores | not taken |
+| | `host.user.delete` on the home of the account | to the end |
+| | `host.fs.remove` with `recursive` on what it removes, such as the maildir of a deleted mailbox | to the end |
+
+An operation takes the turn first and the lock of the agent second, never the other way round. One
+that needs several directories takes them in one step when all are free and holds none while it
+waits. So no two operations can wait for each other, and a request that waits for a turn holds
+nobody back. The turn ends with the operation, on an error and a panic as well. The wait has no
+limit of its own outside PostgreSQL; the client stops waiting at its own limit, and the operation
+still runs when its turn comes. The form of the arguments, the names and roots of what the turn is
+on and, for a product operation, its policy class are checked before the wait. What can change
+meanwhile is checked again after it, and what a handler of a product checks itself is checked only
+then.
+
+`host.user.delete` looks the account up, waits for its home and looks again under the lock of the
+agent. When the home in `passwd` is another one by then, it gives both back and waits for the new
+one. `host.user.modify` changes the shell and the lock of an account, never its home or its uid, so
+it takes no turn, and neither do `host.home.*` and the rest of `host.fs.*`: a copy walks the tree by
+descriptors, and an operation of the file manager is one more change by the client, whose own
+processes work beside the copy anyway. A directory the client makes while a restore is about to make
+the same one is entered as it is; a link or a file that appears there at that moment fails the
+restore.
+
+The price is that an operation on the whole host no longer waits for a copy. A restart of MariaDB or
+an installation of software during a restore breaks the import. PostgreSQL loses nothing by that,
+since its import fills a copy beside the present database, but MariaDB loads into the database
+itself, which then stays part old and part new until the restore is repeated.
 
 An agent killed in the middle of a dump leaves the temporary, as large as the database, which no
 operation lists or removes. So a starting agent looks through the root `dumps`, once it holds its
@@ -772,12 +841,15 @@ client: a failed check raises `SQLSTATE 'KA001'` (`host.error.policy`) or `'KA00
 anything changes, even under `--force`, and
 the answer carries the reason without the script the client echoes on a failure. A statement over
 every address of a login reads the addresses first, and its block checks that the journal still
-holds exactly those before it acts. `dump` and `import` check in one run and start `mariadb-dump`
-or the client in the next. Between two runs the agent's lock, which serialises every statement, and
-a journal only the agent writes leave nothing that can change the answer. Inside a block an object
-is made before its row and dropped before its row is deleted, so a stop of the server in between
-leaves at worst an object without a row or a row without an object, never a row for something the
-agent did not make. `database.drop` first revokes what the logins of the product's journal hold on
+holds exactly those before it acts. `dump` writes into the root `dumps` alone and `import` reads
+from it alone. Both check in one run and start `mariadb-dump` or the client in the next, outside the
+lock of the agent. Every other statement runs under that lock to its end, and `database.create`,
+`database.drop`, `dump` and `import` of one database wait for each other besides, so between the
+check and the copy, and while the copy runs, nothing can change the answer: only the first two write
+the row of a database, in a journal only the agent writes. Inside a block an object is made before
+its row and dropped before its row is deleted, so a stop of the server in between leaves at worst an
+object without a row or a row without an object, never a row for something the agent did not make.
+`database.drop` first revokes what the logins of the product's journal hold on
 the database, then drops it; grants other accounts hold on it stay, and a later create of that name is
 refused until the administrator removes them. Every script that reads or writes the journal sets
 `NO_AUTO_CREATE_USER`, so none of its `GRANT` statements makes an account; the fixed session mode of
@@ -1175,8 +1247,10 @@ what was there, or removes a file that did not exist — when the check or the r
 reloading again after a failed reload. The check runs after the swap because a check such as
 `nginx -t` validates the whole configuration in place and cannot be pointed at one drop-in, which
 the M2 spike showed; a broken file is in place only for the duration of the check and the service
-is reloaded only after the check passes, so a running service never reads it. Operations run one
-at a time, so a swap, its check and its rollback are never interleaved with another request. An
+is reloaded only after the check passes, so a running service never reads it. All of it runs under
+the lock of the agent, so a swap, its check and its rollback are never interleaved with another
+operation that takes that lock. The copies that run outside it write only into the roots of the
+dumps and the archives, into homes and into maildirs, where no drop-in of a service lies. An
 apply whose rendered file equals what is there changes nothing and answers `changed: false`. The
 response reports whether the file changed (`changed`).
 

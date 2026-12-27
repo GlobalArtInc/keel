@@ -410,9 +410,9 @@ that sees both products ([../plan.md](../plan.md)).
 Keel listens on TLS from its very first start. The session cookie carries the `__Host-` prefix
 ([03-access.md](03-access.md)), and a browser does not store such a cookie for a plain HTTP origin —
 a first visit over plain HTTP by IP address would leave the operator unable to log in. There is no
-plain listener and no redirect port: a plain request to the TLS port gets no HTTP answer, so a
-browser reports a protocol error instead of showing a login page whose cookie it would refuse, and a
-second port would be one more thing to open and to explain. The pair is the one `tls.cert` and
+plain listener and no second port, which would be one more thing to open and to explain: the TLS port
+itself answers a plain request with a redirect to `https://` and never with a page, so nobody sees a
+login page whose cookie the browser would refuse. The pair is the one `tls.cert` and
 `tls.key` name in `config.yaml`, or the one the binary generates at first start under
 `<data_dir>/tls` (`cert.pem`, `key.pem` with mode `0600` in a `0700` directory) with rcgen: an ECDSA
 P-256 key and a certificate valid for ten years whose subject alternative names are the host name,
@@ -542,13 +542,34 @@ being read and counted in the same way by the address of the client, which behin
 the one the proxy names: 1024 for calls, at most 16 of them for an address, and 16 for endpoints, at
 most 4 of them for an address ([10-contracts.md](10-contracts.md)).
 
-A connection is closed after 10 seconds without a finished TLS handshake. One over HTTP/1.1 is closed
-after 150 seconds without the whole head of a request, counted from the handshake or from the end of
-the answer before, which is also how long an idle one is kept: a proxy that keeps connections to the
-panel open over HTTP/1.1 has to let go of an idle one sooner than that, or it may send a request into
-one that is being closed. Over HTTP/2 a ping goes out every 60 seconds and the connection is closed
-when it is not answered within 120, so one that is idle and answers stays open. A long answer, an
-event stream and a WebSocket are not cut by these limits.
+The port looks at the first byte of a connection that has a place, without taking it. The one a TLS
+handshake begins with goes to the handshake. A capital letter begins a request in plain HTTP: its
+head is read up to 8 KiB, the answer is sent and the connection is closed, and neither a route nor a
+module sees it. `GET` and `HEAD` with one valid `Host` and a target that starts with `/` get
+`307 Temporary Redirect` to `https://`, the same `Host` and the same target, with
+`Cache-Control: no-store`. The redirect is temporary because a browser remembers a permanent one,
+and the port may serve something else one day. The address is the one the client sent and no other,
+whether or not the client is a trusted proxy. A request that carries `Forwarded`, `Via`,
+`X-Forwarded-For`, `X-Forwarded-Proto` or `X-Real-IP`, or that is made over HTTP/1.0, came through a
+proxy, which would hand its visitors a redirect to the address they are at, without end: it gets
+`400` and a line of text that says a proxy has to connect with `https://`. The values of these
+headers are not read. A proxy that speaks HTTP/1.1 and adds none of them cannot be told from a
+browser and gets the redirect. A `Host` is a name, an IPv4 address or an IPv6 address in brackets,
+with an optional port, and a target is printable ASCII. Any other request gets `400` and a line of
+text that says the port speaks HTTPS. The log has one line at debug level with the address of the
+client and nothing of the request, since a target may carry a setup key. Any other first byte closes
+the connection without an answer.
+
+A connection is closed after 10 seconds without a finished TLS handshake, counted from the moment it
+is accepted. The same 10 seconds bound a silent connection and all of a plain request: its head, the
+answer and the wait for the client to close its side, until which the place is held; after 1 MiB
+more from the client the connection is closed without that wait. One over HTTP/1.1 is closed after
+150 seconds without the whole head of a request, counted from the handshake or from the end of the
+answer before, which is also how long an idle one is kept: a proxy that keeps connections to the
+panel open over HTTP/1.1 has to let go of an idle one sooner than that, or it may send a request
+into one that is being closed. Over HTTP/2 a ping goes out every 60 seconds and the connection is
+closed when it is not answered within 120, so one that is idle and answers stays open. A long
+answer, an event stream and a WebSocket are not cut by these limits.
 
 The runtime binds the listener before the kernel boots and attaches the dispatcher after it, so
 `/healthz` answers `{ "status": "ok" }` from the first moment, `/readyz` reports `migrating` (and

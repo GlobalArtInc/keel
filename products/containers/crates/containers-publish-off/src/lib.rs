@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashMap};
 use keel::prelude::*;
 use keel::sdk::system::Caller;
 use keel_containers_publish::api::{
-    Asking, Deed, HOSTING_OFF, Look, Place, Wanted, Website, Websites, Withdrawn,
+    Asking, Deed, HOSTING_OFF, Look, Place, Standing, Wanted, Website, Websites, Withdrawn,
 };
 
 pub static MODULE: ModuleDef = ModuleDef {
@@ -32,11 +32,15 @@ impl Websites for Off {
         false
     }
 
+    fn is_on(&self, _: &dyn Asking) -> bool {
+        false
+    }
+
     fn may(&self, _: &dyn Asking, _: Deed) -> bool {
         false
     }
 
-    async fn admitted(&self, _: &dyn Asking, _: Vec<String>) -> Result<BTreeSet<String>> {
+    async fn admitted(&self, _: &dyn Caller, _: Vec<String>) -> Result<BTreeSet<String>> {
         Ok(BTreeSet::new())
     }
 
@@ -62,6 +66,10 @@ impl Websites for Off {
 
     async fn missing(&self, _: &dyn Caller, _: &[String]) -> Result<BTreeSet<String>> {
         Ok(BTreeSet::new())
+    }
+
+    async fn standing(&self, _: &dyn Caller, _: &str) -> Result<Standing> {
+        Ok(Standing::Unsettled)
     }
 
     async fn look(&self, _: &dyn Asking, _: &[Place]) -> Result<HashMap<String, Look>> {

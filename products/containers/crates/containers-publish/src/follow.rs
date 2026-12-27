@@ -1,0 +1,268 @@
+use std::collections::HashMap;
+
+use keel::prelude::*;
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Select};
+use keel::sdk::serde_json;
+use keel::sdk::system::{Caller, CallerOptions};
+use keel_containers_core::api::{Subject, subject_named, subjects_named};
+use keel_containers_servers::api::Servers;
+use keel_system::cron::api::{CronJob, JobRun, JobRunExt, owner};
+
+use crate::api::{Asking, DELETED, Deed, Forgetting, Websites};
+use crate::asker::Asker;
+use crate::change::{NOT_FOUND, Nothing, Opening, Pick, held, is_local, lead};
+use crate::entity::{LEAVING, publication};
+use crate::keeper::{Keeper, Rows};
+use crate::{MANAGE, READ, port};
+
+const FOLLOW: &str = "containers.publication.follow";
+const BEHIND: &str = "containers.publication.behind";
+const JOB: &str = "containers.publication.catch_up";
+const EVERY_FIVE_MINUTES: &str = "*/5 * * * *";
+const CONTAINER: &str = "container";
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ContainersPublicationFollowed"
+)]
+struct Followed {
+    target: Option<String>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "ContainersPublicationBehind")]
+struct Behind {
+    ids: Vec<String>,
+}
+
+pub(crate) fn follow(keeper: Arc<Keeper>) -> FunctionDef {
+    function::<Pick, Followed>(FOLLOW)
+        .kind(Kind::Action)
+        .access(Level::Admin, MANAGE)
+        .key("id")
+        .unowned()
+        .internal()
+        .audit_result()
+        .handler(move |call: Call<Pick>| {
+            let keeper = Arc::clone(&keeper);
+            async move {
+                let target = followed(&call, &keeper).await?;
+                Ok(Followed { target })
+            }
+        })
+}
+
+async fn followed(call: &Call<Pick>, keeper: &Keeper) -> Result<Option<String>> {
+    let row = match held(call, &call.params().id).await {
+        Ok(row) => row,
+        Err(error) if error.key() == NOT_FOUND => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let name = row.container.as_deref().unwrap_or_default();
+    let Some(found) = subject_named(call, &row.server_id, name).await? else {
+        return Ok(None);
+    };
+    let websites = call.require::<dyn Websites>()?;
+    let asker = Asker::of(call)?;
+    let caller = call.require::<dyn Caller>()?;
+    let is_local = is_local(call, &found).await?;
+    let to = moved(
+        websites.as_ref(),
+        &asker,
+        caller.as_ref(),
+        is_local,
+        &row,
+        &found,
+    );
+    let Some(to) = to.await? else {
+        return Ok(None);
+    };
+    let tx = call.tx()?;
+    let port = port::on_server(&to.target)?;
+    if keeper
+        .occupied(tx, &row.server_id, name, port)
+        .await?
+        .is_some()
+    {
+        return Ok(None);
+    }
+    let site = row.site_id.clone();
+    match lead(call, websites.as_ref(), &asker, row, found, to).await {
+        Ok(row) => Ok(Some(row.target)),
+        Err(error) if error.key() == NOT_FOUND => {
+            let now = call.require::<dyn Clock>()?.now();
+            Rows.gone(tx, &[site], now).await?;
+            call.emit(DELETED, &json!({}))?;
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn behind(keeper: Arc<Keeper>) -> FunctionDef {
+    function::<Nothing, Behind>(BEHIND)
+        .kind(Kind::Get)
+        .access(Level::Admin, READ)
+        .unowned()
+        .internal()
+        .handler(move |call: Call<Nothing>| {
+            let keeper = Arc::clone(&keeper);
+            async move {
+                let ids = left_behind(&call, &keeper).await?;
+                Ok(Behind { ids })
+            }
+        })
+}
+
+async fn left_behind(call: &Call<Nothing>, keeper: &Keeper) -> Result<Vec<String>> {
+    let websites = call.require::<dyn Websites>()?;
+    let asker = Asker::of(call)?;
+    if !websites.may(&asker, Deed::Retarget) {
+        return Ok(Vec::new());
+    }
+    let Some(server) = call.require::<dyn Servers>()?.local(call.db()).await? else {
+        return Ok(Vec::new());
+    };
+    let rows = live()
+        .filter(publication::Column::ServerId.eq(server.id.as_str()))
+        .order_by_asc(publication::Column::Id)
+        .all(call.db())
+        .await?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let names: Vec<&str> = rows
+        .iter()
+        .filter_map(|row| row.container.as_deref())
+        .collect();
+    let found: HashMap<String, Subject> = subjects_named(call, &server.id, &names)
+        .await?
+        .into_iter()
+        .map(|found| (found.name.clone(), found))
+        .collect();
+    let caller = call.require::<dyn Caller>()?;
+    let mut ids = Vec::new();
+    for row in &rows {
+        let Some(found) = row.container.as_ref().and_then(|name| found.get(name)) else {
+            continue;
+        };
+        let to = moved(
+            websites.as_ref(),
+            &asker,
+            caller.as_ref(),
+            server.local,
+            row,
+            found,
+        );
+        let Some(to) = to.await? else {
+            continue;
+        };
+        match is_open(call.db(), keeper, found, &to).await {
+            Ok(false) => {}
+            Ok(true) | Err(_) => ids.push(row.id.clone()),
+        }
+    }
+    Ok(ids)
+}
+
+async fn is_open(db: &Db, keeper: &Keeper, found: &Subject, to: &Opening) -> Result<bool> {
+    let port = port::on_server(&to.target)?;
+    keeper
+        .confirm_on(db, &found.server, &found.name, port)
+        .await?;
+    let occupied = keeper.occupied(db, &found.server, &found.name, port);
+    Ok(occupied.await?.is_none())
+}
+
+fn live() -> Select<publication::Entity> {
+    publication::Entity::find()
+        .filter(publication::Column::Container.is_not_null())
+        .filter(publication::Column::State.ne(LEAVING))
+}
+
+async fn moved(
+    websites: &dyn Websites,
+    asking: &dyn Asking,
+    caller: &dyn Caller,
+    is_local: bool,
+    row: &publication::Model,
+    found: &Subject,
+) -> Result<Option<Opening>> {
+    if row.is_leaving()
+        || found.is_leaving
+        || found.is_busy
+        || !found.is_running
+        || !websites.may(asking, Deed::Retarget)
+    {
+        return Ok(None);
+    }
+    let port = port::number(row.port);
+    if port::leads(found, port, &row.target) {
+        return Ok(None);
+    }
+    let Some(target) = port::tcp(found).remove(&port).flatten() else {
+        return Ok(None);
+    };
+    let fit = port::fit(websites, caller, is_local, found).await?;
+    Ok(fit.contains(&port).then_some(Opening { port, target }))
+}
+
+pub(crate) async fn after_poll(call: Call<Value>) -> Result<()> {
+    if call.params()[CONTAINER] == json!(true) {
+        catch_up_after_commit(&call).await?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn after_operation(call: Call<Value>) -> Result<()> {
+    catch_up_after_commit(&call).await
+}
+
+async fn catch_up_after_commit(call: &Call<Value>) -> Result<()> {
+    if live().one(call.db()).await?.is_none() {
+        return Ok(());
+    }
+    let caller = call.require::<dyn Caller>()?;
+    call.after_commit(move |ctx| async move { catch_up(caller.as_ref(), ctx.request_id()).await });
+    Ok(())
+}
+
+pub(crate) fn job(keeper: Arc<Keeper>) -> CronJob {
+    CronJob::new(JOB, EVERY_FIVE_MINUTES, move |run: JobRun| {
+        let keeper = Arc::clone(&keeper);
+        async move {
+            let swept = keeper.sweep_ports().await;
+            let caller = run.caller();
+            let caught = catch_up(caller.as_ref(), &run.request_id()).await;
+            match (swept, caught) {
+                (Err(error), Err(other)) => Err(error.param("other", other.to_string())),
+                (swept, caught) => swept.and(caught),
+            }
+        }
+    })
+}
+
+async fn catch_up(caller: &dyn Caller, request_id: &str) -> Result<()> {
+    let options = || CallerOptions {
+        request_id: Some(request_id.to_owned()),
+        task: None,
+    };
+    let answer = caller.call(owner(), BEHIND, json!({}), options()).await?;
+    let Behind { ids } = serde_json::from_value(answer)?;
+    let mut first = None;
+    let mut failed = Vec::new();
+    for id in ids {
+        let params = json!({ "id": id });
+        if let Err(error) = caller.call(owner(), FOLLOW, params, options()).await {
+            first.get_or_insert(error);
+            failed.push(id);
+        }
+    }
+    match first {
+        Some(error) => Err(error.param("publications", failed)),
+        None => Ok(()),
+    }
+}

@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::MutexGuard;
 use std::thread;
 use std::time::Duration;
 
@@ -13,6 +14,7 @@ use serde_json::{Value, json};
 
 use super::homedir::{Fresh, Root, entry_owners};
 use super::reap::{self, Stopped};
+use super::turns::{Object, Turn, Turns};
 use super::{Call, Dest, OP_USER_DELETE};
 use crate::accounts::{Accounts, User};
 use crate::journal::{self, Stop};
@@ -313,16 +315,79 @@ pub(super) struct Who<'a> {
     pub(super) request_id: &'a str,
 }
 
-pub(super) fn delete(call: &Call<'_>, who: Who<'_>, args: Delete) -> Result<Value, Failure> {
+struct Leaving<'t> {
+    user: User,
+    _agent: MutexGuard<'t, ()>,
+    _turn: Turn<'t>,
+}
+
+impl<'t> Leaving<'t> {
+    fn of(call: &Call<'_>, turns: &'t Turns, name: &str) -> Result<Option<Self>, Failure> {
+        let mut expected = standing(call, name)?.map(|(_, home)| home);
+        loop {
+            let turn = expected
+                .clone()
+                .map(|home| turns.take([Object::Directory(home)]));
+            let agent = turns.agent();
+            let Some((user, home)) = standing(call, name)? else {
+                return Ok(None);
+            };
+            if let Some(turn) = turn
+                && expected.as_ref() == Some(&home)
+            {
+                return Ok(Some(Self {
+                    user,
+                    _agent: agent,
+                    _turn: turn,
+                }));
+            }
+            expected = Some(home);
+        }
+    }
+}
+
+fn standing(call: &Call<'_>, name: &str) -> Result<Option<(User, PathBuf)>, Failure> {
+    let Some(user) = call.accounts().user(name)? else {
+        return Ok(None);
+    };
+    call.ours(call.uid_range()?, &user, name)?;
+    let home = canonical_home(Path::new(&user.home))?;
+    Ok(Some((user, home)))
+}
+
+fn canonical_home(home: &Path) -> Result<PathBuf, Failure> {
+    let (Some(parent), Some(name)) = (home.parent(), home.file_name()) else {
+        return Ok(home.to_owned());
+    };
+    match parent.canonicalize() {
+        Ok(parent) => Ok(parent.join(name)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(home.to_owned())
+        }
+        Err(error) => Err(Failure::io(parent.display(), &error)),
+    }
+}
+
+pub(super) fn delete(
+    call: &Call<'_>,
+    turns: &Turns,
+    who: Who<'_>,
+    args: Delete,
+) -> Result<Value, Failure> {
     call.account_name(&args.name)?;
     let range = call.uid_range()?;
     let accounts = call.accounts();
-    let Some(user) = accounts.user(&args.name)? else {
+    let Some(leaving) = Leaving::of(call, turns, &args.name)? else {
         return Ok(json!({ "removed": false }));
     };
-    call.ours(range, &user, &args.name)?;
+    let user = &leaving.user;
     let remove_home = if call.bare() {
-        args.remove_home && removable_home(call, &user)?
+        args.remove_home && removable_home(call, user)?
     } else {
         args.remove_home
     };
@@ -351,7 +416,7 @@ pub(super) fn delete(call: &Call<'_>, who: Who<'_>, args: Delete) -> Result<Valu
         || reap::stop_user(range, user.uid, &args.name, &mut stopped),
         || process::succeed(&tools.userdel, &argv, timeout).map(drop),
     );
-    report(call, &who, &user, stopped, rounds);
+    report(call, &who, user, stopped, rounds);
     outcome?;
     if let Some(group) = accounts.group(&args.name)?
         && range.contains(group.gid)

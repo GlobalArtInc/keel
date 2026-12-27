@@ -67,17 +67,22 @@ impl<S: ComponentServices> ComponentServices for WebServer<S> {
         self.0.label(name)
     }
 
-    fn covers(&self, name: &str) -> bool {
-        self.0.covers(name)
+    fn declared(&self, name: &str) -> Option<String> {
+        self.0.declared(name)
     }
 
     async fn look(&self, call: Call<()>) -> Result<Vec<ServiceNow>> {
         self.0.look(call).await
     }
 
-    async fn bring(&self, call: Call<()>, target: ServiceTarget) -> Result<Vec<ServiceOutcome>> {
+    async fn bring(
+        &self,
+        call: Call<()>,
+        target: ServiceTarget,
+        only: &[String],
+    ) -> Result<Vec<ServiceOutcome>> {
         let certificates = call.require::<dyn SiteCertificates>().ok();
-        let outcomes = self.0.bring(call, target).await?;
+        let outcomes = self.0.bring(call, target, only).await?;
         let serving = target == ServiceTarget::Running
             && outcomes
                 .iter()

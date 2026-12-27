@@ -611,6 +611,26 @@ jobs:
           docker run --rm --network none --volume "$GITHUB_WORKSPACE:/src:ro" --workdir /src
           mirror.gcr.io/library/python:3.13-slim hack/check-import-reader.sh
 
+  age:
+    name: copies against the age utility
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: Install the age utility
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends age
+
+      - name: Our copies in the utility and its copies in ours
+        run: cargo test -p keel-age --test live -- --ignored --nocapture
+
   containers-engine:
     name: containers engine
     runs-on: ubuntu-24.04
@@ -917,7 +937,7 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [lint, test, build, binary, browser, bundles, system, import-reader, kube-client, containers-engine, containers-agent, frontend-tests, frontend, rehearsal]
+    needs: [lint, test, build, binary, browser, bundles, system, import-reader, age, kube-client, containers-engine, containers-agent, frontend-tests, frontend, rehearsal]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
 
