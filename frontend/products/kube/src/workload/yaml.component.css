@@ -94,6 +94,20 @@ dd {
   background-color: var(--phx-success);
   border-radius: var(--phx-radius-full);
 }
+.risks {
+  display: grid;
+  gap: 7px;
+  align-self: stretch;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.risks li {
+  padding-left: 11px;
+  border-left: 2px solid var(--phx-warning);
+  overflow-wrap: anywhere;
+}
 .buttons {
   display: flex;
   flex-wrap: wrap;

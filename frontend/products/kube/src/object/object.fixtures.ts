@@ -558,6 +558,7 @@ export const CHECKED_OBJECT: WorkloadYamlChecked = {
   after: 'data:\n  level: debug\n',
   changes: [{ path: 'data.level', before: 'info', after: 'debug', others: [] }],
   changesTotal: 1,
+  risks: [],
   pods: null,
   checkedAt: '2026-12-25T18:00:00Z',
 };
