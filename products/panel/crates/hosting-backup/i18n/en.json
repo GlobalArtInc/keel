@@ -104,7 +104,7 @@
         "untagged": "Backup {id} is only in the storage, and nothing proves that this server made it, so it cannot be restored here. It can still be downloaded"
       },
       "help": {
-        "keepLocal": "Zero: removed from the server as soon as it is sent.",
+        "keepLocal": "Zero: removed from the server within an hour after it is sent.",
         "keepRemote": "Extra ones are removed only after a new copy succeeded.",
         "storage": "Empty: the copies stay on the server only."
       },
