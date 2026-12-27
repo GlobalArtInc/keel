@@ -8126,7 +8126,8 @@ candidate string, and the release binary carrying `dns` and `panel` at `1.0.0`.
 - A push to a task branch, `containers-*`, `kube-*`, `feat/*`, `fix/*` or `ci/*`, runs the
   workflow `Task check` over what the branch changed; CI does not run on a pull request into the
   accumulating branches `containers` and `kube`, whose whole set runs once, on the pull request of
-  such a branch into `dev`.
+  such a branch into `dev`. While a branch has an open pull request into `dev`, the Rust,
+  frontend, storage and containers agent jobs of `Task check` are left to CI.
 - A gap in `ru` is a red build: `keel-dev i18n missing` runs in the job `binary` after
   `hack/descriptors.sh`, and the dictionaries are the per-language source between pulls.
 - English everywhere in the repository: code, documentation, tests, CI, commit messages.

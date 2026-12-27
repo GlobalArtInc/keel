@@ -72,6 +72,7 @@ PATH_RULES = (
     (r"deny\.toml", (), ("lint",)),
     (r"\.github/workflows/(?:release|refresh-channel)\.yml", (), ("rest", "binary")),
     (r"\.github/workflows/(?!ci\.yml$)[^/]+", (), ()),
+    (r"hack/(?:[^/]+-stand/.*|size-cap|check-size\.sh|check-size-test\.sh)", (), ()),
 )
 
 CRATE_FILE_RULES = (
@@ -338,6 +339,10 @@ def self_test():
         "the CI workflow": (on(".github/workflows/ci.yml"), everything),
         "the CI actions": (on(".github/actions/rust-setup/action.yml"), everything),
         "a script of hack": (on("hack/e2e.sh"), everything),
+        "a stand": (on("hack/containers-stand/checks/40-ports.sh"), set()),
+        "the size cap": (on("hack/size-cap"), set()),
+        "the size check": (on("hack/check-size.sh"), set()),
+        "the test of the size check": (on("hack/check-size-test.sh"), set()),
         "the toolchain": (on("rust-toolchain.toml"), everything),
         "the cargo settings": (on(".cargo/config.toml"), everything),
         "another workflow": (on(".github/workflows/task.yml"), set()),
