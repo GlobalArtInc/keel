@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
+use keel_types::net;
 use reqwest::dns::{self, Addrs, Resolve, Resolving};
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use reqwest::redirect::Policy;
@@ -61,7 +62,7 @@ impl Client {
             tls::of_the_system()?,
             limit,
             Arc::new(|name, port| Box::pin(address::look_up(name, port))),
-            address::is_closed,
+            net::is_closed,
         ))
     }
 
@@ -266,7 +267,7 @@ impl Client {
     }
 
     pub(crate) async fn places(&self, name: &str, port: u16) -> Result<Vec<IpAddr>, Fault> {
-        if address::is_local_name(name) {
+        if net::is_local_name(name) {
             return Err(Fault::Forbidden);
         }
         let places = match name.parse::<IpAddr>() {

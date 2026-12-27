@@ -11,6 +11,7 @@ pub mod instance;
 pub mod level;
 pub mod list;
 pub mod log;
+pub mod net;
 pub mod options;
 pub mod pipe;
 pub mod principal;

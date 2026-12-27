@@ -119,6 +119,15 @@ for forbidden in keel-kernel keel-sdk keel-system keel-testkit keel keel-host ke
 done
 echo "keel-client graph checked"
 
+for library in keel-registry; do
+  direct=$(cargo tree -p "$library" --all-features --target all -e normal,build,dev --prefix none | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | sort -u | tr '\n' ' ')
+  if [ "$direct" != "keel-types " ]; then
+    echo "$library is a client of a foreign service and depends on workspace crates other than keel-types: $direct" >&2
+    fail=1
+  fi
+  echo "$library graph checked"
+done
+
 conformance=$(cargo tree -p keel-conformance -e normal,build,dev --prefix none --depth 1 | awk 'NR > 1 {print $1}' | grep '^keel' | sort -u | tr '\n' ' ')
 if [ "$conformance" != "keel-client keel-types " ]; then
   echo "keel-conformance depends on workspace crates other than keel-client and keel-types: $conformance" >&2
@@ -278,7 +287,7 @@ print(" ".join(siblings))
 }
 shared_modules="keel-import"
 shared_bundles="keel-bin keel-dns keel-panel"
-keel_free="keel-containers-agent keel-containers-compose keel-containers-engine keel-containers-rules keel-kube-charts keel-kube-client keel-registry"
+keel_free="keel-containers-agent keel-containers-compose keel-containers-engine keel-containers-rules keel-kube-charts keel-kube-client"
 for product in $products; do
   if grep -qx "$product" <<<"${shared_modules// /$'\n'}"; then
     direct=$(cargo tree -p "$product" --all-features -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | sort -u | tr '\n' ' ')
