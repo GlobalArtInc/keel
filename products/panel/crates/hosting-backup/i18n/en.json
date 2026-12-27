@@ -175,7 +175,9 @@
           "keepRemote": "Copies kept in the storage",
           "note": {
             "beyond": "These commands give more than reading: with them the panel can do more than read the databases. Run them on the database server only if you accept that; without them those databases will have no copies.",
-            "readable": "The login of the panel, {login}, cannot read all databases of this server, so those databases will have no copies. Run this command once on the database server as its administrator: it gives reading only, the panel will not be able to change data. Databases the panel created itself do not need it.",
+            "by_hand": "Large objects in these databases belong to a privileged role, so the panel gives no command for them: {databases}. If a copy fails on a large object, give the login {login} the right to read those objects by hand on the database server, or copy these databases another way.",
+            "readable": "The login of the panel, {login}, cannot read all databases of this server, so those databases will have no copies. Run these commands once on the database server as its administrator: they give reading only, the panel will not be able to change data. Databases the panel created itself do not need them.",
+            "refused": "The list of databases cannot be shown, and the saved choice stays as it is. {reason}",
             "silent": "The server did not answer, so the list of databases cannot be shown. The saved choice stays as it is."
           },
           "page": {
@@ -272,6 +274,8 @@
         "storages": "Storages"
       },
       "overview": {
+        "database_gone": "{database} (server removed)",
+        "database_removed": "{database} ({server}, removed)",
         "every_state": "all",
         "never": "none yet",
         "no_sites": {

@@ -75,6 +75,12 @@ pub(super) struct Lacking {
     by_hand: bool,
 }
 
+impl Lacking {
+    pub(super) fn is_large_objects_by_hand(&self) -> bool {
+        self.by_hand && self.what == What::LargeObjects
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
 #[schemars(

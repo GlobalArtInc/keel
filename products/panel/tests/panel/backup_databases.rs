@@ -578,6 +578,7 @@ async fn the_form_of_a_rule_marks_what_cannot_be_read_and_keeps_the_choice_while
         execute(&harness, &format!("CREATE DATABASE \"{name}\"")).await;
     }
     execute_inside(&closed, "CREATE TABLE ledger (id int)").await;
+    execute_inside(&closed, "SELECT lo_create(0)").await;
     let chosen = |server: &str| json!({ "server": server, "enabled": true, "every": "day", "at": "03:00", "which": "chosen", "databases": [{ "database": closed, "copy": true }, { "database": absent, "copy": true }, { "database": open, "copy": false }], "keepLocal": 3 });
     let saved = json!([{ "database": absent, "copy": true }, { "database": closed, "copy": true }]);
     let offered = async |server: &str| {
@@ -621,6 +622,15 @@ async fn the_form_of_a_rule_marks_what_cannot_be_read_and_keeps_the_choice_while
         }),
         "{advised:?}"
     );
+    assert!(
+        advised.iter().any(|note| {
+            let text = note["text"].to_string();
+            note.get("command").is_none()
+                && text.contains("Large objects")
+                && text.contains(&closed)
+        }),
+        "{advised:?}"
+    );
 
     data(&harness.call(Who::Admin, RULE_EDIT, chosen(&silent)).await);
     let of = json!({ "server": silent });
@@ -629,7 +639,7 @@ async fn the_form_of_a_rule_marks_what_cannot_be_read_and_keeps_the_choice_while
     assert_eq!(form["databases"], saved);
     assert_eq!(
         form["notes"],
-        json!([{ "tone": "warning", "title": "", "text": "The server did not answer, so the list of databases cannot be shown. The saved choice stays as it is." }])
+        json!([{ "tone": "warning", "title": "", "text": "The list of databases cannot be shown, and the saved choice stays as it is. The sealed value does not open under the data key" }])
     );
     let held: Vec<Value> = offered(&silent)
         .await
@@ -688,6 +698,9 @@ async fn databases_stand_in_the_rules_and_in_the_copies_of_the_administrator_alo
 
     kept(&harness, &silent, "shop", 0, "active").await;
     kept(&harness, "gone", "shop", 1, "active").await;
+    kept(&harness, "lost", "wiki", 2, "active").await;
+    let nameless = "UPDATE hosting_backup_database SET server_name = '' WHERE server_id = 'lost'";
+    execute(&harness, nameless).await;
     let listed = harness.call(Who::Admin, OVERVIEW, json!({})).await;
     let listed = data(&listed);
     let mut rows: Vec<Value> = listed["data"]
@@ -716,15 +729,18 @@ async fn databases_stand_in_the_rules_and_in_the_copies_of_the_administrator_alo
                 1,
                 true
             ]),
-            json!(["gone/shop", "shop (Remote)", "database", 1, null]),
+            json!(["gone/shop", "shop (Remote, removed)", "database", 1, null]),
+            json!(["lost/wiki", "wiki (server removed)", "database", 1, null]),
         ]
     );
     let footer = listed["footer"].as_str().expect("a footer");
-    assert!(footer.starts_with("Sites: 0, databases: 3."), "{footer}");
+    assert!(footer.starts_with("Sites: 0, databases: 4."), "{footer}");
+    assert_eq!(listed["notice"], Value::Null);
     for who in [Who::Reseller, Who::A1] {
         let page = harness.call(who, OVERVIEW, json!({})).await;
         assert_eq!(data(&page)["data"], json!([]), "{who:?}");
         assert_eq!(data(&page).get("footer"), None, "{who:?}");
+        assert!(data(&page)["notice"].is_object(), "{who:?}");
     }
 
     let of = json!({ "scope": { "server": silent, "database": "shop" } });

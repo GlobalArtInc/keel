@@ -14,6 +14,8 @@ use crate::{READ, rule};
 const FORM: &str = "hosting.backup.database.rule.form";
 pub(super) const OPTIONS: &str = "hosting.backup.database.rule.options";
 const SILENT: &str = "hosting.backup.database.rule.note.silent";
+const REFUSED: &str = "hosting.backup.database.rule.note.refused";
+const BY_HAND: &str = "hosting.backup.database.rule.note.by_hand";
 const READ_ONLY: &str = "hosting.backup.database.rule.note.readable";
 const BEYOND: &str = "hosting.backup.database.rule.note.beyond";
 const HINT_GIB: &str = "hosting.backup.database.rule.hint.gib";
@@ -96,20 +98,34 @@ pub(crate) fn rule_options() -> FunctionDef {
 fn notes(voice: &Voice, login: &str, seen: &Seen) -> Vec<Notice> {
     let warning = |text: String| Notice::new("").tone(NoticeTone::Warning).text(text);
     match seen {
-        Seen::Silent => vec![warning(voice.say(SILENT, Value::Null))],
-        Seen::Answered { commands, .. } => [(false, READ_ONLY), (true, BEYOND)]
-            .into_iter()
-            .filter_map(|(beyond, key)| {
-                let sql: Vec<&str> = commands
-                    .iter()
-                    .filter(|command| command.beyond_reading == beyond)
-                    .map(|command| command.sql.as_str())
-                    .collect();
-                (!sql.is_empty()).then(|| {
-                    warning(voice.say(key, json!({ "login": login }))).command(sql.join("\n"))
-                })
-            })
-            .collect(),
+        Seen::Silent(None) => vec![warning(voice.say(SILENT, Value::Null))],
+        Seen::Silent(Some((key, params))) => {
+            let reason = voice.say(key, params.clone());
+            vec![warning(voice.say(REFUSED, json!({ "reason": reason })))]
+        }
+        Seen::Answered {
+            commands, by_hand, ..
+        } => {
+            let advised =
+                [(false, READ_ONLY), (true, BEYOND)]
+                    .into_iter()
+                    .filter_map(|(beyond, key)| {
+                        let sql: Vec<&str> = commands
+                            .iter()
+                            .filter(|command| command.beyond_reading == beyond)
+                            .map(|command| command.sql.as_str())
+                            .collect();
+                        (!sql.is_empty()).then(|| {
+                            warning(voice.say(key, json!({ "login": login })))
+                                .command(sql.join("\n"))
+                        })
+                    });
+            let left = (!by_hand.is_empty()).then(|| {
+                let params = json!({ "databases": by_hand.join(", "), "login": login });
+                warning(voice.say(BY_HAND, params))
+            });
+            advised.chain(left).collect()
+        }
     }
 }
 

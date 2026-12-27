@@ -23,6 +23,8 @@ use crate::{
 };
 
 pub(crate) const OVERVIEW: &str = "hosting.backup.overview";
+const OF_A_REMOVED_SERVER: &str = "hosting.backup.overview.database_removed";
+const OF_A_FORGOTTEN_SERVER: &str = "hosting.backup.overview.database_gone";
 const TOTAL: &str = "hosting.backup.overview.total";
 const TOTAL_FIRST: &str = "hosting.backup.overview.total_first";
 const TOTAL_OFF: &str = "hosting.backup.overview.total_off";
@@ -417,10 +419,18 @@ impl Overview {
                     newest_first,
                 } = of_database;
                 let current = servers.get(server);
-                let label = if named.get(database.as_str()) > Some(&1) {
-                    format!("{database} ({})", current.unwrap_or(server_name))
-                } else {
-                    database.clone()
+                let label = match current {
+                    Some(name) if named.get(database.as_str()) > Some(&1) => {
+                        format!("{database} ({name})")
+                    }
+                    Some(_) => database.clone(),
+                    None if server_name.is_empty() => {
+                        voice.say(OF_A_FORGOTTEN_SERVER, json!({ "database": database }))
+                    }
+                    None => voice.say(
+                        OF_A_REMOVED_SERVER,
+                        json!({ "database": database, "server": server_name }),
+                    ),
                 };
                 let cover = Cover::of_database(current.and(rules.get(server)), database);
                 let judged = judged(newest_first, &kept, cover);
@@ -455,7 +465,6 @@ impl ListSource for Overview {
             .into_iter()
             .map(|own| (own.site_id.clone(), own))
             .collect();
-        let has_no_sites = sites.is_empty();
         let attempts = Self::attempts(call).await?;
         let doubtful: Vec<String> = attempts
             .values()
@@ -475,6 +484,7 @@ impl ListSource for Overview {
         if voice.is_of_an_administrator() {
             rows.extend(Self::databases(call, &voice).await?);
         }
+        let has_nothing = rows.is_empty();
         let footer = told(&voice, &rows);
         let is_asleep = voice.is_of_an_administrator()
             && rule.is_none_or(|rule| !rule.enabled)
@@ -501,7 +511,7 @@ impl ListSource for Overview {
         let before = size.saturating_mul(query.page.saturating_sub(1) as usize);
         let mut page = Page::new(rows.into_iter().skip(before).take(size).collect(), total);
         page.footer = footer;
-        Ok(if has_no_sites {
+        Ok(if has_nothing {
             page.notice(invitation(&voice))
         } else if is_asleep {
             page.notice(warning(&voice))

@@ -1386,8 +1386,9 @@ its server lists by name. Its `kind` is `database`, its icon `database`, and it 
 with the rule of its server in place of the rule of all sites; a copy being made is `running`. The server
 is not asked, so a database the rule takes with all the others has a row from its first attempt on.
 `domain` holds its name, with the name of the server in brackets when another database of the list has the
-same name. Such a row carries `server` and `database`, and `copyable` while the panel still has the
-server. With databases in the list the footer counts sites and databases apart. Nobody else gets these
+same name. A database of a server the panel no longer has is always named with that server and the word
+"removed", or with "server removed" when the name is not known. Such a row carries `server` and `database`,
+and `copyable` while the panel still has the server. With databases in the list the footer counts sites and databases apart. Nobody else gets these
 rows, and the answer and the queries of everybody else do not change.
 
 A copy that waits because its storage is down or full has no error of its own, so an administrator reads
@@ -1427,9 +1428,9 @@ A row of it names the site, a link to `hosting.backup.site.list` with `scope.sit
 `reason`, `lastAt`, `places`, `copies` and `size`; the icon comes from `icon` of the row. The filter of
 the state is pinned and offers `attention` and `off`. The toolbar makes a backup and opens the list by
 date, and the menu of a row opens the list of the site and the form of a backup filled with it. A
-caller who sees no site at all gets a notice instead of the table, which opens `hosting.site.create`
-when the caller may. Both lists show `stage` as their only column of the state, with `places` and
-`reason`, and take no filter by it; the sites in trouble are found with the filter of the overview. The
+caller whose list would be empty, with no site and no database, gets a notice instead of the table, which
+opens `hosting.site.create` when the caller may. Both lists show `stage` as their only column of the
+state, with `places` and `reason`, and take no filter by it; the sites in trouble are found with the filter of the overview. The
 list by date names the site in every row; the list of a site has no column for it and begins with
 `createdAt`. They have the same actions. A row that is not `available` offers neither a download nor a
 restore, and "Send to the storage" stands for a row that is `sendable`, for an administrator alone.
@@ -1578,9 +1579,10 @@ The form of the rule has the sections of the rule of all sites, after one that s
 `.rule.form` and `.rule.options` share one look at a server: it is kept for 10 seconds, a second caller
 waits for the first instead of asking again, and it ends after 8 seconds. When the login of the panel
 cannot read every database, `notes` holds the commands of `.check` that give reading only in one warning
-and those that give more than reading in another, which says so. When the server does not answer in time,
-a warning says that the list cannot be shown; the options are then the saved names, and saving keeps
-them.
+and those that give more than reading in another, which says so. A further warning names the databases
+with large objects for which there is no command. When the server does not answer in time, a warning says
+that the list cannot be shown; when it cannot be asked for another reason, the warning gives that reason,
+in the words `.check` has for a database. The options are then the saved names, and saving keeps them.
 
 The hourly job runs `hosting.backup.database.due` after the rules of sites. It moves `next_at` of all rules
 that came due in a transaction of its own, before it asks any server, so a panel that stops in between

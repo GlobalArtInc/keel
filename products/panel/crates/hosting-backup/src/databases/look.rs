@@ -8,7 +8,7 @@ use keel::sdk::tokio::time::{Instant, timeout_at};
 use keel_dbclient::api::DbClient;
 use keel_hosting_db::api::RemotePostgres;
 
-use super::check::{Command, State, in_time, lacks, state_of};
+use super::check::{Command, Lacking, State, in_time, lacks, state_of};
 
 const LIMIT: Duration = Duration::from_secs(8);
 const KEPT: Duration = Duration::from_secs(10);
@@ -24,8 +24,9 @@ pub(super) enum Seen {
     Answered {
         databases: Vec<Found>,
         commands: Vec<Command>,
+        by_hand: Vec<String>,
     },
-    Silent,
+    Silent(Option<(String, Value)>),
 }
 
 type Slot = Arc<Turn<Option<(Instant, Arc<Seen>)>>>;
@@ -82,7 +83,8 @@ async fn asked(
                 error = %error,
                 "a server did not say which databases it has, so the form of its rule shows none"
             );
-            return Seen::Silent;
+            let params = Value::Object(error.params().clone());
+            return Seen::Silent(Some((error.key().to_owned(), params)));
         }
         Err(_) => {
             tracing::warn!(
@@ -90,7 +92,7 @@ async fn asked(
                 seconds = LIMIT.as_secs(),
                 "a server did not say in time which databases it has, so the form of its rule shows none"
             );
-            return Seen::Silent;
+            return Seen::Silent(None);
         }
     };
     found.sort_by(|one, other| one.name.cmp(&other.name));
@@ -102,6 +104,7 @@ async fn asked(
     })
     .await;
     let mut commands = Vec::new();
+    let mut by_hand = Vec::new();
     let databases = found
         .into_iter()
         .zip(looked)
@@ -109,7 +112,12 @@ async fn asked(
             let state = state_of(looked.as_ref());
             let mut size_bytes = database.size_bytes;
             if let Some(Ok(readable)) = &looked {
-                lacks(readable, &mut commands);
+                if lacks(readable, &mut commands)
+                    .iter()
+                    .any(Lacking::is_large_objects_by_hand)
+                {
+                    by_hand.push(database.name.clone());
+                }
                 size_bytes = readable.size_bytes.or(size_bytes);
             }
             Found {
@@ -123,6 +131,7 @@ async fn asked(
     Seen::Answered {
         databases,
         commands,
+        by_hand,
     }
 }
 
@@ -136,13 +145,13 @@ mod tests {
     use super::*;
 
     #[tokio::test(crate = "keel::sdk::tokio")]
-    async fn a_look_at_a_server_is_waited_for_and_kept_and_is_of_that_server_only() {
+    async fn a_look_at_a_server_is_shared_kept_for_a_while_and_is_of_that_server_only() {
         let looks = Looks::default();
         let taken = &AtomicUsize::new(0);
         let look = || async move {
             tokio::task::yield_now().await;
             taken.fetch_add(1, Ordering::SeqCst);
-            Seen::Silent
+            Seen::Silent(None)
         };
         let (first, second) = join(looks.at("one", look()), looks.at("one", look())).await;
         assert!(Arc::ptr_eq(&first, &second));
@@ -150,5 +159,10 @@ mod tests {
         assert_eq!(taken.load(Ordering::SeqCst), 1);
         looks.at("other", look()).await;
         assert_eq!(taken.load(Ordering::SeqCst), 2);
+        if let Some((at, _)) = looks.slot("one").lock().await.as_mut() {
+            *at = at.checked_sub(KEPT).expect("an earlier instant");
+        }
+        assert!(!Arc::ptr_eq(&first, &looks.at("one", look()).await));
+        assert_eq!(taken.load(Ordering::SeqCst), 3);
     }
 }
