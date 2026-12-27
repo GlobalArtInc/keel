@@ -703,7 +703,8 @@ arrived in the storage. While the storage does not answer, at most two extra bac
 here. When a third one comes, the oldest of them is deleted and the panel shows a problem. With
 `keepRemote=0` nothing more is sent, and the copies in the storage stay. Backups made before the rule
 named the storage are not sent there. Turning the rule off deletes nothing; old backups go only after a
-new one was made.
+new one was made. A smaller `keepRemote` counts from the first new backup that has arrived in the
+storage, a larger one at once.
 
 A backup that is only in the storage cannot be restored or downloaded from the panel yet. This comes in a
 later release. Until then keep at least one copy on this server, or fetch the file from the bucket and

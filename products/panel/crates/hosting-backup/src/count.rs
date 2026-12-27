@@ -34,6 +34,7 @@ struct Held<'a> {
     id: &'a str,
     is_local: bool,
     away: Away,
+    keep: Option<usize>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -103,6 +104,7 @@ impl Seen {
                 id: &row.id,
                 is_local: row.local && !removed.contains(&row.id),
                 away: self.places.of_backup(row),
+                keep: row.keep_remote.and_then(|keep| usize::try_from(keep).ok()),
             })
             .collect()
     }
@@ -157,8 +159,11 @@ fn weigh<'a>(newest_first: &[Held<'a>], plan: &Plan, moment: Moment) -> Verdict<
         verdict.archives.extend(&verdict.unsent);
     }
     if let Some(remote) = &plan.remote {
-        let stored = newest_first.iter().filter(|row| row.is_there());
-        verdict.copies = stored.skip(remote.keep).map(|row| row.id).collect();
+        let mut stored = newest_first.iter().filter(|row| row.is_there()).peekable();
+        if let Some(agreed) = stored.peek().and_then(|newest| newest.keep) {
+            let keep = remote.keep.max(agreed);
+            verdict.copies = stored.skip(keep).map(|row| row.id).collect();
+        }
     }
     let newest = newest_first
         .iter()
@@ -338,7 +343,8 @@ mod tests {
     fn backups(rows: &str) -> Vec<Held<'_>> {
         rows.split_whitespace()
             .map(|row| {
-                let (id, away) = row.split_once(':').expect("an id and a place");
+                let (id, place) = row.split_once(':').expect("an id and a place");
+                let (away, keep) = place.split_once('/').unwrap_or((place, ""));
                 Held {
                     id,
                     is_local: !away.starts_with('-'),
@@ -350,6 +356,7 @@ mod tests {
                         "stored" => Away::Stored,
                         other => panic!("{other} is no place"),
                     },
+                    keep: keep.parse().ok(),
                 }
             })
             .collect()
@@ -364,7 +371,7 @@ mod tests {
         let table = [
             ("a:here b:here c:here", plan(2, None), ["c", "", ""]),
             (
-                "a:stored b:stored c:stored",
+                "a:stored/2 b:stored c:stored",
                 plan(1, Some(2)),
                 ["b c", "", "c"],
             ),
@@ -394,7 +401,7 @@ mod tests {
             ("a:here b:queued", plan(0, Some(7)), ["", "", ""]),
             ("a:here b:here", plan(0, Some(7)), ["b", "", ""]),
             ("a:here b:-stored c:-stored", plan(1, None), ["", "", ""]),
-            ("a:-stored b:-stored", plan(1, Some(1)), ["", "", "b"]),
+            ("a:-stored/1 b:-stored", plan(1, Some(1)), ["", "", "b"]),
         ];
         for (rows, plan, expected) in table {
             let verdict = weigh(&backups(rows), &plan, Moment::NewBackup);
@@ -405,7 +412,7 @@ mod tests {
 
     #[test]
     fn the_hourly_pass_finishes_what_was_sent_and_removes_nothing_else() {
-        let rows = "a:queued b:stored c:here d:queued e:failed f:sending g:stored h:-stored";
+        let rows = "a:queued b:stored/2 c:here d:queued e:failed f:sending g:stored h:-stored";
         let table = [
             (plan(1, Some(2)), ["b g", "", "h"]),
             (plan(3, Some(3)), ["g", "", ""]),
@@ -419,14 +426,35 @@ mod tests {
     }
 
     #[test]
+    fn a_smaller_number_counts_in_the_storage_from_the_first_new_copy_that_arrived() {
+        let table = [
+            ("a:-stored/3 b:-stored/3 c:-stored/3", 1, ""),
+            ("n:queued/1 a:-stored/3 b:-stored/3 c:-stored/3", 1, ""),
+            (
+                "n:-stored/1 a:-stored/3 b:-stored/3 c:-stored/3",
+                1,
+                "a b c",
+            ),
+            ("a:-stored/1 b:-stored/1 c:-stored/1", 2, "c"),
+            ("a:-stored b:-stored/1 c:-stored/1", 1, ""),
+        ];
+        for (rows, keep, expected) in table {
+            for moment in [Moment::NewBackup, Moment::Hour] {
+                let verdict = weigh(&backups(rows), &plan(1, Some(keep)), moment);
+                assert_eq!(said(verdict.copies), expected, "{rows} {keep} {moment:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_copy_is_forgotten_only_when_it_is_still_extra_under_the_lock() {
         let plan = plan(0, Some(1));
-        let before = backups("b:-stored a:-stored");
+        let before = backups("b:-stored/1 a:-stored");
         let before = weigh(&before, &plan, Moment::Hour);
         for (rows, forgotten) in [
-            ("b:-stored a:-stored", vec!["a"]),
+            ("b:-stored/1 a:-stored", vec!["a"]),
             ("a:-stored", vec![]),
-            ("c:-stored b:-stored a:-stored", vec!["a"]),
+            ("c:-stored/1 b:-stored a:-stored", vec!["a"]),
         ] {
             let now = backups(rows);
             let now = weigh(&now, &plan, Moment::Hour);

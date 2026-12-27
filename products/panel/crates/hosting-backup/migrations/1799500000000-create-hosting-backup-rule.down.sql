@@ -1,5 +1,6 @@
 ALTER TABLE hosting_backup
     DROP COLUMN unsent,
+    DROP COLUMN keep_remote,
     DROP COLUMN storage_id,
     DROP COLUMN tag,
     DROP COLUMN digest,

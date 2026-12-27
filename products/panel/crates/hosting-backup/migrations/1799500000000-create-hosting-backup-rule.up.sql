@@ -27,4 +27,5 @@ ALTER TABLE hosting_backup
     ADD COLUMN digest TEXT,
     ADD COLUMN tag TEXT,
     ADD COLUMN storage_id TEXT,
+    ADD COLUMN keep_remote INTEGER CHECK (keep_remote BETWEEN 0 AND 365),
     ADD COLUMN unsent TEXT;

@@ -228,6 +228,44 @@ async fn archives_leave_the_server_once_they_are_stored_and_a_storage_that_is_do
 }
 
 #[tokio::test]
+async fn a_smaller_number_in_the_storage_waits_for_a_new_copy_to_arrive() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (site_id, _) = hosted(&harness, &site).await;
+    execute(&harness, CONNECTED).await;
+    ruled(&harness, 5, 5).await;
+    let one = taken(&harness, &site_id).await;
+    let two = taken(&harness, &site_id).await;
+    arrived(&harness, &one).await;
+    arrived(&harness, &two).await;
+
+    ruled(&harness, 5, 1).await;
+    run_job(&harness, SCHEDULED_JOB).await;
+    let three = taken(&harness, &site_id).await;
+    run_job(&harness, SCHEDULED_JOB).await;
+    assert_eq!(
+        rows(&harness, COPIES).await,
+        [
+            format!("{one} stored"),
+            format!("{two} stored"),
+            format!("{three} queued")
+        ]
+    );
+
+    arrived(&harness, &three).await;
+    run_job(&harness, SCHEDULED_JOB).await;
+    assert_eq!(
+        rows(&harness, COPIES).await,
+        [
+            format!("{one} deleting"),
+            format!("{two} deleting"),
+            format!("{three} stored")
+        ]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_rule_turned_off_stops_the_sending_and_removes_nothing() {
     let site = Site::new();
     let harness = started(&site).await;

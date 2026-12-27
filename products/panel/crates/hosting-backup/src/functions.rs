@@ -502,6 +502,7 @@ mod tests {
                 digest: None,
                 tag: None,
                 storage_id: None,
+                keep_remote: None,
                 unsent: None,
                 created_at: now,
                 updated_at: now,
