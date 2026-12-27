@@ -1180,10 +1180,10 @@ The functions of `containers_publication` are `containers.publication.list`, `.c
 port inside), `.get`, `.delete` (Unpublish), `.defaults` (what the form opens with) and the choices
 `.containers`, `.ports` and `.users`; `.behind` and `.follow` are internal (section 18). The list
 takes the container in `scope.container`, or a stack in `scope.server` and `scope.project`, the name
-of the stack, and then goes through the containers of the stack that are Keel's own, by name. One
-that was changed outside Keel is not among them and is asked for by `scope.container`. A stack nobody
-knows has an empty list. For each container it answers a row for each of its TCP ports, published or
-not, then the publications whose port is gone:
+of the stack, and then goes through the containers of the stack Keel has a record of, by name: its own
+and the ones changed outside Keel, which still hold their domains. A stack nobody knows has an empty
+list. For each container it answers a row for each of its TCP ports, published or not, then the
+publications whose port is gone:
 
 | Member | Meaning |
 |--------|---------|

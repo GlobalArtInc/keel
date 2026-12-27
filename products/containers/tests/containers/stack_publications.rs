@@ -138,7 +138,7 @@ async fn a_service_changed_outside_keeps_its_domain_and_only_unpublishing_is_off
     serves(&agent, vec![web]);
     polled(&harness).await;
 
-    let row = ports(&harness, WEB).await.remove(0);
+    let row = of_stack(&harness, "site").await.remove(0);
     assert_eq!(row["state"], json!("waiting"));
     let note = row["note"].as_str().expect("a note");
     assert!(

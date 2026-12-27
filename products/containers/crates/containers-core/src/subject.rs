@@ -1,6 +1,7 @@
 use std::slice;
 
 use keel::prelude::*;
+use keel::sdk::sea_orm::sea_query::Condition;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 
 use crate::actions::REMOVE;
@@ -43,10 +44,13 @@ pub async fn subjects_named<P>(
 }
 
 pub async fn subjects_in<P>(call: &Call<P>, server: &str, project: &str) -> Result<Vec<Subject>> {
+    let is_known = Condition::any()
+        .add(container::Column::Kind.eq(OWN))
+        .add(container::Column::Number.is_not_null());
     let rows = container::Entity::find()
         .filter(container::Column::ServerId.eq(server))
         .filter(container::Column::Project.eq(project))
-        .filter(container::Column::Kind.eq(OWN))
+        .filter(is_known)
         .order_by_asc(container::Column::Name)
         .all(call.db())
         .await?;
