@@ -262,10 +262,20 @@ async fn a_site_backup_contains_files_databases_and_mail_and_restores() {
     fs::remove_file(root.join("home.php")).expect("the link is gone");
     fs::remove_file(maildir.join("Maildir/cur/1.eml")).expect("the message is gone");
     let before = site.calls().len();
+    fs::write(
+        site.path("mariadb-uses-another"),
+        "keel-row\tprocedure\t70\nkeel-row\tevent\t65\nkeel-end\n",
+    )
+    .expect("what uses another database");
     let reply = harness
         .call(Who::A1, "hosting.backup.restore", json!({ "id": id }))
         .await;
     let restored = finished(&harness, &reply).await;
+    let task = json!({ "id": data(&reply)["task"]["id"] });
+    let task = harness.call(Who::Admin, "task.get", task).await;
+    let log = data(&task)["logTail"].to_string();
+    let named = "these use another database and will not run until somebody with rights on both creates them again: procedure p, event e";
+    assert!(log.contains(named), "{log}");
     assert_eq!(restored["files"], 4, "{restored}");
     assert_eq!(restored["databases"], json!([DATABASE]));
     assert_eq!(restored["mailboxes"], json!([ADDRESS]));
@@ -290,7 +300,7 @@ async fn a_site_backup_contains_files_databases_and_mail_and_restores() {
         .iter()
         .position(|call| {
             call == &format!(
-                "mariadb --batch --sandbox --skip-column-names --binary-mode --default-character-set=utf8mb4 --comments --local-infile=0 --host=localhost --protocol=socket --user=keel.definer.{DATABASE} {DATABASE}"
+                "mariadb --batch --sandbox --skip-column-names --binary-mode --skip-force --default-character-set=utf8mb4 --comments --local-infile=0 --host=localhost --protocol=socket --user=keel.definer.{DATABASE} {DATABASE}"
             )
         })
         .unwrap_or_else(|| panic!("no import in {calls:?}"));
