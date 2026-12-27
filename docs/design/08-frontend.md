@@ -281,6 +281,11 @@ components, with the schema deciding what the descriptor leaves open:
   (`note`) and any number under its last (`note_after`); a note is drawn as `phx-banner` of its
   `tone`, `info` unless it says `warning`, and shows only while its `show_if` holds over the
   fields. Its `text` and `download_label` are plain text as well.
+- Notes of the answer. `pages[].notes_from` names a member of the answer of `read` that holds
+  `Notice` objects, the ones a list shows above its rows. Each is drawn before the fields of the
+  page, after `note`, with its `tone` (`warning`, `info` or `danger`), title, text and command, all
+  plain text; a notice with an empty title has none. An empty or missing member draws nothing, and
+  the link `open` of a notice is not drawn in a form.
 - Sending. The button that sends a form is "Save", or the text `ui.submit` names with the icon
   `ui.submit_icon`; a "Cancel" button beside it closes the form as the cross does and is absent
   where the cross is. A submit that fails validation or is refused with errors opens every

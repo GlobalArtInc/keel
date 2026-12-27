@@ -328,6 +328,8 @@ pub struct ScreenPage {
     pub hint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes_from: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -906,6 +908,7 @@ mod tests {
             note_after: Vec::new(),
             hint: None,
             hint_from: None,
+            notes_from: None,
         };
         let wire = serde_json::to_value(&page).unwrap();
         assert_eq!(
@@ -948,6 +951,7 @@ mod tests {
             }],
             hint: Some("m.w.hint".into()),
             hint_from: Some("limits".into()),
+            notes_from: Some("advice".into()),
         };
         let wire = serde_json::to_value(&page).unwrap();
         assert_eq!(
@@ -961,7 +965,8 @@ mod tests {
                     "show_if": { "eq": ["mode", "off"] }
                 }],
                 "hint": "m.w.hint",
-                "hint_from": "limits"
+                "hint_from": "limits",
+                "notes_from": "advice"
             })
         );
         assert_eq!(serde_json::from_value::<ScreenPage>(wire).unwrap(), page);
@@ -1006,6 +1011,7 @@ mod tests {
                     note_after: Vec::new(),
                     hint: None,
                     hint_from: None,
+                    notes_from: None,
                 },
                 ScreenPage {
                     id: "transfer".into(),
@@ -1016,6 +1022,7 @@ mod tests {
                     note_after: Vec::new(),
                     hint: None,
                     hint_from: None,
+                    notes_from: None,
                 },
             ],
             fields: BTreeMap::from([
