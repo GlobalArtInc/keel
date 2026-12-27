@@ -249,6 +249,7 @@ export class KubeNamespaceList {
   constructor(
     private readonly client: KeelClient,
     private readonly cluster: string,
+    private readonly everywhere = true,
   ) {}
 
   ensure(): void {
@@ -278,7 +279,7 @@ export class KubeNamespaceList {
     this.heldFailure.set(null);
     try {
       const answer = await ask<NamespaceOptions>(this.client, NAMESPACE_OPTIONS, {
-        scope: { cluster: this.cluster, all: true },
+        scope: { cluster: this.cluster, ...(this.everywhere && { all: true }) },
         limit: NAMESPACE_LIMIT,
         ...(search === '' ? {} : { search }),
       });

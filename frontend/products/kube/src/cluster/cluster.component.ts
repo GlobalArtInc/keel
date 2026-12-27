@@ -39,8 +39,10 @@ import {
   PhxNotFoundComponent,
   PhxPageHeaderComponent,
   PhxPanelComponent,
+  type PhxPageHeaderMenuItem,
 } from '@globalart/phoenix-ui';
 import { Subject, firstValueFrom, fromEvent, interval, startWith, switchMap } from 'rxjs';
+import { CREATE, CREATE_KEYS } from '../object-create/create';
 import { CLUSTER_RIGHTS } from '../rights/rights';
 import { EVENT_MASKS, callErrorOf } from '../shared/call';
 import { KubeCardComponent } from '../shared/card.component';
@@ -102,7 +104,12 @@ type Acting = 'recheck' | 'disconnect';
   template: `
     @if (page(); as page) {
       <div class="page">
-        <phx-page-header [title]="page.name">
+        <phx-page-header
+          [title]="page.name"
+          [menuItems]="menu()"
+          [menuLabel]="t(keys.more)"
+          (menuSelect)="createObjects()"
+        >
           <span phxTitleSuffix class="place">{{ subtitle() }}</span>
           <span phxActions class="ready" [attr.data-tone]="status()?.tone">
             {{ status()?.text }}
@@ -414,6 +421,11 @@ export class KubeClusterComponent {
     const action = descriptor?.ui?.actions?.find((entry) => entry.function === CLUSTER_DELETE);
     return descriptor && action && functions.has(CLUSTER_DELETE) ? { descriptor, action } : null;
   });
+  protected readonly menu = computed<PhxPageHeaderMenuItem[]>(() =>
+    this.functions().has(CREATE)
+      ? [{ id: CREATE, label: this.i18n.t(CREATE_KEYS.title), icon: 'plus' }]
+      : [],
+  );
   protected readonly compact = computed(
     () => this.editable() && (this.recheckable() || this.removal() !== null),
   );
@@ -572,6 +584,10 @@ export class KubeClusterComponent {
 
   openAccess(): void {
     void this.navigation.screen({ screen: CLUSTER_ACCESS, params: { id: this.id } });
+  }
+
+  createObjects(): void {
+    void this.navigation.screen({ screen: CREATE, params: { ...this.params } });
   }
 
   openWorkload(id: string): void {

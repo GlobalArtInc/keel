@@ -10,6 +10,7 @@ import { KeelMockClient, mergeMessages } from '@globalart/keel/testing';
 import {
   PhxChartComponent,
   PhxConfirmService,
+  PhxPageHeaderComponent,
   PhxToastService,
   providePhoenixIcons,
   type PhxConfirmOptions,
@@ -42,8 +43,10 @@ import {
   UNCHECKED,
   WAITING,
   node,
+  offered,
 } from './cluster/cluster.fixtures';
 import { accessRows, accessState, measured, type AccessState } from './cluster/format';
+import { CREATE } from './object-create/create';
 import { CLUSTER_RIGHTS } from './rights/rights';
 import { DATE, TIME } from './shared/time';
 
@@ -192,6 +195,24 @@ describe('the page of a cluster', () => {
     expect(text('.events tbody tr')).toContain('checkout: a pod was stopped, out of memory');
     find<HTMLButtonElement>('.problems button.name')?.click();
     expect(screen).toHaveBeenCalledWith({ screen: 'kube.workload.get', params: { id: 'wl_1' } });
+  });
+
+  it('offers to create objects from YAML only to who may call it', async () => {
+    const owner = await render(FULL, { descriptors: [...FUNCTIONS, ...offered(CREATE)] });
+    const menu = (fixture: ComponentFixture<unknown>) =>
+      (
+        fixture.debugElement.query(By.directive(PhxPageHeaderComponent))
+          .componentInstance as PhxPageHeaderComponent
+      )
+        .menuItems()
+        .map((item) => item.label);
+    expect(menu(owner.fixture)).toEqual(['Create from YAML']);
+    owner.component.createObjects();
+    expect(owner.screen).toHaveBeenCalledWith({ screen: CREATE, params: { cluster: FULL.id } });
+    TestBed.resetTestingModule();
+
+    const other = await render(FULL);
+    expect(menu(other.fixture)).toEqual([]);
   });
 
   it.each([

@@ -3,11 +3,13 @@ import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core'
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl } from '@angular/forms';
 import { KeelClient, KeelI18n } from '@globalart/keel/client';
-import type { CallError, Envelope } from '@globalart/keel/meta';
+import type { CallError } from '@globalart/keel/meta';
 import { injectKeelViewContext } from '@globalart/keel/renderer';
 import { PhxConfirmService, PhxToastService } from '@globalart/phoenix-ui';
 import { Subject, firstValueFrom } from 'rxjs';
-import { KEYS, LOST_ERROR, callErrorOf, type WorkloadDone } from './workload';
+import { envelopeOf } from '../shared/call';
+import { confirmLeaving } from '../shared/leaving';
+import { KEYS, LOST_ERROR, type WorkloadDone } from './workload';
 import {
   YAML_KEYS,
   YAML_TARGET,
@@ -77,7 +79,7 @@ export class KubeYamlStore {
     this.reading.set(true);
     this.failure.set(null);
     const { turn, reads } = this;
-    const answer = await this.ask<WorkloadYaml>(this.target.get, this.target.read);
+    const answer = await envelopeOf<WorkloadYaml>(this.client, this.target.get, this.target.read);
     if (this.gone || reads !== this.reads) {
       return;
     }
@@ -104,7 +106,7 @@ export class KubeYamlStore {
     this.anyway.set(false);
     this.problem.set(null);
     const turn = this.turn;
-    const answer = await this.ask<WorkloadYamlChecked>(this.target.check, {
+    const answer = await envelopeOf<WorkloadYamlChecked>(this.client, this.target.check, {
       ...this.target.write,
       version: opened.version,
       text: this.text(),
@@ -193,13 +195,7 @@ export class KubeYamlStore {
     if (!this.unsaved()) {
       return true;
     }
-    const sent = this.applying();
-    const agreed = await this.confirms.confirm({
-      title: this.i18n.t(sent ? YAML_KEYS.leaveTitle : YAML_KEYS.discardTitle),
-      text: this.i18n.t(sent ? YAML_KEYS.leaveText : YAML_KEYS.discardText),
-      confirmLabel: this.i18n.t(sent ? YAML_KEYS.leave : YAML_KEYS.discard),
-      destructive: !sent,
-    });
+    const agreed = await confirmLeaving(this.confirms, this.i18n, YAML_KEYS, this.applying());
     return agreed && !this.gone;
   }
 
@@ -225,11 +221,5 @@ export class KubeYamlStore {
     this.turn += 1;
     this.text.set(text);
     this.cancel();
-  }
-
-  private ask<T>(func: string, params: unknown): Promise<Envelope<T>> {
-    return firstValueFrom(this.client.call<T>(func, params)).catch(
-      (error: unknown): Envelope<T> => ({ ok: false, error: callErrorOf(error) }),
-    );
   }
 }

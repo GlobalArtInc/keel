@@ -20,6 +20,8 @@ import { CLUSTER_RIGHTS, RIGHTS_KEYS } from './rights/rights';
 import { KubeRightsComponent } from './rights/rights.component';
 import { KubeSecretPageComponent } from './secret/page.component';
 import { SECRET_GET, SECRET_KEYS } from './secret/secret';
+import { CREATE, CREATE_KEYS } from './object-create/create';
+import { KubeCreateComponent } from './object-create/create.component';
 import { KEYS, WORKLOAD_GET } from './workload/workload';
 import { KubeWorkloadComponent } from './workload/workload.component';
 
@@ -54,6 +56,7 @@ export const KUBE_VIEWS: readonly KeelView[] = [
     component: KubeChartRepositoryComponent,
     title: REPOSITORY_KEYS.editTitle,
   },
+  { func: CREATE, component: KubeCreateComponent, title: CREATE_KEYS.title },
 ];
 
 export function provideKeelKube(): EnvironmentProviders {

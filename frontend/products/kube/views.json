@@ -10,5 +10,6 @@
   "kube.secret.get",
   "kube.chart.get",
   "kube.chart.repository.create",
-  "kube.chart.repository.edit"
+  "kube.chart.repository.edit",
+  "kube.object.create"
 ]

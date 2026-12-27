@@ -29,6 +29,7 @@ describe('@globalart/keel-kube', () => {
       'kube.chart.get',
       'kube.chart.repository.create',
       'kube.chart.repository.edit',
+      'kube.object.create',
     ]);
     expect(KUBE_VIEWS.map((view) => view.func)).toEqual(listed);
     TestBed.configureTestingModule({ providers: [provideKeelKube()] });
