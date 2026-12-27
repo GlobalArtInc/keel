@@ -1,3 +1,4 @@
+use std::array;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::env::{self, VarError};
@@ -15,10 +16,13 @@ use keel_kernel::Config;
 use keel_kernel::backup::{BackupError, DIRECTORY, PASSPHRASE_VARIABLE, compatible};
 use keel_kernel::loader::BootError;
 use keel_sdk::KeelError;
-use keel_sdk::system::{FoundCopies, FoundCopy, PanelCopies, StorageAccess, Texts, UnreadCopy};
+use keel_sdk::system::{
+    FoundCopies, FoundCopy, PanelCopies, Sought, StorageAccess, Texts, UnreadCopy, Unreadable,
+};
 use keel_types::Id;
 use nix::unistd::geteuid;
 use serde_json::Value;
+use tokio::signal::unix::{SignalKind, signal};
 use zeroize::Zeroizing;
 
 use crate::VERSION;
@@ -36,8 +40,11 @@ const PHRASE_SUFFIX: &str = ".passphrase";
 const PRIVATE_FILE_MODE: u32 = 0o600;
 const UNITS: [&str; 4] = ["KiB", "MiB", "GiB", "TiB"];
 const MOMENT: &str = "%Y-%m-%d %H:%M:%S UTC";
+const COLUMNS: usize = 7;
 
-#[derive(Debug, Args)]
+type Finder = (Arc<dyn PanelCopies>, Arc<dyn Texts>);
+
+#[derive(Debug, Default, Args)]
 #[command(
     after_help = "The two parts of the key are read from KEEL_STORAGE_ACCESS_KEY and KEEL_STORAGE_SECRET_KEY and the password of the copies from KEEL_STORAGE_PASSWORD; what is not set is asked on the terminal without being shown. Nothing in the storage is changed.\n\nRun it as the user keel restore runs as, so that it can read the files:\n  runuser -u keel -- keel backup fetch"
 )]
@@ -72,7 +79,10 @@ pub(crate) struct FetchArgs {
     pub(crate) list: bool,
     #[arg(long, value_name = "ID", help = "Fetch the copy with this id", conflicts_with_all = ["latest", "server"])]
     pub(crate) id: Option<Id>,
-    #[arg(long, help = "Fetch the newest copy; this is the default")]
+    #[arg(
+        long,
+        help = "Fetch the newest copy, when all copies of the server are under one key; this is the default"
+    )]
     pub(crate) latest: bool,
     #[arg(
         long,
@@ -124,6 +134,8 @@ pub(crate) enum FetchError {
         .0.join("\n")
     )]
     Servers(Vec<String>),
+    #[error("nothing was fetched: {why}; choose one copy with --id:\n{list}")]
+    Choice { why: String, list: String },
     #[error("nothing was fetched: this copy needs a newer version of keel on this server")]
     Unfit(#[source] BackupError),
     #[error("{0} exists already and is not overwritten")]
@@ -158,17 +170,29 @@ impl Runtime {
         }
         let (finder, texts) = self.finder()?;
         let worded = |error: KeelError| FetchError::Storage(worded(texts.as_ref(), &error));
-        let mut search = finder.look(asked(&args)?, args.id).await.map_err(worded)?;
+        let mut search = finder
+            .look(asked(&args)?, sought(&args))
+            .await
+            .map_err(worded)?;
         unlocked(search.as_mut(), &worded).await?;
         let (copies, unread) = (search.copies(), search.unread());
         if args.list {
             print!("{}", listed(&copies, &unread, args.server.as_deref())?);
             return Ok(());
         }
-        for copy in &unread {
-            eprintln!("warning: {} is left out: {}", copy.object, copy.why);
+        let plan = planned(&copies, &unread, &args, &config.data_dir, |id| {
+            search.passphrase(id)
+        });
+        if !matches!(plan, Err(FetchError::Choice { .. })) {
+            for copy in &unread {
+                eprintln!("warning: {} is left out: {}", copy.object, copy.why);
+            }
         }
-        let copy = chosen(&copies, args.server.as_deref())?;
+        let Plan {
+            copy,
+            archive,
+            phrase,
+        } = plan?;
         if let Some(later) = later(&copies, copy)
             && args.id.is_none()
         {
@@ -179,36 +203,6 @@ impl Runtime {
                 later.id
             );
         }
-        compatible(&copy.keel, VERSION).map_err(FetchError::Unfit)?;
-
-        let archive = match &args.out {
-            Some(path) => path.clone(),
-            None => config.data_dir.join(DIRECTORY).join(&copy.file),
-        };
-        let archive = absolute(&archive).map_err(refused(&archive))?;
-        let phrase = search.passphrase(copy.id);
-        let path = match args.passphrase_file {
-            Some(path) => absolute(&path).map_err(refused(&path))?,
-            None => {
-                let mut name = archive.clone().into_os_string();
-                name.push(PHRASE_SUFFIX);
-                name.into()
-            }
-        };
-        free(&archive)?;
-        if phrase.is_some() {
-            if path == archive {
-                return Err(FetchError::Same.into());
-            }
-            free(&path)?;
-            if path.parent() != archive.parent()
-                && let Some(parent) = path.parent()
-                && !parent.is_dir()
-            {
-                return Err(FetchError::NoDirectory(parent.to_owned()).into());
-            }
-        }
-
         let made = archive.parent().filter(|parent| !parent.exists());
         eprintln!(
             "fetching the copy {} of {}, {}",
@@ -218,7 +212,10 @@ impl Runtime {
         );
         let is_halted = AtomicBool::new(false);
         let watched = async {
-            signals().await;
+            tokio::select! {
+                () = signals() => {}
+                () = hung_up() => {}
+            }
             is_halted.store(true, Ordering::Relaxed);
             pending::<Infallible>().await
         };
@@ -229,13 +226,13 @@ impl Runtime {
             fetched = search.fetch(copy.id, &archive, &stopped) => fetched.map_err(worded)?,
         }
         let phrase = match phrase {
-            Some(phrase) => {
-                written(&path, &phrase).map_err(|source| FetchError::Phrase {
+            Some((path, text)) => {
+                written(&path, &text).map_err(|source| FetchError::Phrase {
                     archive: archive.clone(),
                     path: path.clone(),
                     source,
                 })?;
-                Some(path.as_path())
+                Some(path)
             }
             None => None,
         };
@@ -244,7 +241,7 @@ impl Runtime {
             Next {
                 copy,
                 archive: &archive,
-                phrase,
+                phrase: phrase.as_deref(),
                 config: named,
                 made,
                 is_root,
@@ -254,7 +251,7 @@ impl Runtime {
         Ok(())
     }
 
-    fn finder(&self) -> Result<(Arc<dyn PanelCopies>, Arc<dyn Texts>), BackupCliError> {
+    fn finder(&self) -> Result<Finder, BackupCliError> {
         let frozen = self
             .composition(&[])?
             .key(throwaway_key()?)
@@ -271,6 +268,19 @@ impl Runtime {
             .get::<dyn PanelCopies>()
             .zip(services.get::<dyn Texts>())
             .ok_or_else(|| FetchError::NoModule.into())
+    }
+}
+
+async fn hung_up() {
+    match signal(SignalKind::hangup()) {
+        Ok(mut hangup) => {
+            hangup.recv().await;
+            tracing::info!("SIGHUP received");
+        }
+        Err(error) => {
+            tracing::warn!(error = %error, "SIGHUP cannot be observed");
+            pending::<()>().await;
+        }
     }
 }
 
@@ -383,6 +393,97 @@ async fn unlocked(
     Err(FetchError::Password.into())
 }
 
+fn sought(args: &FetchArgs) -> Sought {
+    let instance = args.server.as_deref().map(str::parse::<Id>);
+    match (args.id, instance) {
+        (Some(id), _) => Sought::Copy(id),
+        (None, Some(Ok(instance))) => Sought::Server(instance),
+        (None, Some(Err(_)) | None) => Sought::All,
+    }
+}
+
+struct Plan<'a> {
+    copy: &'a FoundCopy,
+    archive: PathBuf,
+    phrase: Option<(PathBuf, Zeroizing<String>)>,
+}
+
+fn planned<'a>(
+    copies: &'a [FoundCopy],
+    unread: &[UnreadCopy],
+    args: &FetchArgs,
+    data_dir: &Path,
+    passphrase: impl FnOnce(Id) -> Option<Zeroizing<String>>,
+) -> Result<Plan<'a>, FetchError> {
+    let server = args.server.as_deref();
+    let copy = chosen(copies, server)?;
+    if args.id.is_none()
+        && let Some(why) = doubted(copies, unread, copy)
+    {
+        let list = listed(copies, unread, server)?.trim_end().to_owned();
+        return Err(FetchError::Choice { why, list });
+    }
+    compatible(&copy.keel, VERSION).map_err(FetchError::Unfit)?;
+    let archive = match &args.out {
+        Some(path) => path.clone(),
+        None => data_dir.join(DIRECTORY).join(&copy.file),
+    };
+    let archive = absolute(&archive).map_err(refused(&archive))?;
+    free(&archive)?;
+    let phrase = match passphrase(copy.id) {
+        Some(text) => Some((beside(&archive, args.passphrase_file.as_deref())?, text)),
+        None => None,
+    };
+    Ok(Plan {
+        copy,
+        archive,
+        phrase,
+    })
+}
+
+fn beside(archive: &Path, given: Option<&Path>) -> Result<PathBuf, FetchError> {
+    let path = match given {
+        Some(path) => absolute(path).map_err(refused(path))?,
+        None => {
+            let mut name = archive.to_owned().into_os_string();
+            name.push(PHRASE_SUFFIX);
+            name.into()
+        }
+    };
+    if path == archive {
+        return Err(FetchError::Same);
+    }
+    free(&path)?;
+    if path.parent() != archive.parent()
+        && let Some(parent) = path.parent()
+        && !parent.is_dir()
+    {
+        return Err(FetchError::NoDirectory(parent.to_owned()));
+    }
+    Ok(path)
+}
+
+fn doubted(copies: &[FoundCopy], unread: &[UnreadCopy], chosen: &FoundCopy) -> Option<String> {
+    let is_left_out = unread.iter().any(|copy| {
+        copy.instance == chosen.instance
+            && matches!(
+                copy.why,
+                Unreadable::Key | Unreadable::Password | Unreadable::Signature
+            )
+    });
+    let has_other_keys = copies
+        .iter()
+        .any(|copy| copy.instance == chosen.instance && copy.key != chosen.key);
+    let why = if is_left_out {
+        "are left out because of their key, password or signature, and the newest may be among them"
+    } else if has_other_keys {
+        "are under different keys, and nothing in the storage proves which key is the last one"
+    } else {
+        return None;
+    };
+    Some(format!("copies of {} {why}", chosen.server))
+}
+
 fn is_of(copy: &FoundCopy, server: &str) -> bool {
     copy.server == server || copy.instance.to_string() == server
 }
@@ -430,7 +531,7 @@ fn listed(
     unread: &[UnreadCopy],
     server: Option<&str>,
 ) -> Result<String, FetchError> {
-    let rows: Vec<[String; 6]> = copies
+    let rows: Vec<[String; COLUMNS]> = copies
         .iter()
         .filter(|copy| server.is_none_or(|server| is_of(copy, server)))
         .map(|copy| {
@@ -440,6 +541,7 @@ fn listed(
                 copy.keel.clone(),
                 sized(copy.size),
                 if copy.customer_data { "yes" } else { "no" }.to_owned(),
+                format!("key {}", copy.key),
                 copy.id.to_string(),
             ]
         })
@@ -452,16 +554,24 @@ fn listed(
     }
     let mut text = String::new();
     if !rows.is_empty() {
-        let head = ["TIME", "SERVER", "KEEL", "SIZE", "CUSTOMER DATA", "ID"].map(str::to_owned);
-        let table: Vec<&[String; 6]> = std::iter::once(&head).chain(&rows).collect();
+        let head = [
+            "TIME",
+            "SERVER",
+            "KEEL",
+            "SIZE",
+            "CUSTOMER DATA",
+            "KEY",
+            "ID",
+        ]
+        .map(str::to_owned);
+        let table: Vec<&[String; COLUMNS]> = std::iter::once(&head).chain(&rows).collect();
+        let widths: [usize; COLUMNS] = array::from_fn(|column| {
+            let cells = table.iter().map(|row| row[column].chars().count());
+            cells.max().unwrap_or_default()
+        });
         for row in &table {
             let mut line = String::new();
-            for (column, cell) in row.iter().enumerate() {
-                let width = table
-                    .iter()
-                    .map(|row| row[column].chars().count())
-                    .max()
-                    .unwrap_or_default();
+            for (cell, width) in row.iter().zip(widths) {
                 line.push_str(&format!("{cell:<width$}  "));
             }
             text.push_str(line.trim_end());
@@ -621,6 +731,13 @@ fn quoted(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::future::ready;
+    use std::pin::pin;
+    use std::time::Duration;
+
+    use nix::sys::signal::{Signal, raise};
+    use tokio::time::timeout;
+
     use super::*;
 
     fn copy(id: &str, instance: &str, server: &str, at: &str) -> FoundCopy {
@@ -637,6 +754,15 @@ mod tests {
             size: 3 << 20,
             customer_data: false,
             secret_key: true,
+            key: 1,
+        }
+    }
+
+    fn left(instance: &str, why: Unreadable) -> UnreadCopy {
+        UnreadCopy {
+            instance: instance.parse().unwrap(),
+            object: "v1/a/panel/b.age".to_owned(),
+            why,
         }
     }
 
@@ -657,7 +783,7 @@ mod tests {
             worded(texts.as_ref(), &known),
             "The storage did not answer in time"
         );
-        let own = KeelError::conflict("backup.found.error.exists")
+        let own = KeelError::conflict("backup.found.error.unheard")
             .source(io::Error::other("words of its own"));
         assert_eq!(worded(texts.as_ref(), &own), "words of its own");
         assert!(matches!(
@@ -708,6 +834,127 @@ mod tests {
     }
 
     #[test]
+    fn the_newest_copy_is_taken_only_when_one_key_opens_them_all() {
+        let one = |id: &str, at: &str| copy(id, FIRST, "one.example.com", at);
+        let mut copies = [
+            one("01J8B0000000000000000000B2", "2026-12-02T02:00:00Z"),
+            one("01J8B0000000000000000000B1", "2026-12-01T02:00:00Z"),
+        ];
+        for copy in &mut copies {
+            copy.keel = VERSION.to_owned();
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let taken = |copies: &[FoundCopy], unread: &[UnreadCopy], args: &FetchArgs| {
+            planned(copies, unread, args, directory.path(), |_| None).map(|plan| plan.copy.id)
+        };
+        let bare = FetchArgs::default();
+        let passed = [
+            left(SECOND, Unreadable::Key),
+            left(FIRST, Unreadable::Format),
+        ];
+        assert_eq!(taken(&copies, &passed, &bare).unwrap(), copies[0].id);
+
+        copies[1].key = 2;
+        let error = taken(&copies, &[], &bare).unwrap_err().to_string();
+        for part in ["different keys", "--id", "key 1", "key 2"] {
+            assert!(error.contains(part), "{error}");
+        }
+        let named = FetchArgs {
+            server: Some(FIRST.to_owned()),
+            latest: true,
+            ..FetchArgs::default()
+        };
+        assert!(matches!(
+            taken(&copies, &[], &named),
+            Err(FetchError::Choice { .. })
+        ));
+
+        for why in [Unreadable::Key, Unreadable::Password, Unreadable::Signature] {
+            let unread = [left(FIRST, why)];
+            let error = taken(&copies[..1], &unread, &bare).unwrap_err().to_string();
+            assert!(error.contains(&format!("b.age: {why}")), "{error}");
+            let by_id = FetchArgs {
+                id: Some(copies[0].id),
+                ..FetchArgs::default()
+            };
+            assert_eq!(taken(&copies[..1], &unread, &by_id).unwrap(), copies[0].id);
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_written_or_restored_is_refused_before_the_download() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let mut copies = [copy(
+            FIRST,
+            FIRST,
+            "one.example.com",
+            "2026-12-02T02:00:00Z",
+        )];
+        let plan = |copies: &[FoundCopy], args: &FetchArgs| {
+            let phrase = |_| Some(Zeroizing::new("words".to_owned()));
+            planned(copies, &[], args, root, phrase)
+                .map(|plan| (plan.archive, plan.phrase.map(|(path, _)| path)))
+        };
+        let given = |out: &str, phrase: &str| FetchArgs {
+            out: Some(root.join(out)),
+            passphrase_file: Some(root.join(phrase)),
+            ..FetchArgs::default()
+        };
+
+        copies[0].keel = "0.9999.0".to_owned();
+        assert!(matches!(
+            plan(&copies, &FetchArgs::default()),
+            Err(FetchError::Unfit(BackupError::Incompatible { .. }))
+        ));
+        copies[0].keel = VERSION.to_owned();
+        let archive = root.join(DIRECTORY).join("keel.tar.zst");
+        let phrase = root.join(DIRECTORY).join("keel.tar.zst.passphrase");
+        assert_eq!(
+            plan(&copies, &FetchArgs::default()).unwrap(),
+            (archive, Some(phrase))
+        );
+
+        assert!(matches!(
+            plan(&copies, &given("a", "a")),
+            Err(FetchError::Same)
+        ));
+        assert!(matches!(
+            plan(&copies, &given("a", "none/b")),
+            Err(FetchError::NoDirectory(_))
+        ));
+        fs::write(root.join("there"), "").unwrap();
+        for args in [given("there", "b"), given("a", "there")] {
+            assert!(matches!(plan(&copies, &args), Err(FetchError::Exists(_))));
+        }
+    }
+
+    #[test]
+    fn a_server_named_by_its_installation_is_looked_for_alone() {
+        let mut args = FetchArgs {
+            server: Some("one.example.com".to_owned()),
+            ..FetchArgs::default()
+        };
+        assert_eq!(sought(&args), Sought::All);
+        args.server = Some(SECOND.to_owned());
+        assert_eq!(sought(&args), Sought::Server(SECOND.parse().unwrap()));
+        args.id = Some(FIRST.parse().unwrap());
+        assert_eq!(sought(&args), Sought::Copy(FIRST.parse().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn a_closed_terminal_stops_a_fetch() {
+        let mut stopped = pin!(hung_up());
+        tokio::select! {
+            biased;
+            () = &mut stopped => panic!("nobody has closed it yet"),
+            () = ready(()) => {}
+        }
+        raise(Signal::SIGHUP).unwrap();
+        timeout(Duration::from_secs(10), stopped).await.unwrap();
+    }
+
+    #[test]
     fn the_list_names_what_cannot_be_read_beside_the_copies() {
         let copies = [copy(
             "01J8B0000000000000000000B2",
@@ -715,14 +962,11 @@ mod tests {
             "one.example.com",
             "2026-12-02T02:00:00Z",
         )];
-        let unread = [UnreadCopy {
-            object: "v1/a/panel/b.age".to_owned(),
-            why: keel_sdk::system::Unreadable::NotDescribed,
-        }];
+        let unread = [left(FIRST, Unreadable::NotDescribed)];
         assert_eq!(
             listed(&copies, &unread, None).unwrap(),
-            "TIME                     SERVER           KEEL   SIZE     CUSTOMER DATA  ID\n\
-             2026-12-02 02:00:00 UTC  one.example.com  0.8.0  3.0 MiB  no             01J8B0000000000000000000B2\n\
+            "TIME                     SERVER           KEEL   SIZE     CUSTOMER DATA  KEY    ID\n\
+             2026-12-02 02:00:00 UTC  one.example.com  0.8.0  3.0 MiB  no             key 1  01J8B0000000000000000000B2\n\
              not readable: v1/a/panel/b.age: it has no description\n"
         );
     }

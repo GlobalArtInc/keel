@@ -810,19 +810,31 @@ found out.
 
 **The listing.** The installations are found under `v1/` by jumping over the objects of each one. Under
 `v1/<installation>/panel/` an object and its description belong together by the id in their names.
-More than 200 installations, 10,000 copies, 64 MiB of descriptions or 64 keys are refused as too many. One
-copy named by its id is found without reading the others. At most 16 descriptions are read at a time,
-each of at most 64 KiB; one of a real copy has about 3 KiB.
+More than 200 installations, 10,000 copies or 64 MiB of descriptions are refused as too many, and so are more
+than 16 keys for one password. For one copy named by its id only its description and its keys are read, but
+the installations are still gone through, because the id does not tell which of them the copy belongs to.
+One installation named by its id is read alone, without a look at the others. The name of a server is sealed
+in the descriptions, so it narrows nothing before the password is given. At most 16 descriptions are read at
+a time, each of at most 64 KiB; one of a real copy has about 3 KiB.
 
 **The key.** `keyId` is read before the signature can be checked, and only as an id: it chooses the file
 `v1/keys/<keyId>.age`, and the signature shows whether the choice was right. When this file is damaged or
 missing, `.copy.age` takes its place. The password opens every key once.
 
+**The choice of the newest copy.** Whoever writes to the bucket sets both `keyId` and `at`, and somebody who
+kept an earlier key file can sign a description of his own with a time later than any other. So the bucket
+does not tell which key is the last one. `keel backup fetch` takes the newest copy of a server by itself only
+when one identity opens all copies of this server that can be read, and none of its copies is left out because
+of its key, the password or its signature. Identities are compared by their public halves: one identity under two
+`keyId` is one key. Otherwise the command lists the copies, numbers the keys and asks for `--id`. One case
+stays open: when the new key and all copies under it are deleted from the bucket, only the earlier ones are
+left, and nothing there shows that others existed.
+
 **The order.** First the signature over the bytes of `body`, then that `id`, `kind`, `instance` and `keyId`
 fit the name the description lies under and that `bytes` is the length of the object, and only then
 `sealed`. The name of the archive has to be one an archive in the backup directory can have, so it does
-not lead anywhere else. A description without a signature or a key is refused: the panel never sends an
-open copy of itself.
+not lead anywhere else. Control and bidirectional signs are refused in it, and shown as spaces in the other
+names. A description without a signature or a key is refused: the panel never sends an open copy of itself.
 
 **One bad copy does not hide the others.** An unknown format, a wrong signature, fields that cannot be read,
 an object without a description and a description without an object each give a row with the reason. A

@@ -9,12 +9,12 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use keel_age::{Identity, Opener, description_key, sealed_size};
+use keel_age::{Identity, Opener, Recipient, description_key, sealed_size};
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::serde_json;
 use keel_sdk::system::{
-    FoundCopies, FoundCopy, PanelCopies, StorageAccess, UnreadCopy, Unreadable,
+    FoundCopies, FoundCopy, PanelCopies, Sought, StorageAccess, UnreadCopy, Unreadable,
 };
 use keel_storage::{After, Client, Fault, Invalid, Keys, Place, Step, Style};
 use tokio::task::{JoinSet, spawn_blocking};
@@ -41,7 +41,7 @@ const TURNS: usize = 200;
 const PAGES: usize = 100;
 const SERVERS_MAX: usize = 200;
 const COPIES_MAX: usize = 10_000;
-const KEYS_MAX: usize = 64;
+const KEYS_MAX: usize = 16;
 const DESCRIPTION_MAX: u64 = 64 << 10;
 const DESCRIPTIONS_MAX: u64 = 64 << 20;
 const KEY_MAX: u64 = 4 << 10;
@@ -52,7 +52,10 @@ const TRIES: usize = 3;
 const PRIVATE_DIR_MODE: u32 = 0o700;
 const ERROR_CA: &str = "backup.found.error.ca";
 const ERROR_NOTHING: &str = "backup.found.error.nothing";
-const ERROR_TOO_MANY: &str = "backup.found.error.too_many";
+const ERROR_MISSING: &str = "backup.found.error.missing";
+const ERROR_SERVERS: &str = "backup.found.error.too_many_servers";
+const ERROR_COPIES: &str = "backup.found.error.too_many_copies";
+const ERROR_KEYS: &str = "backup.found.error.too_many_keys";
 const ERROR_EXISTS: &str = "backup.found.error.exists";
 const ERROR_UNPLACED: &str = "backup.found.error.unplaced";
 const ERROR_HALTED: &str = "backup.copy.error.halted";
@@ -61,28 +64,41 @@ const ERROR_HALTED: &str = "backup.copy.error.halted";
 enum Refusal {
     #[error("the file of the authority holds no certificate in PEM")]
     Ca,
-    #[error("there is no copy of a panel in this folder of the bucket; check the folder")]
-    Nothing,
-    #[error("there is no copy of a panel with this id in this folder of the bucket")]
-    NoSuch,
-    #[error("the storage holds more copies of panels than are read at once; name one with its id")]
-    TooMany,
-    #[error("there is already a file at the place of the archive, and it is not overwritten")]
-    Exists,
+    #[error("there is no copy of a panel under {0}")]
+    Nothing(String),
+    #[error("there is no copy of a panel with the id {0}")]
+    Missing(Id),
+    #[error("the storage holds copies of more servers than are looked through")]
+    Servers,
+    #[error("the storage holds more copies of panels than are read at once")]
+    Copies,
+    #[error("the copies are under more keys than one password is tried on")]
+    Keys,
+    #[error("there is already a file at {0}, and it is not overwritten")]
+    Exists(PathBuf),
     #[error("the archive could not be put into its place: {0}")]
     Unplaced(#[source] io::Error),
 }
 
 impl Refusal {
     fn error(self) -> KeelError {
-        match self {
+        let error = match &self {
             Self::Ca => KeelError::validation(ERROR_CA),
-            Self::Nothing | Self::NoSuch => KeelError::not_found(ERROR_NOTHING),
-            Self::TooMany => KeelError::limit_exceeded(ERROR_TOO_MANY),
-            Self::Exists => KeelError::conflict(ERROR_EXISTS),
-            Self::Unplaced(_) => KeelError::unavailable(ERROR_UNPLACED),
-        }
-        .source(self)
+            Self::Nothing(place) => {
+                KeelError::not_found(ERROR_NOTHING).param("place", place.as_str())
+            }
+            Self::Missing(id) => KeelError::not_found(ERROR_MISSING).param("id", id.to_string()),
+            Self::Servers => KeelError::limit_exceeded(ERROR_SERVERS).param("limit", SERVERS_MAX),
+            Self::Copies => KeelError::limit_exceeded(ERROR_COPIES),
+            Self::Keys => KeelError::limit_exceeded(ERROR_KEYS).param("limit", KEYS_MAX),
+            Self::Exists(path) => {
+                KeelError::conflict(ERROR_EXISTS).param("path", path.display().to_string())
+            }
+            Self::Unplaced(reason) => {
+                KeelError::unavailable(ERROR_UNPLACED).param("reason", reason.to_string())
+            }
+        };
+        error.source(self)
     }
 }
 
@@ -98,7 +114,7 @@ pub(super) struct Finder;
 
 #[async_trait]
 impl PanelCopies for Finder {
-    async fn look(&self, access: StorageAccess, only: Option<Id>) -> Result<Box<dyn FoundCopies>> {
+    async fn look(&self, access: StorageAccess, sought: Sought) -> Result<Box<dyn FoundCopies>> {
         let place = place(
             &access.endpoint,
             &access.bucket,
@@ -117,7 +133,7 @@ impl PanelCopies for Finder {
             .await
             .map_err(|(step, fault)| told(step, &fault, &place))?;
         let shelf = Shelf { client, place };
-        Ok(Box::new(shelf.seen(only).await?))
+        Ok(Box::new(shelf.seen(sought).await?))
     }
 }
 
@@ -127,20 +143,28 @@ struct Shelf {
 }
 
 impl Shelf {
-    async fn seen(self, only: Option<Id>) -> Result<Search> {
-        let Lying { copies, mut unread } = lying(&self.client, only)
+    async fn seen(self, sought: Sought) -> Result<Search> {
+        let (instances, only) = match sought {
+            Sought::All => (self.instances().await?, None),
+            Sought::Server(instance) => (BTreeSet::from([instance]), None),
+            Sought::Copy(id) => (self.instances().await?, Some(id)),
+        };
+        let Lying { copies, mut unread } = lying(&self.client, instances, only)
             .await
             .map_err(|fault| told(Step::List, &fault, &self.place))?;
         if copies.is_empty() && unread.is_empty() {
-            return Err(match only {
-                Some(_) => Refusal::NoSuch,
-                None => Refusal::Nothing,
+            return Err(match sought {
+                Sought::All => Refusal::Nothing(address(&self.place, ROOT)),
+                Sought::Server(instance) => {
+                    Refusal::Nothing(address(&self.place, &folder(instance)))
+                }
+                Sought::Copy(id) => Refusal::Missing(id),
             }
             .error());
         }
         let descriptions: u64 = copies.iter().map(|copy| copy.described).sum();
         if copies.len() + unread.len() > COPIES_MAX || descriptions > DESCRIPTIONS_MAX {
-            return Err(Refusal::TooMany.error());
+            return Err(Refusal::Copies.error());
         }
         let client = &self.client;
         let read = each(copies, |copy| {
@@ -162,7 +186,7 @@ impl Shelf {
             }
         }
         let wanted = waiting.iter().map(|copy| copy.key).collect();
-        let keys = self.keys(wanted).await?;
+        let keys = self.keys(wanted, 0).await?;
         Ok(Search {
             shelf: self,
             keys,
@@ -172,9 +196,16 @@ impl Shelf {
         })
     }
 
-    async fn keys(&self, wanted: BTreeSet<Id>) -> Result<BTreeMap<Id, Key>> {
-        if wanted.len() > KEYS_MAX {
-            return Err(Refusal::TooMany.error());
+    async fn instances(&self) -> Result<BTreeSet<Id>> {
+        instances(&self.client).await.map_err(|fault| match fault {
+            Fault::TooMany => Refusal::Servers.error(),
+            fault => told(Step::List, &fault, &self.place),
+        })
+    }
+
+    async fn keys(&self, wanted: BTreeSet<Id>, held: usize) -> Result<BTreeMap<Id, Key>> {
+        if held + wanted.len() > KEYS_MAX {
+            return Err(Refusal::Keys.error());
         }
         let client = &self.client;
         let keys = each(wanted, |id| {
@@ -273,13 +304,14 @@ impl FoundCopies for Search {
         }
         self.found
             .sort_by_key(|found| Reverse((found.copy.at, found.copy.id)));
+        numbered(&mut self.found, &self.keys);
         let further = self
             .found
             .iter()
             .filter_map(|found| found.phrase)
             .filter(|id| !self.keys.contains_key(id))
             .collect();
-        let mut further = self.shelf.keys(further).await?;
+        let mut further = self.shelf.keys(further, self.keys.len()).await?;
         for key in further.values_mut() {
             key.tried(password).await?;
         }
@@ -313,9 +345,9 @@ impl FoundCopies for Search {
             .found
             .iter()
             .find(|found| found.copy.id == id)
-            .ok_or_else(|| Refusal::NoSuch.error())?;
+            .ok_or_else(|| Refusal::Missing(id).error())?;
         let Some(Key::Open(identity)) = self.keys.get(&found.key) else {
-            return Err(Refusal::NoSuch.error());
+            return Err(Refusal::Missing(id).error());
         };
         let Shelf { client, place } = &self.shelf;
         let held = Held::found(found, identity.clone(), client.clone(), place.clone());
@@ -331,7 +363,7 @@ impl FoundCopies for Search {
                 .create(&made)
                 .map_err(Refusal::Unplaced)?;
             match fs::symlink_metadata(&taken) {
-                Ok(_) => Err(Refusal::Exists),
+                Ok(_) => Err(Refusal::Exists(taken)),
                 Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
                 Err(error) => Err(Refusal::Unplaced(error)),
             }
@@ -353,7 +385,7 @@ impl FoundCopies for Search {
         let into = into.to_owned();
         on_disk(move || {
             fs::hard_link(&draft.0, &into).map_err(|error| match error.kind() {
-                ErrorKind::AlreadyExists => Refusal::Exists,
+                ErrorKind::AlreadyExists => Refusal::Exists(into.clone()),
                 _ => Refusal::Unplaced(error),
             })?;
             drop(draft);
@@ -370,6 +402,25 @@ async fn on_disk(work: impl FnOnce() -> Result<(), Refusal> + Send + 'static) ->
         .await
         .unwrap_or_else(|error| Err(Refusal::Unplaced(io::Error::other(error))))
         .map_err(Refusal::error)
+}
+
+fn numbered(found: &mut [Found], keys: &BTreeMap<Id, Key>) {
+    let recipients: BTreeMap<Id, Recipient> = keys
+        .iter()
+        .filter_map(|(id, key)| match key {
+            Key::Open(identity) => Some((*id, identity.recipient())),
+            Key::Locked(_) | Key::Lost => None,
+        })
+        .collect();
+    let mut seen = Vec::new();
+    for found in found {
+        let recipient = recipients.get(&found.key);
+        let place = seen.iter().position(|earlier| *earlier == recipient);
+        found.copy.key = 1 + place.unwrap_or_else(|| {
+            seen.push(recipient);
+            seen.len() - 1
+        });
+    }
 }
 
 pub(super) struct Found {
@@ -396,6 +447,7 @@ impl Lain {
 
     fn unread(&self, why: Unreadable) -> UnreadCopy {
         UnreadCopy {
+            instance: self.instance,
             object: self.name(SEALED),
             why,
         }
@@ -484,6 +536,7 @@ impl Described {
                 size,
                 customer_data: details.customer_data,
                 secret_key: details.secret_key,
+                key: 0,
             },
         })
     }
@@ -535,12 +588,12 @@ struct Lying {
     unread: Vec<UnreadCopy>,
 }
 
-async fn lying(client: &Client, only: Option<Id>) -> Result<Lying, Fault> {
+async fn lying(client: &Client, instances: BTreeSet<Id>, only: Option<Id>) -> Result<Lying, Fault> {
     let mut lying = Lying {
         copies: Vec::new(),
         unread: Vec::new(),
     };
-    for instance in instances(client).await? {
+    for instance in instances {
         let folder = folder(instance);
         let within = match only {
             Some(id) => format!("{folder}{id}."),
@@ -557,7 +610,8 @@ async fn lying(client: &Client, only: Option<Id>) -> Result<Lying, Fault> {
                 Some((id, DESCRIBED)) => pairs.entry(id).or_default().0 = Some(object.size),
                 Some((id, SEALED)) => pairs.entry(id).or_default().1 = Some(object.size),
                 _ => lying.unread.push(UnreadCopy {
-                    object: object.key,
+                    instance,
+                    object: shown(&object.key),
                     why: Unreadable::Name,
                 }),
             }
@@ -695,8 +749,16 @@ fn folder(instance: Id) -> String {
     within(instance, Some(CopyKind::Panel))
 }
 
+fn address(place: &Place, within: &str) -> String {
+    let parts: Vec<&str> = [place.bucket(), place.prefix(), within]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect();
+    parts.join("/")
+}
+
 fn is_plain_name(name: &str) -> bool {
-    is_archive_name(name) && name.len() <= NAME_MAX && !name.contains(char::is_control)
+    is_archive_name(name) && name.len() <= NAME_MAX && !name.contains(is_unseen)
 }
 
 fn is_digest(text: &str) -> bool {
@@ -707,7 +769,15 @@ fn is_digest(text: &str) -> bool {
 }
 
 fn shown(text: &str) -> String {
-    text.replace(char::is_control, " ")
+    text.replace(is_unseen, " ")
+}
+
+fn is_unseen(sign: char) -> bool {
+    sign.is_control()
+        || matches!(
+            sign,
+            '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
 }
 
 fn unhexed(text: &str) -> Option<Vec<u8>> {
@@ -728,7 +798,55 @@ fn digit(byte: u8) -> Option<u8> {
 
 fn told(step: Step, fault: &Fault, place: &Place) -> KeelError {
     match fault {
-        Fault::TooMany => Refusal::TooMany.error(),
+        Fault::TooMany => Refusal::Copies.error(),
         fault => Reason::of(step, fault, place, Utc::now()).error(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_refusal_has_its_words_with_the_reason_in_both_dictionaries() {
+        let refusals = [
+            Refusal::Ca,
+            Refusal::Nothing("copies/server1/v1/".to_owned()),
+            Refusal::Missing(Id::generate()),
+            Refusal::Servers,
+            Refusal::Copies,
+            Refusal::Keys,
+            Refusal::Exists(PathBuf::from("/tmp/a.tar.zst")),
+            Refusal::Unplaced(io::Error::other("no such device")),
+        ]
+        .map(Refusal::error);
+        for text in [
+            include_str!("../../../../i18n/backup/en.json"),
+            include_str!("../../../../i18n/backup/ru.json"),
+        ] {
+            let words: Value = serde_json::from_str(text).expect("a dictionary");
+            for error in &refusals {
+                let key = error.key();
+                let said = words
+                    .pointer(&format!("/{}", key.replace('.', "/")))
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| panic!("{key} has no words"));
+                assert_eq!(said.matches('{').count(), error.params().len(), "{said}");
+                for name in error.params().keys() {
+                    assert!(said.contains(&format!("{{{name}}}")), "{key}: {said}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_name_is_shown_without_signs_nobody_sees() {
+        assert_eq!(shown("a\u{1b}[2J\nb"), "a [2J b");
+        for sign in "\u{200e}\u{200f}\u{202a}\u{202e}\u{2066}\u{2069}".chars() {
+            assert_eq!(shown(&format!("a{sign}b")), "a b");
+            assert!(!is_plain_name(&format!("a{sign}b.tar.zst")));
+        }
+        assert_eq!(shown("münchen.example.com"), "münchen.example.com");
+        assert!(is_plain_name("a-b.tar.zst"));
     }
 }

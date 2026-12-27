@@ -694,6 +694,13 @@ impl fmt::Debug for StorageAccess {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sought {
+    All,
+    Server(Id),
+    Copy(Id),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FoundCopy {
     pub id: Id,
@@ -707,10 +714,12 @@ pub struct FoundCopy {
     pub size: u64,
     pub customer_data: bool,
     pub secret_key: bool,
+    pub key: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnreadCopy {
+    pub instance: Id,
     pub object: String,
     pub why: Unreadable,
 }
@@ -747,7 +756,7 @@ pub enum Unreadable {
 
 #[async_trait]
 pub trait PanelCopies: Send + Sync {
-    async fn look(&self, access: StorageAccess, only: Option<Id>) -> Result<Box<dyn FoundCopies>>;
+    async fn look(&self, access: StorageAccess, sought: Sought) -> Result<Box<dyn FoundCopies>>;
 }
 
 #[async_trait]

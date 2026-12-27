@@ -3,11 +3,11 @@ use std::path::Path;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use keel_age::{Identity, Opener, Sealer, description_key};
+use keel_age::{Identity, Opener, Sealer, description_key, seal_with_passphrase};
 use keel_sdk::prelude::*;
 use keel_sdk::serde_json;
 use keel_system::backup::api::{
-    CopyKind, FoundCopies, PanelCopies, Parcel, UnreadCopy, Unreadable,
+    CopyKind, FoundCopies, PanelCopies, Parcel, Sought, UnreadCopy, Unreadable,
 };
 use keel_system::backup::storage::PASSWORD as REPLACE;
 use keel_testkit::{Passphrase, Restore};
@@ -21,13 +21,23 @@ const STATES: &str = "SELECT state FROM backup_copy";
 const ARCHIVE: &str =
     "SELECT json_build_object('digest', digest, 'details', details)::text FROM backup_archive";
 
-async fn looked(stand: &Stand, only: Option<Id>) -> Box<dyn FoundCopies> {
+async fn looked(stand: &Stand, sought: Sought) -> Box<dyn FoundCopies> {
     let finder = stand.service::<dyn PanelCopies>();
-    finder.look(stand.access(), only).await.expect("looks")
+    finder.look(stand.access(), sought).await.expect("looks")
+}
+
+async fn unfound(stand: &Stand, sought: Sought) -> String {
+    let finder = stand.service::<dyn PanelCopies>();
+    let looked = finder.look(stand.access(), sought).await;
+    stand.refusal(looked.map(|_| ()))
 }
 
 async fn found(stand: &Stand, password: &str) -> Box<dyn FoundCopies> {
-    let mut found = looked(stand, None).await;
+    opened(stand, Sought::All, password).await
+}
+
+async fn opened(stand: &Stand, sought: Sought, password: &str) -> Box<dyn FoundCopies> {
+    let mut found = looked(stand, sought).await;
     let password = Zeroizing::new(password.to_owned());
     assert!(found.unlock(&password).await.expect("opens the keys"));
     found
@@ -56,29 +66,76 @@ fn is_empty(directory: &Path) -> bool {
     entries.next().is_none()
 }
 
-fn relabelled(stand: &Stand, identity: &Identity, label: &str) {
-    let name = described(stand);
-    let read = |text: &[u8]| -> Value { serde_json::from_slice(text).expect("a document") };
-    let mut envelope = read(&stand.shelved()[&name]);
+fn read(text: &[u8]) -> Value {
+    serde_json::from_slice(text).expect("a document")
+}
+
+fn unsealed(identity: &Identity, sealed: &[u8]) -> Vec<u8> {
+    let (mut opener, mut text) = (Opener::with(identity), Vec::new());
+    opener.update(sealed, &mut text).expect("opens");
+    opener.finish(&mut text).expect("ends");
+    text
+}
+
+fn sealed(identity: &Identity, text: &[u8]) -> Vec<u8> {
+    let (mut sealed, mut sealer) = Sealer::to(&identity.recipient()).expect("a sealer");
+    sealer.update(text, &mut sealed).expect("seals");
+    sealer.finish(&mut sealed).expect("ends");
+    sealed
+}
+
+fn rewritten(
+    description: &[u8],
+    (opens, seals): (&Identity, &Identity),
+    change: impl FnOnce(&mut Value, &mut Value),
+) -> Vec<u8> {
+    let mut envelope = read(description);
     let mut body = read(envelope["body"].as_str().expect("a body").as_bytes());
-    let sealed = STANDARD
+    let kept = STANDARD
         .decode(body["sealed"].as_str().expect("a sealed part"))
         .expect("base64");
-    let mut text = Vec::new();
-    let mut opener = Opener::with(identity);
-    opener.update(&sealed, &mut text).expect("opens");
-    opener.finish(&mut text).expect("ends");
-    let mut contents = read(&text);
-    contents["label"] = json!(label);
-    let (mut sealed, mut sealer) = Sealer::to(&identity.recipient()).expect("a sealer");
-    let text = contents.to_string();
-    sealer.update(text.as_bytes(), &mut sealed).expect("seals");
-    sealer.finish(&mut sealed).expect("ends");
-    body["sealed"] = json!(STANDARD.encode(sealed));
+    let mut contents = read(&unsealed(opens, &kept));
+    change(&mut body, &mut contents);
+    let contents = sealed(seals, contents.to_string().as_bytes());
+    body["sealed"] = json!(STANDARD.encode(contents));
     let body = body.to_string();
-    envelope["mac"] = json!(hex(&description_key(identity).sign(body.as_bytes())));
+    envelope["mac"] = json!(hex(&description_key(seals).sign(body.as_bytes())));
     envelope["body"] = json!(body);
-    stand.shelve(&name, Some(envelope.to_string().into_bytes()));
+    envelope.to_string().into_bytes()
+}
+
+fn relabelled(stand: &Stand, identity: &Identity, label: &str) {
+    let name = described(stand);
+    let text = rewritten(
+        &stand.shelved()[&name],
+        (identity, identity),
+        |_, contents| {
+            contents["label"] = json!(label);
+        },
+    );
+    stand.shelve(&name, Some(text));
+}
+
+fn repeated(stand: &Stand, name: &str, keys: (&Identity, &Identity)) -> (Id, String) {
+    let (id, key) = (Id::generate(), Id::generate());
+    let shelved = stand.shelved();
+    let text = rewritten(&shelved[name], keys, |body, _| {
+        body["id"] = json!(id);
+        body["keyId"] = json!(key);
+    });
+    let archive = unsealed(keys.0, &shelved[&name.replace(".json", ".age")]);
+    let within = format!("v1/{}/panel/{id}", stand.harness.instance());
+    stand.shelve(&format!("{within}.json"), Some(text));
+    stand.shelve(&format!("{within}.age"), Some(sealed(keys.1, &archive)));
+    let file = seal_with_passphrase(keys.1.to_text().as_bytes(), PASSWORD);
+    let key = format!("v1/keys/{key}.age");
+    stand.shelve(&key, Some(file.expect("a key file")));
+    (id, key)
+}
+
+fn numbered(found: &dyn FoundCopies) -> Vec<(Id, usize)> {
+    let copies = found.copies().into_iter();
+    copies.map(|copy| (copy.id, copy.key)).collect()
 }
 
 #[test]
@@ -100,7 +157,7 @@ fn a_copy_of_the_panel_comes_back_from_its_storage_alone() {
         let access = format!("{:?}", stand.access());
         let secret = stand.access().secret_key;
         assert!(!access.contains(secret.as_str()), "{access}");
-        let mut found = looked(&stand, None).await;
+        let mut found = looked(&stand, Sought::All).await;
         assert!(found.is_locked() && found.copies().is_empty());
         let wrong = Zeroizing::new("another password".to_owned());
         assert!(!found.unlock(&wrong).await.expect("is tried"));
@@ -109,6 +166,7 @@ fn a_copy_of_the_panel_comes_back_from_its_storage_alone() {
         let mut unread = found.unread();
         unread.sort_by_key(|copy| copy.object.clone());
         let row = |id: Id, why: Unreadable| UnreadCopy {
+            instance: stand.harness.instance(),
             object: format!("{within}/{id}.age"),
             why,
         };
@@ -147,14 +205,12 @@ fn a_copy_of_the_panel_comes_back_from_its_storage_alone() {
         assert_eq!(stand.refusal(halted), "backup.copy.error.halted");
         assert!(is_empty(&directory));
 
-        let one = looked(&stand, Some(copy.id)).await;
+        let one = looked(&stand, Sought::Copy(copy.id)).await;
         assert!(one.is_locked() && one.unread().is_empty());
-        let finder = stand.service::<dyn PanelCopies>();
-        let none = finder.look(stand.access(), Some(Id::generate())).await;
-        assert_eq!(
-            stand.refusal(none.map(|_| ())),
-            "backup.found.error.nothing"
-        );
+        let none = unfound(&stand, Sought::Copy(Id::generate())).await;
+        assert_eq!(none, "backup.found.error.missing");
+        let none = unfound(&stand, Sought::Server(Id::generate())).await;
+        assert_eq!(none, "backup.found.error.nothing");
         assert!(stand.shelved() == before);
         stand.harness.finish().await;
     });
@@ -240,6 +296,83 @@ fn a_copy_that_was_tampered_with_leaves_no_file() {
         for search in [&outside, &changed, &moved] {
             assert!(search.copies().is_empty());
         }
+        stand.harness.finish().await;
+    });
+}
+
+#[test]
+fn copies_are_told_apart_by_the_key_that_opens_them_and_not_by_its_id() {
+    limited(async || {
+        let stand = standing().await;
+        sent(&stand).await;
+        let name = described(&stand);
+        let first = found(&stand, PASSWORD).await;
+        let earliest = first.copies()[0].id;
+        let phrase = first.passphrase(earliest).expect("a passphrase");
+        let own: Identity = phrase.parse().expect("a key");
+        let other = Identity::generate().expect("a key");
+        let (twin, _) = repeated(&stand, &name, (&own, &own));
+        let (stranger, key) = repeated(&stand, &name, (&own, &other));
+
+        let instance = Sought::Server(stand.harness.instance());
+        let all = opened(&stand, instance, PASSWORD).await;
+        let wanted = [(stranger, 1), (twin, 2), (earliest, 2)];
+        assert_eq!(numbered(all.as_ref()), wanted);
+
+        let into = stand.harness.data_dir().join("new/copy.tar.zst");
+        let one = opened(&stand, Sought::Copy(stranger), PASSWORD).await;
+        assert_eq!(numbered(one.as_ref()), [(stranger, 1)]);
+        let fetched = one.fetch(stranger, &into, &|| false).await;
+        fetched.expect("is fetched");
+
+        stand.shelve(&key, Some(b"not a key".to_vec()));
+        let rest = found(&stand, PASSWORD).await;
+        assert_eq!(numbered(rest.as_ref()), [(twin, 1), (earliest, 1)]);
+        assert_eq!(why(rest.as_ref()), [Unreadable::Key]);
+        assert_eq!(rest.unread()[0].instance, stand.harness.instance());
+        let one = opened(&stand, Sought::Copy(twin), PASSWORD).await;
+        assert_eq!(numbered(one.as_ref()), [(twin, 1)]);
+        assert!(one.unread().is_empty());
+        stand.harness.finish().await;
+    });
+}
+
+#[test]
+fn too_many_keys_or_servers_are_refused_until_one_is_named() {
+    limited(async || {
+        let stand = standing().await;
+        sent(&stand).await;
+        let own = stand.harness.instance();
+        let locked = |instance: Id| {
+            let (id, body) = (Id::generate(), json!({ "keyId": Id::generate() }));
+            let text = json!({ "format": 1, "body": body.to_string(), "mac": "00" });
+            let within = format!("v1/{instance}/panel/{id}");
+            stand.shelve(&format!("{within}.age"), Some(vec![0; 9]));
+            stand.shelve(
+                &format!("{within}.json"),
+                Some(text.to_string().into_bytes()),
+            );
+            id
+        };
+        for _ in 0..15 {
+            locked(own);
+        }
+        assert!(looked(&stand, Sought::All).await.is_locked());
+        let last = locked(own);
+        let keys = "backup.found.error.too_many_keys";
+        assert_eq!(unfound(&stand, Sought::All).await, keys);
+        assert!(looked(&stand, Sought::Copy(last)).await.is_locked());
+
+        let other = Id::generate();
+        locked(other);
+        assert!(looked(&stand, Sought::Server(other)).await.is_locked());
+        for _ in 0..199 {
+            let name = format!("v1/{}/panel/a.json", Id::generate());
+            stand.shelve(&name, Some(Vec::new()));
+        }
+        let servers = "backup.found.error.too_many_servers";
+        assert_eq!(unfound(&stand, Sought::All).await, servers);
+        assert!(looked(&stand, Sought::Server(other)).await.is_locked());
         stand.harness.finish().await;
     });
 }

@@ -890,9 +890,12 @@ times. How the copies are found and checked is in
 
 Without `--id` it takes the newest copy by the time in its description, and says so when an earlier copy
 holds an archive that was taken later. Copies of several installations are refused with their names until
-`--server` chooses one. The rule of `keel restore` about versions is applied before the download. The
-archive goes to `<data_dir>/backups/` or `--out`, and the passphrase of `secret.key` to a file of the mode
-0600 beside it or to `--passphrase-file`; neither replaces a file, and the passphrase is not printed. At
+`--server` chooses one. Copies of one server under different keys, or some that are left out because of their
+key, password or signature, are listed and refused until `--id` chooses one
+([04-storage.md](04-storage.md#finding-copies-without-the-database)). The rule of `keel restore` about
+versions is applied before the download. The archive goes to `<data_dir>/backups/` or `--out`, and the passphrase of `secret.key` to a file of the mode
+0600 beside it or to `--passphrase-file`; neither replaces a file, and the passphrase is not printed. SIGINT,
+SIGTERM and SIGHUP stop the download and remove what was written of it. At
 the end the command prints what to run: stop the service, restore, remove the file with the passphrase and
 start the service. `keel restore --passphrase-file <path>` takes that file, before
 `KEEL_BACKUP_PASSPHRASE`, and warns when others can read it. The files belong to the user who runs the

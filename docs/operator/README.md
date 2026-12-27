@@ -850,10 +850,21 @@ unless the copy was made with `customerData=true`.
 Other ways to call it:
 
 - `--list` shows the copies: the time, the server, the version of Keel, the size, whether the data of
-  customers is in it, and the id. A copy that cannot be read is shown with the reason, and the others stay
-  usable. `--id <id>` fetches one of them.
+  customers is in it, the key and the id. Copies with the same number of the key are under one key. A copy that
+  cannot be read is shown with the reason, and the others stay usable. `--id <id>` fetches one of them.
+- **After a new key**, that is, after "Strangers learned it", choose the copy yourself with `--id` as long as copies
+  under both keys lie in the storage. The command then lists them and fetches nothing. A stranger with the
+  earlier key file, its password and access to the bucket can put a copy of his own there and give it any time, so the
+  latest time does not prove that a copy is yours. Take one you know: made after the change, at the time of
+  your schedule, under the same key as the others of those days. The command also leaves the choice to
+  you when a copy is left out because of its key, the password or its signature. It cannot notice
+  one thing: when the new key and all copies under it were deleted, it sees only the earlier ones and takes
+  the newest of them. Look at its time and compare it with your schedule before you restore it.
 - When several servers send to one folder, the command names them and fetches nothing. Choose with
   `--server <name>`.
+- When there are too many servers, copies or keys to go through, name the server with `--server` and the id of
+  its installation, or the copy with `--id`. Both are in the names in the bucket:
+  `v1/<installation>/panel/<id>.age`. Over 200 servers only `--server` helps.
 - `--out` and `--passphrase-file` name other places for the two files. Nothing is ever overwritten.
 - `--region` is needed only when the storage does not tell its region, and `--ca <file>` for a storage whose
   certificate comes from an authority of your own.

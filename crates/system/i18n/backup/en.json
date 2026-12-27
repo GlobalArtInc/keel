@@ -76,6 +76,18 @@
       "name": "{archive} is not the name of an archive under the backup directory",
       "not_found": "There is no copy named {archive}, neither on this server nor in a storage"
     },
+    "found": {
+      "error": {
+        "ca": "The file of the authority holds no certificate in PEM",
+        "exists": "There is already a file at {path}, and it is not overwritten",
+        "missing": "There is no copy of the panel with the id {id} in this folder of the bucket. Check the id and the folder",
+        "nothing": "There is no copy of the panel in the storage at {place}. Check the bucket, the folder and the server",
+        "too_many_copies": "There are more copies of the panel than are read at once. Name one copy with --id, or one server with --server and the id of its installation",
+        "too_many_keys": "The copies are under more than {limit} keys, and the password is not tried on so many. Name one copy with --id, or one server with --server and the id of its installation",
+        "too_many_servers": "There are copies of more than {limit} servers. Name one with --server and the id of its installation: copies of each server lie in the folder v1 under this id",
+        "unplaced": "The archive could not be put into its place: {reason}"
+      }
+    },
     "list": {
       "title": "Backups"
     },
