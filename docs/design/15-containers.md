@@ -330,9 +330,9 @@ the DNAT of the engine catches it there.
    Debian 13 has 26.1.5. To be proven on the stand (C6);
 2. for every port of an own container on `site_address`, when that is not 127.0.0.1, everything that
    does not come from `panel_addresses` is dropped, the server itself included;
-3. a new connection to the port of an own container on `127.0.0.1` or `::1` is refused while the
-   container is down on purpose: TCP with `reject with tcp reset`, UDP with `reject`. See "The port
-   of a container that is down" below.
+3. a new TCP connection to the port of an own container on `127.0.0.1` or `::1` is refused with
+   `reject with tcp reset` while the container does not run. See "The port of a container that is
+   down" below.
 
 The table is made from the addresses recorded with each container when it was created, recreated or
 adopted, and never from its description and the policy of today: the engine publishes a port where
@@ -382,44 +382,61 @@ user of the server may take a port from 1024 up. While the container is down, th
 customer could stand on its port and answer the visitors of somebody else's domain, so rule 3
 refuses the port.
 
-- Refused are the ports of a container with `want: stopped`, the ports of one that an operation
-  stops, restarts or replaces, and for 10 minutes the ports a container has left by a removal, an
-  update, a `recreate`, a `change` or a way back. The 10 minutes are kept in `vacated.json`
-  (section 11), everything else follows from the records.
-- A port stays open while a container that runs has it, an own or a foreign one, and while it
-  belongs to another own container with `want: running`. A port another container has got meanwhile
-  is therefore opened by its start.
+- Refused are the ports of every own container that does not run, whether a person has stopped it,
+  it has fallen or it waits for its start, and the ports of one that an operation stops, restarts or
+  replaces. The ports a container has left by a removal, an update, a `recreate`, a `change` or a
+  way back are refused for 10 minutes more; they are kept in `vacated.json` (section 11).
+- A port stays open while a container that runs has it, an own or a foreign one. A port another
+  container has got meanwhile is therefore opened by its start.
+- The engine never restarts an own container: its restart policy there is `no`, also after `adopt`,
+  which makes the container anew. A foreign container has no record, so its ports are never refused
+  for its own sake. When a person has given an own container another policy with `docker update`, the
+  engine calls it `restarting` between a fall and the next start, and then its port stays open.
 - The rule stands before the container is stopped, because it refuses only the packet that opens a
   connection: the live requests end within the usual grace period, and no moment is left between the
   end of the listener and the rule. New requests get an error of nginx from then on.
 - At a start the ports are checked, the engine starts the container, the container runs and then the
   rule is lifted. The rule refuses connections and not listeners, so it is not in the way of the
-  engine.
+  engine. The service does the same with a fallen container, so its port is refused no longer than
+  the pause before the start and the start itself take.
 - The rule acts before the engine does. With `userland-proxy` the listener is the proxy of Docker;
   without it, and with netavark, the address is replaced in `nat output` at priority `-100`. From
   outside nothing gets here: rule 1 drops `127.0.0.0/8`, and the kernel drops `::1`. To be proven on
   the stand (C6).
-- The rules come back with the rest of the table, at the start of the service and on every pass, 30
-  seconds apart at most. Then the engine is asked what runs, so a container with `want: stopped`
-  that a person has started past Keel is opened by the nearest pass. When the engine does not answer,
-  the records alone decide and such a container is refused until it does.
-- These are at most four rules, one for each address and protocol with the list of its ports.
+- Every pass of the service begins with the rules and starts the containers after them, the first
+  one after a boot of the server too. A pass follows the fall of a container by about a second and
+  another pass by 30 seconds at most. The engine is asked what runs, so a container with
+  `want: stopped` that a person has started past Keel is opened by the nearest pass. When the engine
+  does not answer, the records alone decide: a container with `want: running` and without an open
+  operation is taken for one that runs, and the others are refused.
+- These are at most two rules, one for each address with the list of its ports.
+- When another program listens on the port of a container that does not run, the container has the
+  problem `containers.failed.port_held` with its name and the address, and the log of the service
+  says so once. The program is not reached on 127.0.0.1, and the container does not start until the
+  port is free.
+- An update of Keel cuts nobody off by itself. The first pass that has no `spared.json` yet and gets
+  an answer of the engine writes there the ports of containers that do not run and that another
+  program listens on. They stay open, and the same problem names them. The file is written before
+  the rules, so a break in the middle neither loses an exception nor makes another pass the first. No
+  later pass adds one: a fallen container and a quick program would be enough to get it. An
+  exception ends when the port is free, when the container runs or is removed, or when it gets
+  another port; from then on the port is refused like any other, after a removal and a change for the
+  usual 10 minutes. A `spared.json` that cannot be read holds no exceptions and is written anew.
 
 What this does not cover:
 
-- A container that has fallen or ended by itself has `want: running`, and its port is not refused.
-  The same goes for the time between a boot of the server and the start of the container. Whoever
-  takes the port then gets the visitors, and the container is not started until the port is free
-  (`containers.failed.port_taken`).
-- The service is ordered before the engine but not before the processes of the users, so at a boot
-  the port of a stopped container is open until the service is ready. After a `flush ruleset` it is
-  open until the next pass.
-- The rule does not ask who listens. A program of root that takes the port of a stopped container is
-  not reached on 127.0.0.1 either, until the container is removed or gets another port. This is why
-  `containers.create` without `start` is refused as well when a listener that is no container has the
-  port.
-- UDP has no opening packet to tell. While a UDP port is refused, so are the answers to a local
-  program that happens to send from the same number.
+- A program that takes the port in the second between a fall and the pass gets the requests of that
+  second. The same goes for the time after a `flush ruleset`, until the next pass.
+- The service is ordered before the engine but neither before nginx nor before the processes of the
+  users. At a boot nginx may answer already while the ports are still open: those of stopped
+  containers until the service is ready, those of containers with `want: running` until the engine
+  answers and the first pass has asked it.
+- The rule does not ask who listens. A program of one's own that takes the port of a stopped
+  container later is not reached on 127.0.0.1 either, until the container is removed or gets another
+  port. This is why `containers.create` without `start` is refused as well when a listener that is no
+  container has the port.
+- UDP ports are not refused: a site is reached over TCP only, and a refusal by number would also hit
+  the answers to a local program that happens to send from it.
 
 ## 10. Images, registries, labels
 
@@ -483,7 +500,8 @@ What this does not cover:
 | `touched.json` | the volumes and folders of section 6 |
 | `ops/<op>.json` | the operation, the mark of its arguments, the step, the outcome. Kept for 7 days |
 | `leads/<op>` | a file that whoever carries out an operation keeps locked with `flock` until the end |
-| `vacated.json` | the ports on `127.0.0.1` and `::1` that containers have left and until when each is refused (section 9), the latest 1024. If it cannot be read, it counts as empty and is written anew |
+| `vacated.json` | the TCP ports on `127.0.0.1` and `::1` that containers have left and until when each is refused (section 9), the latest 1024. If it cannot be read, it counts as empty and is written anew |
+| `spared.json` | the ports the first pass has left to the programs that listened on them (section 9). It is there from the first pass on, mostly empty |
 | `watch.json` | what the service keeps: the boot it has seen, the containers it still has to start after that boot, the problems it found |
 | `files/` | section 8; `files/<owner>/index.json` says which name of the owner is which file |
 | `key` | 32 random bytes, `0600`: the key of the marks of section 8 |
@@ -1142,7 +1160,7 @@ the setup command with its service, and files with folders are merged.
 | C3c | the path `files/<owner>` replaced by a link beforehand | refused, the target of the link untouched |
 | C4 | Podman: a volume and a folder with `idmap`, postgres and nginx, recreation, two containers on one volume; space before and after three containers of one image | data reads, owners are right, numbers 0–65535 on disk; the growth of space is recorded. 0700 directories above a folder do not hinder mounting. If they do, work stops and the design is decided again; permissions are not loosened |
 | C5 | reboot with a container with `want: running`, a stopped one and a failed one; power cut at every step of an update | the first is started, the stopped one is not; after an update exactly one of the two containers runs; the port is not open to a neighbouring machine at any moment |
-| C6 | from a neighbouring machine: a `127.0.0.1` port on Docker 26.1.5; a port on `site_address`; `flush ruleset`; from the server itself, with another process on the port: a `127.0.0.1` port of a container that is stopped, runs again, is removed | closed; closed to all but the panel; the rules are back within 30 seconds; refused, the container answers, refused |
+| C6 | from a neighbouring machine: a `127.0.0.1` port on Docker 26.1.5; a port on `site_address`; `flush ruleset`; from the server itself, with another process on the port: a `127.0.0.1` port of a container that is stopped, runs again, has fallen, is removed | closed; closed to all but the panel; the rules are back within 30 seconds; refused, the container answers, refused, refused |
 | C7 | root is logged in to a private registry; `image.pull` from it without a password | the registry refuses, there is no image |
 | C8 | an image with the label `io.containers.autoupdate` and labels other programs act on; `podman auto-update` | the labels are empty and nothing happens. Otherwise creating from an image with such labels is refused |
 | C9 | a container writes 1 GB into its log | Docker no more than 30 MB, Podman about 30 MB, the tail reads |

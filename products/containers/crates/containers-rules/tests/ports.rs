@@ -248,7 +248,6 @@ fn a_port_nobody_answers_on_is_refused_only_on_the_loopback() {
         refused,
         [
             format!("ip daddr 127.0.0.1 tcp dport {{ 18080, 18081 }} {new}"),
-            "ip daddr 127.0.0.1 udp dport { 18053 } reject".to_owned(),
             format!("ip6 daddr ::1 tcp dport {{ 18080 }} {new}"),
         ]
     );

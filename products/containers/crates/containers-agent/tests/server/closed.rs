@@ -1,3 +1,4 @@
+use std::fs;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
@@ -10,9 +11,10 @@ use super::change::{change, port, standing};
 use super::fake::{Fake, set_running};
 use super::keeper::{HALF_A_MINUTE, Time, begin, boot, fall};
 use super::steps::{NEW, OLD, failed, finish, new_id, update};
-use super::{Ports, Room, alone, asked, create, key, op, own, plain, shop};
+use super::{Ports, Room, alone, asked, create, key, listens, op, own, plain, shop};
 
 const NOTHING: [u16; 0] = [];
+const PORT_HELD: &str = "containers.failed.port_held";
 
 fn closed(ports: &Ports) -> Vec<u16> {
     let closed = ports.closed.lock().unwrap();
@@ -38,6 +40,18 @@ fn tell_at(fake: &Fake, ports: Ports, calls: &'static [&'static str], say: Sende
         tell_at(&next, ports, rest, say);
     };
     fake.world().on_call = Some((*call, Box::new(act)));
+}
+
+fn told(room: &Room) -> Vec<String> {
+    let problems = room.server().problems().unwrap().into_iter();
+    let told = problems.map(|one| {
+        assert!(one.container.is_some());
+        let params = one.failure.params();
+        assert_eq!(params["name"], OLD);
+        assert_eq!(params["address"], "127.0.0.1:18080");
+        one.failure.key().to_owned()
+    });
+    told.collect()
 }
 
 fn about(number: usize, id: &ContainerId) -> Value {
@@ -174,11 +188,12 @@ fn a_former_port_is_closed_after_a_change_and_a_failed_change_closes_nothing_mor
 }
 
 #[test]
-fn before_the_engine_is_up_the_records_alone_tell_which_ports_are_closed() {
+fn before_the_engine_is_up_the_records_decide_and_then_every_port_is_closed_before_a_start() {
     let room = shop();
     own(&room);
     let mut spec = plain("idle");
-    spec["ports"] = json!([{ "server_port": 18081, "container_port": 80, "protocol": "tcp" }]);
+    spec["networks"] = json!([{ "name": "shop" }]);
+    spec["ports"] = json!([port(18081)]);
     let request = json!({ "op": op(2), "stack": "shop", "spec": spec, "start": true });
     let server = room.server();
     let idle = server.create(&asked(request)).unwrap().id.unwrap();
@@ -187,6 +202,100 @@ fn before_the_engine_is_up_the_records_alone_tell_which_ports_are_closed() {
     room.ports.closed.lock().unwrap().clear();
     room.ports.is_off.store(true, Ordering::SeqCst);
     boot(&room, "one");
-    begin(&room, &Time::default()).unwrap();
+    let mut keeper = begin(&room, &Time::default()).unwrap();
     assert_eq!(closed(&room.ports), [18081]);
+
+    room.ports.is_off.store(false, Ordering::SeqCst);
+    let seen = seen_at(&room, &["/start"]);
+    keeper.pass();
+    assert_eq!(seen.recv().unwrap(), [18080, 18081]);
+    assert_eq!(room.fake.world().running(), [OLD]);
+    assert_eq!(closed(&room.ports), [18081]);
+}
+
+#[test]
+fn the_port_of_a_fallen_container_is_closed_until_the_service_has_started_it() {
+    let room = shop();
+    own(&room);
+    boot(&room, "one");
+    let time = Time::default();
+    let mut keeper = begin(&room, &time).unwrap();
+    keeper.pass();
+    assert_eq!(closed(&room.ports), NOTHING);
+    let seen = seen_at(&room, &["/start"]);
+    fall(&room, OLD, 137);
+    keeper.pass();
+    assert_eq!(closed(&room.ports), [18080]);
+    time.pass(Duration::from_secs(1));
+    keeper.pass();
+    assert_eq!(seen.recv().unwrap(), [18080]);
+    assert_eq!(closed(&room.ports), NOTHING);
+
+    fall(&room, OLD, 137);
+    *room.ports.busy.lock().unwrap() = vec![listens("127.0.0.1", 18080)];
+    for _ in 0..2 {
+        time.pass(HALF_A_MINUTE);
+        keeper.pass();
+        assert_eq!(closed(&room.ports), [18080]);
+        assert_eq!(told(&room), [PORT_HELD]);
+    }
+    room.ports.busy.lock().unwrap().clear();
+    time.pass(HALF_A_MINUTE);
+    keeper.pass();
+    assert_eq!(room.fake.world().running(), [OLD]);
+    assert_eq!(closed(&room.ports), NOTHING);
+    assert!(told(&room).is_empty());
+}
+
+#[test]
+fn only_the_first_pass_leaves_a_port_to_the_program_that_already_has_it() {
+    let room = shop();
+    let id = own(&room);
+    boot(&room, "one");
+    assert_eq!(key(room.server().stop(&asked(about(2, &id)))), "yes");
+    let stranger = |is_there: bool| {
+        let taken = is_there.then(|| listens("127.0.0.1", 18080));
+        *room.ports.busy.lock().unwrap() = Vec::from_iter(taken);
+    };
+    let spared = room.state().join("spared.json");
+    let time = Time::default();
+    stranger(true);
+
+    fs::remove_file(&spared).unwrap();
+    room.ports.is_off.store(true, Ordering::SeqCst);
+    begin(&room, &time).unwrap();
+    assert_eq!(closed(&room.ports), NOTHING);
+    assert!(!spared.exists());
+    room.ports.is_off.store(false, Ordering::SeqCst);
+
+    room.ports.is_broken.store(true, Ordering::SeqCst);
+    assert_eq!(key(begin(&room, &time)), "failed.port_rules");
+    assert!(spared.exists());
+    room.ports.is_broken.store(false, Ordering::SeqCst);
+    let mut keeper = begin(&room, &time).unwrap();
+    keeper.pass();
+    assert_eq!(closed(&room.ports), NOTHING);
+    assert_eq!(told(&room), [PORT_HELD]);
+
+    stranger(false);
+    keeper.pass();
+    assert_eq!(closed(&room.ports), [18080]);
+    assert!(told(&room).is_empty());
+    stranger(true);
+    keeper.pass();
+    assert_eq!(closed(&room.ports), [18080]);
+    assert_eq!(told(&room), [PORT_HELD]);
+
+    fs::write(&spared, "{").unwrap();
+    begin(&room, &time).unwrap();
+    assert_eq!(closed(&room.ports), [18080]);
+
+    fs::remove_file(&spared).unwrap();
+    let mut keeper = begin(&room, &time).unwrap();
+    assert_eq!(closed(&room.ports), NOTHING);
+    let remove = json!({ "op": op(3), "container": { "id": id } });
+    assert_eq!(key(room.server().remove(&asked(remove))), "yes");
+    keeper.pass();
+    assert_eq!(closed(&room.ports), [18080]);
+    assert!(told(&room).is_empty());
 }

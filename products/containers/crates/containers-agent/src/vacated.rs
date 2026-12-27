@@ -4,8 +4,10 @@ use std::time::{Duration, SystemTime};
 use keel_containers_rules::ports::{Protocol, Taken};
 use serde::{Deserialize, Serialize};
 
+use crate::closed::Down;
 use crate::error::Error;
 use crate::lock::Guard;
+use crate::names::EngineName;
 use crate::operations::seconds;
 use crate::store::Store;
 use crate::stored;
@@ -17,9 +19,9 @@ const MOST: usize = 1024;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Vacated {
+    name: EngineName,
     address: IpAddr,
     port: u16,
-    protocol: Protocol,
     until: u64,
 }
 
@@ -33,7 +35,15 @@ impl Vacated {
         Taken {
             address: self.address,
             port: self.port,
-            protocol: self.protocol,
+            protocol: Protocol::Tcp,
+        }
+    }
+
+    fn down(&self) -> Down {
+        Down {
+            container: None,
+            name: self.name.clone(),
+            place: self.place(),
         }
     }
 }
@@ -43,16 +53,17 @@ impl<'a> VacatedList<'a> {
         Self { store }
     }
 
-    pub(crate) fn closed(self, now: SystemTime) -> Vec<Taken> {
+    pub(crate) fn closed(self, now: SystemTime) -> Vec<Down> {
         let now = seconds(now);
         let kept = self.read().unwrap_or_default();
         let closed = kept.iter().filter(|one| one.until > now);
-        closed.map(Vacated::place).collect()
+        closed.map(Vacated::down).collect()
     }
 
     pub(crate) fn add(
         self,
         guard: &Guard<'_>,
+        name: &EngineName,
         left: &[Taken],
         now: SystemTime,
     ) -> Result<(), Error> {
@@ -61,9 +72,9 @@ impl<'a> VacatedList<'a> {
             for place in left.iter().filter(|place| place.can_be_refused()) {
                 kept.retain(|one| one.place() != *place);
                 kept.push(Vacated {
+                    name: name.clone(),
                     address: place.address,
                     port: place.port,
-                    protocol: place.protocol,
                     until,
                 });
             }
@@ -135,33 +146,35 @@ mod tests {
             .lock(Instant::now() + Duration::from_secs(10))
             .unwrap();
         let list = VacatedList::new(&store);
+        let name = EngineName::new("magazine").unwrap();
+        let closed = |now| -> Vec<Taken> {
+            let closed = list.closed(now).into_iter();
+            closed.map(|down| down.place).collect()
+        };
         let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
         let elsewhere = Taken {
             address: IpAddr::from([192, 0, 2, 10]),
             ..at(18080)
         };
-        assert!(list.closed(start).is_empty());
-        list.add(&guard, &[at(18080), elsewhere, at(443)], start)
-            .unwrap();
-        assert_eq!(
-            list.closed(start + HELD - Duration::from_secs(1)),
-            [at(18080)]
-        );
-        assert!(list.closed(start + HELD).is_empty());
+        assert!(closed(start).is_empty());
+        let left = [at(18080), elsewhere, at(443)];
+        list.add(&guard, &name, &left, start).unwrap();
+        assert_eq!(closed(start + HELD - Duration::from_secs(1)), [at(18080)]);
+        assert!(closed(start + HELD).is_empty());
 
         let earlier = start - Duration::from_secs(500_000);
         list.prune(&guard, earlier).unwrap();
-        assert_eq!(list.closed(earlier), [at(18080)]);
-        assert!(list.closed(earlier + HELD).is_empty());
+        assert_eq!(closed(earlier), [at(18080)]);
+        assert!(closed(earlier + HELD).is_empty());
         list.prune(&guard, earlier + HELD).unwrap();
         assert!(list.read().unwrap().is_empty());
 
         let many: Vec<Taken> = (0..=1024).map(|place| at(20_000 + place)).collect();
-        list.add(&guard, &many, start).unwrap();
-        assert_eq!(list.closed(start), many[1..]);
+        list.add(&guard, &name, &many, start).unwrap();
+        assert_eq!(closed(start), many[1..]);
 
         std::fs::write(root.join(FILE), "{").unwrap();
-        assert!(list.closed(start).is_empty());
+        assert!(closed(start).is_empty());
         list.prune(&guard, start).unwrap();
         assert_eq!(list.read(), Some(Vec::new()));
     }

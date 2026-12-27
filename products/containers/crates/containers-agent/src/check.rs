@@ -15,7 +15,7 @@ use crate::containers::{ContainerRecord, Made};
 use crate::look::{Look, Watched, ids_of, record_of};
 use crate::ranges::Ranges;
 use crate::refused::Refused;
-use crate::server::Server;
+use crate::server::{Held, Server};
 use crate::system::BusyPorts;
 
 const PREPARED: &str = "initialized";
@@ -31,10 +31,11 @@ pub(crate) const LOCAL_TIME: [&str; 2] = ["/etc/localtime", "/etc/timezone"];
 impl Server {
     pub(crate) fn before_start(
         &self,
-        look: &Look,
+        held: &Held<'_>,
         container: &Watched,
         operation: Operation<'_>,
     ) -> Result<(), Refused> {
+        let look = &held.look;
         let recorded = look.recorded(&container.seen.id);
         if let Some((_, made)) = recorded {
             networks_are_there(look, made)?;
@@ -59,7 +60,7 @@ impl Server {
                 let published = made.published.as_slice();
                 self.ports_are_free(published, &held_ports(look, container))?;
                 self.engine_is_closed(look)?;
-                self.guard_ports(look, published)
+                self.guard_ports(held, published)
             }
         }
     }
@@ -117,7 +118,7 @@ impl Server {
         }
     }
 
-    fn busy_beside(&self, own: &[Taken]) -> Result<BusyPorts, Refused> {
+    pub(crate) fn busy_beside(&self, own: &[Taken]) -> Result<BusyPorts, Refused> {
         let mut busy = self.system.busy_ports().map_err(|message| {
             Refused::new("containers.failed.busy_ports").with("message", message)
         })?;
@@ -164,12 +165,14 @@ impl Server {
         taken_port(&busy).unwrap_or(refused)
     }
 
-    pub(crate) fn guard_ports(&self, look: &Look, published: &[Published]) -> Result<(), Refused> {
-        let (client, now) = (Some(&look.client), SystemTime::now());
-        match self.lay_rules(client, published, Turn::Nobody, now)? {
-            Some(unread) => Err(unread),
-            None => Ok(()),
-        }
+    pub(crate) fn guard_ports(
+        &self,
+        held: &Held<'_>,
+        published: &[Published],
+    ) -> Result<(), Refused> {
+        let (client, now) = (Some(&held.look.client), SystemTime::now());
+        let laid = self.lay_rules(&held.guard, client, published, Turn::Nobody, now)?;
+        laid.unread.map_or(Ok(()), Err)
     }
 
     pub(crate) fn ranges(&self) -> Result<Ranges, Refused> {

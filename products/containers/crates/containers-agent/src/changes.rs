@@ -9,13 +9,12 @@ use keel_containers_rules::names::{
     AdoptedName, ContainerId, FileName, Name, NetworkId, OperationId,
 };
 use keel_containers_rules::policy::RESERVED_NETWORKS;
-use keel_containers_rules::ports::Taken;
 use keel_containers_rules::taint::{Seen, Uses};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::check::is_prepared;
-use crate::closed::Turn;
+use crate::closed::{Turn, places_of};
 use crate::containers::{Bound, ContainerRecord, Made, Number, Numbered, Pending, Want};
 use crate::error::Error;
 use crate::files::{Content, FileText, Owner};
@@ -167,7 +166,8 @@ impl Server {
                 return self.finish_restart(&held.guard, op, restarted);
             }
             if let Some((entry, _)) = held.look.recorded(id.as_str()) {
-                self.lay_or_tell(Some(&held.look.client), Turn::Stops(entry.number));
+                let turn = Turn::Stops(entry.number);
+                self.lay_or_tell(&held.guard, Some(&held.look.client), turn);
             }
             let Held { guard, look } = held;
             drop(guard);
@@ -186,7 +186,7 @@ impl Server {
         let container = look.expect(id.as_str())?;
         self.is_free_for(op, look, container)?;
         self.is_current(look, container)?;
-        self.before_start(look, container, Operation::Restart)?;
+        self.before_start(held, container, Operation::Restart)?;
         self.touch(held, container)?;
         if let Some((entry, _)) = look.recorded(id.as_str()) {
             let record = ContainerRecord {
@@ -274,7 +274,7 @@ impl Server {
         let has_failed = restarted.is_err();
         let finished = self.finish(guard, op, restarted);
         if has_failed {
-            self.lay_or_tell(None, Turn::Nobody);
+            self.lay_or_tell(guard, None, Turn::Nobody);
         }
         finished
     }
@@ -345,7 +345,7 @@ impl Server {
             }
             self.want(&guard, &look, container, Want::Stopped)?;
             if let Some((entry, _)) = recorded {
-                self.lay_or_tell(Some(&look.client), Turn::Stops(entry.number));
+                self.lay_or_tell(&guard, Some(&look.client), Turn::Stops(entry.number));
             }
             drop(guard);
             let stopped =
@@ -414,7 +414,7 @@ impl Server {
             containers.save(&held.guard, number, &stopped)?;
         }
         if previous.is_none() {
-            self.lay_or_tell(Some(&look.client), Turn::Stops(number));
+            self.lay_or_tell(&held.guard, Some(&look.client), Turn::Stops(number));
         }
         for one in bound {
             stop(look, one.id.as_str(), Duration::from_secs(GRACE.into()))?;
@@ -430,9 +430,9 @@ impl Server {
                 containers.save(&held.guard, number, &record)?;
             }
             None => {
-                let left: Vec<Taken> = record.current.published.iter().map(Taken::from).collect();
+                let (made, now) = (&record.current, SystemTime::now());
                 let vacated = self.store.vacated();
-                vacated.add(&held.guard, &left, SystemTime::now())?;
+                vacated.add(&held.guard, &made.engine_name, &places_of(made), now)?;
                 containers.remove(&held.guard, number)?;
             }
         }
@@ -701,12 +701,12 @@ impl Server {
     ) -> Result<(), Refused> {
         let (look, id) = (&held.look, &container.seen.id);
         if !container.is_running() {
-            self.before_start(look, container, Operation::Start)?;
+            self.before_start(held, container, Operation::Start)?;
             self.touch(held, container)?;
             let started = look.client.containers(CHANGING).start(id);
             settled(look, id, started, |state| state.running)?;
         }
-        self.lay_or_tell(Some(&look.client), Turn::Started(id));
+        self.lay_or_tell(&held.guard, Some(&look.client), Turn::Started(id));
         Ok(())
     }
 

@@ -69,7 +69,7 @@ impl Taken {
     }
 
     pub fn can_be_refused(&self) -> bool {
-        LOCAL.contains(&self.address) && !is_closed(self.port)
+        self.protocol == Protocol::Tcp && LOCAL.contains(&self.address) && !is_closed(self.port)
     }
 }
 
@@ -178,25 +178,20 @@ fn guards(published: &[Published], policy: &Policy) -> String {
 }
 
 fn refusing(closed: &[Taken]) -> String {
-    let mut ports: BTreeMap<_, BTreeSet<u16>> = BTreeMap::new();
-    for one in closed {
-        if one.can_be_refused() {
-            let place = (one.address, one.protocol);
-            ports.entry(place).or_default().insert(one.port);
-        }
+    let mut ports: BTreeMap<IpAddr, BTreeSet<u16>> = BTreeMap::new();
+    for one in closed.iter().filter(|one| one.can_be_refused()) {
+        ports.entry(one.address).or_default().insert(one.port);
     }
     ports
         .into_iter()
-        .map(|((address, protocol), ports)| {
+        .map(|(address, ports)| {
             let family = family_of(address);
             let ports: Vec<_> = ports.iter().map(u16::to_string).collect();
             let ports = ports.join(", ");
-            let answer = match protocol {
-                Protocol::Tcp => "tcp flags & (fin | syn | rst | ack) == syn reject with tcp reset",
-                Protocol::Udp => "reject",
-            };
-            let protocol = protocol.as_str();
-            format!("        {family} daddr {address} {protocol} dport {{ {ports} }} {answer}\n")
+            format!(
+                "        {family} daddr {address} tcp dport {{ {ports} }} \
+                 tcp flags & (fin | syn | rst | ack) == syn reject with tcp reset\n"
+            )
         })
         .collect()
 }

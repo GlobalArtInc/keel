@@ -390,7 +390,7 @@ impl Server {
             self.make_volume(held, name.as_str(), &ready.op)?;
         }
         self.store.touched().add(&held.guard, &ready.target.uses)?;
-        self.guard_ports(look, ready.prepared.ports())?;
+        self.guard_ports(held, ready.prepared.ports())?;
         let name = ready.prepared.engine_name();
         let id = match look.client.containers(CHANGING).create(name, &ready.body) {
             Ok(created) => created.id,

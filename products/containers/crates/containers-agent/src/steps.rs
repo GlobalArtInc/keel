@@ -8,7 +8,7 @@ use keel_containers_rules::names::{
     AdoptedName, ContainerId, ContainerPath, Digest, FileName, ImageRef, Name, OperationId, Text,
 };
 use keel_containers_rules::policy::ContainerIds;
-use keel_containers_rules::ports::{Port, Published, Taken};
+use keel_containers_rules::ports::{Port, Published};
 use keel_containers_rules::spec::{FileMount, Image, RecordedSpec, Restart, Spec, Variable};
 use keel_containers_rules::taint::Seen;
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,7 @@ use crate::changes::{
     clear, in_progress, is_gone_when_stopped, kind as kind_of, remove, stop, unpause,
 };
 use crate::check::{holds_its_ports, is_prepared, networks_are_there, taken_port};
-use crate::closed::Turn;
+use crate::closed::{Turn, places_of};
 use crate::containers::{ContainerRecord, Former, Made, Number, Numbered, Pending, Want};
 use crate::create::{NewFile, engine_name, name_is_free, secrets_of};
 use crate::error::Error;
@@ -1060,7 +1060,7 @@ impl Server {
             self.drop_leftovers(guard, number);
         }
         if has_failed {
-            self.lay_or_tell(None, Turn::Nobody);
+            self.lay_or_tell(guard, None, Turn::Nobody);
         }
         Ok(Progress::Finished(outcome))
     }
@@ -1092,8 +1092,8 @@ impl Server {
     }
 
     fn close_before_the_stop(&self, look: &Look, number: Number) -> Result<(), Refused> {
-        let _guard = self.lock()?;
-        self.lay_or_tell(Some(&look.client), Turn::Stops(number));
+        let guard = self.lock()?;
+        self.lay_or_tell(&guard, Some(&look.client), Turn::Stops(number));
         Ok(())
     }
 
@@ -1274,11 +1274,11 @@ impl Server {
             }
         };
         let outcome = Outcome::Done(done_with(number, &new));
-        let places =
-            |made: &Made| -> Vec<Taken> { made.published.iter().map(Taken::from).collect() };
-        let (mut left, kept) = (places(&underway.record.current), places(&new));
+        let former = &underway.record.current;
+        let (mut left, kept) = (places_of(former), places_of(&new));
         left.retain(|port| !kept.contains(port));
-        self.store.vacated().add(&held.guard, &left, now)?;
+        let vacated = self.store.vacated();
+        vacated.add(&held.guard, &former.engine_name, &left, now)?;
         let record = ContainerRecord {
             want: Want::Running,
             current: new,

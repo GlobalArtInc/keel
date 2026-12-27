@@ -135,20 +135,17 @@ fn the_kernel_takes_the_table_and_a_new_one_replaces_it_whole() {
         })
     });
     let ear = UdpSocket::bind(place).unwrap();
-    ear.set_read_timeout(Some(Duration::from_millis(500)))
-        .unwrap();
+    ear.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let mouth = UdpSocket::bind((here, 0)).unwrap();
     let mut live = TcpStream::connect(place).unwrap();
     let (mut accepted, _) = listener.accept().unwrap();
     machine.guard_ports(&[], closed.as_flattened()).unwrap();
     let kept = nft(&["list", "table", "inet", TABLE]).whole().unwrap().out;
-    assert_eq!(kept.matches("reject").count(), 4, "{kept}");
+    assert_eq!(kept.matches("reject").count(), 2, "{kept}");
     let refused = TcpStream::connect(place).unwrap_err();
     assert_eq!(refused.kind(), ErrorKind::ConnectionRefused);
-    if let Err(error) = mouth.send_to(b"lost", place) {
-        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
-    }
-    assert!(ear.recv(&mut [0; 8]).is_err());
+    mouth.send_to(b"heard", place).unwrap();
+    assert_eq!(ear.recv(&mut [0; 8]).unwrap(), 5);
     live.write_all(b"the live one goes on").unwrap();
     drop(live);
     let mut said = String::new();
@@ -157,7 +154,5 @@ fn the_kernel_takes_the_table_and_a_new_one_replaces_it_whole() {
 
     machine.guard_ports(&[], &[]).unwrap();
     drop(TcpStream::connect(place).unwrap());
-    mouth.send_to(b"heard", place).unwrap();
-    assert_eq!(ear.recv(&mut [0; 8]).unwrap(), 5);
     assert!(nft(&["delete", "table", "inet", TABLE]).is_success());
 }

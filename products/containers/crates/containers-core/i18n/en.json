@@ -379,6 +379,7 @@
       "other_engine": "The policy expects {expected}, and the server runs {found}",
       "other_user_numbers": "The user numbers of the new version differ, its data would become foreign to it",
       "policy": "The containers section of the host agent policy is not valid: {reason}",
+      "port_held": "The port {address} of the container {name} is taken by another program on the server, so the container will not start. Stop that program, remove the container or give it another port.",
       "port_rules": "The ports of the container could not be guarded, so it was not started",
       "port_taken": "The port {port}/{protocol} is taken by another program on the server. Free it or choose another port.",
       "previous_container": "It is the previous version kept for a rollback",
