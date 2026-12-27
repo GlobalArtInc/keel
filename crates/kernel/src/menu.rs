@@ -825,7 +825,11 @@ mod tests {
             ))
             .menu(MenuNode::new(&format!("{path}/entry"), entry).label("vine.menu.vine"));
         }
-        r.i18n("en", r#"{ "vine": { "menu": { "vine": "Vine" } } }"#);
+        r.i18n(
+            "en",
+            r#"{ "vine": { "closed": "Closed", "entry": "Entry", "grown": "Grown", "sealed": "Sealed",
+                            "menu": { "vine": "Vine" } } }"#,
+        );
         Ok(())
     }
 
